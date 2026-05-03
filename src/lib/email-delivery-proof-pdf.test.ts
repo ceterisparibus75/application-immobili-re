@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { payloadSha256FromEventPayload } from "./email-delivery-proof-pdf";
+import { payloadSha256FromEventPayload } from "./email-delivery-proof-integrity";
 
 describe("email delivery proof PDF helpers", () => {
   it("extrait l'empreinte du payload webhook enrichi", () => {
