@@ -30,9 +30,6 @@ import {
   createManualRevision,
   validateRevision,
   rejectRevision,
-  previewCatchUpRevisions,
-  applyCatchUpRevisions,
-  type CatchUpResult,
 } from "@/actions/rent-revision";
 
 // -- Types -------------------------------------------------------------------
@@ -84,10 +81,8 @@ export function RevisionActions({
   const [generatingAll, setGeneratingAll] = useState(false);
   const [validating, setValidating] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<string | null>(null);
-  const [catchingUp, setCatchingUp] = useState<string | null>(null);
-  const [catchUpPreview, setCatchUpPreview] = useState<CatchUpResult | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
-    type: "generate" | "validate" | "reject" | "generateAll" | "catchUp";
+    type: "generate" | "validate" | "reject" | "generateAll";
     lease?: LeaseRevisionData;
     newRent?: number;
     formula?: string;
@@ -105,8 +100,7 @@ export function RevisionActions({
       (l.statusVariant === "destructive" || l.statusVariant === "warning") &&
       l.baseIndexValue &&
       l.referenceIndexValue &&
-      l.referenceIndexValue !== l.baseIndexValue &&
-      l.missedYears <= 1
+      l.referenceIndexValue !== l.baseIndexValue
   );
 
   // Baux avec plusieurs échéances de révision à vérifier.
@@ -185,6 +179,10 @@ export function RevisionActions({
         leaseId: lease.id,
         effectiveDate: lease.nextRevisionDate,
         newIndexValue: preview.indexValue,
+        newIndexQuarter:
+          lease.referenceIndexQuarter && lease.referenceIndexYear
+            ? `${lease.referenceIndexQuarter} ${lease.referenceIndexYear}`
+            : undefined,
       });
 
       setGenerating(null);
@@ -222,6 +220,10 @@ export function RevisionActions({
         leaseId: lease.id,
         effectiveDate: lease.nextRevisionDate,
         newIndexValue: preview.indexValue,
+        newIndexQuarter:
+          lease.referenceIndexQuarter && lease.referenceIndexYear
+            ? `${lease.referenceIndexQuarter} ${lease.referenceIndexYear}`
+            : undefined,
       });
 
       if (result.success) success++;
@@ -284,52 +286,6 @@ export function RevisionActions({
     }
   }
 
-  // ── Catch-up (rattrapage chaîné) ─────────────────────────────────────
-
-  async function handleCatchUp(lease: LeaseRevisionData) {
-    setCatchingUp(lease.id);
-    try {
-      const result = await previewCatchUpRevisions(societyId, lease.id);
-      setCatchingUp(null);
-
-      if (!result.success || !result.data) {
-        toast.error(result.error ?? "Impossible de calculer le rattrapage");
-        return;
-      }
-
-      setCatchUpPreview(result.data);
-      setConfirmDialog({ type: "catchUp", lease });
-    } catch (err) {
-      setCatchingUp(null);
-      console.error("[handleCatchUp]", err);
-      toast.error("Erreur lors du calcul du rattrapage. Vérifiez la console pour plus de détails.");
-    }
-  }
-
-  async function confirmCatchUp(lease: LeaseRevisionData) {
-    setCatchingUp(lease.id);
-    setConfirmDialog(null);
-
-    try {
-      const result = await applyCatchUpRevisions(societyId, lease.id);
-      setCatchingUp(null);
-      setCatchUpPreview(null);
-
-      if (result.success && result.data) {
-        toast.success(
-          `Rattrapage appliqué : ${result.data.stepsCount} révision${result.data.stepsCount > 1 ? "s" : ""} — nouveau loyer : ${formatCurrency(result.data.finalRent)} HT`
-        );
-      } else {
-        toast.error(result.error ?? "Erreur lors du rattrapage");
-      }
-    } catch (err) {
-      setCatchingUp(null);
-      setCatchUpPreview(null);
-      console.error("[confirmCatchUp]", err);
-      toast.error("Erreur lors de l'application du rattrapage. Vérifiez la console pour plus de détails.");
-    }
-  }
-
   const statusConfig: Record<
     string,
     { icon: typeof AlertTriangle; color: string }
@@ -383,7 +339,7 @@ export function RevisionActions({
               {needsCatchUp.length} {needsCatchUp.length > 1 ? "baux ont" : "bail a"} plusieurs révisions en retard
             </p>
             <p className="text-xs text-amber-700 dark:text-amber-400">
-              Les baux d'habitation ne récupèrent que les révisions encore dans le délai légal d'un an.
+              Une seule révision est créée à la dernière échéance due, avec l'indice publié à cette date (proposée automatiquement le 1er du mois). Les baux d'habitation ne récupèrent que la variation annuelle, à compter de la demande.
             </p>
           </div>
         </div>
@@ -561,22 +517,7 @@ export function RevisionActions({
                       </div>
                     ) : canRevise ? (
                       <div className="flex items-center justify-end gap-1">
-                        {lease.missedYears > 1 && lease.baseIndexValue ? (
-                          <Button
-                            size="sm"
-                            className="h-7 text-xs gap-1.5"
-                            onClick={() => handleCatchUp(lease)}
-                            disabled={catchingUp === lease.id || generatingAll}
-                            title={`Rattraper ${lease.missedYears} années de révision`}
-                          >
-                            {catchingUp === lease.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Sparkles className="h-3 w-3" />
-                            )}
-                            Rattraper ({lease.missedYears} ans)
-                          </Button>
-                        ) : !lease.baseIndexValue ? (
+                        {!lease.baseIndexValue ? (
                           <span
                             className="text-[10px] text-[var(--color-status-negative)] font-medium cursor-help"
                             title="Modifiez le bail pour définir l'indice de base avant de pouvoir réviser"
@@ -836,87 +777,6 @@ export function RevisionActions({
             </>
           )}
 
-          {confirmDialog?.type === "catchUp" && confirmDialog.lease && catchUpPreview && (
-            <>
-              <DialogHeader>
-                <DialogTitle>
-                  Traiter les révisions de loyer en retard
-                </DialogTitle>
-                <DialogDescription>
-                  <strong>{confirmDialog.lease.tenantName}</strong> &mdash;{" "}
-                  {confirmDialog.lease.lotLabel}
-                  <br />
-                  {catchUpPreview.steps.length} révision{catchUpPreview.steps.length > 1 ? "s" : ""} récupérable{catchUpPreview.steps.length > 1 ? "s" : ""}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-3 py-2 max-h-[400px] overflow-y-auto">
-                {catchUpPreview.steps.map((step, i) => (
-                  <div
-                    key={step.year}
-                    className="rounded-md border p-3 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-muted-foreground">
-                        Année {i + 1}/{catchUpPreview.steps.length} — T{step.quarter} {step.year}
-                      </span>
-                      <div className="flex items-center gap-1.5 text-xs tabular-nums">
-                        <span className="text-muted-foreground">
-                          {formatCurrency(step.rentBefore)}
-                        </span>
-                        <ArrowRight className="h-3 w-3 text-primary" />
-                        <span className="font-semibold text-primary">
-                          {formatCurrency(step.rentAfter)}
-                        </span>
-                      </div>
-                    </div>
-                    <p className="text-[11px] font-mono text-muted-foreground">
-                      {step.rentBefore.toFixed(2)} × ({step.toIndex.toFixed(2)} / {step.fromIndex.toFixed(2)}) = {step.rentAfter.toFixed(2)}
-                    </p>
-                  </div>
-                ))}
-
-                {/* Résultat final */}
-                <div className="rounded-md border-2 border-primary/30 bg-primary/5 p-3">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="font-medium">Loyer final :</span>
-                    <span className="font-bold text-primary text-lg">
-                      {formatCurrency(catchUpPreview.finalRent)} HT
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Indice de base mis à jour : {catchUpPreview.finalIndexValue.toFixed(2)}
-                  </p>
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Les révisions affichées seront créées et validées automatiquement.
-                Le loyer et l&apos;indice de base du bail seront mis à jour.
-              </p>
-              <DialogFooter>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setConfirmDialog(null);
-                    setCatchUpPreview(null);
-                  }}
-                >
-                  Annuler
-                </Button>
-                <Button
-                  onClick={() => confirmCatchUp(confirmDialog.lease!)}
-                  disabled={catchingUp === confirmDialog.lease?.id}
-                  className="gap-1.5"
-                >
-                  {catchingUp === confirmDialog.lease?.id ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-4 w-4" />
-                  )}
-                  Appliquer le rattrapage
-                </Button>
-              </DialogFooter>
-            </>
-          )}
         </DialogContent>
       </Dialog>
     </>

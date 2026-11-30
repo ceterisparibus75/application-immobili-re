@@ -541,7 +541,7 @@ describe("getLeaseIndexationOverview", () => {
       id: VALID_CUID,
       leaseType: "HABITATION",
       status: "EN_COURS",
-      startDate: new Date("2025-01-01"),
+      startDate: new Date("2025-04-25"),
       entryDate: null,
       currentRentHT: 800,
       indexType: "IRL",
