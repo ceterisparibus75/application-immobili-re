@@ -14,6 +14,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { LeaseStatus, LeaseType, LeaseDestination, TenantEntityType } from "@/generated/prisma/client";
 import { BauxViewToggle, type BuildingGroupSummary, type LeaseSummary } from "./_components/baux-view-toggle";
+import { getNextRevisionDate as getNextRevisionDateForLease } from "@/actions/rent-revision-shared";
 
 export const metadata = { title: "Gestion des baux" };
 
@@ -140,44 +141,16 @@ type IndexationStatus = {
   variant: "done" | "pending" | "soon" | "missing" | "none";
 };
 
-function getRevisionAnchorDate(lease: Lease): Date {
-  switch (lease.revisionDateBasis) {
-    case "DATE_ENTREE":
-      return lease.entryDate ?? lease.startDate;
-    case "PREMIER_JANVIER":
-      return new Date(lease.startDate.getFullYear() + 1, 0, 1);
-    case "DATE_PERSONNALISEE": {
-      const custom = new Date(
-        lease.startDate.getFullYear(),
-        (lease.revisionCustomMonth ?? 1) - 1,
-        lease.revisionCustomDay ?? 1,
-      );
-      if (custom <= lease.startDate) custom.setFullYear(custom.getFullYear() + 1);
-      return custom;
-    }
-    case "DATE_SIGNATURE":
-    default:
-      return lease.startDate;
-  }
-}
-
 function getNextRevisionDate(lease: Lease): Date {
-  const frequencyMonths = lease.revisionFrequency ?? 12;
-  const lastRevision = lease.rentRevisions?.[0];
-  if (lastRevision) {
-    const nextDate = new Date(lastRevision.effectiveDate);
-    nextDate.setMonth(nextDate.getMonth() + frequencyMonths);
-    return nextDate;
-  }
-
-  const anchor = getRevisionAnchorDate(lease);
-  if (lease.revisionDateBasis === "PREMIER_JANVIER" || lease.revisionDateBasis === "DATE_PERSONNALISEE") {
-    return anchor;
-  }
-
-  const nextDate = new Date(anchor);
-  nextDate.setMonth(nextDate.getMonth() + frequencyMonths);
-  return nextDate;
+  return getNextRevisionDateForLease(
+    lease.startDate,
+    lease.revisionFrequency ?? 12,
+    lease.rentRevisions?.[0]?.effectiveDate,
+    lease.entryDate,
+    lease.revisionDateBasis,
+    lease.revisionCustomMonth,
+    lease.revisionCustomDay,
+  );
 }
 
 function formatShortDate(date: Date): string {

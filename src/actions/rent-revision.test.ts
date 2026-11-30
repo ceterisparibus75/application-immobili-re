@@ -794,7 +794,7 @@ describe("detectPendingRevisions — branches manquantes", () => {
     prismaMock.inseeIndex.findFirst.mockResolvedValue(null as never)
     const r = await detectPendingRevisions()
     expect(r.created).toBe(0)
-    expect(r.errors[0]).toMatch(/aucun indice/i)
+    expect(r.errors[0]).toMatch(/indisponible/i)
   })
 
   it("saute si le nouvel indice est identique à l'indice de base (ligne 474)", async () => {
@@ -1091,7 +1091,8 @@ describe("detectPendingRevisions — DATE_PERSONNALISEE", () => {
         revisionCustomMonth: 6,
         revisionCustomDay: 15,
         revisionFrequency: 12,
-        rentRevisions: [],
+        // Échéance du 15/06/2025 couverte → prochaine le 15/06/2026, hors fenêtre
+        rentRevisions: [{ effectiveDate: new Date("2025-06-15T10:00:00Z") }],
       },
     ] as never)
     // Computed revision date is outside the detection window → no extra DB calls needed
@@ -1116,7 +1117,7 @@ describe("validateRevision — matchingIndex trouvé (B10, B11)", () => {
       baseIndexValue: 132,
       lease: { id: "lease-1" },
     } as never)
-    prismaMock.inseeIndex.findFirst.mockResolvedValue({ value: 138.5, year: 2024, quarter: 1 } as never)
+    prismaMock.inseeIndex.findMany.mockResolvedValue([{ value: 138.5, year: 2024, quarter: 1 }] as never)
     prismaMock.$transaction.mockResolvedValue([{}, {}] as never)
 
     const r = await validateRevision(SOCIETY_ID, VALID_CUID)
@@ -1263,25 +1264,27 @@ describe("detectPendingRevisions — branches restantes", () => {
   })
 
   it("avance la date personnalisée d'un an si custom <= startDate (B47/B48/B49 arm0/arm1)", async () => {
-    // startDate = June 15 one year ago, custom (month=null→Jan, day=null→1) = Jan 1 < June 15 → arm0 (ajoute 1 an)
-    const start = new Date()
-    start.setFullYear(start.getFullYear() - 1)
-    start.setMonth(5)  // June
-    start.setDate(15)
-    prismaMock.lease.findMany.mockResolvedValue([
-      {
-        ...VALID_LEASE_BASE,
-        startDate: start,
-        revisionDateBasis: "DATE_PERSONNALISEE",
-        revisionCustomMonth: null,
-        revisionCustomDay: null,
-        revisionFrequency: 12,
-        rentRevisions: [],
-      },
-    ] as never)
-    const r = await detectPendingRevisions()
-    // Custom date is outside window after year shift → no revision, but branches are covered
-    expect(r.errors).toHaveLength(0)
+    // startDate = 15/06/2025, custom (month=null→Jan, day=null→1) = 01/01/2025 < startDate → 01/01/2026.
+    vi.setSystemTime(new Date("2026-03-01T10:00:00Z"))
+    try {
+      prismaMock.lease.findMany.mockResolvedValue([
+        {
+          ...VALID_LEASE_BASE,
+          startDate: new Date(2025, 5, 15),
+          revisionDateBasis: "DATE_PERSONNALISEE",
+          revisionCustomMonth: null,
+          revisionCustomDay: null,
+          revisionFrequency: 12,
+          // Échéance du 01/01/2026 couverte → prochaine le 01/01/2027, hors fenêtre
+          rentRevisions: [{ effectiveDate: new Date(2026, 0, 1) }],
+        },
+      ] as never)
+      const r = await detectPendingRevisions()
+      expect(r.errors).toHaveLength(0)
+      expect(r.created).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -1343,5 +1346,110 @@ describe("previewCatchUpRevisions — branches restantes", () => {
     const r = await previewCatchUpRevisions(SOCIETY_ID, VALID_CUID)
     expect(r.success).toBe(true)
     expect(r.data?.steps).toHaveLength(2)
+  })
+})
+
+// ─── detectPendingRevisions — calendrier anniversaire & indice applicable ─────
+
+describe("detectPendingRevisions — échéances manquées", () => {
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 1, 8))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("rattrape une échéance commerciale manquée avec l'indice de son année", async () => {
+    // Bail ILC T2, anniversaire 10/10, dernière révision saisie le 09/04/2026.
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        ...VALID_LEASE_BASE,
+        indexType: "ILC",
+        leaseType: "COMMERCIAL_369",
+        startDate: new Date(2024, 9, 10),
+        baseIndexValue: 136.81,
+        baseIndexQuarter: "T2 2025",
+        currentRentHT: 7004.61,
+        rentRevisions: [{ effectiveDate: new Date(2026, 3, 9) }],
+      },
+    ] as never)
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null)
+    prismaMock.inseeIndex.findFirst.mockResolvedValue({ value: 137.16, year: 2026, quarter: 2 } as never)
+    prismaMock.rentRevision.create.mockResolvedValue({ id: "rev" } as never)
+    prismaMock.notification.create.mockResolvedValue({} as never)
+
+    const r = await detectPendingRevisions()
+
+    expect(r.created).toBe(1)
+    expect(prismaMock.inseeIndex.findFirst).toHaveBeenCalledWith({
+      where: { indexType: "ILC", quarter: 2, year: 2026 },
+    })
+    expect(prismaMock.rentRevision.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          effectiveDate: new Date(2026, 9, 10),
+          newRentHT: 7022.53,
+          formula: expect.stringContaining("[T2 2026]"),
+        }),
+      })
+    )
+  })
+
+  it("ne révise pas si l'indice de base est déjà celui de l'échéance", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        ...VALID_LEASE_BASE,
+        indexType: "ILC",
+        leaseType: "COMMERCIAL_369",
+        startDate: new Date(2023, 0, 10),
+        baseIndexQuarter: "T3 2025",
+        baseIndexValue: 137.09,
+        rentRevisions: [{ effectiveDate: new Date(2025, 0, 10) }],
+      },
+    ] as never)
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null)
+
+    const r = await detectPendingRevisions()
+
+    expect(r.created).toBe(0)
+    expect(r.errors).toHaveLength(0)
+    expect(prismaMock.inseeIndex.findFirst).not.toHaveBeenCalled()
+  })
+
+  it("habitation : variation sur un an seulement, effet au jour de la demande", async () => {
+    // IRL T3, anniversaire 19/01, jamais révisé depuis 2021.
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        ...VALID_LEASE_BASE,
+        indexType: "IRL",
+        leaseType: "HABITATION",
+        startDate: new Date(2021, 0, 19),
+        baseIndexValue: 130.26,
+        baseIndexQuarter: "T3 2020",
+        currentRentHT: 470,
+        rentRevisions: [],
+      },
+    ] as never)
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null)
+    prismaMock.inseeIndex.findFirst.mockImplementation((async (args: { where: { year: number } }) =>
+      args.where.year === 2025
+        ? { value: 145.77, year: 2025, quarter: 3 }
+        : { value: 144.51, year: 2024, quarter: 3 }) as never)
+    prismaMock.rentRevision.create.mockResolvedValue({ id: "rev" } as never)
+    prismaMock.notification.create.mockResolvedValue({} as never)
+
+    const r = await detectPendingRevisions()
+
+    expect(r.created).toBe(1)
+    expect(prismaMock.rentRevision.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          effectiveDate: new Date(2026, 11, 1),
+          baseIndexValue: 144.51,
+          newIndexValue: 145.77,
+          newRentHT: 474.1,
+        }),
+      })
+    )
   })
 })

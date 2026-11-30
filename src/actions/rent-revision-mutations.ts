@@ -20,6 +20,10 @@ import {
   calculateNewRent,
   parseBaseIndexQuarter,
   getNextRevisionDate,
+  getDueRevisionDate,
+  getApplicableIndexYear,
+  getIndexForReferenceQuarter,
+  isHabitationLeaseType,
   getLatestIndex,
   rotateRentStepsForRevision,
 } from "@/actions/rent-revision-shared";
@@ -48,17 +52,24 @@ export async function validateRevision(
     if (revision.isValidated)
       return { success: false, error: "Cette révision est déjà validée" };
 
-    // Rechercher le trimestre correspondant au nouvel indice
-    const matchingIndex = await prisma.inseeIndex.findFirst({
-      where: {
-        indexType: revision.indexType,
-        value: revision.newIndexValue,
-      },
-      orderBy: { year: "desc" },
-    });
-    const newBaseIndexQuarter = matchingIndex
-      ? `T${matchingIndex.quarter} ${matchingIndex.year}`
-      : null;
+    // Trimestre du nouvel indice : d'abord celui inscrit dans la formule
+    // ("[T3 2025]"), sinon recherche par valeur en privilégiant le trimestre
+    // de référence du bail (plusieurs trimestres peuvent partager une valeur).
+    const formulaQuarter = revision.formula?.match(/\[(T[1-4] \d{4})\]/)?.[1] ?? null;
+    let newBaseIndexQuarter: string | null = formulaQuarter;
+    if (!newBaseIndexQuarter) {
+      const leaseQuarter = parseBaseIndexQuarter(revision.lease.baseIndexQuarter);
+      const candidates = (await prisma.inseeIndex.findMany({
+        where: {
+          indexType: revision.indexType,
+          value: revision.newIndexValue,
+        },
+        orderBy: { year: "desc" },
+      })) ?? [];
+      const matchingIndex =
+        candidates.find((c) => leaseQuarter && c.quarter === leaseQuarter.quarter) ?? candidates[0];
+      newBaseIndexQuarter = matchingIndex ? `T${matchingIndex.quarter} ${matchingIndex.year}` : null;
+    }
 
     const revisionLabel = `Révision du ${new Date(revision.effectiveDate).toLocaleDateString("fr-FR")}`;
     await prisma.$transaction(async (tx) => {
@@ -270,8 +281,8 @@ export async function detectPendingRevisions(): Promise<{
   const results = { created: 0, errors: [] as string[] };
 
   try {
-    const threeMonthsAgo = new Date();
-    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
     const in30Days = new Date();
     in30Days.setDate(in30Days.getDate() + 30);
 
@@ -336,7 +347,14 @@ export async function detectPendingRevisions(): Promise<{
           lease.revisionCustomDay,
         );
 
-        if (nextRevisionDate > in30Days || nextRevisionDate < threeMonthsAgo) continue;
+        // Échéance à traiter : la plus récente non couverte avant J+30. Les
+        // échéances manquées (même anciennes) sont rattrapées en une révision.
+        const dueDate = getDueRevisionDate(nextRevisionDate, lease.revisionFrequency ?? 12, in30Days);
+        if (!dueDate) continue;
+        const isHabitation = isHabitationLeaseType(lease.leaseType);
+        // Habitation (loi du 6 juillet 1989, art. 17-1) : pas de rétroactivité,
+        // la révision prend effet au plus tôt à la date de la demande.
+        const effectiveDate = isHabitation && dueDate < today ? today : dueDate;
 
         const existingPending = await prisma.rentRevision.findFirst({
           where: { leaseId: lease.id, isValidated: false },
@@ -354,7 +372,7 @@ export async function detectPendingRevisions(): Promise<{
           await prisma.rentRevision.create({
             data: {
               leaseId: lease.id,
-              effectiveDate: nextRevisionDate,
+              effectiveDate,
               previousRentHT: lease.currentRentHT,
               newRentHT,
               indexType: "POURCENTAGE_FIXE",
@@ -378,7 +396,7 @@ export async function detectPendingRevisions(): Promise<{
                 societyId: lease.societyId,
                 type: "RENT_REVISION",
                 title: "Révision de loyer à valider",
-                message: `${buildingNameFR} — Lot ${lotNumberFR} (${tenantNameFR}) : révision contractuelle +${rate}% le ${nextRevisionDate.toLocaleDateString("fr-FR")}. Nouveau loyer : ${newRentHT.toFixed(2)} € HT.`,
+                message: `${buildingNameFR} — Lot ${lotNumberFR} (${tenantNameFR}) : révision contractuelle +${rate}% le ${effectiveDate.toLocaleDateString("fr-FR")}. Nouveau loyer : ${newRentHT.toFixed(2)} € HT.`,
                 link: "/baux/revisions",
               },
             });
@@ -387,30 +405,40 @@ export async function detectPendingRevisions(): Promise<{
           continue;
         }
 
-        // ── Branche INSEE (existante) ───────────────────────────────────────
-        // Règle : le nouvel indice doit être POSTÉRIEUR à l'année de la base
-        // (baseIndexQuarter du bail). Prendre l'année de la révision comme
-        // cible conduit à des révisions "vides" quand l'indice cible n'existe
-        // pas encore (fallback à baseYear → new = base → 0 % d'évolution).
-        // On cherche donc le T{refQuarter} le plus récent avec year > baseYear.
+        // ── Branche INSEE ───────────────────────────────────────────────────
+        // Indice applicable : trimestre de référence du bail, dernière année
+        // publiée à la date d'échéance (et non le dernier indice en base, qui
+        // fausse les rattrapages en appliquant l'indice d'une année ultérieure).
         const baseQuarterInfo = parseBaseIndexQuarter(lease.baseIndexQuarter);
+        const indexType = lease.indexType as IndexType;
         let newIndex: { value: number; year: number; quarter: number } | null = null;
+        // Guard TS : la branche INSEE n'est atteinte que si baseIndexValue est non-null
+        // (vérifié plus haut quand isFixedRate=false).
+        let baseIdx = lease.baseIndexValue!;
 
         if (baseQuarterInfo) {
-          const later = await prisma.inseeIndex.findFirst({
-            where: {
-              indexType: lease.indexType as IndexType,
-              quarter: baseQuarterInfo.quarter,
-              year: { gt: baseQuarterInfo.year },
-            },
-            orderBy: { year: "desc" },
-          });
-          if (later) {
-            newIndex = { value: later.value, year: later.year, quarter: later.quarter };
+          const targetYear = getApplicableIndexYear(indexType, baseQuarterInfo.quarter, dueDate);
+          // Indice de base déjà à jour (ou plus récent) : rien à réviser.
+          if (targetYear <= baseQuarterInfo.year) continue;
+          newIndex = await getIndexForReferenceQuarter(indexType, baseQuarterInfo.quarter, targetYear);
+          if (!newIndex) {
+            // Indice pas encore importé : nouvel essai au prochain passage.
+            results.errors.push(`Bail ${lease.id} : indice ${indexType} T${baseQuarterInfo.quarter} ${targetYear} indisponible`);
+            continue;
+          }
+          if (isHabitation) {
+            // Habitation : variation annuelle uniquement — les années non
+            // réclamées sont perdues (art. 17-1), pas de rattrapage cumulé.
+            const previousYear = await getIndexForReferenceQuarter(indexType, baseQuarterInfo.quarter, targetYear - 1);
+            if (!previousYear) {
+              results.errors.push(`Bail ${lease.id} : indice ${indexType} T${baseQuarterInfo.quarter} ${targetYear - 1} indisponible`);
+              continue;
+            }
+            baseIdx = previousYear.value;
           }
         } else {
           // Pas de trimestre de référence configuré : fallback dernier indice publié
-          newIndex = await getLatestIndex(lease.indexType as IndexType);
+          newIndex = await getLatestIndex(indexType);
         }
 
         if (!newIndex) {
@@ -418,9 +446,6 @@ export async function detectPendingRevisions(): Promise<{
           continue;
         }
 
-        // Guard TS : la branche INSEE n'est atteinte que si baseIndexValue est non-null
-        // (vérifié plus haut quand isFixedRate=false).
-        const baseIdx = lease.baseIndexValue!;
         if (newIndex.value === baseIdx) continue;
 
         const newRentHT = calculateNewRent(lease.currentRentHT, baseIdx, newIndex.value, lease.indexType ?? undefined);
@@ -431,10 +456,10 @@ export async function detectPendingRevisions(): Promise<{
         await prisma.rentRevision.create({
           data: {
             leaseId: lease.id,
-            effectiveDate: nextRevisionDate,
+            effectiveDate,
             previousRentHT: lease.currentRentHT,
             newRentHT,
-            indexType: lease.indexType as IndexType,
+            indexType,
             baseIndexValue: baseIdx,
             newIndexValue: newIndex.value,
             formula,
@@ -457,7 +482,7 @@ export async function detectPendingRevisions(): Promise<{
               societyId: lease.societyId,
               type: "RENT_REVISION",
               title: "Révision de loyer à valider",
-              message: `${buildingName} — Lot ${lotNumber} (${tenantName}) : révision prévue le ${nextRevisionDate.toLocaleDateString("fr-FR")}. Nouveau loyer proposé : ${newRentHT.toFixed(2)} € HT.`,
+              message: `${buildingName} — Lot ${lotNumber} (${tenantName}) : révision prévue le ${effectiveDate.toLocaleDateString("fr-FR")}. Nouveau loyer proposé : ${newRentHT.toFixed(2)} € HT.`,
               link: "/baux/revisions",
             },
           });
