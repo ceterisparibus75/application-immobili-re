@@ -129,27 +129,109 @@ export function getRevisionAnchorDate(
   }
 }
 
+/** Ajoute n mois en restant sur le dernier jour du mois si besoin (31/01 + 1 mois → 28/02). */
+export function addMonthsClamped(date: Date, months: number): Date {
+  const target = new Date(date.getFullYear(), date.getMonth() + months, 1, date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(date.getDate(), lastDay));
+  return target;
+}
+
+/** k-ième échéance de révision du calendrier du bail (k = 0 → première révision). */
+function revisionScheduleDate(
+  anchor: Date,
+  frequencyMonths: number,
+  revisionDateBasis: string | null | undefined,
+  k: number,
+): Date {
+  // PREMIER_JANVIER / DATE_PERSONNALISEE : l'ancre est la 1re révision.
+  // DATE_SIGNATURE / DATE_ENTREE : 1re révision = ancre + fréquence.
+  const offset = revisionDateBasis === "PREMIER_JANVIER" || revisionDateBasis === "DATE_PERSONNALISEE" ? 0 : 1;
+  return addMonthsClamped(anchor, (k + offset) * frequencyMonths);
+}
+
+/**
+ * Prochaine échéance de révision, calée sur les dates anniversaires du bail.
+ *
+ * Une révision enregistrée couvre l'échéance la plus proche de sa date d'effet
+ * (une révision saisie en retard ou en avance — reprise de données, rattrapage —
+ * ne décale donc pas le calendrier). La prochaine échéance est la suivante.
+ */
 export function getNextRevisionDate(
   startDate: Date,
   frequencyMonths: number,
-  lastRevisionDate?: Date,
+  lastRevisionDate?: Date | null,
   entryDate?: Date | null,
   revisionDateBasis?: string | null,
   customMonth?: number | null,
   customDay?: number | null,
 ): Date {
-  if (lastRevisionDate) {
-    const nextDate = new Date(lastRevisionDate);
-    nextDate.setMonth(nextDate.getMonth() + frequencyMonths);
-    return nextDate;
-  }
+  const freq = frequencyMonths > 0 ? frequencyMonths : 12;
   const anchor = getRevisionAnchorDate(startDate, entryDate ?? null, revisionDateBasis ?? null, customMonth ?? null, customDay ?? null);
-  if (revisionDateBasis === "PREMIER_JANVIER" || revisionDateBasis === "DATE_PERSONNALISEE") {
-    return anchor;
+  const first = revisionScheduleDate(anchor, freq, revisionDateBasis, 0);
+  if (!lastRevisionDate || lastRevisionDate.getTime() < first.getTime()) {
+    // Révision antérieure à la 1re échéance : on garde la 1re si elle est plus
+    // proche de l'échéance suivante que de la date de début, sinon elle est couverte.
+    if (!lastRevisionDate) return first;
+    const half = (first.getTime() - startDate.getTime()) / 2;
+    return first.getTime() - lastRevisionDate.getTime() <= half
+      ? revisionScheduleDate(anchor, freq, revisionDateBasis, 1)
+      : first;
   }
-  const nextDate = new Date(anchor);
-  nextDate.setMonth(nextDate.getMonth() + frequencyMonths);
-  return nextDate;
+
+  // Échéance couverte = la plus proche de la révision (égalité → la plus ancienne).
+  let k = 0;
+  while (revisionScheduleDate(anchor, freq, revisionDateBasis, k + 1).getTime() <= lastRevisionDate.getTime()) k++;
+  const before = revisionScheduleDate(anchor, freq, revisionDateBasis, k);
+  const after = revisionScheduleDate(anchor, freq, revisionDateBasis, k + 1);
+  const covered = lastRevisionDate.getTime() - before.getTime() <= after.getTime() - lastRevisionDate.getTime() ? k : k + 1;
+  return revisionScheduleDate(anchor, freq, revisionDateBasis, covered + 1);
+}
+
+/**
+ * Échéance à traiter maintenant : la plus récente échéance non couverte qui
+ * tombe avant `horizon`. Les échéances manquées plus anciennes sont absorbées
+ * (une seule révision, calculée sur l'indice de la dernière échéance).
+ * Retourne null si la prochaine échéance est après l'horizon.
+ */
+export function getDueRevisionDate(
+  nextRevisionDate: Date,
+  frequencyMonths: number,
+  horizon: Date,
+): Date | null {
+  if (nextRevisionDate.getTime() > horizon.getTime()) return null;
+  const freq = frequencyMonths > 0 ? frequencyMonths : 12;
+  let due = nextRevisionDate;
+  let k = 1;
+  for (;;) {
+    const candidate = addMonthsClamped(nextRevisionDate, k * freq);
+    if (candidate.getTime() > horizon.getTime()) return due;
+    due = candidate;
+    k++;
+  }
+}
+
+/** Délai de publication INSEE après la fin du trimestre (jours, approximatif). */
+const INDEX_PUBLICATION_LAG_DAYS: Record<string, number> = {
+  IRL: 20, // mi-mois suivant le trimestre
+  ILC: 80, // ~3e semaine du 3e mois suivant
+  ILAT: 80,
+  ICC: 80,
+};
+
+/**
+ * Année de l'indice applicable à une révision : le trimestre de référence `quarter`
+ * le plus récent déjà publié à la date de révision.
+ */
+export function getApplicableIndexYear(indexType: string, quarter: number, revisionDate: Date): number {
+  const lag = INDEX_PUBLICATION_LAG_DAYS[indexType] ?? 80;
+  let year = revisionDate.getFullYear();
+  for (;;) {
+    const quarterEnd = new Date(year, quarter * 3, 0); // dernier jour du trimestre
+    const published = new Date(quarterEnd.getTime() + lag * 86_400_000);
+    if (published.getTime() <= revisionDate.getTime()) return year;
+    year--;
+  }
 }
 
 // ── Rattrapage chaîné année par année ──────────────────────────────────

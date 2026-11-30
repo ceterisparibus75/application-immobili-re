@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { RevisionActions } from "./_components/revision-actions";
 import { SyncIndicesButton } from "./_components/sync-indices-button";
+import { getNextRevisionDate, getMissedRevisionsCount } from "@/actions/rent-revision-shared";
 
 export const metadata = { title: "Indices INSEE" };
 
@@ -97,98 +98,6 @@ function getNextPublicationInfo(
  * Calcule la date de base de la révision en fonction du mode choisi.
  * C'est cette date anniversaire qui sert de point de départ.
  */
-function getRevisionAnchorDate(
-  startDate: Date,
-  entryDate: Date | null,
-  revisionDateBasis: string | null,
-  customMonth: number | null,
-  customDay: number | null,
-): Date {
-  switch (revisionDateBasis) {
-    case "DATE_ENTREE":
-      return entryDate ?? startDate;
-    case "PREMIER_JANVIER": {
-      // Le 1er janvier suivant le début du bail
-      const year = startDate.getFullYear() + 1;
-      return new Date(year, 0, 1);
-    }
-    case "DATE_PERSONNALISEE": {
-      // Date personnalisée la même année que le startDate
-      const m = (customMonth ?? 1) - 1; // 0-indexed
-      const d = customDay ?? 1;
-      const custom = new Date(startDate.getFullYear(), m, d);
-      // Si la date personnalisée est avant le startDate, prendre l'année suivante
-      if (custom <= startDate) custom.setFullYear(custom.getFullYear() + 1);
-      return custom;
-    }
-    case "DATE_SIGNATURE":
-    default:
-      return startDate;
-  }
-}
-
-function getNextRevisionDate(
-  startDate: Date,
-  revisionFrequency: number,
-  lastRevisionDate?: Date | null,
-  entryDate?: Date | null,
-  revisionDateBasis?: string | null,
-  customMonth?: number | null,
-  customDay?: number | null,
-): Date {
-  const anchor = getRevisionAnchorDate(
-    startDate,
-    entryDate ?? null,
-    revisionDateBasis ?? null,
-    customMonth ?? null,
-    customDay ?? null,
-  );
-
-  // Construire le calendrier de révision à partir de la date d'ancrage
-  const cursor = new Date(anchor);
-
-  // Pour DATE_SIGNATURE / DATE_ENTREE, la 1re révision est anchor + fréquence
-  // Pour PREMIER_JANVIER / DATE_PERSONNALISEE, la 1re révision est l'anchor elle-même
-  if (
-    !revisionDateBasis ||
-    revisionDateBasis === "DATE_SIGNATURE" ||
-    revisionDateBasis === "DATE_ENTREE"
-  ) {
-    cursor.setMonth(cursor.getMonth() + revisionFrequency);
-  }
-
-  // Avancer dans le cycle jusqu'à dépasser la dernière révision validée
-  if (lastRevisionDate) {
-    while (cursor <= lastRevisionDate) {
-      cursor.setMonth(cursor.getMonth() + revisionFrequency);
-    }
-  }
-
-  return cursor;
-}
-
-/** Nombre d'années de révision manquées (0 = à jour ou pas encore dû) */
-function getMissedRevisionsCount(
-  startDate: Date,
-  revisionFrequency: number,
-  lastRevisionDate?: Date | null,
-  entryDate?: Date | null,
-  revisionDateBasis?: string | null,
-  customMonth?: number | null,
-  customDay?: number | null,
-): number {
-  const now = new Date();
-  const nextDate = getNextRevisionDate(startDate, revisionFrequency, lastRevisionDate, entryDate, revisionDateBasis, customMonth, customDay);
-  if (nextDate > now) return 0;
-  let count = 0;
-  const cursor = new Date(nextDate);
-  while (cursor <= now) {
-    count++;
-    cursor.setMonth(cursor.getMonth() + revisionFrequency);
-  }
-  return count;
-}
-
 function getRevisionStatus(
   nextDate: Date
 ): {
