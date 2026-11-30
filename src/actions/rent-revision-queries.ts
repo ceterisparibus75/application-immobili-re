@@ -18,6 +18,8 @@ import {
   getRevisionStatus,
   findClosestIndex,
   getLatestIndex,
+  getIndexForReferenceQuarter,
+  resolveRevisionTarget,
 } from "@/actions/rent-revision-shared";
 import type {
   ChainStep,
@@ -236,8 +238,8 @@ export async function getLeaseIndexationOverview(
           referenceIndexYear: null,
           estimatedNewRentHT,
           formula,
-          canGenerateRevision: !pendingRevision && missedRevisions > 0 && missedRevisions <= 1,
-          canCatchUp: !pendingRevision && missedRevisions > 1,
+          canGenerateRevision: !pendingRevision && missedRevisions > 0,
+          canCatchUp: false,
           blockReason: pendingRevision ? "Une révision est déjà en attente de validation." : null,
         },
       };
@@ -276,31 +278,46 @@ export async function getLeaseIndexationOverview(
     );
     const status = getRevisionStatus(nextRevisionDate);
 
-    // Règle : chercher le T{refQuarter} le plus récent avec year > baseYear
-    // pour éviter les révisions "vides" (nouveau == base).
+    // Échéance à traiter et indice applicable à cette date (même règle que
+    // la révision automatique) : trimestre de référence du bail, année
+    // publiée à l'échéance ; habitation → variation annuelle uniquement.
     const baseQuarter = parseBaseIndexQuarter(lease.baseIndexQuarter);
+    const target = resolveRevisionTarget({
+      leaseType: lease.leaseType,
+      indexType: lease.indexType,
+      baseIndexQuarter: lease.baseIndexQuarter,
+      nextRevisionDate,
+      revisionFrequency,
+    });
     let referenceIndex: { value: number; year: number; quarter: number } | null = null;
+    let estimateBaseIndex = lease.baseIndexValue;
     if (baseQuarter) {
-      const later = await prisma.inseeIndex.findFirst({
-        where: {
-          indexType: lease.indexType,
-          quarter: baseQuarter.quarter,
-          year: { gt: baseQuarter.year },
-        },
-        orderBy: { year: "desc" },
-      });
-      if (later) referenceIndex = { value: later.value, year: later.year, quarter: later.quarter };
+      if (target.reference) {
+        referenceIndex = await getIndexForReferenceQuarter(
+          lease.indexType,
+          target.reference.quarter,
+          target.reference.year,
+        );
+        if (referenceIndex && isHabitationLeaseType(lease.leaseType)) {
+          const previousYear = await getIndexForReferenceQuarter(
+            lease.indexType,
+            target.reference.quarter,
+            target.reference.year - 1,
+          );
+          if (previousYear) estimateBaseIndex = previousYear.value;
+        }
+      }
     } else {
       referenceIndex = await getLatestIndex(lease.indexType);
     }
 
     const estimatedNewRentHT = referenceIndex
-      ? calculateNewRent(lease.currentRentHT, lease.baseIndexValue, referenceIndex.value, lease.indexType)
+      ? calculateNewRent(lease.currentRentHT, estimateBaseIndex, referenceIndex.value, lease.indexType)
       : null;
     const referenceLabel = referenceIndex ? `T${referenceIndex.quarter} ${referenceIndex.year}` : null;
     const formula =
       referenceIndex && estimatedNewRentHT !== null
-        ? `${lease.currentRentHT.toFixed(2)} × (${referenceIndex.value} [${referenceLabel}] / ${lease.baseIndexValue}) = ${estimatedNewRentHT.toFixed(2)}`
+        ? `${lease.currentRentHT.toFixed(2)} × (${referenceIndex.value} [${referenceLabel}] / ${estimateBaseIndex}) = ${estimatedNewRentHT.toFixed(2)}`
         : null;
 
     const blockReason = !referenceIndex
@@ -326,7 +343,8 @@ export async function getLeaseIndexationOverview(
       success: true,
       data: {
         ...baseOverview,
-        nextRevisionDate: nextRevisionDate.toISOString(),
+        // Date d'effet de la révision à préparer (échéance due si retard).
+        nextRevisionDate: target.effectiveDate.toISOString(),
         statusLabel: effectiveStatusLabel,
         statusVariant: effectiveStatusVariant,
         missedRevisions,
@@ -344,8 +362,11 @@ export async function getLeaseIndexationOverview(
         referenceIndexYear: referenceIndex?.year ?? null,
         estimatedNewRentHT,
         formula,
-        canGenerateRevision: !pendingRevision && missedRevisions > 0 && missedRevisions <= 1 && Boolean(referenceIndex),
-        canCatchUp: !pendingRevision && missedRevisions > 1 && Boolean(referenceIndex),
+        // Une seule révision à la dernière échéance due : l'indice applicable
+        // à cette date couvre les années manquées (commercial) ; habitation =
+        // variation annuelle. L'ancien rattrapage chaîné est retiré.
+        canGenerateRevision: !pendingRevision && missedRevisions > 0 && Boolean(referenceIndex),
+        canCatchUp: false,
         blockReason,
       },
     };

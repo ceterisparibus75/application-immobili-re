@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest"
 import {
   addMonthsClamped,
+  checkRevisionIntegrity,
+  resolveRevisionTarget,
   getApplicableIndexYear,
   getDueRevisionDate,
   getNextRevisionDate,
@@ -68,3 +70,105 @@ describe("getApplicableIndexYear — dernier trimestre publié à l'échéance",
     expect(getApplicableIndexYear("IRL", 4, d(2026, 1, 10))).toBe(2024)
   })
 })
+
+describe("checkRevisionIntegrity", () => {
+  const indices = [
+    { quarter: 3, year: 2024, value: 137.71 },
+    { quarter: 3, year: 2025, value: 137.09 },
+  ];
+  const base = {
+    indexType: "ILC",
+    revisionFrequency: 12,
+    indices,
+  };
+
+  it("bail cohérent : aucune anomalie", () => {
+    expect(
+      checkRevisionIntegrity({
+        ...base,
+        currentRentHT: 2904.42,
+        baseIndexValue: 137.09,
+        baseIndexQuarter: "T3 2025",
+        revisions: [
+          { effectiveDate: new Date(2026, 0, 10), previousRentHT: 2917.56, newRentHT: 2904.42, newIndexValue: 137.09, formula: "2917.56 × (137.09 [T3 2025] / 137.71) = 2904.42" },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it("détecte le cas ISA : indice T3 2025 utilisé en janvier 2025 et loyer divergent", () => {
+    const codes = checkRevisionIntegrity({
+      ...base,
+      currentRentHT: 2891.34,
+      baseIndexValue: 137.09,
+      baseIndexQuarter: "T3 2025",
+      revisions: [
+        { effectiveDate: new Date(2025, 0, 10), previousRentHT: 2904.42, newRentHT: 2904.42, newIndexValue: 137.09, formula: "2904.42 × (137.09 [T3 2025] / 137.71) = 2891.34" },
+      ],
+    }).map((i) => i.code);
+    expect(codes).toContain("RENT_MISMATCH");
+    expect(codes).toContain("INDEX_NOT_PUBLISHED");
+  });
+
+  it("détecte doublon, chaîne cassée et indice de base faux", () => {
+    const codes = checkRevisionIntegrity({
+      ...base,
+      currentRentHT: 100,
+      baseIndexValue: 140,
+      baseIndexQuarter: "T3 2025",
+      revisions: [
+        { effectiveDate: new Date(2026, 3, 11), previousRentHT: 110, newRentHT: 105, newIndexValue: 140, formula: null },
+        { effectiveDate: new Date(2026, 3, 12), previousRentHT: 104, newRentHT: 100, newIndexValue: 140, formula: null },
+      ],
+    }).map((i) => i.code);
+    expect(codes).toEqual(expect.arrayContaining(["BASE_INDEX_MISMATCH", "CHAIN_BROKEN", "DUPLICATE_REVISION"]));
+  });
+
+  it("signale l'absence d'indice de référence, ignore le taux fixe", () => {
+    expect(
+      checkRevisionIntegrity({ ...base, currentRentHT: 1, baseIndexValue: null, baseIndexQuarter: null, revisions: [] })[0].code,
+    ).toBe("BASE_INDEX_MISSING");
+    expect(
+      checkRevisionIntegrity({ ...base, indexType: "POURCENTAGE_FIXE", currentRentHT: 1, baseIndexValue: null, baseIndexQuarter: null, revisions: [] }),
+    ).toEqual([]);
+  });
+});
+
+describe("resolveRevisionTarget", () => {
+  it("bail en retard : dernière échéance due et indice publié à cette date", () => {
+    const t = resolveRevisionTarget({
+      leaseType: "COMMERCIAL_369",
+      indexType: "ILC",
+      baseIndexQuarter: "T2 2025",
+      nextRevisionDate: new Date(2025, 11, 23),
+      revisionFrequency: 12,
+      now: new Date(2026, 11, 1),
+    });
+    expect(t.targetDate).toEqual(new Date(2025, 11, 23));
+    expect(t.reference).toBeNull(); // T2 2025 déjà appliqué
+
+    const t2 = resolveRevisionTarget({
+      leaseType: "COMMERCIAL_369",
+      indexType: "ILC",
+      baseIndexQuarter: "T2 2025",
+      nextRevisionDate: new Date(2026, 11, 23),
+      revisionFrequency: 12,
+      now: new Date(2026, 11, 1),
+    });
+    expect(t2.reference).toEqual({ quarter: 2, year: 2026 });
+  });
+
+  it("habitation en retard : effet à la date du jour", () => {
+    const t = resolveRevisionTarget({
+      leaseType: "HABITATION",
+      indexType: "IRL",
+      baseIndexQuarter: "T2 2024",
+      nextRevisionDate: new Date(2025, 5, 1),
+      revisionFrequency: 12,
+      now: new Date(2026, 11, 1, 10),
+    });
+    expect(t.targetDate).toEqual(new Date(2026, 5, 1));
+    expect(t.effectiveDate).toEqual(new Date(2026, 11, 1));
+    expect(t.reference).toEqual({ quarter: 2, year: 2025 }); // T2 2026 pas encore publié au 01/06/2026
+  });
+});

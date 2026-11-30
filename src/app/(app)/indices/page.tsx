@@ -24,7 +24,12 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { RevisionActions } from "./_components/revision-actions";
 import { SyncIndicesButton } from "./_components/sync-indices-button";
-import { getNextRevisionDate, getMissedRevisionsCount } from "@/actions/rent-revision-shared";
+import {
+  checkRevisionIntegrity,
+  getNextRevisionDate,
+  getMissedRevisionsCount,
+  resolveRevisionTarget,
+} from "@/actions/rent-revision-shared";
 
 export const metadata = { title: "Indices INSEE" };
 
@@ -221,6 +226,7 @@ export default async function IndicesPage() {
     },
     select: {
       id: true,
+      leaseType: true,
       startDate: true,
       entryDate: true,
       indexType: true,
@@ -249,10 +255,11 @@ export default async function IndicesPage() {
       },
       rentRevisions: {
         orderBy: { effectiveDate: "desc" },
-        take: 1,
+        take: 30,
         select: {
           id: true,
           effectiveDate: true,
+          previousRentHT: true,
           newRentHT: true,
           newIndexValue: true,
           isValidated: true,
@@ -334,24 +341,29 @@ export default async function IndicesPage() {
               .filter(Boolean)
               .join(" ") || "—";
 
-      // Trouver l'indice du trimestre de référence pour la prochaine révision.
-      // Règle : le nouvel indice doit être POSTÉRIEUR à l'année de la base
-      // (baseIndexQuarter), sinon la révision serait vide (base = nouveau).
-      // On prend donc le T{refQuarter} le plus récent avec year > baseYear.
+      // Indice applicable à l'échéance à traiter (même règle que la révision
+      // automatique) : trimestre de référence du bail, année déjà publiée à
+      // l'échéance, et postérieure à l'année de base.
+      const target = lease.indexType
+        ? resolveRevisionTarget({
+            leaseType: lease.leaseType,
+            indexType: lease.indexType,
+            baseIndexQuarter: lease.baseIndexQuarter,
+            nextRevisionDate,
+            revisionFrequency: lease.revisionFrequency ?? 12,
+            now,
+          })
+        : null;
       let referenceIndex: { value: number; quarter: number; year: number } | null = null;
-      if (lease.baseIndexQuarter) {
-        const match = lease.baseIndexQuarter.match(/T(\d)\s*(\d{4})/);
-        if (match) {
-          const refQuarter = parseInt(match[1]);
-          const baseYear = parseInt(match[2]);
-          const targetIndex = allIndices
-            .filter(
-              (i) => i.indexType === lease.indexType && i.quarter === refQuarter && i.year > baseYear
-            )
-            .sort((a, b) => b.year - a.year)[0];
-          if (targetIndex) {
-            referenceIndex = { value: targetIndex.value, quarter: targetIndex.quarter, year: targetIndex.year };
-          }
+      if (target?.reference) {
+        const targetIndex = allIndices.find(
+          (i) =>
+            i.indexType === lease.indexType &&
+            i.quarter === target.reference!.quarter &&
+            i.year === target.reference!.year
+        );
+        if (targetIndex) {
+          referenceIndex = { value: targetIndex.value, quarter: targetIndex.quarter, year: targetIndex.year };
         }
       }
 
@@ -410,7 +422,8 @@ export default async function IndicesPage() {
         baseRentHT: lease.baseRentHT,
         baseIndexValue: lease.baseIndexValue,
         baseIndexQuarter: lease.baseIndexQuarter,
-        nextRevisionDate: nextRevisionDate.toISOString(),
+        // Date d'effet de la révision à préparer (échéance due si retard).
+        nextRevisionDate: (target?.effectiveDate ?? nextRevisionDate).toISOString(),
         statusVariant: effectiveStatusVariant,
         statusLabel: effectiveStatusLabel,
         lastRevisionDate:
@@ -480,6 +493,26 @@ export default async function IndicesPage() {
   const leasesUnderRented = [...leasesWithGap].sort(
     (a, b) => (b.gapAnnualHT ?? 0) - (a.gapAnnualHT ?? 0)
   );
+
+  // Contrôle de cohérence de l'indexation (loyer, indice de base, historique)
+  const integrityIssues = leases
+    .map((lease) => {
+      const issues = checkRevisionIntegrity({
+        currentRentHT: lease.currentRentHT,
+        indexType: lease.indexType,
+        baseIndexValue: lease.baseIndexValue,
+        baseIndexQuarter: lease.baseIndexQuarter,
+        revisionFrequency: lease.revisionFrequency,
+        revisions: lease.rentRevisions.filter((r) => r.isValidated),
+        indices: allIndices.filter((i) => i.indexType === lease.indexType),
+      });
+      const tenantName =
+        lease.tenant.entityType === "PERSONNE_MORALE"
+          ? lease.tenant.companyName ?? "—"
+          : [lease.tenant.firstName, lease.tenant.lastName].filter(Boolean).join(" ") || "—";
+      return { id: lease.id, tenantName, issues };
+    })
+    .filter((l) => l.issues.length > 0);
 
   return (
     <div className="space-y-6">
@@ -836,6 +869,51 @@ export default async function IndicesPage() {
             );
           })}
         </div>
+      )}
+
+      {/* Contrôle de cohérence de l'indexation */}
+      {leases.length > 0 && (
+        <Card
+          className={
+            integrityIssues.length > 0
+              ? "border-amber-200 dark:border-amber-800"
+              : undefined
+          }
+        >
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              {integrityIssues.length > 0 ? (
+                <AlertTriangle className="h-4 w-4 text-amber-600" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 text-[var(--color-status-positive)]" />
+              )}
+              Contrôle de cohérence
+            </CardTitle>
+            <CardDescription>
+              {integrityIssues.length > 0
+                ? `${integrityIssues.length} ${integrityIssues.length > 1 ? "baux à vérifier" : "bail à vérifier"} : indice de base, loyer actuel et historique des révisions`
+                : "Indices de base, loyers actuels et historiques des révisions cohérents"}
+            </CardDescription>
+          </CardHeader>
+          {integrityIssues.length > 0 && (
+            <CardContent>
+              <ul className="space-y-2 text-sm">
+                {integrityIssues.map((l) => (
+                  <li key={l.id}>
+                    <Link href={`/baux/${l.id}`} className="font-medium hover:underline">
+                      {l.tenantName}
+                    </Link>
+                    <ul className="mt-0.5 list-disc pl-5 text-xs text-muted-foreground">
+                      {l.issues.map((issue, i) => (
+                        <li key={`${issue.code}-${i}`}>{issue.message}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+          )}
+        </Card>
       )}
 
       {/* Tableau interactif des révisions */}

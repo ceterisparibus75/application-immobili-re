@@ -217,15 +217,36 @@ export async function createManualRevision(
     if (!lease.baseIndexValue)
       return { success: false, error: "Aucun indice de base défini sur ce bail" };
 
+    let newIndexValue = parsed.data.newIndexValue;
+    let baseIdx = lease.baseIndexValue;
+    const quarterInfo = parseBaseIndexQuarter(parsed.data.newIndexQuarter ?? null);
+    if (quarterInfo && lease.indexType !== "POURCENTAGE_FIXE") {
+      const indexType = lease.indexType as IndexType;
+      const official = await getIndexForReferenceQuarter(indexType, quarterInfo.quarter, quarterInfo.year);
+      if (!official) {
+        return { success: false, error: `Indice ${indexType} T${quarterInfo.quarter} ${quarterInfo.year} introuvable` };
+      }
+      newIndexValue = official.value;
+      if (isHabitationLeaseType(lease.leaseType)) {
+        // Habitation : variation annuelle uniquement (art. 17-1), pas de cumul.
+        const previousYear = await getIndexForReferenceQuarter(indexType, quarterInfo.quarter, quarterInfo.year - 1);
+        if (!previousYear) {
+          return { success: false, error: `Indice ${indexType} T${quarterInfo.quarter} ${quarterInfo.year - 1} introuvable` };
+        }
+        baseIdx = previousYear.value;
+      }
+    }
+
     const newRentHT = calculateNewRent(
       lease.currentRentHT,
-      lease.baseIndexValue,
-      parsed.data.newIndexValue,
+      baseIdx,
+      newIndexValue,
       lease.indexType ?? undefined
     );
 
-    const variationPct = ((parsed.data.newIndexValue - lease.baseIndexValue) / lease.baseIndexValue) * 100;
-    const formula = `${lease.currentRentHT.toFixed(2)} × (${parsed.data.newIndexValue} / ${lease.baseIndexValue}) = ${newRentHT.toFixed(2)} [${variationPct >= 0 ? "+" : ""}${variationPct.toFixed(2)}%]`;
+    const variationPct = ((newIndexValue - baseIdx) / baseIdx) * 100;
+    const quarterLabel = quarterInfo ? ` [T${quarterInfo.quarter} ${quarterInfo.year}]` : "";
+    const formula = `${lease.currentRentHT.toFixed(2)} × (${newIndexValue}${quarterLabel} / ${baseIdx}) = ${newRentHT.toFixed(2)} [${variationPct >= 0 ? "+" : ""}${variationPct.toFixed(2)}%]`;
 
     const revision = await prisma.rentRevision.create({
       data: {
@@ -234,8 +255,8 @@ export async function createManualRevision(
         previousRentHT: lease.currentRentHT,
         newRentHT,
         indexType: lease.indexType,
-        baseIndexValue: lease.baseIndexValue,
-        newIndexValue: parsed.data.newIndexValue,
+        baseIndexValue: baseIdx,
+        newIndexValue,
         formula,
         isValidated: false,
       },

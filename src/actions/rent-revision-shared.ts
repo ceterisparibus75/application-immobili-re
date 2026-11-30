@@ -234,6 +234,41 @@ export function getApplicableIndexYear(indexType: string, quarter: number, revis
   }
 }
 
+/**
+ * Échéance de révision à traiter et trimestre d'indice applicable.
+ * - targetDate : dernière échéance passée si le bail est en retard, sinon la prochaine.
+ * - effectiveDate : bail d'habitation en retard → date du jour (pas de rétroactivité).
+ * - reference : trimestre de référence du bail, année publiée à targetDate ;
+ *   null si aucun trimestre configuré ou si l'indice de base est déjà à jour.
+ */
+export function resolveRevisionTarget(input: {
+  leaseType: string | null | undefined;
+  indexType: string;
+  baseIndexQuarter: string | null;
+  nextRevisionDate: Date;
+  revisionFrequency: number;
+  now?: Date;
+}): {
+  targetDate: Date;
+  effectiveDate: Date;
+  reference: { quarter: number; year: number } | null;
+} {
+  const now = input.now ?? new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const due = getDueRevisionDate(input.nextRevisionDate, input.revisionFrequency, now);
+  const targetDate = due ?? input.nextRevisionDate;
+  const effectiveDate =
+    isHabitationLeaseType(input.leaseType) && targetDate < today ? today : targetDate;
+  const base = parseBaseIndexQuarter(input.baseIndexQuarter);
+  if (!base) return { targetDate, effectiveDate, reference: null };
+  const year = getApplicableIndexYear(input.indexType, base.quarter, targetDate);
+  return {
+    targetDate,
+    effectiveDate,
+    reference: year > base.year ? { quarter: base.quarter, year } : null,
+  };
+}
+
 // ── Rattrapage chaîné année par année ──────────────────────────────────
 
 export interface ChainStep {
@@ -416,4 +451,114 @@ export async function rotateRentStepsForRevision(
       position: nextPosition,
     },
   });
+}
+
+// ── Contrôle de cohérence des révisions ─────────────────────────────────
+
+export interface RevisionIntegrityInput {
+  currentRentHT: number;
+  indexType: string | null;
+  baseIndexValue: number | null;
+  baseIndexQuarter: string | null;
+  revisionFrequency: number | null;
+  /** Révisions validées, tout ordre */
+  revisions: {
+    effectiveDate: Date;
+    previousRentHT: number;
+    newRentHT: number;
+    newIndexValue: number;
+    formula: string | null;
+  }[];
+  /** Indices INSEE du type du bail */
+  indices: { quarter: number; year: number; value: number }[];
+}
+
+export interface RevisionIntegrityIssue {
+  code:
+    | "BASE_INDEX_MISSING"
+    | "BASE_INDEX_MISMATCH"
+    | "RENT_MISMATCH"
+    | "LAST_INDEX_MISMATCH"
+    | "CHAIN_BROKEN"
+    | "DUPLICATE_REVISION"
+    | "INDEX_NOT_PUBLISHED";
+  message: string;
+}
+
+const EPS_RENT = 0.011;
+const EPS_INDEX = 0.005;
+const fmtDate = (d: Date) => d.toLocaleDateString("fr-FR");
+
+/**
+ * Vérifie la cohérence de l'indexation d'un bail : indice de base conforme
+ * à l'INSEE, loyer actuel = dernière révision, historique chaîné, pas de
+ * doublon, pas d'indice utilisé avant sa publication.
+ */
+export function checkRevisionIntegrity(input: RevisionIntegrityInput): RevisionIntegrityIssue[] {
+  const issues: RevisionIntegrityIssue[] = [];
+  if (!input.indexType || input.indexType === "POURCENTAGE_FIXE") return issues;
+
+  const base = parseBaseIndexQuarter(input.baseIndexQuarter);
+  if (input.baseIndexValue == null || !base) {
+    issues.push({ code: "BASE_INDEX_MISSING", message: "Indice ou trimestre de référence non renseigné" });
+  } else {
+    const official = input.indices.find((i) => i.quarter === base.quarter && i.year === base.year);
+    if (official && Math.abs(official.value - input.baseIndexValue) > EPS_INDEX) {
+      issues.push({
+        code: "BASE_INDEX_MISMATCH",
+        message: `Indice de base ${input.baseIndexValue} ≠ valeur INSEE ${input.indexType} T${base.quarter} ${base.year} (${official.value})`,
+      });
+    }
+  }
+
+  const revisions = [...input.revisions].sort((a, b) => a.effectiveDate.getTime() - b.effectiveDate.getTime());
+  const last = revisions[revisions.length - 1];
+  if (last) {
+    if (Math.abs(last.newRentHT - input.currentRentHT) > EPS_RENT) {
+      issues.push({
+        code: "RENT_MISMATCH",
+        message: `Loyer actuel ${input.currentRentHT.toFixed(2)} ≠ dernière révision du ${fmtDate(last.effectiveDate)} (${last.newRentHT.toFixed(2)})`,
+      });
+    }
+    if (input.baseIndexValue != null && Math.abs(last.newIndexValue - input.baseIndexValue) > EPS_INDEX) {
+      issues.push({
+        code: "LAST_INDEX_MISMATCH",
+        message: `Indice de base ${input.baseIndexValue} ≠ indice de la dernière révision (${last.newIndexValue})`,
+      });
+    }
+  }
+
+  const freq = input.revisionFrequency && input.revisionFrequency > 0 ? input.revisionFrequency : 12;
+  const minGapMs = (freq - 2) * 30 * 86_400_000;
+  for (let i = 1; i < revisions.length; i++) {
+    const prev = revisions[i - 1];
+    const cur = revisions[i];
+    if (Math.abs(cur.previousRentHT - prev.newRentHT) > EPS_RENT) {
+      issues.push({
+        code: "CHAIN_BROKEN",
+        message: `Révision du ${fmtDate(cur.effectiveDate)} part de ${cur.previousRentHT.toFixed(2)} au lieu de ${prev.newRentHT.toFixed(2)}`,
+      });
+    }
+    if (cur.effectiveDate.getTime() - prev.effectiveDate.getTime() < minGapMs) {
+      issues.push({
+        code: "DUPLICATE_REVISION",
+        message: `Révisions rapprochées le ${fmtDate(prev.effectiveDate)} et le ${fmtDate(cur.effectiveDate)}`,
+      });
+    }
+  }
+
+  for (const r of revisions) {
+    const m = r.formula?.match(/\[T([1-4]) (\d{4})\]/);
+    if (!m) continue;
+    const quarter = Number(m[1]);
+    const year = Number(m[2]);
+    if (getApplicableIndexYear(input.indexType, quarter, r.effectiveDate) < year) {
+      issues.push({
+        code: "INDEX_NOT_PUBLISHED",
+        message: `Révision du ${fmtDate(r.effectiveDate)} utilise T${quarter} ${year}, non publié à cette date`,
+      });
+    }
+  }
+
+  return issues;
 }
