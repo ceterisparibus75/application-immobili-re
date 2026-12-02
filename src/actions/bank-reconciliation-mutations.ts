@@ -11,6 +11,7 @@ import {
 } from "@/lib/accounting-period";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
+import type { InvoiceStatus } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/actions/invoice";
 import { runAfterResponse } from "@/lib/after-response";
 import {
@@ -333,9 +334,43 @@ export async function unreconcile(
             reconciliations: { select: { id: true } },
           },
         },
+        payment: {
+          select: {
+            id: true,
+            createdAt: true,
+            invoice: {
+              select: {
+                id: true,
+                tenantId: true,
+                status: true,
+                totalTTC: true,
+                dueDate: true,
+                sentAt: true,
+                isThirdPartyManaged: true,
+                expectedNetAmount: true,
+              },
+            },
+            reconciliations: { select: { id: true } },
+          },
+        },
       },
     });
     if (!reconciliation) return { success: false, error: "Rapprochement introuvable" };
+
+    // Paiement créé par le rapprochement lui-même (« Rapprocher avec une
+    // facture » / ventilation) : il n'a pas d'écriture client propre
+    // (payment:<id>) et a été créé en même temps que le lien. L'annulation
+    // doit alors le supprimer, sinon la facture reste considérée comme payée.
+    // Un paiement saisi à la main puis rapproché est conservé.
+    const payment = reconciliation.payment;
+    const ownPaymentEntry = await prisma.journalEntry.findFirst({
+      where: { societyId, reference: `payment:${payment.id}` },
+      select: { id: true },
+    });
+    const createdWithReconciliation =
+      Math.abs(payment.createdAt.getTime() - reconciliation.createdAt.getTime()) < 120_000;
+    const deleteAutoPayment =
+      !ownPaymentEntry && createdWithReconciliation && payment.reconciliations.length <= 1;
 
     const linkedJournalEntry = reconciliation.transaction.journalEntry;
     if (linkedJournalEntry) {
@@ -357,10 +392,37 @@ export async function unreconcile(
 
     await prisma.$transaction(async (tx) => {
       await tx.bankReconciliation.delete({ where: { id: reconciliationId } });
-      await tx.payment.update({
-        where: { id: reconciliation.paymentId },
-        data: { isReconciled: false },
-      });
+      if (deleteAutoPayment) {
+        await tx.payment.delete({ where: { id: payment.id } });
+        const invoice = payment.invoice;
+        const remaining = await tx.payment.findMany({
+          where: { invoiceId: invoice.id },
+          select: { amount: true },
+        });
+        const paid = remaining.reduce((sum, p) => sum + p.amount, 0);
+        const target =
+          invoice.isThirdPartyManaged && invoice.expectedNetAmount
+            ? invoice.expectedNetAmount
+            : invoice.totalTTC;
+        const status: InvoiceStatus =
+          paid >= target - 0.01
+            ? "PAYE"
+            : paid > 0.01
+              ? "PARTIELLEMENT_PAYE"
+              : invoice.dueDate < new Date()
+                ? "EN_RETARD"
+                : invoice.sentAt
+                  ? "ENVOYEE"
+                  : "VALIDEE";
+        if (status !== invoice.status) {
+          await tx.invoice.update({ where: { id: invoice.id }, data: { status } });
+        }
+      } else {
+        await tx.payment.update({
+          where: { id: reconciliation.paymentId },
+          data: { isReconciled: false },
+        });
+      }
 
       if (!hasOtherReconciliations) {
         await tx.bankTransaction.update({
@@ -386,6 +448,11 @@ export async function unreconcile(
       action: "DELETE",
       entity: "BankReconciliation",
       entityId: reconciliationId,
+      details: {
+        paymentId: payment.id,
+        invoiceId: payment.invoice.id,
+        paymentDeleted: deleteAutoPayment,
+      },
     });
 
     revalidatePath(`/banque/${reconciliation.transaction.bankAccountId}/rapprochement`);
