@@ -477,8 +477,25 @@ describe("manualReconcile", () => {
 describe("unreconcile", () => {
   const buildReconciliation = () => ({
     id: RECONCIL_ID,
+    createdAt: new Date("2026-11-20T10:00:00Z"),
     transactionId: TX_ID,
     paymentId: PAYMENT_ID,
+    // Paiement saisi à la main avant le rapprochement : conservé à l'annulation
+    payment: {
+      id: PAYMENT_ID,
+      createdAt: new Date("2026-11-01T10:00:00Z"),
+      invoice: {
+        id: "inv-unreconcile",
+        tenantId: null,
+        status: "PAYE",
+        totalTTC: 1337.03,
+        dueDate: new Date("2026-12-01T00:00:00Z"),
+        sentAt: new Date("2026-11-25T00:00:00Z"),
+        isThirdPartyManaged: false,
+        expectedNetAmount: null,
+      },
+      reconciliations: [{ id: RECONCIL_ID }],
+    },
     transaction: {
       bankAccountId: ACCOUNT_ID,
       journalEntryId: null,
@@ -523,6 +540,72 @@ describe("unreconcile", () => {
     expect(createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: "DELETE", entity: "BankReconciliation" })
     );
+  });
+
+  it("conserve un paiement saisi à la main (marqué non rapproché)", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+    expect(r.success).toBe(true);
+    expect(prismaMock.payment.delete).not.toHaveBeenCalled();
+    expect(prismaMock.payment.update).toHaveBeenCalledWith({
+      where: { id: PAYMENT_ID },
+      data: { isReconciled: false },
+    });
+  });
+
+  it("supprime le paiement créé par le rapprochement et rouvre la facture", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    const base = buildReconciliation();
+    prismaMock.bankReconciliation.findFirst.mockResolvedValue({
+      ...base,
+      payment: { ...base.payment, createdAt: new Date("2026-11-20T10:00:01Z") },
+    } as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findMany.mockResolvedValue([] as never);
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.payment.delete).toHaveBeenCalledWith({ where: { id: PAYMENT_ID } });
+    expect(prismaMock.payment.update).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith({
+      where: { id: "inv-unreconcile" },
+      data: { status: expect.stringMatching(/^(EN_RETARD|ENVOYEE)$/) },
+    });
+  });
+
+  it("paiement auto supprimé : facture partiellement payée par un autre règlement", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    const base = buildReconciliation();
+    prismaMock.bankReconciliation.findFirst.mockResolvedValue({
+      ...base,
+      payment: { ...base.payment, createdAt: base.createdAt },
+    } as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findMany.mockResolvedValue([{ amount: 500 }] as never);
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith({
+      where: { id: "inv-unreconcile" },
+      data: { status: "PARTIELLEMENT_PAYE" },
+    });
+  });
+
+  it("garde le paiement s'il a sa propre écriture client", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    const base = buildReconciliation();
+    prismaMock.bankReconciliation.findFirst.mockResolvedValue({
+      ...base,
+      payment: { ...base.payment, createdAt: base.createdAt },
+    } as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "je-payment" } as never);
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.payment.delete).not.toHaveBeenCalled();
   });
 
   it("supprime l'écriture BQUE brouillon liée lors du dérapprochement", async () => {
