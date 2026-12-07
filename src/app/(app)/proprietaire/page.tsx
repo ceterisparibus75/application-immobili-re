@@ -192,12 +192,12 @@ export default async function ProprietaireDashboardPage({
             {data.kpis.grossYield !== null ? "Rendement brut" : "Trésorerie"}
           </p>
           <p className="text-2xl font-semibold tabular-nums text-[var(--color-brand-deep)]">
-            {data.kpis.grossYield !== null ? `${data.kpis.grossYield.toFixed(1)}%` : fmt(data.kpis.availableCash)}
+            {data.kpis.grossYield !== null ? `${data.kpis.grossYield.toFixed(1).replace(".", ",")} %` : fmt(data.kpis.availableCash)}
           </p>
           {data.kpis.expiringLeaseCount > 0 ? (
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--color-status-caution)] bg-[var(--color-status-caution-bg)] px-1.5 py-0.5 rounded-full mt-1.5">
               <Calendar className="h-3 w-3" />
-              {data.kpis.expiringLeaseCount} bail expirant sous 90j
+              {data.kpis.expiringLeaseCount} {data.kpis.expiringLeaseCount > 1 ? "baux expirant" : "bail expirant"} sous 90j
             </span>
           ) : (
             <p className="text-[10px] text-muted-foreground mt-1">aucun bail expirant</p>
@@ -523,7 +523,7 @@ export default async function ProprietaireDashboardPage({
                   <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
                     <span className="text-sm text-[var(--color-brand-deep)]">Rendement brut</span>
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.grossYield.toFixed(1)}%</span>
+                      <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.grossYield.toFixed(1).replace(".", ",")} %</span>
                       <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.grossYield >= 5 ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : data.kpis.grossYield >= 3 ? "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]" : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]"}`}>
                         {data.kpis.grossYield >= 5 ? "Bon" : data.kpis.grossYield >= 3 ? "Moyen" : "Faible"}
                       </span>

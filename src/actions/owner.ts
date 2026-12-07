@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
+import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 
 export type OwnerSocietySummary = {
   id: string;
@@ -133,7 +134,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
 
     const [
-      buildings, lots, activeLeases, monthRevAgg, overdueInvoices,
+      buildings, lots, activeLeases, monthRevAgg,
       bankAccounts, loans, allOverdue, expiringLeasesRaw, rentAgg, chargeAgg,
       amortizationLines,
     ] = await Promise.all([
@@ -172,16 +173,6 @@ const _fetchOwnerAnalyticsData = unstable_cache(
         },
         _sum: { totalTTC: true },
       }),
-      prisma.invoice.groupBy({
-        by: ["societyId"],
-        where: {
-          societyId: { in: ids },
-          invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-          status: { in: ["EN_ATTENTE", "PARTIELLEMENT_PAYE", "EN_RETARD"] },
-          dueDate: { lt: now },
-        },
-        _sum: { totalTTC: true },
-      }),
       prisma.bankAccount.findMany({
         where: { societyId: { in: ids }, isActive: true },
         select: { societyId: true, currentBalance: true },
@@ -213,7 +204,11 @@ const _fetchOwnerAnalyticsData = unstable_cache(
           status: { in: ["EN_ATTENTE", "PARTIELLEMENT_PAYE", "EN_RETARD"] },
           dueDate: { lt: now },
         },
-        select: { dueDate: true, totalTTC: true },
+        select: {
+          societyId: true, dueDate: true, totalTTC: true,
+          isThirdPartyManaged: true, expectedNetAmount: true,
+          payments: { select: { amount: true } },
+        },
       }),
       prisma.lease.findMany({
         where: {
@@ -285,7 +280,10 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     }
     const leaseMap = new Map(activeLeases.map((l) => [l.societyId, l._count.id]));
     const revMap = new Map(monthRevAgg.map((r) => [r.societyId, r._sum.totalTTC ?? 0]));
-    const overdueMap = new Map(overdueInvoices.map((o) => [o.societyId, o._sum.totalTTC ?? 0]));
+    const overdueMap = new Map<string, number>();
+    for (const inv of allOverdue) {
+      overdueMap.set(inv.societyId, (overdueMap.get(inv.societyId) ?? 0) + invoiceOutstanding(inv));
+    }
     const rentMap = new Map(rentAgg.map((r) => [r.societyId, r._sum.currentRentHT ?? 0]));
 
     const cashMap = new Map<string, number>();
@@ -333,7 +331,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     const buckets = { lt30: 0, lt60: 0, lt90: 0, gt90: 0 };
     for (const inv of allOverdue) {
       const days = Math.floor((now.getTime() - new Date(inv.dueDate).getTime()) / (1000 * 60 * 60 * 24));
-      const amt = Number(inv.totalTTC);
+      const amt = invoiceOutstanding(inv);
       if (days < 30) buckets.lt30 += amt;
       else if (days < 60) buckets.lt60 += amt;
       else if (days < 90) buckets.lt90 += amt;

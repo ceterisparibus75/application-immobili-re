@@ -5,6 +5,7 @@ import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { unstable_cache } from "next/cache";
 import { buildLenderMapping } from "@/lib/utils";
+import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import {
   annualizeRent,
   calculateHhi,
@@ -122,7 +123,10 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
         { status: "PARTIELLEMENT_PAYE", dueDate: { lt: now } },
       ],
     },
-    select: { totalTTC: true, dueDate: true },
+    select: {
+      totalTTC: true, dueDate: true, isThirdPartyManaged: true, expectedNetAmount: true,
+      payments: { select: { amount: true } },
+    },
   });
   const buildingsForPatrimonyPromise = prisma.building.findMany({
     where: { societyId: { in: societyIds } },
@@ -179,7 +183,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     _sum: { currentBalance: true },
   });
   const expiringLeaseCountPromise = prisma.lease.count({
-    where: { societyId: { in: societyIds }, status: "EN_COURS", endDate: { lte: in90Days } },
+    where: { societyId: { in: societyIds }, status: "EN_COURS", endDate: { gte: now, lte: in90Days } },
   });
   const activeLeasesForRentPromise = prisma.lease.findMany({
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
@@ -335,9 +339,9 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
       const days = Math.floor((now.getTime() - new Date(inv.dueDate).getTime()) / 86400000);
       return days >= min && days < max;
     });
-    return { label, count: bucket.length, amount: bucket.reduce((s, i) => s + i.totalTTC, 0) };
+    return { label, count: bucket.length, amount: bucket.reduce((s, i) => s + invoiceOutstanding(i), 0) };
   });
-  const totalOverdueAmount = overdueInvoices.reduce((s, i) => s + i.totalTTC, 0);
+  const totalOverdueAmount = Math.round(overdueInvoices.reduce((s, i) => s + invoiceOutstanding(i), 0) * 100) / 100;
 
   // 5. Évolution patrimoine (cumul par date d'acquisition)
   const valuationMap = new Map<string, number>();
