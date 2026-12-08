@@ -6,18 +6,17 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   AlertTriangle,
-  ArrowRight,
   BellOff,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronRight,
   Clock,
   FileWarning,
   Hourglass,
   Loader2,
-  MoreHorizontal,
   Play,
-  RefreshCw,
+  Receipt,
   ShieldAlert,
   Sparkles,
   X,
@@ -25,8 +24,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -35,22 +32,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import {
-  createManualRevision,
-  recalculateRevision,
-  rejectRevision,
-  renounceRevision,
-  validateRevision,
-} from "@/actions/rent-revision";
-import { getRevisionInvoiceImpact } from "@/actions/revision-invoice-impact";
+import { createManualRevision, validateRevision } from "@/actions/rent-revision";
+import { getRevisionInvoiceImpact, type RevisionInvoiceImpact } from "@/actions/revision-invoice-impact";
+import type { SocietyRevisionItem } from "@/actions/rent-revision-list";
+import { RevisionCard } from "@/components/revisions/revision-card";
+import { RevisionInvoiceImpactDialog, changedImpactItems } from "@/components/revisions/revision-invoice-impact-dialog";
 import {
   INDEXATION_CATEGORIES,
   INDEXATION_CATEGORY_LABELS,
@@ -120,17 +107,16 @@ function hasDetails(row: IndexationRow): boolean {
   );
 }
 
-type DialogState =
-  | { type: "generate"; row: IndexationRow }
-  | { type: "validate"; row: IndexationRow }
-  | { type: "reject"; row: IndexationRow }
-  | { type: "renounce"; row: IndexationRow }
-  | { type: "bulk" }
-  | null;
+type DialogState = { type: "generate"; row: IndexationRow } | { type: "bulk" } | null;
 
 interface IndexationTrackerProps {
   societyId: string;
   rows: IndexationRow[];
+  /**
+   * Révisions à traiter (propositions en attente, révisions validées non
+   * notifiées), au format des composants partagés de /baux/revisions.
+   */
+  revisions: SocietyRevisionItem[];
   counts: Record<IndexationCategory, number>;
   canEdit: boolean;
   initialFilter: IndexationCategory | null;
@@ -150,16 +136,27 @@ function impactLabel(r: BulkValidationResult): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-export function IndexationTracker({ societyId, rows, counts, canEdit, initialFilter }: IndexationTrackerProps) {
+/** Révision traitée depuis la ligne : proposition en attente, ou dernière validée à notifier. */
+function rowRevisionId(row: IndexationRow): string | null {
+  if (row.pending) return row.pending.id;
+  if (row.categories.includes("VALIDATED_UNNOTIFIED") && row.lastValidated) return row.lastValidated.id;
+  return null;
+}
+
+export function IndexationTracker({ societyId, rows, revisions, counts, canEdit, initialFilter }: IndexationTrackerProps) {
   const router = useRouter();
   const [filter, setFilter] = useState<IndexationCategory | null>(initialFilter);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
-  const [reason, setReason] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [bulkImpacts, setBulkImpacts] = useState<Map<string, RevisionInvoiceImpact>>(new Map());
+  const [impactView, setImpactView] = useState<RevisionInvoiceImpact | null>(null);
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   const [bulkResults, setBulkResults] = useState<BulkValidationResult[] | null>(null);
+
+  const revisionById = useMemo(() => new Map(revisions.map((r) => [r.id, r])), [revisions]);
 
   const visibleRows = useMemo(
     () => (filter ? rows.filter((r) => r.categories.includes(filter)) : rows),
@@ -193,80 +190,39 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
     });
   }
 
-  function openDialog(state: DialogState) {
-    setReason("");
-    setDialog(state);
-  }
-
-  async function notifyImpact(revisionId: string, leaseId: string) {
-    const impact = await getRevisionInvoiceImpact(societyId, revisionId);
-    if (!impact.success || !impact.data) return;
-    const drafts = impact.data.recalculable.length;
-    const issued = impact.data.validatedUnsent.length + impact.data.toRegularize.length;
-    if (drafts + issued === 0) return;
-    const parts: string[] = [];
-    if (drafts > 0) parts.push(`${drafts} brouillon${drafts > 1 ? "s" : ""} à recalculer`);
-    if (issued > 0) parts.push(`${issued} facture${issued > 1 ? "s" : ""} émise${issued > 1 ? "s" : ""} à régulariser`);
-    toast.warning(`Facturation impactée : ${parts.join(", ")}`, {
-      action: { label: "Fiche bail", onClick: () => router.push(`/baux/${leaseId}`) },
-      duration: 10000,
+  function toggleExpanded(leaseId: string) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(leaseId)) next.delete(leaseId);
+      else next.add(leaseId);
+      return next;
     });
   }
 
-  async function run<T>(key: string, fn: () => Promise<{ success: boolean; data?: T; error?: string }>, success: (data: T | undefined) => string) {
-    setBusy(key);
+  async function confirmGenerate(row: IndexationRow) {
+    setBusy(`gen-${row.leaseId}`);
     setDialog(null);
     try {
-      const result = await fn();
+      const result = await createManualRevision(societyId, {
+        leaseId: row.leaseId,
+        ...(row.referenceQuarter ? { newIndexQuarter: row.referenceQuarter } : {}),
+      });
       if (result.success) {
-        toast.success(success(result.data));
+        toast.success(
+          result.data?.autoValidated ? "Échéance enregistrée sans variation de loyer" : "Révision préparée — en attente de validation",
+        );
+        // La proposition s'affiche dépliée pour être validée sans changer de page.
+        if (!result.data?.autoValidated) setExpanded((prev) => new Set(prev).add(row.leaseId));
         router.refresh();
-        return result.data ?? null;
+      } else {
+        toast.error(result.error ?? "Opération impossible");
       }
-      toast.error(result.error ?? "Opération impossible");
     } catch (err) {
       console.error("[IndexationTracker]", err);
       toast.error("Erreur inattendue, réessayez");
     } finally {
       setBusy(null);
     }
-    return null;
-  }
-
-  async function confirmGenerate(row: IndexationRow) {
-    await run(
-      `gen-${row.leaseId}`,
-      () => createManualRevision(societyId, { leaseId: row.leaseId, ...(row.referenceQuarter ? { newIndexQuarter: row.referenceQuarter } : {}) }),
-      (data) => (data?.autoValidated ? "Échéance enregistrée sans variation de loyer" : "Révision préparée — en attente de validation"),
-    );
-  }
-
-  async function confirmValidate(row: IndexationRow) {
-    if (!row.pending) return;
-    const revisionId = row.pending.id;
-    const data = await run(
-      `val-${revisionId}`,
-      () => validateRevision(societyId, revisionId),
-      (d) => (d ? `Loyer mis à jour : ${formatCurrency(d.newRentHT)} HT au ${formatDate(d.effectiveDate)}` : "Révision validée"),
-    );
-    if (data) await notifyImpact(revisionId, row.leaseId);
-  }
-
-  async function confirmClose(row: IndexationRow, kind: "reject" | "renounce") {
-    if (!row.pending) return;
-    const revisionId = row.pending.id;
-    const motif = reason.trim() || null;
-    await run(
-      `${kind}-${revisionId}`,
-      () => (kind === "reject" ? rejectRevision(societyId, revisionId, motif) : renounceRevision(societyId, revisionId, motif)),
-      () => (kind === "reject" ? "Révision rejetée — l'échéance est marquée comme traitée" : "Renonciation enregistrée"),
-    );
-  }
-
-  async function doRecalculate(row: IndexationRow) {
-    if (!row.pending) return;
-    const revisionId = row.pending.id;
-    await run(`recalc-${revisionId}`, () => recalculateRevision(societyId, revisionId), () => "Proposition recalculée sur le loyer actuel");
   }
 
   async function confirmBulk() {
@@ -275,12 +231,22 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
     setBulkRunning(true);
     setBulkResults(null);
     setBulkProgress({ done: 0, total: items.length });
+    const impacts = new Map<string, RevisionInvoiceImpact>();
     try {
       const results = await runSequentialValidation(items, {
         validate: (id) => validateRevision(societyId, id),
-        impact: (id) => getRevisionInvoiceImpact(societyId, id),
+        // Seules les factures dont le montant change réellement sont comptées
+        // (même règle que le dialogue d'impact de la validation unitaire).
+        impact: async (id) => {
+          const res = await getRevisionInvoiceImpact(societyId, id);
+          if (!res.success || !res.data) return { success: false, error: res.error };
+          const changed = changedImpactItems(res.data);
+          if (changed.total > 0) impacts.set(id, res.data);
+          return { success: true, data: changed };
+        },
         onProgress: (done, total) => setBulkProgress({ done, total }),
       });
+      setBulkImpacts(impacts);
       setBulkResults(results);
       const summary = summarizeBulkValidation(results);
       if (summary.succeeded > 0) toast.success(`${summary.succeeded} révision${summary.succeeded > 1 ? "s" : ""} validée${summary.succeeded > 1 ? "s" : ""}`);
@@ -405,8 +371,9 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
   }
 
   function rowActions(row: IndexationRow, compact = false) {
-    const pending = row.pending;
-    const isBusy = busy !== null && (busy.endsWith(row.leaseId) || (pending !== null && busy.endsWith(pending.id)));
+    const revisionId = rowRevisionId(row);
+    const revision = revisionId ? revisionById.get(revisionId) : undefined;
+    const isOpen = expanded.has(row.leaseId);
     const fiche = (
       <Button variant="ghost" size="sm" asChild className="h-8 px-2">
         <Link href={`/baux/${row.leaseId}`} aria-label={`Fiche bail ${row.tenantName}`}>
@@ -414,66 +381,49 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
         </Link>
       </Button>
     );
-    if (!canEdit) return fiche;
-    if (isBusy) {
+    if (busy === `gen-${row.leaseId}`) {
       return <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Traitement en cours" />;
     }
     return (
       <div className={cn("flex items-center gap-1", compact ? "flex-wrap" : "justify-end")}>
-        {row.canGenerate && (
-          <Button size="sm" className="h-8 gap-1" onClick={() => openDialog({ type: "generate", row })}>
+        {canEdit && row.canGenerate && (
+          <Button size="sm" className="h-8 gap-1" onClick={() => setDialog({ type: "generate", row })}>
             <Play className="h-3.5 w-3.5" />
             {row.blockReason?.code === "NO_CHANGE" ? "Enregistrer" : "Générer"}
           </Button>
         )}
-        {pending && !pending.isStale && (
-          <Button size="sm" className="h-8 gap-1" onClick={() => openDialog({ type: "validate", row })}>
-            <Check className="h-3.5 w-3.5" />
-            Valider
-          </Button>
-        )}
-        {pending?.isStale && (
-          <Button size="sm" variant="outline" className="h-8 gap-1" onClick={() => doRecalculate(row)}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Recalculer
-          </Button>
-        )}
-        {row.categories.includes("VALIDATED_UNNOTIFIED") && (
-          <Button size="sm" variant="outline" className="h-8 gap-1" asChild>
-            <Link href={`/baux/${row.leaseId}`}>
+        {revision && (
+          <Button
+            size="sm"
+            variant={row.pending && !isOpen ? "default" : "outline"}
+            className="h-8 gap-1"
+            onClick={() => toggleExpanded(row.leaseId)}
+            aria-expanded={isOpen}
+          >
+            {isOpen ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : row.pending ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
               <BellOff className="h-3.5 w-3.5" />
-              Notifier
-            </Link>
+            )}
+            {row.pending ? (row.pending.isStale ? "Recalculer" : "Traiter") : "Notifier"}
           </Button>
         )}
-        {pending ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 px-2" aria-label="Autres actions">
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => openDialog({ type: "reject", row })}>
-                <X className="mr-2 h-4 w-4" />
-                Rejeter…
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openDialog({ type: "renounce", row })}>
-                <BellOff className="mr-2 h-4 w-4" />
-                Renoncer…
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link href={`/baux/${row.leaseId}`}>
-                  <ArrowRight className="mr-2 h-4 w-4" />
-                  Fiche bail
-                </Link>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          fiche
-        )}
+        {fiche}
+      </div>
+    );
+  }
+
+  /** Révision dépliée : carte partagée avec /baux/revisions et la fiche bail. */
+  function revisionPanel(row: IndexationRow) {
+    if (!expanded.has(row.leaseId)) return null;
+    const revisionId = rowRevisionId(row);
+    const revision = revisionId ? revisionById.get(revisionId) : undefined;
+    if (!revision) return null;
+    return (
+      <div className="rounded-lg border bg-background px-3">
+        <RevisionCard revision={revision} societyId={societyId} canEdit={canEdit} />
       </div>
     );
   }
@@ -492,7 +442,7 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
 
   // ── Rendu ──
 
-  const dialogRow = dialog && dialog.type !== "bulk" ? dialog.row : null;
+  const dialogRow = dialog?.type === "generate" ? dialog.row : null;
 
   return (
     <div className="space-y-4">
@@ -617,6 +567,7 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
                 {categoryBadges(row)}
                 {rowDetails(row)}
                 {rowActions(row, true)}
+                {revisionPanel(row)}
               </li>
             ))}
           </ul>
@@ -678,73 +629,6 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
             </>
           )}
 
-          {dialog?.type === "validate" && dialogRow?.pending && (
-            <>
-              <DialogHeader>
-                <DialogTitle>Valider la révision</DialogTitle>
-                <DialogDescription>
-                  {dialogRow.tenantName} — {dialogRow.lotLabel}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-3 text-sm">
-                <div className="flex items-center justify-center gap-3 rounded-lg bg-muted/50 p-3 tabular-nums">
-                  <span>{formatCurrency(dialogRow.pending.previousRentHT)}</span>
-                  <ArrowRight className="h-4 w-4 text-muted-foreground" />
-                  <span className="font-semibold text-primary">{formatCurrency(dialogRow.pending.newRentHT)}</span>
-                </div>
-                <p>
-                  Effet au <strong>{formatDate(dialogRow.pending.effectiveDate)}</strong>
-                  {dialogRow.regime === "LOI_1989" || dialogRow.regime === "REVISION_TRIENNALE"
-                    ? " au plus tôt — jamais avant la demande au locataire (date de notification ou, à défaut, de validation)."
-                    : "."}
-                </p>
-                {dialogRow.pending.formula && <p className="break-words font-mono text-xs text-muted-foreground">{dialogRow.pending.formula}</p>}
-                <p className="text-xs text-muted-foreground">Le loyer du bail est mis à jour immédiatement. Les brouillons de facture impactés vous seront signalés.</p>
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setDialog(null)}>
-                  Annuler
-                </Button>
-                <Button onClick={() => confirmValidate(dialogRow)}>Valider</Button>
-              </DialogFooter>
-            </>
-          )}
-
-          {(dialog?.type === "reject" || dialog?.type === "renounce") && dialogRow?.pending && (
-            <>
-              <DialogHeader>
-                <DialogTitle>{dialog.type === "reject" ? "Rejeter la révision" : "Renoncer à la révision"}</DialogTitle>
-                <DialogDescription>
-                  {dialogRow.tenantName} — {formatCurrency(dialogRow.pending.previousRentHT)} → {formatCurrency(dialogRow.pending.newRentHT)}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">
-                  {dialog.type === "reject"
-                    ? "La proposition est conservée avec le motif et l'échéance est considérée comme traitée : elle ne sera pas reproposée."
-                    : "La renonciation du bailleur est enregistrée (ex. habitation non réclamée dans l'année) et l'échéance est considérée comme traitée."}
-                </p>
-                <Label htmlFor="revision-reason">Motif</Label>
-                <Textarea
-                  id="revision-reason"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  maxLength={1000}
-                  rows={3}
-                  placeholder={dialog.type === "reject" ? "Ex. indice erroné, geste commercial…" : "Ex. révision non réclamée dans le délai d'un an"}
-                />
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setDialog(null)}>
-                  Annuler
-                </Button>
-                <Button variant="destructive" onClick={() => confirmClose(dialogRow, dialog.type === "reject" ? "reject" : "renounce")}>
-                  {dialog.type === "reject" ? "Rejeter" : "Renoncer"}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-
           {dialog?.type === "bulk" && (
             <>
               <DialogHeader>
@@ -792,7 +676,8 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
                     <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
                       Facturation impactée sur {bulkSummary.leasesWithImpact.length} bail{bulkSummary.leasesWithImpact.length > 1 ? "x" : ""} :{" "}
                       {bulkSummary.drafts} brouillon{bulkSummary.drafts > 1 ? "s" : ""} à recalculer
-                      {bulkSummary.issuedInvoices > 0 ? `, ${bulkSummary.issuedInvoices} facture${bulkSummary.issuedInvoices > 1 ? "s" : ""} émise${bulkSummary.issuedInvoices > 1 ? "s" : ""} à régulariser` : ""}. Ouvrez la fiche bail pour traiter.
+                      {bulkSummary.issuedInvoices > 0 ? `, ${bulkSummary.issuedInvoices} facture${bulkSummary.issuedInvoices > 1 ? "s" : ""} émise${bulkSummary.issuedInvoices > 1 ? "s" : ""} à régulariser` : ""}. Cliquez sur « Impact » pour recalculer les
+                      brouillons ou voir les factures à régulariser.
                     </p>
                   )}
                   <ul className="max-h-64 divide-y overflow-y-auto rounded-lg border">
@@ -807,9 +692,26 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
                             )}
                             <span className="truncate">{r.tenantName}</span>
                           </span>
-                          <Link href={`/baux/${r.leaseId}`} className="shrink-0 text-xs text-primary hover:underline">
-                            Fiche bail
-                          </Link>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {bulkImpacts.has(r.revisionId) && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-6 gap-1 px-2 text-xs"
+                                onClick={() => {
+                                  // Le récapitulatif est rouvert à la fermeture du dialogue d'impact.
+                                  setImpactView(bulkImpacts.get(r.revisionId) ?? null);
+                                  setDialog(null);
+                                }}
+                              >
+                                <Receipt className="h-3 w-3" />
+                                Impact
+                              </Button>
+                            )}
+                            <Link href={`/baux/${r.leaseId}`} className="text-xs text-primary hover:underline">
+                              Fiche bail
+                            </Link>
+                          </span>
                         </div>
                         {r.ok ? (
                           <p className="pl-6 text-xs text-muted-foreground">
@@ -845,6 +747,18 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
           )}
         </DialogContent>
       </Dialog>
+
+      <RevisionInvoiceImpactDialog
+        societyId={societyId}
+        impact={impactView}
+        open={impactView !== null}
+        onOpenChange={(open) => {
+          if (open) return;
+          setImpactView(null);
+          if (bulkResults) setDialog({ type: "bulk" });
+        }}
+        onRecalculated={() => router.refresh()}
+      />
     </div>
   );
 
@@ -898,6 +812,14 @@ export function IndexationTracker({ societyId, rows, counts, canEdit, initialFil
             <td />
             <td colSpan={6} className="pb-3 pr-3">
               {details}
+            </td>
+          </tr>
+        )}
+        {expanded.has(row.leaseId) && (
+          <tr className={highlight}>
+            <td />
+            <td colSpan={6} className="pb-3 pr-3">
+              {revisionPanel(row)}
             </td>
           </tr>
         )}

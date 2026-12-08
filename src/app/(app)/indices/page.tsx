@@ -11,6 +11,7 @@ import { formatDate } from "@/lib/utils";
 import { loadIndexationDashboard } from "@/lib/indexation-dashboard";
 import { categoryFromSlug } from "@/lib/indexation-labels";
 import { getEstimatedReleaseDate } from "@/lib/insee-release";
+import { getSocietyRevisions } from "@/actions/rent-revision-list";
 import type { IndexType } from "@/generated/prisma/client";
 import { IndexationTracker } from "./_components/indexation-tracker";
 import { RevisionCalendarCard } from "./_components/revision-calendar";
@@ -62,6 +63,21 @@ export default async function IndicesPage({
   const now = new Date();
   const data = await loadIndexationDashboard(societyId, { now });
   const { rows, counts, calendar } = data;
+
+  // Révisions traitables depuis le suivi (propositions, validées à notifier),
+  // chargées au format des composants partagés RevisionCard / RevisionActions.
+  const actionableRevisionIds = rows.flatMap((r) =>
+    r.pending
+      ? [r.pending.id]
+      : r.categories.includes("VALIDATED_UNNOTIFIED") && r.lastValidated
+        ? [r.lastValidated.id]
+        : [],
+  );
+  const revisionsResult =
+    actionableRevisionIds.length > 0
+      ? await getSocietyRevisions(societyId, { ids: actionableRevisionIds.slice(0, 500), limit: 500 })
+      : null;
+  const actionableRevisions = revisionsResult?.success ? (revisionsResult.data ?? []) : [];
 
   // Indices INSEE utilisés par les baux (lus une seule fois par le chargement).
   const usedIndexTypes = [...new Set(rows.map((r) => r.indexType))].filter((t) => t !== "POURCENTAGE_FIXE");
@@ -148,6 +164,7 @@ export default async function IndicesPage({
                 key={initialFilter ?? "all"}
                 societyId={societyId}
                 rows={rows}
+                revisions={actionableRevisions}
                 counts={counts}
                 canEdit={canEdit}
                 initialFilter={initialFilter}
