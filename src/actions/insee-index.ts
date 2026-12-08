@@ -4,7 +4,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { ForbiddenError } from "@/lib/permissions";
+import { ForbiddenError, requireSuperAdmin } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import {
@@ -164,7 +164,7 @@ export async function getLastInseeSyncAnomalies(
  * vraisemblance (option `acceptPeriods` de insee-sync, ciblée sur un seul
  * trimestre). La série est relue auprès de l'INSEE : la valeur n'est écrite
  * que si l'INSEE renvoie exactement la valeur confirmée. Les indices étant
- * communs à toutes les sociétés, l'action est réservée aux administrateurs,
+ * communs à toutes les sociétés, l'action est réservée au super-administrateur,
  * exige une confirmation explicite et est tracée dans le journal d'audit.
  */
 export async function acceptInseeAnomaly(
@@ -173,6 +173,8 @@ export async function acceptInseeAnomaly(
 ): Promise<ActionResult<{ previousValue: number | null; acceptedValue: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    // Indices partagés par toutes les sociétés : réservé au super-administrateur.
+    await requireSuperAdmin(context.userId);
     const parsed = acceptInseeAnomalySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     const { indexType, year, quarter, receivedValue } = parsed.data;

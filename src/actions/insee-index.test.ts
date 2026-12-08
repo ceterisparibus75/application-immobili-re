@@ -199,6 +199,19 @@ describe("getLastInseeSyncAnomalies", () => {
 describe("acceptInseeAnomaly", () => {
   const input = { indexType: "IRL" as const, year: 2025, quarter: 1, receivedValue: 145.78, confirmed: true as const };
 
+  const asSuperAdmin = () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ role: "SUPER_ADMIN" }] as never);
+  };
+
+  it("refuse un administrateur de société qui n'est pas super-administrateur", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ role: "ADMIN_SOCIETE" }] as never);
+    const result = await acceptInseeAnomaly(SOCIETY_ID, input);
+    expect(result.success).toBe(false);
+    expect(prismaMock.inseeIndex.update).not.toHaveBeenCalled();
+  });
+
   it("réservé aux administrateurs", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     const result = await acceptInseeAnomaly(SOCIETY_ID, input);
@@ -207,13 +220,13 @@ describe("acceptInseeAnomaly", () => {
   });
 
   it("exige une confirmation explicite", async () => {
-    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    asSuperAdmin();
     const result = await acceptInseeAnomaly(SOCIETY_ID, { ...input, confirmed: false as unknown as true });
     expect(result).toEqual({ success: false, error: "Confirmation explicite requise" });
   });
 
   it("applique la valeur confirmée, uniquement pour ce trimestre, et l'audite", async () => {
-    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    asSuperAdmin();
     mockFetch(true);
     prismaMock.inseeIndex.findFirst
       .mockResolvedValueOnce({ value: 145.5 } as never)
@@ -245,7 +258,7 @@ describe("acceptInseeAnomaly", () => {
 
   it("refuse si l'INSEE ne renvoie plus la valeur confirmée", async () => {
     vi.mocked(createAuditLog).mockClear();
-    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    asSuperAdmin();
     mockFetch(true);
     prismaMock.inseeIndex.findFirst
       .mockResolvedValueOnce({ value: 145.5 } as never)
@@ -260,7 +273,7 @@ describe("acceptInseeAnomaly", () => {
   });
 
   it("valeur déjà enregistrée → erreur sans appel INSEE", async () => {
-    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    asSuperAdmin();
     const fetchMock = mockFetch(true);
     prismaMock.inseeIndex.findFirst.mockResolvedValueOnce({ value: 145.78 } as never);
     const result = await acceptInseeAnomaly(SOCIETY_ID, input);

@@ -28,7 +28,7 @@ interface SyncIndicesButtonProps {
   lastAnomalies?: InseeAnomaly[];
   /** Date de la dernière synchronisation manuelle */
   lastSyncAt?: string | null;
-  /** ADMIN_SOCIETE / SUPER_ADMIN : peut forcer l'acceptation d'une valeur */
+  /** SUPER_ADMIN uniquement : peut forcer l'acceptation d'une valeur (indices communs à toutes les sociétés) */
   canForceAnomalies?: boolean;
 }
 
