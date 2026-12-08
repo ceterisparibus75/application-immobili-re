@@ -3,6 +3,7 @@
 import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { unstable_cache } from "next/cache";
 import { buildLenderMapping } from "@/lib/utils";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
@@ -163,6 +164,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
     select: {
       currentRentHT: true,
+      rentRevisions: rentRevisionsInForceSelect,
       paymentFrequency: true,
       tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
       lot: { select: { building: { select: { name: true } } } },
@@ -187,7 +189,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   });
   const activeLeasesForRentPromise = prisma.lease.findMany({
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
-    select: { currentRentHT: true },
+    select: { currentRentHT: true, rentRevisions: rentRevisionsInForceSelect },
   });
   const recoverableChargesAggPromise = prisma.charge.aggregate({
     where: {
@@ -379,7 +381,8 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   const tenantRentMap = new Map<string, number>();
   const tenantDisplayNames = new Map<string, string>();
   for (const l of riskLeases) {
-    const annual = annualizeRent(l.currentRentHT, l.paymentFrequency);
+    // Loyer en vigueur : une révision validée en avance ne compte qu'à sa date d'effet.
+    const annual = annualizeRent(rentInForce(l, now), l.paymentFrequency);
     const bName = l.lot.building.name;
     buildingRentMap.set(bName, (buildingRentMap.get(bName) ?? 0) + annual);
     const tName = displayTenantName(l.tenant);
@@ -387,7 +390,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     tenantRentMap.set(tKey, (tenantRentMap.get(tKey) ?? 0) + annual);
     if (!tenantDisplayNames.has(tKey)) tenantDisplayNames.set(tKey, tName);
   }
-  const totalAnnualRentRisk = riskLeases.reduce((sum, lease) => sum + annualizeRent(lease.currentRentHT, lease.paymentFrequency), 0);
+  const totalAnnualRentRisk = riskLeases.reduce((sum, lease) => sum + annualizeRent(rentInForce(lease, now), lease.paymentFrequency), 0);
   const byBuilding = toRiskItems(buildingRentMap, totalAnnualRentRisk);
   const byTenant = toRiskItems(tenantRentMap, totalAnnualRentRisk, tenantDisplayNames);
   const riskConcentration: RiskConcentration = { byBuilding, byTenant, hhiBuilding: calculateHhi(byBuilding), hhiTenant: calculateHhi(byTenant) };
@@ -422,7 +425,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   // 10. Baux expirant dans 90j
 
   // 11. Loyers mensuels HT (baux actifs)
-  const monthlyRentHT = activeLeasesForRent.reduce((s, l) => s + l.currentRentHT, 0);
+  const monthlyRentHT = activeLeasesForRent.reduce((s, l) => s + rentInForce(l, now), 0);
 
   // 12. Charges récupérables (12 derniers mois)
   const recoverableCharges = recoverableChargesAgg._sum.amount ?? 0;

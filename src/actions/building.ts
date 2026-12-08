@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
@@ -206,7 +207,13 @@ const BUILDING_INCLUDE = {
       area: true,
       leases: {
         where: { status: "EN_COURS" as const },
-        select: { id: true, currentRentHT: true, paymentFrequency: true, endDate: true },
+        select: {
+          id: true,
+          currentRentHT: true,
+          paymentFrequency: true,
+          endDate: true,
+          rentRevisions: rentRevisionsInForceSelect,
+        },
         take: 1,
       },
     },
@@ -247,7 +254,9 @@ function computeBuildingMetrics(
   const occupiedLots = b.lots.filter((l) => l.status === "OCCUPE").length;
   const totalLots = b.lots.length;
   const occupancyRate = totalLots > 0 ? Math.round((occupiedLots / totalLots) * 100) : 0;
-  const annualRent = b.lots.reduce((sum, lot) => sum + lot.leases.reduce((s, lease) => s + lease.currentRentHT * (FREQ_MULT[lease.paymentFrequency] ?? 12), 0), 0);
+  // Loyer en vigueur : une révision validée en avance ne compte qu'à sa date d'effet.
+  const now = new Date();
+  const annualRent = b.lots.reduce((sum, lot) => sum + lot.leases.reduce((s, lease) => s + rentInForce(lease, now) * (FREQ_MULT[lease.paymentFrequency] ?? 12), 0), 0);
   const baseCost = (b.acquisitionPrice ?? 0) + (b.acquisitionFees ?? 0) + (b.acquisitionTaxes ?? 0) + (b.acquisitionOtherCosts ?? 0) + (b.worksCost ?? 0);
   const additionalCost = b.additionalAcquisitions.reduce((sum, a) => sum + a.acquisitionPrice + (a.acquisitionFees ?? 0) + (a.acquisitionTaxes ?? 0) + (a.otherCosts ?? 0), 0);
   const totalCost = baseCost + additionalCost;
