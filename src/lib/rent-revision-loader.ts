@@ -74,20 +74,20 @@ export const revisionLeaseSelect = {
 
 export type RevisionLeaseRecord = Prisma.LeaseGetPayload<{ select: typeof revisionLeaseSelect }>;
 
-export type IndexCache = Map<IndexType, Array<{ quarter: number; year: number; value: number }>>;
+export type IndexCache = Map<IndexType, Array<{ quarter: number; year: number; value: number; releasedAt: Date | null }>>;
 
 /** Indices d'un type, mis en cache (le cron les lit une seule fois). */
 export async function getIndicesForType(
   db: PrismaLike,
   indexType: IndexType,
   cache?: IndexCache,
-): Promise<Array<{ quarter: number; year: number; value: number }>> {
+): Promise<Array<{ quarter: number; year: number; value: number; releasedAt: Date | null }>> {
   const cached = cache?.get(indexType);
   if (cached) return cached;
   const rows =
     (await db.inseeIndex.findMany({
       where: { indexType },
-      select: { quarter: true, year: true, value: true },
+      select: { quarter: true, year: true, value: true, releasedAt: true },
       orderBy: [{ year: "asc" }, { quarter: "asc" }],
     })) ?? [];
   cache?.set(indexType, rows);

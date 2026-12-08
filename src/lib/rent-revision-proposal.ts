@@ -23,6 +23,7 @@
  *  - variation > ±50 % : bloquée (saisie manuelle), jamais plafonnée en silence.
  */
 
+import { isIndexReleasedAt } from "@/lib/insee-release";
 import type {
   IndexationRegime,
   IndexType,
@@ -462,7 +463,8 @@ export interface RevisionProposalContext {
   /** Fenêtre d'anticipation des échéances (défaut : 30 jours) */
   horizonDays?: number;
   /** Indices INSEE du type du bail (tous trimestres/années disponibles) */
-  indices: Array<{ quarter: number; year: number; value: number }>;
+  /** releasedAt : date de parution constatée (I12) ; absente → délai forfaitaire. */
+  indices: Array<{ quarter: number; year: number; value: number; releasedAt?: Date | null }>;
   /** Révisions du bail, tous statuts */
   revisions: RevisionHistoryEntry[];
   /** Classe DPE effective (cf. resolveDpeClass) */
@@ -677,6 +679,14 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
   const mode: ComparisonIndexMode =
     lease.comparisonIndexMode === "MEME_TRIMESTRE_A_PARUTION" ? "MEME_TRIMESTRE_A_PARUTION" : "PUBLIE_A_ECHEANCE";
   let referenceYear = getApplicableIndexYear(indexType, baseQuarter.quarter, scheduledDate);
+  // I12 : la date de parution réellement constatée prime sur l'estimation.
+  const releasedAtSchedule = (y: number): boolean | null => {
+    const idx = findIndex(baseQuarter.quarter, y);
+    if (!idx?.releasedAt) return null;
+    return isIndexReleasedAt({ indexType, quarter: baseQuarter.quarter, year: y, releasedAt: idx.releasedAt }, scheduledDate);
+  };
+  if (releasedAtSchedule(referenceYear + 1) === true) referenceYear += 1;
+  else if (releasedAtSchedule(referenceYear) === false) referenceYear -= 1;
   if (referenceYear <= baseQuarter.year) {
     if (mode === "MEME_TRIMESTRE_A_PARUTION") {
       // M12 : on attend la parution du même trimestre de l'année suivante.
