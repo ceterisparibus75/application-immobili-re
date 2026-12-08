@@ -105,7 +105,7 @@ AUTH_SECRET, AUTH_URL                              # NextAuth v5
 ENCRYPTION_KEY                                     # 32 bytes base64 (IBAN/BIC)
 RESEND_API_KEY, EMAIL_FROM                         # Emails
 NEXT_PUBLIC_APP_NAME                               # Branding UI
-INSEE_API_KEY, INSEE_API_SECRET                    # Indices IRL
+INSEE_API_KEY, INSEE_API_SECRET                    # Optionnelles, inutilisées : API BDM INSEE publique (src/lib/insee-sync.ts)
 CRON_SECRET                                        # Jobs planifiés
 
 # IA (tous optionnels, dégradation gracieuse)
@@ -529,12 +529,12 @@ Protégés par `CRON_SECRET`. Le projet Vercel est en Pro : les jobs métier son
 | `/api/cron/insurance-reminder` | Lundi 9h | Rappels assurances |
 | `/api/cron/invoice-reminder` | Lundi 8h | Relances factures impayées |
 | `/api/cron/lease-alerts` | Quotidien 9h30 | Alertes baux et diagnostics à échéance |
-| `/api/cron/rent-revisions` | 1er du mois 8h | Révisions de loyer |
+| `/api/cron/rent-revisions` | Quotidien 7h15 UTC | Détection des révisions de loyer (idempotent : une révision en attente par bail) |
 | `/api/cron/run-workflows` | Quotidien 2h | Exécution des workflows planifiés |
 | `/api/cron/send-reports` | Quotidien 8h | Envoi rapports planifiés |
 | `/api/cron/sync-bank` | Quotidien 6h | Synchronisation transactions bancaires |
 | `/api/cron/sync-einvoices` | Toutes les heures | Sync factures électroniques reçues (PA B2B) |
-| `/api/cron/sync-indices` | 1er du mois 7h | MAJ indices INSEE |
+| `/api/cron/sync-indices` | Quotidien 6h45 UTC | MAJ indices INSEE (constate la date de parution `releasedAt`, `?full=1` = historique complet) |
 | `/api/cron/sync-subscriptions` | Quotidien 6h30 | Expiration trials + sync statuts Stripe |
 | `/api/cron/data-retention-cleanup` | Dimanche 3h | Purge RGPD (audit logs >1 an, locataires archivés >5 ans, etc.) |
 | `/api/cron/document-alerts` | Lundi 8h | Alertes documents expirant à 30 jours |
