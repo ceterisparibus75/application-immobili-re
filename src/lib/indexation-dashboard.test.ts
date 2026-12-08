@@ -102,4 +102,46 @@ describe("loadIndexationDashboard", () => {
     expect(data.counts.BLOCKED).toBe(1);
     expect(data.calendar.eventCount).toBeGreaterThan(0);
   });
+
+  it("rappels d'indexation (information) : total par bail à partir des appels de loyer", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([lease()] as never);
+    // Révision du 01/07/2025 (106 → 1060) non appliquée : août 2025 facturé 1040.
+    prismaMock.invoice.findMany.mockResolvedValue([
+      {
+        id: "inv-1",
+        leaseId: "lease-1",
+        invoiceNumber: "F-1",
+        invoiceType: "APPEL_LOYER",
+        status: "PAYE",
+        periodStart: d(2025, 8, 1),
+        periodEnd: d(2025, 8, 31),
+        lines: [{ label: "Loyer Immeuble A – Lot 1 — août 2025", totalHT: 1040 }],
+        creditNotes: [],
+      },
+    ] as never);
+
+    const data = await loadIndexationDashboard("society-1", { now: NOW });
+    expect(prismaMock.invoice.findMany.mock.calls[0][0]?.where).toMatchObject({
+      societyId: "society-1",
+      leaseId: { in: ["lease-1"] },
+      invoiceType: "APPEL_LOYER",
+    });
+    expect(data.rows[0].arrears).toEqual({
+      applicable: true,
+      reason: null,
+      totalUnderBilledHT: 20,
+      totalOverBilledHT: 0,
+      underBilledCount: 1,
+      partial: false,
+    });
+  });
+
+  it("rappels d'indexation : sans objet en loi 1989", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      lease({ leaseType: "HABITATION", indexType: "IRL", baseIndexQuarter: "T1 2024", initialIndexQuarter: "T1 2023" }),
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    const data = await loadIndexationDashboard("society-1", { now: NOW });
+    expect(data.rows[0].arrears).toBeNull();
+  });
 });

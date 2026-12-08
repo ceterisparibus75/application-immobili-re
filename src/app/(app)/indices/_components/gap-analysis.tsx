@@ -8,6 +8,27 @@ import type { IndexationRow } from "@/lib/indexation-dashboard";
 /** Écart minimal affiché (par échéance de loyer). */
 const GAP_THRESHOLD = 0.5;
 
+function ArrearsCell({ arrears }: { arrears: IndexationRow["arrears"] }) {
+  if (!arrears) return <span className="text-muted-foreground">—</span>;
+  if (!arrears.applicable) {
+    return (
+      <span className="text-[11px] text-muted-foreground" title={arrears.reason ?? undefined}>
+        n/c
+      </span>
+    );
+  }
+  if (arrears.totalUnderBilledHT <= 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span title={arrears.partial ? "Total partiel : une échéance n'a pas pu être calculée" : undefined}>
+      {formatCurrency(arrears.totalUnderBilledHT)}
+      {arrears.partial && "*"}
+      <span className="block text-[11px] text-muted-foreground">
+        {arrears.underBilledCount} appel{arrears.underBilledCount > 1 ? "s" : ""}
+      </span>
+    </span>
+  );
+}
+
 export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
   const computable = rows.filter((r) => r.gap.computable);
   const notComputable = rows.filter((r) => !r.gap.computable);
@@ -17,6 +38,10 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
   const overIndexed = computable.filter((r) => (r.gap.gapPerPeriodHT ?? 0) < -GAP_THRESHOLD);
   const recoverable = underIndexed.reduce((s, r) => s + r.gap.recoverableAnnualHT, 0);
   const lost = underIndexed.reduce((s, r) => s + r.gap.lostAnnualHT, 0);
+  // Rappels d'indexation non facturés (information, 5 ans) : échelle mobile et contractuel.
+  const withArrears = rows.filter((r) => (r.arrears?.totalUnderBilledHT ?? 0) > 0);
+  const arrearsTotal = withArrears.reduce((s, r) => s + (r.arrears?.totalUnderBilledHT ?? 0), 0);
+  const arrearsOutsideTable = withArrears.filter((r) => !underIndexed.includes(r));
 
   if (computable.length === 0 && notComputable.length === 0) return null;
 
@@ -34,8 +59,8 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
               avenant de loyer), annualisé selon la périodicité de paiement
             </CardDescription>
           </div>
-          {underIndexed.length > 0 && (
-            <div className="grid shrink-0 grid-cols-2 gap-4 text-right">
+          {(underIndexed.length > 0 || arrearsTotal > 0) && (
+            <div className="grid shrink-0 grid-cols-3 gap-4 text-right">
               <div>
                 <p className="text-xs text-muted-foreground">Récupérable / an</p>
                 <p className="text-xl font-bold tabular-nums text-[var(--color-status-caution)]">{formatCurrency(recoverable)}</p>
@@ -43,6 +68,10 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
               <div>
                 <p className="text-xs text-muted-foreground">Perdu / an</p>
                 <p className="text-xl font-bold tabular-nums text-[var(--color-status-negative)]">{formatCurrency(lost)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Rappels non facturés (info)</p>
+                <p className="text-xl font-bold tabular-nums">{formatCurrency(arrearsTotal)}</p>
               </div>
             </div>
           )}
@@ -68,6 +97,9 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                     <th className="pb-2 text-right font-medium">Écart annuel</th>
                     <th className="pb-2 text-right font-medium">Récupérable</th>
                     <th className="pb-2 text-right font-medium">Perdu</th>
+                    <th className="pb-2 text-right font-medium" title="Écart facturé sur 5 ans, à titre d'information">
+                      Rappels (info)
+                    </th>
                     <th className="hidden pb-2 pl-3 text-left font-medium lg:table-cell">Référence</th>
                   </tr>
                 </thead>
@@ -93,6 +125,9 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                       </td>
                       <td className="py-2.5 text-right tabular-nums text-[var(--color-status-negative)]">
                         {r.gap.lostAnnualHT > 0 ? formatCurrency(r.gap.lostAnnualHT) : "—"}
+                      </td>
+                      <td className="py-2.5 text-right tabular-nums">
+                        <ArrearsCell arrears={r.arrears} />
                       </td>
                       <td className="hidden py-2.5 pl-3 text-[11px] text-muted-foreground lg:table-cell">
                         {r.gap.referenceLabel}
@@ -121,14 +156,34 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                     <span className="text-[var(--color-status-caution)]">récupérable {formatCurrency(r.gap.recoverableAnnualHT)}</span> ·{" "}
                     <span className="text-[var(--color-status-negative)]">perdu {formatCurrency(r.gap.lostAnnualHT)}</span>
                   </p>
+                  {(r.arrears?.totalUnderBilledHT ?? 0) > 0 && (
+                    <p className="text-xs tabular-nums">
+                      Rappels non facturés (info) : {formatCurrency(r.arrears?.totalUnderBilledHT ?? 0)}
+                    </p>
+                  )}
                   {r.gap.referenceLabel && <p className="text-[11px] text-muted-foreground">{r.gap.referenceLabel}</p>}
                 </li>
               ))}
             </ul>
           </>
         )}
-        {(overIndexed.length > 0 || notComputable.length > 0) && (
+        {(overIndexed.length > 0 || notComputable.length > 0 || arrearsOutsideTable.length > 0) && (
           <div className="space-y-1 text-xs text-muted-foreground">
+            {arrearsOutsideTable.length > 0 && (
+              <p>
+                Rappels non facturés (info) sur des baux dont le loyer actuel est à jour :{" "}
+                {arrearsOutsideTable.map((r, i) => (
+                  <span key={r.leaseId}>
+                    {i > 0 ? ", " : ""}
+                    <Link href={`/baux/${r.leaseId}`} className="hover:underline">
+                      {r.tenantName}
+                    </Link>{" "}
+                    ({formatCurrency(r.arrears?.totalUnderBilledHT ?? 0)})
+                  </span>
+                ))}
+                .
+              </p>
+            )}
             {overIndexed.length > 0 && (
               <p>
                 {overIndexed.length} bail{overIndexed.length > 1 ? "x" : ""} au-dessus du loyer théorique :{" "}
@@ -165,6 +220,9 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
           Récupérable : rattrapage possible par une révision (échelle mobile et clauses contractuelles : écart complet ;
           habitation loi 1989 : variation de la dernière échéance non encore réclamée). Perdu : années non réclamées en
           habitation (art. 17-1, pas de rattrapage), y compris les révisions rejetées ou abandonnées, et loyers gelés (DPE F/G).
+          Rappels (info) : loyer HT sous-facturé sur les appels des 5 dernières années (échelle mobile et contractuel),
+          à titre d&apos;information uniquement — aucune facture n&apos;est émise, la décision de réclamer relève du
+          gestionnaire (détail sur la fiche bail).
         </p>
       </CardContent>
     </Card>
