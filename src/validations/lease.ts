@@ -102,6 +102,8 @@ export type IndexationClauseFields = {
   revisionDateBasis?: string | null;
   revisionCustomMonth?: number | null;
   revisionCustomDay?: number | null;
+  indexationFloorPct?: number | null;
+  indexationCapPct?: number | null;
 };
 
 /**
@@ -126,6 +128,9 @@ export function getIndexationClauseIssues(data: IndexationClauseFields): string[
       issues.push("Révision triennale : fréquence de 36 mois minimum");
     }
   }
+  if (data.indexationFloorPct != null && data.indexationCapPct != null && data.indexationFloorPct > data.indexationCapPct) {
+    issues.push("Clause d'indexation : le plancher de variation doit être inférieur ou égal au plafond");
+  }
   return issues;
 }
 
@@ -134,6 +139,29 @@ function refineIndexationClause(data: IndexationClauseFields, ctx: z.RefinementC
     ctx.addIssue({ code: z.ZodIssueCode.custom, message });
   }
 }
+
+/**
+ * Clauses particulières d'indexation : hausse uniquement, plancher et plafond
+ * contractuels de variation par révision (en %, bornés à ±50 % comme le taux fixe).
+ */
+const indexationSpecialClauseShape = {
+  indexationUpOnly: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => v === true || v === "true" || v === "on")
+    .optional(),
+  indexationFloorPct: z.coerce
+    .number()
+    .min(-50, "Plancher de variation : -50 % minimum")
+    .max(50, "Plancher de variation : +50 % maximum")
+    .optional()
+    .nullable(),
+  indexationCapPct: z.coerce
+    .number()
+    .min(-50, "Plafond de variation : -50 % minimum")
+    .max(50, "Plafond de variation : +50 % maximum")
+    .optional()
+    .nullable(),
+};
 
 export type LeaseType = (typeof LEASE_TYPES)[number];
 
@@ -303,6 +331,7 @@ export const createLeaseSchema = z.object({
     .transform((v) => v === true || v === "true" || v === "on")
     .optional(),
   comparisonIndexMode: z.enum(COMPARISON_INDEX_MODES).optional().nullable(),
+  ...indexationSpecialClauseShape,
   revisionFrequency: z.coerce.number().int().min(1).default(12),
   revisionDateBasis: z.enum(REVISION_DATE_BASIS).default("DATE_SIGNATURE").optional().nullable(),
   revisionCustomMonth: z.coerce.number().int().min(1).max(12).optional().nullable(),
@@ -354,6 +383,7 @@ export const updateLeaseSchema = z.object({
     .transform((v) => v === true || v === "true" || v === "on")
     .optional(),
   comparisonIndexMode: z.enum(COMPARISON_INDEX_MODES).optional().nullable(),
+  ...indexationSpecialClauseShape,
   revisionFrequency: z.coerce.number().int().min(1).optional(),
   revisionDateBasis: z.enum(REVISION_DATE_BASIS).optional().nullable(),
   revisionCustomMonth: z.coerce.number().int().min(1).max(12).optional().nullable(),
@@ -384,6 +414,9 @@ export const updateLeaseSchema = z.object({
       { revisionDateBasis: data.revisionDateBasis, revisionCustomMonth: data.revisionCustomMonth, revisionCustomDay: data.revisionCustomDay },
       ctx,
     );
+  }
+  if (data.indexationFloorPct != null && data.indexationCapPct != null) {
+    refineIndexationClause({ indexationFloorPct: data.indexationFloorPct, indexationCapPct: data.indexationCapPct }, ctx);
   }
 });
 

@@ -25,6 +25,9 @@ const importIndexationClauseSchema = z.object({
   indexationRegime: z.enum(INDEXATION_REGIMES).nullable(),
   tenantIsSme: z.boolean(),
   comparisonIndexMode: z.enum(COMPARISON_INDEX_MODES).nullable(),
+  indexationUpOnly: z.boolean(),
+  indexationFloorPct: z.number().min(-50, "Plancher de variation : -50 % minimum").max(50, "Plancher de variation : +50 % maximum").nullable(),
+  indexationCapPct: z.number().min(-50, "Plafond de variation : -50 % minimum").max(50, "Plafond de variation : +50 % maximum").nullable(),
   dpeClass: dpeClassSchema,
 });
 
@@ -40,6 +43,9 @@ export async function importFromPdf(
       indexationRegime: input.lease.indexationRegime ?? null,
       tenantIsSme: input.lease.tenantIsSme ?? false,
       comparisonIndexMode: input.lease.comparisonIndexMode ?? null,
+      indexationUpOnly: input.lease.indexationUpOnly ?? false,
+      indexationFloorPct: input.lease.indexationFloorPct ?? null,
+      indexationCapPct: input.lease.indexationCapPct ?? null,
       dpeClass: input.lot.dpeClass ?? null,
     });
     if (!clause.success) {
@@ -53,6 +59,8 @@ export async function importFromPdf(
       revisionDateBasis: input.lease.revisionDateBasis ?? null,
       revisionCustomMonth: input.lease.revisionCustomMonth ?? null,
       revisionCustomDay: input.lease.revisionCustomDay ?? null,
+      indexationFloorPct: clause.data.indexationFloorPct,
+      indexationCapPct: clause.data.indexationCapPct,
     });
     if (clauseIssues.length > 0) return { success: false, error: clauseIssues.join(", ") };
 
@@ -210,6 +218,9 @@ export async function importFromPdf(
           indexationRegime: clause.data.indexationRegime,
           tenantIsSme: clause.data.tenantIsSme,
           comparisonIndexMode: clause.data.comparisonIndexMode,
+          indexationUpOnly: clause.data.indexationUpOnly,
+          indexationFloorPct: clause.data.indexationFloorPct,
+          indexationCapPct: clause.data.indexationCapPct,
           billingAnchorMonth: input.lease.billingAnchorMonth ?? null,
           billingAnchorDay: input.lease.billingAnchorDay ?? null,
           revisionFrequency: input.lease.revisionFrequency ?? 12,

@@ -13,6 +13,7 @@ import type { IndexationRegime } from "@/generated/prisma/client";
 import {
   L145_39_THRESHOLD,
   addMonthsClamped,
+  applyContractualIndexationClauses,
   getApplicableIndexYear,
   getLegalIndexCap,
   startOfDay,
@@ -49,6 +50,10 @@ export interface RentSimulationInput {
   frozen?: boolean;
   /** Valeur locative cible en cas de déplafonnement (lissage informatif) */
   uncappedTargetRentHT?: number | null;
+  /** Clauses particulières du bail (mêmes règles que computeRevisionProposal) */
+  indexationUpOnly?: boolean | null;
+  indexationFloorPct?: number | null;
+  indexationCapPct?: number | null;
 }
 
 export interface RentSimulationStep {
@@ -143,6 +148,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
   for (let k = 0; date.getTime() <= horizonEnd.getTime() && k < 200; k++) {
     let factor = input.frozen ? 1 : Math.pow(1 + input.annualVariationPct / 100, periodYears);
     let legalCap: RentSimulationStep["legalCap"] = null;
+    let legalCeiling: number | null = null;
     if (!input.frozen && !isFixedRate && input.baseQuarter) {
       const refYear = getApplicableIndexYear(input.indexType, input.baseQuarter, date);
       const cap = getLegalIndexCap(input.indexType, input.baseQuarter, refYear, {
@@ -150,10 +156,22 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
         tenantIsSme: input.tenantIsSme,
       });
       const maxFactor = cap ? Math.pow(1 + cap.maxAnnualVariationPct / 100, periodYears) : null;
+      legalCeiling = maxFactor;
       if (cap && maxFactor !== null && factor > maxFactor) {
         factor = maxFactor;
         legalCap = { pct: cap.maxAnnualVariationPct, legalRef: cap.legalRef };
       }
+    }
+    if (!input.frozen) {
+      factor = applyContractualIndexationClauses({
+        regime: input.regime,
+        factor,
+        revisionCount: 1,
+        legalCeiling,
+        upOnly: input.indexationUpOnly,
+        floorPct: input.indexationFloorPct,
+        capPct: input.indexationCapPct,
+      }).factor;
     }
     const rentAfter = round2(rent * factor);
     const crosses =

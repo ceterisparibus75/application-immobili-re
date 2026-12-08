@@ -37,6 +37,8 @@ import {
   type RevisionCalendar,
 } from "@/lib/indexation-tracking";
 import { getRevisionStatus } from "@/actions/rent-revision-shared";
+import { ARREARS_REGIMES } from "@/lib/indexation-arrears";
+import { computeArrearsForLeaseRecord, loadArrearsInvoices } from "@/lib/indexation-arrears-loader";
 
 /** Sélection Prisma : champs du service + affichage + cohérence. */
 export const indexationDashboardLeaseSelect = {
@@ -66,7 +68,11 @@ export const indexationDashboardLeaseSelect = {
       createdAt: true,
     },
   },
-  rentSteps: { select: { startDate: true, rentHT: true } },
+  rentSteps: { select: { startDate: true, endDate: true, rentHT: true } },
+  // Rappels d'indexation (information)
+  exitDate: true,
+  rentFreeMonths: true,
+  progressiveRent: true,
 } satisfies Prisma.LeaseSelect;
 
 export type IndexationDashboardLease = Prisma.LeaseGetPayload<{ select: typeof indexationDashboardLeaseSelect }>;
@@ -123,7 +129,22 @@ export interface IndexationRow {
   checkError: string | null;
   integrityIssues: LeaseIntegrityIssue[];
   gap: IndexationGap;
+  /**
+   * Rappels d'indexation non facturés, à titre d'information (échelle mobile
+   * et contractuel uniquement ; null pour les autres régimes).
+   */
+  arrears: IndexationArrearsSummary | null;
   categories: IndexationCategory[];
+}
+
+export interface IndexationArrearsSummary {
+  applicable: boolean;
+  reason: string | null;
+  totalUnderBilledHT: number;
+  totalOverBilledHT: number;
+  underBilledCount: number;
+  /** Une échéance bloque le calcul (indice manquant…) : total partiel */
+  partial: boolean;
 }
 
 export interface IndexationDashboardData {
@@ -150,6 +171,11 @@ export async function loadIndexationDashboard(
   const now = opts.now ?? new Date();
   const indexCache: IndexCache = new Map();
   const leases = await loadIndexationLeases(societyId);
+  const arrearsInvoices = await loadArrearsInvoices(
+    societyId,
+    leases.filter((l) => l.indexType).map((l) => l.id),
+    now,
+  );
 
   const rows: IndexationRow[] = [];
   const calendarInputs: CalendarLeaseInput[] = [];
@@ -200,6 +226,10 @@ export async function loadIndexationDashboard(
       proposal,
       now,
     });
+
+    const arrears = ARREARS_REGIMES.has(proposal.regime)
+      ? await computeArrearsForLeaseRecord(lease, arrearsInvoices.get(lease.id) ?? [], { now, indexCache })
+      : null;
 
     const lastValidated =
       lease.rentRevisions.find((r) => r.status === "VALIDEE" && Math.abs(r.newRentHT - r.previousRentHT) > 0.005) ?? null;
@@ -275,6 +305,16 @@ export async function loadIndexationDashboard(
       checkError: isCheckErrorCurrent(checkError, proposal.blockReason?.code ?? null) ? checkError : null,
       integrityIssues,
       gap,
+      arrears: arrears
+        ? {
+            applicable: arrears.applicable,
+            reason: arrears.reason,
+            totalUnderBilledHT: arrears.totalUnderBilledHT,
+            totalOverBilledHT: arrears.totalOverBilledHT,
+            underBilledCount: arrears.underBilledCount,
+            partial: arrears.computableUntil !== null,
+          }
+        : null,
       categories,
     });
 

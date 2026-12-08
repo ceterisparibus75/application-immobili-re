@@ -1,5 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import type { IndexType } from "@/generated/prisma/client";
+import { toParisDayKey } from "@/lib/paris-date";
+
+export { toParisDayKey };
 
 /**
  * Parution des indices INSEE (IRL, ILC, ILAT, ICC).
@@ -35,19 +38,17 @@ export function getQuarterEnd(year: number, quarter: number): Date {
 
 /** Date de parution estimée : fin de trimestre + délai forfaitaire. */
 export function getEstimatedReleaseDate(indexType: string, year: number, quarter: number): Date {
-  return new Date(getQuarterEnd(year, quarter).getTime() + getPublicationLagDays(indexType) * DAY_MS);
+  // Ajout en jours calendaires (et non en millisecondes) : insensible au changement d'heure.
+  return new Date(year, quarter * 3, getPublicationLagDays(indexType));
 }
 
-const parisDayFormatter = new Intl.DateTimeFormat("fr-CA", {
-  timeZone: "Europe/Paris",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-/** Jour calendaire Europe/Paris au format AAAA-MM-JJ (comparable lexicographiquement). */
-export function toParisDayKey(date: Date): string {
-  return parisDayFormatter.format(date);
+/**
+ * Jour (AAAA-MM-JJ) de parution forfaitaire, calculé en calendrier pur
+ * (indépendant du fuseau du processus) : fin de trimestre + délai.
+ */
+export function getEstimatedReleaseDayKey(indexType: string, year: number, quarter: number): string {
+  const utc = Date.UTC(year, quarter * 3, 0) + getPublicationLagDays(indexType) * DAY_MS;
+  return new Date(utc).toISOString().slice(0, 10);
 }
 
 export interface IndexReleaseInput {
@@ -62,13 +63,13 @@ export interface IndexReleaseInput {
  * - `releasedAt` connue : paru si `date` tombe le jour même de la parution ou après
  *   (comparaison en jours calendaires Europe/Paris).
  * - sinon : délai forfaitaire (20 j IRL, 80 j ILC/ILAT/ICC après la fin du trimestre),
- *   strictement identique au calcul historique de getApplicableIndexYear.
+ *   même règle que getApplicableIndexYear, en jours calendaires Europe/Paris (M3).
  */
 export function isIndexReleasedAt(index: IndexReleaseInput, date: Date): boolean {
   if (index.releasedAt) {
     return toParisDayKey(date) >= toParisDayKey(index.releasedAt);
   }
-  return getEstimatedReleaseDate(index.indexType, index.year, index.quarter).getTime() <= date.getTime();
+  return toParisDayKey(date) >= getEstimatedReleaseDayKey(index.indexType, index.year, index.quarter);
 }
 
 export interface IndexReleaseInfo {

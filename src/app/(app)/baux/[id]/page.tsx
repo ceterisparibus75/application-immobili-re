@@ -3,6 +3,8 @@ import { getActiveTenants } from "@/actions/tenant";
 import { getLeaseIndexationOverview } from "@/actions/rent-revision";
 import { getLeaseRentSimulation } from "@/actions/rent-simulation";
 import { getSocietyRevisions } from "@/actions/rent-revision-list";
+import { getLeaseIndexationArrears } from "@/actions/indexation-arrears";
+import { ARREARS_REGIMES } from "@/lib/indexation-arrears";
 import { RentSimulator } from "@/components/revisions/rent-simulator";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,7 @@ import { DeleteLeaseButton } from "./_components/delete-lease-button";
 import { RentValuationPanelWrapper } from "./_components/rent-valuation-wrapper";
 import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
+import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 
 const STATUS_LABELS: Record<LeaseStatus, string> = {
   EN_COURS: "En cours",
@@ -138,7 +141,7 @@ export default async function BailDetailPage({
 
   if (!societyId) redirect("/societes");
 
-  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult] = await Promise.all([
+  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult, arrearsResult] = await Promise.all([
     getLeaseById(societyId, id),
     getLeaseFinancialSummary(societyId, id),
     getLeaseDocuments(societyId, id),
@@ -146,6 +149,7 @@ export default async function BailDetailPage({
     getActiveTenants(societyId),
     getLeaseRentSimulation(societyId, { leaseId: id, years: 3 }),
     getSocietyRevisions(societyId, { leaseId: id, limit: 50 }),
+    getLeaseIndexationArrears(societyId, id),
   ]);
   if (!lease) notFound();
 
@@ -292,6 +296,13 @@ export default async function BailDetailPage({
               leaseVatRate: lease.vatRate ?? 20,
               leaseVatApplicable: lease.vatApplicable,
               paymentFrequency: lease.paymentFrequency,
+              indexationClauses: lease.indexType
+                ? {
+                    upOnly: lease.indexationUpOnly,
+                    floorPct: lease.indexationFloorPct,
+                    capPct: lease.indexationCapPct,
+                  }
+                : null,
             }}
             vie={{
               currentStatus: lease.status,
@@ -352,6 +363,11 @@ export default async function BailDetailPage({
                   leaseId={lease.id}
                   initial={simulationResult.success && simulationResult.data ? simulationResult.data : null}
                 />
+              ) : null
+            }
+            arrearsSlot={
+              arrearsResult.success && arrearsResult.data && ARREARS_REGIMES.has(arrearsResult.data.regime) ? (
+                <LeaseIndexationArrearsCard arrears={arrearsResult.data} />
               ) : null
             }
           />
