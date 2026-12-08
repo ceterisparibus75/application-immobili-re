@@ -28,7 +28,12 @@ import {
   getDefaultVat,
   type LeaseType,
   type CreateLeaseInput,
+  type IndexationRegimeValue,
 } from "@/validations/lease";
+import {
+  IndexationClauseFields,
+  type ComparisonIndexModeValue,
+} from "@/components/revisions/indexation-clause-fields";
 import { toast } from "sonner";
 
 // ── Options statiques ─────────────────────────────────────────────
@@ -197,6 +202,9 @@ export default function BailRapidePage() {
   const [indexType, setIndexType] = useState<string>("IRL");
   const [baseIndexValue, setBaseIndexValue] = useState("");
   const [baseIndexQuarter, setBaseIndexQuarter] = useState("");
+  const [indexationRegime, setIndexationRegime] = useState<IndexationRegimeValue | "">("");
+  const [tenantIsSme, setTenantIsSme] = useState(false);
+  const [comparisonIndexMode, setComparisonIndexMode] = useState<ComparisonIndexModeValue | "">("");
   const [revisionFrequency, setRevisionFrequency] = useState("12");
   const [revisionDateBasis, setRevisionDateBasis] = useState("DATE_SIGNATURE");
   const [revisionCustomMonth, setRevisionCustomMonth] = useState("1");
@@ -308,6 +316,9 @@ export default function BailRapidePage() {
       indexType: (indexType as "IRL" | "ILC" | "ILAT" | "ICC") || null,
       baseIndexValue: baseIndexValue ? parseFloat(baseIndexValue) : null,
       baseIndexQuarter: baseIndexQuarter || null,
+      indexationRegime: indexType ? indexationRegime || null : null,
+      tenantIsSme: indexType ? tenantIsSme : false,
+      comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
       revisionFrequency: parseInt(revisionFrequency) || 12,
       revisionDateBasis: revisionDateBasis as "DATE_SIGNATURE" | "DATE_ENTREE" | "PREMIER_JANVIER" | "DATE_PERSONNALISEE",
       revisionCustomMonth: revisionCustomMonth ? parseInt(revisionCustomMonth) : null,
@@ -563,6 +574,17 @@ export default function BailRapidePage() {
                 <Input placeholder="Ex: T1 2024" value={baseIndexQuarter} onChange={(e) => setBaseIndexQuarter(e.target.value)} />
               </div>
             </div>
+            <IndexationClauseFields
+              leaseType={leaseType}
+              indexType={indexType}
+              regime={indexationRegime}
+              onRegimeChange={setIndexationRegime}
+              tenantIsSme={tenantIsSme}
+              onTenantIsSmeChange={setTenantIsSme}
+              comparisonIndexMode={comparisonIndexMode}
+              onComparisonIndexModeChange={setComparisonIndexMode}
+              onSuggestFrequency={(months) => setRevisionFrequency(String(months))}
+            />
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label>Fréquence de révision (mois)</Label>

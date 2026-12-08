@@ -63,6 +63,8 @@ export default function NouveauLotPage() {
       fiscalRegime: (data.fiscalRegime as "MICRO_FONCIER" | "REEL_FONCIER" | "LMNP_MICRO_BIC" | "LMNP_REEL" | "LMP" | "MEUBLE_TOURISME" | "") || undefined,
       marketRentValue: data.marketRentValue ? parseFloat(data.marketRentValue) : undefined,
       currentRent: data.currentRent ? parseFloat(data.currentRent) : undefined,
+      // Valeur issue du select A–G (ou vide) ; revalidée par dpeClassSchema côté serveur.
+      dpeClass: (data.dpeClass || null) as "A" | "B" | "C" | "D" | "E" | "F" | "G" | null,
     });
 
     setIsLoading(false);
@@ -221,6 +223,22 @@ export default function NouveauLotPage() {
                   placeholder="0.00"
                 />
               </div>
+            </div>
+
+            <div className="space-y-2 md:w-1/2">
+              <Label htmlFor="dpeClass">Classe DPE (logement)</Label>
+              <NativeSelect
+                id="dpeClass"
+                name="dpeClass"
+                options={[
+                  { value: "", label: "Non renseignée (déduite du diagnostic DPE)" },
+                  ...["A", "B", "C", "D", "E", "F", "G"].map((c) => ({ value: c, label: c })),
+                ]}
+                defaultValue=""
+              />
+              <p className="text-xs text-muted-foreground">
+                Classes F et G : loyer gelé (aucune révision possible depuis le 24/08/2022).
+              </p>
             </div>
 
             <Separator />
