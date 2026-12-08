@@ -150,6 +150,65 @@ describe("GET /api/cron/generate-drafts", () => {
     );
   });
 
+  function leaseWithRevisions(revisions: Array<{ effectiveDate: Date; previousRentHT: number; newRentHT: number }>) {
+    return {
+      id: "lease-1",
+      societyId: "society-1",
+      tenantId: "tenant-1",
+      startDate: new Date("2024-01-01T00:00:00.000Z"),
+      endDate: new Date("2033-01-01T00:00:00.000Z"),
+      paymentFrequency: "MENSUEL",
+      billingTerm: "A_ECHOIR",
+      // currentRentHT est déjà à jour de la dernière révision validée
+      currentRentHT: 1050,
+      vatApplicable: false,
+      vatRate: 20,
+      rentFreeMonths: 0,
+      progressiveRent: null,
+      rentSteps: [],
+      rentRevisions: revisions,
+      chargeProvisions: [],
+      lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } },
+      tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
+    };
+  }
+
+  it("révision validée en avance : le brouillon de mai garde l'ancien loyer", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseWithRevisions([{ effectiveDate: new Date(2026, 5, 1), previousRentHT: 1000, newRentHT: 1050 }]),
+    ] as never);
+
+    await GET(
+      new Request("http://localhost/api/cron/generate-drafts", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+
+    expect(prismaMock.invoice.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ totalHT: 1000, totalTTC: 1000 }),
+    });
+  });
+
+  it("révision prenant effet dans la période : ventilation avant / après", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseWithRevisions([{ effectiveDate: new Date(2026, 4, 16), previousRentHT: 1000, newRentHT: 1050 }]),
+    ] as never);
+
+    await GET(
+      new Request("http://localhost/api/cron/generate-drafts", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+
+    const call = prismaMock.invoice.create.mock.calls[0][0] as unknown as {
+      data: { totalHT: number; lines: { create: Array<{ label: string; totalHT: number }> } };
+    };
+    expect(call.data.lines.create).toHaveLength(2);
+    expect(call.data.lines.create[0].totalHT).toBeCloseTo(1000 * 15 / 31, 2);
+    expect(call.data.lines.create[1].totalHT).toBeCloseTo(1050 * 16 / 31, 2);
+    expect(call.data.lines.create[0].label).toContain("avant révision");
+  });
+
   it("n'envoie pas d'email si aucun brouillon n'est créé", async () => {
     prismaMock.lease.findMany.mockResolvedValue([] as never);
 

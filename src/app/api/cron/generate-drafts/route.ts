@@ -1,6 +1,12 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import {
+  computeRentForPeriod,
+  computeRevisionProrata,
+  resolveRentFromRevisions,
+  validatedRevisionsSelect,
+} from "@/lib/rent-period";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -60,6 +66,7 @@ async function generateDraftInvoices() {
         orderBy: { position: "asc" as const },
         select: { startDate: true, endDate: true, rentHT: true },
       },
+      rentRevisions: validatedRevisionsSelect,
       chargeProvisions: {
         where: { isActive: true },
         select: { monthlyAmount: true, vatRate: true, label: true },
@@ -125,7 +132,16 @@ async function generateDraftInvoices() {
 
       // Calculer le loyer
       const cronEffectiveStart = lease.entryDate ?? lease.startDate;
-      let rentHT = computeRent(lease.startDate, lease.currentRentHT, lease.progressiveRent, lease.rentFreeMonths ?? 0, lease.rentSteps, lease.entryDate, periodStart);
+      let rentHT = computeRentForPeriod(
+        lease.startDate,
+        lease.currentRentHT,
+        lease.progressiveRent,
+        lease.rentFreeMonths ?? 0,
+        lease.rentSteps,
+        lease.entryDate,
+        periodStart,
+        lease.rentRevisions
+      );
       const vatRate = lease.vatApplicable ? (lease.vatRate ?? 20) : 0;
 
       const cronRfm = lease.rentFreeMonths ?? 0;
@@ -178,7 +194,7 @@ async function generateDraftInvoices() {
           const dayMs = 86400000;
           const daysTotal = Math.round((periodEnd.getTime() - periodStart.getTime()) / dayMs) + 1;
           const daysEffective = Math.round((periodEnd.getTime() - entry.getTime()) / dayMs) + 1;
-          rentHT = Math.round((lease.currentRentHT * daysEffective / daysTotal) * 100) / 100;
+          rentHT = Math.round((resolveRentFromRevisions(lease.currentRentHT, lease.rentRevisions, periodStart) * daysEffective / daysTotal) * 100) / 100;
           cronProrataLabel = cronProrataLabel + ` (prorata ${daysEffective}/${daysTotal} j.)`;
           // La facture porte la période réellement facturée (entry → anchor - 1j)
           // et non le cycle complet.
@@ -197,45 +213,24 @@ async function generateDraftInvoices() {
       };
       const mult = freqMultiplier[lease.paymentFrequency] ?? 1;
 
-      // Prorata révision : si une révision intervient dans la période
-      const revisionInPeriod = await prisma.rentRevision.findFirst({
-        where: {
-          leaseId: lease.id,
-          isValidated: true,
-          effectiveDate: { gt: periodStart, lte: periodEnd },
-        },
-        orderBy: { effectiveDate: "asc" },
-        select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
-      });
+      // Prorata révision : si une révision validée prend effet dans la période
+      const revisionProrata = computeRevisionProrata(
+        lease.rentRevisions,
+        periodStart,
+        periodEnd,
+        vatRate,
+        lotLabel,
+        periodLabel,
+        "-",
+      );
 
       const invoiceLines: Array<{
         label: string; quantity: number; unitPrice: number;
         vatRate: number; totalHT: number; totalVAT: number; totalTTC: number;
       }> = [];
 
-      if (revisionInPeriod) {
-        const totalDays = Math.round((periodEnd.getTime() - periodStart.getTime()) / 86400000) + 1;
-        const daysBefore = Math.round((revisionInPeriod.effectiveDate.getTime() - periodStart.getTime()) / 86400000);
-        const daysAfter = totalDays - daysBefore;
-        if (daysBefore > 0 && daysAfter > 0) {
-          const oldRentHT = Math.round(revisionInPeriod.previousRentHT * daysBefore / totalDays * 100) / 100;
-          const newRentHT = Math.round(revisionInPeriod.newRentHT * daysAfter / totalDays * 100) / 100;
-          const oldVAT = Math.round(oldRentHT * vatRate / 100 * 100) / 100;
-          const newVAT = Math.round(newRentHT * vatRate / 100 * 100) / 100;
-          const effDateStr = revisionInPeriod.effectiveDate.toLocaleDateString("fr-FR");
-          invoiceLines.push(
-            {
-              label: `Loyer ${lotLabel} - ${periodLabel} (avant révision, ${daysBefore}/${totalDays} j.)`,
-              quantity: 1, unitPrice: oldRentHT, vatRate,
-              totalHT: oldRentHT, totalVAT: oldVAT, totalTTC: oldRentHT + oldVAT,
-            },
-            {
-              label: `Loyer ${lotLabel} - ${periodLabel} (révisé au ${effDateStr}, ${daysAfter}/${totalDays} j.)`,
-              quantity: 1, unitPrice: newRentHT, vatRate,
-              totalHT: newRentHT, totalVAT: newVAT, totalTTC: newRentHT + newVAT,
-            },
-          );
-        }
+      if (revisionProrata) {
+        invoiceLines.push(...revisionProrata.lines);
       }
 
       if (invoiceLines.length === 0) {
@@ -469,45 +464,3 @@ function computePeriod(
       return { periodStart: new Date(y, m - 1, 1), periodEnd: new Date(y, m, 0) };
   }
 }
-
-function computeRent(
-  startDate: Date,
-  currentRentHT: number,
-  progressiveRent: unknown,
-  rentFreeMonths: number,
-  rentSteps?: { startDate: Date; endDate: Date | null; rentHT: number }[],
-  entryDate?: Date | null,
-  referenceDate: Date = new Date()
-): number {
-  const effectiveStart = entryDate ?? startDate;
-  const start = new Date(effectiveStart);
-  const now = new Date(referenceDate);
-  const months = (now.getFullYear() - start.getFullYear()) * 12 + (now.getMonth() - start.getMonth());
-
-  if (months < Math.floor(rentFreeMonths)) return 0;
-
-  // Priorité 1 : paliers de loyer (LeaseRentStep) basés sur les dates
-  if (rentSteps && rentSteps.length > 0) {
-    // Chercher le palier actif pour la date courante
-    for (let i = rentSteps.length - 1; i >= 0; i--) {
-      const step = rentSteps[i];
-      const stepStart = new Date(step.startDate);
-      const stepEnd = step.endDate ? new Date(step.endDate) : null;
-      if (now >= stepStart && (!stepEnd || now <= stepEnd)) {
-        return step.rentHT;
-      }
-    }
-  }
-
-  // Priorité 2 : ancien champ progressiveRent JSON (rétrocompatibilité)
-  if (progressiveRent && typeof progressiveRent === "object" && Array.isArray((progressiveRent as { steps?: unknown[] }).steps)) {
-    const steps = (progressiveRent as { steps: { fromMonth: number; rentHT: number }[] }).steps;
-    const sorted = [...steps].sort((a, b) => b.fromMonth - a.fromMonth);
-    for (const s of sorted) {
-      if (months >= s.fromMonth) return s.rentHT;
-    }
-  }
-
-  return currentRentHT;
-}
-

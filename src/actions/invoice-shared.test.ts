@@ -398,6 +398,23 @@ describe("computeInvoicePreview", () => {
     expect(result?.alreadyExists).toBe(false);
   });
 
+  it("révision validée en avance : la période antérieure à l'effet reste à l'ancien loyer", async () => {
+    // Révision effet 01/04/2025, validée avant : currentRentHT déjà à 850
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease({
+      currentRentHT: 850,
+      rentRevisions: [{ effectiveDate: new Date(2025, 3, 1), previousRentHT: 800, newRentHT: 850 }],
+    }) as never);
+    prismaMock.society.findUnique.mockResolvedValue(makeSociety() as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+
+    const march = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2025-03");
+    expect(march?.totalHT).toBe(800);
+    const april = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2025-04");
+    expect(april?.totalHT).toBe(850);
+  });
+
   it("calcule le solde précédent depuis les factures impayées", async () => {
     prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
     prismaMock.society.findUnique.mockResolvedValue(makeSociety() as never);
