@@ -10,6 +10,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+
+env:
+  # Build Next.js et tsc dépassent la limite par défaut (~2 Go) de Node.
+  NODE_OPTIONS: --max-old-space-size=6144
+
 jobs:
   quality:
     name: Lint & Type Check
@@ -53,9 +58,6 @@ jobs:
   e2e:
     name: E2E Tests
     runs-on: ubuntu-24.04
-    env:
-      # Le build Next.js dépasse la limite par défaut (~2 Go) de Node.
-      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -87,9 +89,6 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
-    env:
-      # Le build Next.js dépasse la limite par défaut (~2 Go) de Node.
-      NODE_OPTIONS: --max-old-space-size=6144
     needs: [quality, test, e2e]
     steps:
       - uses: actions/checkout@v4
