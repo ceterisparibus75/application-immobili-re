@@ -48,6 +48,93 @@ export const LEASE_DESTINATIONS = [
 export const INDEX_TYPES = ["IRL", "ILC", "ILAT", "ICC", "POURCENTAGE_FIXE"] as const;
 export const REVISION_DATE_BASIS = ["DATE_SIGNATURE", "DATE_ENTREE", "PREMIER_JANVIER", "DATE_PERSONNALISEE"] as const;
 
+export const INDEXATION_REGIMES = ["LOI_1989", "ECHELLE_MOBILE", "REVISION_TRIENNALE", "CONTRACTUEL"] as const;
+export const COMPARISON_INDEX_MODES = ["PUBLIE_A_ECHEANCE", "MEME_TRIMESTRE_A_PARUTION"] as const;
+export type IndexationRegimeValue = (typeof INDEXATION_REGIMES)[number];
+
+/** Types de bail relevant par défaut de la loi du 6 juillet 1989 (cf. resolveIndexationRegime). */
+const LOI_1989_DEFAULT_TYPES: ReadonlySet<string> = new Set([
+  "HABITATION", "MEUBLE", "ETUDIANT", "MOBILITE", "COLOCATION", "ANAH", "GLISSANT", "MIXTE",
+]);
+
+/** Régime d'indexation effectif : explicite, sinon déduit du type de bail. */
+export function resolveLeaseIndexationRegime(
+  regime: IndexationRegimeValue | null | undefined,
+  leaseType: string | null | undefined,
+): IndexationRegimeValue {
+  if (regime) return regime;
+  return leaseType && LOI_1989_DEFAULT_TYPES.has(leaseType) ? "LOI_1989" : "ECHELLE_MOBILE";
+}
+
+/**
+ * Normalise un trimestre d'indice saisi librement (« t3 2024 », « 3T2024 »,
+ * « T3-2024 ») vers le format canonique « T3 2024 ». Retourne la saisie
+ * inchangée si elle n'est pas reconnaissable (la validation stricte échoue).
+ */
+export function normalizeIndexQuarter(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const m = trimmed.match(/^(?:T\s*([1-4])|([1-4])\s*T)\s*[-/ ]?\s*(\d{4})$/i);
+  return m ? `T${m[1] ?? m[2]} ${m[3]}` : trimmed;
+}
+
+/** Trimestre de référence strict « T[1-4] AAAA » (I13). */
+export const indexQuarterSchema = z.preprocess(
+  normalizeIndexQuarter,
+  z
+    .string()
+    .regex(/^T[1-4] \d{4}$/, "Trimestre de référence invalide (format attendu « T3 2024 »)")
+    .nullable()
+    .optional(),
+);
+
+/** Jour/mois valides (31/02 refusé ; 29/02 accepté). */
+function isValidDayOfMonth(month: number, day: number): boolean {
+  return day >= 1 && day <= new Date(2024, month, 0).getDate();
+}
+
+export type IndexationClauseFields = {
+  leaseType?: string | null;
+  indexType?: string | null;
+  indexationRegime?: IndexationRegimeValue | null;
+  revisionFrequency?: number | null;
+  revisionDateBasis?: string | null;
+  revisionCustomMonth?: number | null;
+  revisionCustomDay?: number | null;
+};
+
+/**
+ * Contrôles croisés de la clause d'indexation (M11) — utilisés par les
+ * schémas et par updateLease sur les valeurs fusionnées avec le bail existant.
+ */
+export function getIndexationClauseIssues(data: IndexationClauseFields): string[] {
+  const issues: string[] = [];
+  if (data.revisionDateBasis === "DATE_PERSONNALISEE") {
+    if (data.revisionCustomMonth == null || data.revisionCustomDay == null) {
+      issues.push("Date de révision personnalisée : renseignez le jour et le mois");
+    } else if (!isValidDayOfMonth(data.revisionCustomMonth, data.revisionCustomDay)) {
+      issues.push(`Date de révision personnalisée invalide (${data.revisionCustomDay}/${data.revisionCustomMonth})`);
+    }
+  }
+  if (data.indexType && data.revisionFrequency != null) {
+    const regime = resolveLeaseIndexationRegime(data.indexationRegime, data.leaseType);
+    if (regime === "LOI_1989" && data.revisionFrequency !== 12) {
+      issues.push("Bail d'habitation (loi 1989) : la révision est annuelle (fréquence 12 mois)");
+    }
+    if (regime === "REVISION_TRIENNALE" && data.revisionFrequency < 36) {
+      issues.push("Révision triennale : fréquence de 36 mois minimum");
+    }
+  }
+  return issues;
+}
+
+function refineIndexationClause(data: IndexationClauseFields, ctx: z.RefinementCtx) {
+  for (const message of getIndexationClauseIssues(data)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+  }
+}
+
 export type LeaseType = (typeof LEASE_TYPES)[number];
 
 /** Catégorie de bail pour regrouper les logiques métier */
@@ -209,7 +296,13 @@ export const createLeaseSchema = z.object({
   vatRate: z.coerce.number().min(0).max(100).default(0),
   indexType: z.enum(INDEX_TYPES).optional().nullable(),
   baseIndexValue: z.coerce.number().optional().nullable(),
-  baseIndexQuarter: z.string().optional().nullable(),
+  baseIndexQuarter: indexQuarterSchema,
+  indexationRegime: z.enum(INDEXATION_REGIMES).optional().nullable(),
+  tenantIsSme: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => v === true || v === "true" || v === "on")
+    .optional(),
+  comparisonIndexMode: z.enum(COMPARISON_INDEX_MODES).optional().nullable(),
   revisionFrequency: z.coerce.number().int().min(1).default(12),
   revisionDateBasis: z.enum(REVISION_DATE_BASIS).default("DATE_SIGNATURE").optional().nullable(),
   revisionCustomMonth: z.coerce.number().int().min(1).max(12).optional().nullable(),
@@ -226,7 +319,7 @@ export const createLeaseSchema = z.object({
   managementFeeValue: z.coerce.number().min(0).optional().nullable(),
   managementFeeBasis: z.enum(["LOYER_HT", "LOYER_CHARGES_HT", "TOTAL_TTC"]).optional().nullable(),
   managementFeeVatRate: z.coerce.number().min(0).max(100).default(20).optional().nullable(),
-});
+}).superRefine(refineIndexationClause);
 
 export const updateLeaseSchema = z.object({
   id: z.string().cuid(),
@@ -254,7 +347,13 @@ export const updateLeaseSchema = z.object({
   vatRate: z.coerce.number().min(0).max(100).optional(),
   indexType: z.enum(INDEX_TYPES).optional().nullable(),
   baseIndexValue: z.coerce.number().optional().nullable(),
-  baseIndexQuarter: z.string().optional().nullable(),
+  baseIndexQuarter: indexQuarterSchema,
+  indexationRegime: z.enum(INDEXATION_REGIMES).optional().nullable(),
+  tenantIsSme: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => v === true || v === "true" || v === "on")
+    .optional(),
+  comparisonIndexMode: z.enum(COMPARISON_INDEX_MODES).optional().nullable(),
   revisionFrequency: z.coerce.number().int().min(1).optional(),
   revisionDateBasis: z.enum(REVISION_DATE_BASIS).optional().nullable(),
   revisionCustomMonth: z.coerce.number().int().min(1).max(12).optional().nullable(),
@@ -277,6 +376,15 @@ export const updateLeaseSchema = z.object({
   managementFeeValue: z.coerce.number().min(0).optional().nullable(),
   managementFeeBasis: z.enum(["LOYER_HT", "LOYER_CHARGES_HT", "TOTAL_TTC"]).optional().nullable(),
   managementFeeVatRate: z.coerce.number().min(0).max(100).default(20).optional().nullable(),
+}).superRefine((data, ctx) => {
+  // Contrôles complets dans updateLease (valeurs fusionnées avec le bail) ;
+  // ici, seulement la date personnalisée quand elle est fournie en entier.
+  if (data.revisionDateBasis === "DATE_PERSONNALISEE" && data.revisionCustomMonth != null && data.revisionCustomDay != null) {
+    refineIndexationClause(
+      { revisionDateBasis: data.revisionDateBasis, revisionCustomMonth: data.revisionCustomMonth, revisionCustomDay: data.revisionCustomDay },
+      ctx,
+    );
+  }
 });
 
 // --- Paliers de loyer ---
