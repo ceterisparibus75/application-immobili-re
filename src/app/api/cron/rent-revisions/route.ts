@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectPendingRevisions } from "@/lib/rent-revision-detection";
+import { runRevisionIntegrityChecks } from "@/lib/rent-revision-integrity-runner";
 import { verifyCronSecret } from "@/lib/cron-auth";
 
 export async function GET(req: NextRequest) {
@@ -10,7 +11,8 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const results = await detectPendingRevisions();
+    const now = new Date();
+    const results = await detectPendingRevisions({ now });
 
     if (results.errors.length > 0) {
       console.error(
@@ -21,7 +23,22 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ success: true, ...results });
+    // M6 : contrôle de cohérence après la détection (mémorisé sur le bail).
+    const integrity = await runRevisionIntegrityChecks({ now });
+    if (integrity.errors.length > 0) {
+      console.error("[cron/rent-revisions] contrôle de cohérence", integrity.errors);
+    }
+
+    return NextResponse.json({
+      success: true,
+      ...results,
+      integrity: {
+        checked: integrity.checked,
+        withIssues: integrity.withIssues,
+        issues: integrity.issues,
+        errors: integrity.errors.length,
+      },
+    });
   } catch (error) {
     console.error("[cron/rent-revisions]", error);
     return NextResponse.json(
