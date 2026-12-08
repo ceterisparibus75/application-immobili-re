@@ -7,6 +7,7 @@ import type {
   LeaseDestination,
   PaymentFrequency,
   IndexType,
+  IndexationRegime,
   RevisionDateBasis,
   TenantEntityType,
   ManagementFeeType,
@@ -29,6 +30,8 @@ export type ImportLotInput = {
   area: number;
   floor?: string | null;
   position?: string | null;
+  /** Classe DPE A–G (gel des loyers F/G) */
+  dpeClass?: string | null;
 };
 
 export type ImportTenantInput = {
@@ -66,6 +69,10 @@ export type ImportLeaseInput = {
   baseIndexValue?: number | null;
   baseIndexQuarter?: string | null;
   fixedAnnualIndexationRate?: number | null;
+  /** Régime d'indexation explicite (null = déduit du type de bail) */
+  indexationRegime?: IndexationRegime | null;
+  tenantIsSme?: boolean;
+  comparisonIndexMode?: "PUBLIE_A_ECHEANCE" | "MEME_TRIMESTRE_A_PARUTION" | null;
   billingAnchorMonth?: number | null;
   billingAnchorDay?: number | null;
   revisionFrequency?: number;

@@ -17,6 +17,16 @@ import type {
   ImportInput,
   ImportResult,
 } from "@/actions/import-shared";
+import { z } from "zod";
+import { COMPARISON_INDEX_MODES, INDEXATION_REGIMES, getIndexationClauseIssues } from "@/validations/lease";
+import { dpeClassSchema } from "@/validations/lot";
+
+const importIndexationClauseSchema = z.object({
+  indexationRegime: z.enum(INDEXATION_REGIMES).nullable(),
+  tenantIsSme: z.boolean(),
+  comparisonIndexMode: z.enum(COMPARISON_INDEX_MODES).nullable(),
+  dpeClass: dpeClassSchema,
+});
 
 export async function importFromPdf(
   societyId: string,
@@ -24,6 +34,27 @@ export async function importFromPdf(
 ): Promise<ActionResult<ImportResult>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    // Clause d'indexation et classe DPE : valeurs contrôlées avant écriture.
+    const clause = importIndexationClauseSchema.safeParse({
+      indexationRegime: input.lease.indexationRegime ?? null,
+      tenantIsSme: input.lease.tenantIsSme ?? false,
+      comparisonIndexMode: input.lease.comparisonIndexMode ?? null,
+      dpeClass: input.lot.dpeClass ?? null,
+    });
+    if (!clause.success) {
+      return { success: false, error: clause.error.errors.map((e) => e.message).join(", ") };
+    }
+    const clauseIssues = getIndexationClauseIssues({
+      leaseType: input.lease.leaseType,
+      indexType: input.lease.indexType ?? null,
+      indexationRegime: clause.data.indexationRegime,
+      revisionFrequency: input.lease.revisionFrequency ?? 12,
+      revisionDateBasis: input.lease.revisionDateBasis ?? null,
+      revisionCustomMonth: input.lease.revisionCustomMonth ?? null,
+      revisionCustomDay: input.lease.revisionCustomDay ?? null,
+    });
+    if (clauseIssues.length > 0) return { success: false, error: clauseIssues.join(", ") };
 
     const result = await prisma.$transaction(async (tx) => {
       // 1. Immeuble
@@ -70,6 +101,7 @@ export async function importFromPdf(
             area: input.lot.area,
             floor: input.lot.floor ?? null,
             position: input.lot.position ?? null,
+            dpeClass: clause.data.dpeClass ?? null,
             status: "VACANT",
           },
         });
@@ -175,6 +207,9 @@ export async function importFromPdf(
           baseIndexValue: input.lease.baseIndexValue ?? null,
           baseIndexQuarter: input.lease.baseIndexQuarter ?? null,
           fixedAnnualIndexationRate: input.lease.fixedAnnualIndexationRate ?? null,
+          indexationRegime: clause.data.indexationRegime,
+          tenantIsSme: clause.data.tenantIsSme,
+          comparisonIndexMode: clause.data.comparisonIndexMode,
           billingAnchorMonth: input.lease.billingAnchorMonth ?? null,
           billingAnchorDay: input.lease.billingAnchorDay ?? null,
           revisionFrequency: input.lease.revisionFrequency ?? 12,

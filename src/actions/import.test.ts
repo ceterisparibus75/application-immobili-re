@@ -775,6 +775,51 @@ describe("importFromPdf", () => {
     );
   });
 
+  it("enregistre la clause d'indexation (régime, PME, comparaison) et la classe DPE", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const input = buildImportInput();
+    input.lot.dpeClass = "F";
+    input.lease = {
+      ...input.lease,
+      indexType: "ILC",
+      indexationRegime: "ECHELLE_MOBILE",
+      tenantIsSme: true,
+      comparisonIndexMode: "MEME_TRIMESTRE_A_PARUTION",
+    };
+    const r = await importFromPdf(SOCIETY_ID, input);
+    expect(r.success).toBe(true);
+    expect(prismaMock.lot.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ dpeClass: "F" }) })
+    );
+    expect(prismaMock.lease.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          indexationRegime: "ECHELLE_MOBILE",
+          tenantIsSme: true,
+          comparisonIndexMode: "MEME_TRIMESTRE_A_PARUTION",
+        }),
+      })
+    );
+  });
+
+  it("refuse une clause triennale avec une fréquence de révision inférieure à 36 mois", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const input = buildImportInput();
+    input.lease = { ...input.lease, indexType: "ILC", indexationRegime: "REVISION_TRIENNALE", revisionFrequency: 12 };
+    const r = await importFromPdf(SOCIETY_ID, input);
+    expect(r).toEqual({ success: false, error: "Révision triennale : fréquence de 36 mois minimum" });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuse une classe DPE invalide", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const input = buildImportInput();
+    input.lot.dpeClass = "Z";
+    const r = await importFromPdf(SOCIETY_ID, input);
+    expect(r.success).toBe(false);
+    expect(prismaMock.lease.create).not.toHaveBeenCalled();
+  });
+
   it("erreur si un bail actif existe déjà sur ce lot", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.leaseLot.findFirst.mockResolvedValue({ id: "cll01234567" } as never);
