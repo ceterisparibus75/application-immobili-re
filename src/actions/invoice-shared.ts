@@ -6,6 +6,12 @@ import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { logNonBlocking } from "@/lib/non-blocking-log";
 import { computeInvoicePreviousBalance } from "@/actions/tenant-queries";
+import {
+  computeRentForPeriod,
+  buildRevisionProrataLines,
+  resolveRentFromRevisions,
+  validatedRevisionsSelect,
+} from "@/lib/rent-period";
 import type { PaymentFrequency, BillingTerm, Prisma } from "@/generated/prisma/client";
 
 // ============================================================
@@ -275,52 +281,9 @@ export function computeIssueDueDate(
   return { issueDate, dueDate };
 }
 
-/** Calcule le loyer applicable pour une période donnée. */
-export function computeRentForPeriod(
-  startDate: Date,
-  currentRentHT: number,
-  progressiveRent: unknown,
-  rentFreeMonths: number,
-  rentSteps?: { startDate: Date; endDate: Date | null; rentHT: number }[],
-  entryDate?: Date | null,
-  referenceDate: Date = new Date()
-): number {
-  // Utiliser entryDate (prise en jouissance) si disponible, sinon startDate (signature)
-  const effectiveStart = entryDate ?? startDate;
-  const start = new Date(effectiveStart);
-  start.setDate(1);
-  const now = new Date(referenceDate);
-  now.setDate(1);
-  const monthsSinceStart =
-    (now.getFullYear() - start.getFullYear()) * 12 +
-    (now.getMonth() - start.getMonth());
-
-  if (monthsSinceStart < Math.floor(rentFreeMonths)) return 0;
-
-  if (rentSteps && rentSteps.length > 0) {
-    for (let i = rentSteps.length - 1; i >= 0; i--) {
-      const step = rentSteps[i];
-      const stepStart = new Date(step.startDate);
-      const stepEnd = step.endDate ? new Date(step.endDate) : null;
-      if (now >= stepStart && (!stepEnd || now <= stepEnd)) {
-        return step.rentHT;
-      }
-    }
-  }
-
-  const progressive = progressiveRent as
-    | Array<{ months: number; rentHT: number }>
-    | null;
-  if (progressive && progressive.length > 0) {
-    let cumulative = 0;
-    for (const period of progressive) {
-      cumulative += period.months;
-      if (monthsSinceStart < cumulative) return period.rentHT;
-    }
-  }
-
-  return currentRentHT;
-}
+// Calcul du loyer par période et prorata de révision : implémentation unique
+// dans src/lib/rent-period.ts (partagée avec le cron generate-drafts).
+export { computeRentForPeriod, buildRevisionProrataLines };
 
 /** Calcule les honoraires de gestion tiers */
 export function computeManagementFee(
@@ -356,65 +319,6 @@ export function computeManagementFee(
   return { feeHT, feeVAT, feeTTC: Math.round((feeHT + feeVAT) * 100) / 100 };
 }
 
-/**
- * Si une révision de loyer validée prend effet dans la période de facturation,
- * retourne deux lignes proratisées (ancien + nouveau loyer) au lieu d'une seule.
- */
-export async function buildRevisionProrataLines(
-  leaseId: string,
-  periodStart: Date,
-  periodEnd: Date,
-  vatRate: number,
-  lotLabel: string,
-  periodLabel: string,
-): Promise<{
-  rentHT: number;
-  lines: Array<{
-    label: string; quantity: number; unitPrice: number;
-    vatRate: number; totalHT: number; totalVAT: number; totalTTC: number;
-  }>;
-} | null> {
-  const revision = await prisma.rentRevision.findFirst({
-    where: {
-      leaseId,
-      isValidated: true,
-      effectiveDate: { gt: periodStart, lte: periodEnd },
-    },
-    orderBy: { effectiveDate: "asc" },
-    select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
-  });
-
-  if (!revision) return null;
-
-  const totalDays = Math.round((periodEnd.getTime() - periodStart.getTime()) / 86400000) + 1;
-  const daysBefore = Math.round((revision.effectiveDate.getTime() - periodStart.getTime()) / 86400000);
-  const daysAfter = totalDays - daysBefore;
-
-  if (daysBefore <= 0 || daysAfter <= 0) return null;
-
-  const oldRentHT = Math.round(revision.previousRentHT * daysBefore / totalDays * 100) / 100;
-  const newRentHT = Math.round(revision.newRentHT * daysAfter / totalDays * 100) / 100;
-  const oldVAT = Math.round(oldRentHT * vatRate / 100 * 100) / 100;
-  const newVAT = Math.round(newRentHT * vatRate / 100 * 100) / 100;
-  const effDateStr = revision.effectiveDate.toLocaleDateString("fr-FR");
-
-  return {
-    rentHT: oldRentHT + newRentHT,
-    lines: [
-      {
-        label: `Loyer ${lotLabel} — ${periodLabel} (avant révision, ${daysBefore}/${totalDays} j.)`,
-        quantity: 1, unitPrice: oldRentHT, vatRate,
-        totalHT: oldRentHT, totalVAT: oldVAT, totalTTC: oldRentHT + oldVAT,
-      },
-      {
-        label: `Loyer ${lotLabel} — ${periodLabel} (révisé au ${effDateStr}, ${daysAfter}/${totalDays} j.)`,
-        quantity: 1, unitPrice: newRentHT, vatRate,
-        totalHT: newRentHT, totalVAT: newVAT, totalTTC: newRentHT + newVAT,
-      },
-    ],
-  };
-}
-
 /** Calcule les lignes d'une facture sans la créer. */
 export async function computeInvoicePreview(
   societyId: string,
@@ -441,6 +345,7 @@ export async function computeInvoicePreview(
         orderBy: { position: "asc" as const },
         select: { startDate: true, endDate: true, rentHT: true },
       },
+      rentRevisions: validatedRevisionsSelect,
       chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true, vatRate: true, label: true } },
       tenant: {
         select: {
@@ -546,7 +451,8 @@ export async function computeInvoicePreview(
     lease.rentFreeMonths ?? 0,
     lease.rentSteps,
     lease.entryDate,
-    periodStart
+    periodStart,
+    lease.rentRevisions
   );
 
   const rfm = lease.rentFreeMonths ?? 0;
@@ -599,7 +505,7 @@ export async function computeInvoicePreview(
       const dayMs = 86400000;
       const daysTotal = Math.round((periodEnd.getTime() - periodStart.getTime()) / dayMs) + 1;
       const daysEffective = Math.round((periodEnd.getTime() - entry.getTime()) / dayMs) + 1;
-      rentHT = Math.round((lease.currentRentHT * daysEffective / daysTotal) * 100) / 100;
+      rentHT = Math.round((resolveRentFromRevisions(lease.currentRentHT, lease.rentRevisions, periodStart) * daysEffective / daysTotal) * 100) / 100;
       prorataLabel = prorataLabel + ` (prorata ${daysEffective}/${daysTotal} j.)`;
       periodStart = entry;
     }

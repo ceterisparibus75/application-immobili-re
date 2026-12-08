@@ -32,6 +32,7 @@ import {
   computeInvoicePreview,
   type InvoicePreview,
 } from "./invoice-shared";
+import { resolveRentFromRevisions, validatedRevisionsSelect } from "@/lib/rent-period";
 
 const invoiceGenerationExclusionSchema = z.object({
   leaseId: z.string().cuid(),
@@ -219,6 +220,7 @@ export async function generateInvoiceFromLease(
           orderBy: { position: "asc" as const },
           select: { startDate: true, endDate: true, rentHT: true },
         },
+        rentRevisions: validatedRevisionsSelect,
         isThirdPartyManaged: true,
         managementFeeType: true,
         managementFeeValue: true,
@@ -285,7 +287,8 @@ export async function generateInvoiceFromLease(
       lease.rentFreeMonths ?? 0,
       lease.rentSteps,
       lease.entryDate,
-      periodStart
+      periodStart,
+      lease.rentRevisions
     );
 
     const rfm = lease.rentFreeMonths ?? 0;
@@ -503,6 +506,7 @@ export async function generateBatchInvoices(
           orderBy: { position: "asc" as const },
           select: { startDate: true, endDate: true, rentHT: true },
         },
+        rentRevisions: validatedRevisionsSelect,
         chargeProvisions: {
           where: { isActive: true },
           select: { monthlyAmount: true, vatRate: true, label: true },
@@ -590,7 +594,8 @@ export async function generateBatchInvoices(
           lease.rentFreeMonths ?? 0,
           lease.rentSteps,
           lease.entryDate,
-          periodStart
+          periodStart,
+          lease.rentRevisions
         );
 
         const batchRfm = lease.rentFreeMonths ?? 0;
@@ -645,9 +650,10 @@ export async function generateBatchInvoices(
             const dayMs = 86400000;
             const daysTotal = Math.round((periodEnd.getTime() - periodStart.getTime()) / dayMs) + 1;
             const daysEffective = Math.round((periodEnd.getTime() - entry.getTime()) / dayMs) + 1;
-            // Le loyer "plein" est currentRentHT (annuel direct, computeRent
-            // peut renvoyer 0 si la période est entièrement avant startDate).
-            rentHT = Math.round((lease.currentRentHT * daysEffective / daysTotal) * 100) / 100;
+            // Le loyer "plein" est celui en vigueur au début du cycle d'après
+            // la chaîne des révisions validées (computeRent peut renvoyer 0
+            // si la période est entièrement avant startDate).
+            rentHT = Math.round((resolveRentFromRevisions(lease.currentRentHT, lease.rentRevisions, periodStart) * daysEffective / daysTotal) * 100) / 100;
             batchProrataLabel = batchProrataLabel + ` (prorata ${daysEffective}/${daysTotal} j.)`;
             // La facture porte la période réellement facturée, pas le cycle.
             periodStart = entry;
@@ -975,6 +981,7 @@ export async function refreshDraftInvoice(
           orderBy: { position: "asc" as const },
           select: { startDate: true, endDate: true, rentHT: true },
         },
+        rentRevisions: validatedRevisionsSelect,
         isThirdPartyManaged: true,
         managementFeeType: true,
         managementFeeValue: true,
@@ -1008,7 +1015,8 @@ export async function refreshDraftInvoice(
       lease.rentFreeMonths ?? 0,
       lease.rentSteps,
       lease.entryDate,
-      periodStart
+      periodStart,
+      lease.rentRevisions
     );
 
     const rfm = lease.rentFreeMonths ?? 0;
