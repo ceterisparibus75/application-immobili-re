@@ -569,6 +569,42 @@ describe("getLeaseIndexationOverview", () => {
 
     vi.useRealTimers()
   })
+
+  it("propose de préparer une révision à venir sous 30 jours si l'indice est publié", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-08T12:00:00.000Z"))
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lease.findFirst.mockResolvedValue({
+      id: VALID_CUID,
+      leaseType: "DEROGATOIRE",
+      status: "EN_COURS",
+      startDate: new Date("2025-12-31T23:00:00.000Z"),
+      entryDate: new Date("2026-02-02T23:00:00.000Z"),
+      currentRentHT: 1100,
+      indexType: "ILAT",
+      baseIndexValue: 137.15,
+      baseIndexQuarter: "T2 2025",
+      revisionFrequency: 12,
+      revisionDateBasis: "DATE_SIGNATURE",
+      revisionCustomMonth: null,
+      revisionCustomDay: null,
+      rentRevisions: [],
+    } as never)
+    prismaMock.inseeIndex.findFirst.mockResolvedValueOnce({
+      value: 138.01,
+      year: 2026,
+      quarter: 2,
+    } as never)
+
+    const r = await getLeaseIndexationOverview(SOCIETY_ID, VALID_CUID)
+
+    expect(r.success).toBe(true)
+    expect(r.data?.missedRevisions).toBe(0)
+    expect(r.data?.estimatedNewRentHT).toBe(1106.9)
+    expect(r.data?.canGenerateRevision).toBe(true)
+
+    vi.useRealTimers()
+  })
 })
 
 // ─── applyCatchUpRevisions ────────────────────────────────────────────────────
