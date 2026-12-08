@@ -92,6 +92,9 @@ export async function getLeaseRentSimulation(
       now,
       frozen,
       uncappedTargetRentHT: parsed.data.uncappedTargetRentHT ?? null,
+      indexationUpOnly: lease.indexationUpOnly,
+      indexationFloorPct: lease.indexationFloorPct,
+      indexationCapPct: lease.indexationCapPct,
     });
 
     return {

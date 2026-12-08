@@ -265,6 +265,9 @@ export default function BailCompletPage() {
   const [indexationRegime, setIndexationRegime] = useState<IndexationRegimeValue | "">("");
   const [tenantIsSme, setTenantIsSme] = useState(false);
   const [comparisonIndexMode, setComparisonIndexMode] = useState<ComparisonIndexModeValue | "">("");
+  const [indexationUpOnly, setIndexationUpOnly] = useState(false);
+  const [indexationFloorPct, setIndexationFloorPct] = useState("");
+  const [indexationCapPct, setIndexationCapPct] = useState("");
   const [billingAnchorMonth, setBillingAnchorMonth] = useState("");
   const [billingAnchorDay, setBillingAnchorDay] = useState("");
   const [revisionFrequency, setRevisionFrequency] = useState("12");
@@ -440,6 +443,9 @@ export default function BailCompletPage() {
         indexationRegime: indexType ? indexationRegime || null : null,
         tenantIsSme: indexType ? tenantIsSme : false,
         comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
+        indexationUpOnly: indexType ? indexationUpOnly : false,
+        indexationFloorPct: indexType && indexationFloorPct.trim() !== "" ? parseFloat(indexationFloorPct) : null,
+        indexationCapPct: indexType && indexationCapPct.trim() !== "" ? parseFloat(indexationCapPct) : null,
         billingAnchorMonth: billingAnchorMonth ? parseInt(billingAnchorMonth) : null,
         billingAnchorDay: billingAnchorDay ? parseInt(billingAnchorDay) : null,
         revisionFrequency: revisionFrequency ? parseInt(revisionFrequency) : 12,
@@ -874,6 +880,12 @@ export default function BailCompletPage() {
                 comparisonIndexMode={comparisonIndexMode}
                 onComparisonIndexModeChange={setComparisonIndexMode}
                 onSuggestFrequency={(months) => setRevisionFrequency(String(months))}
+                indexationUpOnly={indexationUpOnly}
+                onIndexationUpOnlyChange={setIndexationUpOnly}
+                indexationFloorPct={indexationFloorPct}
+                onIndexationFloorPctChange={setIndexationFloorPct}
+                indexationCapPct={indexationCapPct}
+                onIndexationCapPctChange={setIndexationCapPct}
               />
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">

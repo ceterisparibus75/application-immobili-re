@@ -18,7 +18,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { ChargeProvisions } from "./charge-provisions";
-import { LeaseIndexationPanel, type UpcomingRent } from "./lease-indexation-panel";
+import { LeaseIndexationPanel, type IndexationClauses, type UpcomingRent } from "./lease-indexation-panel";
 import { RentRevisions } from "./rent-revisions";
 import { RentSteps } from "./rent-steps";
 import { LeaseAmendments } from "./lease-amendments";
@@ -189,6 +189,8 @@ type LoyerData = {
   leaseVatRate: number;
   leaseVatApplicable: boolean;
   paymentFrequency: PaymentFrequency;
+  /** Clauses particulières d'indexation (hausse uniquement, plancher, plafond) */
+  indexationClauses?: IndexationClauses | null;
 };
 
 type LeaseLotRow = {
@@ -445,6 +447,7 @@ export function LeaseDetailTabs({
           isActive={isActive}
           revisions={loyer.revisions}
           upcomingRent={loyer.upcomingRent}
+          clauses={loyer.indexationClauses ?? null}
         />
 
         {simulationSlot}

@@ -33,6 +33,37 @@ export type UpcomingRent = {
   effectiveDate: string;
 };
 
+/** Clauses particulières d'indexation du bail. */
+export type IndexationClauses = {
+  upOnly: boolean;
+  floorPct: number | null;
+  capPct: number | null;
+};
+
+const fmtClausePct = (pct: number) => `${pct > 0 ? "+" : ""}${pct.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %`;
+
+/** Libellés des clauses actives et note juridique selon le régime. */
+function describeClauses(
+  clauses: IndexationClauses | null,
+  regime: string | null,
+): { items: string[]; warning: string | null } | null {
+  if (!clauses) return null;
+  const items: string[] = [];
+  if (clauses.upOnly) items.push("Hausse uniquement");
+  if (clauses.floorPct !== null) items.push(`Plancher ${fmtClausePct(clauses.floorPct)} / révision`);
+  if (clauses.capPct !== null) items.push(`Plafond ${fmtClausePct(clauses.capPct)} / révision`);
+  if (items.length === 0) return null;
+  let warning: string | null = null;
+  const blocksDecrease = clauses.upOnly || (clauses.floorPct !== null && clauses.floorPct >= 0);
+  if (regime === "LOI_1989" && (clauses.upOnly || clauses.floorPct !== null)) {
+    warning = "Habitation (loi 1989) : la clause « hausse uniquement » et le plancher sont ignorés, le loyer suit l'IRL. Seul le plafond s'applique.";
+  } else if ((regime === "ECHELLE_MOBILE" || regime === "REVISION_TRIENNALE") && blocksDecrease) {
+    warning =
+      "Clause empêchant toute baisse : réputée non écrite en bail commercial (Cass. 3e civ., 14/01/2016 et 29/11/2018). Appliquée au calcul, à faire valider juridiquement.";
+  }
+  return { items, warning };
+}
+
 /** Codes de blocage qui demandent une action sur le bail (rouge) plutôt qu'une attente. */
 const BLOCKING_CODES = new Set([
   "RENT_CHANGED",
@@ -67,6 +98,7 @@ export function LeaseIndexationPanel({
   isActive,
   revisions = [],
   upcomingRent = null,
+  clauses = null,
 }: {
   leaseId: string;
   societyId: string;
@@ -74,6 +106,7 @@ export function LeaseIndexationPanel({
   isActive: boolean;
   revisions?: SocietyRevisionItem[];
   upcomingRent?: UpcomingRent | null;
+  clauses?: IndexationClauses | null;
 }) {
   const router = useRouter();
   const [isGenerating, setIsGenerating] = useState(false);
@@ -126,6 +159,7 @@ export function LeaseIndexationPanel({
   // Le motif « révision en attente » est déjà porté par le bloc de la proposition.
   const showBlockReason =
     indexation.blockReason && indexation.blockCode !== "PENDING_EXISTS" && indexation.blockCode !== "NOT_INDEXED";
+  const clauseSummary = describeClauses(clauses, indexation.regime);
 
   return (
     <Card>
@@ -196,6 +230,25 @@ export function LeaseIndexationPanel({
               />
               <IndexRow label="Fréquence" value={`Tous les ${indexation.revisionFrequency ?? 12} mois`} />
             </div>
+
+            {clauseSummary && (
+              <div className="space-y-2 rounded-md border border-dashed p-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground">Clauses particulières :</span>
+                  {clauseSummary.items.map((item) => (
+                    <Badge key={item} variant="secondary" className="font-normal">
+                      {item}
+                    </Badge>
+                  ))}
+                </div>
+                {clauseSummary.warning && (
+                  <p className="flex gap-1.5 text-xs text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    {clauseSummary.warning}
+                  </p>
+                )}
+              </div>
+            )}
 
             {upcomingRent && (
               <div className="grid gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-2">

@@ -115,4 +115,98 @@ describe("updateLease — indexation", () => {
       }),
     )
   })
+
+  it("clauses particulières : l'audit trace l'avant/après hausse uniquement, plancher et plafond", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lease.findFirst.mockResolvedValue({
+      ...existingLease,
+      leaseType: "COMMERCIAL_369",
+      indexType: "ILC",
+      indexationUpOnly: false,
+      indexationFloorPct: null,
+      indexationCapPct: 5,
+    } as never)
+    prismaMock.lease.update.mockResolvedValue({} as never)
+    const r = await updateLease("society-1", {
+      id: VALID_CUID,
+      indexationUpOnly: true,
+      indexationFloorPct: 0,
+      indexationCapPct: 3,
+    })
+    expect(r.success).toBe(true)
+    expect(prismaMock.lease.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ indexationUpOnly: true, indexationFloorPct: 0, indexationCapPct: 3 }),
+      }),
+    )
+    expect(createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          changes: {
+            indexationUpOnly: { before: false, after: true },
+            indexationFloorPct: { before: null, after: 0 },
+            indexationCapPct: { before: 5, after: 3 },
+          },
+        }),
+      }),
+    )
+  })
+
+  it("clauses particulières : refuse un plancher supérieur au plafond (valeurs fusionnées avec le bail)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lease.findFirst.mockResolvedValue({ ...existingLease, indexationFloorPct: null, indexationCapPct: 2 } as never)
+    const r = await updateLease("society-1", { id: VALID_CUID, indexationFloorPct: 3 })
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("plancher")
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
+  })
+
+  it("clauses particulières : refuse un plafond hors bornes (±50 %)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    const r = await updateLease("society-1", { id: VALID_CUID, indexationCapPct: 80 })
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("+50 %")
+  })
+})
+
+describe("createLease — clauses particulières", () => {
+  it("enregistre hausse uniquement, plancher et plafond ; refuse plancher > plafond", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lot.findMany.mockResolvedValue([{ id: VALID_CUID, buildingId: "b1" }] as never)
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenantPhysique({ id: VALID_CUID2 }) as never)
+    prismaMock.leaseLot.findMany.mockResolvedValue([])
+    prismaMock.lease.create.mockResolvedValue({ id: "lease-new" } as never)
+    prismaMock.lot.updateMany.mockResolvedValue({ count: 1 } as never)
+    prismaMock.lot.update.mockResolvedValue({} as never)
+    const base = {
+      lotIds: [VALID_CUID],
+      tenantId: VALID_CUID2,
+      leaseType: "COMMERCIAL_369",
+      startDate: "2024-01-01",
+      baseRentHT: 1500,
+      indexType: "ILC",
+      baseIndexValue: 130.5,
+      baseIndexQuarter: "T4 2023",
+    }
+    const ok = await createLease("society-1", {
+      ...base,
+      indexationUpOnly: true,
+      indexationFloorPct: -2,
+      indexationCapPct: 4,
+    } as unknown as CreateLeaseInput)
+    expect(ok.success).toBe(true)
+    expect(prismaMock.lease.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ indexationUpOnly: true, indexationFloorPct: -2, indexationCapPct: 4 }),
+      }),
+    )
+
+    const ko = await createLease("society-1", {
+      ...base,
+      indexationFloorPct: 5,
+      indexationCapPct: 2,
+    } as unknown as CreateLeaseInput)
+    expect(ko.success).toBe(false)
+    expect(ko.error).toContain("plancher")
+  })
 })

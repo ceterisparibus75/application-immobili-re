@@ -1,6 +1,7 @@
 "use client";
 
-import { Info } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
@@ -32,10 +33,137 @@ const COMPARISON_HELP: Record<ComparisonIndexModeValue, string> = {
     "À choisir si l'indice de base n'était pas encore publié à la signature : la révision attend la parution du même trimestre de l'année suivante au lieu d'être sans effet.",
 };
 
+/** Jurisprudence citée dans l'alerte « hausse uniquement » (bail commercial). */
+const UP_ONLY_CASE_LAW_SHORT = "Cass. 3e civ., 14/01/2016 et 29/11/2018";
+
+/**
+ * Clauses particulières d'indexation : hausse uniquement, plancher et plafond
+ * contractuels de variation par révision. Utilisable en mode contrôlé
+ * (`onUpOnlyChange`…) ou non contrôlé (`default*`, lecture via FormData : les
+ * champs portent les noms `indexationUpOnly`, `indexationFloorPct`,
+ * `indexationCapPct`).
+ */
+export function IndexationSpecialClauseFields({
+  regime,
+  upOnly,
+  onUpOnlyChange,
+  floorPct,
+  onFloorPctChange,
+  capPct,
+  onCapPctChange,
+  defaultUpOnly,
+  defaultFloorPct,
+  defaultCapPct,
+}: {
+  /** Régime effectif (aide contextuelle) */
+  regime: IndexationRegimeValue | null;
+  upOnly?: boolean;
+  onUpOnlyChange?: (value: boolean) => void;
+  floorPct?: string;
+  onFloorPctChange?: (value: string) => void;
+  capPct?: string;
+  onCapPctChange?: (value: string) => void;
+  defaultUpOnly?: boolean;
+  defaultFloorPct?: number | null;
+  defaultCapPct?: number | null;
+}) {
+  const controlled = onUpOnlyChange !== undefined;
+  const upOnlyValue = controlled ? Boolean(upOnly) : Boolean(defaultUpOnly);
+  const floorValue = controlled ? floorPct ?? "" : defaultFloorPct != null ? String(defaultFloorPct) : "";
+  const capValue = controlled ? capPct ?? "" : defaultCapPct != null ? String(defaultCapPct) : "";
+  const floorNum = floorValue.trim() === "" ? null : Number(floorValue);
+  const capNum = capValue.trim() === "" ? null : Number(capValue);
+  const isHabitation = regime === "LOI_1989";
+  const isCommercial = regime === "ECHELLE_MOBILE" || regime === "REVISION_TRIENNALE";
+  const upOnlyRisk = isCommercial && controlled && (upOnlyValue || (floorNum !== null && floorNum >= 0));
+  const floorAboveCap = controlled && floorNum !== null && capNum !== null && floorNum > capNum;
+
+  return (
+    <div className="space-y-3 rounded-md border border-dashed p-3">
+      <div>
+        <p className="text-sm font-medium">Clauses particulières</p>
+        <p className="text-xs text-muted-foreground">
+          Bornes de variation prévues au bail, appliquées à chaque révision après les plafonds légaux (le plus
+          restrictif l&apos;emporte).
+        </p>
+      </div>
+      <div className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          id="indexationUpOnly"
+          name="indexationUpOnly"
+          {...(controlled
+            ? { checked: upOnlyValue, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onUpOnlyChange(e.target.checked) }
+            : { defaultChecked: upOnlyValue })}
+          className="mt-0.5 h-4 w-4 rounded border-input"
+        />
+        <div className="space-y-0.5">
+          <Label htmlFor="indexationUpOnly">Indexation à la hausse uniquement</Label>
+          <p className="text-xs text-muted-foreground">
+            {isHabitation
+              ? "Sans effet en habitation (loi 1989) : la baisse de l'IRL s'applique au loyer."
+              : `Le loyer n'est jamais révisé à la baisse. En bail commercial, une telle clause est réputée non écrite (${UP_ONLY_CASE_LAW_SHORT}) : elle est appliquée au calcul mais signalée à chaque révision.`}
+          </p>
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="indexationFloorPct">Plancher de variation par révision (%)</Label>
+          <Input
+            id="indexationFloorPct"
+            name="indexationFloorPct"
+            type="number"
+            step={0.01}
+            min={-50}
+            max={50}
+            placeholder="Ex : -2"
+            {...(controlled
+              ? { value: floorValue, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onFloorPctChange?.(e.target.value) }
+              : { defaultValue: floorValue })}
+          />
+          <p className="text-xs text-muted-foreground">
+            {isHabitation
+              ? "Ignoré en habitation : le loyer suit la variation de l'IRL."
+              : "Variation minimale à chaque révision (négatif : baisse limitée). Jamais au-delà d'un plafond légal."}
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="indexationCapPct">Plafond de variation par révision (%)</Label>
+          <Input
+            id="indexationCapPct"
+            name="indexationCapPct"
+            type="number"
+            step={0.01}
+            min={-50}
+            max={50}
+            placeholder="Ex : 3"
+            {...(controlled
+              ? { value: capValue, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onCapPctChange?.(e.target.value) }
+              : { defaultValue: capValue })}
+          />
+          <p className="text-xs text-muted-foreground">Variation maximale à chaque révision (tous régimes).</p>
+        </div>
+      </div>
+      {floorAboveCap && (
+        <p className="text-xs text-destructive">Le plancher doit être inférieur ou égal au plafond.</p>
+      )}
+      {upOnlyRisk && (
+        <p className="flex gap-1.5 rounded-md border border-amber-200 bg-amber-50/50 p-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          Clause empêchant toute baisse : réputée non écrite en bail commercial ({UP_ONLY_CASE_LAW_SHORT}). Elle sera
+          appliquée mais signalée à chaque révision ; faites-la valider juridiquement.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * Champs de la clause d'indexation communs aux formulaires de bail (rapide,
  * complet) : régime d'indexation, locataire PME, indice de comparaison, avec
- * une aide contextuelle selon le type de bail et l'indice.
+ * une aide contextuelle selon le type de bail et l'indice. Les clauses
+ * particulières (hausse uniquement, plancher, plafond) sont affichées si les
+ * gestionnaires correspondants sont fournis.
  */
 export function IndexationClauseFields({
   leaseType,
@@ -47,6 +175,12 @@ export function IndexationClauseFields({
   comparisonIndexMode,
   onComparisonIndexModeChange,
   onSuggestFrequency,
+  indexationUpOnly,
+  onIndexationUpOnlyChange,
+  indexationFloorPct,
+  onIndexationFloorPctChange,
+  indexationCapPct,
+  onIndexationCapPctChange,
 }: {
   leaseType: string;
   indexType: string;
@@ -58,6 +192,12 @@ export function IndexationClauseFields({
   onComparisonIndexModeChange: (value: ComparisonIndexModeValue | "") => void;
   /** Fréquence imposée par le régime choisi (12 mois en loi 1989, 36 en triennale) */
   onSuggestFrequency?: (months: number) => void;
+  indexationUpOnly?: boolean;
+  onIndexationUpOnlyChange?: (value: boolean) => void;
+  indexationFloorPct?: string;
+  onIndexationFloorPctChange?: (value: string) => void;
+  indexationCapPct?: string;
+  onIndexationCapPctChange?: (value: string) => void;
 }) {
   if (!indexType) return null;
   const deduced = resolveLeaseIndexationRegime(null, leaseType);
@@ -129,6 +269,17 @@ export function IndexationClauseFields({
             </p>
           </div>
         </div>
+      )}
+      {onIndexationUpOnlyChange && (
+        <IndexationSpecialClauseFields
+          regime={effective}
+          upOnly={indexationUpOnly}
+          onUpOnlyChange={onIndexationUpOnlyChange}
+          floorPct={indexationFloorPct}
+          onFloorPctChange={onIndexationFloorPctChange}
+          capPct={indexationCapPct}
+          onCapPctChange={onIndexationCapPctChange}
+        />
       )}
     </div>
   );
