@@ -365,7 +365,12 @@ export async function getLeaseIndexationOverview(
         // Une seule révision à la dernière échéance due : l'indice applicable
         // à cette date couvre les années manquées (commercial) ; habitation =
         // variation annuelle. L'ancien rattrapage chaîné est retiré.
-        canGenerateRevision: !pendingRevision && missedRevisions > 0 && Boolean(referenceIndex),
+        // Échéance passée, ou à venir sous 30 jours avec l'indice déjà publié
+        // (même règle que la page Indices) : la révision peut être préparée.
+        canGenerateRevision:
+          !pendingRevision &&
+          Boolean(referenceIndex) &&
+          (missedRevisions > 0 || status.variant === "warning"),
         canCatchUp: false,
         blockReason,
       },
