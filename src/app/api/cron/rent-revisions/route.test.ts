@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { detectPendingRevisions } = vi.hoisted(() => ({
+const { detectPendingRevisions, runRevisionIntegrityChecks } = vi.hoisted(() => ({
   detectPendingRevisions: vi.fn(),
+  runRevisionIntegrityChecks: vi.fn(),
 }));
 
 vi.mock("@/lib/rent-revision-detection", () => ({ detectPendingRevisions }));
+vi.mock("@/lib/rent-revision-integrity-runner", () => ({ runRevisionIntegrityChecks }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
@@ -13,6 +15,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.CRON_SECRET = "cron-secret";
   detectPendingRevisions.mockResolvedValue({ created: 0, errors: [] });
+  runRevisionIntegrityChecks.mockResolvedValue({ checked: 0, withIssues: 0, issues: 0, errors: [] });
 });
 
 describe("GET /api/cron/rent-revisions", () => {
@@ -42,8 +45,36 @@ describe("GET /api/cron/rent-revisions", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, created: 5, errors: [] });
+    expect(body).toEqual({
+      success: true,
+      created: 5,
+      errors: [],
+      integrity: { checked: 0, withIssues: 0, issues: 0, errors: 0 },
+    });
     expect(detectPendingRevisions).toHaveBeenCalledOnce();
+  });
+
+  it("lance le contrôle de cohérence après la détection, à la même date", async () => {
+    const order: string[] = [];
+    detectPendingRevisions.mockImplementation(async () => {
+      order.push("detect");
+      return { created: 1, errors: [] };
+    });
+    runRevisionIntegrityChecks.mockImplementation(async () => {
+      order.push("integrity");
+      return { checked: 4, withIssues: 2, issues: 3, errors: ["Bail x : boom"] };
+    });
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/rent-revisions", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+    expect(order).toEqual(["detect", "integrity"]);
+    expect(body.integrity).toEqual({ checked: 4, withIssues: 2, issues: 3, errors: 1 });
+    const detectNow = detectPendingRevisions.mock.calls[0][0].now;
+    expect(runRevisionIntegrityChecks.mock.calls[0][0].now).toBe(detectNow);
   });
 
   it("retourne 500 si detectPendingRevisions lève une exception", async () => {
