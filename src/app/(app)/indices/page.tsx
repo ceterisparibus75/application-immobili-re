@@ -12,6 +12,7 @@ import { loadIndexationDashboard } from "@/lib/indexation-dashboard";
 import { categoryFromSlug } from "@/lib/indexation-labels";
 import { getEstimatedReleaseDate } from "@/lib/insee-release";
 import { getSocietyRevisions } from "@/actions/rent-revision-list";
+import { getLastInseeSyncAnomalies } from "@/actions/insee-index";
 import type { IndexType } from "@/generated/prisma/client";
 import { IndexationTracker } from "./_components/indexation-tracker";
 import { RevisionCalendarCard } from "./_components/revision-calendar";
@@ -56,6 +57,8 @@ export default async function IndicesPage({
   if (!session?.user?.id) redirect("/login");
   const access = await requireSocietyAccess(session.user.id, societyId);
   const canEdit = hasMinRole(access.role, "GESTIONNAIRE");
+  // ADMIN_SOCIETE / SUPER_ADMIN : anomalies de synchro INSEE et acceptation forcée.
+  const isAdmin = hasMinRole(access.role, "ADMIN_SOCIETE");
 
   const params = await searchParams;
   const initialFilter = categoryFromSlug(Array.isArray(params.filtre) ? params.filtre[0] : params.filtre);
@@ -78,6 +81,9 @@ export default async function IndicesPage({
       ? await getSocietyRevisions(societyId, { ids: actionableRevisionIds.slice(0, 500), limit: 500 })
       : null;
   const actionableRevisions = revisionsResult?.success ? (revisionsResult.data ?? []) : [];
+
+  const inseeAnomalies = isAdmin ? await getLastInseeSyncAnomalies(societyId) : null;
+  const lastSync = inseeAnomalies?.success ? (inseeAnomalies.data ?? null) : null;
 
   // Indices INSEE utilisés par les baux (lus une seule fois par le chargement).
   const usedIndexTypes = [...new Set(rows.map((r) => r.indexType))].filter((t) => t !== "POURCENTAGE_FIXE");
@@ -110,7 +116,15 @@ export default async function IndicesPage({
               </Link>
             </Button>
           )}
-          {usedIndexTypes.length > 0 && <SyncIndicesButton societyId={societyId} indexTypes={usedIndexTypes} />}
+          {usedIndexTypes.length > 0 && (
+            <SyncIndicesButton
+              societyId={societyId}
+              indexTypes={usedIndexTypes}
+              canForceAnomalies={isAdmin}
+              lastAnomalies={lastSync?.anomalies ?? []}
+              lastSyncAt={lastSync?.syncedAt.toISOString() ?? null}
+            />
+          )}
         </div>
       </div>
 

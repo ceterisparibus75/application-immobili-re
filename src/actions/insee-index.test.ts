@@ -6,7 +6,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefi
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { createAuditLog } from "@/lib/audit";
-import { syncInseeIndices } from "./insee-index";
+import { acceptInseeAnomaly, getLastInseeSyncAnomalies, syncInseeIndices } from "./insee-index";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 
@@ -128,7 +128,11 @@ describe("syncInseeIndices", () => {
     expect(createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         entity: "InseeIndex",
-        details: expect.objectContaining({ anomalyCount: 1, anomalies: ["IRL T1 2025 REVISED_VALUE"] }),
+        details: expect.objectContaining({
+          anomalyCount: 1,
+          anomalies: ["IRL T1 2025 REVISED_VALUE"],
+          anomalyDetails: [expect.objectContaining({ storedValue: 145.5, receivedValue: 145.78 })],
+        }),
       })
     );
   });
@@ -141,5 +145,126 @@ describe("syncInseeIndices", () => {
     const result = await syncInseeIndices(SOCIETY_ID, ["IRL"]);
     expect(result.success).toBe(false);
     expect(result.error).toContain("synchronisation");
+  });
+});
+
+const ANOMALY = {
+  indexType: "IRL",
+  year: 2025,
+  quarter: 1,
+  kind: "REVISED_VALUE",
+  storedValue: 145.5,
+  receivedValue: 145.78,
+  message: "valeur modifiée a posteriori par l'INSEE (145.5 → 145.78), non appliquée",
+};
+
+describe("getLastInseeSyncAnomalies", () => {
+  it("réservé aux administrateurs", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    const result = await getLastInseeSyncAnomalies(SOCIETY_ID);
+    expect(result.success).toBe(false);
+    expect(prismaMock.auditLog.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("aucune synchronisation manuelle → null", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.auditLog.findFirst.mockResolvedValue(null);
+    expect(await getLastInseeSyncAnomalies(SOCIETY_ID)).toEqual({ success: true, data: null });
+  });
+
+  it("ne garde que les anomalies non résolues de la dernière synchro", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    const syncedAt = new Date(2026, 11, 7);
+    const jump = { ...ANOMALY, quarter: 2, kind: "QUARTERLY_JUMP", storedValue: null, receivedValue: 14.6 };
+    const resolved = { ...ANOMALY, indexType: "ILC", receivedValue: 135 };
+    prismaMock.auditLog.findFirst.mockResolvedValue({
+      createdAt: syncedAt,
+      details: { anomalyDetails: [ANOMALY, jump, resolved, { bogus: true }] },
+    } as never);
+    prismaMock.inseeIndex.findMany.mockResolvedValue([
+      { indexType: "IRL", year: 2025, quarter: 1, value: 145.5 },
+      { indexType: "ILC", year: 2025, quarter: 1, value: 135 },
+    ] as never);
+
+    const result = await getLastInseeSyncAnomalies(SOCIETY_ID);
+    expect(result.success).toBe(true);
+    expect(result.data?.syncedAt).toEqual(syncedAt);
+    expect(result.data?.anomalies).toEqual([ANOMALY, jump]);
+    expect(prismaMock.auditLog.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { societyId: SOCIETY_ID, entity: "InseeIndex", entityId: "sync" } }),
+    );
+  });
+});
+
+describe("acceptInseeAnomaly", () => {
+  const input = { indexType: "IRL" as const, year: 2025, quarter: 1, receivedValue: 145.78, confirmed: true as const };
+
+  it("réservé aux administrateurs", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    const result = await acceptInseeAnomaly(SOCIETY_ID, input);
+    expect(result.success).toBe(false);
+    expect(prismaMock.inseeIndex.update).not.toHaveBeenCalled();
+  });
+
+  it("exige une confirmation explicite", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    const result = await acceptInseeAnomaly(SOCIETY_ID, { ...input, confirmed: false as unknown as true });
+    expect(result).toEqual({ success: false, error: "Confirmation explicite requise" });
+  });
+
+  it("applique la valeur confirmée, uniquement pour ce trimestre, et l'audite", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    mockFetch(true);
+    prismaMock.inseeIndex.findFirst
+      .mockResolvedValueOnce({ value: 145.5 } as never)
+      .mockResolvedValueOnce({ value: 145.78 } as never);
+    prismaMock.inseeIndex.findMany.mockResolvedValue([
+      { id: "a", year: 2024, quarter: 4, value: 143.2 },
+      { id: "b", year: 2025, quarter: 1, value: 145.5 },
+    ] as never);
+
+    const result = await acceptInseeAnomaly(SOCIETY_ID, input);
+    expect(result).toEqual({ success: true, data: { previousValue: 145.5, acceptedValue: 145.78 } });
+    expect(prismaMock.inseeIndex.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "b" }, data: expect.objectContaining({ value: 145.78 }) }),
+    );
+    expect(createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        societyId: SOCIETY_ID,
+        entity: "InseeIndex",
+        entityId: "IRL-2025-T1",
+        details: expect.objectContaining({
+          event: "FORCE_ACCEPT_INSEE_VALUE",
+          previousValue: 145.5,
+          acceptedValue: 145.78,
+          confirmed: true,
+        }),
+      }),
+    );
+  });
+
+  it("refuse si l'INSEE ne renvoie plus la valeur confirmée", async () => {
+    vi.mocked(createAuditLog).mockClear();
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    mockFetch(true);
+    prismaMock.inseeIndex.findFirst
+      .mockResolvedValueOnce({ value: 145.5 } as never)
+      .mockResolvedValueOnce({ value: 145.5 } as never);
+    prismaMock.inseeIndex.findMany.mockResolvedValue([{ id: "b", year: 2025, quarter: 1, value: 145.5 }] as never);
+
+    const result = await acceptInseeAnomaly(SOCIETY_ID, { ...input, receivedValue: 146 });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("ne renvoie plus");
+    expect(prismaMock.inseeIndex.update).not.toHaveBeenCalled();
+    expect(createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("valeur déjà enregistrée → erreur sans appel INSEE", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    const fetchMock = mockFetch(true);
+    prismaMock.inseeIndex.findFirst.mockResolvedValueOnce({ value: 145.78 } as never);
+    const result = await acceptInseeAnomaly(SOCIETY_ID, input);
+    expect(result).toEqual({ success: false, error: "Cette valeur est déjà enregistrée" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
