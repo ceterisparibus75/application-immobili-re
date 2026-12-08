@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { detectPendingRevisions } from "@/actions/rent-revision";
+import { detectPendingRevisions } from "@/lib/rent-revision-detection";
 import { verifyCronSecret } from "@/lib/cron-auth";
 
 export async function GET(req: NextRequest) {

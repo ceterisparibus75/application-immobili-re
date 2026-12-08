@@ -4,7 +4,7 @@ const { detectPendingRevisions } = vi.hoisted(() => ({
   detectPendingRevisions: vi.fn(),
 }));
 
-vi.mock("@/actions/rent-revision", () => ({ detectPendingRevisions }));
+vi.mock("@/lib/rent-revision-detection", () => ({ detectPendingRevisions }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
