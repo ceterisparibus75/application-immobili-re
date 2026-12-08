@@ -35,6 +35,11 @@ import {
   loadLeaseRevisionProposal,
   proposalToRevisionData,
 } from "@/lib/rent-revision-loader";
+import {
+  buildRevisionLetterData,
+  loadRevisionLetterRecord,
+  storeRevisionLetter,
+} from "@/lib/revision-letter-server";
 
 /** Conflit détecté dans la transaction (double validation, loyer modifié). */
 class RevisionConflictError extends Error {}
@@ -529,39 +534,20 @@ export async function markRevisionNotified(
 }
 
 /**
- * Notifie le locataire d'une révision de loyer par email (déclenchement
- * manuel). Possible dès la proposition : l'envoi vaut demande au locataire
- * et fixe `notifiedAt` + la preuve d'envoi (`notificationProofId`).
+ * Notifie le locataire d'une révision de loyer par email avec le courrier
+ * PDF joint (M8). Possible dès la proposition : l'envoi vaut demande au
+ * locataire et fixe `notifiedAt` + la preuve d'envoi (`notificationProofId`).
+ * Si Supabase Storage est configuré, le courrier est déposé dans la GED et
+ * son chemin conservé dans `notificationFileUrl`.
  */
 export async function sendRevisionNotification(
   societyId: string,
   revisionId: string
-): Promise<ActionResult<{ sent: true }>> {
+): Promise<ActionResult<{ sent: true; letterStored: boolean }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    const revision = await prisma.rentRevision.findFirst({
-      where: { id: revisionId, lease: { societyId } },
-      include: {
-        lease: {
-          include: {
-            tenant: {
-              select: {
-                entityType: true,
-                companyName: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-                billingEmail: true,
-              },
-            },
-            lot: { select: { number: true, building: { select: { name: true, addressLine1: true } } } },
-            society: { select: { name: true, email: true } },
-          },
-        },
-      },
-    });
-
+    const revision = await loadRevisionLetterRecord(societyId, revisionId);
     if (!revision) return { success: false, error: "Révision introuvable" };
     if (revision.status === "REJETEE" || revision.status === "RENONCEE") {
       return { success: false, error: "Cette révision a été abandonnée : aucune notification à envoyer" };
@@ -571,32 +557,44 @@ export async function sendRevisionNotification(
     const to = tenant.billingEmail || tenant.email;
     if (!to) return { success: false, error: "Aucune adresse email pour ce locataire" };
 
-    const tenantName =
-      tenant.entityType === "PERSONNE_MORALE"
-        ? (tenant.companyName ?? "—")
-        : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—";
-    const lotLabel = revision.lease.lot
-      ? `${revision.lease.lot.building.name ?? revision.lease.lot.building.addressLine1 ?? "—"} — Lot ${revision.lease.lot.number}`
-      : "Lot";
+    const now = new Date();
+    const letter = buildRevisionLetterData(revision, now);
+    const { renderRevisionLetterPdf, revisionLetterFileName } = await import("@/lib/revision-letter-pdf");
+    const pdfBuffer = await renderRevisionLetterPdf(letter);
+    const fileName = revisionLetterFileName(letter);
     const society = revision.lease.society;
 
     const { sendRevisionNotificationEmail } = await import("@/lib/email");
     const result = await sendRevisionNotificationEmail({
       to,
-      tenantName,
+      tenantName: letter.tenant.name,
       societyName: society?.name ?? "Bailleur",
-      lotLabel,
-      effectiveDate: revision.effectiveDate.toLocaleDateString("fr-FR"),
+      lotLabel: letter.propertyLabel,
+      effectiveDate: letter.effectiveDate.toLocaleDateString("fr-FR"),
+      effectiveDateValue: letter.effectiveDate,
       previousRentHT: revision.previousRentHT,
       newRentHT: revision.newRentHT,
       indexType: revision.indexType,
+      regime: letter.regime,
+      lastFixationRentHT: letter.lastFixationRentHT,
       formula: revision.formula ?? `${revision.previousRentHT.toFixed(2)} → ${revision.newRentHT.toFixed(2)} HT`,
       contactEmail: society?.email ?? undefined,
+      pdfAttachment: { filename: fileName, content: pdfBuffer },
+      now,
       proofContext: {
+        societyId,
+        sentById: context.userId,
         entityType: "RentRevision",
         entityId: revision.id,
         tenantId: revision.lease.tenantId,
         leaseId: revision.lease.id,
+        recipientName: letter.tenant.name,
+        evidence: {
+          type: "REVISION_NOTIFICATION",
+          regime: letter.regime,
+          effectiveDate: letter.effectiveDate.toISOString(),
+          pdfFileName: fileName,
+        },
       },
     });
 
@@ -604,12 +602,30 @@ export async function sendRevisionNotification(
       return { success: false, error: `Envoi échoué : ${result.error ?? "erreur inconnue"}` };
     }
 
-    // Première notification = date de la demande (les renvois ne la décalent pas).
-    if (!revision.notifiedAt) {
-      await prisma.rentRevision.update({
-        where: { id: revision.id },
-        data: { notifiedAt: new Date(), notificationProofId: result.proofId ?? null },
+    const storagePath = await storeRevisionLetter({
+      societyId,
+      leaseId: revision.lease.id,
+      tenantId: revision.lease.tenantId,
+      fileName,
+      buffer: pdfBuffer,
+      description: `Courrier de révision de loyer (effet au ${letter.effectiveDate.toLocaleDateString("fr-FR")}) envoyé par email le ${now.toLocaleDateString("fr-FR")}`,
+    });
+    if (storagePath && result.proofId) {
+      await prisma.emailDeliveryProof.updateMany({
+        where: { id: result.proofId, societyId },
+        data: { attachmentStoragePath: storagePath },
       });
+    }
+
+    // Première notification = date de la demande (les renvois ne la décalent pas).
+    const revisionUpdate: Prisma.RentRevisionUpdateInput = {};
+    if (!revision.notifiedAt) {
+      revisionUpdate.notifiedAt = now;
+      revisionUpdate.notificationProofId = result.proofId ?? null;
+    }
+    if (storagePath) revisionUpdate.notificationFileUrl = storagePath;
+    if (Object.keys(revisionUpdate).length > 0) {
+      await prisma.rentRevision.update({ where: { id: revision.id }, data: revisionUpdate });
     }
 
     await createAuditLog({
@@ -624,11 +640,15 @@ export async function sendRevisionNotification(
         resendEmailId: result.emailId ?? null,
         proofId: result.proofId ?? null,
         status: revision.status,
+        regime: letter.regime,
+        effectiveDate: letter.effectiveDate.toISOString(),
+        letterStoragePath: storagePath,
+        resent: Boolean(revision.notifiedAt),
       },
     });
 
     revalidateRevisionPaths(revision.lease.id);
-    return { success: true, data: { sent: true } };
+    return { success: true, data: { sent: true, letterStored: Boolean(storagePath) } };
   } catch (error) {
     return handleActionError(error, "sendRevisionNotification", "Erreur lors de l'envoi de la notification");
   }
