@@ -112,6 +112,7 @@ const INDEX_TYPES = [
   { value: "ILC", label: "ILC — Indice des Loyers Commerciaux" },
   { value: "ILAT", label: "ILAT — Indice des Loyers des Activités Tertiaires" },
   { value: "ICC", label: "ICC — Indice du Coût de la Construction" },
+  { value: "POURCENTAGE_FIXE", label: "Taux fixe annuel (contractuel)" },
 ];
 
 const REVISION_DATE_BASIS_OPTIONS = [
@@ -202,6 +203,7 @@ export default function BailRapidePage() {
   const [indexType, setIndexType] = useState<string>("IRL");
   const [baseIndexValue, setBaseIndexValue] = useState("");
   const [baseIndexQuarter, setBaseIndexQuarter] = useState("");
+  const [fixedAnnualIndexationRate, setFixedAnnualIndexationRate] = useState("");
   const [indexationRegime, setIndexationRegime] = useState<IndexationRegimeValue | "">("");
   const [tenantIsSme, setTenantIsSme] = useState(false);
   const [comparisonIndexMode, setComparisonIndexMode] = useState<ComparisonIndexModeValue | "">("");
@@ -296,6 +298,12 @@ export default function BailRapidePage() {
     if (!activeSociety) { setError("Aucune société sélectionnée"); return; }
     if (selectedLotIds.length === 0) { setError("Sélectionnez au moins un lot"); return; }
 
+    const isFixedRate = indexType === "POURCENTAGE_FIXE";
+    if (isFixedRate && !Number.isFinite(parseFloat(fixedAnnualIndexationRate))) {
+      setError("Indiquez le taux annuel d'indexation");
+      return;
+    }
+
     setError("");
     setIsLoading(true);
 
@@ -313,9 +321,11 @@ export default function BailRapidePage() {
       billingTerm: "A_ECHOIR",
       vatApplicable,
       vatRate: parseFloat(vatRate) || 0,
-      indexType: (indexType as "IRL" | "ILC" | "ILAT" | "ICC") || null,
-      baseIndexValue: baseIndexValue ? parseFloat(baseIndexValue) : null,
-      baseIndexQuarter: baseIndexQuarter || null,
+      indexType: (indexType || null) as CreateLeaseInput["indexType"],
+      // Taux fixe : pas d'indice de base, le taux est appliqué à chaque révision.
+      baseIndexValue: !isFixedRate && baseIndexValue ? parseFloat(baseIndexValue) : null,
+      baseIndexQuarter: !isFixedRate ? baseIndexQuarter || null : null,
+      fixedAnnualIndexationRate: isFixedRate ? parseFloat(fixedAnnualIndexationRate) : null,
       indexationRegime: indexType ? indexationRegime || null : null,
       tenantIsSme: indexType ? tenantIsSme : false,
       comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
@@ -565,14 +575,35 @@ export default function BailRapidePage() {
                 <Label>Indice de référence</Label>
                 <NativeSelect options={INDEX_TYPES} value={indexType} onChange={(e) => setIndexType(e.target.value)} placeholder="Sans indexation" />
               </div>
-              <div className="space-y-2">
-                <Label>Valeur de référence</Label>
-                <Input type="number" step={0.01} placeholder="Ex: 132.45" value={baseIndexValue} onChange={(e) => setBaseIndexValue(e.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <Label>Trimestre de référence</Label>
-                <Input placeholder="Ex: T1 2024" value={baseIndexQuarter} onChange={(e) => setBaseIndexQuarter(e.target.value)} />
-              </div>
+              {indexType === "POURCENTAGE_FIXE" ? (
+                <div className="space-y-2 md:col-span-2">
+                  <Label htmlFor="fixed-indexation-rate">Taux annuel (%) *</Label>
+                  <Input
+                    id="fixed-indexation-rate"
+                    type="number"
+                    step={0.01}
+                    min={-50}
+                    max={50}
+                    placeholder="Ex: 2 pour +2 %/an"
+                    value={fixedAnnualIndexationRate}
+                    onChange={(e) => setFixedAnnualIndexationRate(e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Pourcentage appliqué au loyer à chaque révision (centrales photovoltaïques, baux emphytéotiques, etc.).
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <Label>Valeur de référence</Label>
+                    <Input type="number" step={0.01} placeholder="Ex: 132.45" value={baseIndexValue} onChange={(e) => setBaseIndexValue(e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Trimestre de référence</Label>
+                    <Input placeholder="Ex: T1 2024" value={baseIndexQuarter} onChange={(e) => setBaseIndexQuarter(e.target.value)} />
+                  </div>
+                </>
+              )}
             </div>
             <IndexationClauseFields
               leaseType={leaseType}

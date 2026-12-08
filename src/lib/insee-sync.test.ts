@@ -179,6 +179,29 @@ describe("applyInseeSeries", () => {
     });
   });
 
+  it("acceptPeriods : n'accepte que la période et la valeur confirmées", async () => {
+    prismaMock.inseeIndex.findMany.mockResolvedValue([stored(2026, 1, 146.6), stored(2026, 2, 148.0), stored(2026, 3, 148.06)] as never);
+
+    // Valeur confirmée différente de la valeur reçue (148.37) : refus.
+    const refused = await applyInseeSeries("IRL", parseSDMXSeries(IRL_XML), {
+      now: NOW,
+      acceptPeriods: [{ year: 2026, quarter: 2, value: 148.5 }],
+    });
+    expect(refused.updated).toBe(0);
+    expect(refused.anomalies).toEqual([expect.objectContaining({ kind: "REVISED_VALUE", year: 2026, quarter: 2 })]);
+    expect(prismaMock.inseeIndex.update).not.toHaveBeenCalled();
+
+    const accepted = await applyInseeSeries("IRL", parseSDMXSeries(IRL_XML), {
+      now: NOW,
+      acceptPeriods: [{ year: 2026, quarter: 2, value: 148.37 }],
+    });
+    expect(accepted).toMatchObject({ updated: 1, anomalies: [] });
+    expect(prismaMock.inseeIndex.update).toHaveBeenCalledWith({
+      where: { id: "id-2026-2" },
+      data: { value: 148.37, valueChangedAt: NOW },
+    });
+  });
+
   it("variation trimestrielle > 10 % : la nouvelle valeur n'est pas enregistrée", async () => {
     prismaMock.inseeIndex.findMany.mockResolvedValue([stored(2026, 2, 148.37)] as never);
     const xml = `<Series LAST_UPDATE="2026-10-15"><Obs TIME_PERIOD="2026-Q3" OBS_VALUE="14.806"/></Series>`;

@@ -36,7 +36,7 @@ import {
   proposalToRevisionData,
 } from "@/lib/rent-revision-loader";
 import {
-  buildRevisionLetterData,
+  buildRevisionLetterDataWithLogo,
   loadRevisionLetterRecord,
   storeRevisionLetter,
 } from "@/lib/revision-letter-server";
@@ -207,7 +207,7 @@ async function closePendingRevision(
       isValidated: false,
       rejectedAt: now,
       rejectedById: context.userId,
-      rejectionReason: reason ?? null,
+      rejectionReason: reason,
     },
   });
   if (closed.count !== 1) return { success: false, error: "Cette révision a déjà été traitée" };
@@ -230,7 +230,7 @@ async function closePendingRevision(
       baseIndex: revision.baseIndexValue,
       newIndex: revision.newIndexValue,
       formula: revision.formula,
-      reason: reason ?? null,
+      reason,
     },
   });
 
@@ -239,13 +239,14 @@ async function closePendingRevision(
 }
 
 /**
- * Rejette une révision en attente : elle est conservée (statut REJETEE, motif,
- * auteur) et son échéance est consommée — le cron ne la reproposera pas.
+ * Rejette une révision en attente : elle est conservée (statut REJETEE, motif
+ * obligatoire, auteur) et son échéance est consommée — le cron ne la
+ * reproposera pas.
  */
 export async function rejectRevision(
   societyId: string,
   revisionId: string,
-  reason?: string | null,
+  reason: string,
 ): Promise<ActionResult<void>> {
   try {
     return await closePendingRevision(societyId, { revisionId, reason }, "REJETEE");
@@ -254,11 +255,11 @@ export async function rejectRevision(
   }
 }
 
-/** Enregistre la renonciation du bailleur à une révision (statut RENONCEE). */
+/** Enregistre la renonciation du bailleur à une révision (statut RENONCEE, motif obligatoire). */
 export async function renounceRevision(
   societyId: string,
   revisionId: string,
-  reason?: string | null,
+  reason: string,
 ): Promise<ActionResult<void>> {
   try {
     return await closePendingRevision(societyId, { revisionId, reason }, "RENONCEE");
@@ -558,7 +559,7 @@ export async function sendRevisionNotification(
     if (!to) return { success: false, error: "Aucune adresse email pour ce locataire" };
 
     const now = new Date();
-    const letter = buildRevisionLetterData(revision, now);
+    const letter = await buildRevisionLetterDataWithLogo(revision, now);
     const { renderRevisionLetterPdf, revisionLetterFileName } = await import("@/lib/revision-letter-pdf");
     const pdfBuffer = await renderRevisionLetterPdf(letter);
     const fileName = revisionLetterFileName(letter);

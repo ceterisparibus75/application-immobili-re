@@ -1184,7 +1184,14 @@ interface DigestSocietyBlockParams {
   overdueInvoices: { count: number; totalRemaining: number };
   pendingRevisions: number;
   /** Suivi de l'indexation (optionnel : absent des anciens appelants) */
-  revisionChecks?: { blocked: number; integrityIssues: number };
+  revisionChecks?: {
+    /** Baux à signaler : nouveaux / modifiés, ou tous le jour du rappel */
+    blocked: number;
+    integrityIssues: number;
+    blockedTotal?: number;
+    integrityTotal?: number;
+    weeklyReminder?: boolean;
+  };
   leasesEndingSoon: number;
   documentsExpiringSoon: number;
   emailDeliveryIssues: number;
@@ -1236,16 +1243,24 @@ function digestSocietyBlock(s: DigestSocietyBlockParams): string {
       `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">📈 <strong>${s.pendingRevisions}</strong> révision${s.pendingRevisions > 1 ? "s" : ""} de loyer à valider</li>`
     );
   }
+  // Seuls les motifs nouveaux ou modifiés depuis le dernier digest sont
+  // signalés ; le lundi, rappel de tous les motifs persistants.
+  const reminder = s.revisionChecks?.weeklyReminder === true;
+  const checkNote = (reported: number, total: number | undefined, base: string): string => {
+    if (reminder) return `${base}, rappel hebdomadaire`;
+    const others = (total ?? reported) - reported;
+    return others > 0 ? `${base}, nouveau ou modifié — ${others} autre${others > 1 ? "s" : ""} déjà signalé${others > 1 ? "s" : ""}` : `${base}, nouveau ou modifié`;
+  };
   const revisionBlocked = s.revisionChecks?.blocked ?? 0;
   if (revisionBlocked > 0) {
     rows.push(
-      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">⛔ <a href="${SITE_URL}/indices?filtre=bloquees" style="color:${BRAND.text};"><strong>${revisionBlocked}</strong> ${revisionBlocked > 1 ? "baux" : "bail"} dont la révision est bloquée</a> (dernier contrôle)</li>`
+      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">⛔ <a href="${SITE_URL}/indices?filtre=bloquees" style="color:${BRAND.text};"><strong>${revisionBlocked}</strong> ${revisionBlocked > 1 ? "baux" : "bail"} dont la révision est bloquée</a> (${checkNote(revisionBlocked, s.revisionChecks?.blockedTotal, "dernier contrôle")})</li>`
     );
   }
   const revisionIntegrity = s.revisionChecks?.integrityIssues ?? 0;
   if (revisionIntegrity > 0) {
     rows.push(
-      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">🧮 <a href="${SITE_URL}/indices?filtre=anomalies" style="color:${BRAND.text};"><strong>${revisionIntegrity}</strong> ${revisionIntegrity > 1 ? "baux" : "bail"} avec anomalie d'indexation</a> (contrôle de cohérence)</li>`
+      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">🧮 <a href="${SITE_URL}/indices?filtre=anomalies" style="color:${BRAND.text};"><strong>${revisionIntegrity}</strong> ${revisionIntegrity > 1 ? "baux" : "bail"} avec anomalie d'indexation</a> (${checkNote(revisionIntegrity, s.revisionChecks?.integrityTotal, "contrôle de cohérence")})</li>`
     );
   }
   if (s.leasesEndingSoon > 0) {

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { formatCurrency } from "@/lib/utils";
+import { rentInForce } from "@/lib/rent-in-force";
 import { BuildingsViewToggle, type BuildingSummary } from "./_components/buildings-view-toggle";
 import { ImmeublesEmptyState } from "./_components/immeubles-empty-state";
 
@@ -27,7 +28,8 @@ export default async function ImmeublesPage() {
     return s + b.lots.reduce((ls, lot) => {
       const lease = lot.leases[0];
       if (!lease) return ls;
-      return ls + lease.currentRentHT * (FREQ_MULT[lease.paymentFrequency] ?? 12);
+      // Loyer en vigueur (révision validée en avance exclue avant son effet).
+      return ls + rentInForce(lease) * (FREQ_MULT[lease.paymentFrequency] ?? 12);
     }, 0);
   }, 0);
   const totalCostAll = buildings.reduce((s, b) => s + (b.totalCost ?? 0), 0);

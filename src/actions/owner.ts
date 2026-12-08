@@ -6,6 +6,7 @@ import {
 } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
@@ -135,7 +136,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
 
     const [
       buildings, lots, activeLeases, monthRevAgg,
-      bankAccounts, loans, allOverdue, expiringLeasesRaw, rentAgg, chargeAgg,
+      bankAccounts, loans, allOverdue, expiringLeasesRaw, rentLeases, chargeAgg,
       amortizationLines,
     ] = await Promise.all([
       prisma.building.findMany({
@@ -224,10 +225,10 @@ const _fetchOwnerAnalyticsData = unstable_cache(
         orderBy: { endDate: "asc" },
         take: 10,
       }),
-      prisma.lease.groupBy({
-        by: ["societyId"],
+      // Loyers en vigueur (une révision validée en avance ne compte qu'à sa date d'effet).
+      prisma.lease.findMany({
         where: { societyId: { in: ids }, status: "EN_COURS" },
-        _sum: { currentRentHT: true },
+        select: { societyId: true, currentRentHT: true, rentRevisions: rentRevisionsInForceSelect },
       }),
       prisma.charge.findMany({
         where: {
@@ -284,7 +285,10 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     for (const inv of allOverdue) {
       overdueMap.set(inv.societyId, (overdueMap.get(inv.societyId) ?? 0) + invoiceOutstanding(inv));
     }
-    const rentMap = new Map(rentAgg.map((r) => [r.societyId, r._sum.currentRentHT ?? 0]));
+    const rentMap = new Map<string, number>();
+    for (const l of rentLeases) {
+      rentMap.set(l.societyId, (rentMap.get(l.societyId) ?? 0) + rentInForce(l, now));
+    }
 
     const cashMap = new Map<string, number>();
     for (const ba of bankAccounts) {
@@ -669,7 +673,7 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
             area: true,
             leases: {
               where: { status: "EN_COURS" },
-              select: { currentRentHT: true, paymentFrequency: true },
+              select: { currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect },
               take: 1,
             },
           },
@@ -687,12 +691,13 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
       orderBy: { name: "asc" },
     });
 
+    const now = new Date();
     return buildings.map((b) => {
       const occupied = b.lots.filter((l) => l.status === "OCCUPE").length;
       const annualRent = b.lots.reduce((s, lot) => {
         const lease = lot.leases[0];
         if (!lease) return s;
-        return s + lease.currentRentHT * (FREQ_MULT[lease.paymentFrequency] ?? 12);
+        return s + rentInForce(lease, now) * (FREQ_MULT[lease.paymentFrequency] ?? 12);
       }, 0);
       const baseCost = (b.acquisitionPrice ?? 0) + (b.acquisitionFees ?? 0) + (b.acquisitionTaxes ?? 0) + (b.acquisitionOtherCosts ?? 0) + (b.worksCost ?? 0);
       const additionalCost = (b.additionalAcquisitions ?? []).reduce((s, a) => s + (a.acquisitionPrice ?? 0) + (a.acquisitionFees ?? 0) + (a.acquisitionTaxes ?? 0) + (a.otherCosts ?? 0), 0);
@@ -755,12 +760,12 @@ const _fetchConsolidatedLeasesData = unstable_cache(
         rentRevisions: {
           where: { isValidated: true },
           orderBy: { effectiveDate: "desc" },
-          take: 1,
-          select: { effectiveDate: true },
+          select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
         },
       },
       orderBy: [{ status: "asc" }, { startDate: "desc" }],
     });
+    const now = new Date();
 
     return leases.map((l) => ({
       id: l.id,
@@ -775,7 +780,8 @@ const _fetchConsolidatedLeasesData = unstable_cache(
       destination: l.destination,
       startDate: l.startDate,
       endDate: l.endDate,
-      currentRentHT: l.currentRentHT,
+      // Loyer en vigueur aujourd'hui (révision validée en avance exclue avant son effet).
+      currentRentHT: rentInForce(l, now),
       paymentFrequency: l.paymentFrequency,
       indexType: l.indexType,
       lastRevisionDate: l.rentRevisions?.[0]?.effectiveDate ?? null,
