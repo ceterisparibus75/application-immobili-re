@@ -43,7 +43,14 @@ export function SyncIndicesButton({
       if (errorCount > 0) {
         toast.error(result.data!.errors.join("\n"));
       }
-      if (totalSynced === 0 && errorCount === 0) {
+      const anomalies = result.data!.anomalies;
+      if (anomalies.length > 0) {
+        toast.warning(
+          `${anomalies.length} valeur${anomalies.length > 1 ? "s" : ""} INSEE non appliquée${anomalies.length > 1 ? "s" : ""} (contrôle de vraisemblance) :\n` +
+            anomalies.map((a) => `${a.indexType} T${a.quarter} ${a.year} — ${a.message}`).join("\n")
+        );
+      }
+      if (totalSynced === 0 && errorCount === 0 && anomalies.length === 0) {
         toast.info("Les indices sont déjà à jour");
       }
     } else {
