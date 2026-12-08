@@ -18,6 +18,8 @@ import {
 import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
+import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
 
 const LEASE_TYPE_OPTIONS = [
   {
@@ -176,6 +178,9 @@ type LeaseData = {
   indexationRegime?: string | null;
   tenantIsSme?: boolean;
   comparisonIndexMode?: string | null;
+  indexationUpOnly?: boolean;
+  indexationFloorPct?: number | null;
+  indexationCapPct?: number | null;
   tenantWorksClauses?: string | null;
   entryDate?: string | null;
   exitDate?: string | null;
@@ -204,6 +209,9 @@ export default function ModifierBailPage() {
   const [frequency, setFrequency] = useState("MENSUEL");
   const [revisionDateBasis, setRevisionDateBasis] = useState("DATE_SIGNATURE");
   const [indexType, setIndexType] = useState<string>("");
+  const [indexationUpOnly, setIndexationUpOnly] = useState(false);
+  const [indexationFloorPct, setIndexationFloorPct] = useState("");
+  const [indexationCapPct, setIndexationCapPct] = useState("");
   const [isThirdPartyManaged, setIsThirdPartyManaged] = useState(false);
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
   const [managingContactId, setManagingContactId] = useState("");
@@ -224,6 +232,9 @@ export default function ModifierBailPage() {
           setFrequency(json.data.paymentFrequency);
           setRevisionDateBasis(json.data.revisionDateBasis ?? "DATE_SIGNATURE");
           setIndexType(json.data.indexType ?? "");
+          setIndexationUpOnly(json.data.indexationUpOnly ?? false);
+          setIndexationFloorPct(json.data.indexationFloorPct != null ? String(json.data.indexationFloorPct) : "");
+          setIndexationCapPct(json.data.indexationCapPct != null ? String(json.data.indexationCapPct) : "");
           setIsThirdPartyManaged(json.data.isThirdPartyManaged ?? false);
           setManagingContactId(json.data.managingContactId ?? "");
           setManagementFeeType((json.data.managementFeeType as "POURCENTAGE" | "FORFAIT") ?? "POURCENTAGE");
@@ -299,6 +310,9 @@ export default function ModifierBailPage() {
       tenantIsSme: d.tenantIsSme === "on",
       comparisonIndexMode:
         (d.comparisonIndexMode as "PUBLIE_A_ECHEANCE" | "MEME_TRIMESTRE_A_PARUTION") || null,
+      indexationUpOnly,
+      indexationFloorPct: indexationFloorPct.trim() !== "" ? parseFloat(indexationFloorPct) : null,
+      indexationCapPct: indexationCapPct.trim() !== "" ? parseFloat(indexationCapPct) : null,
       billingTerm:
         (d.billingTerm as "ECHU" | "A_ECHOIR") || undefined,
       paymentFrequency:
@@ -789,6 +803,20 @@ export default function ModifierBailPage() {
                 <Label htmlFor="tenantIsSme">Locataire PME (plafond ILC 3,5 % 2022-2024)</Label>
               </div>
             </div>
+            {indexType && (
+              <IndexationSpecialClauseFields
+                regime={resolveLeaseIndexationRegime(
+                  (lease.indexationRegime as IndexationRegimeValue | null) ?? null,
+                  lease.leaseType,
+                )}
+                upOnly={indexationUpOnly}
+                onUpOnlyChange={setIndexationUpOnly}
+                floorPct={indexationFloorPct}
+                onFloorPctChange={setIndexationFloorPct}
+                capPct={indexationCapPct}
+                onCapPctChange={setIndexationCapPct}
+              />
+            )}
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="revisionFrequency">

@@ -39,6 +39,9 @@ const TRACKED_LEASE_FIELDS = [
   "fixedAnnualIndexationRate",
   "tenantIsSme",
   "comparisonIndexMode",
+  "indexationUpOnly",
+  "indexationFloorPct",
+  "indexationCapPct",
   "startDate",
   "entryDate",
   "status",
@@ -152,6 +155,9 @@ export async function createLease(
         indexationRegime: data.indexationRegime ?? null,
         tenantIsSme: data.tenantIsSme ?? false,
         comparisonIndexMode: data.comparisonIndexMode ?? null,
+        indexationUpOnly: data.indexationUpOnly ?? false,
+        indexationFloorPct: data.indexationFloorPct ?? null,
+        indexationCapPct: data.indexationCapPct ?? null,
         revisionFrequency: data.revisionFrequency,
         revisionDateBasis: data.revisionDateBasis ?? "DATE_SIGNATURE",
         revisionCustomMonth: data.revisionCustomMonth ?? null,
@@ -262,6 +268,8 @@ export async function updateLease(
       revisionDateBasis: data.revisionDateBasis !== undefined ? data.revisionDateBasis : existing.revisionDateBasis,
       revisionCustomMonth: data.revisionCustomMonth !== undefined ? data.revisionCustomMonth : existing.revisionCustomMonth,
       revisionCustomDay: data.revisionCustomDay !== undefined ? data.revisionCustomDay : existing.revisionCustomDay,
+      indexationFloorPct: data.indexationFloorPct !== undefined ? data.indexationFloorPct : existing.indexationFloorPct,
+      indexationCapPct: data.indexationCapPct !== undefined ? data.indexationCapPct : existing.indexationCapPct,
     });
     if (clauseIssues.length > 0) return { success: false, error: clauseIssues.join(", ") };
 

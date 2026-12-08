@@ -73,6 +73,10 @@ export type ImportLeaseInput = {
   indexationRegime?: IndexationRegime | null;
   tenantIsSme?: boolean;
   comparisonIndexMode?: "PUBLIE_A_ECHEANCE" | "MEME_TRIMESTRE_A_PARUTION" | null;
+  /** Clauses particulières : hausse uniquement, plancher et plafond de variation par révision (%) */
+  indexationUpOnly?: boolean;
+  indexationFloorPct?: number | null;
+  indexationCapPct?: number | null;
   billingAnchorMonth?: number | null;
   billingAnchorDay?: number | null;
   revisionFrequency?: number;

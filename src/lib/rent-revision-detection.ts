@@ -13,6 +13,7 @@ import {
   type RevisionLeaseRecord,
 } from "@/lib/rent-revision-loader";
 import { formatIndexQuarter, type RevisionProposal } from "@/lib/rent-revision-proposal";
+import { formatDateFr } from "@/lib/paris-date";
 
 /** Taille des lots de baux traités par le cron (M10). */
 export const REVISION_DETECTION_BATCH_SIZE = 200;
@@ -67,7 +68,7 @@ async function recordNoChangeRevision(lease: DetectionLease, proposal: RevisionP
         leaseId: lease.id,
         ...data,
         newRentHT: lease.currentRentHT,
-        formula: data.formula ?? `Aucune variation à l'échéance du ${proposal.scheduledDate?.toLocaleDateString("fr-FR")}`,
+        formula: data.formula ?? `Aucune variation à l'échéance du ${proposal.scheduledDate ? formatDateFr(proposal.scheduledDate) : "—"}`,
         status: "VALIDEE",
         isValidated: true,
         validatedAt: now,
@@ -143,7 +144,7 @@ async function createProposedRevision(lease: DetectionLease, proposal: RevisionP
         societyId: lease.societyId,
         type: "RENT_REVISION",
         title: "Révision de loyer à valider",
-        message: `${buildingName} — Lot ${lotNumber} (${tenantLabel(lease.tenant)}) : révision prévue le ${data.effectiveDate.toLocaleDateString("fr-FR")}. Nouveau loyer proposé : ${data.newRentHT.toFixed(2)} € HT.`,
+        message: `${buildingName} — Lot ${lotNumber} (${tenantLabel(lease.tenant)}) : révision prévue le ${formatDateFr(data.effectiveDate)}. Nouveau loyer proposé : ${data.newRentHT.toFixed(2)} € HT.`,
         link: "/baux/revisions",
       },
     });
