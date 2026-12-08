@@ -207,6 +207,22 @@ enum IndexType {
   //                  baux emphytéotiques). Utilise lease.fixedAnnualIndexationRate.
 }
 
+/// Statut d'une révision de loyer (isValidated est conservé en miroir de VALIDEE).
+enum RevisionStatus {
+  PROPOSEE // En attente de décision
+  VALIDEE // Appliquée au bail
+  REJETEE // Refusée par le gestionnaire (l'échéance est consommée)
+  RENONCEE // Renonciation du bailleur (ex. habitation > 1 an, art. 17-1 loi 1989)
+}
+
+/// Régime juridique d'indexation du bail. null sur le bail = déduit du leaseType.
+enum IndexationRegime {
+  LOI_1989 // Habitation : variation annuelle, pas d'effet antérieur à la demande
+  ECHELLE_MOBILE // Clause d'échelle mobile (L145-39) : indexation automatique
+  REVISION_TRIENNALE // Révision légale triennale (L145-37/38) : effet à la demande
+  CONTRACTUEL // Clause contractuelle hors statut (professionnel, emphytéose…)
+}
+
 enum RevisionDateBasis {
   DATE_SIGNATURE // Date anniversaire de signature du bail (startDate)
   DATE_ENTREE // Date d'entrée dans les lieux (entryDate)
@@ -1050,6 +1066,7 @@ model Lot {
   fiscalRegime    FiscalRegime? // Regime fiscal du lot (surcharge le regime de la societe)
   marketRentValue Float? // Valeur locative de marché
   currentRent     Float? // Loyer pratiqué
+  dpeClass        String? // Classe DPE du logement (A–G), gel des loyers F/G
 
   building             Building             @relation(fields: [buildingId], references: [id], onDelete: Restrict)
   leases               Lease[]
@@ -1175,6 +1192,18 @@ model Lease {
   // Taux d'indexation annuel fixe (en %, ex: 2.0 pour +2%/an). Utilisé
   // uniquement quand indexType = POURCENTAGE_FIXE.
   fixedAnnualIndexationRate Float?
+  // Régime d'indexation explicite (null = déduit du type de bail)
+  indexationRegime       IndexationRegime?
+  // Indice initial du bail, figé (baseIndexValue évolue à chaque révision)
+  initialIndexValue      Float?
+  initialIndexQuarter    String?
+  // Locataire PME (plafonnement ILC 3,5 % de T2 2022 à T1 2024)
+  tenantIsSme            Boolean           @default(false)
+  // "PUBLIE_A_ECHEANCE" (défaut) | "MEME_TRIMESTRE_A_PARUTION"
+  comparisonIndexMode    String?
+  // Dernier contrôle de révision par le cron (date + motif de blocage éventuel)
+  lastRevisionCheckAt    DateTime?
+  lastRevisionCheckError String?
 
   // Période de facturation annuelle non alignée sur l'année civile. Spécifie
   // le mois/jour de fin d'exercice (ex: 1er juillet). Le cycle annuel court
@@ -1766,14 +1795,32 @@ model RentRevision {
   baseIndexValue      Float
   newIndexValue       Float
   formula             String? // Description de la formule appliquée
-  isValidated         Boolean   @default(false)
+  /// Miroir de status == VALIDEE (compatibilité lecteurs historiques)
+  isValidated         Boolean        @default(false)
+  status              RevisionStatus @default(PROPOSEE)
+  /// Échéance contractuelle couverte par cette révision (calendrier)
+  scheduledDate       DateTime?
+  referenceQuarter    Int?
+  referenceYear       Int?
+  baseQuarter         Int?
+  baseYear            Int?
+  source              String? // "CRON" | "MANUEL"
+  createdById         String?
   validatedAt         DateTime?
   validatedBy         String?
+  notifiedAt          DateTime?
+  notificationProofId String?
+  rejectedAt          DateTime?
+  rejectedById        String?
+  rejectionReason     String?        @db.Text
   notificationFileUrl String? // Courrier PDF
   amendmentFileUrl    String? // Avenant PDF
 
   lease Lease @relation(fields: [leaseId], references: [id], onDelete: Cascade)
 
+  // Index unique partiel (une seule PROPOSEE par bail) : créé en SQL brut
+  // dans la migration 20261208110000_revision_model_v2 (non exprimable en Prisma).
+  @@index([leaseId, status])
   @@index([leaseId])
   @@index([leaseId, effectiveDate])
   @@index([leaseId, isValidated])
