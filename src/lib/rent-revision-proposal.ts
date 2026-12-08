@@ -1,0 +1,886 @@
+/**
+ * Service unique de calcul des révisions de loyer — module PUR (aucun accès
+ * base, aucune dépendance serveur). Il est la seule source de vérité pour :
+ *   - le cron (`detectPendingRevisions`, src/lib/rent-revision-detection.ts),
+ *   - la préparation manuelle (`createManualRevision`),
+ *   - l'aperçu de la fiche bail (`getLeaseIndexationOverview`),
+ *   - et, à terme, /indices et /baux (aucun calcul côté navigateur).
+ *
+ * Point d'entrée : `computeRevisionProposal(lease, ctx)`. Les données sont
+ * chargées par `loadRevisionProposalContext` (src/lib/rent-revision-loader.ts).
+ *
+ * Règles métier (établies) :
+ *  - révision à la date anniversaire (calendrier contractuel, `scheduledDate`) ;
+ *  - indice = trimestre de référence du bail, année publiée à l'échéance
+ *    (option M12 : même trimestre N+1 attendu jusqu'à parution) ;
+ *  - LOI_1989 : variation annuelle uniquement (pas de cumul des années
+ *    manquées, renonciation au-delà d'un an), pas d'effet antérieur à la
+ *    demande, gel des logements DPE F/G depuis le 24/08/2022 ;
+ *  - ECHELLE_MOBILE / CONTRACTUEL : variation depuis l'indice de base du bail
+ *    (cumul des échéances manquées), effet à l'échéance ; taux fixe → (1+r)^n ;
+ *  - REVISION_TRIENNALE : tous les 3 ans au moins, effet à la date de la demande ;
+ *  - plafonds légaux (bouclier loyers 2022-2024) appliqués au calcul ;
+ *  - variation > ±50 % : bloquée (saisie manuelle), jamais plafonnée en silence.
+ */
+
+import type {
+  IndexationRegime,
+  IndexType,
+  LeaseStatus,
+  LeaseType,
+  RevisionDateBasis,
+  RevisionStatus,
+} from "@/generated/prisma/client";
+
+// ── Constantes ────────────────────────────────────────────────────────────
+
+/** Types de bail relevant par défaut de la loi du 6 juillet 1989. */
+export const LOI_1989_LEASE_TYPES: ReadonlySet<LeaseType> = new Set<LeaseType>([
+  "HABITATION",
+  "MEUBLE",
+  "ETUDIANT",
+  "MOBILITE",
+  "COLOCATION",
+  "ANAH",
+  "GLISSANT",
+  "MIXTE",
+]);
+
+export const COMPARISON_INDEX_MODES = ["PUBLIE_A_ECHEANCE", "MEME_TRIMESTRE_A_PARUTION"] as const;
+export type ComparisonIndexMode = (typeof COMPARISON_INDEX_MODES)[number];
+
+/** Gel des loyers des logements F/G (loi Climat et résilience, art. 159). */
+export const DPE_FREEZE_START = new Date(2022, 7, 24);
+export const DPE_FROZEN_CLASSES: ReadonlySet<string> = new Set(["F", "G"]);
+
+/** Variation maximale acceptée sans saisie manuelle (M1). */
+export const MAX_AUTOMATIC_VARIATION = 0.5;
+
+/** Seuil d'alerte L145-39 : +25 % depuis la dernière fixation. */
+export const L145_39_THRESHOLD = 0.25;
+
+/** Fréquence minimale de la révision triennale (L145-38). */
+export const TRIENNIAL_MIN_FREQUENCY = 36;
+
+/** Tolérance pour rattacher une révision historique (sans échéance exacte) à son échéance. */
+const SCHEDULE_TOLERANCE_MS = 31 * 86_400_000;
+
+const DAY_MS = 86_400_000;
+
+export const INDEX_ALERT_THRESHOLD_PCT: Record<string, number> = {
+  IRL: 10,
+  ILC: 15,
+  ILAT: 15,
+  ICC: 20,
+};
+
+/** Délai de publication INSEE après la fin du trimestre (jours, approximatif). */
+export const INDEX_PUBLICATION_LAG_DAYS: Record<string, number> = {
+  IRL: 20,
+  ILC: 80,
+  ILAT: 80,
+  ICC: 80,
+};
+
+// ── Plafonds légaux (I6) ──────────────────────────────────────────────────
+
+export type CapTerritory = "METROPOLE" | "DOM" | "CORSE";
+
+export interface LegalIndexCap {
+  indexType: "IRL" | "ILC";
+  /** Premier trimestre de référence concerné (inclus) */
+  from: { quarter: number; year: number };
+  /** Dernier trimestre de référence concerné (inclus) */
+  to: { quarter: number; year: number };
+  /** Variation annuelle maximale en % */
+  maxAnnualVariationPct: number;
+  /** IRL : territoire du logement ; ILC : locataire PME uniquement */
+  scope: CapTerritory | "PME";
+  legalRef: string;
+}
+
+/**
+ * Bouclier loyers. IRL : loi n° 2022-1158 du 16/08/2022 art. 12 (T3 2022 →
+ * T2 2023), prolongé jusqu'au T1 2024 par la loi n° 2023-568 du 07/07/2023 —
+ * 3,5 % en métropole, 2,5 % outre-mer (art. 73 de la Constitution), 2 % en
+ * Corse (art. 12 IV + arrêté préfectoral, source ANIL). L'INSEE publie déjà un
+ * IRL métropolitain plafonné : le plafond métropole est alors sans effet, il
+ * reste ici pour être explicite. ILC : art. 14 de la même loi (T2 2022 →
+ * T1 2023, prolongé au T1 2024), PME uniquement ; l'ILAT n'est pas plafonné.
+ */
+export const LEGAL_INDEX_CAPS: readonly LegalIndexCap[] = [
+  {
+    indexType: "IRL",
+    from: { quarter: 3, year: 2022 },
+    to: { quarter: 1, year: 2024 },
+    maxAnnualVariationPct: 3.5,
+    scope: "METROPOLE",
+    legalRef: "Loi n° 2022-1158 art. 12, prolongée par la loi n° 2023-568",
+  },
+  {
+    indexType: "IRL",
+    from: { quarter: 3, year: 2022 },
+    to: { quarter: 1, year: 2024 },
+    maxAnnualVariationPct: 2.5,
+    scope: "DOM",
+    legalRef: "Loi n° 2022-1158 art. 12 (outre-mer), prolongée par la loi n° 2023-568",
+  },
+  {
+    indexType: "IRL",
+    from: { quarter: 3, year: 2022 },
+    to: { quarter: 1, year: 2024 },
+    maxAnnualVariationPct: 2,
+    scope: "CORSE",
+    legalRef: "Loi n° 2022-1158 art. 12 IV et arrêté préfectoral (Corse)",
+  },
+  {
+    indexType: "ILC",
+    from: { quarter: 2, year: 2022 },
+    to: { quarter: 1, year: 2024 },
+    maxAnnualVariationPct: 3.5,
+    scope: "PME",
+    legalRef: "Loi n° 2022-1158 art. 14, prolongée par la loi n° 2023-568",
+  },
+];
+
+/** Territoire déduit du code postal du lot (971–976 → DOM, 20xxx → Corse). */
+export function resolveCapTerritory(postalCode: string | null | undefined): CapTerritory {
+  const cp = (postalCode ?? "").replace(/\s/g, "");
+  if (/^97[1-6]/.test(cp)) return "DOM";
+  if (/^20\d{3}$/.test(cp) || /^2[AB]/i.test(cp)) return "CORSE";
+  return "METROPOLE";
+}
+
+const quarterKey = (q: number, y: number) => y * 4 + (q - 1);
+
+/** Plafond légal applicable à la variation annuelle d'un trimestre de référence. */
+export function getLegalIndexCap(
+  indexType: string,
+  quarter: number,
+  year: number,
+  opts: { territory: CapTerritory; tenantIsSme: boolean },
+): LegalIndexCap | null {
+  const key = quarterKey(quarter, year);
+  for (const cap of LEGAL_INDEX_CAPS) {
+    if (cap.indexType !== indexType) continue;
+    if (key < quarterKey(cap.from.quarter, cap.from.year) || key > quarterKey(cap.to.quarter, cap.to.year)) continue;
+    if (cap.scope === "PME" ? opts.tenantIsSme : cap.scope === opts.territory) return cap;
+  }
+  return null;
+}
+
+// ── Régime ────────────────────────────────────────────────────────────────
+
+export function resolveIndexationRegime(lease: {
+  indexationRegime?: IndexationRegime | null;
+  leaseType: LeaseType | string | null | undefined;
+}): IndexationRegime {
+  if (lease.indexationRegime) return lease.indexationRegime;
+  return lease.leaseType && LOI_1989_LEASE_TYPES.has(lease.leaseType as LeaseType)
+    ? "LOI_1989"
+    : "ECHELLE_MOBILE";
+}
+
+/** Régimes où la révision prend effet au plus tôt à la date de la demande. */
+export function isEffectOnRequestRegime(regime: IndexationRegime): boolean {
+  return regime === "LOI_1989" || regime === "REVISION_TRIENNALE";
+}
+
+/** Fréquence effective : 12 mois en loi 1989, 36 mois minimum en triennale. */
+export function getEffectiveRevisionFrequency(regime: IndexationRegime, frequency: number | null | undefined): number {
+  const freq = frequency && frequency > 0 ? frequency : 12;
+  if (regime === "LOI_1989") return 12;
+  if (regime === "REVISION_TRIENNALE") return Math.max(freq, TRIENNIAL_MIN_FREQUENCY);
+  return freq;
+}
+
+// ── Dates ─────────────────────────────────────────────────────────────────
+
+export function startOfDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+/** Ajoute n mois en restant sur le dernier jour du mois si besoin (31/01 + 1 mois → 28/02). */
+export function addMonthsClamped(date: Date, months: number): Date {
+  const target = new Date(date.getFullYear(), date.getMonth() + months, 1, date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(date.getDate(), lastDay));
+  return target;
+}
+
+/** Jour/mois valides (31/02 refusé ; 29/02 accepté, ramené au 28 les années non bissextiles). */
+export function isValidDayOfMonth(month: number, day: number): boolean {
+  if (!Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(2024, month, 0).getDate();
+}
+
+export function getRevisionAnchorDate(
+  startDate: Date,
+  entryDate: Date | null,
+  revisionDateBasis: string | null,
+  customMonth: number | null,
+  customDay: number | null,
+): Date {
+  switch (revisionDateBasis) {
+    case "DATE_ENTREE":
+      return entryDate ?? startDate;
+    case "PREMIER_JANVIER":
+      return new Date(startDate.getFullYear() + 1, 0, 1);
+    case "DATE_PERSONNALISEE": {
+      const m = (customMonth ?? 1) - 1;
+      const build = (year: number) => {
+        const lastDay = new Date(year, m + 1, 0).getDate();
+        return new Date(year, m, Math.min(customDay ?? 1, lastDay));
+      };
+      const custom = build(startDate.getFullYear());
+      return custom <= startDate ? build(startDate.getFullYear() + 1) : custom;
+    }
+    case "DATE_SIGNATURE":
+    default:
+      return startDate;
+  }
+}
+
+export interface RevisionScheduleInput {
+  startDate: Date;
+  entryDate?: Date | null;
+  revisionDateBasis?: RevisionDateBasis | string | null;
+  revisionCustomMonth?: number | null;
+  revisionCustomDay?: number | null;
+  frequencyMonths: number;
+}
+
+/** k-ième échéance du calendrier (k = 0 → première révision). */
+export function getScheduleDate(schedule: RevisionScheduleInput, k: number): Date {
+  const anchor = getRevisionAnchorDate(
+    schedule.startDate,
+    schedule.entryDate ?? null,
+    schedule.revisionDateBasis ?? null,
+    schedule.revisionCustomMonth ?? null,
+    schedule.revisionCustomDay ?? null,
+  );
+  // PREMIER_JANVIER / DATE_PERSONNALISEE : l'ancre est la 1re échéance.
+  const offset =
+    schedule.revisionDateBasis === "PREMIER_JANVIER" || schedule.revisionDateBasis === "DATE_PERSONNALISEE" ? 0 : 1;
+  return addMonthsClamped(anchor, (k + offset) * schedule.frequencyMonths);
+}
+
+/**
+ * Rang de l'échéance couverte par une révision dont l'échéance enregistrée
+ * est `date` : dernière échéance ≤ date (+31 j de tolérance pour les données
+ * historiques dont `scheduledDate` = date d'effet). -1 si avant la 1re échéance.
+ */
+export function getCoveredScheduleIndex(schedule: RevisionScheduleInput, date: Date): number {
+  const limit = date.getTime() + SCHEDULE_TOLERANCE_MS;
+  if (getScheduleDate(schedule, 0).getTime() > limit) return -1;
+  let k = 0;
+  while (k < 2000 && getScheduleDate(schedule, k + 1).getTime() <= limit) k++;
+  return k;
+}
+
+/** Plus grand rang k tel que l'échéance k soit ≤ date (-1 si aucune). */
+function lastScheduleIndexBefore(schedule: RevisionScheduleInput, date: Date): number {
+  if (getScheduleDate(schedule, 0).getTime() > date.getTime()) return -1;
+  let k = 0;
+  while (k < 2000 && getScheduleDate(schedule, k + 1).getTime() <= date.getTime()) k++;
+  return k;
+}
+
+/** Statuts qui consomment une échéance du calendrier (I1 : un rejet fait avancer). */
+export const SCHEDULE_CONSUMING_STATUSES: ReadonlySet<RevisionStatus> = new Set<RevisionStatus>([
+  "PROPOSEE",
+  "VALIDEE",
+  "REJETEE",
+  "RENONCEE",
+]);
+
+export interface ScheduleSituation {
+  /** Prochaine échéance non couverte */
+  nextScheduledDate: Date;
+  nextIndex: number;
+  /** Échéance à traiter : la plus récente non couverte ≤ horizon (null si aucune) */
+  dueScheduledDate: Date | null;
+  dueIndex: number | null;
+  /** Nombre d'échéances non couvertes ≤ horizon (0 si rien n'est dû) */
+  uncoveredCount: number;
+}
+
+/** Calendrier des révisions (C1 : basé sur l'échéance couverte, pas sur la date d'effet). */
+export function getScheduleSituation(
+  schedule: RevisionScheduleInput,
+  revisions: Array<{ status: RevisionStatus; scheduledDate: Date | null; effectiveDate: Date }>,
+  horizon: Date,
+): ScheduleSituation {
+  let covered = -1;
+  for (const r of revisions) {
+    if (!SCHEDULE_CONSUMING_STATUSES.has(r.status)) continue;
+    covered = Math.max(covered, getCoveredScheduleIndex(schedule, r.scheduledDate ?? r.effectiveDate));
+  }
+  const nextIndex = covered + 1;
+  const nextScheduledDate = getScheduleDate(schedule, nextIndex);
+  const lastDue = lastScheduleIndexBefore(schedule, horizon);
+  if (lastDue < nextIndex) {
+    return { nextScheduledDate, nextIndex, dueScheduledDate: null, dueIndex: null, uncoveredCount: 0 };
+  }
+  return {
+    nextScheduledDate,
+    nextIndex,
+    dueScheduledDate: getScheduleDate(schedule, lastDue),
+    dueIndex: lastDue,
+    uncoveredCount: lastDue - nextIndex + 1,
+  };
+}
+
+// ── Indices ───────────────────────────────────────────────────────────────
+
+/** Parse "T3 2024" → { quarter: 3, year: 2024 } (format strict, I13). */
+export function parseIndexQuarter(value: string | null | undefined): { quarter: number; year: number } | null {
+  if (!value) return null;
+  const match = value.trim().match(/^T([1-4]) (\d{4})$/);
+  if (!match) return null;
+  return { quarter: Number(match[1]), year: Number(match[2]) };
+}
+
+export function formatIndexQuarter(quarter: number, year: number): string {
+  return `T${quarter} ${year}`;
+}
+
+/**
+ * Année de l'indice applicable : le trimestre `quarter` le plus récent publié
+ * à `revisionDate` (délai de parution estimé — cf. I12, traité à part).
+ */
+export function getApplicableIndexYear(indexType: string, quarter: number, revisionDate: Date): number {
+  const lag = INDEX_PUBLICATION_LAG_DAYS[indexType] ?? 80;
+  let year = revisionDate.getFullYear();
+  for (;;) {
+    const quarterEnd = new Date(year, quarter * 3, 0);
+    const published = new Date(quarterEnd.getTime() + lag * DAY_MS);
+    if (published.getTime() <= revisionDate.getTime()) return year;
+    year--;
+  }
+}
+
+/** Classe DPE (A–G) lue dans le résultat textuel d'un diagnostic. */
+export function parseDpeClass(result: string | null | undefined): string | null {
+  if (!result) return null;
+  const text = result.trim();
+  const bare = text.match(/^([A-G])$/i);
+  if (bare) return bare[1].toUpperCase();
+  const labelled = text.match(/(?:classe|[ée]tiquette|dpe|[ée]nergie)\s*(?:[:=-]\s*)?(?:dpe\s*)?([A-G])\b/i);
+  return labelled ? labelled[1].toUpperCase() : null;
+}
+
+/**
+ * Classe DPE effective du lot : valeur saisie sur le lot, sinon déduite du
+ * dernier diagnostic DPE de l'immeuble dont le résultat contient une lettre.
+ */
+export function resolveDpeClass(
+  lotDpeClass: string | null | undefined,
+  diagnostics: Array<{ type: string; performedAt: Date; result: string | null }> = [],
+): { dpeClass: string | null; source: "LOT" | "DIAGNOSTIC" | null } {
+  if (lotDpeClass && /^[A-G]$/i.test(lotDpeClass)) return { dpeClass: lotDpeClass.toUpperCase(), source: "LOT" };
+  const dpe = [...diagnostics]
+    .filter((d) => /dpe|performance [ée]nerg/i.test(d.type))
+    .sort((a, b) => b.performedAt.getTime() - a.performedAt.getTime());
+  for (const d of dpe) {
+    const cls = parseDpeClass(d.result);
+    if (cls) return { dpeClass: cls, source: "DIAGNOSTIC" };
+  }
+  return { dpeClass: null, source: null };
+}
+
+// ── Calcul ────────────────────────────────────────────────────────────────
+
+export type RevisionBlockCode =
+  | "NOT_INDEXED"
+  | "LEASE_INACTIVE"
+  | "PENDING_EXISTS"
+  | "RENT_CHANGED"
+  | "FIXED_RATE_MISSING"
+  | "BASE_QUARTER_MISSING"
+  | "BASE_INDEX_MISSING"
+  | "NOT_DUE"
+  | "DPE_FREEZE"
+  | "INDEX_NOT_PUBLISHED"
+  | "INDEX_HISTORY_MISSING"
+  | "NO_CHANGE"
+  | "VARIATION_TOO_HIGH";
+
+export interface RevisionBlockReason {
+  code: RevisionBlockCode;
+  message: string;
+}
+
+export type RevisionAlertCode =
+  | "LEGAL_CAP_APPLIED"
+  | "L145_39_THRESHOLD"
+  | "MISSED_SCHEDULES"
+  | "HABITATION_YEARS_LOST"
+  | "UNUSUAL_VARIATION"
+  | "EFFECT_ON_REQUEST"
+  | "DPE_FROM_DIAGNOSTIC";
+
+export interface RevisionAlert {
+  code: RevisionAlertCode;
+  message: string;
+}
+
+export interface RevisionLeaseInput {
+  id: string;
+  leaseType: LeaseType | string;
+  status: LeaseStatus | string;
+  indexationRegime?: IndexationRegime | null;
+  indexType: IndexType | null;
+  baseIndexValue: number | null;
+  baseIndexQuarter: string | null;
+  currentRentHT: number;
+  baseRentHT?: number | null;
+  startDate: Date;
+  entryDate?: Date | null;
+  revisionFrequency: number | null;
+  revisionDateBasis?: RevisionDateBasis | string | null;
+  revisionCustomMonth?: number | null;
+  revisionCustomDay?: number | null;
+  fixedAnnualIndexationRate?: number | null;
+  tenantIsSme?: boolean | null;
+  comparisonIndexMode?: string | null;
+}
+
+export interface RevisionHistoryEntry {
+  id: string;
+  status: RevisionStatus;
+  scheduledDate: Date | null;
+  effectiveDate: Date;
+  previousRentHT: number;
+  newRentHT: number;
+  formula?: string | null;
+}
+
+export interface RevisionProposalContext {
+  /** Date de calcul (défaut : maintenant) */
+  now?: Date;
+  /** Fenêtre d'anticipation des échéances (défaut : 30 jours) */
+  horizonDays?: number;
+  /** Indices INSEE du type du bail (tous trimestres/années disponibles) */
+  indices: Array<{ quarter: number; year: number; value: number }>;
+  /** Révisions du bail, tous statuts */
+  revisions: RevisionHistoryEntry[];
+  /** Classe DPE effective (cf. resolveDpeClass) */
+  dpeClass?: string | null;
+  dpeSource?: "LOT" | "DIAGNOSTIC" | null;
+  /** Territoire du logement pour les plafonds IRL */
+  territory?: CapTerritory;
+  /** Loyer à la dernière fixation (L145-39) ; défaut : lease.baseRentHT */
+  lastFixationRentHT?: number | null;
+}
+
+export interface RevisionProposal {
+  leaseId: string;
+  regime: IndexationRegime;
+  indexType: IndexType | null;
+  isFixedRate: boolean;
+  frequencyMonths: number;
+  /** Prochaine échéance non couverte du calendrier */
+  nextScheduledDate: Date | null;
+  /** Échéance couverte par la proposition (due la plus récente, sinon la prochaine) */
+  scheduledDate: Date | null;
+  /** Échéance dans l'horizon (passée ou ≤ now + horizonDays) */
+  isDue: boolean;
+  /** Nombre d'échéances non couvertes absorbées par cette proposition (≥ 1 si due) */
+  coveredScheduleCount: number;
+  /** Date d'effet proposée (habitation/triennale : jamais antérieure à aujourd'hui) */
+  effectiveDate: Date | null;
+  reference: { value: number; quarter: number; year: number } | null;
+  base: { value: number; quarter: number | null; year: number | null } | null;
+  previousRentHT: number;
+  newRentHT: number | null;
+  variationPct: number | null;
+  formula: string | null;
+  legalCap: { pct: number; legalRef: string } | null;
+  pendingRevision: RevisionHistoryEntry | null;
+  blockReason: RevisionBlockReason | null;
+  alerts: RevisionAlert[];
+}
+
+/** Arrondi au centime, insensible aux erreurs binaires (1071.225 → 1071.23). */
+const round2 = (n: number) => Math.round(Number((n * 100).toFixed(6))) / 100;
+const fmtPct = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
+const fmtDateFr = (d: Date) => d.toLocaleDateString("fr-FR");
+
+function block(code: RevisionBlockCode, message: string): RevisionBlockReason {
+  return { code, message };
+}
+
+/**
+ * Calcule la révision à proposer pour un bail. Pure et déterministe.
+ *
+ * - `scheduledDate` : échéance contractuelle couverte (à enregistrer sur la
+ *   révision) — la plus récente échéance non couverte ≤ now + horizon ;
+ *   les plus anciennes sont absorbées (`coveredScheduleCount`).
+ * - `blockReason` : null si la révision peut être créée. `NO_CHANGE` signale
+ *   une échéance sans variation (à enregistrer comme traitée, cf. M4).
+ *   `NOT_DUE` laisse un aperçu (estimation) si l'indice est connu.
+ * - `alerts` : informations non bloquantes (plafond légal, L145-39…).
+ */
+export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: RevisionProposalContext): RevisionProposal {
+  const now = ctx.now ?? new Date();
+  const today = startOfDay(now);
+  const horizon = new Date(today.getTime() + (ctx.horizonDays ?? 30) * DAY_MS);
+  const regime = resolveIndexationRegime(lease);
+  const frequencyMonths = getEffectiveRevisionFrequency(regime, lease.revisionFrequency);
+  const isFixedRate = lease.indexType === "POURCENTAGE_FIXE";
+  const alerts: RevisionAlert[] = [];
+  const pendingRevision = ctx.revisions.find((r) => r.status === "PROPOSEE") ?? null;
+
+  const result: RevisionProposal = {
+    leaseId: lease.id,
+    regime,
+    indexType: lease.indexType,
+    isFixedRate,
+    frequencyMonths,
+    nextScheduledDate: null,
+    scheduledDate: null,
+    isDue: false,
+    coveredScheduleCount: 0,
+    effectiveDate: null,
+    reference: null,
+    base: null,
+    previousRentHT: lease.currentRentHT,
+    newRentHT: null,
+    variationPct: null,
+    formula: null,
+    legalCap: null,
+    pendingRevision,
+    blockReason: null,
+    alerts,
+  };
+
+  if (!lease.indexType) {
+    result.blockReason = block("NOT_INDEXED", "Aucune clause d'indexation n'est configurée sur ce bail.");
+    return result;
+  }
+
+  // ── Calendrier ──
+  const schedule: RevisionScheduleInput = {
+    startDate: lease.startDate,
+    entryDate: lease.entryDate,
+    revisionDateBasis: lease.revisionDateBasis,
+    revisionCustomMonth: lease.revisionCustomMonth,
+    revisionCustomDay: lease.revisionCustomDay,
+    frequencyMonths,
+  };
+  const situation = getScheduleSituation(schedule, ctx.revisions, horizon);
+  result.nextScheduledDate = situation.nextScheduledDate;
+  result.isDue = situation.dueScheduledDate !== null;
+  const scheduledDate = situation.dueScheduledDate ?? situation.nextScheduledDate;
+  result.scheduledDate = scheduledDate;
+  result.coveredScheduleCount = situation.uncoveredCount;
+  result.effectiveDate =
+    isEffectOnRequestRegime(regime) && scheduledDate.getTime() < today.getTime() ? today : scheduledDate;
+
+  if (lease.status !== "EN_COURS") {
+    result.blockReason = block("LEASE_INACTIVE", "Le bail n'est pas en cours : aucune révision ne peut être proposée.");
+    return result;
+  }
+
+  if (pendingRevision) {
+    result.blockReason =
+      Math.abs(pendingRevision.previousRentHT - lease.currentRentHT) > 0.005
+        ? block(
+            "RENT_CHANGED",
+            `Le loyer a changé depuis la proposition (${pendingRevision.previousRentHT.toFixed(2)} → ${lease.currentRentHT.toFixed(2)}) : rejetez-la puis recalculez.`,
+          )
+        : block("PENDING_EXISTS", "Une révision est déjà en attente de validation.");
+    return result;
+  }
+
+  if (situation.uncoveredCount > 1) {
+    alerts.push(
+      regime === "LOI_1989"
+        ? {
+            code: "HABITATION_YEARS_LOST",
+            message: `${situation.uncoveredCount - 1} échéance(s) antérieure(s) non réclamée(s) : perdue(s) en habitation (art. 17-1, renonciation au-delà d'un an).`,
+          }
+        : {
+            code: "MISSED_SCHEDULES",
+            message: `${situation.uncoveredCount} échéances non traitées : une seule révision les couvre.`,
+          },
+    );
+  }
+  if (isEffectOnRequestRegime(regime)) {
+    alerts.push({
+      code: "EFFECT_ON_REQUEST",
+      message:
+        regime === "LOI_1989"
+          ? "Habitation : la révision prend effet au plus tôt à la date de la demande au locataire (pas de rétroactivité)."
+          : "Révision triennale : effet à la date de la demande (LRAR ou acte), variation limitée à celle de l'indice (L145-38).",
+    });
+  }
+
+  // DPE F/G (I7)
+  if (
+    regime === "LOI_1989" &&
+    ctx.dpeClass &&
+    DPE_FROZEN_CLASSES.has(ctx.dpeClass.toUpperCase()) &&
+    scheduledDate.getTime() >= DPE_FREEZE_START.getTime()
+  ) {
+    if (ctx.dpeSource === "DIAGNOSTIC") {
+      alerts.push({ code: "DPE_FROM_DIAGNOSTIC", message: "Classe DPE déduite du dernier diagnostic de l'immeuble." });
+    }
+    result.blockReason = block(
+      "DPE_FREEZE",
+      `Logement classé ${ctx.dpeClass.toUpperCase()} au DPE : loyer gelé depuis le 24/08/2022 (loi Climat et résilience), aucune révision possible.`,
+    );
+    return result;
+  }
+
+  const notDue = !result.isDue
+    ? block("NOT_DUE", `Prochaine échéance le ${fmtDateFr(scheduledDate)} : rien à réviser pour l'instant.`)
+    : null;
+
+  // ── Taux fixe (C3, M5) ──
+  if (isFixedRate) {
+    const rate = lease.fixedAnnualIndexationRate;
+    if (rate == null) {
+      result.blockReason = block("FIXED_RATE_MISSING", "Indexation à taux fixe : renseignez le pourcentage annuel sur le bail.");
+      return result;
+    }
+    const n = regime === "LOI_1989" ? 1 : Math.max(1, situation.uncoveredCount);
+    const factor = Math.pow(1 + rate / 100, n);
+    return finalize(result, lease, ctx, {
+      factor,
+      formulaCore:
+        n > 1
+          ? `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)^${n}`
+          : `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)`,
+      notDue,
+      unusualThreshold: null,
+    });
+  }
+
+  // ── Indice INSEE ──
+  const baseQuarter = parseIndexQuarter(lease.baseIndexQuarter);
+  if (!baseQuarter) {
+    result.blockReason = block(
+      "BASE_QUARTER_MISSING",
+      "Trimestre de référence du bail absent ou invalide (format attendu « T3 2024 ») : complétez le bail.",
+    );
+    return result;
+  }
+  if (regime !== "LOI_1989" && (lease.baseIndexValue == null || lease.baseIndexValue <= 0)) {
+    result.blockReason = block("BASE_INDEX_MISSING", "Indice de référence manquant : complétez le bail avant de calculer une révision.");
+    return result;
+  }
+
+  const indexType = lease.indexType;
+  const findIndex = (q: number, y: number) => ctx.indices.find((i) => i.quarter === q && i.year === y) ?? null;
+  const mode: ComparisonIndexMode =
+    lease.comparisonIndexMode === "MEME_TRIMESTRE_A_PARUTION" ? "MEME_TRIMESTRE_A_PARUTION" : "PUBLIE_A_ECHEANCE";
+  let referenceYear = getApplicableIndexYear(indexType, baseQuarter.quarter, scheduledDate);
+  if (referenceYear <= baseQuarter.year) {
+    if (mode === "MEME_TRIMESTRE_A_PARUTION") {
+      // M12 : on attend la parution du même trimestre de l'année suivante.
+      referenceYear = baseQuarter.year + 1;
+    } else {
+      result.base = { value: lease.baseIndexValue ?? 0, quarter: baseQuarter.quarter, year: baseQuarter.year };
+      result.blockReason =
+        notDue ??
+        block(
+          "NO_CHANGE",
+          `L'indice ${indexType} publié à l'échéance du ${fmtDateFr(scheduledDate)} est celui de la base (${formatIndexQuarter(baseQuarter.quarter, baseQuarter.year)}) : aucune variation.`,
+        );
+      result.newRentHT = lease.currentRentHT;
+      result.variationPct = 0;
+      return result;
+    }
+  }
+
+  const reference = findIndex(baseQuarter.quarter, referenceYear);
+  if (!reference) {
+    result.blockReason =
+      notDue ??
+      block(
+        "INDEX_NOT_PUBLISHED",
+        `Indice ${indexType} ${formatIndexQuarter(baseQuarter.quarter, referenceYear)} pas encore publié ou importé : synchronisez les indices INSEE.`,
+      );
+    return result;
+  }
+  result.reference = { value: reference.value, quarter: reference.quarter, year: reference.year };
+
+  const territory = ctx.territory ?? "METROPOLE";
+  const capOpts = { territory, tenantIsSme: Boolean(lease.tenantIsSme) };
+  let factor: number;
+  let formulaCore: string;
+  let appliedCap: LegalIndexCap | null = null;
+
+  if (regime === "LOI_1989") {
+    // Variation annuelle uniquement (art. 17-1).
+    const previous = findIndex(baseQuarter.quarter, referenceYear - 1);
+    if (!previous) {
+      result.blockReason = block(
+        "INDEX_HISTORY_MISSING",
+        `Indice ${indexType} ${formatIndexQuarter(baseQuarter.quarter, referenceYear - 1)} introuvable : synchronisez l'historique INSEE.`,
+      );
+      return result;
+    }
+    result.base = { value: previous.value, quarter: previous.quarter, year: previous.year };
+    factor = reference.value / previous.value;
+    const cap = getLegalIndexCap(indexType, baseQuarter.quarter, referenceYear, capOpts);
+    if (cap && factor > 1 + cap.maxAnnualVariationPct / 100) {
+      factor = 1 + cap.maxAnnualVariationPct / 100;
+      appliedCap = cap;
+    }
+    formulaCore = appliedCap
+      ? `${lease.currentRentHT.toFixed(2)} × (1 + ${appliedCap.maxAnnualVariationPct}% plafond légal) [${formatIndexQuarter(reference.quarter, reference.year)}]`
+      : `${lease.currentRentHT.toFixed(2)} × (${reference.value} [${formatIndexQuarter(reference.quarter, reference.year)}] / ${previous.value})`;
+  } else {
+    const baseValue = lease.baseIndexValue as number; // vérifié > 0 ci-dessus (régime hors 1989)
+    result.base = { value: baseValue, quarter: baseQuarter.quarter, year: baseQuarter.year };
+    const cappedYears: number[] = [];
+    for (let y = baseQuarter.year + 1; y <= referenceYear; y++) {
+      if (getLegalIndexCap(indexType, baseQuarter.quarter, y, capOpts)) cappedYears.push(y);
+    }
+    if (cappedYears.length === 0) {
+      factor = reference.value / baseValue;
+      formulaCore = `${lease.currentRentHT.toFixed(2)} × (${reference.value} [${formatIndexQuarter(reference.quarter, reference.year)}] / ${baseValue})`;
+    } else {
+      // Plafond annuel : chaînage année par année, variation plafonnée les années concernées.
+      factor = 1;
+      let prev = baseValue;
+      for (let y = baseQuarter.year + 1; y <= referenceYear; y++) {
+        const idx = y === referenceYear ? reference : findIndex(baseQuarter.quarter, y);
+        if (!idx) {
+          result.blockReason = block(
+            "INDEX_HISTORY_MISSING",
+            `Indice ${indexType} ${formatIndexQuarter(baseQuarter.quarter, y)} introuvable : nécessaire pour appliquer le plafond légal année par année.`,
+          );
+          return result;
+        }
+        let yearFactor = idx.value / prev;
+        const cap = getLegalIndexCap(indexType, baseQuarter.quarter, y, capOpts);
+        if (cap && yearFactor > 1 + cap.maxAnnualVariationPct / 100) {
+          yearFactor = 1 + cap.maxAnnualVariationPct / 100;
+          appliedCap = cap;
+        }
+        factor *= yearFactor;
+        prev = idx.value;
+      }
+      formulaCore = appliedCap
+        ? `${lease.currentRentHT.toFixed(2)} × ${factor.toFixed(6)} (variation ${baseValue} → ${reference.value} [${formatIndexQuarter(reference.quarter, reference.year)}], plafonnée à ${appliedCap.maxAnnualVariationPct}%/an)`
+        : `${lease.currentRentHT.toFixed(2)} × (${reference.value} [${formatIndexQuarter(reference.quarter, reference.year)}] / ${baseValue})`;
+    }
+  }
+
+  if (appliedCap) {
+    result.legalCap = { pct: appliedCap.maxAnnualVariationPct, legalRef: appliedCap.legalRef };
+    alerts.push({
+      code: "LEGAL_CAP_APPLIED",
+      message: `Variation plafonnée à ${appliedCap.maxAnnualVariationPct} % par an (${appliedCap.legalRef}).`,
+    });
+  }
+
+  if (reference.value === result.base?.value && !appliedCap) {
+    result.newRentHT = lease.currentRentHT;
+    result.variationPct = 0;
+    result.formula = `${formulaCore} = ${lease.currentRentHT.toFixed(2)} [+0.00%]`;
+    result.blockReason =
+      notDue ??
+      block("NO_CHANGE", `Indice ${indexType} identique à l'indice de base : aucune variation à l'échéance du ${fmtDateFr(scheduledDate)}.`);
+    return result;
+  }
+
+  return finalize(result, lease, ctx, {
+    factor,
+    formulaCore,
+    notDue,
+    unusualThreshold: INDEX_ALERT_THRESHOLD_PCT[indexType] ?? 20,
+  });
+}
+
+function finalize(
+  result: RevisionProposal,
+  lease: RevisionLeaseInput,
+  ctx: RevisionProposalContext,
+  opts: { factor: number; formulaCore: string; notDue: RevisionBlockReason | null; unusualThreshold: number | null },
+): RevisionProposal {
+  const newRentHT = round2(lease.currentRentHT * opts.factor);
+  const variationPct = (opts.factor - 1) * 100;
+  result.newRentHT = newRentHT;
+  result.variationPct = Math.round(variationPct * 100) / 100;
+  result.formula = `${opts.formulaCore} = ${newRentHT.toFixed(2)} [${fmtPct(variationPct)}]`;
+
+  if (Math.abs(opts.factor - 1) > MAX_AUTOMATIC_VARIATION) {
+    result.blockReason = block(
+      "VARIATION_TOO_HIGH",
+      `Variation calculée anormale (${fmtPct(variationPct)}) : vérifiez l'indice de base et saisissez la révision manuellement.`,
+    );
+    return result;
+  }
+  if (Math.abs(newRentHT - lease.currentRentHT) < 0.005) {
+    result.blockReason =
+      opts.notDue ?? block("NO_CHANGE", "La révision ne modifie pas le loyer : l'échéance sera marquée comme traitée.");
+    return result;
+  }
+
+  if (opts.unusualThreshold !== null && Math.abs(variationPct) > opts.unusualThreshold) {
+    result.alerts.push({
+      code: "UNUSUAL_VARIATION",
+      message: `Variation inhabituelle (${fmtPct(variationPct)}, seuil ${opts.unusualThreshold} %) : vérifiez les indices.`,
+    });
+  }
+  if (result.regime === "ECHELLE_MOBILE") {
+    const fixation = ctx.lastFixationRentHT ?? lease.baseRentHT ?? null;
+    if (fixation && fixation > 0 && newRentHT > fixation * (1 + L145_39_THRESHOLD)) {
+      result.alerts.push({
+        code: "L145_39_THRESHOLD",
+        message: `Loyer révisé supérieur de plus de 25 % au loyer de la dernière fixation (${fixation.toFixed(2)}) : révision judiciaire possible (art. L145-39).`,
+      });
+    }
+  }
+
+  result.blockReason = opts.notDue;
+  return result;
+}
+
+// ── Validation ────────────────────────────────────────────────────────────
+
+/** Contrôles avant validation d'une révision PROPOSEE (I2). */
+export function checkRevisionValidation(
+  revision: { status: RevisionStatus; previousRentHT: number },
+  lease: { status: LeaseStatus | string; currentRentHT: number },
+): RevisionBlockReason | null {
+  if (revision.status !== "PROPOSEE") {
+    return block("PENDING_EXISTS", "Seule une révision en attente peut être validée.");
+  }
+  if (lease.status !== "EN_COURS") {
+    return block("LEASE_INACTIVE", "Le bail n'est pas en cours : la révision ne peut pas être validée.");
+  }
+  if (Math.abs(lease.currentRentHT - revision.previousRentHT) > 0.005) {
+    return block(
+      "RENT_CHANGED",
+      `Le loyer du bail (${lease.currentRentHT.toFixed(2)}) a changé depuis la proposition (${revision.previousRentHT.toFixed(2)}) : rejetez cette révision et recalculez-la.`,
+    );
+  }
+  return null;
+}
+
+/**
+ * Date d'effet retenue à la validation (I4). Habitation / triennale : jamais
+ * antérieure à la demande — date de notification si elle précède la
+ * validation, sinon date de validation — ni à l'échéance. Autres régimes :
+ * date d'effet proposée inchangée.
+ */
+export function computeValidatedEffectiveDate(input: {
+  regime: IndexationRegime;
+  scheduledDate: Date | null;
+  proposedEffectiveDate: Date;
+  notifiedAt: Date | null;
+  validationDate: Date;
+}): Date {
+  if (!isEffectOnRequestRegime(input.regime)) return input.proposedEffectiveDate;
+  const validationDay = startOfDay(input.validationDate);
+  const demand =
+    input.notifiedAt && input.notifiedAt.getTime() < validationDay.getTime() ? startOfDay(input.notifiedAt) : validationDay;
+  const schedule = input.scheduledDate ?? input.proposedEffectiveDate;
+  return demand.getTime() > schedule.getTime() ? demand : schedule;
+}
