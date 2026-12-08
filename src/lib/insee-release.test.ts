@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
-import { getApplicableIndexYear } from "@/actions/rent-revision-shared";
+import { getApplicableIndexYear } from "@/lib/rent-revision-proposal";
 import {
   getEstimatedReleaseDate,
   getIndexReleaseInfo,
