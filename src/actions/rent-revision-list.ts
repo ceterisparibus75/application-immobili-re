@@ -93,12 +93,14 @@ export async function getSocietyRevisions(
     await requireSocietyActionContext(societyId, "LECTURE");
     const parsed = revisionListFilterSchema.safeParse(filter);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
-    const { statuses, leaseId, limit } = parsed.data;
+    const { statuses, leaseId, ids, limit } = parsed.data;
+    if (ids && ids.length === 0) return { success: true, data: [] };
 
     const revisions = await prisma.rentRevision.findMany({
       where: {
         lease: { societyId, deletedAt: null, ...(leaseId ? { id: leaseId } : {}) },
         ...(statuses && statuses.length > 0 ? { status: { in: statuses } } : {}),
+        ...(ids ? { id: { in: ids } } : {}),
       },
       orderBy: [{ status: "asc" }, { effectiveDate: "desc" }],
       take: limit,

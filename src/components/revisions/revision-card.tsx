@@ -16,21 +16,24 @@ function variationLabel(prev: number, next: number): string {
 
 /**
  * Révision de loyer (tous statuts) avec ses actions — utilisée par l'onglet
- * Loyer de la fiche bail et par /baux/revisions.
+ * Loyer de la fiche bail, par /baux/revisions et par le suivi de /indices.
  */
 export function RevisionCard({
   revision,
   societyId,
   showLease = false,
+  canEdit = true,
 }: {
   revision: SocietyRevisionItem;
   societyId: string;
+  /** Rôle autorisé à décider (GESTIONNAIRE+) ; le serveur contrôle de toute façon. */
+  canEdit?: boolean;
   /** Affiche le locataire / lot et le lien vers le bail (liste société) */
   showLease?: boolean;
 }) {
   const isIncrease = revision.newRentHT >= revision.previousRentHT;
   const isClosed = revision.status === "REJETEE" || revision.status === "RENONCEE";
-  const leaseActive = revision.lease.status === "EN_COURS";
+  const leaseActive = revision.lease.status === "EN_COURS" && canEdit;
 
   return (
     <div className="space-y-2 py-3">
