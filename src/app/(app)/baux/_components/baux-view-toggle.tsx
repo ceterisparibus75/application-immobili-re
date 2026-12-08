@@ -15,6 +15,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock3,
+  Hourglass,
   LayoutGrid,
   List,
   MapPin,
@@ -22,6 +23,7 @@ import {
   Settings2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { LeaseIndexationVariant } from "@/lib/revision-list-status";
 
 /* ─── Types ──────────────────────────────────────────────────────── */
 
@@ -41,9 +43,11 @@ export type LeaseSummary = {
   statusVariant: "success" | "secondary" | "warning" | "destructive" | "default";
   leaseTypeLabel: string;
   isThirdPartyManaged: boolean;
-  indexationStatus: "done" | "pending" | "soon" | "missing" | "none";
+  indexationStatus: LeaseIndexationVariant;
   indexationLabel: string;
   indexationDetail: string | null;
+  /** Motif complet (infobulle) */
+  indexationTitle?: string | null;
 };
 
 export type BuildingGroupSummary = {
@@ -121,6 +125,10 @@ function IndexationIndicator({ lease }: { lease: LeaseSummary }) {
       icon: AlertTriangle,
       className: "text-red-600",
     },
+    waiting: {
+      icon: Hourglass,
+      className: "text-sky-700 dark:text-sky-400",
+    },
     missing: {
       icon: Settings2,
       className: "text-amber-700",
@@ -129,7 +137,10 @@ function IndexationIndicator({ lease }: { lease: LeaseSummary }) {
   const Icon = config.icon;
 
   return (
-    <span className={`inline-flex flex-col items-end gap-0.5 text-xs font-medium ${config.className}`}>
+    <span
+      className={`inline-flex flex-col items-end gap-0.5 text-xs font-medium ${config.className}`}
+      title={lease.indexationTitle ?? undefined}
+    >
       <span className="inline-flex items-center gap-1">
         <Icon className="h-3.5 w-3.5" />
         {lease.indexationLabel}

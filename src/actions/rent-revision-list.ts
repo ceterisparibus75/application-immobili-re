@@ -1,0 +1,196 @@
+"use server";
+
+import { prisma } from "@/lib/prisma";
+import { ForbiddenError } from "@/lib/permissions";
+import type { ActionResult } from "@/actions/society";
+import type { IndexType, RevisionStatus } from "@/generated/prisma/client";
+import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
+import {
+  computeProposalForLeaseRecord,
+  revisionLeaseSelect,
+  type IndexCache,
+} from "@/lib/rent-revision-loader";
+import { resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { getLeaseListIndexationStatus, type LeaseIndexationListStatus } from "@/lib/revision-list-status";
+import { revisionListFilterSchema, type RevisionListFilter } from "@/validations/rent-simulation";
+
+function handleError(error: unknown, label: string, fallback: string): { success: false; error: string } {
+  if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+  if (error instanceof ForbiddenError) return { success: false, error: error.message };
+  console.error(`[${label}]`, error);
+  return { success: false, error: fallback };
+}
+
+/**
+ * Statut d'indexation de chaque bail en cours de la société, calculé par le
+ * service unique (computeRevisionProposal) — utilisé par la liste /baux.
+ */
+export async function getLeasesIndexationStatus(
+  societyId: string,
+): Promise<ActionResult<Record<string, LeaseIndexationListStatus>>> {
+  try {
+    await requireSocietyActionContext(societyId, "LECTURE");
+    const leases = await prisma.lease.findMany({
+      where: { societyId, deletedAt: null, status: "EN_COURS", indexType: { not: null } },
+      select: revisionLeaseSelect,
+    });
+    const now = new Date();
+    const indexCache: IndexCache = new Map();
+    const statuses: Record<string, LeaseIndexationListStatus> = {};
+    for (const lease of leases) {
+      const proposal = await computeProposalForLeaseRecord(prisma, lease, { now, indexCache });
+      statuses[lease.id] = getLeaseListIndexationStatus(proposal);
+    }
+    return { success: true, data: statuses };
+  } catch (error) {
+    return handleError(error, "getLeasesIndexationStatus", "Erreur lors du calcul des statuts d'indexation");
+  }
+}
+
+export type SocietyRevisionItem = {
+  id: string;
+  status: RevisionStatus;
+  scheduledDate: Date | null;
+  effectiveDate: Date;
+  previousRentHT: number;
+  newRentHT: number;
+  indexType: IndexType;
+  baseIndexValue: number;
+  newIndexValue: number;
+  formula: string | null;
+  source: string | null;
+  createdAt: Date;
+  notifiedAt: Date | null;
+  notificationFileUrl: string | null;
+  validatedAt: Date | null;
+  validatedByName: string | null;
+  rejectedAt: Date | null;
+  rejectedByName: string | null;
+  rejectionReason: string | null;
+  regime: string;
+  /** Proposition obsolète : le loyer du bail a changé depuis */
+  isStale: boolean;
+  lease: {
+    id: string;
+    status: string;
+    currentRentHT: number;
+    tenantName: string;
+    lotNumber: string;
+    buildingName: string;
+    buildingCity: string;
+  };
+};
+
+/**
+ * Révisions de la société, tous statuts (filtrables), avec motif et auteur
+ * des rejets / renonciations — page /baux/revisions.
+ */
+export async function getSocietyRevisions(
+  societyId: string,
+  filter: RevisionListFilter = {},
+): Promise<ActionResult<SocietyRevisionItem[]>> {
+  try {
+    await requireSocietyActionContext(societyId, "LECTURE");
+    const parsed = revisionListFilterSchema.safeParse(filter);
+    if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+    const { statuses, leaseId, limit } = parsed.data;
+
+    const revisions = await prisma.rentRevision.findMany({
+      where: {
+        lease: { societyId, deletedAt: null, ...(leaseId ? { id: leaseId } : {}) },
+        ...(statuses && statuses.length > 0 ? { status: { in: statuses } } : {}),
+      },
+      orderBy: [{ status: "asc" }, { effectiveDate: "desc" }],
+      take: limit,
+      select: {
+        id: true,
+        status: true,
+        scheduledDate: true,
+        effectiveDate: true,
+        previousRentHT: true,
+        newRentHT: true,
+        indexType: true,
+        baseIndexValue: true,
+        newIndexValue: true,
+        formula: true,
+        source: true,
+        createdAt: true,
+        notifiedAt: true,
+        notificationFileUrl: true,
+        validatedAt: true,
+        validatedBy: true,
+        rejectedAt: true,
+        rejectedById: true,
+        rejectionReason: true,
+        lease: {
+          select: {
+            id: true,
+            status: true,
+            currentRentHT: true,
+            leaseType: true,
+            indexationRegime: true,
+            tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
+            lot: { select: { number: true, building: { select: { name: true, city: true } } } },
+          },
+        },
+      },
+    });
+
+    const userIds = [
+      ...new Set(revisions.flatMap((r) => [r.validatedBy, r.rejectedById]).filter((id): id is string => Boolean(id))),
+    ];
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true, firstName: true, lastName: true, email: true },
+        })
+      : [];
+    const userName = new Map(
+      users.map((u) => [u.id, u.name || [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email]),
+    );
+
+    return {
+      success: true,
+      data: revisions.map((r) => {
+        const t = r.lease.tenant;
+        return {
+          id: r.id,
+          status: r.status,
+          scheduledDate: r.scheduledDate,
+          effectiveDate: r.effectiveDate,
+          previousRentHT: r.previousRentHT,
+          newRentHT: r.newRentHT,
+          indexType: r.indexType,
+          baseIndexValue: r.baseIndexValue,
+          newIndexValue: r.newIndexValue,
+          formula: r.formula,
+          source: r.source,
+          createdAt: r.createdAt,
+          notifiedAt: r.notifiedAt,
+          notificationFileUrl: r.notificationFileUrl,
+          validatedAt: r.validatedAt,
+          validatedByName: r.validatedBy ? (userName.get(r.validatedBy) ?? null) : null,
+          rejectedAt: r.rejectedAt,
+          rejectedByName: r.rejectedById ? (userName.get(r.rejectedById) ?? null) : null,
+          rejectionReason: r.rejectionReason,
+          regime: resolveIndexationRegime(r.lease),
+          isStale: r.status === "PROPOSEE" && Math.abs(r.previousRentHT - r.lease.currentRentHT) > 0.005,
+          lease: {
+            id: r.lease.id,
+            status: r.lease.status,
+            currentRentHT: r.lease.currentRentHT,
+            tenantName:
+              t.entityType === "PERSONNE_MORALE"
+                ? (t.companyName ?? "—")
+                : [t.firstName, t.lastName].filter(Boolean).join(" ") || "—",
+            lotNumber: r.lease.lot.number,
+            buildingName: r.lease.lot.building.name,
+            buildingCity: r.lease.lot.building.city,
+          },
+        };
+      }),
+    };
+  } catch (error) {
+    return handleError(error, "getSocietyRevisions", "Erreur lors de la récupération des révisions");
+  }
+}

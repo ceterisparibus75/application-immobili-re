@@ -1,0 +1,72 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("resend", () => ({ Resend: class { emails = { send: vi.fn() }; } }));
+vi.mock("@/lib/email-delivery-proof", () => ({ createEmailDeliveryProof: vi.fn() }));
+
+import { buildRevisionNotificationEmail } from "./email";
+
+const d = (y: number, m: number, day: number) => new Date(y, m - 1, day);
+
+const base = {
+  to: "t@x.fr",
+  tenantName: "Jean Dupont",
+  societyName: "SCI Atlas",
+  lotLabel: "Les Pins — Lot A1",
+  effectiveDate: "01/01/2027",
+  effectiveDateValue: d(2027, 1, 1),
+  previousRentHT: 800,
+  newRentHT: 819.2,
+  indexType: "IRL",
+  formula: "800 × 145.47/142.06",
+  now: d(2026, 12, 8),
+};
+
+describe("buildRevisionNotificationEmail (M8)", () => {
+  it("habitation : cite l'art. 17-1, jamais L145-37", () => {
+    const { html, subject } = buildRevisionNotificationEmail({ ...base, regime: "LOI_1989" });
+    expect(html).toContain("17-1");
+    expect(html).not.toContain("L. 145-37");
+    expect(subject).toContain("Révision de votre loyer");
+    expect(html).toContain("sera applicable à compter du 01/01/2027");
+  });
+
+  it("effet passé : n'annonce pas une application sur les prochains appels", () => {
+    const { html } = buildRevisionNotificationEmail({
+      ...base,
+      regime: "ECHELLE_MOBILE",
+      effectiveDate: "01/10/2026",
+      effectiveDateValue: d(2026, 10, 1),
+    });
+    expect(html).toContain("applicable depuis le 01/10/2026");
+    expect(html).not.toContain("prochains appels");
+    expect(html).not.toContain("L. 145-37");
+  });
+
+  it("triennale : L145-37/38 et mention LRAR / acte", () => {
+    const { html, subject } = buildRevisionNotificationEmail({ ...base, regime: "REVISION_TRIENNALE", indexType: "ILC" });
+    expect(subject).toContain("Demande de révision triennale");
+    expect(html).toContain("L. 145-37");
+    expect(html).toContain("lettre recommandée");
+  });
+
+  it("échelle mobile > +25 % : mention L145-39", () => {
+    const { html } = buildRevisionNotificationEmail({
+      ...base,
+      regime: "ECHELLE_MOBILE",
+      indexType: "ILC",
+      newRentHT: 1300,
+      previousRentHT: 1200,
+      lastFixationRentHT: 1000,
+    });
+    expect(html).toContain("L. 145-39");
+  });
+
+  it("pièce jointe annoncée", () => {
+    const { html } = buildRevisionNotificationEmail({
+      ...base,
+      regime: "LOI_1989",
+      pdfAttachment: { filename: "c.pdf", content: Buffer.from("x") },
+    });
+    expect(html).toContain("pièce jointe");
+  });
+});

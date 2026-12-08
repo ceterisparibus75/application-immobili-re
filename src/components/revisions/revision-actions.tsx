@@ -1,0 +1,467 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Ban,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Loader2,
+  Mail,
+  MailCheck,
+  Receipt,
+  RefreshCw,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  markRevisionNotified,
+  recalculateRevision,
+  rejectRevision,
+  renounceRevision,
+  sendRevisionNotification,
+  validateRevision,
+} from "@/actions/rent-revision";
+import { getRevisionInvoiceImpact, type RevisionInvoiceImpact } from "@/actions/revision-invoice-impact";
+import { formatDate } from "@/lib/utils";
+import { RevisionInvoiceImpactDialog, changedImpactItems } from "./revision-invoice-impact-dialog";
+
+export type RevisionStatusValue = "PROPOSEE" | "VALIDEE" | "REJETEE" | "RENONCEE";
+
+export const REGIME_SHORT_LABELS: Record<string, string> = {
+  LOI_1989: "Loi 1989 (habitation)",
+  ECHELLE_MOBILE: "Clause d'échelle mobile",
+  REVISION_TRIENNALE: "Révision triennale",
+  CONTRACTUEL: "Contractuel",
+};
+
+export function RevisionStatusBadge({ status }: { status: RevisionStatusValue }) {
+  switch (status) {
+    case "PROPOSEE":
+      return (
+        <Badge variant="warning" className="text-xs">
+          <Clock className="mr-0.5 h-3 w-3" />
+          En attente
+        </Badge>
+      );
+    case "VALIDEE":
+      return (
+        <Badge variant="success" className="text-xs">
+          <CheckCircle2 className="mr-0.5 h-3 w-3" />
+          Validée
+        </Badge>
+      );
+    case "REJETEE":
+      return (
+        <Badge variant="outline" className="text-xs">
+          <XCircle className="mr-0.5 h-3 w-3" />
+          Rejetée
+        </Badge>
+      );
+    case "RENONCEE":
+      return (
+        <Badge variant="outline" className="text-xs">
+          <Ban className="mr-0.5 h-3 w-3" />
+          Renoncée
+        </Badge>
+      );
+  }
+}
+
+export type RevisionActionTarget = {
+  id: string;
+  status: RevisionStatusValue;
+  /** Loyer du bail modifié depuis la proposition */
+  isStale: boolean;
+  notifiedAt: Date | string | null;
+  notificationFileUrl: string | null;
+  /** Régime effectif du bail */
+  regime: string | null;
+};
+
+type DialogKind = "reject" | "renounce" | "notify" | "mark" | null;
+
+function todayInputValue(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Actions sur une révision (fiche bail, /baux/revisions) :
+ * PROPOSEE → Valider / Recalculer si obsolète / Rejeter (motif obligatoire) /
+ * Renoncer (motif) ; PROPOSEE et VALIDEE → Notifier (email + courrier PDF),
+ * Marquer notifiée (envoi hors appli / LRAR), Courrier PDF ; VALIDEE →
+ * Impact facturation. Après une validation, l'impact sur les appels de loyer
+ * déjà générés s'ouvre automatiquement s'il y a des factures à reprendre.
+ */
+export function RevisionActions({
+  societyId,
+  revision,
+  canEdit = true,
+  size = "sm",
+}: {
+  societyId: string;
+  revision: RevisionActionTarget;
+  /** Bail en cours : actions de décision disponibles */
+  canEdit?: boolean;
+  size?: "sm" | "xs";
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<DialogKind>(null);
+  const [reason, setReason] = useState("");
+  const [notifiedDate, setNotifiedDate] = useState(todayInputValue);
+  const [impact, setImpact] = useState<RevisionInvoiceImpact | null>(null);
+  const [impactOpen, setImpactOpen] = useState(false);
+  const [refreshOnClose, setRefreshOnClose] = useState(false);
+
+  const isPending = revision.status === "PROPOSEE";
+  const isValidated = revision.status === "VALIDEE";
+  const isClosed = !isPending && !isValidated;
+  const isTriennial = revision.regime === "REVISION_TRIENNALE";
+  const btn = size === "xs" ? "h-7 text-xs" : "text-xs";
+
+  function openDialog(kind: DialogKind) {
+    setReason("");
+    setNotifiedDate(todayInputValue());
+    setDialog(kind);
+  }
+
+  async function showImpact(onlyIfChanged: boolean): Promise<boolean> {
+    const result = await getRevisionInvoiceImpact(societyId, revision.id);
+    if (!result.success || !result.data) {
+      if (!onlyIfChanged) toast.error(result.error ?? "Impact indisponible");
+      return false;
+    }
+    if (onlyIfChanged && changedImpactItems(result.data).total === 0) return false;
+    setImpact(result.data);
+    setImpactOpen(true);
+    return true;
+  }
+
+  async function handleValidate() {
+    setBusy("validate");
+    const result = await validateRevision(societyId, revision.id);
+    if (!result.success) {
+      setBusy(null);
+      toast.error(result.error ?? "Validation impossible");
+      return;
+    }
+    toast.success(
+      `Révision validée : loyer mis à jour à compter du ${result.data ? formatDate(result.data.effectiveDate) : "—"}`,
+    );
+    const opened = await showImpact(true);
+    setBusy(null);
+    // Le dialogue d'impact doit rester monté : la page est rafraîchie à sa fermeture.
+    if (opened) setRefreshOnClose(true);
+    else router.refresh();
+  }
+
+  function handleImpactOpenChange(open: boolean) {
+    setImpactOpen(open);
+    if (!open && refreshOnClose) {
+      setRefreshOnClose(false);
+      router.refresh();
+    }
+  }
+
+  async function handleRecalculate() {
+    setBusy("recalculate");
+    const result = await recalculateRevision(societyId, revision.id);
+    setBusy(null);
+    if (result.success) {
+      toast.success(
+        result.data?.autoValidated
+          ? "Aucune variation avec le loyer actuel : échéance enregistrée comme traitée"
+          : "Proposition recalculée sur le loyer actuel",
+      );
+      router.refresh();
+    } else {
+      toast.error(result.error ?? "Recalcul impossible");
+    }
+  }
+
+  async function handleClose(kind: "reject" | "renounce") {
+    const motif = reason.trim();
+    if (kind === "reject" && !motif) {
+      toast.error("Le motif du rejet est obligatoire");
+      return;
+    }
+    setBusy(kind);
+    const result =
+      kind === "reject"
+        ? await rejectRevision(societyId, revision.id, motif)
+        : await renounceRevision(societyId, revision.id, motif || null);
+    setBusy(null);
+    if (result.success) {
+      toast.success(kind === "reject" ? "Révision rejetée : l'échéance est consommée" : "Renonciation enregistrée");
+      setDialog(null);
+      router.refresh();
+    } else {
+      toast.error(result.error ?? "Opération impossible");
+    }
+  }
+
+  async function handleNotify() {
+    setBusy("notify");
+    const result = await sendRevisionNotification(societyId, revision.id);
+    setBusy(null);
+    if (result.success) {
+      toast.success(
+        result.data?.letterStored
+          ? "Notification envoyée avec le courrier PDF (déposé dans les documents)"
+          : "Notification envoyée avec le courrier PDF",
+      );
+      setDialog(null);
+      router.refresh();
+    } else {
+      toast.error(result.error ?? "Envoi impossible");
+    }
+  }
+
+  async function handleMarkNotified() {
+    if (!notifiedDate) {
+      toast.error("Indiquez la date de notification");
+      return;
+    }
+    setBusy("mark");
+    const [y, m, d] = notifiedDate.split("-").map(Number);
+    const result = await markRevisionNotified(societyId, { revisionId: revision.id, notifiedAt: new Date(y, m - 1, d) });
+    setBusy(null);
+    if (result.success) {
+      toast.success("Date de notification enregistrée");
+      setDialog(null);
+      router.refresh();
+    } else {
+      toast.error(result.error ?? "Enregistrement impossible");
+    }
+  }
+
+  if (isClosed) return null;
+
+  const spinner = <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />;
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        {isPending && canEdit && !revision.isStale && (
+          <Button size="sm" className={btn} onClick={handleValidate} disabled={busy !== null}>
+            {busy === "validate" ? spinner : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}
+            Valider
+          </Button>
+        )}
+        {isPending && canEdit && revision.isStale && (
+          <Button size="sm" className={btn} onClick={handleRecalculate} disabled={busy !== null}>
+            {busy === "recalculate" ? spinner : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+            Recalculer
+          </Button>
+        )}
+        {isPending && canEdit && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className={`${btn} text-destructive`}
+              onClick={() => openDialog("reject")}
+              disabled={busy !== null}
+            >
+              <XCircle className="mr-1 h-3.5 w-3.5" />
+              Rejeter
+            </Button>
+            <Button variant="outline" size="sm" className={btn} onClick={() => openDialog("renounce")} disabled={busy !== null}>
+              <Ban className="mr-1 h-3.5 w-3.5" />
+              Renoncer
+            </Button>
+          </>
+        )}
+        {!revision.isStale && (
+          <Button variant="outline" size="sm" className={btn} onClick={() => openDialog("notify")} disabled={busy !== null}>
+            <Mail className="mr-1 h-3.5 w-3.5" />
+            {revision.notifiedAt ? "Renvoyer" : "Notifier"}
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" className={btn} onClick={() => openDialog("mark")} disabled={busy !== null}>
+          <MailCheck className="mr-1 h-3.5 w-3.5" />
+          Marquer notifiée
+        </Button>
+        {!revision.isStale && (
+          <Button variant="ghost" size="sm" className={btn} asChild>
+            <a href={`/api/rent-revisions/${revision.id}/letter`} target="_blank" rel="noopener noreferrer">
+              <FileText className="mr-1 h-3.5 w-3.5" />
+              Courrier PDF
+            </a>
+          </Button>
+        )}
+        {revision.notificationFileUrl && (
+          <Button variant="ghost" size="sm" className={btn} asChild>
+            <a
+              href={`/api/storage/view?path=${encodeURIComponent(revision.notificationFileUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <FileText className="mr-1 h-3.5 w-3.5" />
+              Courrier envoyé
+            </a>
+          </Button>
+        )}
+        {isValidated && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={btn}
+            onClick={async () => {
+              setBusy("impact");
+              await showImpact(false);
+              setBusy(null);
+            }}
+            disabled={busy !== null}
+          >
+            {busy === "impact" ? spinner : <Receipt className="mr-1 h-3.5 w-3.5" />}
+            Impact facturation
+          </Button>
+        )}
+      </div>
+
+      <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
+        <DialogContent className="sm:max-w-md">
+          {dialog === "reject" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Rejeter cette révision</DialogTitle>
+                <DialogDescription>
+                  Le loyer reste inchangé et l&apos;échéance est considérée comme traitée : elle ne sera pas reproposée.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2">
+                <Label htmlFor={`reject-${revision.id}`}>Motif du rejet *</Label>
+                <Textarea
+                  id={`reject-${revision.id}`}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Ex. erreur d'indice, geste commercial…"
+                  rows={3}
+                  maxLength={1000}
+                />
+              </div>
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>
+                <Button variant="destructive" onClick={() => handleClose("reject")} disabled={busy !== null || !reason.trim()}>
+                  {busy === "reject" && spinner}
+                  Rejeter
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+          {dialog === "renounce" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Renoncer à cette révision</DialogTitle>
+                <DialogDescription>
+                  Le bailleur renonce à réviser le loyer pour cette échéance (ex. habitation : révision non demandée dans
+                  l&apos;année). La renonciation est conservée dans l&apos;historique.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2">
+                <Label htmlFor={`renounce-${revision.id}`}>Motif</Label>
+                <Textarea
+                  id={`renounce-${revision.id}`}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  rows={3}
+                  maxLength={1000}
+                />
+              </div>
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>
+                <Button onClick={() => handleClose("renounce")} disabled={busy !== null}>
+                  {busy === "renounce" && spinner}
+                  Enregistrer la renonciation
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+          {dialog === "notify" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{revision.notifiedAt ? "Renvoyer la notification" : "Notifier le locataire"}</DialogTitle>
+                <DialogDescription>
+                  Un email est envoyé au locataire avec le courrier de révision en PDF, et une preuve d&apos;envoi est
+                  conservée.
+                  {revision.notifiedAt
+                    ? ` La date de notification initiale (${formatDate(revision.notifiedAt)}) est conservée.`
+                    : isPending && (revision.regime === "LOI_1989" || isTriennial)
+                      ? " L'envoi vaut demande : la révision ne pourra pas prendre effet avant cette date."
+                      : ""}
+                </DialogDescription>
+              </DialogHeader>
+              {isTriennial && (
+                <p className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+                  Révision triennale : la demande doit être faite par lettre recommandée avec AR ou par acte de
+                  commissaire de justice. L&apos;email est informatif ; après l&apos;envoi recommandé, utilisez
+                  « Marquer notifiée » avec la date de première présentation.
+                </p>
+              )}
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>
+                <Button onClick={handleNotify} disabled={busy !== null}>
+                  {busy === "notify" ? spinner : <Mail className="mr-1 h-4 w-4" />}
+                  Envoyer
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+          {dialog === "mark" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Marquer comme notifiée</DialogTitle>
+                <DialogDescription>
+                  Pour un envoi hors application (LRAR, acte de commissaire de justice, remise en main propre). En
+                  habitation et en triennale, cette date est la date de la demande : l&apos;effet ne peut pas la précéder.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2">
+                <Label htmlFor={`notified-${revision.id}`}>Date de notification</Label>
+                <Input
+                  id={`notified-${revision.id}`}
+                  type="date"
+                  value={notifiedDate}
+                  max={todayInputValue()}
+                  onChange={(e) => setNotifiedDate(e.target.value)}
+                />
+              </div>
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>
+                <Button onClick={handleMarkNotified} disabled={busy !== null}>
+                  {busy === "mark" && spinner}
+                  Enregistrer
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <RevisionInvoiceImpactDialog
+        societyId={societyId}
+        impact={impact}
+        open={impactOpen}
+        onOpenChange={handleImpactOpenChange}
+        onRecalculated={() => setRefreshOnClose(true)}
+      />
+    </>
+  );
+}

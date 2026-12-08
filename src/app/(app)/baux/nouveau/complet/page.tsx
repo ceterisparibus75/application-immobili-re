@@ -36,7 +36,12 @@ import {
   getDefaultIndexType,
   getDefaultVat,
   type LeaseType,
+  type IndexationRegimeValue,
 } from "@/validations/lease";
+import {
+  IndexationClauseFields,
+  type ComparisonIndexModeValue,
+} from "@/components/revisions/indexation-clause-fields";
 import { toast } from "sonner";
 
 // ── Options statiques ─────────────────────────────────────────────
@@ -173,7 +178,9 @@ const STEP_LABELS: Record<Step, string> = {
 };
 
 type BuildingForm = { name: string; addressLine1: string; city: string; postalCode: string; buildingType: string };
-type LotForm = { number: string; lotType: string; area: string; floor: string; position: string };
+type LotForm = { number: string; lotType: string; area: string; floor: string; position: string; dpeClass: string };
+
+const DPE_CLASS_OPTIONS = ["A", "B", "C", "D", "E", "F", "G"].map((c) => ({ value: c, label: `Classe ${c}` }));
 type TenantForm = {
   entityType: "PERSONNE_MORALE" | "PERSONNE_PHYSIQUE";
   companyName: string; companyLegalForm: string; siret: string;
@@ -186,7 +193,7 @@ function emptyBuildingForm(): BuildingForm {
 }
 
 function emptyLotForm(): LotForm {
-  return { number: "", lotType: "LOCAL_COMMERCIAL", area: "", floor: "", position: "" };
+  return { number: "", lotType: "LOCAL_COMMERCIAL", area: "", floor: "", position: "", dpeClass: "" };
 }
 
 function emptyTenantForm(): TenantForm {
@@ -255,6 +262,9 @@ export default function BailCompletPage() {
   const [baseIndexValue, setBaseIndexValue] = useState("");
   const [baseIndexQuarter, setBaseIndexQuarter] = useState("");
   const [fixedAnnualIndexationRate, setFixedAnnualIndexationRate] = useState("");
+  const [indexationRegime, setIndexationRegime] = useState<IndexationRegimeValue | "">("");
+  const [tenantIsSme, setTenantIsSme] = useState(false);
+  const [comparisonIndexMode, setComparisonIndexMode] = useState<ComparisonIndexModeValue | "">("");
   const [billingAnchorMonth, setBillingAnchorMonth] = useState("");
   const [billingAnchorDay, setBillingAnchorDay] = useState("");
   const [revisionFrequency, setRevisionFrequency] = useState("12");
@@ -395,6 +405,7 @@ export default function BailCompletPage() {
         area: parseFloat(lotForm.area),
         floor: lotForm.floor || null,
         position: lotForm.position || null,
+        dpeClass: lotForm.dpeClass || null,
       },
       tenant: {
         existingId: useExistingTenant ? existingTenantId : undefined,
@@ -426,6 +437,9 @@ export default function BailCompletPage() {
         baseIndexValue: baseIndexValue ? parseFloat(baseIndexValue) : null,
         baseIndexQuarter: baseIndexQuarter || null,
         fixedAnnualIndexationRate: fixedAnnualIndexationRate ? parseFloat(fixedAnnualIndexationRate) : null,
+        indexationRegime: indexType ? indexationRegime || null : null,
+        tenantIsSme: indexType ? tenantIsSme : false,
+        comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
         billingAnchorMonth: billingAnchorMonth ? parseInt(billingAnchorMonth) : null,
         billingAnchorDay: billingAnchorDay ? parseInt(billingAnchorDay) : null,
         revisionFrequency: revisionFrequency ? parseInt(revisionFrequency) : 12,
@@ -591,6 +605,17 @@ export default function BailCompletPage() {
                       <Input value={lotForm.position} onChange={(e) => setLotForm((f) => ({ ...f, position: e.target.value }))} placeholder="Aile droite" className="h-8 text-sm" />
                     </FieldRow>
                   </div>
+                  <FieldRow label="Classe DPE">
+                    <NativeSelect
+                      value={lotForm.dpeClass}
+                      onChange={(e) => setLotForm((f) => ({ ...f, dpeClass: e.target.value }))}
+                      options={DPE_CLASS_OPTIONS}
+                      placeholder="Non renseignée"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Classes F et G (logement) : loyer gelé, aucune révision possible depuis le 24/08/2022.
+                    </p>
+                  </FieldRow>
                 </>
               )}
 
@@ -839,6 +864,17 @@ export default function BailCompletPage() {
                   </>
                 )}
               </div>
+              <IndexationClauseFields
+                leaseType={leaseType}
+                indexType={indexType}
+                regime={indexationRegime}
+                onRegimeChange={setIndexationRegime}
+                tenantIsSme={tenantIsSme}
+                onTenantIsSmeChange={setTenantIsSme}
+                comparisonIndexMode={comparisonIndexMode}
+                onComparisonIndexModeChange={setComparisonIndexMode}
+                onSuggestFrequency={(months) => setRevisionFrequency(String(months))}
+              />
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Fréquence révision (mois)</Label>

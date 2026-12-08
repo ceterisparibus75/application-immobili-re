@@ -4,6 +4,8 @@ import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import type { EmailDeliveryProofContext } from "@/lib/email-delivery-proof";
 import { createEmailDeliveryProof } from "@/lib/email-delivery-proof";
+import type { IndexationRegime } from "@/generated/prisma/client";
+import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
 
 function getResend() { return new Resend(env.RESEND_API_KEY ?? ""); }
 const _rawName = env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
@@ -475,30 +477,53 @@ interface RevisionNotificationEmailParams {
   newRentHT: number;
   indexType: string; // ex: "ILC" ou "POURCENTAGE_FIXE"
   formula: string; // formule de calcul affichée au locataire
+  /** Date d'effet brute : permet de dire si le nouveau loyer s'applique déjà */
+  effectiveDateValue?: Date;
+  /** Régime d'indexation du bail : détermine la base légale citée (M8) */
+  regime?: IndexationRegime | null;
+  /** Loyer de la dernière fixation (alerte L. 145-39, échelle mobile) */
+  lastFixationRentHT?: number | null;
+  /** Courrier de révision PDF joint */
+  pdfAttachment?: { filename: string; content: Buffer };
   contactEmail?: string | null;
   bcc?: string | string[];
   proofContext?: EmailDeliveryProofContext;
+  /** Date d'envoi (tests) */
+  now?: Date;
 }
 
-export async function sendRevisionNotificationEmail(
-  params: RevisionNotificationEmailParams
-): Promise<EmailResult> {
+/** Sujet et corps HTML de la notification de révision (pur, testé). */
+export function buildRevisionNotificationEmail(params: RevisionNotificationEmailParams): { subject: string; html: string } {
+  const now = params.now ?? new Date();
   const variationHT = params.newRentHT - params.previousRentHT;
   const variationPct = params.previousRentHT > 0
     ? (variationHT / params.previousRentHT) * 100
     : 0;
   const sign = variationHT >= 0 ? "+" : "";
-  const indexLabel =
-    params.indexType === "POURCENTAGE_FIXE"
-      ? "Indexation contractuelle à taux fixe"
-      : `Indice ${params.indexType}`;
+  const regime = params.regime ?? null;
+  const isTriennial = regime === "REVISION_TRIENNALE";
+  const title = isTriennial ? "Demande de révision triennale du loyer" : "Révision de votre loyer";
+  const l145_39Alert = regime ? isL145_39Exceeded(regime, params.newRentHT, params.lastFixationRentHT ?? null) : false;
+  const legalBasis = regime ? revisionLegalBasis(regime, { indexType: params.indexType, l145_39Alert }) : [];
+
+  // M8 : plus de citation de L. 145-37 pour tous les baux — le texte suit le régime.
+  const intro = isTriennial
+    ? `Nous vous informons de notre demande de révision du loyer du local situé : <strong>${params.lotLabel}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : regime === "LOI_1989"
+      ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous procédons à la révision annuelle du loyer du logement situé : <strong>${params.lotLabel}</strong>.`
+      : `Conformément aux stipulations de votre bail, nous procédons à la révision du loyer du local situé : <strong>${params.lotLabel}</strong>.`;
+
+  // N'affirme plus « appliqué sur les prochains appels » quand l'effet est passé.
+  const effectSentence = params.effectiveDateValue
+    ? revisionEffectSentence(params.effectiveDateValue, now)
+    : `Ce nouveau loyer est applicable à compter du ${params.effectiveDate}.`;
 
   const content = `
-    ${heading("Révision annuelle de votre loyer")}
+    ${heading(title)}
     ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
-    ${para(`Conformément aux dispositions de votre bail, nous procédons à la révision annuelle de votre loyer pour le local situé : <strong>${params.lotLabel}</strong>.`)}
+    ${para(intro)}
     ${infoTable([
-      { label: "Mode d'indexation", value: indexLabel },
+      { label: "Mode d'indexation", value: indexLabel(params.indexType, null) },
       { label: "Date d'effet", value: params.effectiveDate },
       { label: "Loyer précédent (HT)", value: fmt(params.previousRentHT) },
       { label: "Nouveau loyer (HT)", value: fmt(params.newRentHT), bold: true },
@@ -506,16 +531,29 @@ export async function sendRevisionNotificationEmail(
     ])}
     ${para("Détail du calcul :", { small: true })}
     ${para(`<code style="font-family:monospace;background:#f3f4f6;padding:6px 10px;border-radius:4px;display:inline-block;">${params.formula}</code>`, { small: true })}
-    ${para("Cette révision sera appliquée sur les prochains appels de loyer. Le présent courrier vaut notification au sens de l'article L. 145-37 du Code de commerce le cas échéant.")}
+    ${para(effectSentence)}
+    ${legalBasis.map((line) => para(line, { small: true, muted: true })).join("\n")}
+    ${isTriennial ? para("Ce message vous est adressé à titre d'information : la demande de révision triennale vous est notifiée par lettre recommandée avec demande d'avis de réception ou par acte de commissaire de justice.", { small: true }) : ""}
+    ${params.pdfAttachment ? para("Vous trouverez le courrier de révision en pièce jointe (PDF).", { small: true }) : ""}
     ${params.contactEmail ? para(`Pour toute question : <a href="mailto:${params.contactEmail}" style="color:${BRAND.blue};text-decoration:none;">${params.contactEmail}</a>`) : ""}
     ${signature(params.societyName)}
   `;
 
+  return {
+    subject: `${title} — ${params.lotLabel} — ${fmt(params.newRentHT)} HT`,
+    html: baseTemplate(title, content, { societyName: params.societyName, borderLeftColor: BRAND.blue }),
+  };
+}
+
+export async function sendRevisionNotificationEmail(
+  params: RevisionNotificationEmailParams
+): Promise<EmailResult> {
+  const { subject, html } = buildRevisionNotificationEmail(params);
   return sendMail(
     params.to,
-    `Révision de loyer — ${params.lotLabel} — ${fmt(params.newRentHT)} HT`,
-    baseTemplate("Révision de loyer", content, { societyName: params.societyName, borderLeftColor: BRAND.blue }),
-    undefined,
+    subject,
+    html,
+    params.pdfAttachment ? [params.pdfAttachment] : undefined,
     undefined,
     params.bcc,
     params.proofContext

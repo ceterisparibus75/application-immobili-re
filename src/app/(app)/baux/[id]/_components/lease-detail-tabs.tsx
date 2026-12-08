@@ -18,7 +18,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { ChargeProvisions } from "./charge-provisions";
-import { LeaseIndexationPanel } from "./lease-indexation-panel";
+import { LeaseIndexationPanel, type UpcomingRent } from "./lease-indexation-panel";
 import { RentRevisions } from "./rent-revisions";
 import { RentSteps } from "./rent-steps";
 import { LeaseAmendments } from "./lease-amendments";
@@ -28,7 +28,6 @@ import { LeaseStatusCard } from "./lease-status-card";
 import { LeaseLotManagement } from "./lease-lot-management";
 import type {
   PaymentFrequency,
-  IndexType,
   LeaseStatus,
   LeaseTenantTransferType,
   LegalEventStatus,
@@ -36,6 +35,7 @@ import type {
   TenantEntityType,
 } from "@/generated/prisma/client";
 import type { LeaseIndexationOverview } from "@/actions/rent-revision";
+import type { SocietyRevisionItem } from "@/actions/rent-revision-list";
 
 // ─── Types inline (miroirs des types internes des sous-composants) ─────────────
 
@@ -59,20 +59,7 @@ type Provision = {
   isActive: boolean;
 };
 
-type RevisionData = {
-  id: string;
-  effectiveDate: Date;
-  previousRentHT: number;
-  newRentHT: number;
-  indexType: IndexType;
-  baseIndexValue: number;
-  newIndexValue: number;
-  formula: string | null;
-  isValidated: boolean;
-  status?: "PROPOSEE" | "VALIDEE" | "REJETEE" | "RENONCEE";
-  rejectionReason?: string | null;
-  validatedAt: Date | null;
-};
+type RevisionData = SocietyRevisionItem;
 
 type AmendmentData = {
   id: string;
@@ -195,6 +182,8 @@ type LoyerData = {
   provisions: Provision[];
   revisions: RevisionData[];
   rentRevisionsCount: number;
+  /** Révision validée à effet futur : loyer en vigueur vs loyer à venir */
+  upcomingRent: UpcomingRent | null;
   leaseStartDate: string;
   leaseEndDate: string | null;
   leaseVatRate: number;
@@ -244,6 +233,8 @@ export type LeaseDetailTabsProps = {
   documents: DocumentsData;
   indexation: LeaseIndexationOverview | null;
   rentValuationSlot: React.ReactNode;
+  /** Simulateur d'indexation (baux indexés) */
+  simulationSlot?: React.ReactNode;
 };
 
 // ─── Constantes d'affichage ────────────────────────────────────────────────────
@@ -275,6 +266,7 @@ export function LeaseDetailTabs({
   documents,
   indexation,
   rentValuationSlot,
+  simulationSlot,
 }: LeaseDetailTabsProps) {
   return (
     <Tabs defaultValue="contrat" className="w-full">
@@ -451,7 +443,11 @@ export function LeaseDetailTabs({
           societyId={societyId}
           indexation={indexation}
           isActive={isActive}
+          revisions={loyer.revisions}
+          upcomingRent={loyer.upcomingRent}
         />
+
+        {simulationSlot}
 
         {/* Paliers de loyer */}
         <Card>
@@ -515,7 +511,6 @@ export function LeaseDetailTabs({
             <RentRevisions
               revisions={loyer.revisions}
               societyId={societyId}
-              isActive={isActive}
             />
           </CardContent>
         </Card>

@@ -1,0 +1,189 @@
+/**
+ * Simulateur d'indexation (fiche bail) — module PUR.
+ *
+ * Projette le loyer sur N années (1–9) à partir d'une hypothèse de variation
+ * annuelle de l'indice (par défaut : moyenne des 3 dernières variations
+ * annuelles de l'indice du bail). Réutilise les règles du service unique :
+ * fréquence effective par régime, plafonds légaux (getLegalIndexCap), seuil
+ * L. 145-39 (+25 % depuis la dernière fixation). Le lissage 10 %/an
+ * (L. 145-34 et L. 145-38, déplafonnement) est calculé à titre informatif.
+ */
+
+import type { IndexationRegime } from "@/generated/prisma/client";
+import {
+  L145_39_THRESHOLD,
+  addMonthsClamped,
+  getApplicableIndexYear,
+  getLegalIndexCap,
+  startOfDay,
+  type CapTerritory,
+} from "@/lib/rent-revision-proposal";
+
+export const SIMULATION_MIN_YEARS = 1;
+export const SIMULATION_MAX_YEARS = 9;
+/** Lissage du déplafonnement : hausse limitée à 10 % du loyer de l'année précédente. */
+export const SMOOTHING_ANNUAL_CAP = 0.1;
+
+const round2 = (n: number) => Math.round(Number((n * 100).toFixed(6))) / 100;
+
+export interface RentSimulationInput {
+  regime: IndexationRegime;
+  indexType: string;
+  /** Loyer de départ (loyer en vigueur ou proposé en attente) */
+  startRentHT: number;
+  /** Loyer de la dernière fixation (L. 145-39) */
+  lastFixationRentHT: number | null;
+  /** Première échéance projetée */
+  firstRevisionDate: Date;
+  /** Fréquence effective en mois (cf. getEffectiveRevisionFrequency) */
+  frequencyMonths: number;
+  /** Trimestre de référence du bail (plafonds légaux) */
+  baseQuarter: number | null;
+  tenantIsSme: boolean;
+  territory: CapTerritory;
+  /** Hypothèse de variation annuelle de l'indice, en % (ou taux fixe) */
+  annualVariationPct: number;
+  years: number;
+  now: Date;
+  /** Loyer gelé (DPE F/G) : aucune hausse projetée */
+  frozen?: boolean;
+  /** Valeur locative cible en cas de déplafonnement (lissage informatif) */
+  uncappedTargetRentHT?: number | null;
+}
+
+export interface RentSimulationStep {
+  date: Date;
+  rentBefore: number;
+  rentAfter: number;
+  variationPct: number;
+  /** Plafond légal appliqué à cette échéance */
+  legalCap: { pct: number; legalRef: string } | null;
+  /** Variation cumulée depuis la dernière fixation, en % */
+  cumulativeSinceFixationPct: number | null;
+  /** Première échéance où le loyer dépasse +25 % de la dernière fixation */
+  crossesL145_39: boolean;
+}
+
+export interface RentSimulationResult {
+  steps: RentSimulationStep[];
+  finalRentHT: number;
+  totalVariationPct: number;
+  /** Franchissement du seuil +25 % (L. 145-39) — échelle mobile */
+  l145_39: { date: Date; rentHT: number; thresholdRentHT: number } | null;
+  /** Lissage 10 %/an (baux commerciaux, déplafonnement) — informatif */
+  smoothing: Array<{ year: number; rentHT: number }> | null;
+  horizonEnd: Date;
+}
+
+export function clampSimulationYears(years: number): number {
+  if (!Number.isFinite(years)) return 3;
+  return Math.min(SIMULATION_MAX_YEARS, Math.max(SIMULATION_MIN_YEARS, Math.round(years)));
+}
+
+/**
+ * Moyenne des `years` dernières variations annuelles de l'indice, au trimestre
+ * du bail (sinon au dernier trimestre publié). null si l'historique manque.
+ */
+export function averageAnnualIndexVariation(
+  indices: Array<{ quarter: number; year: number; value: number }>,
+  quarter: number | null,
+  years = 3,
+): number | null {
+  if (indices.length === 0) return null;
+  const latest = [...indices].sort((a, b) => b.year * 4 + b.quarter - (a.year * 4 + a.quarter))[0];
+  const q = quarter ?? latest.quarter;
+  const byYear = new Map(indices.filter((i) => i.quarter === q).map((i) => [i.year, i.value]));
+  const lastYear = Math.max(...byYear.keys());
+  if (!Number.isFinite(lastYear)) return null;
+  const variations: number[] = [];
+  for (let y = lastYear; y > lastYear - years; y--) {
+    const cur = byYear.get(y);
+    const prev = byYear.get(y - 1);
+    if (cur == null || prev == null || prev <= 0) break;
+    variations.push(cur / prev - 1);
+  }
+  if (variations.length === 0) return null;
+  const mean = variations.reduce((s, v) => s + v, 0) / variations.length;
+  return Math.round(mean * 10000) / 100;
+}
+
+/** Baux commerciaux : lissage du déplafonnement applicable (informatif). */
+export function isCommercialRegime(regime: IndexationRegime): boolean {
+  return regime === "ECHELLE_MOBILE" || regime === "REVISION_TRIENNALE";
+}
+
+/** Trajectoire de lissage : +10 % max par an jusqu'à la valeur cible. */
+export function computeSmoothingPath(startRentHT: number, targetRentHT: number, maxYears = 9): Array<{ year: number; rentHT: number }> {
+  const path: Array<{ year: number; rentHT: number }> = [];
+  let rent = startRentHT;
+  for (let year = 1; year <= maxYears && rent < targetRentHT - 0.005; year++) {
+    rent = round2(Math.min(targetRentHT, rent * (1 + SMOOTHING_ANNUAL_CAP)));
+    path.push({ year, rentHT: rent });
+  }
+  return path;
+}
+
+export function simulateRentIndexation(input: RentSimulationInput): RentSimulationResult {
+  const years = clampSimulationYears(input.years);
+  const today = startOfDay(input.now);
+  const horizonEnd = addMonthsClamped(today, years * 12);
+  const freq = input.frequencyMonths > 0 ? input.frequencyMonths : 12;
+  const periodYears = freq / 12;
+  const fixation = input.lastFixationRentHT && input.lastFixationRentHT > 0 ? input.lastFixationRentHT : null;
+  const thresholdRentHT = fixation ? round2(fixation * (1 + L145_39_THRESHOLD)) : null;
+  const isFixedRate = input.indexType === "POURCENTAGE_FIXE";
+
+  const steps: RentSimulationStep[] = [];
+  let rent = input.startRentHT;
+  let l145: RentSimulationResult["l145_39"] = null;
+  let date = input.firstRevisionDate;
+  // Échéances déjà passées non traitées : la projection commence au plus tôt aujourd'hui.
+  for (let k = 0; date.getTime() < today.getTime() && k < 200; k++) date = addMonthsClamped(date, freq);
+
+  for (let k = 0; date.getTime() <= horizonEnd.getTime() && k < 200; k++) {
+    let factor = input.frozen ? 1 : Math.pow(1 + input.annualVariationPct / 100, periodYears);
+    let legalCap: RentSimulationStep["legalCap"] = null;
+    if (!input.frozen && !isFixedRate && input.baseQuarter) {
+      const refYear = getApplicableIndexYear(input.indexType, input.baseQuarter, date);
+      const cap = getLegalIndexCap(input.indexType, input.baseQuarter, refYear, {
+        territory: input.territory,
+        tenantIsSme: input.tenantIsSme,
+      });
+      const maxFactor = cap ? Math.pow(1 + cap.maxAnnualVariationPct / 100, periodYears) : null;
+      if (cap && maxFactor !== null && factor > maxFactor) {
+        factor = maxFactor;
+        legalCap = { pct: cap.maxAnnualVariationPct, legalRef: cap.legalRef };
+      }
+    }
+    const rentAfter = round2(rent * factor);
+    const crosses =
+      input.regime === "ECHELLE_MOBILE" && thresholdRentHT !== null && l145 === null && rentAfter > thresholdRentHT;
+    if (crosses && thresholdRentHT !== null) l145 = { date, rentHT: rentAfter, thresholdRentHT };
+    steps.push({
+      date,
+      rentBefore: rent,
+      rentAfter,
+      variationPct: Math.round((factor - 1) * 10000) / 100,
+      legalCap,
+      cumulativeSinceFixationPct: fixation ? Math.round((rentAfter / fixation - 1) * 10000) / 100 : null,
+      crossesL145_39: crosses,
+    });
+    rent = rentAfter;
+    date = addMonthsClamped(date, freq);
+  }
+
+  const target = input.uncappedTargetRentHT ?? null;
+  const smoothing =
+    isCommercialRegime(input.regime) && target !== null && target > input.startRentHT
+      ? computeSmoothingPath(input.startRentHT, target)
+      : null;
+
+  return {
+    steps,
+    finalRentHT: rent,
+    totalVariationPct: input.startRentHT > 0 ? Math.round((rent / input.startRentHT - 1) * 10000) / 100 : 0,
+    l145_39: l145,
+    smoothing,
+    horizonEnd,
+  };
+}
