@@ -82,7 +82,7 @@ async function buildSocietyBlock(societyId: string, societyName: string, now: Da
     }),
     prisma.rentRevision.count({
       where: {
-        isValidated: false,
+        status: "PROPOSEE",
         lease: { societyId, status: "EN_COURS" },
       },
     }),

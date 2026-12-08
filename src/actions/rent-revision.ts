@@ -1,26 +1,25 @@
 // Barrel — agrège les Server Actions liées aux révisions de loyer.
-export type {
-  ChainStep,
-  CatchUpResult,
-  LeaseIndexationOverview,
-} from "@/actions/rent-revision-shared";
+export type { LeaseIndexationOverview } from "@/actions/rent-revision-shared";
 
 // Découpage en :
-//   - rent-revision-shared.ts    : constantes + helpers (date, indices, calcul)
-//   - rent-revision-queries.ts   : lectures (getPendingRevisions…) — "use server"
-//   - rent-revision-mutations.ts : validations + applications — "use server"
+//   - src/lib/rent-revision-proposal.ts  : service pur computeRevisionProposal (calcul unique)
+//   - src/lib/rent-revision-loader.ts    : chargement des données du service
+//   - src/lib/rent-revision-detection.ts : détection cron (hors server actions)
+//   - rent-revision-shared.ts    : helpers (calendrier historique, paliers, cohérence)
+//   - rent-revision-queries.ts   : lectures — "use server"
+//   - rent-revision-mutations.ts : validation, rejet, renonciation, création — "use server"
 
 export {
   getPendingRevisions,
   getLeaseIndexationOverview,
-  previewCatchUpRevisions,
 } from "@/actions/rent-revision-queries";
 
 export {
   validateRevision,
   rejectRevision,
+  renounceRevision,
+  recalculateRevision,
   createManualRevision,
-  detectPendingRevisions,
-  applyCatchUpRevisions,
+  markRevisionNotified,
   sendRevisionNotification,
 } from "@/actions/rent-revision-mutations";

@@ -145,7 +145,7 @@ function getNextRevisionDate(lease: Lease): Date {
   return getNextRevisionDateForLease(
     lease.startDate,
     lease.revisionFrequency ?? 12,
-    lease.rentRevisions?.[0]?.effectiveDate,
+    lease.rentRevisions?.[0]?.scheduledDate ?? lease.rentRevisions?.[0]?.effectiveDate,
     lease.entryDate,
     lease.revisionDateBasis,
     lease.revisionCustomMonth,

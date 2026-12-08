@@ -43,12 +43,24 @@ describe("createManualRevisionSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejette effectiveDate vide", () => {
-    const result = createManualRevisionSchema.safeParse({ ...validRevision, effectiveDate: "" });
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues[0].message).toMatch(/date d'effet est requise/);
+  it("rejette effectiveDate vide ou invalide (z.coerce.date)", () => {
+    for (const effectiveDate of ["", "pas-une-date"]) {
+      const result = createManualRevisionSchema.safeParse({ ...validRevision, effectiveDate });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues[0].message).toMatch(/date d'effet est invalide/);
+      }
     }
+  });
+
+  it("effectiveDate facultative (calculée côté serveur) et convertie en Date", () => {
+    expect(createManualRevisionSchema.safeParse({ leaseId: VALID_CUID }).success).toBe(true);
+    const result = createManualRevisionSchema.safeParse(validRevision);
+    expect(result.success && result.data.effectiveDate instanceof Date).toBe(true);
+  });
+
+  it("rejette un trimestre d'indice mal formé", () => {
+    expect(createManualRevisionSchema.safeParse({ ...validRevision, newIndexQuarter: "T5 2024" }).success).toBe(false);
   });
 
   it("rejette newIndexValue négatif", () => {

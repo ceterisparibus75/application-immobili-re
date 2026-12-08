@@ -57,7 +57,7 @@ async function getEcheances(societyId: string | string[]): Promise<EcheanceItem[
     prisma.rentRevision.findMany({
       where: {
         lease: { societyId: societyFilter, status: "EN_COURS" },
-        isValidated: false,
+        status: "PROPOSEE",
         effectiveDate: { lte: in90days },
       },
       select: {

@@ -5,7 +5,7 @@ import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
-import type { IndexType } from "@/generated/prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -13,93 +13,133 @@ import {
 import {
   validateRevisionSchema,
   rejectRevisionSchema,
+  renounceRevisionSchema,
+  recalculateRevisionSchema,
   createManualRevisionSchema,
+  markRevisionNotifiedSchema,
   type CreateManualRevisionInput,
+  type MarkRevisionNotifiedInput,
 } from "@/validations/rent-revision";
+import { rotateRentStepsForRevision } from "@/actions/rent-revision-shared";
 import {
-  calculateNewRent,
-  parseBaseIndexQuarter,
-  getNextRevisionDate,
-  getDueRevisionDate,
-  getApplicableIndexYear,
-  getIndexForReferenceQuarter,
-  isHabitationLeaseType,
-  getLatestIndex,
-  rotateRentStepsForRevision,
-} from "@/actions/rent-revision-shared";
-import { previewCatchUpRevisions } from "@/actions/rent-revision-queries";
+  checkRevisionValidation,
+  computeRevisionProposal,
+  computeValidatedEffectiveDate,
+  formatIndexQuarter,
+  resolveIndexationRegime,
+  startOfDay,
+  type RevisionProposal,
+} from "@/lib/rent-revision-proposal";
+import {
+  buildRevisionProposalContext,
+  loadLeaseRevisionProposal,
+  proposalToRevisionData,
+} from "@/lib/rent-revision-loader";
+
+/** Conflit détecté dans la transaction (double validation, loyer modifié). */
+class RevisionConflictError extends Error {}
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: string }).code === "P2002";
+}
+
+function handleActionError(error: unknown, label: string, fallback: string): { success: false; error: string } {
+  if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+  if (error instanceof ForbiddenError) return { success: false, error: error.message };
+  if (error instanceof RevisionConflictError) return { success: false, error: error.message };
+  console.error(`[${label}]`, error);
+  return { success: false, error: fallback };
+}
+
+function revalidateRevisionPaths(leaseId: string) {
+  revalidatePath("/baux");
+  revalidatePath(`/baux/${leaseId}`);
+  revalidatePath("/baux/revisions");
+  revalidatePath("/indices");
+}
+
+/** Trimestre du nouvel indice : champs structurés, sinon formule "[T3 2025]". */
+function resolveNewBaseIndexQuarter(revision: {
+  referenceQuarter: number | null;
+  referenceYear: number | null;
+  formula: string | null;
+}): string | null {
+  if (revision.referenceQuarter && revision.referenceYear) {
+    return formatIndexQuarter(revision.referenceQuarter, revision.referenceYear);
+  }
+  return revision.formula?.match(/\[(T[1-4] \d{4})\]/)?.[1] ?? null;
+}
+
+// ── Validation ────────────────────────────────────────────────────────────
 
 export async function validateRevision(
   societyId: string,
   revisionId: string
-): Promise<ActionResult<{ newRentHT: number }>> {
+): Promise<ActionResult<{ newRentHT: number; effectiveDate: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
     const parsed = validateRevisionSchema.safeParse({ revisionId });
     if (!parsed.success)
-      return {
-        success: false,
-        error: parsed.error.errors.map((e) => e.message).join(", "),
-      };
+      return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
     const revision = await prisma.rentRevision.findFirst({
       where: { id: revisionId, lease: { societyId } },
       include: { lease: true },
     });
-
     if (!revision) return { success: false, error: "Révision introuvable" };
-    if (revision.isValidated)
-      return { success: false, error: "Cette révision est déjà validée" };
+    if (revision.status === "VALIDEE") return { success: false, error: "Cette révision est déjà validée" };
 
-    // Trimestre du nouvel indice : d'abord celui inscrit dans la formule
-    // ("[T3 2025]"), sinon recherche par valeur en privilégiant le trimestre
-    // de référence du bail (plusieurs trimestres peuvent partager une valeur).
-    const formulaQuarter = revision.formula?.match(/\[(T[1-4] \d{4})\]/)?.[1] ?? null;
-    let newBaseIndexQuarter: string | null = formulaQuarter;
-    if (!newBaseIndexQuarter) {
-      const leaseQuarter = parseBaseIndexQuarter(revision.lease.baseIndexQuarter);
-      const candidates = (await prisma.inseeIndex.findMany({
-        where: {
-          indexType: revision.indexType,
-          value: revision.newIndexValue,
-        },
-        orderBy: { year: "desc" },
-      })) ?? [];
-      const matchingIndex =
-        candidates.find((c) => leaseQuarter && c.quarter === leaseQuarter.quarter) ?? candidates[0];
-      newBaseIndexQuarter = matchingIndex ? `T${matchingIndex.quarter} ${matchingIndex.year}` : null;
-    }
+    // I2 : statut, bail en cours, loyer inchangé depuis la proposition.
+    const blocked = checkRevisionValidation(revision, revision.lease);
+    if (blocked) return { success: false, error: blocked.message };
 
-    const revisionLabel = `Révision du ${new Date(revision.effectiveDate).toLocaleDateString("fr-FR")}`;
+    const now = new Date();
+    const regime = resolveIndexationRegime(revision.lease);
+    // I4 : habitation / triennale → jamais d'effet antérieur à la demande.
+    const effectiveDate = computeValidatedEffectiveDate({
+      regime,
+      scheduledDate: revision.scheduledDate,
+      proposedEffectiveDate: revision.effectiveDate,
+      notifiedAt: revision.notifiedAt,
+      validationDate: now,
+    });
+    const isFixedRate = revision.indexType === "POURCENTAGE_FIXE";
+    const newBaseIndexQuarter = isFixedRate ? null : resolveNewBaseIndexQuarter(revision);
+    const revisionLabel = `Révision du ${effectiveDate.toLocaleDateString("fr-FR")}`;
+
     await prisma.$transaction(async (tx) => {
-      await tx.rentRevision.update({
-        where: { id: revisionId },
+      // Validation atomique : une seule transition PROPOSEE → VALIDEE.
+      const claimed = await tx.rentRevision.updateMany({
+        where: { id: revisionId, status: "PROPOSEE" },
         data: {
+          status: "VALIDEE",
           isValidated: true,
-          validatedAt: new Date(),
+          validatedAt: now,
           validatedBy: context.userId,
+          effectiveDate,
         },
       });
-      await tx.lease.update({
-        where: { id: revision.leaseId },
-        data: {
-          currentRentHT: revision.newRentHT,
-          baseIndexValue: revision.newIndexValue,
-          ...(newBaseIndexQuarter ? { baseIndexQuarter: newBaseIndexQuarter } : {}),
-        },
+      if (claimed.count !== 1) throw new RevisionConflictError("Cette révision a déjà été traitée");
+
+      // Le loyer ne doit pas avoir changé entre-temps (avenant, double validation).
+      const leaseData: Prisma.LeaseUpdateManyMutationInput = { currentRentHT: revision.newRentHT };
+      // C3 : taux fixe → l'indice de base du bail n'est jamais écrasé.
+      if (!isFixedRate) {
+        leaseData.baseIndexValue = revision.newIndexValue;
+        if (newBaseIndexQuarter) leaseData.baseIndexQuarter = newBaseIndexQuarter;
+      }
+      const updated = await tx.lease.updateMany({
+        where: { id: revision.leaseId, status: "EN_COURS", currentRentHT: revision.previousRentHT },
+        data: leaseData,
       });
-      // Rotation des paliers : clôture l'actif, crée le nouveau palier à la
-      // date d'effet pour que la génération d'appels de loyer post-révision
-      // utilise bien le nouveau montant (sinon le palier obsolète prime
-      // sur currentRentHT dans computeRentForPeriod).
-      await rotateRentStepsForRevision(
-        tx,
-        revision.leaseId,
-        new Date(revision.effectiveDate),
-        revision.newRentHT,
-        revisionLabel,
-      );
+      if (updated.count !== 1) {
+        throw new RevisionConflictError(
+          "Le loyer du bail a changé depuis la proposition : rejetez cette révision et recalculez-la.",
+        );
+      }
+
+      await rotateRentStepsForRevision(tx, revision.leaseId, effectiveDate, revision.newRentHT, revisionLabel);
     });
 
     await createAuditLog({
@@ -116,482 +156,298 @@ export async function validateRevision(
         indexType: revision.indexType,
         baseIndex: revision.baseIndexValue,
         newIndex: revision.newIndexValue,
+        scheduledDate: revision.scheduledDate?.toISOString() ?? null,
+        proposedEffectiveDate: revision.effectiveDate.toISOString(),
+        effectiveDate: effectiveDate.toISOString(),
       },
     });
 
-    revalidatePath("/baux");
-    revalidatePath(`/baux/${revision.leaseId}`);
-    revalidatePath("/baux/revisions");
-    revalidatePath("/indices");
-
-    return { success: true, data: { newRentHT: revision.newRentHT } };
+    revalidateRevisionPaths(revision.leaseId);
+    return { success: true, data: { newRentHT: revision.newRentHT, effectiveDate: effectiveDate.toISOString() } };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError)
-      return { success: false, error: error.message };
-    if (error instanceof ForbiddenError)
-      return { success: false, error: error.message };
-    console.error("[validateRevision]", error);
+    return handleActionError(error, "validateRevision", "Erreur lors de la validation de la révision");
+  }
+}
+
+// ── Rejet / renonciation (I1) ──────────────────────────────────────────────
+
+async function closePendingRevision(
+  societyId: string,
+  input: unknown,
+  target: "REJETEE" | "RENONCEE",
+): Promise<ActionResult<void>> {
+  const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+  const schema = target === "REJETEE" ? rejectRevisionSchema : renounceRevisionSchema;
+  const parsed = schema.safeParse(input);
+  if (!parsed.success)
+    return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+  const { revisionId, reason } = parsed.data;
+
+  const revision = await prisma.rentRevision.findFirst({
+    where: { id: revisionId, lease: { societyId } },
+  });
+  if (!revision) return { success: false, error: "Révision introuvable" };
+  if (revision.status === "VALIDEE")
     return {
       success: false,
-      error: "Erreur lors de la validation de la révision",
+      error: target === "REJETEE" ? "Impossible de rejeter une révision déjà validée" : "Impossible de renoncer à une révision déjà validée",
     };
-  }
+  if (revision.status !== "PROPOSEE") return { success: false, error: "Cette révision a déjà été traitée" };
+
+  const now = new Date();
+  const closed = await prisma.rentRevision.updateMany({
+    where: { id: revisionId, status: "PROPOSEE" },
+    data: {
+      status: target,
+      isValidated: false,
+      rejectedAt: now,
+      rejectedById: context.userId,
+      rejectionReason: reason ?? null,
+    },
+  });
+  if (closed.count !== 1) return { success: false, error: "Cette révision a déjà été traitée" };
+
+  // I14 : les montants restent sur la révision et sont tracés dans l'audit.
+  await createAuditLog({
+    societyId,
+    userId: context.userId,
+    action: "UPDATE",
+    entity: "RentRevision",
+    entityId: revisionId,
+    details: {
+      action: target === "REJETEE" ? "reject" : "renounce",
+      leaseId: revision.leaseId,
+      indexType: revision.indexType,
+      scheduledDate: revision.scheduledDate?.toISOString() ?? null,
+      effectiveDate: revision.effectiveDate.toISOString(),
+      previousRentHT: revision.previousRentHT,
+      newRentHT: revision.newRentHT,
+      baseIndex: revision.baseIndexValue,
+      newIndex: revision.newIndexValue,
+      formula: revision.formula,
+      reason: reason ?? null,
+    },
+  });
+
+  revalidateRevisionPaths(revision.leaseId);
+  return { success: true };
 }
 
+/**
+ * Rejette une révision en attente : elle est conservée (statut REJETEE, motif,
+ * auteur) et son échéance est consommée — le cron ne la reproposera pas.
+ */
 export async function rejectRevision(
   societyId: string,
-  revisionId: string
+  revisionId: string,
+  reason?: string | null,
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-
-    const parsed = rejectRevisionSchema.safeParse({ revisionId });
-    if (!parsed.success)
-      return {
-        success: false,
-        error: parsed.error.errors.map((e) => e.message).join(", "),
-      };
-
-    const revision = await prisma.rentRevision.findFirst({
-      where: { id: revisionId, lease: { societyId } },
-    });
-
-    if (!revision) return { success: false, error: "Révision introuvable" };
-    if (revision.isValidated)
-      return {
-        success: false,
-        error: "Impossible de rejeter une révision déjà validée",
-      };
-
-    await prisma.rentRevision.delete({ where: { id: revisionId } });
-
-    await createAuditLog({
-      societyId,
-      userId: context.userId,
-      action: "DELETE",
-      entity: "RentRevision",
-      entityId: revisionId,
-      details: {
-        action: "reject",
-        leaseId: revision.leaseId,
-        indexType: revision.indexType,
-      },
-    });
-
-    revalidatePath("/baux");
-    revalidatePath("/baux/revisions");
-    revalidatePath("/indices");
-
-    return { success: true };
+    return await closePendingRevision(societyId, { revisionId, reason }, "REJETEE");
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError)
-      return { success: false, error: error.message };
-    if (error instanceof ForbiddenError)
-      return { success: false, error: error.message };
-    console.error("[rejectRevision]", error);
-    return { success: false, error: "Erreur lors du rejet de la révision" };
+    return handleActionError(error, "rejectRevision", "Erreur lors du rejet de la révision");
   }
 }
 
+/** Enregistre la renonciation du bailleur à une révision (statut RENONCEE). */
+export async function renounceRevision(
+  societyId: string,
+  revisionId: string,
+  reason?: string | null,
+): Promise<ActionResult<void>> {
+  try {
+    return await closePendingRevision(societyId, { revisionId, reason }, "RENONCEE");
+  } catch (error) {
+    return handleActionError(error, "renounceRevision", "Erreur lors de la renonciation à la révision");
+  }
+}
+
+// ── Création manuelle ──────────────────────────────────────────────────────
+
+async function createRevisionFromProposal(
+  tx: Prisma.TransactionClient | typeof prisma,
+  proposal: RevisionProposal,
+  leaseId: string,
+  userId: string,
+  effectiveDateOverride?: Date,
+): Promise<{ id: string; autoValidated: boolean }> {
+  const data = proposalToRevisionData(proposal);
+  if (effectiveDateOverride) data.effectiveDate = effectiveDateOverride;
+
+  if (proposal.blockReason?.code === "NO_CHANGE") {
+    // M4 : échéance sans variation → révision à 0 % enregistrée comme traitée.
+    const revision = await tx.rentRevision.create({
+      data: {
+        leaseId,
+        ...data,
+        newRentHT: proposal.previousRentHT,
+        formula: data.formula ?? proposal.blockReason.message,
+        status: "VALIDEE",
+        isValidated: true,
+        validatedAt: new Date(),
+        validatedBy: userId,
+        source: "MANUEL",
+        createdById: userId,
+      },
+    });
+    if (proposal.reference && !proposal.isFixedRate) {
+      await tx.lease.update({
+        where: { id: leaseId },
+        data: {
+          baseIndexValue: proposal.reference.value,
+          baseIndexQuarter: formatIndexQuarter(proposal.reference.quarter, proposal.reference.year),
+        },
+      });
+    }
+    return { id: revision.id, autoValidated: true };
+  }
+
+  const revision = await tx.rentRevision.create({
+    data: {
+      leaseId,
+      ...data,
+      status: "PROPOSEE",
+      isValidated: false,
+      source: "MANUEL",
+      createdById: userId,
+    },
+  });
+  return { id: revision.id, autoValidated: false };
+}
+
+/**
+ * Prépare la révision due d'un bail. Le calcul est entièrement serveur
+ * (computeRevisionProposal) ; les valeurs d'indice transmises par l'écran ne
+ * servent qu'à refuser un aperçu obsolète.
+ */
 export async function createManualRevision(
   societyId: string,
   input: CreateManualRevisionInput
-): Promise<ActionResult<{ id: string }>> {
+): Promise<ActionResult<{ id: string; autoValidated: boolean }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
     const parsed = createManualRevisionSchema.safeParse(input);
     if (!parsed.success)
+      return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+
+    const loaded = await loadLeaseRevisionProposal(prisma, societyId, parsed.data.leaseId);
+    if (!loaded || loaded.lease.status !== "EN_COURS")
+      return { success: false, error: "Bail introuvable ou inactif" };
+    const { lease, proposal } = loaded;
+
+    const reason = proposal.blockReason;
+    const consumable = reason?.code === "NO_CHANGE" && proposal.isDue;
+    if (reason && !consumable) return { success: false, error: reason.message };
+    if (!proposal.effectiveDate) return { success: false, error: "Échéance de révision introuvable" };
+
+    // Aperçu obsolète : l'écran affichait un autre indice que celui calculé.
+    if (
+      parsed.data.newIndexQuarter &&
+      proposal.reference &&
+      parsed.data.newIndexQuarter !== formatIndexQuarter(proposal.reference.quarter, proposal.reference.year)
+    ) {
       return {
         success: false,
-        error: parsed.error.errors.map((e) => e.message).join(", "),
+        error: `L'indice applicable est ${formatIndexQuarter(proposal.reference.quarter, proposal.reference.year)} et non ${parsed.data.newIndexQuarter} : rechargez la page.`,
       };
-
-    const lease = await prisma.lease.findFirst({
-      where: { id: parsed.data.leaseId, societyId, status: "EN_COURS" },
-    });
-
-    if (!lease) return { success: false, error: "Bail introuvable ou inactif" };
-    if (!lease.indexType)
-      return { success: false, error: "Ce bail n’a pas de clause d’indexation" };
-    if (!lease.baseIndexValue)
-      return { success: false, error: "Aucun indice de base défini sur ce bail" };
-
-    let newIndexValue = parsed.data.newIndexValue;
-    let baseIdx = lease.baseIndexValue;
-    const quarterInfo = parseBaseIndexQuarter(parsed.data.newIndexQuarter ?? null);
-    if (quarterInfo && lease.indexType !== "POURCENTAGE_FIXE") {
-      const indexType = lease.indexType as IndexType;
-      const official = await getIndexForReferenceQuarter(indexType, quarterInfo.quarter, quarterInfo.year);
-      if (!official) {
-        return { success: false, error: `Indice ${indexType} T${quarterInfo.quarter} ${quarterInfo.year} introuvable` };
-      }
-      newIndexValue = official.value;
-      if (isHabitationLeaseType(lease.leaseType)) {
-        // Habitation : variation annuelle uniquement (art. 17-1), pas de cumul.
-        const previousYear = await getIndexForReferenceQuarter(indexType, quarterInfo.quarter, quarterInfo.year - 1);
-        if (!previousYear) {
-          return { success: false, error: `Indice ${indexType} T${quarterInfo.quarter} ${quarterInfo.year - 1} introuvable` };
-        }
-        baseIdx = previousYear.value;
-      }
     }
 
-    const newRentHT = calculateNewRent(
-      lease.currentRentHT,
-      baseIdx,
-      newIndexValue,
-      lease.indexType ?? undefined
-    );
+    let effectiveOverride: Date | undefined;
+    if (parsed.data.effectiveDate) {
+      const requested = startOfDay(parsed.data.effectiveDate);
+      if (requested.getTime() < startOfDay(proposal.effectiveDate).getTime()) {
+        return {
+          success: false,
+          error: `La date d'effet ne peut pas précéder le ${proposal.effectiveDate.toLocaleDateString("fr-FR")}.`,
+        };
+      }
+      effectiveOverride = requested;
+    }
 
-    const variationPct = ((newIndexValue - baseIdx) / baseIdx) * 100;
-    const quarterLabel = quarterInfo ? ` [T${quarterInfo.quarter} ${quarterInfo.year}]` : "";
-    const formula = `${lease.currentRentHT.toFixed(2)} × (${newIndexValue}${quarterLabel} / ${baseIdx}) = ${newRentHT.toFixed(2)} [${variationPct >= 0 ? "+" : ""}${variationPct.toFixed(2)}%]`;
-
-    const revision = await prisma.rentRevision.create({
-      data: {
-        leaseId: lease.id,
-        effectiveDate: new Date(parsed.data.effectiveDate),
-        previousRentHT: lease.currentRentHT,
-        newRentHT,
-        indexType: lease.indexType,
-        baseIndexValue: baseIdx,
-        newIndexValue,
-        formula,
-        isValidated: false,
-      },
-    });
+    let created: { id: string; autoValidated: boolean };
+    try {
+      created = await prisma.$transaction((tx) =>
+        createRevisionFromProposal(tx, proposal, lease.id, context.userId, effectiveOverride),
+      );
+    } catch (error) {
+      // I3 : index unique partiel — une proposition existe déjà (double clic).
+      if (isUniqueViolation(error)) return { success: false, error: "Une révision est déjà en attente de validation." };
+      throw error;
+    }
 
     await createAuditLog({
       societyId,
       userId: context.userId,
       action: "CREATE",
       entity: "RentRevision",
-      entityId: revision.id,
+      entityId: created.id,
       details: {
+        source: "MANUEL",
         leaseId: lease.id,
-        previousRentHT: lease.currentRentHT,
-        newRentHT,
+        autoValidated: created.autoValidated,
+        scheduledDate: proposal.scheduledDate?.toISOString() ?? null,
+        effectiveDate: (effectiveOverride ?? proposal.effectiveDate).toISOString(),
+        previousRentHT: proposal.previousRentHT,
+        newRentHT: created.autoValidated ? proposal.previousRentHT : proposal.newRentHT,
         indexType: lease.indexType,
-        formula,
+        formula: proposal.formula,
+        alerts: proposal.alerts.map((a) => a.code),
       },
     });
 
-    revalidatePath(`/baux/${lease.id}`);
-    revalidatePath("/baux/revisions");
-    revalidatePath("/indices");
-
-    return { success: true, data: { id: revision.id } };
+    revalidateRevisionPaths(lease.id);
+    return { success: true, data: created };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError)
-      return { success: false, error: error.message };
-    if (error instanceof ForbiddenError)
-      return { success: false, error: error.message };
-    console.error("[createManualRevision]", error);
-    return {
-      success: false,
-      error: "Erreur lors de la création de la révision",
-    };
+    return handleActionError(error, "createManualRevision", "Erreur lors de la création de la révision");
   }
 }
 
-export async function detectPendingRevisions(): Promise<{
-  created: number;
-  errors: string[];
-}> {
-  const results = { created: 0, errors: [] as string[] };
-
-  try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const in30Days = new Date();
-    in30Days.setDate(in30Days.getDate() + 30);
-
-    const leases = await prisma.lease.findMany({
-      where: {
-        status: "EN_COURS",
-        indexType: { not: null },
-        // Soit un indice INSEE avec son baseIndexValue, soit POURCENTAGE_FIXE
-        // avec son taux annuel — sinon on ne peut rien calculer.
-        OR: [
-          { baseIndexValue: { not: null } },
-          { AND: [{ indexType: "POURCENTAGE_FIXE" }, { fixedAnnualIndexationRate: { not: null } }] },
-        ],
-      },
-      include: {
-        rentRevisions: {
-          orderBy: { effectiveDate: "desc" },
-          take: 1,
-        },
-        tenant: {
-          select: {
-            entityType: true,
-            companyName: true,
-            firstName: true,
-            lastName: true,
-          },
-        },
-        lot: {
-          select: {
-            number: true,
-            building: { select: { name: true } },
-          },
-        },
-        society: {
-          select: {
-            id: true,
-            userSocieties: {
-              where: { role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
-              select: { userId: true },
-            },
-          },
-        },
-      },
-    });
-
-    for (const lease of leases) {
-      try {
-        if (!lease.indexType) continue;
-        // Indices INSEE : requièrent baseIndexValue ; POURCENTAGE_FIXE : requiert
-        // fixedAnnualIndexationRate. On laisse passer chaque cas valable.
-        const isFixedRate = lease.indexType === "POURCENTAGE_FIXE";
-        if (!isFixedRate && !lease.baseIndexValue) continue;
-        if (isFixedRate && lease.fixedAnnualIndexationRate == null) continue;
-
-        const nextRevisionDate = getNextRevisionDate(
-          lease.startDate,
-          lease.revisionFrequency ?? 12,
-          lease.rentRevisions[0]?.effectiveDate,
-          lease.entryDate,
-          lease.revisionDateBasis,
-          lease.revisionCustomMonth,
-          lease.revisionCustomDay,
-        );
-
-        // Échéance à traiter : la plus récente non couverte avant J+30. Les
-        // échéances manquées (même anciennes) sont rattrapées en une révision.
-        const dueDate = getDueRevisionDate(nextRevisionDate, lease.revisionFrequency ?? 12, in30Days);
-        if (!dueDate) continue;
-        const isHabitation = isHabitationLeaseType(lease.leaseType);
-        // Habitation (loi du 6 juillet 1989, art. 17-1) : pas de rétroactivité,
-        // la révision prend effet au plus tôt à la date de la demande.
-        const effectiveDate = isHabitation && dueDate < today ? today : dueDate;
-
-        const existingPending = await prisma.rentRevision.findFirst({
-          where: { leaseId: lease.id, isValidated: false },
-        });
-        if (existingPending) continue;
-
-        // ── Branche taux fixe : pas d'indice INSEE à interroger ─────────────
-        if (isFixedRate) {
-          const rate = lease.fixedAnnualIndexationRate!;
-          const baseRef = 100;
-          const newRef = 100 + rate;
-          const newRentHT = calculateNewRent(lease.currentRentHT, baseRef, newRef, "POURCENTAGE_FIXE");
-          const formula = `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%) = ${newRentHT.toFixed(2)} [${rate >= 0 ? "+" : ""}${rate.toFixed(2)}%]`;
-
-          await prisma.rentRevision.create({
-            data: {
-              leaseId: lease.id,
-              effectiveDate,
-              previousRentHT: lease.currentRentHT,
-              newRentHT,
-              indexType: "POURCENTAGE_FIXE",
-              baseIndexValue: baseRef,
-              newIndexValue: newRef,
-              formula,
-              isValidated: false,
-            },
-          });
-
-          const tenantNameFR =
-            lease.tenant.entityType === "PERSONNE_MORALE"
-              ? (lease.tenant.companyName ?? "—")
-              : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim() || "—";
-          const buildingNameFR = lease.lot?.building?.name ?? "—";
-          const lotNumberFR = lease.lot?.number ?? "—";
-          for (const userSociety of lease.society.userSocieties) {
-            await prisma.notification.create({
-              data: {
-                userId: userSociety.userId,
-                societyId: lease.societyId,
-                type: "RENT_REVISION",
-                title: "Révision de loyer à valider",
-                message: `${buildingNameFR} — Lot ${lotNumberFR} (${tenantNameFR}) : révision contractuelle +${rate}% le ${effectiveDate.toLocaleDateString("fr-FR")}. Nouveau loyer : ${newRentHT.toFixed(2)} € HT.`,
-                link: "/baux/revisions",
-              },
-            });
-          }
-          results.created++;
-          continue;
-        }
-
-        // ── Branche INSEE ───────────────────────────────────────────────────
-        // Indice applicable : trimestre de référence du bail, dernière année
-        // publiée à la date d'échéance (et non le dernier indice en base, qui
-        // fausse les rattrapages en appliquant l'indice d'une année ultérieure).
-        const baseQuarterInfo = parseBaseIndexQuarter(lease.baseIndexQuarter);
-        const indexType = lease.indexType as IndexType;
-        let newIndex: { value: number; year: number; quarter: number } | null = null;
-        // Guard TS : la branche INSEE n'est atteinte que si baseIndexValue est non-null
-        // (vérifié plus haut quand isFixedRate=false).
-        let baseIdx = lease.baseIndexValue!;
-
-        if (baseQuarterInfo) {
-          const targetYear = getApplicableIndexYear(indexType, baseQuarterInfo.quarter, dueDate);
-          // Indice de base déjà à jour (ou plus récent) : rien à réviser.
-          if (targetYear <= baseQuarterInfo.year) continue;
-          newIndex = await getIndexForReferenceQuarter(indexType, baseQuarterInfo.quarter, targetYear);
-          if (!newIndex) {
-            // Indice pas encore importé : nouvel essai au prochain passage.
-            results.errors.push(`Bail ${lease.id} : indice ${indexType} T${baseQuarterInfo.quarter} ${targetYear} indisponible`);
-            continue;
-          }
-          if (isHabitation) {
-            // Habitation : variation annuelle uniquement — les années non
-            // réclamées sont perdues (art. 17-1), pas de rattrapage cumulé.
-            const previousYear = await getIndexForReferenceQuarter(indexType, baseQuarterInfo.quarter, targetYear - 1);
-            if (!previousYear) {
-              results.errors.push(`Bail ${lease.id} : indice ${indexType} T${baseQuarterInfo.quarter} ${targetYear - 1} indisponible`);
-              continue;
-            }
-            baseIdx = previousYear.value;
-          }
-        } else {
-          // Pas de trimestre de référence configuré : fallback dernier indice publié
-          newIndex = await getLatestIndex(indexType);
-        }
-
-        if (!newIndex) {
-          results.errors.push(`Bail ${lease.id} : aucun indice ${lease.indexType} disponible`);
-          continue;
-        }
-
-        if (newIndex.value === baseIdx) continue;
-
-        const newRentHT = calculateNewRent(lease.currentRentHT, baseIdx, newIndex.value, lease.indexType ?? undefined);
-        const variationPct = ((newIndex.value - baseIdx) / baseIdx) * 100;
-        const quarterLabel = `T${newIndex.quarter} ${newIndex.year}`;
-        const formula = `${lease.currentRentHT.toFixed(2)} × (${newIndex.value} [${quarterLabel}] / ${baseIdx}) = ${newRentHT.toFixed(2)} [${variationPct >= 0 ? "+" : ""}${variationPct.toFixed(2)}%]`;
-
-        await prisma.rentRevision.create({
-          data: {
-            leaseId: lease.id,
-            effectiveDate,
-            previousRentHT: lease.currentRentHT,
-            newRentHT,
-            indexType,
-            baseIndexValue: baseIdx,
-            newIndexValue: newIndex.value,
-            formula,
-            isValidated: false,
-          },
-        });
-
-        const tenantName =
-          lease.tenant.entityType === "PERSONNE_MORALE"
-            ? (lease.tenant.companyName ?? "—")
-            : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim() || "—";
-
-        const buildingName = lease.lot?.building?.name ?? "—";
-        const lotNumber = lease.lot?.number ?? "—";
-
-        for (const userSociety of lease.society.userSocieties) {
-          await prisma.notification.create({
-            data: {
-              userId: userSociety.userId,
-              societyId: lease.societyId,
-              type: "RENT_REVISION",
-              title: "Révision de loyer à valider",
-              message: `${buildingName} — Lot ${lotNumber} (${tenantName}) : révision prévue le ${effectiveDate.toLocaleDateString("fr-FR")}. Nouveau loyer proposé : ${newRentHT.toFixed(2)} € HT.`,
-              link: "/baux/revisions",
-            },
-          });
-        }
-
-        results.created++;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Erreur inconnue";
-        results.errors.push(`Bail ${lease.id} : ${msg}`);
-      }
-    }
-  } catch (error) {
-    console.error("[detectPendingRevisions]", error);
-    results.errors.push(error instanceof Error ? error.message : "Erreur globale");
-  }
-
-  return results;
-}
-
-
-export async function applyCatchUpRevisions(
+/**
+ * Recalcule une proposition devenue obsolète (loyer modifié par un avenant) :
+ * l'ancienne est conservée en REJETEE (motif « recalculée ») et une nouvelle
+ * proposition couvre la même échéance avec le loyer actuel.
+ */
+export async function recalculateRevision(
   societyId: string,
-  leaseId: string
-): Promise<ActionResult<{ finalRent: number; stepsCount: number }>> {
+  revisionId: string
+): Promise<ActionResult<{ id: string; autoValidated: boolean }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const parsed = recalculateRevisionSchema.safeParse({ revisionId });
+    if (!parsed.success)
+      return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
-    // Recalculer le preview pour s'assurer de la cohérence
-    const preview = await previewCatchUpRevisions(societyId, leaseId);
-    if (!preview.success || !preview.data) return { success: false, error: preview.error ?? "Erreur" };
-
-    const { steps, finalRent, finalIndexValue } = preview.data;
-
-    // Vérifier qu'il n'y a pas de révision en attente
-    const existing = await prisma.rentRevision.findFirst({
-      where: { leaseId, isValidated: false },
+    const revision = await prisma.rentRevision.findFirst({
+      where: { id: revisionId, lease: { societyId } },
+      select: { id: true, leaseId: true, status: true, previousRentHT: true, newRentHT: true },
     });
-    if (existing) {
-      return { success: false, error: "Une révision est déjà en attente. Validez-la ou rejetez-la d'abord." };
-    }
+    if (!revision) return { success: false, error: "Révision introuvable" };
+    if (revision.status !== "PROPOSEE") return { success: false, error: "Seule une révision en attente peut être recalculée" };
 
-    const lease = await prisma.lease.findFirst({
-      where: { id: leaseId, societyId },
-    });
-    if (!lease || !lease.indexType) return { success: false, error: "Bail introuvable" };
+    const loaded = await loadLeaseRevisionProposal(prisma, societyId, revision.leaseId);
+    if (!loaded || loaded.lease.status !== "EN_COURS") return { success: false, error: "Bail introuvable ou inactif" };
 
-    // Créer toutes les révisions chaînées + valider + mettre à jour le bail
-    await prisma.$transaction(async (tx) => {
-      for (const step of steps) {
-        const formula = `${step.rentBefore.toFixed(2)} × (${step.toIndex.toFixed(2)} [T${step.quarter} ${step.year}] / ${step.fromIndex.toFixed(2)}) = ${step.rentAfter.toFixed(2)}`;
-        await tx.rentRevision.create({
-          data: {
-            leaseId,
-            effectiveDate: new Date(step.effectiveDate),
-            previousRentHT: step.rentBefore,
-            newRentHT: step.rentAfter,
-            indexType: lease.indexType!,
-            baseIndexValue: step.fromIndex,
-            newIndexValue: step.toIndex,
-            formula,
-            isValidated: true,
-            validatedAt: new Date(),
-            validatedBy: context.userId,
-          },
-        });
-        // Rotation des paliers à chaque révision chaînée pour que
-        // computeRentForPeriod retourne le bon montant pour les périodes
-        // intermédiaires (sinon seul le dernier palier serait pris en compte).
-        const stepLabel = `Révision du ${new Date(step.effectiveDate).toLocaleDateString("fr-FR")}`;
-        await rotateRentStepsForRevision(
-          tx,
-          leaseId,
-          new Date(step.effectiveDate),
-          step.rentAfter,
-          stepLabel,
-        );
-      }
+    // Recalcul sans la proposition obsolète : même échéance, loyer actuel.
+    const ctx = await buildRevisionProposalContext(prisma, loaded.lease);
+    ctx.revisions = ctx.revisions.filter((r) => r.id !== revisionId);
+    const proposal = computeRevisionProposal(loaded.lease, ctx);
+    const reason = proposal.blockReason;
+    if (reason && !(reason.code === "NO_CHANGE" && proposal.isDue)) return { success: false, error: reason.message };
 
-      // Mettre à jour le bail avec les valeurs finales + le trimestre de référence
-      const lastStep = steps[steps.length - 1];
-      await tx.lease.update({
-        where: { id: leaseId },
+    const created = await prisma.$transaction(async (tx) => {
+      const closed = await tx.rentRevision.updateMany({
+        where: { id: revisionId, status: "PROPOSEE" },
         data: {
-          currentRentHT: finalRent,
-          baseIndexValue: finalIndexValue,
-          baseIndexQuarter: `T${lastStep.quarter} ${lastStep.year}`,
+          status: "REJETEE",
+          isValidated: false,
+          rejectedAt: new Date(),
+          rejectedById: context.userId,
+          rejectionReason: "Recalculée : loyer du bail modifié depuis la proposition",
         },
       });
+      if (closed.count !== 1) throw new RevisionConflictError("Cette révision a déjà été traitée");
+      return createRevisionFromProposal(tx, proposal, loaded.lease.id, context.userId);
     });
 
     await createAuditLog({
@@ -599,35 +455,83 @@ export async function applyCatchUpRevisions(
       userId: context.userId,
       action: "UPDATE",
       entity: "RentRevision",
-      entityId: leaseId,
+      entityId: revisionId,
       details: {
-        action: "catch_up",
-        stepsCount: steps.length,
-        originalRent: steps[0].rentBefore,
-        finalRent,
-        originalIndex: steps[0].fromIndex,
-        finalIndex: finalIndexValue,
+        action: "recalculate",
+        leaseId: loaded.lease.id,
+        replacedBy: created.id,
+        previousProposal: { previousRentHT: revision.previousRentHT, newRentHT: revision.newRentHT },
+        newProposal: { previousRentHT: proposal.previousRentHT, newRentHT: proposal.newRentHT },
       },
     });
 
-    revalidatePath("/baux");
-    revalidatePath(`/baux/${leaseId}`);
-    revalidatePath("/indices");
-
-    return { success: true, data: { finalRent, stepsCount: steps.length } };
+    revalidateRevisionPaths(loaded.lease.id);
+    return { success: true, data: created };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError)
-      return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[applyCatchUpRevisions]", error);
-    return { success: false, error: "Erreur lors de l'application du rattrapage" };
+    return handleActionError(error, "recalculateRevision", "Erreur lors du recalcul de la révision");
+  }
+}
+
+// ── Notification au locataire ──────────────────────────────────────────────
+
+/**
+ * Enregistre la date de notification (demande) au locataire — ex. LRAR
+ * envoyée hors application. Sert de date de demande pour l'effet d'une
+ * révision d'habitation ou triennale (I4).
+ */
+export async function markRevisionNotified(
+  societyId: string,
+  input: MarkRevisionNotifiedInput
+): Promise<ActionResult<void>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const parsed = markRevisionNotifiedSchema.safeParse(input);
+    if (!parsed.success)
+      return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+
+    const revision = await prisma.rentRevision.findFirst({
+      where: { id: parsed.data.revisionId, lease: { societyId } },
+      select: { id: true, leaseId: true, status: true, notifiedAt: true },
+    });
+    if (!revision) return { success: false, error: "Révision introuvable" };
+    if (revision.status === "REJETEE" || revision.status === "RENONCEE")
+      return { success: false, error: "Cette révision a été abandonnée" };
+    if (parsed.data.notifiedAt.getTime() > Date.now())
+      return { success: false, error: "La date de notification ne peut pas être dans le futur" };
+
+    await prisma.rentRevision.update({
+      where: { id: revision.id },
+      data: {
+        notifiedAt: parsed.data.notifiedAt,
+        ...(parsed.data.notificationProofId ? { notificationProofId: parsed.data.notificationProofId } : {}),
+      },
+    });
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "RentRevision",
+      entityId: revision.id,
+      details: {
+        action: "mark_notified",
+        leaseId: revision.leaseId,
+        before: revision.notifiedAt?.toISOString() ?? null,
+        after: parsed.data.notifiedAt.toISOString(),
+      },
+    });
+
+    revalidateRevisionPaths(revision.leaseId);
+    return { success: true };
+  } catch (error) {
+    return handleActionError(error, "markRevisionNotified", "Erreur lors de l'enregistrement de la notification");
   }
 }
 
 /**
- * Notifie le locataire d'une révision de loyer par email. Le déclenchement
- * est explicitement manuel (laisser la main à l'utilisateur). La révision
- * doit avoir été validée au préalable.
+ * Notifie le locataire d'une révision de loyer par email (déclenchement
+ * manuel). Possible dès la proposition : l'envoi vaut demande au locataire
+ * et fixe `notifiedAt` + la preuve d'envoi (`notificationProofId`).
  */
 export async function sendRevisionNotification(
   societyId: string,
@@ -659,8 +563,8 @@ export async function sendRevisionNotification(
     });
 
     if (!revision) return { success: false, error: "Révision introuvable" };
-    if (!revision.isValidated) {
-      return { success: false, error: "Validez la révision avant de notifier le locataire" };
+    if (revision.status === "REJETEE" || revision.status === "RENONCEE") {
+      return { success: false, error: "Cette révision a été abandonnée : aucune notification à envoyer" };
     }
 
     const tenant = revision.lease.tenant;
@@ -700,24 +604,32 @@ export async function sendRevisionNotification(
       return { success: false, error: `Envoi échoué : ${result.error ?? "erreur inconnue"}` };
     }
 
+    // Première notification = date de la demande (les renvois ne la décalent pas).
+    if (!revision.notifiedAt) {
+      await prisma.rentRevision.update({
+        where: { id: revision.id },
+        data: { notifiedAt: new Date(), notificationProofId: result.proofId ?? null },
+      });
+    }
+
     await createAuditLog({
       societyId,
       userId: context.userId,
       action: "SEND_EMAIL",
       entity: "RentRevision",
       entityId: revision.id,
-      details: { to, type: "REVISION_NOTIFICATION", resendEmailId: result.emailId ?? null },
+      details: {
+        to,
+        type: "REVISION_NOTIFICATION",
+        resendEmailId: result.emailId ?? null,
+        proofId: result.proofId ?? null,
+        status: revision.status,
+      },
     });
 
-    revalidatePath("/indices");
-    revalidatePath("/baux/revisions");
-    revalidatePath(`/baux/${revision.lease.id}`);
-
+    revalidateRevisionPaths(revision.lease.id);
     return { success: true, data: { sent: true } };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[sendRevisionNotification]", error);
-    return { success: false, error: "Erreur lors de l'envoi de la notification" };
+    return handleActionError(error, "sendRevisionNotification", "Erreur lors de l'envoi de la notification");
   }
 }
