@@ -5,28 +5,51 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
   CalendarClock,
   CheckCircle2,
+  Info,
   Loader2,
+  MailCheck,
   Settings,
+  ShieldAlert,
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
-import {
-  createManualRevision,
-  type LeaseIndexationOverview,
-} from "@/actions/rent-revision";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { createManualRevision, type LeaseIndexationOverview } from "@/actions/rent-revision";
+import type { SocietyRevisionItem } from "@/actions/rent-revision-list";
+import { REGIME_SHORT_LABELS, RevisionActions } from "@/components/revisions/revision-actions";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
+
+export type UpcomingRent = {
+  /** Loyer appliqué jusqu'à la veille de la date d'effet */
+  inForceRentHT: number;
+  /** Loyer révisé (déjà porté par le bail) */
+  upcomingRentHT: number;
+  effectiveDate: string;
+};
+
+/** Codes de blocage qui demandent une action sur le bail (rouge) plutôt qu'une attente. */
+const BLOCKING_CODES = new Set([
+  "RENT_CHANGED",
+  "FIXED_RATE_MISSING",
+  "BASE_QUARTER_MISSING",
+  "BASE_INDEX_MISSING",
+  "INDEX_HISTORY_MISSING",
+  "VARIATION_TOO_HIGH",
+  "DPE_FREEZE",
+]);
+
+const INFO_TITLES: Record<string, string> = {
+  INDEX_NOT_PUBLISHED: "En attente de parution INSEE",
+  NOT_DUE: "Prochaine échéance",
+  NO_CHANGE: "Sans variation",
+  LEASE_INACTIVE: "Bail inactif",
+};
 
 function IndexRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -42,11 +65,15 @@ export function LeaseIndexationPanel({
   societyId,
   indexation,
   isActive,
+  revisions = [],
+  upcomingRent = null,
 }: {
   leaseId: string;
   societyId: string;
   indexation: LeaseIndexationOverview | null;
   isActive: boolean;
+  revisions?: SocietyRevisionItem[];
+  upcomingRent?: UpcomingRent | null;
 }) {
   const router = useRouter();
   const [isGenerating, setIsGenerating] = useState(false);
@@ -68,7 +95,7 @@ export function LeaseIndexationPanel({
       toast.success(
         result.data?.autoValidated
           ? "Aucune variation d'indice : échéance enregistrée comme traitée"
-          : "Révision préparée sur ce bail",
+          : "Révision préparée : à valider puis notifier au locataire",
       );
       router.refresh();
     } else {
@@ -86,183 +113,265 @@ export function LeaseIndexationPanel({
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground">
-            Impossible de charger le résumé d'indexation.
-          </p>
+          <p className="text-sm text-muted-foreground">Impossible de charger le résumé d&apos;indexation.</p>
         </CardContent>
       </Card>
     );
   }
 
-  return (
-    <>
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-              Indexation du loyer
-            </CardTitle>
-            <Badge variant={indexation.statusVariant} className="shrink-0">
-              {indexation.statusLabel}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!indexation.isIndexed ? (
-            <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">
-                Ce bail n'a pas de clause d'indexation configurée.
-              </p>
-              {isActive && (
-                <Link href={`/baux/${leaseId}/modifier`}>
-                  <Button variant="outline" size="sm" className="gap-1.5">
-                    <Settings className="h-3.5 w-3.5" />
-                    Configurer l'indexation
-                  </Button>
-                </Link>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <IndexRow
-                  label="Indice"
-                  value={
-                    indexation.indexType === "POURCENTAGE_FIXE"
-                      ? "Taux fixe annuel"
-                      : (indexation.indexType ?? "—")
-                  }
-                />
-                <IndexRow
-                  label="Référence du bail"
-                  value={
-                    indexation.indexType === "POURCENTAGE_FIXE"
-                      ? "Contractuelle (pas d'indice INSEE)"
-                      : indexation.baseIndexValue
-                        ? `${indexation.baseIndexValue}${indexation.baseIndexQuarter ? ` · ${indexation.baseIndexQuarter}` : ""}`
-                        : "À compléter"
-                  }
-                />
-                <IndexRow
-                  label={indexation.indexType === "POURCENTAGE_FIXE" ? "Taux appliqué" : "Indice utilisé"}
-                  value={
-                    indexation.indexType === "POURCENTAGE_FIXE"
-                      ? (indexation.referenceIndexQuarter ?? "—")
-                      : indexation.referenceIndexValue
-                        ? [
-                            indexation.referenceIndexValue,
-                            indexation.referenceIndexQuarter,
-                            indexation.referenceIndexYear,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : "Indisponible"
-                  }
-                />
-                <IndexRow
-                  label="Prochaine échéance"
-                  value={indexation.nextRevisionDate ? formatDate(indexation.nextRevisionDate) : "—"}
-                />
-                <IndexRow
-                  label="Fréquence"
-                  value={`Tous les ${indexation.revisionFrequency ?? 12} mois`}
-                />
-                <IndexRow
-                  label="Révisions en retard"
-                  value={indexation.missedRevisions > 0 ? String(indexation.missedRevisions) : "Aucune"}
-                />
-              </div>
+  const pending = indexation.pendingRevision;
+  const pendingItem = pending ? (revisions.find((r) => r.id === pending.id) ?? null) : null;
+  const isFixed = indexation.indexType === "POURCENTAGE_FIXE";
+  const isBlocking = indexation.blockCode !== null && BLOCKING_CODES.has(indexation.blockCode);
+  // Le motif « révision en attente » est déjà porté par le bloc de la proposition.
+  const showBlockReason =
+    indexation.blockReason && indexation.blockCode !== "PENDING_EXISTS" && indexation.blockCode !== "NOT_INDEXED";
 
-              <div className="rounded-md border bg-muted/30 p-3">
-                {indexation.pendingRevision ? (
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between gap-3">
+          <CardTitle className="text-sm font-semibold flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-muted-foreground" />
+            Indexation du loyer
+          </CardTitle>
+          <Badge variant={indexation.statusVariant} className="shrink-0">
+            {indexation.statusLabel}
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {!indexation.isIndexed ? (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">Ce bail n&apos;a pas de clause d&apos;indexation configurée.</p>
+            {isActive && (
+              <Link href={`/baux/${leaseId}/modifier`}>
+                <Button variant="outline" size="sm" className="gap-1.5">
+                  <Settings className="h-3.5 w-3.5" />
+                  Configurer l&apos;indexation
+                </Button>
+              </Link>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+              <IndexRow
+                label="Régime"
+                value={
+                  <span>
+                    {indexation.regime ? (REGIME_SHORT_LABELS[indexation.regime] ?? indexation.regime) : "—"}
+                    <span className="block text-[11px] font-normal text-muted-foreground">
+                      {indexation.regimeIsExplicit ? "Défini sur le bail" : "Déduit du type de bail"}
+                    </span>
+                  </span>
+                }
+              />
+              <IndexRow label="Indice" value={isFixed ? "Taux fixe annuel" : (indexation.indexType ?? "—")} />
+              <IndexRow
+                label="Référence du bail"
+                value={
+                  isFixed
+                    ? "Contractuelle"
+                    : indexation.baseIndexValue
+                      ? `${indexation.baseIndexValue}${indexation.baseIndexQuarter ? ` · ${indexation.baseIndexQuarter}` : ""}`
+                      : "À compléter"
+                }
+              />
+              {!isFixed && (
+                <IndexRow
+                  label="Indice applicable"
+                  value={
+                    indexation.referenceIndexValue
+                      ? [indexation.referenceIndexValue, indexation.referenceIndexQuarter, indexation.referenceIndexYear]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : "Non paru"
+                  }
+                />
+              )}
+              <IndexRow
+                label="Échéance"
+                value={indexation.scheduledDate ? formatDate(indexation.scheduledDate) : "—"}
+              />
+              <IndexRow label="Fréquence" value={`Tous les ${indexation.revisionFrequency ?? 12} mois`} />
+            </div>
+
+            {upcomingRent && (
+              <div className="grid gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-2">
+                <div>
+                  <p className="text-xs text-muted-foreground">Loyer en vigueur</p>
+                  <p className="text-sm font-semibold">{formatCurrency(upcomingRent.inForceRentHT)} HT</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    jusqu&apos;à la veille du {formatDate(upcomingRent.effectiveDate)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Loyer à venir (révision validée)</p>
+                  <p className="text-sm font-semibold text-primary">{formatCurrency(upcomingRent.upcomingRentHT)} HT</p>
+                  <p className="text-[11px] text-muted-foreground">à compter du {formatDate(upcomingRent.effectiveDate)}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-md border bg-muted/30 p-3">
+              {pending ? (
+                <div className="space-y-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <p className="text-sm font-medium">Révision en attente de validation</p>
                       <p className="text-xs text-muted-foreground">
-                        Effet au {formatDate(indexation.pendingRevision.effectiveDate)}
+                        Effet proposé au {formatDate(pending.effectiveDate)}
+                        {pending.scheduledDate ? ` · échéance du ${formatDate(pending.scheduledDate)}` : ""}
+                      </p>
+                      <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                        <MailCheck className="h-3 w-3" />
+                        {pendingItem?.notifiedAt
+                          ? `Notifiée le ${formatDate(pendingItem.notifiedAt)}`
+                          : "Pas encore notifiée au locataire"}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 text-sm">
                       <span className="text-muted-foreground">{formatCurrency(indexation.currentRentHT)}</span>
                       <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
-                      <span className="font-semibold text-primary">
-                        {formatCurrency(indexation.pendingRevision.newRentHT)}
-                      </span>
+                      <span className="font-semibold text-primary">{formatCurrency(pending.newRentHT)}</span>
                     </div>
                   </div>
-                ) : indexation.estimatedNewRentHT ? (
-                  <div className="space-y-2">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-sm font-medium">Loyer révisé estimé</p>
-                      <div className="flex items-center gap-1.5 text-sm">
-                        <span className="text-muted-foreground">{formatCurrency(indexation.currentRentHT)}</span>
-                        <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span className="font-semibold text-primary">
-                          {formatCurrency(indexation.estimatedNewRentHT)}
-                        </span>
-                      </div>
-                    </div>
-                    {indexation.formula && (
-                      <p className="text-[11px] font-mono text-muted-foreground">
-                        {indexation.formula}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    Aucun calcul disponible pour le moment.
-                  </p>
-                )}
-              </div>
-
-              {(indexation.legalNote || indexation.blockReason) && (
-                <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <p>{indexation.blockReason ?? indexation.legalNote}</p>
+                  {pending.formula && (
+                    <p className="break-words font-mono text-[11px] text-muted-foreground">{pending.formula}</p>
+                  )}
+                  {pending.isStale && (
+                    <p className="flex items-start gap-1.5 text-xs text-destructive">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      Le loyer du bail a changé depuis la proposition : recalculez-la avant de la valider.
+                    </p>
+                  )}
+                  <RevisionActions
+                    societyId={societyId}
+                    canEdit={isActive}
+                    revision={{
+                      id: pending.id,
+                      status: "PROPOSEE",
+                      isStale: pending.isStale,
+                      notifiedAt: pendingItem?.notifiedAt ?? null,
+                      notificationFileUrl: pendingItem?.notificationFileUrl ?? null,
+                      regime: indexation.regime,
+                    }}
+                  />
                 </div>
+              ) : indexation.estimatedNewRentHT && indexation.blockCode !== "NO_CHANGE" ? (
+                <div className="space-y-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm font-medium">
+                      {indexation.canGenerateRevision ? "Loyer révisé calculé" : "Loyer révisé estimé"}
+                    </p>
+                    <div className="flex items-center gap-1.5 text-sm">
+                      <span className="text-muted-foreground">{formatCurrency(indexation.currentRentHT)}</span>
+                      <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span className="font-semibold text-primary">{formatCurrency(indexation.estimatedNewRentHT)}</span>
+                    </div>
+                  </div>
+                  {indexation.formula && (
+                    <p className="break-words font-mono text-[11px] text-muted-foreground">{indexation.formula}</p>
+                  )}
+                  {indexation.nextRevisionDate && (
+                    <p className="text-xs text-muted-foreground">Date d&apos;effet : {formatDate(indexation.nextRevisionDate)}</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {indexation.blockCode === "NO_CHANGE"
+                    ? "Indice inchangé : l'échéance peut être enregistrée comme traitée, sans variation."
+                    : "Aucun calcul disponible pour le moment."}
+                </p>
               )}
+            </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {isActive && indexation.canGenerateRevision && (
-                  <Button
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={handleGenerateRevision}
-                    disabled={isGenerating}
-                  >
-                    {isGenerating ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    )}
-                    Préparer la révision
-                  </Button>
-                )}
-                <Link href={`/baux/${leaseId}/modifier`}>
-                  <Button variant="outline" size="sm" className="gap-1.5">
-                    <Settings className="h-3.5 w-3.5" />
-                    Paramètres
-                  </Button>
-                </Link>
-                <Link href="/indices">
-                  <Button variant="ghost" size="sm" className="gap-1.5">
-                    <BarChart3 className="h-3.5 w-3.5" />
-                    Indices INSEE
-                  </Button>
-                </Link>
-                <Link href="/baux/revisions">
-                  <Button variant="ghost" size="sm" className="gap-1.5">
-                    <CalendarClock className="h-3.5 w-3.5" />
-                    Révisions
-                  </Button>
-                </Link>
+            {showBlockReason && (
+              <div
+                className={
+                  isBlocking
+                    ? "flex gap-2 rounded-md border border-red-200 bg-red-50/50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/20 dark:text-red-300"
+                    : indexation.blockCode === "NOT_DUE"
+                      ? "flex gap-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground"
+                      : "flex gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300"
+                }
+              >
+                {isBlocking ? <ShieldAlert className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
+                <div className="space-y-1">
+                  <p className="font-medium">
+                    {isBlocking ? "Révision bloquée" : (INFO_TITLES[indexation.blockCode ?? ""] ?? "À noter")}
+                  </p>
+                  <p>{indexation.blockReason}</p>
+                  {isBlocking && isActive && indexation.blockCode !== "RENT_CHANGED" && (
+                    <Link href={`/baux/${leaseId}/modifier`} className="inline-block font-medium underline">
+                      Compléter le bail
+                    </Link>
+                  )}
+                </div>
               </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+            )}
 
-    </>
+            {indexation.alerts.length > 0 && (
+              <ul className="space-y-1.5">
+                {indexation.alerts.map((alert) => (
+                  <li
+                    key={alert.code}
+                    className="flex gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-2.5 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {alert.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {indexation.legalNote && (
+              <p className="flex gap-2 text-xs text-muted-foreground">
+                <Info className="h-3.5 w-3.5 shrink-0" />
+                {indexation.legalNote}
+              </p>
+            )}
+
+            <p className="text-xs text-muted-foreground">
+              Dernier contrôle automatique :{" "}
+              {indexation.lastRevisionCheckAt ? formatDateTime(indexation.lastRevisionCheckAt) : "jamais"}
+              {indexation.lastRevisionCheckError ? (
+                <span className="text-destructive"> — erreur : {indexation.lastRevisionCheckError}</span>
+              ) : indexation.lastRevisionCheckAt ? (
+                " — OK"
+              ) : null}
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isActive && indexation.canGenerateRevision && (
+                <Button size="sm" className="gap-1.5" onClick={handleGenerateRevision} disabled={isGenerating}>
+                  {isGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                  {indexation.blockCode === "NO_CHANGE" ? "Enregistrer l'échéance (0 %)" : "Préparer la révision"}
+                </Button>
+              )}
+              <Link href={`/baux/${leaseId}/modifier`}>
+                <Button variant="outline" size="sm" className="gap-1.5">
+                  <Settings className="h-3.5 w-3.5" />
+                  Paramètres
+                </Button>
+              </Link>
+              <Link href="/indices">
+                <Button variant="ghost" size="sm" className="gap-1.5">
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  Indices INSEE
+                </Button>
+              </Link>
+              <Link href="/baux/revisions">
+                <Button variant="ghost" size="sm" className="gap-1.5">
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Révisions
+                </Button>
+              </Link>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
