@@ -4,15 +4,24 @@ export const validateRevisionSchema = z.object({
   revisionId: z.string().cuid(),
 });
 
+function requiredReason(message: string) {
+  return z
+    .string({ required_error: message, invalid_type_error: message })
+    .trim()
+    .min(1, message)
+    .max(1000, "Le motif ne peut pas dépasser 1000 caractères");
+}
+
 export const rejectRevisionSchema = z.object({
   revisionId: z.string().cuid(),
-  /** Motif du rejet (conservé sur la révision et dans l'audit) */
-  reason: z.string().trim().max(1000).optional().nullable(),
+  /** Motif du rejet, obligatoire (conservé sur la révision et dans l'audit) */
+  reason: requiredReason("Le motif du rejet est obligatoire"),
 });
 
 export const renounceRevisionSchema = z.object({
   revisionId: z.string().cuid(),
-  reason: z.string().trim().max(1000).optional().nullable(),
+  /** Motif de la renonciation, obligatoire (traçabilité de l'échéance consommée) */
+  reason: requiredReason("Le motif de la renonciation est obligatoire"),
 });
 
 export const recalculateRevisionSchema = z.object({

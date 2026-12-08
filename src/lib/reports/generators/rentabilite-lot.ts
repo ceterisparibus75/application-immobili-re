@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import type { ReportOptions, ReportResult } from "../types";
 import {
   REPORT_ACTIVE_INVOICE_STATUSES,
@@ -23,6 +24,7 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
       leases: {
         where: getLeaseOverlapWhere(from, to),
         include: {
+          rentRevisions: rentRevisionsInForceSelect,
           invoices: {
             where: {
               issueDate: { gte: from, lte: to },
@@ -62,6 +64,9 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
   hdrs.forEach((_, i) => { ws.getColumn(i + 1).width = cw[i]; });
   const EUR = '#,##0.00 "€"';
 
+  // Loyer en vigueur à la fin de l'exercice (ou aujourd'hui pour l'année en cours) :
+  // une révision validée en avance n'apparaît qu'à sa date d'effet.
+  const rentDate = new Date(Math.min(to.getTime(), Date.now()));
   let totRev = 0;
   for (const lot of lots) {
     const lease = lot.leases[0];
@@ -71,7 +76,7 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
     );
     totRev += rev;
     const monthlyRent = lease
-      ? (lease.currentRentHT * (FREQ_PERIODS[lease.paymentFrequency] ?? 12)) / 12
+      ? (rentInForce(lease, rentDate) * (FREQ_PERIODS[lease.paymentFrequency] ?? 12)) / 12
       : 0;
     const lotStatus = lot.status ? String(lot.status).replace(/_/g, " ") : "";
     const row = ws.addRow([

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { getLocationGuidance } from "@/lib/module-guidance";
 import { formatCurrency } from "@/lib/utils";
@@ -32,18 +33,23 @@ export default async function LocationPage() {
 
   await requireSocietyAccess(session.user.id, societyId);
 
-  const [activeLeases, activeTenants, lateInvoices, openTickets, rentAggregate] = await Promise.all([
+  const [activeLeases, activeTenants, lateInvoices, openTickets, rentLeases, futureRevisions] = await Promise.all([
     prisma.lease.count({ where: { societyId, status: "EN_COURS" } }),
     prisma.tenant.count({ where: { societyId, isActive: true } }),
     prisma.invoice.count({ where: { societyId, status: { in: ["EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"] } } }),
     prisma.ticket.count({ where: { societyId, status: { in: ["OUVERT", "EN_COURS", "EN_ATTENTE"] } } }),
-    prisma.lease.aggregate({
+    prisma.lease.findMany({
       where: { societyId, status: "EN_COURS" },
-      _sum: { currentRentHT: true },
+      select: { id: true, currentRentHT: true },
     }),
+    loadFutureValidatedRevisions(societyId),
   ]);
 
-  const monthlyRent = rentAggregate._sum.currentRentHT ?? 0;
+  // Loyer en vigueur : une révision validée en avance ne compte qu'à sa date d'effet.
+  const monthlyRent = rentLeases.reduce(
+    (s, l) => s + rentInForce({ currentRentHT: l.currentRentHT, rentRevisions: futureRevisions.get(l.id) }),
+    0,
+  );
 
   const metrics = [
     { label: "Baux actifs", value: activeLeases.toString(), icon: FileText },

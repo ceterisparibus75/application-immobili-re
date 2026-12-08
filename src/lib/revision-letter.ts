@@ -40,6 +40,8 @@ export interface RevisionLetterData {
     phone?: string | null;
     siret?: string | null;
     signatoryName?: string | null;
+    /** Logo de la société (data URL PNG/JPEG), en tête du courrier */
+    logoDataUrl?: string | null;
   };
   tenant: RevisionLetterParty;
   /** Bien loué, ex. "Résidence Les Pins — Lot A1" */

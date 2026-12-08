@@ -16,6 +16,8 @@ import type { LeaseStatus, LeaseType, LeaseDestination, TenantEntityType } from 
 import { BauxViewToggle, type BuildingGroupSummary, type LeaseSummary } from "./_components/baux-view-toggle";
 import { getLeasesIndexationStatus } from "@/actions/rent-revision-list";
 import type { LeaseIndexationListStatus } from "@/lib/revision-list-status";
+import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
+import type { ValidatedRevisionLike } from "@/lib/rent-period";
 
 export const metadata = { title: "Gestion des baux" };
 
@@ -166,9 +168,17 @@ function groupByBuilding(leases: Lease[]): BuildingGroup[] {
   );
 }
 
-function monthlyTotal(leases: Lease[]): number {
+/** Révisions validées à effet futur, par bail (loyer en vigueur). */
+type FutureRevisions = Map<string, ValidatedRevisionLike[]>;
+
+/** Loyer en vigueur aujourd'hui : une révision validée en avance n'apparaît qu'à sa date d'effet. */
+function leaseRentInForce(lease: Lease, future: FutureRevisions): number {
+  return rentInForce({ currentRentHT: lease.currentRentHT, rentRevisions: future.get(lease.id) });
+}
+
+function monthlyTotal(leases: Lease[], future: FutureRevisions): number {
   return leases.reduce(
-    (sum, l) => sum + l.currentRentHT / (FREQ_MULTIPLIER[l.paymentFrequency] ?? 1),
+    (sum, l) => sum + leaseRentInForce(l, future) / (FREQ_MULTIPLIER[l.paymentFrequency] ?? 1),
     0,
   );
 }
@@ -188,7 +198,7 @@ function indexationStatusFor(lease: Lease, statuses: IndexationStatuses): LeaseI
   return { key: "BLOCKED", label: "À vérifier", detail: null, title: "Statut d'indexation indisponible", variant: "missing" };
 }
 
-function toLeaseSummary(lease: Lease, statuses: IndexationStatuses): LeaseSummary {
+function toLeaseSummary(lease: Lease, statuses: IndexationStatuses, future: FutureRevisions): LeaseSummary {
   const idx = indexationStatusFor(lease, statuses);
   return {
     id: lease.id,
@@ -202,7 +212,7 @@ function toLeaseSummary(lease: Lease, statuses: IndexationStatuses): LeaseSummar
       : null,
     buildingName: lease.lot.building.name,
     buildingCity: `${lease.lot.building.postalCode} ${lease.lot.building.city}`,
-    currentRentHT: lease.currentRentHT,
+    currentRentHT: leaseRentInForce(lease, future),
     paymentFrequency: lease.paymentFrequency,
     startDate: lease.startDate.toISOString(),
     endDate: lease.endDate ? lease.endDate.toISOString() : lease.startDate.toISOString(),
@@ -218,12 +228,16 @@ function toLeaseSummary(lease: Lease, statuses: IndexationStatuses): LeaseSummar
   };
 }
 
-function toBuildingGroupSummaries(groups: BuildingGroup[], statuses: IndexationStatuses): BuildingGroupSummary[] {
+function toBuildingGroupSummaries(
+  groups: BuildingGroup[],
+  statuses: IndexationStatuses,
+  future: FutureRevisions,
+): BuildingGroupSummary[] {
   return groups.map((g) => ({
     buildingId: g.buildingId,
     buildingName: g.buildingName,
     buildingCity: g.buildingCity,
-    leases: g.leases.map((l) => toLeaseSummary(l, statuses)),
+    leases: g.leases.map((l) => toLeaseSummary(l, statuses, future)),
   }));
 }
 
@@ -239,6 +253,9 @@ export default async function BauxPage() {
   ]);
   const indexationStatuses: IndexationStatuses =
     indexationResult.success && indexationResult.data ? indexationResult.data : {};
+  // getLeases a contrôlé l'accès à la société (liste vide sinon).
+  const futureRevisions: FutureRevisions =
+    leases.length > 0 ? await loadFutureValidatedRevisions(societyId) : new Map();
 
   const actifs = leases.filter((l) => l.status === "EN_COURS");
   const autres = leases.filter((l) => l.status !== "EN_COURS");
@@ -246,10 +263,10 @@ export default async function BauxPage() {
   const actifsGrouped = groupByBuilding(actifs);
   const autresGrouped = groupByBuilding(autres);
 
-  const totalMensuel = monthlyTotal(actifs);
+  const totalMensuel = monthlyTotal(actifs, futureRevisions);
 
-  const actifsGroupedSummary = toBuildingGroupSummaries(actifsGrouped, indexationStatuses);
-  const autresGroupedSummary = toBuildingGroupSummaries(autresGrouped, indexationStatuses);
+  const actifsGroupedSummary = toBuildingGroupSummaries(actifsGrouped, indexationStatuses, futureRevisions);
+  const autresGroupedSummary = toBuildingGroupSummaries(autresGrouped, indexationStatuses, futureRevisions);
 
   const exportData = leases.map((l) => ({
     tenantName: tenantName(l.tenant),
@@ -261,7 +278,7 @@ export default async function BauxPage() {
     status: l.status,
     startDate: l.startDate.toLocaleDateString("fr-FR"),
     endDate: l.endDate ? l.endDate.toLocaleDateString("fr-FR") : "",
-    currentRentHT: l.currentRentHT,
+    currentRentHT: leaseRentInForce(l, futureRevisions),
   }));
 
   return (

@@ -15,6 +15,8 @@ export const rentSimulationSchema = z.object({
 export const revisionListFilterSchema = z.object({
   statuses: z.array(z.enum(REVISION_LIST_STATUSES)).optional(),
   leaseId: z.string().cuid().optional(),
+  /** Révisions ciblées (page /indices : propositions et révisions à notifier) */
+  ids: z.array(z.string().cuid()).max(500).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(200),
 });
 

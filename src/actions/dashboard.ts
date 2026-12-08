@@ -2,6 +2,7 @@
 
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 
 export type DashboardAlert = {
   id: string;
@@ -157,6 +158,7 @@ export async function getBuildingPerformance(societyId: string) {
             select: {
               id: true,
               currentRentHT: true,
+              rentRevisions: rentRevisionsInForceSelect,
               startDate: true,
               endDate: true,
               invoices: {
@@ -170,6 +172,7 @@ export async function getBuildingPerformance(societyId: string) {
     },
   });
 
+  const now = new Date();
   return buildings.map((building) => {
     const totalLots = building.lots.length;
     const occupiedLots = building.lots.filter((l) => l.status === "OCCUPE").length;
@@ -181,7 +184,8 @@ export async function getBuildingPerformance(societyId: string) {
 
     const monthlyRent = building.lots.reduce((s, l) => {
       const activeLease = l.leases[0];
-      return s + (activeLease?.currentRentHT ?? 0);
+      // Loyer en vigueur : une révision validée en avance ne compte qu'à sa date d'effet.
+      return s + (activeLease ? rentInForce(activeLease, now) : 0);
     }, 0);
     const annualRevenue = monthlyRent * 12;
 
