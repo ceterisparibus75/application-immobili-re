@@ -1201,6 +1201,12 @@ model Lease {
   tenantIsSme            Boolean           @default(false)
   // "PUBLIE_A_ECHEANCE" (défaut) | "MEME_TRIMESTRE_A_PARUTION"
   comparisonIndexMode    String?
+  // Clauses particulières : indexation à la hausse uniquement (réputée non
+  // écrite en bail commercial, ignorée en loi 1989) ; plancher / plafond
+  // contractuels de variation par révision, en %.
+  indexationUpOnly       Boolean           @default(false)
+  indexationFloorPct     Float?
+  indexationCapPct       Float?
   // Dernier contrôle de révision par le cron (date + motif de blocage éventuel)
   lastRevisionCheckAt    DateTime?
   lastRevisionCheckError String?

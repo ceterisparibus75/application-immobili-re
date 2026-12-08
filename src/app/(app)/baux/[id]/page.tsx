@@ -292,6 +292,13 @@ export default async function BailDetailPage({
               leaseVatRate: lease.vatRate ?? 20,
               leaseVatApplicable: lease.vatApplicable,
               paymentFrequency: lease.paymentFrequency,
+              indexationClauses: lease.indexType
+                ? {
+                    upOnly: lease.indexationUpOnly,
+                    floorPct: lease.indexationFloorPct,
+                    capPct: lease.indexationCapPct,
+                  }
+                : null,
             }}
             vie={{
               currentStatus: lease.status,

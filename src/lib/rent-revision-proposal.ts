@@ -21,6 +21,9 @@
  *  - REVISION_TRIENNALE : tous les 3 ans au moins, effet à la date de la demande ;
  *  - plafonds légaux (bouclier loyers 2022-2024) appliqués au calcul ;
  *  - variation > ±50 % : bloquée (saisie manuelle), jamais plafonnée en silence ;
+ *  - clauses particulières du bail : hausse uniquement, plancher et plafond
+ *    contractuels de variation par révision, combinés aux plafonds légaux
+ *    (le plus restrictif l'emporte) ;
  *  - toutes les dates sont des jours calendaires Europe/Paris (M3, paris-date).
  */
 
@@ -421,7 +424,12 @@ export type RevisionAlertCode =
   | "HABITATION_YEARS_LOST"
   | "UNUSUAL_VARIATION"
   | "EFFECT_ON_REQUEST"
-  | "DPE_FROM_DIAGNOSTIC";
+  | "DPE_FROM_DIAGNOSTIC"
+  | "UP_ONLY_CLAUSE_RISK"
+  | "UP_ONLY_CLAUSE_IGNORED"
+  | "CONTRACT_FLOOR_APPLIED"
+  | "CONTRACT_FLOOR_IGNORED"
+  | "CONTRACT_CAP_APPLIED";
 
 export interface RevisionAlert {
   code: RevisionAlertCode;
@@ -447,6 +455,12 @@ export interface RevisionLeaseInput {
   fixedAnnualIndexationRate?: number | null;
   tenantIsSme?: boolean | null;
   comparisonIndexMode?: string | null;
+  /** Clause d'indexation à la hausse uniquement */
+  indexationUpOnly?: boolean | null;
+  /** Plancher contractuel de variation par révision (%) */
+  indexationFloorPct?: number | null;
+  /** Plafond contractuel de variation par révision (%) */
+  indexationCapPct?: number | null;
 }
 
 export interface RevisionHistoryEntry {
@@ -501,6 +515,8 @@ export interface RevisionProposal {
   variationPct: number | null;
   formula: string | null;
   legalCap: { pct: number; legalRef: string } | null;
+  /** Clause particulière ayant borné la variation (hausse uniquement, plancher, plafond) */
+  contractualBound: ContractualBound | null;
   pendingRevision: RevisionHistoryEntry | null;
   blockReason: RevisionBlockReason | null;
   alerts: RevisionAlert[];
@@ -554,6 +570,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     variationPct: null,
     formula: null,
     legalCap: null,
+    contractualBound: null,
     pendingRevision,
     blockReason: null,
     alerts,
@@ -650,13 +667,22 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
       return result;
     }
     const n = regime === "LOI_1989" ? 1 : Math.max(1, situation.uncoveredCount);
-    const factor = Math.pow(1 + rate / 100, n);
+    const clauses = applyContractualIndexationClauses({
+      regime,
+      factor: Math.pow(1 + rate / 100, n),
+      revisionCount: n,
+      legalCeiling: null,
+      upOnly: lease.indexationUpOnly,
+      floorPct: lease.indexationFloorPct,
+      capPct: lease.indexationCapPct,
+    });
+    alerts.push(...clauses.alerts);
+    result.contractualBound = clauses.bound;
+    const fixedCore =
+      n > 1 ? `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)^${n}` : `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)`;
     return finalize(result, lease, ctx, {
-      factor,
-      formulaCore:
-        n > 1
-          ? `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)^${n}`
-          : `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)`,
+      factor: clauses.factor,
+      formulaCore: clauses.formulaSuffix ? `${fixedCore}${clauses.formulaSuffix}` : fixedCore,
       notDue,
       unusualThreshold: null,
     });
@@ -724,6 +750,8 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
   let factor: number;
   let formulaCore: string;
   let appliedCap: LegalIndexCap | null = null;
+  /** Facteur maximal autorisé par les plafonds légaux (null : aucun plafond en jeu) */
+  let legalCeiling: number | null = null;
 
   if (regime === "LOI_1989") {
     // Variation annuelle uniquement (art. 17-1).
@@ -738,6 +766,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     result.base = { value: previous.value, quarter: previous.quarter, year: previous.year };
     factor = reference.value / previous.value;
     const cap = getLegalIndexCap(indexType, baseQuarter.quarter, referenceYear, capOpts);
+    if (cap) legalCeiling = 1 + cap.maxAnnualVariationPct / 100;
     if (cap && factor > 1 + cap.maxAnnualVariationPct / 100) {
       factor = 1 + cap.maxAnnualVariationPct / 100;
       appliedCap = cap;
@@ -758,6 +787,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     } else {
       // Plafond annuel : chaînage année par année, variation plafonnée les années concernées.
       factor = 1;
+      let ceiling = 1;
       let prev = baseValue;
       for (let y = baseQuarter.year + 1; y <= referenceYear; y++) {
         const idx = y === referenceYear ? reference : findIndex(baseQuarter.quarter, y);
@@ -770,6 +800,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
         }
         let yearFactor = idx.value / prev;
         const cap = getLegalIndexCap(indexType, baseQuarter.quarter, y, capOpts);
+        ceiling *= cap ? 1 + cap.maxAnnualVariationPct / 100 : yearFactor;
         if (cap && yearFactor > 1 + cap.maxAnnualVariationPct / 100) {
           yearFactor = 1 + cap.maxAnnualVariationPct / 100;
           appliedCap = cap;
@@ -777,6 +808,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
         factor *= yearFactor;
         prev = idx.value;
       }
+      legalCeiling = ceiling;
       formulaCore = appliedCap
         ? `${lease.currentRentHT.toFixed(2)} × ${factor.toFixed(6)} (variation ${baseValue} → ${reference.value} [${formatIndexQuarter(reference.quarter, reference.year)}], plafonnée à ${appliedCap.maxAnnualVariationPct}%/an)`
         : `${lease.currentRentHT.toFixed(2)} × (${reference.value} [${formatIndexQuarter(reference.quarter, reference.year)}] / ${baseValue})`;
@@ -791,7 +823,22 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     });
   }
 
-  if (reference.value === result.base?.value && !appliedCap) {
+  // Clauses particulières (hausse uniquement, plancher, plafond) après les plafonds légaux.
+  const clauses = applyContractualIndexationClauses({
+    regime,
+    factor,
+    revisionCount: regime === "LOI_1989" ? 1 : Math.max(1, situation.uncoveredCount),
+    legalCeiling,
+    upOnly: lease.indexationUpOnly,
+    floorPct: lease.indexationFloorPct,
+    capPct: lease.indexationCapPct,
+  });
+  alerts.push(...clauses.alerts);
+  result.contractualBound = clauses.bound;
+  factor = clauses.factor;
+  if (clauses.formulaSuffix) formulaCore += clauses.formulaSuffix;
+
+  if (reference.value === result.base?.value && !appliedCap && !clauses.bound) {
     result.newRentHT = lease.currentRentHT;
     result.variationPct = 0;
     result.formula = `${formulaCore} = ${lease.currentRentHT.toFixed(2)} [+0.00%]`;
@@ -852,6 +899,132 @@ function finalize(
 
   result.blockReason = opts.notDue;
   return result;
+}
+
+// ── Clauses particulières ─────────────────────────────────────────────────
+
+export interface ContractualBound {
+  kind: "UP_ONLY" | "FLOOR" | "CAP";
+  /** Variation retenue par révision (%) : 0 pour la hausse uniquement */
+  pct: number;
+}
+
+export interface ContractualClauseInput {
+  regime: IndexationRegime;
+  /** Facteur de variation après plafonds légaux */
+  factor: number;
+  /** Nombre d'échéances couvertes par la révision (bornes composées : (1 + x)^n) */
+  revisionCount: number;
+  /** Facteur maximal autorisé par les plafonds légaux (null : aucun) */
+  legalCeiling: number | null;
+  upOnly?: boolean | null;
+  floorPct?: number | null;
+  capPct?: number | null;
+}
+
+export interface ContractualClauseResult {
+  factor: number;
+  bound: ContractualBound | null;
+  alerts: RevisionAlert[];
+  /** Mention ajoutée à la formule (« → plafond contractuel +3 % ») */
+  formulaSuffix: string | null;
+}
+
+/** Jurisprudence : clause d'indexation ne jouant qu'à la hausse, réputée non écrite en bail commercial. */
+export const UP_ONLY_CASE_LAW = "Cass. 3e civ., 14 janv. 2016, n° 14-24.681 ; Cass. 3e civ., 29 nov. 2018, n° 17-23.058";
+
+const EPS = 1e-9;
+const fmtClausePct = (pct: number) => `${pct > 0 ? "+" : ""}${pct.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %`;
+
+/**
+ * Applique les clauses particulières du bail au facteur de variation, APRÈS
+ * les plafonds légaux (le plus restrictif l'emporte) :
+ *  - hausse uniquement : facteur ≥ 1. Ignorée en loi 1989 (la baisse de l'IRL
+ *    s'applique) ; appliquée mais signalée en échelle mobile / triennale
+ *    (réputée non écrite en bail commercial) ;
+ *  - plancher : facteur ≥ (1 + plancher)^n, sans jamais dépasser le plafond
+ *    légal ; ignoré en loi 1989 (le loyer suit l'IRL) ;
+ *  - plafond : facteur ≤ (1 + plafond)^n (tous régimes : favorable au locataire).
+ * `n` = nombre d'échéances absorbées par la révision (bornes par échéance).
+ */
+export function applyContractualIndexationClauses(input: ContractualClauseInput): ContractualClauseResult {
+  const alerts: RevisionAlert[] = [];
+  const n = Math.max(1, input.revisionCount);
+  const isCommercial = input.regime === "ECHELLE_MOBILE" || input.regime === "REVISION_TRIENNALE";
+  let factor = input.factor;
+  let bound: ContractualBound | null = null;
+  let formulaSuffix: string | null = null;
+  const floorPct = input.floorPct ?? null;
+  const capPct = input.capPct ?? null;
+  const times = n > 1 ? ` (× ${n} échéances)` : "";
+
+  if (input.upOnly) {
+    if (input.regime === "LOI_1989") {
+      alerts.push({
+        code: "UP_ONLY_CLAUSE_IGNORED",
+        message:
+          "Clause « à la hausse uniquement » ignorée : en habitation (loi 1989), la baisse de l'IRL s'applique au loyer.",
+      });
+    } else {
+      if (isCommercial) {
+        alerts.push({
+          code: "UP_ONLY_CLAUSE_RISK",
+          message: `Clause d'indexation « à la hausse uniquement » : réputée non écrite en bail commercial (${UP_ONLY_CASE_LAW}). Appliquée car elle figure au bail : faites valider ce point juridiquement.`,
+        });
+      }
+      if (factor < 1 - EPS) {
+        factor = 1;
+        bound = { kind: "UP_ONLY", pct: 0 };
+        formulaSuffix = " → baisse neutralisée (clause hausse uniquement)";
+      }
+    }
+  }
+
+  if (floorPct !== null) {
+    if (isCommercial && floorPct >= 0 && !input.upOnly) {
+      alerts.push({
+        code: "UP_ONLY_CLAUSE_RISK",
+        message: `Plancher contractuel de ${fmtClausePct(floorPct)} : il empêche toute baisse, comme une clause « à la hausse uniquement », réputée non écrite en bail commercial (${UP_ONLY_CASE_LAW}).`,
+      });
+    }
+    const floorFactor = Math.pow(1 + floorPct / 100, n);
+    if (factor < floorFactor - EPS) {
+      if (input.regime === "LOI_1989") {
+        alerts.push({
+          code: "CONTRACT_FLOOR_IGNORED",
+          message: `Plancher contractuel de ${fmtClausePct(floorPct)} ignoré : en habitation (loi 1989), le loyer révisé suit la variation de l'IRL.`,
+        });
+      } else {
+        const ceiling = input.legalCeiling;
+        const limitedByLaw = ceiling !== null && floorFactor > ceiling + EPS;
+        const target = ceiling !== null && limitedByLaw ? Math.max(factor, ceiling) : floorFactor;
+        if (target > factor + EPS) {
+          factor = target;
+          bound = { kind: "FLOOR", pct: floorPct };
+          formulaSuffix = ` → plancher contractuel ${fmtClausePct(floorPct)}${times}${limitedByLaw ? ", limité par le plafond légal" : ""}`;
+          alerts.push({
+            code: "CONTRACT_FLOOR_APPLIED",
+            message: `Plancher contractuel appliqué : variation portée à ${fmtClausePct(floorPct)} par révision${limitedByLaw ? ", dans la limite du plafond légal" : ""}.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (capPct !== null) {
+    const capFactor = Math.pow(1 + capPct / 100, n);
+    if (factor > capFactor + EPS) {
+      factor = capFactor;
+      bound = { kind: "CAP", pct: capPct };
+      formulaSuffix = ` → plafond contractuel ${fmtClausePct(capPct)}${times}`;
+      alerts.push({
+        code: "CONTRACT_CAP_APPLIED",
+        message: `Plafond contractuel appliqué : variation limitée à ${fmtClausePct(capPct)} par révision (plus restrictif que l'indice${input.legalCeiling !== null ? " et le plafond légal" : ""}).`,
+      });
+    }
+  }
+
+  return { factor, bound, alerts, formulaSuffix };
 }
 
 // ── Validation ────────────────────────────────────────────────────────────

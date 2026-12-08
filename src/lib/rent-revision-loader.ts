@@ -35,6 +35,9 @@ export const revisionLeaseSelect = {
   fixedAnnualIndexationRate: true,
   tenantIsSme: true,
   comparisonIndexMode: true,
+  indexationUpOnly: true,
+  indexationFloorPct: true,
+  indexationCapPct: true,
   lastRevisionCheckAt: true,
   lastRevisionCheckError: true,
   lot: {
