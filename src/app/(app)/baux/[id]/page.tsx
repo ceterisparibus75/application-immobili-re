@@ -2,6 +2,7 @@ import { getLeaseById, getLeaseFinancialSummary, getLeaseDocuments } from "@/act
 import { getActiveTenants } from "@/actions/tenant";
 import { getLeaseIndexationOverview } from "@/actions/rent-revision";
 import { getLeaseRentSimulation } from "@/actions/rent-simulation";
+import { getSocietyRevisions } from "@/actions/rent-revision-list";
 import { RentSimulator } from "@/components/revisions/rent-simulator";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -137,19 +138,34 @@ export default async function BailDetailPage({
 
   if (!societyId) redirect("/societes");
 
-  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult] = await Promise.all([
+  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult] = await Promise.all([
     getLeaseById(societyId, id),
     getLeaseFinancialSummary(societyId, id),
     getLeaseDocuments(societyId, id),
     getLeaseIndexationOverview(societyId, id),
     getActiveTenants(societyId),
     getLeaseRentSimulation(societyId, { leaseId: id, years: 3 }),
+    getSocietyRevisions(societyId, { leaseId: id, limit: 50 }),
   ]);
   if (!lease) notFound();
 
   const isActive = lease.status === "EN_COURS";
   // eslint-disable-next-line react-hooks/purity
   const nowMs = Date.now();
+
+  const leaseRevisions = revisionsResult.success && revisionsResult.data ? revisionsResult.data : [];
+  // Révision validée à effet futur : le bail porte déjà le nouveau loyer
+  // (currentRentHT), le loyer en vigueur reste l'ancien jusqu'à la date d'effet.
+  const nextValidated = leaseRevisions
+    .filter((r) => r.status === "VALIDEE" && r.effectiveDate.getTime() > nowMs)
+    .sort((a, b) => a.effectiveDate.getTime() - b.effectiveDate.getTime())[0];
+  const upcomingRent = nextValidated
+    ? {
+        inForceRentHT: nextValidated.previousRentHT,
+        upcomingRentHT: nextValidated.newRentHT,
+        effectiveDate: nextValidated.effectiveDate.toISOString(),
+      }
+    : null;
 
   const primaryLotId =
     lease.leaseLots.find((ll) => ll.isPrimary)?.lot.id ?? lease.lot.id;
@@ -268,8 +284,9 @@ export default async function BailDetailPage({
               })),
               rentStepsCount: lease._count.rentSteps,
               provisions: lease.chargeProvisions,
-              revisions: lease.rentRevisions,
+              revisions: leaseRevisions,
               rentRevisionsCount: lease._count.rentRevisions,
+              upcomingRent,
               leaseStartDate: lease.startDate.toISOString(),
               leaseEndDate: lease.endDate?.toISOString() ?? null,
               leaseVatRate: lease.vatRate ?? 20,
