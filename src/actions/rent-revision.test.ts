@@ -11,6 +11,11 @@ const emailMocks = vi.hoisted(() => ({
   sendRevisionNotificationEmail: vi.fn(),
 }))
 vi.mock("@/lib/email", () => emailMocks)
+const pdfMocks = vi.hoisted(() => ({
+  renderRevisionLetterPdf: vi.fn().mockResolvedValue(Buffer.from("%PDF-test")),
+  revisionLetterFileName: vi.fn().mockReturnValue("revision-loyer.pdf"),
+}))
+vi.mock("@/lib/revision-letter-pdf", () => pdfMocks)
 
 import { createAuditLog } from "@/lib/audit"
 import {
@@ -537,25 +542,69 @@ describe("markRevisionNotified", () => {
 describe("sendRevisionNotification", () => {
   const withLease = (overrides: Record<string, unknown> = {}) => ({
     ...pendingRevision(overrides),
+    baseQuarter: 1,
+    baseYear: 2023,
+    notificationFileUrl: null,
     lease: {
       id: LEASE_CUID,
+      societyId: SOCIETY_ID,
       tenantId: "t-1",
-      tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont", email: "j@d.fr", billingEmail: null },
-      lot: { number: "A1", building: { name: "Imm", addressLine1: "1 rue" } },
-      society: { name: "SCI", email: "sci@x.fr" },
+      leaseType: "COMMERCIAL_369",
+      indexationRegime: null,
+      startDate: d(2023, 7, 1),
+      baseRentHT: 1000,
+      fixedAnnualIndexationRate: null,
+      tenant: {
+        entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont",
+        email: "j@d.fr", billingEmail: null, companyAddress: null, personalAddress: null,
+      },
+      lot: { number: "A1", building: { name: "Imm", addressLine1: "1 rue", addressLine2: null, postalCode: "75011", city: "Paris" } },
+      society: {
+        name: "SCI", email: "sci@x.fr", addressLine1: "2 rue", addressLine2: null, postalCode: "75001", city: "Paris",
+        phone: null, siret: null, signatoryName: null,
+      },
     },
   })
 
-  it("possible dès la proposition : fixe notifiedAt et la preuve d'envoi", async () => {
+  it("possible dès la proposition : joint le courrier PDF, fixe notifiedAt et la preuve d'envoi", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.rentRevision.findFirst.mockResolvedValue(withLease() as never)
     emailMocks.sendRevisionNotificationEmail.mockResolvedValue({ success: true, emailId: "em-1", proofId: "proof-1" })
     const r = await sendRevisionNotification(SOCIETY_ID, VALID_CUID)
     expect(r.success).toBe(true)
+    expect(pdfMocks.renderRevisionLetterPdf).toHaveBeenCalledWith(
+      expect.objectContaining({ regime: "ECHELLE_MOBILE", newRentHT: 1040, propertyLabel: "Imm — Lot A1" }),
+    )
+    expect(emailMocks.sendRevisionNotificationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        regime: "ECHELLE_MOBILE",
+        pdfAttachment: { filename: "revision-loyer.pdf", content: expect.any(Buffer) },
+        proofContext: expect.objectContaining({ societyId: SOCIETY_ID, entityType: "RentRevision" }),
+      }),
+    )
+    // Storage non configuré en test : pas de notificationFileUrl.
     expect(prismaMock.rentRevision.update).toHaveBeenCalledWith({
       where: { id: VALID_CUID },
       data: { notifiedAt: expect.any(Date), notificationProofId: "proof-1" },
     })
+  })
+
+  it("renvoi : ne décale pas la date de notification", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.rentRevision.findFirst.mockResolvedValue(withLease({ notifiedAt: d(2024, 6, 1) }) as never)
+    emailMocks.sendRevisionNotificationEmail.mockResolvedValue({ success: true, emailId: "em-2", proofId: "proof-2" })
+    const r = await sendRevisionNotification(SOCIETY_ID, VALID_CUID)
+    expect(r.success).toBe(true)
+    expect(prismaMock.rentRevision.update).not.toHaveBeenCalled()
+  })
+
+  it("échec d'envoi : rien n'est enregistré", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.rentRevision.findFirst.mockResolvedValue(withLease() as never)
+    emailMocks.sendRevisionNotificationEmail.mockResolvedValue({ success: false, error: "quota" })
+    const r = await sendRevisionNotification(SOCIETY_ID, VALID_CUID)
+    expect(r.error).toContain("quota")
+    expect(prismaMock.rentRevision.update).not.toHaveBeenCalled()
   })
 
   it("refuse une révision rejetée", async () => {

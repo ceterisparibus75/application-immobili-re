@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildRevisionLetterContent,
+  isL145_39Exceeded,
+  resolveLetterEffectiveDate,
+  revisionEffectSentence,
+  revisionLegalBasis,
+  type RevisionLetterData,
+} from "./revision-letter";
+import { buildRevisionLetterData, type RevisionLetterRecord } from "./revision-letter-server";
+
+const d = (y: number, m: number, day: number) => new Date(y, m - 1, day);
+
+function letter(overrides: Partial<RevisionLetterData> = {}): RevisionLetterData {
+  return {
+    letterDate: d(2026, 12, 8),
+    society: { name: "SCI Atlas", addressLines: ["1 rue de Paris", "75001 Paris"], email: "contact@atlas.test" },
+    tenant: { name: "Jean Dupont", addressLines: ["3 rue Neuve", "69001 Lyon"] },
+    propertyLabel: "Résidence Les Pins — Lot A1",
+    propertyAddress: "3 rue Neuve, 69001 Lyon",
+    regime: "LOI_1989",
+    leaseStartDate: d(2020, 1, 1),
+    indexType: "IRL",
+    fixedRatePct: null,
+    base: { value: 142.06, quarter: "T3 2025" },
+    reference: { value: 145.47, quarter: "T3 2026" },
+    previousRentHT: 800,
+    newRentHT: 819.2,
+    effectiveDate: d(2027, 1, 1),
+    scheduledDate: d(2027, 1, 1),
+    formula: "800.00 × (145.47 [T3 2026] / 142.06) = 819.20 [+2.40%]",
+    lastFixationRentHT: 750,
+    isProposal: false,
+    ...overrides,
+  };
+}
+
+describe("revisionLegalBasis", () => {
+  it("habitation : art. 17-1 de la loi 89-462, jamais L145", () => {
+    const lines = revisionLegalBasis("LOI_1989", { indexType: "IRL", l145_39Alert: false }).join(" ");
+    expect(lines).toContain("17-1");
+    expect(lines).toContain("89-462");
+    expect(lines).not.toContain("L. 145");
+  });
+
+  it("échelle mobile : clause du bail, L145-39 seulement en cas d'alerte", () => {
+    expect(revisionLegalBasis("ECHELLE_MOBILE", { indexType: "ILC", l145_39Alert: false }).join(" ")).not.toContain("L. 145-39");
+    expect(revisionLegalBasis("ECHELLE_MOBILE", { indexType: "ILC", l145_39Alert: true }).join(" ")).toContain("L. 145-39");
+  });
+
+  it("triennale : L145-37 et L145-38", () => {
+    const lines = revisionLegalBasis("REVISION_TRIENNALE", { indexType: "ILC", l145_39Alert: false }).join(" ");
+    expect(lines).toContain("L. 145-37");
+    expect(lines).toContain("L. 145-38");
+  });
+});
+
+describe("revisionEffectSentence", () => {
+  it("effet futur : « sera applicable à compter du »", () => {
+    expect(revisionEffectSentence(d(2027, 1, 1), d(2026, 12, 8))).toContain("sera applicable à compter du 01/01/2027");
+  });
+  it("effet passé : n'affirme pas une application sur les prochains appels", () => {
+    const s = revisionEffectSentence(d(2026, 10, 1), d(2026, 12, 8));
+    expect(s).toContain("applicable depuis le 01/10/2026");
+    expect(s).toContain("régularisation");
+    expect(s).not.toContain("sera applicable");
+  });
+  it("effet aujourd'hui", () => {
+    expect(revisionEffectSentence(d(2026, 12, 8), d(2026, 12, 8, ))).toContain("à compter d'aujourd'hui");
+  });
+});
+
+describe("isL145_39Exceeded", () => {
+  it("échelle mobile au-delà de +25 % du loyer de fixation", () => {
+    expect(isL145_39Exceeded("ECHELLE_MOBILE", 1260, 1000)).toBe(true);
+    expect(isL145_39Exceeded("ECHELLE_MOBILE", 1250, 1000)).toBe(false);
+    expect(isL145_39Exceeded("REVISION_TRIENNALE", 2000, 1000)).toBe(false);
+    expect(isL145_39Exceeded("ECHELLE_MOBILE", 2000, null)).toBe(false);
+  });
+});
+
+describe("resolveLetterEffectiveDate", () => {
+  const base = { scheduledDate: d(2026, 10, 1), effectiveDate: d(2026, 10, 1), notifiedAt: null, letterDate: d(2026, 12, 8) };
+  it("proposition habitation : effet au plus tôt à la date du courrier (demande)", () => {
+    expect(resolveLetterEffectiveDate({ ...base, regime: "LOI_1989", status: "PROPOSEE" })).toEqual(d(2026, 12, 8));
+  });
+  it("proposition déjà notifiée : effet à la date de notification", () => {
+    expect(
+      resolveLetterEffectiveDate({ ...base, regime: "LOI_1989", status: "PROPOSEE", notifiedAt: d(2026, 11, 2) }),
+    ).toEqual(d(2026, 11, 2));
+  });
+  it("échelle mobile : date d'effet proposée", () => {
+    expect(resolveLetterEffectiveDate({ ...base, regime: "ECHELLE_MOBILE", status: "PROPOSEE" })).toEqual(d(2026, 10, 1));
+  });
+  it("révision validée : sa date d'effet", () => {
+    expect(resolveLetterEffectiveDate({ ...base, regime: "LOI_1989", status: "VALIDEE" })).toEqual(d(2026, 10, 1));
+  });
+});
+
+describe("buildRevisionLetterContent", () => {
+  it("habitation : indices, trimestres, ancien et nouveau loyer", () => {
+    const c = buildRevisionLetterContent(letter());
+    expect(c.title).toBe("Révision de votre loyer");
+    const text = c.rows.map((r) => `${r.label}: ${r.value}`).join("\n");
+    expect(text).toContain("Indice de base: 142.06 (T3 2025)");
+    expect(text).toContain("Nouvel indice: 145.47 (T3 2026)");
+    expect(text).toContain("Date d'effet: 01/01/2027");
+    expect(text).toMatch(/Loyer actuel \(HT\): 800,00 €/);
+    expect(text).toMatch(/Nouveau loyer \(HT\): 819,20 €/);
+    expect(text).toContain("+2,40 %");
+    expect(c.deliveryNotice).toBeNull();
+    expect(c.intro).toContain("17-1");
+  });
+
+  it("triennale : demande, envoi par LRAR ou acte de commissaire de justice", () => {
+    const c = buildRevisionLetterContent(letter({ regime: "REVISION_TRIENNALE", indexType: "ILC" }));
+    expect(c.title).toBe("Demande de révision triennale du loyer");
+    expect(c.deliveryNotice).toContain("lettre recommandée");
+    expect(c.deliveryNotice).toContain("commissaire de justice");
+  });
+
+  it("échelle mobile au-delà de +25 % : alerte L145-39", () => {
+    const c = buildRevisionLetterContent(
+      letter({ regime: "ECHELLE_MOBILE", indexType: "ILC", previousRentHT: 1200, newRentHT: 1300, lastFixationRentHT: 1000 }),
+    );
+    expect(c.l145_39Alert).toBe(true);
+    expect(c.legalBasis.join(" ")).toContain("L. 145-39");
+  });
+
+  it("taux fixe : pas de ligne d'indice", () => {
+    const c = buildRevisionLetterContent(
+      letter({ regime: "CONTRACTUEL", indexType: "POURCENTAGE_FIXE", fixedRatePct: 2, base: null, reference: null }),
+    );
+    expect(c.rows[0].value).toContain("2 % par an");
+    expect(c.rows.some((r) => r.label === "Nouvel indice")).toBe(false);
+  });
+});
+
+describe("buildRevisionLetterData", () => {
+  const record = {
+    id: "rev-1",
+    leaseId: "lease-1",
+    status: "PROPOSEE",
+    scheduledDate: d(2026, 10, 1),
+    effectiveDate: d(2026, 10, 1),
+    previousRentHT: 800,
+    newRentHT: 819.2,
+    indexType: "IRL",
+    baseIndexValue: 142.06,
+    newIndexValue: 145.47,
+    baseQuarter: 3,
+    baseYear: 2025,
+    referenceQuarter: null,
+    referenceYear: null,
+    formula: "800.00 × (145.47 [T3 2026] / 142.06) = 819.20 [+2.40%]",
+    notifiedAt: null,
+    notificationFileUrl: null,
+    lease: {
+      id: "lease-1",
+      societyId: "s-1",
+      tenantId: "t-1",
+      leaseType: "HABITATION",
+      indexationRegime: null,
+      startDate: d(2020, 10, 1),
+      baseRentHT: 750,
+      fixedAnnualIndexationRate: null,
+      tenant: {
+        entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont",
+        email: "j@d.fr", billingEmail: null, companyAddress: null, personalAddress: null,
+      },
+      lot: { number: "A1", building: { name: "Les Pins", addressLine1: "3 rue Neuve", addressLine2: null, postalCode: "69001", city: "Lyon" } },
+      society: {
+        name: "SCI Atlas", addressLine1: "1 rue de Paris", addressLine2: null, postalCode: "75001", city: "Paris",
+        email: "c@a.fr", phone: null, siret: "123", signatoryName: "M. Atlas",
+      },
+    },
+  } as unknown as RevisionLetterRecord; // fixture partielle du select
+
+  it("régime déduit, trimestre lu dans la formule, adresse du bien à défaut d'adresse locataire", () => {
+    const data = buildRevisionLetterData(record, d(2026, 12, 8));
+    expect(data.regime).toBe("LOI_1989");
+    expect(data.base).toEqual({ value: 142.06, quarter: "T3 2025" });
+    expect(data.reference).toEqual({ value: 145.47, quarter: "T3 2026" });
+    expect(data.tenant.addressLines).toEqual(["3 rue Neuve", "69001 Lyon"]);
+    expect(data.propertyLabel).toBe("Les Pins — Lot A1");
+    // Proposition d'habitation : effet à la date du courrier (demande)
+    expect(data.effectiveDate).toEqual(d(2026, 12, 8));
+  });
+});
