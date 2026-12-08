@@ -103,7 +103,7 @@ function todayInputValue(): string {
 /**
  * Actions sur une révision (fiche bail, /baux/revisions) :
  * PROPOSEE → Valider / Recalculer si obsolète / Rejeter (motif obligatoire) /
- * Renoncer (motif) ; PROPOSEE et VALIDEE → Notifier (email + courrier PDF),
+ * Renoncer (motif obligatoire) ; PROPOSEE et VALIDEE → Notifier (email + courrier PDF),
  * Marquer notifiée (envoi hors appli / LRAR), Courrier PDF ; VALIDEE →
  * Impact facturation. Après une validation, l'impact sur les appels de loyer
  * déjà générés s'ouvre automatiquement s'il y a des factures à reprendre.
@@ -197,15 +197,15 @@ export function RevisionActions({
 
   async function handleClose(kind: "reject" | "renounce") {
     const motif = reason.trim();
-    if (kind === "reject" && !motif) {
-      toast.error("Le motif du rejet est obligatoire");
+    if (!motif) {
+      toast.error(kind === "reject" ? "Le motif du rejet est obligatoire" : "Le motif de la renonciation est obligatoire");
       return;
     }
     setBusy(kind);
     const result =
       kind === "reject"
         ? await rejectRevision(societyId, revision.id, motif)
-        : await renounceRevision(societyId, revision.id, motif || null);
+        : await renounceRevision(societyId, revision.id, motif);
     setBusy(null);
     if (result.success) {
       toast.success(kind === "reject" ? "Révision rejetée : l'échéance est consommée" : "Renonciation enregistrée");
@@ -376,18 +376,19 @@ export function RevisionActions({
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-2">
-                <Label htmlFor={`renounce-${revision.id}`}>Motif</Label>
+                <Label htmlFor={`renounce-${revision.id}`}>Motif de la renonciation *</Label>
                 <Textarea
                   id={`renounce-${revision.id}`}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
+                  placeholder="Ex. révision non réclamée dans le délai d'un an"
                   rows={3}
                   maxLength={1000}
                 />
               </div>
               <DialogFooter className="gap-2 sm:gap-0">
                 <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>
-                <Button onClick={() => handleClose("renounce")} disabled={busy !== null}>
+                <Button onClick={() => handleClose("renounce")} disabled={busy !== null || !reason.trim()}>
                   {busy === "renounce" && spinner}
                   Enregistrer la renonciation
                 </Button>

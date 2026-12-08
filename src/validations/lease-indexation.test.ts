@@ -101,8 +101,11 @@ describe("I7 — classe DPE du lot", () => {
 })
 
 describe("schémas de révision", () => {
-  it("rejet / renonciation : motif facultatif limité à 1000 caractères", () => {
+  it("rejet / renonciation : motif obligatoire limité à 1000 caractères", () => {
     expect(rejectRevisionSchema.safeParse({ revisionId: VALID_CUID, reason: "Geste commercial" }).success).toBe(true)
+    expect(rejectRevisionSchema.safeParse({ revisionId: VALID_CUID }).success).toBe(false)
+    expect(rejectRevisionSchema.safeParse({ revisionId: VALID_CUID, reason: "  " }).success).toBe(false)
+    expect(renounceRevisionSchema.safeParse({ revisionId: VALID_CUID, reason: null }).success).toBe(false)
     expect(renounceRevisionSchema.safeParse({ revisionId: VALID_CUID, reason: "x".repeat(1001) }).success).toBe(false)
   })
 

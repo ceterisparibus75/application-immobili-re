@@ -18,12 +18,16 @@ describe("validateRevisionSchema", () => {
 });
 
 describe("rejectRevisionSchema", () => {
-  it("accepte un revisionId CUID valide", () => {
-    expect(rejectRevisionSchema.safeParse({ revisionId: VALID_CUID }).success).toBe(true);
+  it("accepte un revisionId CUID valide avec motif", () => {
+    expect(rejectRevisionSchema.safeParse({ revisionId: VALID_CUID, reason: "Indice erroné" }).success).toBe(true);
+  });
+
+  it("rejette un motif absent", () => {
+    expect(rejectRevisionSchema.safeParse({ revisionId: VALID_CUID }).success).toBe(false);
   });
 
   it("rejette un revisionId non CUID", () => {
-    expect(rejectRevisionSchema.safeParse({ revisionId: "not-a-cuid" }).success).toBe(false);
+    expect(rejectRevisionSchema.safeParse({ revisionId: "not-a-cuid", reason: "x" }).success).toBe(false);
   });
 });
 
