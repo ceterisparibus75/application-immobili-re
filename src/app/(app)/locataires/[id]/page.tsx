@@ -38,6 +38,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { LeaseStatus, RiskIndicator, TenantEntityType } from "@/generated/prisma/client";
 import { TenantPaymentChart, type PaymentMonthData } from "./_components/tenant-payment-chart";
+import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 
 // ── Mappings ────────────────────────────────────────────────────────────────
 
@@ -120,6 +121,15 @@ export default async function LocataireDetailPage({
     getTenantAccountStatement(societyId, id),
   ]);
   if (!tenant) notFound();
+
+  // Loyer en vigueur : une révision validée en avance n'apparaît qu'à sa date d'effet.
+  const futureRevisions = await loadFutureValidatedRevisions(
+    societyId,
+    new Date(),
+    tenant.leases.map((l) => l.id),
+  );
+  const leaseRent = (lease: { id: string; currentRentHT: number }) =>
+    rentInForce({ currentRentHT: lease.currentRentHT, rentRevisions: futureRevisions.get(lease.id) });
 
   const activeLease = tenant.leases.find((l) => l.status === "EN_COURS");
   const name = tenantDisplayName(tenant);
@@ -256,7 +266,7 @@ export default async function LocataireDetailPage({
             <p className="text-xs text-muted-foreground">Loyer mensuel</p>
           </div>
           <p className="text-2xl font-bold tabular-nums">
-            {activeLease ? `${fmtCurrency(activeLease.currentRentHT)} €` : "—"}
+            {activeLease ? `${fmtCurrency(leaseRent(activeLease))} €` : "—"}
           </p>
           <p className="text-[10px] text-muted-foreground mt-0.5">
             {activeLease ? "HT / mois" : "Aucun bail actif"}
@@ -311,7 +321,7 @@ export default async function LocataireDetailPage({
                 <p className="text-xs text-emerald-600 dark:text-emerald-400">
                   Depuis le {fmtDate(activeLease.startDate)}
                   {" · "}
-                  {fmtCurrency(activeLease.currentRentHT)} € HT/mois
+                  {fmtCurrency(leaseRent(activeLease))} € HT/mois
                   {" · "}
                   Fin prévue : {fmtDate(activeLease.endDate)}
                 </p>
@@ -427,7 +437,7 @@ export default async function LocataireDetailPage({
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <span className="text-sm font-mono tabular-nums text-muted-foreground">
-                          {fmtCurrency(lease.currentRentHT)} € HT
+                          {fmtCurrency(leaseRent(lease))} € HT
                         </span>
                         <Badge variant={LEASE_STATUS_VARIANTS[lease.status]}>
                           {LEASE_STATUS_LABELS[lease.status]}

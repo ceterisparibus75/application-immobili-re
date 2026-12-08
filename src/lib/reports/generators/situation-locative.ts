@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { prisma } from "@/lib/prisma";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { formatDate } from "@/lib/utils";
 import type { PaymentFrequency } from "@/generated/prisma/client";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
@@ -45,6 +46,7 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
             where: getActiveLeaseWhere(asOf),
             include: {
               tenant: true,
+              rentRevisions: rentRevisionsInForceSelect,
               chargeProvisions: {
                 where: {
                   isActive: true,
@@ -101,7 +103,8 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
     const occLots = b.lots.filter((lot: any) => (lot.leases?.length ?? 0) > 0);
     for (const lot of occLots) {
       const lease = lot.leases[0];
-      totalLoyer += lease.currentRentHT * periodsPerYear(lease.paymentFrequency);
+      // Loyer en vigueur à la date du rapport (révision validée en avance exclue avant son effet).
+      totalLoyer += rentInForce(lease, asOf) * periodsPerYear(lease.paymentFrequency);
     }
     y = drawSubText(p, ctx.reg, y, `Occupation : ${occLots.length}/${b.lots.length} | Loyers annuels HC : ${pdfCur(totalLoyer)}`);
 
@@ -127,14 +130,15 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
       const area = (lot as any).area ?? 0;
       const freq = lease?.paymentFrequency ?? "MENSUEL";
       const periods = periodsPerYear(freq);
-      const loyerAnnuel = (lease?.currentRentHT ?? 0) * periods;
-      const loyerMensuel = lease ? lease.currentRentHT * periods / 12 : 0;
+      const rentHT = lease ? rentInForce(lease, asOf) : 0;
+      const loyerAnnuel = rentHT * periods;
+      const loyerMensuel = lease ? rentHT * periods / 12 : 0;
       const loyerM2 = area > 0 && lease ? loyerMensuel / area : 0;
       const provMonthly = lease?.chargeProvisions?.reduce((s: number, cp: any) => s + cp.monthlyAmount, 0) ?? 0;
       const marketRent = (lot as any).marketRentValue ?? 0;
       const baseRent = (lease as any)?.baseRentHT ?? 0;
       const evolPct = lease && baseRent > 0
-        ? ((lease.currentRentHT / baseRent) - 1) * 100
+        ? ((rentHT / baseRent) - 1) * 100
         : null;
 
       totalLoyer += loyerAnnuel;
