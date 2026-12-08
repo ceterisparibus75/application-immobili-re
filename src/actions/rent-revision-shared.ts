@@ -1,83 +1,48 @@
-// Helpers de calcul et constantes pour les révisions de loyer — pas de "use server".
+// Helpers de révision de loyer — pas de "use server".
+//
+// Le calcul d'une révision (calendrier, indice, plafonds, blocages) est
+// centralisé dans le service pur src/lib/rent-revision-proposal.ts
+// (`computeRevisionProposal`). Ce module ré-exporte ses primitives et garde
+// les helpers d'écriture (rotation des paliers) et de contrôle de cohérence.
 
+import type { IndexType, LeaseType, Prisma, RevisionStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import type { IndexType, LeaseType, Prisma } from "@/generated/prisma/client";
+import {
+  LOI_1989_LEASE_TYPES,
+  addMonthsClamped,
+  getApplicableIndexYear,
+  getCoveredScheduleIndex,
+  getScheduleDate,
+  getScheduleSituation,
+  parseIndexQuarter,
+  resolveIndexationRegime,
+  isEffectOnRequestRegime,
+  type RevisionAlert,
+  type RevisionBlockCode,
+} from "@/lib/rent-revision-proposal";
+
+export {
+  addMonthsClamped,
+  getApplicableIndexYear,
+  getRevisionAnchorDate,
+  getEffectiveRevisionFrequency,
+  INDEX_ALERT_THRESHOLD_PCT,
+} from "@/lib/rent-revision-proposal";
 
 /** Client Prisma, soit global soit un client de transaction. */
 type PrismaLike = typeof prisma | Prisma.TransactionClient;
 
-export const INDEX_ALERT_THRESHOLD_PCT: Record<string, number> = {
-  IRL: 10,   // IRL varie rarement au-delà de 5-6% par an hors période exceptionnelle
-  ILC: 15,   // ILC suit davantage l'inflation des commerces
-  ILAT: 15,  // ILAT similaire à ILC
-  ICC: 20,   // ICC (coût construction) peut varier plus fortement
-};
+/** @deprecated Utiliser resolveIndexationRegime (régime explicite du bail). */
+export const HABITATION_LEASE_TYPES: ReadonlySet<LeaseType> = LOI_1989_LEASE_TYPES;
 
-export const HABITATION_LEASE_TYPES: ReadonlySet<LeaseType> = new Set([
-  "HABITATION",
-  "MEUBLE",
-  "ETUDIANT",
-  "MOBILITE",
-  "COLOCATION",
-]);
-
+/** Type de bail relevant par défaut de la loi de 1989 (régime non explicite). */
 export function isHabitationLeaseType(leaseType: LeaseType | string | null | undefined): boolean {
-  return Boolean(leaseType && HABITATION_LEASE_TYPES.has(leaseType as LeaseType));
+  return resolveIndexationRegime({ leaseType }) === "LOI_1989";
 }
 
-export function addYears(date: Date, years: number): Date {
-  const next = new Date(date);
-  next.setFullYear(next.getFullYear() + years);
-  return next;
-}
-
-export function isRecoverableHabitationRevision(effectiveDate: Date, today = new Date()): boolean {
-  return effectiveDate <= today && addYears(effectiveDate, 1) >= today;
-}
-
-export function calculateNewRent(
-  currentRentHT: number,
-  baseIndexValue: number,
-  newIndexValue: number,
-  indexType?: string
-): number {
-  if (baseIndexValue <= 0) return currentRentHT;
-  const newRent = currentRentHT * (newIndexValue / baseIndexValue);
-  const rounded = Math.round(newRent * 100) / 100;
-
-  // Guard anti-données-aberrantes : variation max ±50% sur une révision
-  const maxRent = currentRentHT * 1.5;
-  const minRent = Math.max(1, currentRentHT * 0.5);
-  if (rounded > maxRent || rounded < minRent) {
-    console.error(
-      `[calculateNewRent] Variation anormale (>${50}%) — type: ${indexType ?? "?"}, loyer actuel: ${currentRentHT}, calculé: ${rounded}. Plafonné.`
-    );
-    return rounded > maxRent ? Math.round(maxRent * 100) / 100 : Math.round(minRent * 100) / 100;
-  }
-
-  // Alerte métier : variation au-delà du seuil habituel pour ce type d'indice
-  const alertPct = indexType ? (INDEX_ALERT_THRESHOLD_PCT[indexType] ?? 20) : 20;
-  const variationPct = ((newIndexValue - baseIndexValue) / baseIndexValue) * 100;
-  if (Math.abs(variationPct) > alertPct) {
-    console.error(
-      `[calculateNewRent] Alerte variation ${indexType ?? "indice"} inhabituelle : ${variationPct.toFixed(2)}% (seuil alerte: ${alertPct}%). Vérifier la cohérence des indices INSEE.`
-    );
-  }
-
-  return rounded;
-}
-
-export async function getLatestIndex(indexType: IndexType): Promise<{
-  value: number;
-  year: number;
-  quarter: number;
-} | null> {
-  const index = await prisma.inseeIndex.findFirst({
-    where: { indexType },
-    orderBy: [{ year: "desc" }, { quarter: "desc" }],
-  });
-  if (!index) return null;
-  return { value: index.value, year: index.year, quarter: index.quarter };
+/** Parse un trimestre "T3 2024" → { quarter: 3, year: 2024 } (format strict). */
+export function parseBaseIndexQuarter(baseIndexQuarter: string | null): { quarter: number; year: number } | null {
+  return parseIndexQuarter(baseIndexQuarter);
 }
 
 /** Récupère l'indice pour un trimestre de référence précis (ex: T3 de l'année cible) */
@@ -93,106 +58,50 @@ export async function getIndexForReferenceQuarter(
   return { value: index.value, year: index.year, quarter: index.quarter };
 }
 
-/** Parse un trimestre de référence "T3 2024" → { quarter: 3, year: 2024 } */
-export function parseBaseIndexQuarter(baseIndexQuarter: string | null): { quarter: number; year: number } | null {
-  if (!baseIndexQuarter) return null;
-  const match = baseIndexQuarter.match(/T(\d)\s*(\d{4})/);
-  if (!match) return null;
-  return { quarter: parseInt(match[1]), year: parseInt(match[2]) };
-}
-
-
-export function getRevisionAnchorDate(
+function scheduleFor(
   startDate: Date,
-  entryDate: Date | null,
-  revisionDateBasis: string | null,
-  customMonth: number | null,
-  customDay: number | null,
-): Date {
-  switch (revisionDateBasis) {
-    case "DATE_ENTREE":
-      return entryDate ?? startDate;
-    case "PREMIER_JANVIER": {
-      const year = startDate.getFullYear() + 1;
-      return new Date(year, 0, 1);
-    }
-    case "DATE_PERSONNALISEE": {
-      const m = (customMonth ?? 1) - 1;
-      const d = customDay ?? 1;
-      const custom = new Date(startDate.getFullYear(), m, d);
-      if (custom <= startDate) custom.setFullYear(custom.getFullYear() + 1);
-      return custom;
-    }
-    case "DATE_SIGNATURE":
-    default:
-      return startDate;
-  }
-}
-
-/** Ajoute n mois en restant sur le dernier jour du mois si besoin (31/01 + 1 mois → 28/02). */
-export function addMonthsClamped(date: Date, months: number): Date {
-  const target = new Date(date.getFullYear(), date.getMonth() + months, 1, date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
-  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
-  target.setDate(Math.min(date.getDate(), lastDay));
-  return target;
-}
-
-/** k-ième échéance de révision du calendrier du bail (k = 0 → première révision). */
-function revisionScheduleDate(
-  anchor: Date,
   frequencyMonths: number,
-  revisionDateBasis: string | null | undefined,
-  k: number,
-): Date {
-  // PREMIER_JANVIER / DATE_PERSONNALISEE : l'ancre est la 1re révision.
-  // DATE_SIGNATURE / DATE_ENTREE : 1re révision = ancre + fréquence.
-  const offset = revisionDateBasis === "PREMIER_JANVIER" || revisionDateBasis === "DATE_PERSONNALISEE" ? 0 : 1;
-  return addMonthsClamped(anchor, (k + offset) * frequencyMonths);
+  entryDate?: Date | null,
+  revisionDateBasis?: string | null,
+  customMonth?: number | null,
+  customDay?: number | null,
+) {
+  return {
+    startDate,
+    entryDate: entryDate ?? null,
+    revisionDateBasis: revisionDateBasis ?? null,
+    revisionCustomMonth: customMonth ?? null,
+    revisionCustomDay: customDay ?? null,
+    frequencyMonths: frequencyMonths > 0 ? frequencyMonths : 12,
+  };
 }
 
 /**
  * Prochaine échéance de révision, calée sur les dates anniversaires du bail.
  *
- * Une révision enregistrée couvre l'échéance la plus proche de sa date d'effet
- * (une révision saisie en retard ou en avance — reprise de données, rattrapage —
- * ne décale donc pas le calendrier). La prochaine échéance est la suivante.
+ * `lastCoveredDate` est l'échéance couverte par la dernière révision
+ * (`scheduledDate`, à défaut sa date d'effet) : la dernière échéance
+ * antérieure ou égale (+31 j de tolérance) est considérée couverte (C1 : une
+ * révision traitée en retard ne fait pas sauter l'échéance suivante).
  */
 export function getNextRevisionDate(
   startDate: Date,
   frequencyMonths: number,
-  lastRevisionDate?: Date | null,
+  lastCoveredDate?: Date | null,
   entryDate?: Date | null,
   revisionDateBasis?: string | null,
   customMonth?: number | null,
   customDay?: number | null,
 ): Date {
-  const freq = frequencyMonths > 0 ? frequencyMonths : 12;
-  const anchor = getRevisionAnchorDate(startDate, entryDate ?? null, revisionDateBasis ?? null, customMonth ?? null, customDay ?? null);
-  const first = revisionScheduleDate(anchor, freq, revisionDateBasis, 0);
-  if (!lastRevisionDate || lastRevisionDate.getTime() < first.getTime()) {
-    // Révision antérieure à la 1re échéance : on garde la 1re si elle est plus
-    // proche de l'échéance suivante que de la date de début, sinon elle est couverte.
-    if (!lastRevisionDate) return first;
-    const half = (first.getTime() - startDate.getTime()) / 2;
-    return first.getTime() - lastRevisionDate.getTime() <= half
-      ? revisionScheduleDate(anchor, freq, revisionDateBasis, 1)
-      : first;
-  }
-
-  // Échéance couverte = la plus proche de la révision (égalité → la plus ancienne).
-  let k = 0;
-  while (revisionScheduleDate(anchor, freq, revisionDateBasis, k + 1).getTime() <= lastRevisionDate.getTime()) k++;
-  const before = revisionScheduleDate(anchor, freq, revisionDateBasis, k);
-  const after = revisionScheduleDate(anchor, freq, revisionDateBasis, k + 1);
-  const covered = lastRevisionDate.getTime() - before.getTime() <= after.getTime() - lastRevisionDate.getTime() ? k : k + 1;
-  return revisionScheduleDate(anchor, freq, revisionDateBasis, covered + 1);
+  const schedule = scheduleFor(startDate, frequencyMonths, entryDate, revisionDateBasis, customMonth, customDay);
+  const covered = lastCoveredDate ? getCoveredScheduleIndex(schedule, lastCoveredDate) : -1;
+  return getScheduleDate(schedule, covered + 1);
 }
 
 /**
  * Échéance à traiter maintenant : la plus récente échéance non couverte qui
- * tombe avant `horizon`. Les échéances manquées plus anciennes sont absorbées
- * (une seule révision, calculée sur l'indice de la dernière échéance).
- * Retourne null si la prochaine échéance est après l'horizon.
+ * tombe avant `horizon` (les plus anciennes sont absorbées). null si la
+ * prochaine échéance est après l'horizon.
  */
 export function getDueRevisionDate(
   nextRevisionDate: Date,
@@ -202,44 +111,16 @@ export function getDueRevisionDate(
   if (nextRevisionDate.getTime() > horizon.getTime()) return null;
   const freq = frequencyMonths > 0 ? frequencyMonths : 12;
   let due = nextRevisionDate;
-  let k = 1;
-  for (;;) {
+  for (let k = 1; ; k++) {
     const candidate = addMonthsClamped(nextRevisionDate, k * freq);
     if (candidate.getTime() > horizon.getTime()) return due;
     due = candidate;
-    k++;
-  }
-}
-
-/** Délai de publication INSEE après la fin du trimestre (jours, approximatif). */
-const INDEX_PUBLICATION_LAG_DAYS: Record<string, number> = {
-  IRL: 20, // mi-mois suivant le trimestre
-  ILC: 80, // ~3e semaine du 3e mois suivant
-  ILAT: 80,
-  ICC: 80,
-};
-
-/**
- * Année de l'indice applicable à une révision : le trimestre de référence `quarter`
- * le plus récent déjà publié à la date de révision.
- */
-export function getApplicableIndexYear(indexType: string, quarter: number, revisionDate: Date): number {
-  const lag = INDEX_PUBLICATION_LAG_DAYS[indexType] ?? 80;
-  let year = revisionDate.getFullYear();
-  for (;;) {
-    const quarterEnd = new Date(year, quarter * 3, 0); // dernier jour du trimestre
-    const published = new Date(quarterEnd.getTime() + lag * 86_400_000);
-    if (published.getTime() <= revisionDate.getTime()) return year;
-    year--;
   }
 }
 
 /**
- * Échéance de révision à traiter et trimestre d'indice applicable.
- * - targetDate : dernière échéance passée si le bail est en retard, sinon la prochaine.
- * - effectiveDate : bail d'habitation en retard → date du jour (pas de rétroactivité).
- * - reference : trimestre de référence du bail, année publiée à targetDate ;
- *   null si aucun trimestre configuré ou si l'indice de base est déjà à jour.
+ * Échéance de révision à traiter et trimestre d'indice applicable (aperçu
+ * historique de /indices). Préférer computeRevisionProposal.
  */
 export function resolveRevisionTarget(input: {
   leaseType: string | null | undefined;
@@ -257,8 +138,8 @@ export function resolveRevisionTarget(input: {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const due = getDueRevisionDate(input.nextRevisionDate, input.revisionFrequency, now);
   const targetDate = due ?? input.nextRevisionDate;
-  const effectiveDate =
-    isHabitationLeaseType(input.leaseType) && targetDate < today ? today : targetDate;
+  const regime = resolveIndexationRegime({ leaseType: input.leaseType });
+  const effectiveDate = isEffectOnRequestRegime(regime) && targetDate < today ? today : targetDate;
   const base = parseBaseIndexQuarter(input.baseIndexQuarter);
   if (!base) return { targetDate, effectiveDate, reference: null };
   const year = getApplicableIndexYear(input.indexType, base.quarter, targetDate);
@@ -269,41 +150,33 @@ export function resolveRevisionTarget(input: {
   };
 }
 
-// ── Rattrapage chaîné année par année ──────────────────────────────────
-
-export interface ChainStep {
-  year: number;
-  quarter: number;
-  fromIndex: number;
-  toIndex: number;
-  rentBefore: number;
-  rentAfter: number;
-  effectiveDate: string; // ISO
-}
-
-export interface CatchUpResult {
-  steps: ChainStep[];
-  finalRent: number;
-  finalIndexValue: number;
-  formulaSummary: string;
-}
-
 export interface LeaseIndexationOverview {
   isIndexed: boolean;
   indexType: IndexType | null;
+  /** Régime d'indexation effectif (explicite ou déduit du type de bail) */
+  regime: string | null;
+  regimeIsExplicit: boolean;
   currentRentHT: number;
   baseIndexValue: number | null;
   baseIndexQuarter: string | null;
+  initialIndexValue: number | null;
+  initialIndexQuarter: string | null;
   revisionFrequency: number | null;
+  /** Date d'effet de la révision à préparer (ou de la prochaine échéance) */
   nextRevisionDate: string | null;
+  /** Échéance contractuelle couverte par la révision à préparer */
+  scheduledDate: string | null;
   statusLabel: string;
   statusVariant: "destructive" | "warning" | "default" | "secondary" | "outline";
   missedRevisions: number;
   pendingRevision: {
     id: string;
     effectiveDate: string;
+    scheduledDate: string | null;
     newRentHT: number;
     formula: string | null;
+    /** Loyer du bail modifié depuis la proposition (validation refusée) */
+    isStale: boolean;
   } | null;
   lastValidatedRevisionDate: string | null;
   referenceIndexValue: number | null;
@@ -312,74 +185,43 @@ export interface LeaseIndexationOverview {
   estimatedNewRentHT: number | null;
   formula: string | null;
   canGenerateRevision: boolean;
-  canCatchUp: boolean;
+  /** Message du motif de blocage (null si la révision peut être préparée) */
   blockReason: string | null;
+  blockCode: RevisionBlockCode | null;
+  alerts: RevisionAlert[];
   legalNote: string | null;
+  lastRevisionCheckAt: string | null;
+  lastRevisionCheckError: string | null;
 }
 
+/** Nombre d'échéances non couvertes à ce jour (M2 : calendrier sans dérive de fin de mois). */
 export function getMissedRevisionsCount(
   startDate: Date,
   revisionFrequency: number,
-  lastRevisionDate?: Date | null,
+  lastCoveredDate?: Date | null,
   entryDate?: Date | null,
   revisionDateBasis?: string | null,
   customMonth?: number | null,
   customDay?: number | null,
+  now: Date = new Date(),
 ): number {
-  const now = new Date();
-  const nextDate = getNextRevisionDate(
-    startDate,
-    revisionFrequency,
-    lastRevisionDate ?? undefined,
-    entryDate,
-    revisionDateBasis,
-    customMonth,
-    customDay,
-  );
-  if (nextDate > now) return 0;
-
-  let count = 0;
-  const cursor = new Date(nextDate);
-  while (cursor <= now) {
-    count++;
-    cursor.setMonth(cursor.getMonth() + revisionFrequency);
-  }
-  return count;
+  const schedule = scheduleFor(startDate, revisionFrequency, entryDate, revisionDateBasis, customMonth, customDay);
+  const revisions: Array<{ status: RevisionStatus; scheduledDate: Date | null; effectiveDate: Date }> = lastCoveredDate
+    ? [{ status: "VALIDEE", scheduledDate: lastCoveredDate, effectiveDate: lastCoveredDate }]
+    : [];
+  return getScheduleSituation(schedule, revisions, now).uncoveredCount;
 }
 
-export function getRevisionStatus(nextDate: Date): {
+export function getRevisionStatus(nextDate: Date, now: Date = new Date()): {
   label: string;
   variant: "destructive" | "warning" | "default" | "secondary";
 } {
-  const now = new Date();
   const diffDays = Math.ceil((nextDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 
   if (diffDays < 0) return { label: `En retard de ${Math.abs(diffDays)} j`, variant: "destructive" };
   if (diffDays <= 30) return { label: `Dans ${diffDays} j`, variant: "warning" };
   if (diffDays <= 90) return { label: `Dans ${diffDays} j`, variant: "secondary" };
   return { label: `Dans ${diffDays} j`, variant: "default" };
-}
-
-export function findClosestIndex(
-  candidates: Array<{ value: number; year: number; quarter: number }>,
-  targetValue: number
-): { year: number; quarter: number } | null {
-  if (candidates.length === 0) return null;
-
-  let bestMatch = candidates[0];
-  let bestDiff = Math.abs(candidates[0].value - targetValue);
-
-  for (const c of candidates) {
-    const diff = Math.abs(c.value - targetValue);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestMatch = c;
-    }
-  }
-
-  // Tolérance : l'écart doit être < 5% de la valeur
-  if (bestDiff / targetValue > 0.05) return null;
-  return { year: bestMatch.year, quarter: bestMatch.quarter };
 }
 
 /**
