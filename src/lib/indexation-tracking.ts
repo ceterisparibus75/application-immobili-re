@@ -33,6 +33,24 @@ import {
   type RevisionScheduleInput,
 } from "@/lib/rent-revision-proposal";
 import { getEstimatedReleaseDate, isIndexReleasedAt } from "@/lib/insee-release";
+import {
+  CALENDAR_STATUS_LABELS,
+  INDEXATION_CATEGORIES,
+  type CalendarEventStatus,
+  type IndexationCategory,
+} from "@/lib/indexation-labels";
+
+export {
+  CALENDAR_STATUS_LABELS,
+  INDEXATION_CATEGORIES,
+  INDEXATION_CATEGORY_LABELS,
+  INDEXATION_CATEGORY_SLUGS,
+  PAYMENT_FREQUENCY_LABELS,
+  REGIME_LABELS,
+  categoryFromSlug,
+  type CalendarEventStatus,
+  type IndexationCategory,
+} from "@/lib/indexation-labels";
 
 const DAY_MS = 86_400_000;
 const YEAR_MS = 365.25 * DAY_MS;
@@ -56,19 +74,6 @@ export function periodsPerYear(paymentFrequency: string | null | undefined): num
   }
 }
 
-export const PAYMENT_FREQUENCY_LABELS: Record<string, string> = {
-  MENSUEL: "mensuel",
-  TRIMESTRIEL: "trimestriel",
-  SEMESTRIEL: "semestriel",
-  ANNUEL: "annuel",
-};
-
-export const REGIME_LABELS: Record<IndexationRegime, string> = {
-  LOI_1989: "Loi 1989 (habitation)",
-  ECHELLE_MOBILE: "Échelle mobile",
-  REVISION_TRIENNALE: "Révision triennale",
-  CONTRACTUEL: "Contractuel",
-};
 
 // ── Année de l'indice applicable (même règle que computeRevisionProposal) ──
 
@@ -268,43 +273,6 @@ export function computeIndexationGap(input: IndexationGapInput): IndexationGap {
 
 // ── Tableau de bord : catégories ──────────────────────────────────────────
 
-export const INDEXATION_CATEGORIES = [
-  "TO_PREPARE",
-  "PENDING",
-  "AWAITING_INSEE",
-  "BLOCKED",
-  "VALIDATED_UNNOTIFIED",
-  "INTEGRITY",
-  "CHECK_ERROR",
-] as const;
-export type IndexationCategory = (typeof INDEXATION_CATEGORIES)[number];
-
-export const INDEXATION_CATEGORY_LABELS: Record<IndexationCategory, string> = {
-  TO_PREPARE: "À préparer",
-  PENDING: "En attente de validation",
-  AWAITING_INSEE: "En attente parution INSEE",
-  BLOCKED: "Bloquées",
-  VALIDATED_UNNOTIFIED: "Validées non notifiées",
-  INTEGRITY: "Anomalies de cohérence",
-  CHECK_ERROR: "Erreurs du dernier contrôle",
-};
-
-/** Paramètre d'URL `?filtre=` ↔ catégorie (lien depuis le digest). */
-export const INDEXATION_CATEGORY_SLUGS: Record<IndexationCategory, string> = {
-  TO_PREPARE: "a-preparer",
-  PENDING: "en-attente",
-  AWAITING_INSEE: "attente-insee",
-  BLOCKED: "bloquees",
-  VALIDATED_UNNOTIFIED: "non-notifiees",
-  INTEGRITY: "anomalies",
-  CHECK_ERROR: "erreurs-controle",
-};
-
-export function categoryFromSlug(slug: string | null | undefined): IndexationCategory | null {
-  if (!slug) return null;
-  const found = (Object.entries(INDEXATION_CATEGORY_SLUGS) as Array<[IndexationCategory, string]>).find(([, s]) => s === slug);
-  return found?.[0] ?? null;
-}
 
 /** Motifs de blocage nécessitant une action sur le bail (hors attente INSEE). */
 export const BLOCKING_CODES: ReadonlySet<RevisionBlockCode> = new Set<RevisionBlockCode>([
@@ -352,8 +320,20 @@ export function classifyIndexationRow(input: ClassifyInput): IndexationCategory[
     cats.push("VALIDATED_UNNOTIFIED");
   }
   if (input.integrityIssueCount > 0) cats.push("INTEGRITY");
-  if (input.checkError) cats.push("CHECK_ERROR");
+  if (isCheckErrorCurrent(input.checkError, code)) cats.push("CHECK_ERROR");
   return cats;
+}
+
+/**
+ * Le motif mémorisé par le dernier contrôle (cron) est-il encore d'actualité ?
+ * Erreur technique (« ERROR: ») : oui ; motif de blocage : seulement si le
+ * calcul actuel aboutit au même motif ; attente INSEE : non (compteur dédié).
+ */
+export function isCheckErrorCurrent(checkError: string | null, liveBlockCode: string | null): boolean {
+  if (!checkError) return false;
+  const stored = checkError.match(/^([A-Z_]+):/)?.[1] ?? null;
+  if (stored === "INDEX_NOT_PUBLISHED") return false;
+  return stored === null || stored === "ERROR" || stored === liveBlockCode;
 }
 
 export function summarizeIndexationCategories(rows: Array<{ categories: IndexationCategory[] }>): Record<IndexationCategory, number> {
@@ -375,15 +355,6 @@ export interface CalendarLeaseInput {
   context?: Pick<RevisionProposalContext, "dpeClass" | "dpeSource" | "territory" | "lastFixationRentHT">;
 }
 
-export type CalendarEventStatus = "PENDING" | "INDEX_KNOWN" | "INDEX_EXPECTED" | "NO_CHANGE" | "BLOCKED";
-
-export const CALENDAR_STATUS_LABELS: Record<CalendarEventStatus, string> = {
-  PENDING: "En attente de validation",
-  INDEX_KNOWN: "Indice connu",
-  INDEX_EXPECTED: "Indice attendu",
-  NO_CHANGE: "Aucune variation",
-  BLOCKED: "Bloquée",
-};
 
 export interface CalendarEvent {
   leaseId: string;

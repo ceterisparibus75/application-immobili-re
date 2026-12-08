@@ -29,6 +29,7 @@ import {
   canGenerateRevision,
   classifyIndexationRow,
   computeIndexationGap,
+  isCheckErrorCurrent,
   summarizeIndexationCategories,
   type CalendarLeaseInput,
   type IndexationCategory,
@@ -118,6 +119,7 @@ export interface IndexationRow {
     notifiedAt: string | null;
   } | null;
   lastRevisionCheckAt: string | null;
+  /** Motif du dernier contrôle automatique, s'il est toujours d'actualité (I16) */
   checkError: string | null;
   integrityIssues: LeaseIntegrityIssue[];
   gap: IndexationGap;
@@ -269,7 +271,8 @@ export async function loadIndexationDashboard(
           }
         : null,
       lastRevisionCheckAt: lease.lastRevisionCheckAt?.toISOString() ?? null,
-      checkError,
+      // Motif obsolète (bail corrigé depuis) ou attente INSEE (déjà affichée) : masqué.
+      checkError: isCheckErrorCurrent(checkError, proposal.blockReason?.code ?? null) ? checkError : null,
       integrityIssues,
       gap,
       categories,
