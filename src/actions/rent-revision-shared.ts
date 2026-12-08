@@ -388,15 +388,33 @@ export function findClosestIndex(
  * à jour :
  *  - clôture le palier actif (celui qui couvre `effectiveDate`) en lui
  *    posant un `endDate = effectiveDate - 1 jour`
- *  - crée un nouveau palier `startDate = effectiveDate, endDate = null,
- *    rentHT = newRentHT`
+ *  - crée un nouveau palier `startDate = effectiveDate, rentHT = newRentHT`,
+ *    borné à la veille du prochain palier contractuel futur s'il en existe
+ *    un (ouvert sinon) ;
+ *  - indexe les paliers futurs (startDate >= effectiveDate) par le même
+ *    coefficient que la révision.
  *
- * Sans cette rotation, `computeRentForPeriod` (invoice-shared.ts) lit
- * d'abord les paliers et retourne leur montant obsolète, ignorant la
- * révision stockée dans `currentRentHT`.
+ * Choix d'indexation des paliers futurs : un palier contractuel (loyer
+ * progressif, fin de franchise partielle…) est exprimé dans la valeur de
+ * l'indice de base du bail. La clause d'indexation s'applique au loyer
+ * quel que soit le palier : quand le palier futur démarrera, son montant
+ * doit donc intégrer les révisions intervenues entre-temps. On applique le
+ * coefficient de la révision (`newRentHT / loyer avant révision`) plutôt
+ * que d'écraser ces paliers par un palier ouvert, ce qui effaçait les
+ * hausses / baisses prévues au bail. Les révisions suivantes, calculées sur
+ * le loyer alors en vigueur, cumulent naturellement les coefficients.
+ * Le coefficient n'est pas appliqué si le loyer avant révision est nul ou
+ * inconnu (palier de franchise à 0 € notamment) : les paliers futurs sont
+ * alors conservés tels quels.
+ *
+ * `previousRentHT` (optionnel) est le loyer de base de la révision ; à
+ * défaut on prend le montant du palier actif.
+ *
+ * Sans cette rotation, `computeRentForPeriod` (src/lib/rent-period.ts) lit
+ * d'abord les paliers et retourne leur montant obsolète.
  *
  * Idempotent : si aucun palier n'existe sur le bail, ne fait rien
- * (le fallback `currentRentHT` dans `computeRentForPeriod` suffit).
+ * (la chaîne des révisions dans `computeRentForPeriod` suffit).
  * Si un palier commence déjà exactement à `effectiveDate` avec le même
  * `rentHT`, ne fait rien non plus (évite les doublons sur double-validation).
  */
@@ -405,7 +423,8 @@ export async function rotateRentStepsForRevision(
   leaseId: string,
   effectiveDate: Date,
   newRentHT: number,
-  revisionLabel: string
+  revisionLabel: string,
+  previousRentHT?: number
 ): Promise<void> {
   const existingSteps = await tx.leaseRentStep.findMany({
     where: { leaseId },
@@ -414,43 +433,69 @@ export async function rotateRentStepsForRevision(
 
   if (existingSteps.length === 0) return;
 
+  // Tri défensif par startDate (l'ordre `position` n'est qu'un ordre
+  // d'affichage et ne doit jamais servir au calcul).
+  const steps = [...existingSteps].sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
+  const effectiveTime = effectiveDate.getTime();
+
   // Doublon ? Un palier démarre déjà à cette date avec ce montant.
-  const already = existingSteps.find(
+  const already = steps.find(
     (s) =>
-      s.startDate.getTime() === effectiveDate.getTime() &&
+      s.startDate.getTime() === effectiveTime &&
       Math.abs(s.rentHT - newRentHT) < 0.005,
   );
   if (already) return;
 
+  const dayBefore = new Date(effectiveTime - 86_400_000);
+
   // Palier actif : celui dont [startDate, endDate ou null] contient la veille
-  // de la révision (donc qui s'étend jusqu'au jour de la révision inclus).
-  const activeStep = existingSteps.find(
+  // de la révision. S'il court au-delà, il est clôturé à cette veille.
+  const activeStep = steps.find(
     (s) =>
-      s.startDate.getTime() < effectiveDate.getTime() &&
-      (s.endDate === null || s.endDate.getTime() >= effectiveDate.getTime()),
+      s.startDate.getTime() < effectiveTime &&
+      (s.endDate === null || s.endDate.getTime() >= dayBefore.getTime()),
   );
 
-  const dayBefore = new Date(effectiveDate.getTime() - 86_400_000);
+  // Paliers contractuels futurs : démarrent à la date d'effet ou après.
+  const futureSteps = steps.filter((s) => s.startDate.getTime() >= effectiveTime);
+  const nextFutureStep = futureSteps[0] ?? null;
 
-  if (activeStep) {
+  const baseRent = previousRentHT ?? activeStep?.rentHT ?? null;
+  const coefficient = baseRent && baseRent > 0 ? newRentHT / baseRent : null;
+
+  if (activeStep && (activeStep.endDate === null || activeStep.endDate.getTime() > dayBefore.getTime())) {
     await tx.leaseRentStep.update({
       where: { id: activeStep.id },
       data: { endDate: dayBefore },
     });
   }
 
-  const nextPosition = existingSteps.reduce((max, s) => Math.max(max, s.position), 0) + 1;
+  // Un palier futur démarre exactement à la date d'effet : il porte déjà la
+  // période révisée, son indexation ci-dessous suffit (pas de palier vide).
+  if (!nextFutureStep || nextFutureStep.startDate.getTime() > effectiveTime) {
+    const nextPosition = steps.reduce((max, s) => Math.max(max, s.position), 0) + 1;
+    await tx.leaseRentStep.create({
+      data: {
+        leaseId,
+        label: revisionLabel,
+        startDate: effectiveDate,
+        endDate: nextFutureStep
+          ? new Date(nextFutureStep.startDate.getTime() - 86_400_000)
+          : null,
+        rentHT: newRentHT,
+        position: nextPosition,
+      },
+    });
+  }
 
-  await tx.leaseRentStep.create({
-    data: {
-      leaseId,
-      label: revisionLabel,
-      startDate: effectiveDate,
-      endDate: null,
-      rentHT: newRentHT,
-      position: nextPosition,
-    },
-  });
+  if (coefficient !== null) {
+    for (const step of futureSteps) {
+      await tx.leaseRentStep.update({
+        where: { id: step.id },
+        data: { rentHT: Math.round(step.rentHT * coefficient * 100) / 100 },
+      });
+    }
+  }
 }
 
 // ── Contrôle de cohérence des révisions ─────────────────────────────────
