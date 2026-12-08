@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { INTEGRITY_PREFIX } from "@/lib/rent-revision-integrity";
 
 /**
  * Construit le digest quotidien d'un utilisateur : agrège les items
@@ -20,6 +21,11 @@ export interface DigestSocietyBlock {
     totalRemaining: number;
   };
   pendingRevisions: number; // Révisions de loyer en attente de validation
+  /** Suivi de l'indexation (dernier contrôle du cron rent-revisions) */
+  revisionChecks: {
+    blocked: number; // Baux dont la révision est bloquée ou en erreur (hors attente INSEE)
+    integrityIssues: number; // Baux avec anomalies de cohérence
+  };
   leasesEndingSoon: number; // Baux dont l'endDate est dans les 30 prochains jours
   documentsExpiringSoon: number; // Documents avec dateExpiration ≤ 30j
   emailDeliveryIssues: number; // Preuves d'envoi FAILED/BOUNCED récentes
@@ -36,10 +42,12 @@ export interface DailyDigest {
     overdueInvoices: number;
     overdueRemaining: number;
     pendingRevisions: number;
+    revisionChecksBlocked: number;
+    revisionIntegrityIssues: number;
     leasesEndingSoon: number;
     documentsExpiringSoon: number;
     emailDeliveryIssues: number;
-    grandTotal: number; // Somme des 6 catégories
+    grandTotal: number; // Somme des catégories à traiter
   };
 }
 
@@ -64,7 +72,8 @@ async function buildSocietyBlock(societyId: string, societyName: string, now: Da
   const in30Days = new Date(now.getTime() + 30 * DAY_MS);
   const yesterday = new Date(now.getTime() - 1 * DAY_MS);
 
-  const [drafts, overdue, revisions, leasesEnding, documentsExpiring, emailFailed] = await Promise.all([
+  const indexedLeases = { societyId, status: "EN_COURS" as const, deletedAt: null, indexType: { not: null } };
+  const [drafts, overdue, revisions, leasesEnding, documentsExpiring, emailFailed, revisionBlocked, revisionIntegrity] = await Promise.all([
     prisma.invoice.count({
       where: { societyId, status: "BROUILLON" },
     }),
@@ -108,6 +117,21 @@ async function buildSocietyBlock(societyId: string, societyName: string, now: Da
         sentAt: { gte: yesterday },
       },
     }),
+    // Motif mémorisé par le cron rent-revisions (I16), hors attente INSEE.
+    prisma.lease.count({
+      where: {
+        ...indexedLeases,
+        lastRevisionCheckError: { not: null },
+        NOT: [
+          { lastRevisionCheckError: { startsWith: INTEGRITY_PREFIX } },
+          { lastRevisionCheckError: { startsWith: "INDEX_NOT_PUBLISHED:" } },
+        ],
+      },
+    }),
+    // Anomalies du contrôle de cohérence (M6), ligne « INTEGRITY: ».
+    prisma.lease.count({
+      where: { ...indexedLeases, lastRevisionCheckError: { contains: INTEGRITY_PREFIX } },
+    }),
   ]);
 
   const overdueCount = overdue.length;
@@ -125,6 +149,10 @@ async function buildSocietyBlock(societyId: string, societyName: string, now: Da
       totalRemaining: Math.round(overdueRemaining * 100) / 100,
     },
     pendingRevisions: revisions,
+    revisionChecks: {
+      blocked: revisionBlocked ?? 0,
+      integrityIssues: revisionIntegrity ?? 0,
+    },
     leasesEndingSoon: leasesEnding,
     documentsExpiringSoon: documentsExpiring,
     emailDeliveryIssues: emailFailed,
@@ -153,6 +181,8 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
       overdueInvoices: acc.overdueInvoices + b.overdueInvoices.count,
       overdueRemaining: acc.overdueRemaining + b.overdueInvoices.totalRemaining,
       pendingRevisions: acc.pendingRevisions + b.pendingRevisions,
+      revisionChecksBlocked: acc.revisionChecksBlocked + b.revisionChecks.blocked,
+      revisionIntegrityIssues: acc.revisionIntegrityIssues + b.revisionChecks.integrityIssues,
       leasesEndingSoon: acc.leasesEndingSoon + b.leasesEndingSoon,
       documentsExpiringSoon: acc.documentsExpiringSoon + b.documentsExpiringSoon,
       emailDeliveryIssues: acc.emailDeliveryIssues + b.emailDeliveryIssues,
@@ -163,6 +193,8 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
       overdueInvoices: 0,
       overdueRemaining: 0,
       pendingRevisions: 0,
+      revisionChecksBlocked: 0,
+      revisionIntegrityIssues: 0,
       leasesEndingSoon: 0,
       documentsExpiringSoon: 0,
       emailDeliveryIssues: 0,
@@ -173,6 +205,8 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
     totals.drafts +
     totals.overdueInvoices +
     totals.pendingRevisions +
+    totals.revisionChecksBlocked +
+    totals.revisionIntegrityIssues +
     totals.leasesEndingSoon +
     totals.documentsExpiringSoon +
     totals.emailDeliveryIssues;
