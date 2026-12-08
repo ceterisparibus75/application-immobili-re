@@ -5,7 +5,7 @@ export type { LeaseIndexationOverview } from "@/actions/rent-revision-shared";
 //   - src/lib/rent-revision-proposal.ts  : service pur computeRevisionProposal (calcul unique)
 //   - src/lib/rent-revision-loader.ts    : chargement des données du service
 //   - src/lib/rent-revision-detection.ts : détection cron (hors server actions)
-//   - rent-revision-shared.ts    : helpers (calendrier historique, paliers, cohérence)
+//   - rent-revision-shared.ts    : type de la vue fiche bail, libellé d'échéance, rotation des paliers
 //   - rent-revision-queries.ts   : lectures — "use server"
 //   - rent-revision-mutations.ts : validation, rejet, renonciation, création — "use server"
 

@@ -1,7 +1,7 @@
 /**
  * Contrôle de cohérence de l'indexation d'un bail (M6) — module PUR.
  *
- * Par rapport à l'ancien `checkRevisionIntegrity` (rent-revision-shared.ts) :
+ * Par rapport à l'ancien `checkRevisionIntegrity` (supprimé de rent-revision-shared.ts) :
  *  - les avenants de loyer (`LeaseAmendment.newRentHT`) font partie de la
  *    chaîne des loyers : un avenant n'est plus signalé comme « loyer
  *    incohérent » ;

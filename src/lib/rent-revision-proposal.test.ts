@@ -15,7 +15,6 @@ import {
   type RevisionLeaseInput,
   type RevisionProposalContext,
 } from "./rent-revision-proposal"
-import { getMissedRevisionsCount } from "@/actions/rent-revision-shared"
 
 const d = (y: number, m: number, day: number): Date => new Date(y, m - 1, day)
 
@@ -167,7 +166,7 @@ describe("calendrier basé sur l'échéance couverte (C1)", () => {
 
   it("M2 : pas de dérive de fin de mois (31/01 + 1 mois = 28/02)", () => {
     // Ancien calcul (setMonth) : 31/01 → 03/03, une seule échéance au 02/03.
-    expect(getMissedRevisionsCount(d(2024, 12, 31), 1, null, null, null, null, null, d(2025, 3, 2))).toBe(2)
+    expect(getScheduleSituation({ startDate: d(2024, 12, 31), frequencyMonths: 1 }, [], d(2025, 3, 2)).uncoveredCount).toBe(2)
   })
 
   it("M11 : date personnalisée 31 en février ramenée au dernier jour du mois", () => {
