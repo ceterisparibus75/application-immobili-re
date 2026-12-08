@@ -356,6 +356,32 @@ describe("indice INSEE", () => {
 
 // ─── M12 : indice de comparaison ─────────────────────────────────────────────
 
+describe("I12 — date de parution constatée", () => {
+  it("parution réelle plus tardive que l'estimation : l'indice de l'année n'est pas retenu", () => {
+    const indices = [
+      { quarter: 1, year: 2023, value: 100 },
+      { quarter: 1, year: 2024, value: 104, releasedAt: d(2024, 7, 10) },
+    ]
+    const p = computeRevisionProposal(lease(), ctx({ now: d(2024, 7, 15), indices }))
+    expect(p.blockReason?.code).toBe("NO_CHANGE")
+    expect(p.newRentHT).toBe(1000)
+  })
+
+  it("parution réelle plus précoce que l'estimation : l'indice de l'année est retenu", () => {
+    const indices = [
+      { quarter: 2, year: 2023, value: 100 },
+      { quarter: 2, year: 2024, value: 103, releasedAt: d(2024, 8, 25) },
+    ]
+    const p = computeRevisionProposal(
+      lease({ baseIndexQuarter: "T2 2023", startDate: d(2023, 9, 1) }),
+      ctx({ now: d(2024, 9, 5), indices }),
+    )
+    expect(p.blockReason).toBeNull()
+    expect(p.newRentHT).toBe(1030)
+    expect(p.formula).toContain("[T2 2024]")
+  })
+})
+
 describe("M12 — base pas encore publiée à la signature", () => {
   const m12 = lease({ baseIndexQuarter: "T4 2024", baseIndexValue: 135, startDate: d(2025, 1, 15) })
 

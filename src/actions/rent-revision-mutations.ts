@@ -139,7 +139,7 @@ export async function validateRevision(
         );
       }
 
-      await rotateRentStepsForRevision(tx, revision.leaseId, effectiveDate, revision.newRentHT, revisionLabel);
+      await rotateRentStepsForRevision(tx, revision.leaseId, effectiveDate, revision.newRentHT, revisionLabel, revision.previousRentHT);
     });
 
     await createAuditLog({
