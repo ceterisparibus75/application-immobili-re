@@ -6,6 +6,7 @@ import { env } from "@/lib/env";
 import type { Prisma } from "@/generated/prisma/client";
 import { resolveIndexationRegime } from "@/lib/rent-revision-proposal";
 import { quarterLabel, resolveLetterEffectiveDate, type RevisionLetterData } from "@/lib/revision-letter";
+import { loadSocietyLogoDataUrl } from "@/lib/society-logo";
 
 export const revisionLetterSelect = {
   id: true,
@@ -64,6 +65,7 @@ export const revisionLetterSelect = {
           phone: true,
           siret: true,
           signatoryName: true,
+          logoUrl: true,
         },
       },
     },
@@ -148,6 +150,19 @@ export function buildRevisionLetterData(revision: RevisionLetterRecord, letterDa
     lastFixationRentHT: lease.baseRentHT,
     isProposal: revision.status === "PROPOSEE",
   };
+}
+
+/**
+ * Données du courrier avec le logo de la société (téléchargé depuis Supabase
+ * Storage comme pour la facture PDF ; absent si non configuré ou en erreur).
+ */
+export async function buildRevisionLetterDataWithLogo(
+  revision: RevisionLetterRecord,
+  letterDate: Date = new Date(),
+): Promise<RevisionLetterData> {
+  const letter = buildRevisionLetterData(revision, letterDate);
+  const logoDataUrl = await loadSocietyLogoDataUrl(revision.lease.society?.logoUrl);
+  return logoDataUrl ? { ...letter, society: { ...letter.society, logoDataUrl } } : letter;
 }
 
 /** Charge une révision de la société pour son courrier (null si introuvable). */

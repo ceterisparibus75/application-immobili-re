@@ -32,6 +32,17 @@ describe("RevisionLetterPdf", () => {
     expect(buffer.length).toBeGreaterThan(1000);
   });
 
+  it("rend un PDF avec le logo de la société", async () => {
+    // PNG 1×1 transparent
+    const logoDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    const withLogo = await renderRevisionLetterPdf({ ...data, society: { ...data.society, logoDataUrl } });
+    const without = await renderRevisionLetterPdf(data);
+    expect(withLogo.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(withLogo.toString("latin1")).toContain("/Subtype /Image");
+    expect(without.toString("latin1")).not.toContain("/Subtype /Image");
+  });
+
   it("nom de fichier stable", () => {
     expect(revisionLetterFileName(data)).toMatch(/^revision-loyer_2026-12-08_.*\.pdf$/);
   });

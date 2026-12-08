@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { buildRevisionLetterData, loadRevisionLetterRecord } from "@/lib/revision-letter-server";
+import { buildRevisionLetterDataWithLogo, loadRevisionLetterRecord } from "@/lib/revision-letter-server";
 import { renderRevisionLetterPdf, revisionLetterFileName } from "@/lib/revision-letter-pdf";
 
 export const maxDuration = 30;
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       );
     }
 
-    const letter = buildRevisionLetterData(revision);
+    const letter = await buildRevisionLetterDataWithLogo(revision);
     const buffer = await renderRevisionLetterPdf(letter);
     const fileName = revisionLetterFileName(letter);
     const disposition = req.nextUrl.searchParams.get("dl") === "1" ? "attachment" : "inline";
