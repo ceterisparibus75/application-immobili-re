@@ -74,6 +74,7 @@ export async function createLot(
         fiscalRegime: data.fiscalRegime || null,
         marketRentValue: data.marketRentValue ?? null,
         currentRent: data.currentRent ?? null,
+        dpeClass: data.dpeClass ?? null,
       },
     });
 
