@@ -1,13 +1,28 @@
 import { prisma } from "@/lib/prisma";
-import { INTEGRITY_PREFIX } from "@/lib/rent-revision-integrity";
+import { createAuditLog } from "@/lib/audit";
+import {
+  DIGEST_SNAPSHOT_ENTITY,
+  DIGEST_SNAPSHOT_EVENT,
+  buildIndexationCheckSnapshot,
+  diffIndexationChecks,
+  isWeeklyReminderDay,
+  parseIndexationSnapshot,
+  snapshotsEqual,
+  type IndexationCheckDigest,
+  type IndexationCheckSnapshot,
+} from "@/lib/digest-indexation-snapshot";
 
 /**
  * Construit le digest quotidien d'un utilisateur : agrège les items
  * "à traiter" ce jour sur toutes ses sociétés (ADMIN_SOCIETE + GESTIONNAIRE).
  *
  * Design : lecture pure, aucune mutation. Le cron appelle ce builder puis
- * envoie l'email ; le flag `dailyDigestLastSentAt` est posé après envoi
- * réussi.
+ * envoie l'email ; le flag `dailyDigestLastSentAt` et l'instantané du suivi
+ * de l'indexation (recordDigestIndexationSnapshots) sont posés ensuite.
+ *
+ * Révisions bloquées / anomalies d'indexation : seuls les baux dont le motif
+ * est nouveau ou a changé depuis le dernier digest sont signalés ; le lundi,
+ * tous les motifs persistants sont rappelés (voir digest-indexation-snapshot).
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,11 +36,16 @@ export interface DigestSocietyBlock {
     totalRemaining: number;
   };
   pendingRevisions: number; // Révisions de loyer en attente de validation
-  /** Suivi de l'indexation (dernier contrôle du cron rent-revisions) */
-  revisionChecks: {
-    blocked: number; // Baux dont la révision est bloquée ou en erreur (hors attente INSEE)
-    integrityIssues: number; // Baux avec anomalies de cohérence
-  };
+  /**
+   * Suivi de l'indexation (dernier contrôle du cron rent-revisions) :
+   * blocked / integrityIssues = baux à signaler (nouveaux ou modifiés depuis
+   * le dernier digest, ou tous le jour du rappel hebdomadaire).
+   */
+  revisionChecks: IndexationCheckDigest;
+  /** Instantané à mémoriser après le digest (empreintes par bail) */
+  indexationSnapshot: IndexationCheckSnapshot;
+  /** L'instantané diffère du dernier mémorisé */
+  indexationSnapshotChanged: boolean;
   leasesEndingSoon: number; // Baux dont l'endDate est dans les 30 prochains jours
   documentsExpiringSoon: number; // Documents avec dateExpiration ≤ 30j
   emailDeliveryIssues: number; // Preuves d'envoi FAILED/BOUNCED récentes
@@ -68,12 +88,27 @@ async function getManagedSocieties(userId: string) {
   });
 }
 
-async function buildSocietyBlock(societyId: string, societyName: string, now: Date): Promise<DigestSocietyBlock> {
+/** Dernier instantané du suivi de l'indexation mémorisé pour cet utilisateur et cette société. */
+async function loadPreviousIndexationSnapshot(societyId: string, userId: string): Promise<IndexationCheckSnapshot | null> {
+  const last = await prisma.auditLog.findFirst({
+    where: { societyId, entity: DIGEST_SNAPSHOT_ENTITY, entityId: userId },
+    orderBy: { createdAt: "desc" },
+    select: { details: true },
+  });
+  return last ? parseIndexationSnapshot(last.details) : null;
+}
+
+async function buildSocietyBlock(
+  societyId: string,
+  societyName: string,
+  now: Date,
+  userId: string,
+): Promise<DigestSocietyBlock> {
   const in30Days = new Date(now.getTime() + 30 * DAY_MS);
   const yesterday = new Date(now.getTime() - 1 * DAY_MS);
 
   const indexedLeases = { societyId, status: "EN_COURS" as const, deletedAt: null, indexType: { not: null } };
-  const [drafts, overdue, revisions, leasesEnding, documentsExpiring, emailFailed, revisionBlocked, revisionIntegrity] = await Promise.all([
+  const [drafts, overdue, revisions, leasesEnding, documentsExpiring, emailFailed, checkedLeases, previousSnapshot] = await Promise.all([
     prisma.invoice.count({
       where: { societyId, status: "BROUILLON" },
     }),
@@ -117,22 +152,17 @@ async function buildSocietyBlock(societyId: string, societyName: string, now: Da
         sentAt: { gte: yesterday },
       },
     }),
-    // Motif mémorisé par le cron rent-revisions (I16), hors attente INSEE.
-    prisma.lease.count({
-      where: {
-        ...indexedLeases,
-        lastRevisionCheckError: { not: null },
-        NOT: [
-          { lastRevisionCheckError: { startsWith: INTEGRITY_PREFIX } },
-          { lastRevisionCheckError: { startsWith: "INDEX_NOT_PUBLISHED:" } },
-        ],
-      },
+    // Motifs mémorisés par le cron rent-revisions (I16) et le contrôle de
+    // cohérence (M6, ligne « INTEGRITY: ») ; classés par buildIndexationCheckSnapshot.
+    prisma.lease.findMany({
+      where: { ...indexedLeases, lastRevisionCheckError: { not: null } },
+      select: { id: true, lastRevisionCheckError: true },
     }),
-    // Anomalies du contrôle de cohérence (M6), ligne « INTEGRITY: ».
-    prisma.lease.count({
-      where: { ...indexedLeases, lastRevisionCheckError: { contains: INTEGRITY_PREFIX } },
-    }),
+    loadPreviousIndexationSnapshot(societyId, userId),
   ]);
+
+  const indexationSnapshot = buildIndexationCheckSnapshot(checkedLeases);
+  const reference = previousSnapshot ?? { blocked: {}, integrity: {} };
 
   const overdueCount = overdue.length;
   const overdueRemaining = overdue.reduce((sum, inv) => {
@@ -149,10 +179,9 @@ async function buildSocietyBlock(societyId: string, societyName: string, now: Da
       totalRemaining: Math.round(overdueRemaining * 100) / 100,
     },
     pendingRevisions: revisions,
-    revisionChecks: {
-      blocked: revisionBlocked ?? 0,
-      integrityIssues: revisionIntegrity ?? 0,
-    },
+    revisionChecks: diffIndexationChecks(indexationSnapshot, reference, isWeeklyReminderDay(now)),
+    indexationSnapshot,
+    indexationSnapshotChanged: !previousSnapshot || !snapshotsEqual(indexationSnapshot, previousSnapshot),
     leasesEndingSoon: leasesEnding,
     documentsExpiringSoon: documentsExpiring,
     emailDeliveryIssues: emailFailed,
@@ -172,7 +201,7 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
   if (memberships.length === 0) return null;
 
   const blocks = await Promise.all(
-    memberships.map((m) => buildSocietyBlock(m.society.id, m.society.name, now))
+    memberships.map((m) => buildSocietyBlock(m.society.id, m.society.name, now, user.id))
   );
 
   const totals = blocks.reduce(
@@ -222,6 +251,34 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
     societies: blocks,
     totals,
   };
+}
+
+/**
+ * Mémorise, dans le journal d'audit, les motifs d'indexation couverts par le
+ * digest (une entrée par société, seulement si l'instantané a changé). À
+ * appeler après un envoi réussi, ou quand le digest est silencieux (aucun
+ * motif nouveau n'est alors présent : seuls des motifs résolus disparaissent).
+ */
+export async function recordDigestIndexationSnapshots(digest: DailyDigest): Promise<void> {
+  for (const block of digest.societies) {
+    if (!block.indexationSnapshotChanged) continue;
+    const empty =
+      Object.keys(block.indexationSnapshot.blocked).length === 0 &&
+      Object.keys(block.indexationSnapshot.integrity).length === 0;
+    await createAuditLog({
+      societyId: block.societyId,
+      userId: digest.userId,
+      action: "UPDATE",
+      entity: DIGEST_SNAPSHOT_ENTITY,
+      entityId: digest.userId,
+      details: {
+        event: DIGEST_SNAPSHOT_EVENT,
+        blocked: block.indexationSnapshot.blocked,
+        integrity: block.indexationSnapshot.integrity,
+        ...(empty ? { cleared: true } : {}),
+      },
+    });
+  }
 }
 
 /** Identifie tous les utilisateurs éligibles pour le digest quotidien. */

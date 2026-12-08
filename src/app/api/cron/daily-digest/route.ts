@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import { buildDailyDigestForUser, getEligibleUserIdsForDigest } from "@/lib/daily-digest";
+import {
+  buildDailyDigestForUser,
+  getEligibleUserIdsForDigest,
+  recordDigestIndexationSnapshots,
+} from "@/lib/daily-digest";
 import { sendDailyDigestEmail } from "@/lib/email";
 
 /**
@@ -32,7 +36,8 @@ export async function GET(req: NextRequest) {
           continue;
         }
         if (digest.totals.grandTotal === 0) {
-          // Rien à signaler = pas d'email
+          // Rien à signaler = pas d'email (les motifs résolus sortent de l'instantané)
+          await recordDigestIndexationSnapshots(digest);
           skipped++;
           continue;
         }
@@ -49,6 +54,8 @@ export async function GET(req: NextRequest) {
             where: { id: userId },
             data: { dailyDigestLastSentAt: now },
           });
+          // Les motifs d'indexation signalés ne seront pas renvoyés demain.
+          await recordDigestIndexationSnapshots(digest);
         } else {
           errors.push(`User ${userId}: ${result.error ?? "erreur envoi"}`);
         }
