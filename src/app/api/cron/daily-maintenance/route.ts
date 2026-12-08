@@ -20,8 +20,8 @@ const TASKS: CronTask[] = [
   { path: "/api/cron/lease-alerts", cadence: "daily" },
   { path: "/api/cron/invoice-reminder", cadence: "weekly-monday" },
   { path: "/api/cron/insurance-reminder", cadence: "weekly-monday" },
-  { path: "/api/cron/sync-indices", cadence: "monthly-first" },
-  { path: "/api/cron/rent-revisions", cadence: "monthly-first" },
+  { path: "/api/cron/sync-indices", cadence: "daily" },
+  { path: "/api/cron/rent-revisions", cadence: "daily" },
 ];
 
 export function getDueCronTasks(now = new Date()): CronTask[] {

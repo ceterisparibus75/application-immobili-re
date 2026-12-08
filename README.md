@@ -90,7 +90,7 @@ Toutes les variables sont validées au démarrage via `src/lib/env.ts` (Zod). Un
 | `RESEND_API_KEY` | Envoi d'emails transactionnels |
 | `EMAIL_FROM` | Adresse expéditeur vérifiée dans Resend |
 | `NEXT_PUBLIC_APP_NAME` | Nom affiché dans l'interface (`MyGestia`) |
-| `INSEE_API_KEY` / `INSEE_API_SECRET` | Indices IRL/ILC/ILAT pour révisions de loyer |
+| `INSEE_API_KEY` / `INSEE_API_SECRET` | Optionnelles, non utilisées : les indices IRL/ILC/ILAT/ICC viennent de l’API BDM INSEE publique (sans authentification) |
 | `CRON_SECRET` | Authentification des jobs cron Vercel |
 
 ### Paiements (Stripe)

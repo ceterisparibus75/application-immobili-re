@@ -1775,7 +1775,14 @@ model InseeIndex {
   year        Int
   quarter     Int // 1, 2, 3, 4
   value       Float
+  /// Date de première synchronisation de l'observation (historique, ne pas utiliser pour la parution)
   publishedAt DateTime?
+  /// Date de parution réelle : date INSEE (LAST_UPDATE / DATE_JO) ou date à laquelle la synchro
+  /// a constaté l'observation pour la première fois. Jamais écrasée ensuite. Null = inconnue
+  /// (historique importé) → délai forfaitaire (cf. src/lib/insee-release.ts).
+  releasedAt     DateTime?
+  /// Date de la dernière modification a posteriori de la valeur (révision acceptée explicitement)
+  valueChangedAt DateTime?
 
   @@unique([indexType, year, quarter])
   @@index([indexType, year, quarter])
