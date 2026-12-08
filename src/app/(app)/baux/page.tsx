@@ -14,7 +14,8 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { LeaseStatus, LeaseType, LeaseDestination, TenantEntityType } from "@/generated/prisma/client";
 import { BauxViewToggle, type BuildingGroupSummary, type LeaseSummary } from "./_components/baux-view-toggle";
-import { getNextRevisionDate as getNextRevisionDateForLease } from "@/actions/rent-revision-shared";
+import { getLeasesIndexationStatus } from "@/actions/rent-revision-list";
+import type { LeaseIndexationListStatus } from "@/lib/revision-list-status";
 
 export const metadata = { title: "Gestion des baux" };
 
@@ -135,54 +136,6 @@ function tenantName(t: {
 
 type Lease = Awaited<ReturnType<typeof getLeases>>[number];
 
-type IndexationStatus = {
-  label: string;
-  detail: string | null;
-  variant: "done" | "pending" | "soon" | "missing" | "none";
-};
-
-function getNextRevisionDate(lease: Lease): Date {
-  return getNextRevisionDateForLease(
-    lease.startDate,
-    lease.revisionFrequency ?? 12,
-    lease.rentRevisions?.[0]?.scheduledDate ?? lease.rentRevisions?.[0]?.effectiveDate,
-    lease.entryDate,
-    lease.revisionDateBasis,
-    lease.revisionCustomMonth,
-    lease.revisionCustomDay,
-  );
-}
-
-function formatShortDate(date: Date): string {
-  return date.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
-}
-
-function getIndexationStatus(lease: Lease): IndexationStatus {
-  if (!lease.indexType) return { label: "Non indexé", detail: null, variant: "none" };
-  if (!lease.baseIndexValue) {
-    return { label: "À configurer", detail: "Indice de base manquant", variant: "missing" };
-  }
-
-  const nextRevisionDate = getNextRevisionDate(lease);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const normalizedNext = new Date(nextRevisionDate);
-  normalizedNext.setHours(0, 0, 0, 0);
-  const diffDays = Math.ceil((normalizedNext.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  const detail = formatShortDate(nextRevisionDate);
-
-  if (diffDays < 0) {
-    return { label: "À faire", detail: `Échue le ${detail}`, variant: "pending" };
-  }
-  if (diffDays === 0) {
-    return { label: "À faire", detail: "Aujourd'hui", variant: "pending" };
-  }
-  if (diffDays <= 30) {
-    return { label: "À prévoir", detail, variant: "soon" };
-  }
-  return { label: "À jour", detail: `Prochaine ${detail}`, variant: "done" };
-}
-
 interface BuildingGroup {
   buildingId: string;
   buildingName: string;
@@ -224,8 +177,19 @@ function formatCurrency(amount: number): string {
   return amount.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function toLeaseSummary(lease: Lease): LeaseSummary {
-  const idx = getIndexationStatus(lease);
+type IndexationStatuses = Record<string, LeaseIndexationListStatus>;
+
+/** Statut issu du service unique ; baux non suivis (inactifs, sans clause) : neutre. */
+function indexationStatusFor(lease: Lease, statuses: IndexationStatuses): LeaseIndexationListStatus {
+  const status = statuses[lease.id];
+  if (status) return status;
+  if (!lease.indexType) return { key: "NOT_INDEXED", label: "Non indexé", detail: null, title: null, variant: "none" };
+  if (lease.status !== "EN_COURS") return { key: "INACTIVE", label: "Bail inactif", detail: null, title: null, variant: "none" };
+  return { key: "BLOCKED", label: "À vérifier", detail: null, title: "Statut d'indexation indisponible", variant: "missing" };
+}
+
+function toLeaseSummary(lease: Lease, statuses: IndexationStatuses): LeaseSummary {
+  const idx = indexationStatusFor(lease, statuses);
   return {
     id: lease.id,
     tenantName: tenantName(lease.tenant),
@@ -250,15 +214,16 @@ function toLeaseSummary(lease: Lease): LeaseSummary {
     indexationStatus: idx.variant,
     indexationLabel: idx.label,
     indexationDetail: idx.detail,
+    indexationTitle: idx.title,
   };
 }
 
-function toBuildingGroupSummaries(groups: BuildingGroup[]): BuildingGroupSummary[] {
+function toBuildingGroupSummaries(groups: BuildingGroup[], statuses: IndexationStatuses): BuildingGroupSummary[] {
   return groups.map((g) => ({
     buildingId: g.buildingId,
     buildingName: g.buildingName,
     buildingCity: g.buildingCity,
-    leases: g.leases.map(toLeaseSummary),
+    leases: g.leases.map((l) => toLeaseSummary(l, statuses)),
   }));
 }
 
@@ -268,7 +233,12 @@ export default async function BauxPage() {
 
   if (!societyId) redirect("/societes");
 
-  const leases = await getLeases(societyId);
+  const [leases, indexationResult] = await Promise.all([
+    getLeases(societyId),
+    getLeasesIndexationStatus(societyId),
+  ]);
+  const indexationStatuses: IndexationStatuses =
+    indexationResult.success && indexationResult.data ? indexationResult.data : {};
 
   const actifs = leases.filter((l) => l.status === "EN_COURS");
   const autres = leases.filter((l) => l.status !== "EN_COURS");
@@ -278,8 +248,8 @@ export default async function BauxPage() {
 
   const totalMensuel = monthlyTotal(actifs);
 
-  const actifsGroupedSummary = toBuildingGroupSummaries(actifsGrouped);
-  const autresGroupedSummary = toBuildingGroupSummaries(autresGrouped);
+  const actifsGroupedSummary = toBuildingGroupSummaries(actifsGrouped, indexationStatuses);
+  const autresGroupedSummary = toBuildingGroupSummaries(autresGrouped, indexationStatuses);
 
   const exportData = leases.map((l) => ({
     tenantName: tenantName(l.tenant),
