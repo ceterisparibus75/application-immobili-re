@@ -237,6 +237,8 @@ export type LeaseDetailTabsProps = {
   rentValuationSlot: React.ReactNode;
   /** Simulateur d'indexation (baux indexés) */
   simulationSlot?: React.ReactNode;
+  /** Rappels d'indexation non facturés (information) */
+  arrearsSlot?: React.ReactNode;
 };
 
 // ─── Constantes d'affichage ────────────────────────────────────────────────────
@@ -269,6 +271,7 @@ export function LeaseDetailTabs({
   indexation,
   rentValuationSlot,
   simulationSlot,
+  arrearsSlot,
 }: LeaseDetailTabsProps) {
   return (
     <Tabs defaultValue="contrat" className="w-full">
@@ -449,6 +452,8 @@ export function LeaseDetailTabs({
           upcomingRent={loyer.upcomingRent}
           clauses={loyer.indexationClauses ?? null}
         />
+
+        {arrearsSlot}
 
         {simulationSlot}
 
