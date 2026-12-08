@@ -20,10 +20,12 @@
  *    (cumul des échéances manquées), effet à l'échéance ; taux fixe → (1+r)^n ;
  *  - REVISION_TRIENNALE : tous les 3 ans au moins, effet à la date de la demande ;
  *  - plafonds légaux (bouclier loyers 2022-2024) appliqués au calcul ;
- *  - variation > ±50 % : bloquée (saisie manuelle), jamais plafonnée en silence.
+ *  - variation > ±50 % : bloquée (saisie manuelle), jamais plafonnée en silence ;
+ *  - toutes les dates sont des jours calendaires Europe/Paris (M3, paris-date).
  */
 
-import { isIndexReleasedAt } from "@/lib/insee-release";
+import { getEstimatedReleaseDayKey, isIndexReleasedAt } from "@/lib/insee-release";
+import { addParisDays, formatDateFr, getParisDateParts, toParisDay, toParisDayKey } from "@/lib/paris-date";
 import type {
   IndexationRegime,
   IndexType,
@@ -65,8 +67,6 @@ export const TRIENNIAL_MIN_FREQUENCY = 36;
 
 /** Tolérance pour rattacher une révision historique (sans échéance exacte) à son échéance. */
 const SCHEDULE_TOLERANCE_MS = 31 * 86_400_000;
-
-const DAY_MS = 86_400_000;
 
 export const INDEX_ALERT_THRESHOLD_PCT: Record<string, number> = {
   IRL: 10,
@@ -197,8 +197,9 @@ export function getEffectiveRevisionFrequency(regime: IndexationRegime, frequenc
 
 // ── Dates ─────────────────────────────────────────────────────────────────
 
+/** Jour calendaire Europe/Paris de `date` (M3 : le serveur tourne en UTC). */
 export function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  return toParisDay(date);
 }
 
 /** Ajoute n mois en restant sur le dernier jour du mois si besoin (31/01 + 1 mois → 28/02). */
@@ -222,6 +223,8 @@ export function getRevisionAnchorDate(
   customMonth: number | null,
   customDay: number | null,
 ): Date {
+  startDate = toParisDay(startDate);
+  entryDate = entryDate ? toParisDay(entryDate) : null;
   switch (revisionDateBasis) {
     case "DATE_ENTREE":
       return entryDate ?? startDate;
@@ -272,7 +275,7 @@ export function getScheduleDate(schedule: RevisionScheduleInput, k: number): Dat
  * historiques dont `scheduledDate` = date d'effet). -1 si avant la 1re échéance.
  */
 export function getCoveredScheduleIndex(schedule: RevisionScheduleInput, date: Date): number {
-  const limit = date.getTime() + SCHEDULE_TOLERANCE_MS;
+  const limit = toParisDay(date).getTime() + SCHEDULE_TOLERANCE_MS;
   if (getScheduleDate(schedule, 0).getTime() > limit) return -1;
   let k = 0;
   while (k < 2000 && getScheduleDate(schedule, k + 1).getTime() <= limit) k++;
@@ -351,12 +354,11 @@ export function formatIndexQuarter(quarter: number, year: number): string {
  * à `revisionDate` (délai de parution estimé — cf. I12, traité à part).
  */
 export function getApplicableIndexYear(indexType: string, quarter: number, revisionDate: Date): number {
-  const lag = INDEX_PUBLICATION_LAG_DAYS[indexType] ?? 80;
-  let year = revisionDate.getFullYear();
+  // Comparaison en jours calendaires Europe/Paris (M3).
+  const dayKey = toParisDayKey(revisionDate);
+  let year = getParisDateParts(revisionDate).year;
   for (;;) {
-    const quarterEnd = new Date(year, quarter * 3, 0);
-    const published = new Date(quarterEnd.getTime() + lag * DAY_MS);
-    if (published.getTime() <= revisionDate.getTime()) return year;
+    if (getEstimatedReleaseDayKey(indexType, year, quarter) <= dayKey) return year;
     year--;
   }
 }
@@ -507,7 +509,7 @@ export interface RevisionProposal {
 /** Arrondi au centime, insensible aux erreurs binaires (1071.225 → 1071.23). */
 const round2 = (n: number) => Math.round(Number((n * 100).toFixed(6))) / 100;
 const fmtPct = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
-const fmtDateFr = (d: Date) => d.toLocaleDateString("fr-FR");
+const fmtDateFr = (d: Date) => formatDateFr(d);
 
 function block(code: RevisionBlockCode, message: string): RevisionBlockReason {
   return { code, message };
@@ -526,8 +528,8 @@ function block(code: RevisionBlockCode, message: string): RevisionBlockReason {
  */
 export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: RevisionProposalContext): RevisionProposal {
   const now = ctx.now ?? new Date();
-  const today = startOfDay(now);
-  const horizon = new Date(today.getTime() + (ctx.horizonDays ?? 30) * DAY_MS);
+  const today = toParisDay(now);
+  const horizon = addParisDays(today, ctx.horizonDays ?? 30);
   const regime = resolveIndexationRegime(lease);
   const frequencyMonths = getEffectiveRevisionFrequency(regime, lease.revisionFrequency);
   const isFixedRate = lease.indexType === "POURCENTAGE_FIXE";
@@ -888,9 +890,9 @@ export function computeValidatedEffectiveDate(input: {
   validationDate: Date;
 }): Date {
   if (!isEffectOnRequestRegime(input.regime)) return input.proposedEffectiveDate;
-  const validationDay = startOfDay(input.validationDate);
-  const demand =
-    input.notifiedAt && input.notifiedAt.getTime() < validationDay.getTime() ? startOfDay(input.notifiedAt) : validationDay;
-  const schedule = input.scheduledDate ?? input.proposedEffectiveDate;
+  const validationDay = toParisDay(input.validationDate);
+  const notifiedDay = input.notifiedAt ? toParisDay(input.notifiedAt) : null;
+  const demand = notifiedDay && notifiedDay.getTime() < validationDay.getTime() ? notifiedDay : validationDay;
+  const schedule = toParisDay(input.scheduledDate ?? input.proposedEffectiveDate);
   return demand.getTime() > schedule.getTime() ? demand : schedule;
 }

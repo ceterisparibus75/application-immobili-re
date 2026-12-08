@@ -10,6 +10,8 @@
  *  - `buildRevisionCalendar` / `revisionCalendarToCsv` : calendrier
  *    prévisionnel 12 mois, calculé avec le service unique
  *    `computeRevisionProposal` (aucun calcul de révision parallèle).
+ *
+ * Dates : jours calendaires Europe/Paris (M3, src/lib/paris-date.ts).
  */
 
 import type { IndexationRegime } from "@/generated/prisma/client";
@@ -23,7 +25,6 @@ import {
   getScheduleSituation,
   parseIndexQuarter,
   resolveIndexationRegime,
-  startOfDay,
   type CapTerritory,
   type RevisionBlockCode,
   type RevisionHistoryEntry,
@@ -33,6 +34,7 @@ import {
   type RevisionScheduleInput,
 } from "@/lib/rent-revision-proposal";
 import { getEstimatedReleaseDate, isIndexReleasedAt } from "@/lib/insee-release";
+import { formatDateFr, toParisDay } from "@/lib/paris-date";
 import {
   CALENDAR_STATUS_LABELS,
   INDEXATION_CATEGORIES,
@@ -159,15 +161,15 @@ export function computeIndexationGap(input: IndexationGapInput): IndexationGap {
   const perYear = periodsPerYear(input.paymentFrequency);
   if (!input.indexType) return emptyGap("Bail sans indexation", perYear);
 
-  const today = input.now;
+  const today = toParisDay(input.now);
   // Point de départ : dernier avenant de loyer en vigueur, sinon loyer de base du bail.
   const amendment = [...(input.amendments ?? [])]
-    .filter((a) => a.newRentHT != null && a.effectiveDate.getTime() <= today.getTime())
+    .filter((a) => a.newRentHT != null && toParisDay(a.effectiveDate).getTime() <= today.getTime())
     .sort((a, b) => b.effectiveDate.getTime() - a.effectiveDate.getTime())[0];
   const startRent = amendment ? (amendment.newRentHT as number) : input.baseRentHT;
-  const startDate = amendment?.effectiveDate ?? null;
+  const startDate = amendment ? toParisDay(amendment.effectiveDate) : null;
   const rebasedOn = amendment
-    ? `Avenant${amendment.amendmentNumber ? ` n° ${amendment.amendmentNumber}` : ""} du ${amendment.effectiveDate.toLocaleDateString("fr-FR")}`
+    ? `Avenant${amendment.amendmentNumber ? ` n° ${amendment.amendmentNumber}` : ""} du ${formatDateFr(amendment.effectiveDate)}`
     : null;
   if (!(startRent > 0)) return emptyGap("Loyer de base non renseigné", perYear);
 
@@ -428,7 +430,7 @@ export function buildRevisionCalendar(
   opts: { now: Date; months?: number },
 ): RevisionCalendar {
   const monthsCount = opts.months ?? 12;
-  const today = startOfDay(opts.now);
+  const today = toParisDay(opts.now);
   const start = new Date(today.getFullYear(), today.getMonth(), 1);
   const end = new Date(today.getFullYear(), today.getMonth() + monthsCount, 1);
   const events: CalendarEvent[] = [];
@@ -473,7 +475,7 @@ export function buildRevisionCalendar(
     const pendingIdx = working.findIndex((r) => r.status === "PROPOSEE");
     if (pendingIdx >= 0) {
       const pending = working[pendingIdx];
-      const scheduled = pending.scheduledDate ?? pending.effectiveDate;
+      const scheduled = toParisDay(pending.scheduledDate ?? pending.effectiveDate);
       const ref = parseFormulaReference(pending.formula);
       const release = ref && !isFixed ? releaseOf(ref) : null;
       const annual = round2((pending.newRentHT - pending.previousRentHT) * perYear);
@@ -615,7 +617,7 @@ export function buildRevisionCalendar(
     const d = new Date(start.getFullYear(), start.getMonth() + i, 1);
     months.push({
       key: monthKey(d),
-      label: d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }),
+      label: formatDateFr(d, { month: "long", year: "numeric" }),
       events: [],
       annualImpactHT: 0,
       windowImpactHT: 0,
@@ -650,7 +652,7 @@ function csvCell(value: string | number | null | undefined): string {
 }
 
 const csvAmount = (n: number | null) => (n === null ? "" : n.toFixed(2).replace(".", ","));
-const csvDate = (d: Date | null) => (d ? d.toLocaleDateString("fr-FR") : "");
+const csvDate = (d: Date | null) => (d ? formatDateFr(d) : "");
 
 export const REVISION_CALENDAR_CSV_HEADER = [
   "Mois",
