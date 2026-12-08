@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, Calendar, DatabaseZap, TrendingUp } from "lucide-react";
 import { auth } from "@/lib/auth";
-import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
+import { hasMinRole, requireSocietyAccess, requireSuperAdmin } from "@/lib/permissions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,8 +57,10 @@ export default async function IndicesPage({
   if (!session?.user?.id) redirect("/login");
   const access = await requireSocietyAccess(session.user.id, societyId);
   const canEdit = hasMinRole(access.role, "GESTIONNAIRE");
-  // ADMIN_SOCIETE / SUPER_ADMIN : anomalies de synchro INSEE et acceptation forcée.
+  // ADMIN_SOCIETE / SUPER_ADMIN : anomalies de synchro INSEE visibles.
   const isAdmin = hasMinRole(access.role, "ADMIN_SOCIETE");
+  // Acceptation forcée : indices communs à toutes les sociétés → super-administrateur uniquement.
+  const isSuperAdmin = isAdmin && (await requireSuperAdmin(session.user.id).then(() => true, () => false));
 
   const params = await searchParams;
   const initialFilter = categoryFromSlug(Array.isArray(params.filtre) ? params.filtre[0] : params.filtre);
@@ -120,7 +122,7 @@ export default async function IndicesPage({
             <SyncIndicesButton
               societyId={societyId}
               indexTypes={usedIndexTypes}
-              canForceAnomalies={isAdmin}
+              canForceAnomalies={isSuperAdmin}
               lastAnomalies={lastSync?.anomalies ?? []}
               lastSyncAt={lastSync?.syncedAt.toISOString() ?? null}
             />
