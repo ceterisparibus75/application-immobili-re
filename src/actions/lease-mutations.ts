@@ -14,6 +14,7 @@ import {
   type UpdateLeaseInput,
   type TransferLeaseTenantInput,
   type CreateRentStepsInput,
+  getIndexationClauseIssues,
 } from "@/validations/lease";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
@@ -22,6 +23,44 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { formatTenantName, generateLeaseNumber } from "@/actions/lease-shared";
+
+/** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
+const TRACKED_LEASE_FIELDS = [
+  "baseRentHT",
+  "currentRentHT",
+  "indexType",
+  "baseIndexValue",
+  "baseIndexQuarter",
+  "indexationRegime",
+  "revisionFrequency",
+  "revisionDateBasis",
+  "revisionCustomMonth",
+  "revisionCustomDay",
+  "fixedAnnualIndexationRate",
+  "tenantIsSme",
+  "comparisonIndexMode",
+  "startDate",
+  "entryDate",
+  "status",
+] as const;
+
+function serializeAuditValue(value: unknown): unknown {
+  return value instanceof Date ? value.toISOString() : (value ?? null);
+}
+
+function diffTrackedLeaseFields(
+  before: { [K in (typeof TRACKED_LEASE_FIELDS)[number]]?: unknown },
+  after: Record<string, unknown>,
+): Record<string, { before: unknown; after: unknown }> {
+  const changes: Record<string, { before: unknown; after: unknown }> = {};
+  for (const field of TRACKED_LEASE_FIELDS) {
+    if (!(field in after)) continue;
+    const prev = serializeAuditValue(before[field]);
+    const next = serializeAuditValue(after[field]);
+    if (prev !== next) changes[field] = { before: prev, after: next };
+  }
+  return changes;
+}
 
 export async function createLease(
   societyId: string,
@@ -107,6 +146,12 @@ export async function createLease(
         indexType: data.indexType ?? null,
         baseIndexValue: data.baseIndexValue ?? null,
         baseIndexQuarter: data.baseIndexQuarter ?? null,
+        // Indice initial figé : baseIndexValue évolue à chaque révision.
+        initialIndexValue: data.indexType && data.indexType !== "POURCENTAGE_FIXE" ? (data.baseIndexValue ?? null) : null,
+        initialIndexQuarter: data.indexType && data.indexType !== "POURCENTAGE_FIXE" ? (data.baseIndexQuarter ?? null) : null,
+        indexationRegime: data.indexationRegime ?? null,
+        tenantIsSme: data.tenantIsSme ?? false,
+        comparisonIndexMode: data.comparisonIndexMode ?? null,
         revisionFrequency: data.revisionFrequency,
         revisionDateBasis: data.revisionDateBasis ?? "DATE_SIGNATURE",
         revisionCustomMonth: data.revisionCustomMonth ?? null,
@@ -208,6 +253,18 @@ export async function updateLease(
     });
     if (!existing) return { success: false, error: "Bail introuvable" };
 
+    // M11 : contrôles croisés de la clause sur les valeurs fusionnées.
+    const clauseIssues = getIndexationClauseIssues({
+      leaseType: data.leaseType ?? existing.leaseType,
+      indexType: data.indexType !== undefined ? data.indexType : existing.indexType,
+      indexationRegime: data.indexationRegime !== undefined ? data.indexationRegime : existing.indexationRegime,
+      revisionFrequency: data.revisionFrequency ?? existing.revisionFrequency,
+      revisionDateBasis: data.revisionDateBasis !== undefined ? data.revisionDateBasis : existing.revisionDateBasis,
+      revisionCustomMonth: data.revisionCustomMonth !== undefined ? data.revisionCustomMonth : existing.revisionCustomMonth,
+      revisionCustomDay: data.revisionCustomDay !== undefined ? data.revisionCustomDay : existing.revisionCustomDay,
+    });
+    if (clauseIssues.length > 0) return { success: false, error: clauseIssues.join(", ") };
+
     const updateData: Record<string, unknown> = { ...data };
     if (entryDate !== undefined) updateData.entryDate = entryDate ? new Date(entryDate) : null;
     if (exitDate !== undefined) updateData.exitDate = exitDate ? new Date(exitDate) : null;
@@ -238,7 +295,11 @@ export async function updateLease(
       action: "UPDATE",
       entity: "Lease",
       entityId: id,
-      details: { updatedFields: Object.keys(parsed.data) },
+      details: {
+        updatedFields: Object.keys(parsed.data),
+        // I14 : valeurs avant/après des champs loyer et indexation.
+        changes: diffTrackedLeaseFields(existing, updateData),
+      },
     });
 
     revalidatePath("/baux");

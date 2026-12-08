@@ -173,6 +173,9 @@ type LeaseData = {
   revisionDateBasis?: string | null;
   revisionCustomMonth?: number | null;
   revisionCustomDay?: number | null;
+  indexationRegime?: string | null;
+  tenantIsSme?: boolean;
+  comparisonIndexMode?: string | null;
   tenantWorksClauses?: string | null;
   entryDate?: string | null;
   exitDate?: string | null;
@@ -291,6 +294,11 @@ export default function ModifierBailPage() {
       revisionDateBasis: (d.revisionDateBasis as "DATE_SIGNATURE" | "DATE_ENTREE" | "PREMIER_JANVIER" | "DATE_PERSONNALISEE") || "DATE_SIGNATURE",
       revisionCustomMonth: d.revisionCustomMonth ? parseInt(d.revisionCustomMonth) : null,
       revisionCustomDay: d.revisionCustomDay ? parseInt(d.revisionCustomDay) : null,
+      indexationRegime:
+        (d.indexationRegime as "LOI_1989" | "ECHELLE_MOBILE" | "REVISION_TRIENNALE" | "CONTRACTUEL") || null,
+      tenantIsSme: d.tenantIsSme === "on",
+      comparisonIndexMode:
+        (d.comparisonIndexMode as "PUBLIE_A_ECHEANCE" | "MEME_TRIMESTRE_A_PARUTION") || null,
       billingTerm:
         (d.billingTerm as "ECHU" | "A_ECHOIR") || undefined,
       paymentFrequency:
@@ -741,6 +749,45 @@ export default function ModifierBailPage() {
                   </div>
                 </>
               )}
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="indexationRegime">Régime d&apos;indexation</Label>
+                <NativeSelect
+                  id="indexationRegime"
+                  name="indexationRegime"
+                  options={[
+                    { value: "", label: "Déduit du type de bail" },
+                    { value: "LOI_1989", label: "Loi 1989 (habitation)" },
+                    { value: "ECHELLE_MOBILE", label: "Clause d'échelle mobile" },
+                    { value: "REVISION_TRIENNALE", label: "Révision triennale" },
+                    { value: "CONTRACTUEL", label: "Contractuel" },
+                  ]}
+                  defaultValue={lease.indexationRegime ?? ""}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="comparisonIndexMode">Indice de comparaison</Label>
+                <NativeSelect
+                  id="comparisonIndexMode"
+                  name="comparisonIndexMode"
+                  options={[
+                    { value: "", label: "Dernier publié à l'échéance (défaut)" },
+                    { value: "MEME_TRIMESTRE_A_PARUTION", label: "Même trimestre N+1, à parution" },
+                  ]}
+                  defaultValue={lease.comparisonIndexMode ?? ""}
+                />
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="tenantIsSme"
+                  name="tenantIsSme"
+                  defaultChecked={lease.tenantIsSme ?? false}
+                  className="h-4 w-4 rounded border-input"
+                />
+                <Label htmlFor="tenantIsSme">Locataire PME (plafond ILC 3,5 % 2022-2024)</Label>
+              </div>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
