@@ -176,13 +176,9 @@ export function RevisionActions({
 
     try {
       const result = await createManualRevision(societyId, {
+        // Montant, échéance et date d'effet calculés côté serveur
+        // (computeRevisionProposal) : l'aperçu ci-dessus reste indicatif.
         leaseId: lease.id,
-        effectiveDate: lease.nextRevisionDate,
-        newIndexValue: preview.indexValue,
-        newIndexQuarter:
-          lease.referenceIndexQuarter && lease.referenceIndexYear
-            ? `${lease.referenceIndexQuarter} ${lease.referenceIndexYear}`
-            : undefined,
       });
 
       setGenerating(null);
@@ -217,13 +213,9 @@ export function RevisionActions({
       }
 
       const result = await createManualRevision(societyId, {
+        // Montant, échéance et date d'effet calculés côté serveur
+        // (computeRevisionProposal) : l'aperçu ci-dessus reste indicatif.
         leaseId: lease.id,
-        effectiveDate: lease.nextRevisionDate,
-        newIndexValue: preview.indexValue,
-        newIndexQuarter:
-          lease.referenceIndexQuarter && lease.referenceIndexYear
-            ? `${lease.referenceIndexQuarter} ${lease.referenceIndexYear}`
-            : undefined,
       });
 
       if (result.success) success++;

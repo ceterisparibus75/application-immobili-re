@@ -38,11 +38,12 @@ export const LEASE_INCLUDE = {
       lastName: true,
     },
   },
+  // Dernière échéance couverte (toute révision, y compris rejetée/renoncée/en
+  // attente) : le calendrier avance sur scheduledDate, pas sur la date d'effet.
   rentRevisions: {
-    where: { isValidated: true },
-    orderBy: { effectiveDate: "desc" as const },
+    orderBy: { scheduledDate: { sort: "desc" as const, nulls: "last" as const } },
     take: 1,
-    select: { effectiveDate: true },
+    select: { effectiveDate: true, scheduledDate: true, status: true },
   },
 } as const;
 

@@ -25,6 +25,9 @@ type RevisionData = {
   newIndexValue: number;
   formula: string | null;
   isValidated: boolean;
+  /** Statut v2 (PROPOSEE / VALIDEE / REJETEE / RENONCEE) */
+  status?: "PROPOSEE" | "VALIDEE" | "REJETEE" | "RENONCEE";
+  rejectionReason?: string | null;
   validatedAt: Date | null;
   notificationSentAt?: Date | null; // optionnel : pas (encore) en BDD, vient de l'audit log si besoin
 };
@@ -88,7 +91,9 @@ export function RentRevisions({
     <div className="divide-y">
       {revisions.map((rev) => {
         const isLoading = loading === rev.id;
-        const isPending = !rev.isValidated;
+        const status = rev.status ?? (rev.isValidated ? "VALIDEE" : "PROPOSEE");
+        const isPending = status === "PROPOSEE";
+        const isClosed = status === "REJETEE" || status === "RENONCEE";
 
         return (
           <div key={rev.id} className="py-3 space-y-1">
@@ -102,6 +107,11 @@ export function RentRevisions({
                     <Badge variant="warning" className="text-xs">
                       <Clock className="h-3 w-3 mr-0.5" />
                       En attente
+                    </Badge>
+                  ) : isClosed ? (
+                    <Badge variant="outline" className="text-xs">
+                      <XCircle className="h-3 w-3 mr-0.5" />
+                      {status === "REJETEE" ? "Rejetée" : "Renoncée"}
                     </Badge>
                   ) : (
                     <Badge variant="success" className="text-xs">
@@ -127,7 +137,11 @@ export function RentRevisions({
               <p className="text-xs text-muted-foreground font-mono">{rev.formula}</p>
             )}
 
-            {!isPending && (
+            {isClosed && rev.rejectionReason && (
+              <p className="text-xs text-muted-foreground">Motif : {rev.rejectionReason}</p>
+            )}
+
+            {status === "VALIDEE" && (
               <div className="flex items-center gap-2 pt-1">
                 <Button
                   variant="outline"

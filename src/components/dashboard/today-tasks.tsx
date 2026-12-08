@@ -65,7 +65,7 @@ async function getTodayTasks(societyId: string | string[]) {
     prisma.rentRevision.findMany({
       where: {
         lease: { societyId: societyFilter, status: "EN_COURS" },
-        isValidated: false,
+        status: "PROPOSEE",
         effectiveDate: { lte: in30days },
       },
       select: {

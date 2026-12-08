@@ -69,6 +69,8 @@ type RevisionData = {
   newIndexValue: number;
   formula: string | null;
   isValidated: boolean;
+  status?: "PROPOSEE" | "VALIDEE" | "REJETEE" | "RENONCEE";
+  rejectionReason?: string | null;
   validatedAt: Date | null;
 };
 

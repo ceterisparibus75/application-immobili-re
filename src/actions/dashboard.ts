@@ -348,7 +348,7 @@ export async function getDashboardAlerts(societyId: string): Promise<DashboardAl
   // ---- 4. Revisions de loyer en attente ----
   const pendingRevisions = await prisma.rentRevision.findMany({
     where: {
-      isValidated: false,
+      status: "PROPOSEE",
       lease: { societyId, status: "EN_COURS" },
     },
     select: {

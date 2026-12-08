@@ -52,13 +52,11 @@ export function LeaseIndexationPanel({
   const [isGenerating, setIsGenerating] = useState(false);
 
   async function handleGenerateRevision() {
-    if (!indexation?.nextRevisionDate || !indexation.referenceIndexValue) return;
+    if (!indexation?.canGenerateRevision) return;
 
     setIsGenerating(true);
     const result = await createManualRevision(societyId, {
       leaseId,
-      effectiveDate: indexation.nextRevisionDate,
-      newIndexValue: indexation.referenceIndexValue,
       newIndexQuarter:
         indexation.referenceIndexQuarter && indexation.referenceIndexYear
           ? `${indexation.referenceIndexQuarter} ${indexation.referenceIndexYear}`
@@ -67,7 +65,11 @@ export function LeaseIndexationPanel({
     setIsGenerating(false);
 
     if (result.success) {
-      toast.success("Révision préparée sur ce bail");
+      toast.success(
+        result.data?.autoValidated
+          ? "Aucune variation d'indice : échéance enregistrée comme traitée"
+          : "Révision préparée sur ce bail",
+      );
       router.refresh();
     } else {
       toast.error(result.error ?? "Impossible de préparer la révision");
@@ -236,11 +238,6 @@ export function LeaseIndexationPanel({
                     )}
                     Préparer la révision
                   </Button>
-                )}
-                {isActive && indexation.canCatchUp && (
-                  <span className="text-xs text-muted-foreground">
-                    Révision en retard : elle sera proposée automatiquement le 1er du mois.
-                  </span>
                 )}
                 <Link href={`/baux/${leaseId}/modifier`}>
                   <Button variant="outline" size="sm" className="gap-1.5">

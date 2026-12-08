@@ -263,6 +263,8 @@ export default async function IndicesPage() {
           newRentHT: true,
           newIndexValue: true,
           isValidated: true,
+          status: true,
+          scheduledDate: true,
           formula: true,
         },
       },
@@ -312,13 +314,18 @@ export default async function IndicesPage() {
   const now = new Date();
   const leasesData = leases
     .map((lease) => {
-      const lastValidated = lease.rentRevisions.find((r) => r.isValidated);
-      const pendingRevision = lease.rentRevisions.find((r) => !r.isValidated);
+      // Dernière échéance traitée (validée, rejetée ou renoncée) : le
+      // calendrier avance sur l'échéance couverte, pas sur la date d'effet.
+      const lastValidated = lease.rentRevisions.find((r) => r.status === "VALIDEE");
+      const lastCoveredDate = lease.rentRevisions
+        .map((r) => r.scheduledDate ?? r.effectiveDate)
+        .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+      const pendingRevision = lease.rentRevisions.find((r) => r.status === "PROPOSEE");
 
       const nextRevisionDate = getNextRevisionDate(
         lease.startDate,
         lease.revisionFrequency ?? 12,
-        lastValidated?.effectiveDate ?? null,
+        lastCoveredDate,
         lease.entryDate,
         lease.revisionDateBasis,
         lease.revisionCustomMonth,
@@ -327,7 +334,7 @@ export default async function IndicesPage() {
       const missedYears = getMissedRevisionsCount(
         lease.startDate,
         lease.revisionFrequency ?? 12,
-        lastValidated?.effectiveDate ?? null,
+        lastCoveredDate,
         lease.entryDate,
         lease.revisionDateBasis,
         lease.revisionCustomMonth,

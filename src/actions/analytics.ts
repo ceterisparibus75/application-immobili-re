@@ -241,7 +241,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     _sum: { managementFeeTTC: true },
   });
   const pendingRevisionCountPromise = prisma.rentRevision.count({
-    where: { isValidated: false, lease: { societyId: { in: societyIds }, status: "EN_COURS" } },
+    where: { status: "PROPOSEE", lease: { societyId: { in: societyIds }, status: "EN_COURS" } },
   });
   const activeUnmanagedLeasesForIssuePromise = prisma.lease.findMany({
     where: {

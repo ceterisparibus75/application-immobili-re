@@ -208,7 +208,7 @@ export default async function BailDetailPage({
           startDate={lease.startDate}
           endDate={lease.endDate}
           now={nowMs}
-          rentRevisions={(lease.rentRevisions ?? []).map((r) => ({
+          rentRevisions={(lease.rentRevisions ?? []).filter((r) => r.status === "VALIDEE").map((r) => ({
             effectiveDate: r.effectiveDate,
           }))}
           rentSteps={(lease.rentSteps ?? []).map((s) => ({
