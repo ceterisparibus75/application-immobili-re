@@ -253,6 +253,27 @@ describe("classification du tableau de bord", () => {
     ).toEqual([]);
   });
 
+  it("motif du dernier contrôle : compté seulement s'il est toujours d'actualité", () => {
+    const blocked = { isDue: true, blockReason: { code: "BASE_QUARTER_MISSING" as const, message: "" }, pendingRevision: null };
+    expect(classifyIndexationRow({ ...base, proposal: blocked, checkError: "BASE_QUARTER_MISSING: absent" })).toContain("CHECK_ERROR");
+    // Bail corrigé depuis le dernier contrôle
+    expect(
+      classifyIndexationRow({ ...base, proposal: { isDue: true, blockReason: null, pendingRevision: null }, checkError: "BASE_QUARTER_MISSING: absent" }),
+    ).toEqual(["TO_PREPARE"]);
+    // Attente INSEE : compteur dédié
+    expect(
+      classifyIndexationRow({
+        ...base,
+        proposal: { isDue: true, blockReason: { code: "INDEX_NOT_PUBLISHED", message: "" }, pendingRevision: null },
+        checkError: "INDEX_NOT_PUBLISHED: attente",
+      }),
+    ).toEqual(["AWAITING_INSEE"]);
+    // Erreur technique : toujours signalée
+    expect(classifyIndexationRow({ ...base, proposal: { isDue: false, blockReason: null, pendingRevision: null }, checkError: "ERROR: timeout" })).toEqual([
+      "CHECK_ERROR",
+    ]);
+  });
+
   it("compte les catégories et lit le filtre d'URL", () => {
     const counts = summarizeIndexationCategories([{ categories: ["TO_PREPARE", "INTEGRITY"] }, { categories: ["INTEGRITY"] }]);
     expect(counts.TO_PREPARE).toBe(1);
