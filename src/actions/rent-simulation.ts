@@ -1,0 +1,120 @@
+"use server";
+
+import { prisma } from "@/lib/prisma";
+import { ForbiddenError } from "@/lib/permissions";
+import type { ActionResult } from "@/actions/society";
+import type { IndexationRegime } from "@/generated/prisma/client";
+import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
+import { getIndicesForType, loadLeaseRevisionProposal } from "@/lib/rent-revision-loader";
+import { parseIndexQuarter, resolveCapTerritory, startOfDay } from "@/lib/rent-revision-proposal";
+import {
+  averageAnnualIndexVariation,
+  isCommercialRegime,
+  simulateRentIndexation,
+  type RentSimulationResult,
+} from "@/lib/rent-simulation";
+import { rentSimulationSchema, type RentSimulationRequest } from "@/validations/rent-simulation";
+
+export type LeaseRentSimulation = {
+  regime: IndexationRegime;
+  indexType: string;
+  isCommercial: boolean;
+  startRentHT: number;
+  lastFixationRentHT: number | null;
+  frequencyMonths: number;
+  years: number;
+  /** Hypothèse retenue (%/an) */
+  annualVariationPct: number;
+  /** Hypothèse par défaut et son origine */
+  defaultVariationPct: number;
+  defaultVariationSource: "INDEX_AVERAGE" | "FIXED_RATE" | "FALLBACK";
+  frozen: boolean;
+  result: RentSimulationResult;
+};
+
+/** Variation par défaut sans historique d'indice exploitable. */
+const FALLBACK_VARIATION_PCT = 2;
+
+/**
+ * Simulation du loyer sur N années pour un bail indexé. Lecture seule ; le
+ * calcul est fait côté serveur (règles du service unique de révision).
+ */
+export async function getLeaseRentSimulation(
+  societyId: string,
+  input: RentSimulationRequest,
+): Promise<ActionResult<LeaseRentSimulation>> {
+  try {
+    await requireSocietyActionContext(societyId, "LECTURE");
+    const parsed = rentSimulationSchema.safeParse(input);
+    if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+
+    const now = new Date();
+    const loaded = await loadLeaseRevisionProposal(prisma, societyId, parsed.data.leaseId, { now });
+    if (!loaded) return { success: false, error: "Bail introuvable" };
+    const { lease, proposal } = loaded;
+    if (!lease.indexType) return { success: false, error: "Ce bail n'a pas de clause d'indexation" };
+
+    const baseQuarter = parseIndexQuarter(lease.baseIndexQuarter)?.quarter ?? null;
+    let defaultVariationPct: number;
+    let defaultVariationSource: LeaseRentSimulation["defaultVariationSource"];
+    if (lease.indexType === "POURCENTAGE_FIXE") {
+      defaultVariationPct = lease.fixedAnnualIndexationRate ?? 0;
+      defaultVariationSource = "FIXED_RATE";
+    } else {
+      const indices = await getIndicesForType(prisma, lease.indexType);
+      const avg = averageAnnualIndexVariation(indices, baseQuarter, 3);
+      defaultVariationPct = avg ?? FALLBACK_VARIATION_PCT;
+      defaultVariationSource = avg === null ? "FALLBACK" : "INDEX_AVERAGE";
+    }
+
+    const pending = proposal.pendingRevision;
+    const startRentHT = pending ? pending.newRentHT : lease.currentRentHT;
+    // Une échéance due non préparée est projetée à aujourd'hui.
+    const firstRevisionDate =
+      !pending && proposal.isDue
+        ? startOfDay(now)
+        : (proposal.nextScheduledDate ?? proposal.scheduledDate ?? startOfDay(now));
+    const annualVariationPct = parsed.data.annualVariationPct ?? defaultVariationPct;
+    const frozen = proposal.blockReason?.code === "DPE_FREEZE";
+
+    const result = simulateRentIndexation({
+      regime: proposal.regime,
+      indexType: lease.indexType,
+      startRentHT,
+      lastFixationRentHT: lease.baseRentHT,
+      firstRevisionDate,
+      frequencyMonths: proposal.frequencyMonths,
+      baseQuarter,
+      tenantIsSme: Boolean(lease.tenantIsSme),
+      territory: resolveCapTerritory(lease.lot?.building?.postalCode),
+      annualVariationPct,
+      years: parsed.data.years,
+      now,
+      frozen,
+      uncappedTargetRentHT: parsed.data.uncappedTargetRentHT ?? null,
+    });
+
+    return {
+      success: true,
+      data: {
+        regime: proposal.regime,
+        indexType: lease.indexType,
+        isCommercial: isCommercialRegime(proposal.regime),
+        startRentHT,
+        lastFixationRentHT: lease.baseRentHT,
+        frequencyMonths: proposal.frequencyMonths,
+        years: parsed.data.years,
+        annualVariationPct,
+        defaultVariationPct,
+        defaultVariationSource,
+        frozen,
+        result,
+      },
+    };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[getLeaseRentSimulation]", error);
+    return { success: false, error: "Erreur lors de la simulation" };
+  }
+}

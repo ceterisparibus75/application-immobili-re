@@ -244,6 +244,8 @@ export type LeaseDetailTabsProps = {
   documents: DocumentsData;
   indexation: LeaseIndexationOverview | null;
   rentValuationSlot: React.ReactNode;
+  /** Simulateur d'indexation (baux indexés) */
+  simulationSlot?: React.ReactNode;
 };
 
 // ─── Constantes d'affichage ────────────────────────────────────────────────────
@@ -275,6 +277,7 @@ export function LeaseDetailTabs({
   documents,
   indexation,
   rentValuationSlot,
+  simulationSlot,
 }: LeaseDetailTabsProps) {
   return (
     <Tabs defaultValue="contrat" className="w-full">
@@ -452,6 +455,8 @@ export function LeaseDetailTabs({
           indexation={indexation}
           isActive={isActive}
         />
+
+        {simulationSlot}
 
         {/* Paliers de loyer */}
         <Card>

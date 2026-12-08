@@ -1,6 +1,8 @@
 import { getLeaseById, getLeaseFinancialSummary, getLeaseDocuments } from "@/actions/lease";
 import { getActiveTenants } from "@/actions/tenant";
 import { getLeaseIndexationOverview } from "@/actions/rent-revision";
+import { getLeaseRentSimulation } from "@/actions/rent-simulation";
+import { RentSimulator } from "@/components/revisions/rent-simulator";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -135,12 +137,13 @@ export default async function BailDetailPage({
 
   if (!societyId) redirect("/societes");
 
-  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants] = await Promise.all([
+  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult] = await Promise.all([
     getLeaseById(societyId, id),
     getLeaseFinancialSummary(societyId, id),
     getLeaseDocuments(societyId, id),
     getLeaseIndexationOverview(societyId, id),
     getActiveTenants(societyId),
+    getLeaseRentSimulation(societyId, { leaseId: id, years: 3 }),
   ]);
   if (!lease) notFound();
 
@@ -324,6 +327,15 @@ export default async function BailDetailPage({
             indexation={indexationResult.success && indexationResult.data ? indexationResult.data : null}
             rentValuationSlot={
               <RentValuationPanelWrapper leaseId={lease.id} societyId={societyId} />
+            }
+            simulationSlot={
+              lease.indexType ? (
+                <RentSimulator
+                  societyId={societyId}
+                  leaseId={lease.id}
+                  initial={simulationResult.success && simulationResult.data ? simulationResult.data : null}
+                />
+              ) : null
             }
           />
         </div>
