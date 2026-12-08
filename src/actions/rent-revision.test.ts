@@ -283,20 +283,20 @@ describe("validateRevision", () => {
 describe("rejectRevision", () => {
   it("erreur si non authentifié", async () => {
     mockUnauthenticated()
-    expect((await rejectRevision(SOCIETY_ID, VALID_CUID)).error).toBe("Non authentifié")
+    expect((await rejectRevision(SOCIETY_ID, VALID_CUID, "Motif")).error).toBe("Non authentifié")
   })
 
   it("erreur Zod si identifiant invalide", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    expect((await rejectRevision(SOCIETY_ID, "bad")).success).toBe(false)
+    expect((await rejectRevision(SOCIETY_ID, "bad", "Motif")).success).toBe(false)
   })
 
   it("erreur si introuvable ou déjà validée", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.rentRevision.findFirst.mockResolvedValue(null)
-    expect((await rejectRevision(SOCIETY_ID, VALID_CUID)).error).toBe("Révision introuvable")
+    expect((await rejectRevision(SOCIETY_ID, VALID_CUID, "Motif")).error).toBe("Révision introuvable")
     prismaMock.rentRevision.findFirst.mockResolvedValue(pendingRevision({ status: "VALIDEE" }) as never)
-    expect((await rejectRevision(SOCIETY_ID, VALID_CUID)).error).toBe("Impossible de rejeter une révision déjà validée")
+    expect((await rejectRevision(SOCIETY_ID, VALID_CUID, "Motif")).error).toBe("Impossible de rejeter une révision déjà validée")
   })
 
   it("I1 : passe au statut REJETEE (plus de suppression), motif et montants tracés", async () => {
@@ -322,12 +322,21 @@ describe("rejectRevision", () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.rentRevision.findFirst.mockResolvedValue(pendingRevision() as never)
     prismaMock.rentRevision.updateMany.mockResolvedValue({ count: 0 })
-    expect((await rejectRevision(SOCIETY_ID, VALID_CUID)).error).toBe("Cette révision a déjà été traitée")
+    expect((await rejectRevision(SOCIETY_ID, VALID_CUID, "Motif")).error).toBe("Cette révision a déjà été traitée")
   })
 
   it("rôle insuffisant", async () => {
     mockAuthSession(UserRole.LECTURE)
-    expect((await rejectRevision(SOCIETY_ID, VALID_CUID)).success).toBe(false)
+    expect((await rejectRevision(SOCIETY_ID, VALID_CUID, "Motif")).success).toBe(false)
+  })
+
+  it("motif obligatoire : vide ou blanc refusé sans écriture", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    expect((await rejectRevision(SOCIETY_ID, VALID_CUID, "   ")).error).toBe("Le motif du rejet est obligatoire")
+    expect((await rejectRevision(SOCIETY_ID, VALID_CUID, null as unknown as string)).error).toBe(
+      "Le motif du rejet est obligatoire",
+    )
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
   })
 })
 
@@ -343,10 +352,16 @@ describe("renounceRevision", () => {
     )
   })
 
+  it("motif obligatoire", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    expect((await renounceRevision(SOCIETY_ID, VALID_CUID, "")).error).toBe("Le motif de la renonciation est obligatoire")
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
+  })
+
   it("refuse une révision déjà rejetée", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.rentRevision.findFirst.mockResolvedValue(pendingRevision({ status: "REJETEE" }) as never)
-    expect((await renounceRevision(SOCIETY_ID, VALID_CUID)).error).toBe("Cette révision a déjà été traitée")
+    expect((await renounceRevision(SOCIETY_ID, VALID_CUID, "Motif")).error).toBe("Cette révision a déjà été traitée")
   })
 })
 
