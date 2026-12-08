@@ -172,7 +172,7 @@ export default async function IndicesPage({
             </CardContent>
           </Card>
 
-          <RevisionCalendarCard calendar={calendar} />
+          <RevisionCalendarCard calendar={calendar} now={now} />
 
           <GapAnalysisCard rows={rows} />
         </>
