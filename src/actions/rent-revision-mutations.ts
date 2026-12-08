@@ -36,7 +36,7 @@ import {
   proposalToRevisionData,
 } from "@/lib/rent-revision-loader";
 import {
-  buildRevisionLetterData,
+  buildRevisionLetterDataWithLogo,
   loadRevisionLetterRecord,
   storeRevisionLetter,
 } from "@/lib/revision-letter-server";
@@ -559,7 +559,7 @@ export async function sendRevisionNotification(
     if (!to) return { success: false, error: "Aucune adresse email pour ce locataire" };
 
     const now = new Date();
-    const letter = buildRevisionLetterData(revision, now);
+    const letter = await buildRevisionLetterDataWithLogo(revision, now);
     const { renderRevisionLetterPdf, revisionLetterFileName } = await import("@/lib/revision-letter-pdf");
     const pdfBuffer = await renderRevisionLetterPdf(letter);
     const fileName = revisionLetterFileName(letter);

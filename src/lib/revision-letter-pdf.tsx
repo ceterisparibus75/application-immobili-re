@@ -1,4 +1,4 @@
-import { Document, Page, View, Text, StyleSheet, renderToBuffer, type DocumentProps } from "@react-pdf/renderer";
+import { Document, Page, View, Text, Image, StyleSheet, renderToBuffer, type DocumentProps } from "@react-pdf/renderer";
 import React, { type ReactElement } from "react";
 import { buildStorageFileName } from "@/lib/storage-path";
 import { buildRevisionLetterContent, fmtDateFr, type RevisionLetterData } from "@/lib/revision-letter";
@@ -13,6 +13,7 @@ const s = StyleSheet.create({
   headerRow: { flexDirection: "row", marginBottom: 28 },
   emitter: { flex: 1, paddingRight: 16 },
   recipient: { width: 210, paddingTop: 40 },
+  logo: { maxHeight: 60, maxWidth: 160, marginBottom: 8, objectFit: "contain" },
   companyName: { fontSize: 12, fontFamily: "Helvetica-Bold", marginBottom: 2 },
   bold: { fontFamily: "Helvetica-Bold" },
   small: { fontSize: 8.5, color: GRAY },
@@ -46,6 +47,10 @@ export function RevisionLetterPdf({ data }: { data: RevisionLetterData }) {
       <Page size="A4" style={s.page}>
         <View style={s.headerRow}>
           <View style={s.emitter}>
+            {soc.logoDataUrl ? (
+              // eslint-disable-next-line jsx-a11y/alt-text -- Image @react-pdf (pas de balise HTML)
+              <Image src={soc.logoDataUrl} style={s.logo} />
+            ) : null}
             <Text style={s.companyName}>{soc.name}</Text>
             {soc.addressLines.map((l) => (
               <Text key={l} style={s.small}>{l}</Text>
