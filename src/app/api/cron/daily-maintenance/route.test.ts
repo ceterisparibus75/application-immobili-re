@@ -39,7 +39,7 @@ describe("GET /api/cron/daily-maintenance", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toMatchObject({ success: true, executed: 8, failed: 0 });
+    expect(body).toMatchObject({ success: true, executed: 10, failed: 0 });
     expect(fetch).toHaveBeenCalledWith(new URL("/api/cron/generate-drafts", "http://localhost/api/cron/daily-maintenance"), {
       method: "GET",
       headers: {
@@ -56,6 +56,13 @@ describe("GET /api/cron/daily-maintenance", () => {
     expect(tasks).toContain("/api/cron/generate-drafts");
     expect(tasks).toContain("/api/cron/invoice-reminder");
     expect(tasks).toContain("/api/cron/insurance-reminder");
+    expect(tasks).toContain("/api/cron/sync-indices");
+    expect(tasks).toContain("/api/cron/rent-revisions");
+  });
+
+  it("synchronise les indices et detecte les revisions tous les jours", () => {
+    const tasks = getDueCronTasks(new Date("2026-12-23T08:15:00.000Z")).map((task) => task.path);
+
     expect(tasks).toContain("/api/cron/sync-indices");
     expect(tasks).toContain("/api/cron/rent-revisions");
   });
@@ -83,7 +90,7 @@ describe("GET /api/cron/daily-maintenance", () => {
     const body = await response.json();
 
     expect(response.status).toBe(207);
-    expect(body).toMatchObject({ success: false, executed: 8, failed: 1 });
-    expect(fetch).toHaveBeenCalledTimes(8);
+    expect(body).toMatchObject({ success: false, executed: 10, failed: 1 });
+    expect(fetch).toHaveBeenCalledTimes(10);
   });
 });
