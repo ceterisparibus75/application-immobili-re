@@ -9,8 +9,11 @@
 // la validation d'une révision, y compris quand celle-ci prend effet plus tard
 // (ex. effet 01/01 validée en décembre) : il ne doit donc être utilisé que
 // pour les périodes postérieures à la dernière révision validée.
+//
+// Dates : comparaisons en jours calendaires Europe/Paris (M3, src/lib/paris-date.ts).
 
 import { prisma } from "@/lib/prisma";
+import { formatDateFr, parisDaysBetween, toParisDay } from "@/lib/paris-date";
 
 export type RentStepLike = { startDate: Date; endDate: Date | null; rentHT: number };
 
@@ -51,8 +54,9 @@ export function resolveRentFromRevisions(
     (a, b) => new Date(b.effectiveDate).getTime() - new Date(a.effectiveDate).getTime()
   );
   let rent = currentRentHT;
+  const day = toParisDay(date).getTime();
   for (const revision of sortedDesc) {
-    if (new Date(revision.effectiveDate).getTime() > date.getTime()) {
+    if (toParisDay(new Date(revision.effectiveDate)).getTime() > day) {
       rent = revision.previousRentHT;
     } else {
       break;
@@ -89,9 +93,9 @@ export function computeRentForPeriod(
 ): number {
   // Utiliser entryDate (prise en jouissance) si disponible, sinon startDate (signature)
   const effectiveStart = entryDate ?? startDate;
-  const start = new Date(effectiveStart);
+  const start = toParisDay(new Date(effectiveStart));
   start.setDate(1);
-  const now = new Date(referenceDate);
+  const now = toParisDay(new Date(referenceDate));
   now.setDate(1);
   const monthsSinceStart =
     (now.getFullYear() - start.getFullYear()) * 12 +
@@ -104,8 +108,8 @@ export function computeRentForPeriod(
       (a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime()
     );
     for (const step of byStartDesc) {
-      const stepStart = new Date(step.startDate);
-      const stepEnd = step.endDate ? new Date(step.endDate) : null;
+      const stepStart = toParisDay(new Date(step.startDate));
+      const stepEnd = step.endDate ? toParisDay(new Date(step.endDate)) : null;
       if (now >= stepStart && (!stepEnd || now <= stepEnd)) {
         return step.rentHT;
       }
@@ -154,18 +158,20 @@ export function computeRevisionProrata(
   separator: string = "—"
 ): RevisionProrataResult | null {
   if (!revisions || revisions.length === 0) return null;
+  const startDay = toParisDay(periodStart).getTime();
+  const endDay = toParisDay(periodEnd).getTime();
   const revision = [...revisions]
     .filter((r) => {
-      const t = new Date(r.effectiveDate).getTime();
-      return t > periodStart.getTime() && t <= periodEnd.getTime();
+      const t = toParisDay(new Date(r.effectiveDate)).getTime();
+      return t > startDay && t <= endDay;
     })
     .sort((a, b) => new Date(a.effectiveDate).getTime() - new Date(b.effectiveDate).getTime())[0];
 
   if (!revision) return null;
 
   const effectiveDate = new Date(revision.effectiveDate);
-  const totalDays = Math.round((periodEnd.getTime() - periodStart.getTime()) / 86400000) + 1;
-  const daysBefore = Math.round((effectiveDate.getTime() - periodStart.getTime()) / 86400000);
+  const totalDays = parisDaysBetween(periodStart, periodEnd) + 1;
+  const daysBefore = parisDaysBetween(periodStart, effectiveDate);
   const daysAfter = totalDays - daysBefore;
 
   if (daysBefore <= 0 || daysAfter <= 0) return null;
@@ -174,7 +180,7 @@ export function computeRevisionProrata(
   const newRentHT = Math.round(revision.newRentHT * daysAfter / totalDays * 100) / 100;
   const oldVAT = Math.round(oldRentHT * vatRate / 100 * 100) / 100;
   const newVAT = Math.round(newRentHT * vatRate / 100 * 100) / 100;
-  const effDateStr = effectiveDate.toLocaleDateString("fr-FR");
+  const effDateStr = formatDateFr(effectiveDate);
 
   return {
     rentHT: oldRentHT + newRentHT,
