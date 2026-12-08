@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+export const DPE_CLASSES = ["A", "B", "C", "D", "E", "F", "G"] as const;
+
+/** Classe DPE A–G (vide → null), utilisée pour le gel des loyers F/G. */
+export const dpeClassSchema = z.preprocess(
+  (v) => (typeof v === "string" ? (v.trim() === "" ? null : v.trim().toUpperCase()) : v),
+  z.enum(DPE_CLASSES, { errorMap: () => ({ message: "Classe DPE invalide (A à G)" }) }).nullable().optional(),
+);
+
 export const createLotSchema = z.object({
   buildingId: z.string().cuid(),
   number: z.string().min(1, "Le numero de lot est requis").max(50),
@@ -23,6 +31,7 @@ export const createLotSchema = z.object({
   fiscalRegime: z.enum(["MICRO_FONCIER", "REEL_FONCIER", "LMNP_MICRO_BIC", "LMNP_REEL", "LMP", "MEUBLE_TOURISME"]).optional().or(z.literal("")),
   marketRentValue: z.coerce.number().min(0).optional().nullable(),
   currentRent: z.coerce.number().min(0).optional().nullable(),
+  dpeClass: dpeClassSchema,
 });
 
 export const updateLotSchema = createLotSchema.partial().extend({

@@ -33,6 +33,7 @@ type Lot = {
   status: string;
   marketRentValue: number | null;
   currentRent: number | null;
+  dpeClass?: string | null;
 };
 
 export default function ModifierLotPage() {
@@ -93,6 +94,8 @@ export default function ModifierLotPage() {
       status: data.status as "OCCUPE" | "VACANT" | "EN_TRAVAUX" | "RESERVE",
       marketRentValue: data.marketRentValue ? parseFloat(data.marketRentValue) : undefined,
       currentRent: data.currentRent ? parseFloat(data.currentRent) : undefined,
+      // Valeur issue du select A–G (ou vide) ; revalidée par dpeClassSchema côté serveur.
+      dpeClass: (data.dpeClass || null) as "A" | "B" | "C" | "D" | "E" | "F" | "G" | null,
     });
 
     setIsLoading(false);
@@ -263,6 +266,21 @@ export default function ModifierLotPage() {
                   defaultValue={lot.currentRent ?? ""}
                 />
               </div>
+            </div>
+            <div className="space-y-2 md:w-1/2">
+              <Label htmlFor="dpeClass">Classe DPE (logement)</Label>
+              <NativeSelect
+                id="dpeClass"
+                name="dpeClass"
+                options={[
+                  { value: "", label: "Non renseignée (déduite du diagnostic DPE)" },
+                  ...["A", "B", "C", "D", "E", "F", "G"].map((c) => ({ value: c, label: c })),
+                ]}
+                defaultValue={lot.dpeClass ?? ""}
+              />
+              <p className="text-xs text-muted-foreground">
+                Classes F et G : loyer gelé (aucune révision possible depuis le 24/08/2022).
+              </p>
             </div>
             <Separator />
             <div className="space-y-2">
