@@ -791,6 +791,8 @@ export async function validateBatchInvoices(
     const drafts = await prisma.invoice.findMany({
       where: { id: { in: invoiceIds }, societyId, status: "BROUILLON" },
       select: { id: true, invoiceNumber: true, invoiceType: true },
+      // Numéros attribués dans l'ordre de création des brouillons (ordre stable et lisible).
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
 
     // Validation séquentielle — chaque facture reçoit un numéro unique dans l'ordre

@@ -809,7 +809,10 @@ describe("createCreditNote", () => {
       dueDate: "2025-02-28",
     });
     expect(result.success).toBe(true);
-    expect(result.data?.invoiceNumber).toBe("AV-2025-001");
+    const data = prismaMock.invoice.create.mock.calls[0]![0].data as Record<string, unknown>;
+    expect(data).toMatchObject({ invoiceType: "AVOIR", status: "BROUILLON" });
+    expect(data.invoiceNumber).toBeUndefined();
+    expect(mockGetNextCreditNoteNumber).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur si validation Zod échoue (originalInvoiceId invalide)", async () => {
@@ -1218,10 +1221,13 @@ describe("createCreditNotesBatch", () => {
 
     const r = await createCreditNotesBatch(SOCIETY_ID, { invoiceIds: [INVOICE_ID, ID2], dueDate: "2026-12-10", reason: "Erreur" });
     expect(r.success).toBe(true);
-    expect(r.data?.crees).toEqual([{ id: "avoir-1", invoiceNumber: "AV-2025-001", pour: "FAC-1" }]);
+    expect(r.data?.crees).toEqual([{ id: "avoir-1", pour: "FAC-1" }]);
     expect(r.data?.ecartees).toEqual([{ invoiceNumber: "FAC-2", motif: "Avoir déjà émis (AV-9)" }]);
     const data = prismaMock.invoice.create.mock.calls[0]![0].data as Record<string, unknown>;
     expect(data).toMatchObject({ invoiceType: "AVOIR", status: "BROUILLON", creditNoteForId: INVOICE_ID, totalTTC: -800 });
+    // Le brouillon ne consomme aucun numéro d'avoir : il est attribué à la validation (pas de trou).
+    expect(data.invoiceNumber).toBeUndefined();
+    expect(mockGetNextCreditNoteNumber).not.toHaveBeenCalled();
   });
 
   it("écarte avoirs, brouillons et factures annulées sans rien créer", async () => {

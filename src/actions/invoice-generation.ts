@@ -23,7 +23,6 @@ import {
 } from "@/lib/action-society";
 import {
   computeLines,
-  getNextCreditNoteNumber,
   computePeriodDates,
   computeIssueDueDate,
   computeRentForPeriod,
@@ -1016,7 +1015,7 @@ const createCreditNotesBatchSchema = z.object({
 export async function createCreditNotesBatch(
   societyId: string,
   input: { invoiceIds: string[]; dueDate: string; reason?: string | null }
-): Promise<ActionResult<{ crees: { id: string; invoiceNumber: string; pour: string | null }[]; ecartees: { invoiceNumber: string | null; motif: string }[] }>> {
+): Promise<ActionResult<{ crees: { id: string; pour: string | null }[]; ecartees: { invoiceNumber: string | null; motif: string }[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
     const parsed = createCreditNotesBatchSchema.safeParse(input);
@@ -1029,7 +1028,7 @@ export async function createCreditNotesBatch(
       include: { lines: true, creditNotes: { select: { invoiceNumber: true }, take: 1 } },
       orderBy: { invoiceNumber: "asc" },
     });
-    const crees: { id: string; invoiceNumber: string; pour: string | null }[] = [];
+    const crees: { id: string; pour: string | null }[] = [];
     const ecartees: { invoiceNumber: string | null; motif: string }[] = [];
     // Factures d'une autre société ou introuvables : écartées sans révéler leur existence.
     const trouvees = new Set(originals.map((o) => o.id));
@@ -1039,20 +1038,19 @@ export async function createCreditNotesBatch(
       if (original.invoiceType === "AVOIR") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "C’est déjà un avoir" }); continue; }
       if (original.status === "BROUILLON") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "Facture en brouillon : à supprimer plutôt qu’à annuler par avoir" }); continue; }
       if (original.status === "ANNULEE") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "Facture déjà annulée" }); continue; }
-      if (original.creditNotes.length) { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: `Avoir déjà émis (${original.creditNotes[0]!.invoiceNumber})` }); continue; }
+      if (original.creditNotes.length) { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: `Avoir déjà émis (${original.creditNotes[0]!.invoiceNumber ?? "brouillon"})` }); continue; }
       try {
         const creditNote = await prisma.$transaction(async (tx) => {
           // Contrôle repris dans la transaction : un avoir créé entre-temps (autre onglet, autre utilisateur) bloque.
           const deja = await tx.invoice.findFirst({ where: { creditNoteForId: original.id }, select: { invoiceNumber: true } });
-          if (deja) throw new Error(`Avoir déjà émis (${deja.invoiceNumber})`);
-          const invoiceNumber = await getNextCreditNoteNumber(societyId, tx);
+          if (deja) throw new Error(`Avoir déjà émis (${deja.invoiceNumber ?? "brouillon"})`);
+          // Pas de numéro au brouillon : il est attribué à la validation (séquence continue, sans trou).
           return tx.invoice.create({
             data: {
               societyId,
               tenantId: original.tenantId,
               leaseId: original.leaseId,
               creditNoteForId: original.id,
-              invoiceNumber,
               invoiceType: "AVOIR",
               status: "BROUILLON",
               issueDate: new Date(),
@@ -1073,9 +1071,9 @@ export async function createCreditNotesBatch(
         });
         await createAuditLog({
           societyId, userId: context.userId, action: "CREATE", entity: "Invoice", entityId: creditNote.id,
-          details: { invoiceNumber: creditNote.invoiceNumber, creditNoteFor: original.invoiceNumber, reason: parsed.data.reason, lot: true },
+          details: { creditNoteFor: original.invoiceNumber, reason: parsed.data.reason, lot: true },
         });
-        crees.push({ id: creditNote.id, invoiceNumber: creditNote.invoiceNumber!, pour: original.invoiceNumber });
+        crees.push({ id: creditNote.id, pour: original.invoiceNumber });
       } catch (e) {
         ecartees.push({ invoiceNumber: original.invoiceNumber, motif: e instanceof Error && e.message.startsWith("Avoir déjà") ? e.message : "Erreur lors de l’émission de l’avoir" });
         if (!(e instanceof Error && e.message.startsWith("Avoir déjà"))) console.error("[createCreditNotesBatch]", original.id, e);
@@ -1097,7 +1095,7 @@ export async function createCreditNotesBatch(
 export async function createCreditNote(
   societyId: string,
   input: CreateCreditNoteInput
-): Promise<ActionResult<{ id: string; invoiceNumber: string }>> {
+): Promise<ActionResult<{ id: string; invoiceNumber: string | null }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -1123,7 +1121,7 @@ export async function createCreditNote(
     if (existingCreditNote) {
       return {
         success: false,
-        error: `Un avoir existe déjà pour cette facture (${existingCreditNote.invoiceNumber})`,
+        error: `Un avoir existe déjà pour cette facture (${existingCreditNote.invoiceNumber ?? "brouillon"})`,
       };
     }
 
@@ -1137,15 +1135,15 @@ export async function createCreditNote(
       totalTTC: -l.totalTTC,
     }));
 
+    // Brouillon sans numéro : le numéro d'avoir est attribué à la validation. En numéroter le
+    // brouillon consommait un numéro, puis la validation en prenait un second : la séquence avait un trou.
     const creditNote = await prisma.$transaction(async (tx) => {
-      const invoiceNumber = await getNextCreditNoteNumber(societyId, tx);
       return tx.invoice.create({
         data: {
           societyId,
           tenantId: original.tenantId,
           leaseId: original.leaseId,
           creditNoteForId: original.id,
-          invoiceNumber,
           invoiceType: "AVOIR",
           status: "BROUILLON",
           issueDate: new Date(),
@@ -1176,7 +1174,7 @@ export async function createCreditNote(
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${original.id}`);
 
-    return { success: true, data: { id: creditNote.id, invoiceNumber: creditNote.invoiceNumber! } };
+    return { success: true, data: { id: creditNote.id, invoiceNumber: creditNote.invoiceNumber } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError)
       return { success: false, error: error.message };
