@@ -54,6 +54,7 @@ import {
   generateInvoiceFromLease,
   generateBatchInvoices,
   createCreditNote,
+  createCreditNotesBatch,
 } from "./invoice-generation";
 
 const SOCIETY_ID = "clh3x2z4k0001qh8g7z1y2v3t";
@@ -1188,5 +1189,49 @@ describe("generateBatchInvoices — branches restantes", () => {
     expect(result.success).toBe(true);
     expect(result.data?.errors).toHaveLength(1);
     expect(result.data?.errors[0]).toContain("Erreur inconnue");
+  });
+});
+
+// ── createCreditNotesBatch (avoirs par lot, 10/12/2026) ───────────────
+
+describe("createCreditNotesBatch", () => {
+  const ID2 = "clh3x2z4k0009qh8g7z1y2v3t";
+  const facture = (o: Record<string, unknown>) => ({
+    invoiceType: "APPEL_LOYER", status: "EN_RETARD", totalHT: 800, totalVAT: 0, totalTTC: 800, periodStart: null, periodEnd: null,
+    tenantId: TENANT_ID, leaseId: null, creditNotes: [],
+    lines: [{ label: "Loyer", quantity: 1, unitPrice: 800, vatRate: 0, totalHT: 800, totalVAT: 0, totalTTC: 800 }], ...o,
+  });
+
+  it("refuse une sélection vide", async () => {
+    const r = await createCreditNotesBatch(SOCIETY_ID, { invoiceIds: [], dueDate: "2026-12-10" });
+    expect(r.success).toBe(false);
+  });
+
+  it("crée un avoir par facture éligible et écarte les autres avec leur motif", async () => {
+    prismaMock.invoice.findMany.mockResolvedValue([
+      facture({ id: INVOICE_ID, invoiceNumber: "FAC-1" }),
+      facture({ id: ID2, invoiceNumber: "FAC-2", creditNotes: [{ invoiceNumber: "AV-9" }] }),
+    ] as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.create.mockResolvedValue({ id: "avoir-1", invoiceNumber: "AV-2025-001" } as never);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
+
+    const r = await createCreditNotesBatch(SOCIETY_ID, { invoiceIds: [INVOICE_ID, ID2], dueDate: "2026-12-10", reason: "Erreur" });
+    expect(r.success).toBe(true);
+    expect(r.data?.crees).toEqual([{ id: "avoir-1", invoiceNumber: "AV-2025-001", pour: "FAC-1" }]);
+    expect(r.data?.ecartees).toEqual([{ invoiceNumber: "FAC-2", motif: "Avoir déjà émis (AV-9)" }]);
+    const data = prismaMock.invoice.create.mock.calls[0]![0].data as Record<string, unknown>;
+    expect(data).toMatchObject({ invoiceType: "AVOIR", status: "BROUILLON", creditNoteForId: INVOICE_ID, totalTTC: -800 });
+  });
+
+  it("écarte avoirs, brouillons et factures annulées sans rien créer", async () => {
+    prismaMock.invoice.findMany.mockResolvedValue([
+      facture({ id: INVOICE_ID, invoiceNumber: "AV-1", invoiceType: "AVOIR" }),
+      facture({ id: ID2, invoiceNumber: null, status: "BROUILLON" }),
+    ] as never);
+    const r = await createCreditNotesBatch(SOCIETY_ID, { invoiceIds: [INVOICE_ID, ID2], dueDate: "2026-12-10" });
+    expect(r.data?.crees).toHaveLength(0);
+    expect(r.data?.ecartees.map((e) => e.motif)).toEqual(["C’est déjà un avoir", "Facture en brouillon : à supprimer plutôt qu’à annuler par avoir"]);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 });

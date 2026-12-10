@@ -376,6 +376,7 @@ export function FacturationTabs({
               itemLabel="facture"
               itemLabelPlural="factures"
               enableBulkDownload
+              creditNoteSocietyId={societyId}
             />
           )}
         </div>
