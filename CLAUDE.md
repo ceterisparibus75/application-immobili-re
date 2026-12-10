@@ -515,6 +515,7 @@ Notes UX récentes :
 - `/facturation` est structuré en onglets `À traiter`, `Brouillons`, `Factures`, `Relances`, `Quittances`.
 - `À traiter` est la file d'actions de masse : brouillons, factures validées non envoyées, retards, génération. La carte `À envoyer` est inactive quand aucune facture n'est envoyable.
 - `Factures` est un registre de consultation des factures et avoirs ; `Quittances` est un registre séparé placé après `Relances`.
+- Le registre `Factures` permet d'émettre des **avoirs par lot** sur la sélection (`createCreditNotesBatch`, `src/actions/invoice-generation.ts`) : mêmes règles que l'avoir unitaire (annulation intégrale, lignes inversées, un seul avoir par facture, jamais sur un avoir), avoirs créés en `BROUILLON` à valider ensuite ; brouillons, factures annulées et factures déjà annulées par avoir sont écartés avec leur motif, sans arrêter le lot.
 - La fiche locataire expose un bloc `Documents` qui pointe vers `/documents?tenantId=...` et `/documents/nouveau?tenantId=...`.
 - Le registre `Documents > Preuves d'envoi` centralise les preuves Resend des factures, quittances, décomptes de charges et courriers. Il fournit filtres, synthèse par statut, exports CSV/JSON/PDF et historique webhook conservé.
 

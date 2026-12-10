@@ -1001,6 +1001,96 @@ export async function refreshDraftInvoice(
   }
 }
 
+const createCreditNotesBatchSchema = z.object({
+  invoiceIds: z.array(z.string().cuid()).min(1, "Aucune facture sélectionnée").max(200, "200 factures au plus par lot"),
+  dueDate: z.string().min(1, "La date d'échéance est requise"),
+  reason: z.string().optional().nullable(),
+});
+
+/**
+ * Émet par lot un avoir annulant intégralement chaque facture sélectionnée dans le registre. Mêmes règles que
+ * l'avoir unitaire (createCreditNote) : jamais sur un avoir, un seul avoir par facture, lignes reprises en montants
+ * inversés, avoir créé en BROUILLON (à valider ensuite). Chaque facture est traitée isolément : un refus n'arrête pas
+ * le lot ; le bilan indique les avoirs créés et les factures écartées avec leur motif.
+ */
+export async function createCreditNotesBatch(
+  societyId: string,
+  input: { invoiceIds: string[]; dueDate: string; reason?: string | null }
+): Promise<ActionResult<{ crees: { id: string; invoiceNumber: string; pour: string | null }[]; ecartees: { invoiceNumber: string | null; motif: string }[] }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const parsed = createCreditNotesBatchSchema.safeParse(input);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.errors.map((e: { message: string }) => e.message).join(", ") };
+    }
+    const ids = [...new Set(parsed.data.invoiceIds)];
+    const originals = await prisma.invoice.findMany({
+      where: { id: { in: ids }, societyId },
+      include: { lines: true, creditNotes: { select: { invoiceNumber: true }, take: 1 } },
+      orderBy: { invoiceNumber: "asc" },
+    });
+    const crees: { id: string; invoiceNumber: string; pour: string | null }[] = [];
+    const ecartees: { invoiceNumber: string | null; motif: string }[] = [];
+    // Factures d'une autre société ou introuvables : écartées sans révéler leur existence.
+    const trouvees = new Set(originals.map((o) => o.id));
+    for (const id of ids) if (!trouvees.has(id)) ecartees.push({ invoiceNumber: null, motif: "Facture introuvable" });
+
+    for (const original of originals) {
+      if (original.invoiceType === "AVOIR") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "C’est déjà un avoir" }); continue; }
+      if (original.status === "BROUILLON") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "Facture en brouillon : à supprimer plutôt qu’à annuler par avoir" }); continue; }
+      if (original.status === "ANNULEE") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "Facture déjà annulée" }); continue; }
+      if (original.creditNotes.length) { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: `Avoir déjà émis (${original.creditNotes[0]!.invoiceNumber})` }); continue; }
+      try {
+        const creditNote = await prisma.$transaction(async (tx) => {
+          // Contrôle repris dans la transaction : un avoir créé entre-temps (autre onglet, autre utilisateur) bloque.
+          const deja = await tx.invoice.findFirst({ where: { creditNoteForId: original.id }, select: { invoiceNumber: true } });
+          if (deja) throw new Error(`Avoir déjà émis (${deja.invoiceNumber})`);
+          const invoiceNumber = await getNextCreditNoteNumber(societyId, tx);
+          return tx.invoice.create({
+            data: {
+              societyId,
+              tenantId: original.tenantId,
+              leaseId: original.leaseId,
+              creditNoteForId: original.id,
+              invoiceNumber,
+              invoiceType: "AVOIR",
+              status: "BROUILLON",
+              issueDate: new Date(),
+              dueDate: new Date(parsed.data.dueDate),
+              periodStart: original.periodStart,
+              periodEnd: original.periodEnd,
+              totalHT: -original.totalHT,
+              totalVAT: -original.totalVAT,
+              totalTTC: -original.totalTTC,
+              lines: {
+                create: original.lines.map((l) => ({
+                  label: l.label, quantity: l.quantity, unitPrice: -l.unitPrice, vatRate: l.vatRate,
+                  totalHT: -l.totalHT, totalVAT: -l.totalVAT, totalTTC: -l.totalTTC,
+                })),
+              },
+            },
+          });
+        });
+        await createAuditLog({
+          societyId, userId: context.userId, action: "CREATE", entity: "Invoice", entityId: creditNote.id,
+          details: { invoiceNumber: creditNote.invoiceNumber, creditNoteFor: original.invoiceNumber, reason: parsed.data.reason, lot: true },
+        });
+        crees.push({ id: creditNote.id, invoiceNumber: creditNote.invoiceNumber!, pour: original.invoiceNumber });
+      } catch (e) {
+        ecartees.push({ invoiceNumber: original.invoiceNumber, motif: e instanceof Error && e.message.startsWith("Avoir déjà") ? e.message : "Erreur lors de l’émission de l’avoir" });
+        if (!(e instanceof Error && e.message.startsWith("Avoir déjà"))) console.error("[createCreditNotesBatch]", original.id, e);
+      }
+    }
+    revalidatePath("/facturation");
+    return { success: true, data: { crees, ecartees } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[createCreditNotesBatch]", error);
+    return { success: false, error: "Erreur lors de l'émission des avoirs" };
+  }
+}
+
 /**
  * Émet un avoir annulant intégralement une facture d'origine.
  */

@@ -18,9 +18,14 @@ import {
   FilterX,
   Loader2,
   Search,
+  ReceiptText,
   Send,
   XCircle,
 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { createCreditNotesBatch } from "@/actions/invoice";
 import { toast } from "sonner";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { InvoiceStatus, InvoiceType, TenantEntityType } from "@/generated/prisma/client";
@@ -267,6 +272,8 @@ type InvoicesListProps = {
   itemLabelPlural?: string;
   enableBulkSend?: boolean;
   enableBulkDownload?: boolean;
+  /** Société active : active l'émission d'avoirs par lot sur la sélection (registre des factures). */
+  creditNoteSocietyId?: string;
 };
 
 export function InvoicesList({
@@ -277,11 +284,17 @@ export function InvoicesList({
   itemLabelPlural = "factures",
   enableBulkSend = false,
   enableBulkDownload = false,
+  creditNoteSocietyId,
 }: InvoicesListProps) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  // Avoirs par lot (demande du 10/12/2026) : annulation intégrale des factures sélectionnées, avoirs en brouillon.
+  const [avoirOuvert, setAvoirOuvert] = useState(false);
+  const [avoirEcheance, setAvoirEcheance] = useState(() => new Date().toISOString().slice(0, 10));
+  const [avoirMotif, setAvoirMotif] = useState("");
+  const [avoirEnCours, setAvoirEnCours] = useState(false);
   const enableSelection = enableBulkSend || enableBulkDownload;
   const [localSentIds, setLocalSentIds] = useState<Set<string>>(new Set());
   const [deliveryStatuses, setDeliveryStatuses] = useState<Record<string, DeliveryStatus>>({});
@@ -428,6 +441,31 @@ export function InvoicesList({
 
   const selectedCount = selectedInvoices.length;
   const selectedTotal = selectedInvoices.reduce((sum, invoice) => sum + invoice.totalTTC, 0);
+
+  async function emettreAvoirs() {
+    if (!creditNoteSocietyId || selectedInvoices.length === 0) return;
+    setAvoirEnCours(true);
+    try {
+      const r = await createCreditNotesBatch(creditNoteSocietyId, {
+        invoiceIds: selectedInvoices.map((invoice) => invoice.id),
+        dueDate: avoirEcheance,
+        reason: avoirMotif.trim() || null,
+      });
+      if (!r.success || !r.data) {
+        toast.error(r.error ?? "Émission des avoirs impossible");
+        return;
+      }
+      const { crees, ecartees } = r.data;
+      if (crees.length) toast.success(`${crees.length} avoir${crees.length > 1 ? "s" : ""} créé${crees.length > 1 ? "s" : ""} en brouillon (${crees.map((c) => c.invoiceNumber).slice(0, 5).join(", ")}${crees.length > 5 ? "…" : ""}) : à valider dans les brouillons.`);
+      if (ecartees.length) toast.warning(`${ecartees.length} facture${ecartees.length > 1 ? "s" : ""} écartée${ecartees.length > 1 ? "s" : ""} : ${ecartees.slice(0, 5).map((e) => `${e.invoiceNumber ?? "?"} (${e.motif})`).join(" ; ")}${ecartees.length > 5 ? "…" : ""}`, { duration: 12000 });
+      setAvoirOuvert(false);
+      setAvoirMotif("");
+      setSelected(new Set());
+      router.refresh();
+    } finally {
+      setAvoirEnCours(false);
+    }
+  }
   const totalVisible = visibleInvoices.reduce((sum, invoice) => sum + invoice.totalTTC, 0);
   const sentCount = invoices.filter((invoice) => invoice.sentAt || localSentIds.has(invoice.id)).length;
   const missingEmailCount = visibleInvoices.filter((invoice) => !hasEmail(invoice)).length;
@@ -576,6 +614,38 @@ export function InvoicesList({
 
   return (
     <div className="flex flex-col gap-4">
+      {creditNoteSocietyId && (
+        <Dialog open={avoirOuvert} onOpenChange={(o) => !avoirEnCours && setAvoirOuvert(o)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Émettre des avoirs</DialogTitle>
+              <DialogDescription>
+                {selectedCount} facture{selectedCount > 1 ? "s" : ""} sélectionnée{selectedCount > 1 ? "s" : ""} ({formatCurrency(selectedTotal)}). Chaque avoir annule intégralement sa facture : mêmes lignes, montants inversés.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <p className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                Un seul avoir par facture. Les avoirs sont créés en brouillon : vérifiez-les puis validez-les depuis les brouillons. Les avoirs, factures annulées, brouillons et factures déjà annulées par un avoir sont écartés.
+              </p>
+              <div className="space-y-1">
+                <Label htmlFor="avoir-echeance">Date d’échéance des avoirs *</Label>
+                <Input id="avoir-echeance" type="date" value={avoirEcheance} onChange={(e) => setAvoirEcheance(e.target.value)} required />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="avoir-motif">Motif (optionnel, commun aux avoirs)</Label>
+                <Textarea id="avoir-motif" rows={2} value={avoirMotif} onChange={(e) => setAvoirMotif(e.target.value)} placeholder="Ex. : erreur de facturation, résiliation du bail…" />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setAvoirOuvert(false)} disabled={avoirEnCours}>Annuler</Button>
+              <Button onClick={emettreAvoirs} disabled={avoirEnCours || !avoirEcheance}>
+                {avoirEnCours ? <Loader2 className="size-4 animate-spin" /> : <ReceiptText className="size-4" />}
+                {avoirEnCours ? "Émission…" : `Émettre ${selectedCount} avoir${selectedCount > 1 ? "s" : ""}`}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -707,6 +777,12 @@ export function InvoicesList({
                     <Button size="sm" variant={enableBulkSend ? "outline" : "default"} onClick={downloadBulk} disabled={sending || downloading}>
                       {downloading ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                       {downloading ? "Préparation..." : "Télécharger (ZIP)"}
+                    </Button>
+                  )}
+                  {creditNoteSocietyId && (
+                    <Button size="sm" variant="outline" onClick={() => setAvoirOuvert(true)} disabled={sending || downloading || avoirEnCours}>
+                      <ReceiptText className="size-4" />
+                      Émettre des avoirs
                     </Button>
                   )}
                   <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())} disabled={sending || downloading}>
