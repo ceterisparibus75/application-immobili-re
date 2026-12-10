@@ -456,7 +456,7 @@ export function InvoicesList({
         return;
       }
       const { crees, ecartees } = r.data;
-      if (crees.length) toast.success(`${crees.length} avoir${crees.length > 1 ? "s" : ""} créé${crees.length > 1 ? "s" : ""} en brouillon (${crees.map((c) => c.invoiceNumber).slice(0, 5).join(", ")}${crees.length > 5 ? "…" : ""}) : à valider dans les brouillons.`);
+      if (crees.length) toast.success(`${crees.length} avoir${crees.length > 1 ? "s" : ""} créé${crees.length > 1 ? "s" : ""} en brouillon (pour ${crees.map((c) => c.pour).slice(0, 5).join(", ")}${crees.length > 5 ? "…" : ""}) : ${crees.length > 1 ? "ils recevront leur" : "il recevra son"} numéro à la validation, dans les brouillons.`);
       if (ecartees.length) toast.warning(`${ecartees.length} facture${ecartees.length > 1 ? "s" : ""} écartée${ecartees.length > 1 ? "s" : ""} : ${ecartees.slice(0, 5).map((e) => `${e.invoiceNumber ?? "?"} (${e.motif})`).join(" ; ")}${ecartees.length > 5 ? "…" : ""}`, { duration: 12000 });
       setAvoirOuvert(false);
       setAvoirMotif("");

@@ -44,7 +44,7 @@ export default function AvoirPage() {
       });
 
       if (result.success && result.data) {
-        toast.success(`Avoir ${result.data.invoiceNumber} émis`);
+        toast.success("Avoir créé en brouillon : il recevra son numéro à la validation");
         router.push(`/facturation/${result.data.id}`);
       } else {
         setError(result.error ?? "Erreur inconnue");
