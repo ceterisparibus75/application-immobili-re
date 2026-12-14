@@ -228,6 +228,12 @@ Le statut `OVER_LIMIT` (non stocké en BDD, calculé dynamiquement) est géré p
 Hiérarchie : `SUPER_ADMIN (50) > ADMIN_SOCIETE (40) > GESTIONNAIRE (30) > COMPTABLE (20) > LECTURE (10)`
 
 Fonctions dans `src/lib/permissions.ts` : `requireSocietyAccess()`, `requireSuperAdmin()`, `hasMinRole()`.
+
+**Règles d'attribution des rôles (audit du 14/12/2026)** :
+- `SUPER_ADMIN` est un rôle de plateforme stocké par rattachement (`UserSociety`) : un seul rattachement suffit pour `requireSuperAdmin()`. Seul un super-administrateur l'attribue, le modifie ou le retire (`assignUserToSociety`, `removeUserFromSociety`).
+- Tout rôle reçu par une action serveur est validé côté serveur (liste fermée) : `inviteContactAsUser` n'accepte que `ADMIN_SOCIETE`, `GESTIONNAIRE`, `COMPTABLE`, `LECTURE`.
+- Cloisonnement entre clients : hors super-administrateur, un administrateur ne voit et ne rattache que des utilisateurs déjà membres d'une société qu'il administre (`getUsersNotInSociety`, `assignUserToSociety`).
+- Aucun mot de passe en clair dans le dépôt : le compte de démonstration du seed lit `SEED_ADMIN_PASSWORD` ; `admin@gestimmo.fr` est désactivé en production (14/12/2026).
 Erreurs custom : `ForbiddenError`, `NotFoundError`.
 
 **Permissions granulaires par module** : `UserSociety.modulePermissions` (JSON) permet de surcharger les droits par rôle pour chaque module (read/write/delete). `hasModulePermission()` vérifie d'abord ces surcharges avant le rôle global. Le propriétaire de la société (`society.ownerId`) a toujours accès complet.

@@ -187,6 +187,14 @@ describe("inviteContactAsUser", () => {
     expect(result.success).toBe(false);
   });
 
+  it("refuse le rôle SUPER_ADMIN (élévation de privilège)", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "SUPER_ADMIN");
+    expect(result).toEqual({ success: false, error: "Rôle non autorisé pour une invitation" });
+    expect(prismaMock.userSociety.create).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+  });
+
   it("retourne une erreur si contact introuvable", async () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.contact.findFirst.mockResolvedValue(null);
