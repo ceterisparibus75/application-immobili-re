@@ -234,6 +234,20 @@ Fonctions dans `src/lib/permissions.ts` : `requireSocietyAccess()`, `requireSupe
 - Tout rôle reçu par une action serveur est validé côté serveur (liste fermée) : `inviteContactAsUser` n'accepte que `ADMIN_SOCIETE`, `GESTIONNAIRE`, `COMPTABLE`, `LECTURE`.
 - Cloisonnement entre clients : hors super-administrateur, un administrateur ne voit et ne rattache que des utilisateurs déjà membres d'une société qu'il administre (`getUsersNotInSociety`, `assignUserToSociety`).
 - Aucun mot de passe en clair dans le dépôt : le compte de démonstration du seed lit `SEED_ADMIN_PASSWORD` ; `admin@gestimmo.fr` est désactivé en production (14/12/2026).
+
+**Règles de sécurité (revue complète du 14/12/2026)** — tout inscrit est `ADMIN_SOCIETE` de sa propre société : un contrôle de rôle seul ne protège donc rien entre clients.
+- **Tout identifiant reçu** (immeuble, lot, bail, locataire, contact, catégorie, compte, copropriété, candidat…) est prouvé appartenir à la société contrôlée AVANT écriture, y compris les clés étrangères d'une mise à jour partielle : helpers `src/lib/society-ownership.ts` (`assert…InSociety`), ou `findFirst`/`updateMany`/`deleteMany` filtrés par `societyId` avec contrôle du nombre de lignes.
+- **Chemins de stockage** : jamais fournis librement par le client. Fichiers temporaires → `src/lib/storage-paths.ts` (`isAllowedTemporaryPath`) ; fichiers de la société → `src/lib/society-storage-path.ts` / `society-storage.ts` (préfixe `<dossier>/<societyId>/`, `..` refusé). Le serveur ne télécharge jamais une URL fournie par le client (SSRF).
+- **Pages `(app)`** : la société active se résout par `requirePageSocietyAccess()` (`src/lib/active-society.ts`), jamais par lecture brute du cookie `active-society-id` ; le test `pages-society-guard.test.ts` le vérifie.
+- **2FA** : la session ne reprend jamais un indicateur envoyé par le navigateur ; seule une preuve HMAC (`AUTH_SECRET`) émise par `completeTwoFactorLogin` valide la 2FA (`src/lib/auth-jwt.ts`). Une session à moitié ouverte est traitée comme non authentifiée.
+- **Limitation des essais** : dans `src/proxy.ts`, avant les routes publiques (`src/lib/rate-limit-routes.ts`) ; plafonds par compte (5 essais / 15 min) sur les codes 2FA, d'inscription et du portail. Upstash Redis configuré en production.
+- **Facturation** : exemption « groupe » = SIRET `PA_MANDATAIRE_SIRET` ET propriétaire détenu par un super-administrateur ; une société ne se rattache qu'à un propriétaire de l'appelant ; abonnement modifiable par `ADMIN_SOCIETE` seulement.
+- **Stripe Connect** : nonce OAuth en cookie httpOnly vérifié au retour ; le webhook exige `event.account` = compte de la société de la facture et un montant ≤ reste dû.
+- **Portail locataire** : locataire résolu par le `tenantId` de la session (`src/lib/portal-tenant.ts`), accès actif exigé, requêtes filtrées par `societyId` et `deletedAt`.
+- **Fonctions internes sans contrôle d'accès** (crons, calculs) : jamais dans un fichier `"use server"` (elles deviendraient appelables) — modules `src/lib/…` (`quittance.ts`, `bank-sync.ts`, `einvoicing-sync.ts`, `portal-tickets.ts`, `tenant-balances.ts`…).
+- **HTML des courriels** : toute valeur saisie est échappée (`escapeHtml`) ; exports CSV neutralisés contre les formules.
+- **Page publique `/locaux`** : seuls les lots vacants des sociétés du groupe (exemptées), sans description interne ni loyer.
+- Non traité : invalidation des sessions après changement de mot de passe (nécessite un champ en base) ; filigrane des data rooms côté serveur.
 Erreurs custom : `ForbiddenError`, `NotFoundError`.
 
 **Permissions granulaires par module** : `UserSociety.modulePermissions` (JSON) permet de surcharger les droits par rôle pour chaque module (read/write/delete). `hasModulePermission()` vérifie d'abord ces surcharges avant le rôle global. Le propriétaire de la société (`society.ownerId`) a toujours accès complet.
