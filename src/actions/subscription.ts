@@ -229,7 +229,8 @@ export async function createCheckout(
   billingPeriod: "monthly" | "yearly"
 ): Promise<ActionResult<{ url: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    // Souscrire ou changer d'offre engage la société : réservé aux administrateurs.
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
     if (await isSocietyBillingExempt(societyId)) {
       return { success: false, error: "Cette société fait partie du groupe mandataire et n'est pas soumise à la facturation du site." };
@@ -287,7 +288,8 @@ export async function changeSubscriptionPlan(
   billingPeriod: "monthly" | "yearly"
 ): Promise<ActionResult<{ url?: string; updated?: boolean }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    // Souscrire ou changer d'offre engage la société : réservé aux administrateurs.
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
     if (await isSocietyBillingExempt(societyId)) {
       return { success: false, error: "Cette société fait partie du groupe mandataire et n'est pas soumise à la facturation du site." };
@@ -346,11 +348,26 @@ export async function changeSubscriptionPlan(
     // always_invoice : Stripe émet immédiatement une facture proratisée
     // → upgrade : tente de débiter la différence immédiatement (peut nécessiter 3DS)
     // → downgrade : émet un avoir créditeur appliqué à la prochaine facture (pas de débit)
-    await getStripe().subscriptions.update(existingSub.stripeSubscriptionId, {
-      items: [{ id: currentItem.id, price: priceId }],
-      proration_behavior: "always_invoice",
-      metadata: { societyId, planId },
-    });
+    //
+    // Upgrade : payment_behavior "pending_if_incomplete" — le nouveau prix
+    // n'est appliqué qu'une fois la facture de prorata payée. Sans cela, un
+    // paiement en échec laissait l'abonnement sur l'offre supérieure.
+    // Stripe n'accepte pas `metadata` avec une mise à jour en attente : la
+    // métadonnée planId est posée après confirmation du paiement.
+    const isUpgrade = (PLAN_RANK[planId] ?? 0) > (PLAN_RANK[existingSub.planId] ?? 0);
+    if (isUpgrade) {
+      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId, {
+        items: [{ id: currentItem.id, price: priceId }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+    } else {
+      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId, {
+        items: [{ id: currentItem.id, price: priceId }],
+        proration_behavior: "always_invoice",
+        metadata: { societyId, planId },
+      });
+    }
 
     // Vérifier le statut de la facture de prorata pour détecter un besoin d'authentification 3DS
     const updatedSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId, {
@@ -377,6 +394,20 @@ export async function changeSubscriptionPlan(
         return { success: true, data: { url: paymentUrl } };
       }
       return { success: false, error: "Une authentification bancaire est requise. Accédez à votre portail de facturation pour finaliser." };
+    }
+
+    // Mise à jour toujours en attente (paiement non abouti) : l'offre n'a pas changé.
+    if ((updatedSub as { pending_update?: unknown }).pending_update) {
+      if (latestInvoice?.hosted_invoice_url) {
+        return { success: true, data: { url: latestInvoice.hosted_invoice_url } };
+      }
+      return { success: false, error: "Le paiement du changement d'offre n'a pas abouti. L'offre actuelle est conservée." };
+    }
+
+    if (isUpgrade) {
+      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId, {
+        metadata: { societyId, planId },
+      });
     }
 
     // Paiement réussi (ou downgrade sans débit) → mettre à jour la DB

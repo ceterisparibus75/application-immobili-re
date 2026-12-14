@@ -311,3 +311,110 @@ describe("deleteSociety", () => {
     );
   });
 });
+
+// ─── Sécurité : rattachement à un Proprietaire ───────────────────────────────
+
+describe("createSociety — rattachement au Proprietaire", () => {
+  const PROP_ID = "clh3x2z4k0009qh8g7z1y2v3p";
+
+  it("refuse un Proprietaire appartenant à un autre utilisateur", async () => {
+    mockAuthUser();
+    prismaMock.proprietaire.findUnique.mockResolvedValue({ userId: "victim" } as never);
+    prismaMock.userSociety.findFirst.mockResolvedValue(null);
+    const result = await createSociety({ ...validCreateInput, proprietaireId: PROP_ID });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/propriétaire que vous avez créé/);
+    expect(prismaMock.society.create).not.toHaveBeenCalled();
+  });
+
+  it("refuse un Proprietaire inexistant", async () => {
+    mockAuthUser();
+    prismaMock.proprietaire.findUnique.mockResolvedValue(null);
+    const result = await createSociety({ ...validCreateInput, proprietaireId: PROP_ID });
+    expect(result).toEqual({ success: false, error: "Propriétaire introuvable" });
+  });
+
+  it("accepte son propre Proprietaire", async () => {
+    mockAuthUser();
+    prismaMock.proprietaire.findUnique.mockResolvedValue({ userId: "user-1" } as never);
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.society.create.mockResolvedValue(makeSociety() as never);
+    const result = await createSociety({ ...validCreateInput, proprietaireId: PROP_ID });
+    expect(result.success).toBe(true);
+    expect(prismaMock.society.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ proprietaireId: PROP_ID }) })
+    );
+  });
+
+  it("un SUPER_ADMIN peut rattacher le Proprietaire d'un autre", async () => {
+    mockAuthUser();
+    prismaMock.proprietaire.findUnique.mockResolvedValue({ userId: "other" } as never);
+    prismaMock.userSociety.findFirst.mockResolvedValue({ id: "m-sa" } as never);
+    prismaMock.society.create.mockResolvedValue(makeSociety() as never);
+    const result = await createSociety({ ...validCreateInput, proprietaireId: PROP_ID });
+    expect(result.success).toBe(true);
+  });
+});
+
+describe("updateSociety — changement de Proprietaire", () => {
+  const OWN_PROP = "clh3x2z4k0009qh8g7z1y2v3p";
+  const OTHER_PROP = "clh3x2z4k0008qh8g7z1y2v3o";
+
+  it("un ADMIN_SOCIETE non propriétaire ne peut pas changer le rattachement", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({
+      ownerId: "owner-real", proprietaireId: OTHER_PROP, proprietaire: { userId: "owner-real" },
+    } as never);
+    prismaMock.userSociety.findFirst.mockResolvedValue(null);
+    const result = await updateSociety({ id: SOCIETY_ID, proprietaireId: OWN_PROP });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Seul le propriétaire/);
+    expect(prismaMock.society.update).not.toHaveBeenCalled();
+  });
+
+  it("un ADMIN_SOCIETE ne peut pas s'approprier une société sans Proprietaire créée par un autre", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({
+      ownerId: "owner-real", proprietaireId: null, proprietaire: null,
+    } as never);
+    prismaMock.userSociety.findFirst.mockResolvedValue(null);
+    const result = await updateSociety({ id: SOCIETY_ID, proprietaireId: OWN_PROP });
+    expect(result.success).toBe(false);
+    expect(prismaMock.society.update).not.toHaveBeenCalled();
+  });
+
+  it("le propriétaire ne peut rattacher qu'à son propre Proprietaire", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({
+      ownerId: "user-1", proprietaireId: null, proprietaire: null,
+    } as never);
+    prismaMock.proprietaire.findUnique.mockResolvedValue({ userId: "victim" } as never);
+    prismaMock.userSociety.findFirst.mockResolvedValue(null);
+    const result = await updateSociety({ id: SOCIETY_ID, proprietaireId: OTHER_PROP });
+    expect(result.success).toBe(false);
+    expect(prismaMock.society.update).not.toHaveBeenCalled();
+  });
+
+  it("le propriétaire peut rattacher à son propre Proprietaire", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({
+      ownerId: "user-1", proprietaireId: null, proprietaire: null,
+    } as never);
+    prismaMock.proprietaire.findUnique.mockResolvedValue({ userId: "user-1" } as never);
+    const result = await updateSociety({ id: SOCIETY_ID, proprietaireId: OWN_PROP });
+    expect(result.success).toBe(true);
+    expect(prismaMock.society.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ proprietaireId: OWN_PROP }) })
+    );
+  });
+
+  it("renvoyer le même proprietaireId ne déclenche pas de contrôle", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({
+      ownerId: "owner-real", proprietaireId: OTHER_PROP, proprietaire: { userId: "owner-real" },
+    } as never);
+    const result = await updateSociety({ id: SOCIETY_ID, name: "Nouveau nom", proprietaireId: OTHER_PROP });
+    expect(result.success).toBe(true);
+    expect(prismaMock.proprietaire.findUnique).not.toHaveBeenCalled();
+  });
+});

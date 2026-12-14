@@ -12,9 +12,11 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import {
-  deleteResendDomain,
+  DOMAIN_OWNED_BY_OTHER_TENANT_MESSAGE,
   extractDomain,
   findOrCreateResendDomain,
+  isDomainOwnedByOtherTenant,
+  releaseResendDomain,
   getResendDomain,
   isResendConfigured,
   verifyResendDomain,
@@ -151,19 +153,19 @@ export async function configureSenderDomain(
       const details = await getResendDomain(existing.resendDomainId);
       await persistDomain(societyId, parsed.data, details);
     } else {
-      // Cas 2 : changement de domaine → supprimer l'ancien puis créer le nouveau.
-      if (existing?.resendDomainId) {
-        try {
-          await deleteResendDomain(existing.resendDomainId);
-        } catch (err) {
-          // Non bloquant : le domaine peut avoir déjà été supprimé côté Resend.
-          console.warn("[configureSenderDomain] delete previous", err);
-        }
+      // Cas 2 : changement de domaine. Un domaine déjà configuré par un autre
+      // client ne peut pas être repris (il serait aussitôt « vérifié »).
+      if (await isDomainOwnedByOtherTenant(domain, context.userId)) {
+        return { success: false, error: DOMAIN_OWNED_BY_OTHER_TENANT_MESSAGE };
       }
       // findOrCreate : réutilise le domaine s'il est déjà enregistré chez
       // Resend (ex: par l'unified sender d'un admin sur la même racine).
       const created = await findOrCreateResendDomain(domain);
       await persistDomain(societyId, parsed.data, created);
+      // Puis libérer l'ancien domaine, sauf s'il sert encore ailleurs.
+      if (existing?.resendDomainId && existing.resendDomainId !== created.id) {
+        await releaseResendDomain(existing.resendDomainId, { societyId }, "configureSenderDomain");
+      }
     }
 
     await createAuditLog({
@@ -283,12 +285,10 @@ export async function removeSenderDomain(
       select: { resendDomainId: true },
     });
     if (society?.resendDomainId) {
-      try {
-        await deleteResendDomain(society.resendDomainId);
-      } catch (err) {
-        // Ignoré : nettoyage côté DB même si Resend a déjà oublié le domaine.
-        console.warn("[removeSenderDomain] resend delete", err);
-      }
+      // Le domaine n'est supprimé chez Resend que s'il ne sert plus à aucune
+      // autre société ni à aucun expéditeur unifié. Erreurs ignorées :
+      // nettoyage côté DB même si Resend a déjà oublié le domaine.
+      await releaseResendDomain(society.resendDomainId, { societyId }, "removeSenderDomain");
     }
     await prisma.society.update({
       where: { id: societyId },

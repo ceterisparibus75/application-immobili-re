@@ -4,6 +4,8 @@ import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
+import { checkSocietyLimit } from "@/lib/plan-limits";
+import { checkProprietaireLinkable } from "@/lib/proprietaire-access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionResult } from "@/actions/society";
@@ -44,6 +46,16 @@ export async function createPersonalSociety(
       };
     }
     const data = parsed.data;
+
+    // Verifier la limite de societes du plan (comme createSociety)
+    const socLimit = await checkSocietyLimit(context.userId);
+    if (!socLimit.allowed) return { success: false, error: socLimit.message };
+
+    // Rattachement uniquement a un Proprietaire de l'appelant (ou SUPER_ADMIN)
+    if (data.proprietaireId) {
+      const linkError = await checkProprietaireLinkable(context.userId, data.proprietaireId);
+      if (linkError) return { success: false, error: linkError };
+    }
 
     // Recuperer le profil utilisateur
     const user = await prisma.user.findUnique({

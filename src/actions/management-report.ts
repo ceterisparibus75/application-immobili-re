@@ -12,6 +12,11 @@ import type { ActionResult } from "@/actions/society";
 import { createManagementReportSchema } from "@/validations/management-report";
 import { analyzeManagementReport } from "@/lib/management-report-ai";
 import type { Prisma } from "@/generated/prisma/client";
+import {
+  downloadSocietyStorageFile,
+  extractSocietyStoragePath,
+  storageViewUrl,
+} from "@/lib/society-storage";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -187,12 +192,21 @@ export async function uploadAndAnalyzeReport(
       return { success: false, error: "Ce bail n'est pas en gestion tiers" };
     }
 
-    // Fetch the file as a Buffer for AI analysis
-    const fileResponse = await fetch(fileUrl);
-    if (!fileResponse.ok) {
+    // Le fichier doit se trouver dans le stockage de la société : le chemin
+    // est validé contre son préfixe et le fichier est lu côté serveur via
+    // Supabase. L'URL fournie par le client n'est jamais récupérée (SSRF) ni
+    // enregistrée telle quelle.
+    const storagePath =
+      extractSocietyStoragePath(fileStoragePath, societyId) ??
+      (fileStoragePath ? null : extractSocietyStoragePath(fileUrl, societyId));
+    if (!storagePath) {
+      return { success: false, error: "Fichier non autorise : il doit etre depose dans l'espace de la societe" };
+    }
+    const file = await downloadSocietyStorageFile(storagePath, societyId);
+    if (!file) {
       return { success: false, error: "Impossible de telecharger le fichier" };
     }
-    const fileBuffer = Buffer.from(await fileResponse.arrayBuffer());
+    const fileBuffer = file.buffer;
 
     // Build context for the AI
     const tenantName = lease.tenant.companyName
@@ -205,8 +219,8 @@ export async function uploadAndAnalyzeReport(
       managementFeeType: lease.managementFeeType ?? "POURCENTAGE",
     };
 
-    // Determine MIME type from URL
-    const mimeType = fileUrl.endsWith(".pdf") ? "application/pdf" : "image/jpeg";
+    // Determine MIME type from the storage path
+    const mimeType = storagePath.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg";
 
     // Call AI analysis
     const aiResult = await analyzeManagementReport(fileBuffer, mimeType, leaseContext);
@@ -223,8 +237,8 @@ export async function uploadAndAnalyzeReport(
         feeAmountHT: aiResult.feeAmountHT ?? 0,
         feeAmountTTC: aiResult.feeAmountTTC ?? 0,
         netTransfer: aiResult.netTransfer ?? 0,
-        reportFileUrl: fileUrl,
-        reportFileStoragePath: fileStoragePath,
+        reportFileUrl: storageViewUrl(storagePath),
+        reportFileStoragePath: storagePath,
         aiAnalyzed: true,
         aiRawResponse: aiResult as unknown as Prisma.InputJsonValue,
         aiConfidence: aiResult.confidence,

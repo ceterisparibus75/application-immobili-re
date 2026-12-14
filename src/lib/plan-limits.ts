@@ -2,34 +2,30 @@ import { prisma } from "@/lib/prisma";
 import { PLANS, getStripe, planIdFromPriceId } from "@/lib/stripe";
 import type { PlanId } from "@/lib/stripe";
 import { env } from "@/lib/env";
-
-/**
- * Normalise un SIRET pour la comparaison (supprime espaces, tirets, points).
- */
-function normalizeSiret(siret: string | null | undefined): string | null {
-  if (!siret) return null;
-  const cleaned = siret.replace(/[\s.\-]/g, "");
-  return cleaned.length > 0 ? cleaned : null;
-}
+import { isMandataireSiret, isUserSuperAdmin, normalizeSiret } from "@/lib/proprietaire-access";
 
 /**
  * Une société appartient-elle au groupe mandataire (MTG Holding), auquel cas
  * elle est exemptée de la facturation du site. L'identification se fait via le
  * SIRET de son Proprietaire, comparé à `env.PA_MANDATAIRE_SIRET`.
  *
+ * Sécurité : n'importe quel utilisateur peut créer un Proprietaire et saisir
+ * un SIRET quelconque. L'exemption exige donc EN PLUS que l'utilisateur qui
+ * possède ce Proprietaire (Proprietaire.userId) soit SUPER_ADMIN d'au moins
+ * une société — en production, seul le dirigeant réel du groupe l'est.
+ *
  * Non configuré (env absente) → aucune société n'est exemptée.
  */
 export async function isSocietyBillingExempt(societyId: string): Promise<boolean> {
-  const mandataireSiret = normalizeSiret(env.PA_MANDATAIRE_SIRET);
-  if (!mandataireSiret) return false;
+  if (!normalizeSiret(env.PA_MANDATAIRE_SIRET)) return false;
 
   try {
     const soc = await prisma.society.findUnique({
       where: { id: societyId },
-      select: { proprietaire: { select: { siret: true } } },
+      select: { proprietaire: { select: { siret: true, userId: true } } },
     });
-    const propSiret = normalizeSiret(soc?.proprietaire?.siret);
-    return propSiret !== null && propSiret === mandataireSiret;
+    if (!isMandataireSiret(soc?.proprietaire?.siret)) return false;
+    return await isUserSuperAdmin(soc?.proprietaire?.userId);
   } catch {
     return false;
   }
