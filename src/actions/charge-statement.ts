@@ -9,6 +9,7 @@ import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/a
 import { ForbiddenError } from "@/lib/permissions";
 import { sendChargeStatementEmail } from "@/lib/email";
 import { generateChargeStatementPdfBuffer } from "@/lib/charge-statement-pdf";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 type ChargeCategory = {
   categoryName: string;
@@ -135,6 +136,8 @@ export async function sendChargeRegularization(
         : null,
     });
 
+    const emailQuotaError = await consumeEmailQuota(societyId);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
     const emailResult = await sendChargeStatementEmail({
       to: tenant.email,
       tenantName,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { env } from "@/lib/env";
 import { parsePdfBankStatement } from "@/lib/pdf-bank-parser";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 // Limite à 20 Mo pour les PDF de relevés bancaires
 export const maxDuration = 60;
@@ -43,6 +44,8 @@ export async function POST(req: NextRequest) {
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const rows = await parsePdfBankStatement(buffer);
 
     if (rows.length === 0) {

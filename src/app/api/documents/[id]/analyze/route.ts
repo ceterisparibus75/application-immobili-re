@@ -5,6 +5,7 @@ import { ForbiddenError } from "@/lib/permissions";
 import { createClient } from "@supabase/supabase-js";
 import { analyzeDocument } from "@/lib/document-ai";
 import { env } from "@/lib/env";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export const maxDuration = 60;
 
@@ -36,13 +37,15 @@ export async function POST(
 
     const doc = await prisma.document.findFirst({
       where: { id, ...societyFilter },
-      select: { id: true, storagePath: true, mimeType: true, category: true, aiStatus: true },
+      select: { id: true, societyId: true, storagePath: true, mimeType: true, category: true, aiStatus: true },
     });
     if (!doc)
       return NextResponse.json({ error: "Document introuvable" }, { status: 404 });
     if (!doc.storagePath)
       return NextResponse.json({ error: "Chemin fichier manquant" }, { status: 400 });
 
+    const aiQuota = await aiQuotaResponse(doc.societyId);
+    if (aiQuota) return aiQuota;
     // Marquer comme en cours
     await prisma.document.update({ where: { id }, data: { aiStatus: "pending" } });
 

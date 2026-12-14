@@ -5,6 +5,7 @@ import { jsonrepair } from "jsonrepair";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { isAllowedTemporaryPath, isSocietyDocumentPath } from "@/lib/storage-paths";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 const EXTRACTION_PROMPT = `Tu es un expert comptable spécialisé dans l'analyse de tableaux d'amortissement de prêts immobiliers français.
 
@@ -201,6 +202,8 @@ export async function POST(req: NextRequest) {
     const pdfBase64 = fileBuffer.toString("base64");
 
     // Utiliser le streaming pour supporter les réponses longues (65536 tokens)
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const stream = anthropic.messages.stream({
       model: "claude-sonnet-4-6",
       max_tokens: 65536,

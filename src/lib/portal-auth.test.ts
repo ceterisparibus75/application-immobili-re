@@ -14,17 +14,24 @@ vi.mock("next/headers", () => ({
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
-import { createPortalSession, getPortalSession, requirePortalAuth, clearPortalSession } from "./portal-auth";
+import {
+  createPortalSession,
+  getPortalSession,
+  getPortalSigningKey,
+  requirePortalAuth,
+  clearPortalSession,
+} from "./portal-auth";
 
 const AUTH_SECRET = "test-auth-secret-at-least-32-chars!!";
 
-async function makeToken(payload: Record<string, unknown>, secret = AUTH_SECRET): Promise<string> {
+/** Jeton signé avec la clé dérivée du portail (ou une clé brute donnée). */
+async function makeToken(payload: Record<string, unknown>, secret?: string): Promise<string> {
   return new SignJWT(payload)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setIssuer("portal")
     .setExpirationTime("24h")
-    .sign(new TextEncoder().encode(secret));
+    .sign(secret ? new TextEncoder().encode(secret) : getPortalSigningKey());
 }
 
 describe("portal-auth", () => {
@@ -59,8 +66,15 @@ describe("portal-auth", () => {
     it("normalise l'email en minuscules dans le payload", async () => {
       await createPortalSession("tenant-1", "ALICE@EXAMPLE.COM");
       const token = cookieStoreMock.set.mock.calls[0][1] as string;
-      const { payload } = await jwtVerify(token, new TextEncoder().encode(AUTH_SECRET));
+      const { payload } = await jwtVerify(token, getPortalSigningKey());
       expect(payload.email).toBe("alice@example.com");
+    });
+
+    it("signe avec une clé dérivée, jamais avec AUTH_SECRET brut", async () => {
+      await createPortalSession("tenant-1", "alice@example.com");
+      const token = cookieStoreMock.set.mock.calls[0][1] as string;
+      await expect(jwtVerify(token, new TextEncoder().encode(AUTH_SECRET))).rejects.toThrow();
+      expect(Buffer.from(getPortalSigningKey()).toString("utf8")).not.toContain(AUTH_SECRET);
     });
 
     it("définit maxAge à 86400 (24h)", async () => {
@@ -84,6 +98,40 @@ describe("portal-auth", () => {
       cookieStoreMock.get.mockReturnValue({ value: token });
       const session = await getPortalSession();
       expect(session).toEqual({ tenantId: "tenant-42", email: "bob@example.com" });
+    });
+
+    it("accepte une session émise avant la dérivation (AUTH_SECRET brut) pendant sa durée de vie", async () => {
+      const iat = Math.floor(Date.UTC(2026, 11, 14, 10) / 1000);
+      vi.useFakeTimers({ now: Date.UTC(2026, 11, 14, 12), toFake: ["Date"] });
+      try {
+        const token = await new SignJWT({ tenantId: "tenant-old", email: "old@example.com" })
+          .setProtectedHeader({ alg: "HS256" })
+          .setIssuedAt(iat)
+          .setIssuer("portal")
+          .setExpirationTime(iat + 24 * 3600)
+          .sign(new TextEncoder().encode(AUTH_SECRET));
+        cookieStoreMock.get.mockReturnValue({ value: token });
+        expect(await getPortalSession()).toEqual({ tenantId: "tenant-old", email: "old@example.com" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("refuse un jeton signé avec AUTH_SECRET brut émis après la période de transition", async () => {
+      const iat = Math.floor(Date.UTC(2027, 1, 1) / 1000);
+      vi.useFakeTimers({ now: Date.UTC(2027, 1, 1, 1), toFake: ["Date"] });
+      try {
+        const token = await new SignJWT({ tenantId: "t1", email: "x@x.com" })
+          .setProtectedHeader({ alg: "HS256" })
+          .setIssuedAt(iat)
+          .setIssuer("portal")
+          .setExpirationTime(iat + 24 * 3600)
+          .sign(new TextEncoder().encode(AUTH_SECRET));
+        cookieStoreMock.get.mockReturnValue({ value: token });
+        expect(await getPortalSession()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("retourne null si le token a un issuer incorrect", async () => {

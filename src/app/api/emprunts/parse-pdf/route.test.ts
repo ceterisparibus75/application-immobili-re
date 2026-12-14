@@ -18,6 +18,7 @@ vi.mock("@/lib/api-society", () => ({
   requireActiveSocietyRouteContext,
 }));
 
+vi.mock("@/lib/ai-quota", () => ({ aiQuotaResponse: vi.fn().mockResolvedValue(null) }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { POST } from "./route";

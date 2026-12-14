@@ -28,9 +28,11 @@ vi.mock("bcryptjs", () => ({
 const mockTotpValidate = vi.hoisted(() => vi.fn().mockReturnValue(1));
 vi.mock("otpauth", () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  TOTP: vi.fn().mockImplementation(function(this: any) { (this as any).__validate = mockTotpValidate; return { validate: mockTotpValidate }; }),
+  TOTP: vi.fn().mockImplementation(function(this: any) { (this as any).__validate = mockTotpValidate; return { validate: mockTotpValidate, counter: () => 1000 }; }),
   Secret: { fromBase32: vi.fn().mockReturnValue("secret-obj") },
 }));
+const claimTotpStepMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock("@/lib/totp-replay", () => ({ claimTotpStep: claimTotpStepMock }));
 
 
 import { prismaMock } from "@/test/mocks/prisma";
@@ -242,6 +244,8 @@ describe("confirmSetupTwoFactor — code invalide", () => {
     prismaMock.user.update.mockResolvedValue({} as never);
     const result = await confirmSetupTwoFactor("123456");
     expect(result.success).toBe(true);
+    // Le code d'activation est consommé : il ne resservira pas à la connexion.
+    expect(claimTotpStepMock).toHaveBeenCalledWith(expect.any(String), 1001);
     expect(result.data?.recoveryCodes).toEqual(["CODE1-CODE1", "CODE2-CODE2"]);
     expect(prismaMock.user.update).toHaveBeenCalledWith(
       expect.objectContaining({

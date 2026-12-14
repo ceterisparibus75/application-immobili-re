@@ -6,6 +6,7 @@ import { analyzeSupplierInvoice, type SupplierInvoiceAIResult } from "@/lib/supp
 import { encrypt } from "@/lib/encryption";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export const dynamic = "force-dynamic";
 
@@ -147,6 +148,8 @@ export async function POST(
     );
   }
 
+  const aiQuota = await aiQuotaResponse(invoice.societyId);
+  if (aiQuota) return aiQuota;
   // ── Marquer comme en cours d'analyse ─────────────────────────────────────
   await prisma.supplierInvoice.update({
     where: { id },

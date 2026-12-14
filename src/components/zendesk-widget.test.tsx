@@ -1,0 +1,48 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render } from "@testing-library/react";
+
+vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null }) }));
+vi.mock("@/providers/society-provider", () => ({ useSociety: () => ({ activeSociety: null }) }));
+
+async function loadWidget() {
+  vi.resetModules();
+  vi.stubEnv("NEXT_PUBLIC_ZENDESK_KEY", "cle-test");
+  return (await import("./zendesk-widget")).ZendeskWidget;
+}
+
+describe("ZendeskWidget — consentement aux cookies", () => {
+  beforeEach(() => {
+    localStorage.removeItem("cookie-consent");
+    document.getElementById("ze-snippet")?.remove();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("ne charge pas le script Zendesk sans consentement", async () => {
+    const ZendeskWidget = await loadWidget();
+    render(<ZendeskWidget />);
+    expect(document.getElementById("ze-snippet")).toBeNull();
+  });
+
+  it("ne charge pas le script après un refus", async () => {
+    localStorage.setItem("cookie-consent", "rejected");
+    const ZendeskWidget = await loadWidget();
+    render(<ZendeskWidget />);
+    expect(document.getElementById("ze-snippet")).toBeNull();
+  });
+
+  it("charge le script dès l'acceptation du bandeau", async () => {
+    const ZendeskWidget = await loadWidget();
+    render(<ZendeskWidget />);
+    expect(document.getElementById("ze-snippet")).toBeNull();
+
+    await act(async () => {
+      localStorage.setItem("cookie-consent", "accepted");
+      window.dispatchEvent(new Event("cookie-consent-updated"));
+    });
+
+    const script = document.getElementById("ze-snippet") as HTMLScriptElement | null;
+    expect(script?.src).toContain("static.zdassets.com/ekr/snippet.js?key=cle-test");
+  });
+});

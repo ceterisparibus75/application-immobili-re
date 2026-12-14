@@ -59,6 +59,7 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
     process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_test";
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
+    prismaMock.$queryRaw.mockResolvedValue([] as never);
   });
 
   it("enregistre le paiement quand le compte et le montant correspondent", async () => {
@@ -136,5 +137,58 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
     expect(prismaMock.invoice.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "PARTIELLEMENT_PAYE" }) })
     );
+  });
+
+  it("verrouille la facture dans la transaction avant de contrôler le reste dû", async () => {
+    mockInvoice();
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur"));
+
+    await POST(webhookRequest());
+
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function));
+    const lockSql = (prismaMock.$queryRaw.mock.calls[0]?.[0] as unknown as string[]).join("?");
+    expect(lockSql).toContain("FOR UPDATE");
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prismaMock.invoice.findUnique.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("n'enregistre pas deux fois la même session (livraison répétée)", async () => {
+    mockInvoice({ payments: [{ amount: 500, reference: "cs_1" }] });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 50000 }));
+
+    const res = await POST(webhookRequest());
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("accepte une seconde session partielle d'une facture déjà payée en partie en ligne", async () => {
+    mockInvoice({
+      stripePaymentPaidAt: new Date("2026-12-01"),
+      status: "PARTIELLEMENT_PAYE",
+      payments: [{ amount: 500, reference: "cs_premier" }],
+    });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { id: "cs_second", amount_total: 70000 }));
+
+    await POST(webhookRequest());
+
+    expect(prismaMock.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ amount: 700, reference: "cs_second" }) })
+    );
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "PAYE" }) })
+    );
+  });
+
+  it("refuse la seconde livraison concurrente quand la première a soldé la facture", async () => {
+    // Après le verrou, la facture relue contient déjà le paiement de l'autre session.
+    mockInvoice({ payments: [{ amount: 1200, reference: "cs_autre" }] });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { id: "cs_concurrente" }));
+
+    await POST(webhookRequest());
+
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
   });
 });

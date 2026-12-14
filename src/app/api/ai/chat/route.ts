@@ -1,17 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
+import { aiChatRequestSchema } from "@/lib/ai-chat-input";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
 import { chatWithAssistant, type ChatContext } from "@/lib/ai-chatbot";
-
-const chatMessageSchema = z.object({
-  role: z.enum(["user", "assistant"]),
-  content: z.string().min(1).max(8000),
-});
-
-const chatRequestSchema = z.object({
-  messages: z.array(chatMessageSchema).min(1).max(50),
-});
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export async function POST(req: NextRequest) {
   try {
@@ -19,7 +11,7 @@ export async function POST(req: NextRequest) {
     if (routeContext instanceof NextResponse) return routeContext;
 
     const body = await req.json();
-    const parsed = chatRequestSchema.safeParse(body);
+    const parsed = aiChatRequestSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.errors.map((e) => e.message).join(", ") },
@@ -27,6 +19,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const aiQuota = await aiQuotaResponse(routeContext.societyId);
+    if (aiQuota) return aiQuota;
     // Build context
     const society = await prisma.society.findUnique({
       where: { id: routeContext.societyId },

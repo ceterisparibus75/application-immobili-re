@@ -11,6 +11,7 @@ import { sendDataroomAccessEmail } from "@/lib/email";
 import { getApiRatelimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 import { escapeHtml } from "@/lib/escape-html";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 export async function GET(
   req: NextRequest,
@@ -150,8 +151,9 @@ export async function GET(
     }),
   ]);
 
-  // Notifier le créateur par email (non bloquant)
-  if (dataroom.creator?.email) {
+  // Notifier le créateur par email (non bloquant) — dans la limite du plafond
+  // quotidien de la société (un visiteur ne peut pas inonder sa boîte).
+  if (dataroom.creator?.email && !(await consumeEmailQuota(dataroom.societyId))) {
     const appUrl = env.AUTH_URL ?? "https://app.example.com";
     void sendDataroomAccessEmail({
       to: dataroom.creator.email,

@@ -5,6 +5,7 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 /* ─── Types de retour ──────────────────────────────────────────────── */
 
@@ -166,6 +167,8 @@ Réponds UNIQUEMENT avec le JSON suivant (pas de texte avant ou après) :
 Si une information n'est pas trouvée, mets null pour les textes et 0 pour les nombres.`;
 
     const anthropic = new Anthropic({ apiKey });
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const response = await anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 2000,

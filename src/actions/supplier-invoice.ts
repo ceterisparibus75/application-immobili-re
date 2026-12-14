@@ -20,6 +20,7 @@ import {
 import { getChargeAccountCodePrefixes, type ChargeAccountingCategory } from "@/lib/charge-accounting-mapping";
 import { encrypt, decrypt } from "@/lib/encryption";
 import { createQontoTransfer } from "@/lib/qonto";
+import { assertSupplierIbanCleared } from "@/lib/supplier-iban-check";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
@@ -807,6 +808,8 @@ export async function initiateQontoPayment(
     if (!invoice.supplierIbanEncrypted) {
       return { success: false, error: "L'IBAN du fournisseur est requis pour un virement Qonto" };
     }
+    const ibanBlock = await assertSupplierIbanCleared(societyId, invoice.id);
+    if (ibanBlock) return { success: false, error: ibanBlock };
     if (invoice.amountTTC == null) {
       return { success: false, error: "Le montant TTC est requis" };
     }

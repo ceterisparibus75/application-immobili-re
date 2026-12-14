@@ -23,6 +23,7 @@ import { collectLeaseData } from "@/lib/valuation/data-collector";
 import { searchDvfTransactions } from "@/lib/valuation/dvf-service";
 import { callClaudeRentValuation, callOpenAIRentValuation } from "@/lib/valuation/ai-service";
 import type { AiRentValuationResult } from "@/lib/valuation/types";
+import { consumeAiQuota } from "@/lib/ai-quota";
 
 // ============================================================
 // Création d'une évaluation de loyer
@@ -103,6 +104,8 @@ export async function runRentAiAnalysis(
       where: { id: rentValuationId, societyId },
     });
     if (!valuation) return { success: false, error: "Évaluation introuvable" };
+    const aiQuotaError = await consumeAiQuota(societyId, Math.max(1, parsed.data.providers.length));
+    if (aiQuotaError) return { success: false, error: aiQuotaError };
 
     await prisma.rentValuation.update({
       where: { id: rentValuationId },

@@ -12,6 +12,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 const LEVEL_MAP: Record<ReminderLevel, 1 | 2 | 3> = {
   RELANCE_1: 1,
@@ -132,6 +133,8 @@ export async function sendManualReminder(
       ...(Array.isArray(internalBcc) ? internalBcc : internalBcc ? [internalBcc] : []),
       ...mandataireBcc,
     ];
+    const emailQuotaError = await consumeEmailQuota(societyId);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
     const emailResult = await sendReminderEmail({
       to: tenantEmail,
       tenantName,

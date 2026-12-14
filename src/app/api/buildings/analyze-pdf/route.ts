@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
 import { isAllowedTemporaryPath } from "@/lib/storage-paths";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export const maxDuration = 60;
 
@@ -106,6 +107,8 @@ export async function POST(req: NextRequest) {
     // Envoi direct du PDF à Claude (API document nativ — pas de pdf-parse)
     const pdfBase64 = pdfBuffer.toString("base64");
 
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const message = await anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 4096,
