@@ -477,22 +477,33 @@ function mapSuperPdpStatus(raw: string | undefined): FlowStatus {
   return "DEPOSEE";
 }
 
-// Mapping FlowStatus → code SUPER PDP (Peppol BIS lifecycle codes)
-function mapStatusToSuperPdp(status: FlowStatus): string {
+/**
+ * Mapping FlowStatus → code de statut du cycle de vie (norme XP Z12-012, préfixe « fr: »).
+ *
+ * 200 Déposée, 201 Émise par la plateforme, 202 Reçue par la plateforme,
+ * 203 Mise à disposition, 204 Prise en charge, 205 Approuvée, 210 Refusée,
+ * 211 Paiement transmis, 212 Encaissée, 213 Rejetée. Seuls 200, 210, 212 et 213
+ * sont transmis à l'administration (spécifications externes v3.2, annexe 2).
+ *
+ * « Encaissée » (212) est un statut du VENDEUR : il porte l'e-reporting des
+ * paiements (TVA exigible à l'encaissement). Il ne doit jamais être émis pour
+ * accuser réception d'une facture reçue (l'ancien mapping envoyait 212 pour RECUE).
+ */
+export function mapStatusToSuperPdp(status: FlowStatus): string {
   const map: Record<FlowStatus, string> = {
-    DEPOSEE: "fr:1",
-    EN_COURS_TRAITEMENT: "fr:1",
-    VALIDEE: "fr:212",
-    REJETEE: "fr:301",
-    TRANSMISE: "fr:1",
-    MISE_A_DISPOSITION: "fr:1",
-    RECUE: "fr:212",
-    REFUSEE: "fr:301",
-    EN_COURS_DE_PAIEMENT: "fr:221",
-    PAYEE: "fr:222",
-    ABANDONNER: "fr:301",
+    DEPOSEE: "fr:200",
+    EN_COURS_TRAITEMENT: "fr:200",
+    TRANSMISE: "fr:201",
+    MISE_A_DISPOSITION: "fr:203",
+    RECUE: "fr:204", // prise en charge par l'acheteur
+    VALIDEE: "fr:205", // approuvée
+    REFUSEE: "fr:210",
+    EN_COURS_DE_PAIEMENT: "fr:211", // paiement transmis
+    PAYEE: "fr:212", // encaissée (vendeur)
+    REJETEE: "fr:213",
+    ABANDONNER: "fr:210", // pas de statut « abandonnée » dans la norme
   };
-  return map[status] ?? "fr:1";
+  return map[status];
 }
 
 // ---------------------------------------------------------------------------
