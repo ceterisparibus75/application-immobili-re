@@ -7,6 +7,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { getSupplierInvoiceById } from "@/actions/supplier-invoice";
 import { prisma } from "@/lib/prisma";
 import { SupplierInvoiceForm } from "./_components/supplier-invoice-form";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -34,7 +35,7 @@ const STATUS_VARIANTS: Record<
 export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
   const { id } = await params;
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const [invoice, buildings, bankAccounts, categories, tenants, accountingAccounts] = await Promise.all([

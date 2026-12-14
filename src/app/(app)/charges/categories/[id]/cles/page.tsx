@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Clés de répartition" };
 
@@ -16,7 +17,7 @@ export default async function AllocationKeysPage({
   params: Promise<{ id: string }>;
 }) {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const { id: categoryId } = await params;

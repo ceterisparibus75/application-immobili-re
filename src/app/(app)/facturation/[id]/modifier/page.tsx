@@ -2,6 +2,7 @@
 import { headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { EditDraftForm } from "./_components/edit-draft-form";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 function toDateInput(date: Date | null | undefined): string {
   if (!date) return "";
@@ -16,7 +17,7 @@ export default async function ModifierBrouillonPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const invoice = await getInvoiceById(societyId, id);

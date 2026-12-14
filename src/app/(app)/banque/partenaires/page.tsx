@@ -8,6 +8,7 @@ import { ArrowLeft, RefreshCw, ShieldAlert } from "lucide-react";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Partenaires bancaires" };
 
@@ -27,7 +28,7 @@ function statusBadgeVariant(status: string): "success" | "warning" | "secondary"
 
 export default async function BankPartnersPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const dashboard = await getBankOperationsDashboard(societyId);

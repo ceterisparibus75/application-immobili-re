@@ -10,13 +10,14 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ArrowRight, FolderLock, Landmark, SearchCheck } from "lucide-react";
 import Link from "next/link";
 import { DataroomList } from "./_components/dataroom-list";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function DataroomPage() {
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();
-  const societyId = cookieStore.get("active-society-id")?.value;
+  const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/dashboard");
 
   const datarooms = await getDatarooms(societyId);

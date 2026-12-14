@@ -18,6 +18,7 @@ import { KpiCards } from "./_components/kpi-cards";
 import { ActionsBar } from "./_components/actions-bar";
 import { TrackingPanel } from "./_components/tracking-panel";
 import { Suspense } from "react";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Tableau de bord" };
 
@@ -43,7 +44,7 @@ function DashboardPanelSkeleton({ title }: { title: string }) {
 
 export default async function DashboardPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/login");
 
   const [data, onboarding] = await Promise.all([

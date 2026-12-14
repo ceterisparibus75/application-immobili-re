@@ -4,12 +4,13 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft } from "lucide-react";
 import { UploadForm } from "./_components/upload-form";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Importer des factures fournisseurs" };
 
 export default async function NouvelleFacturePage() {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   return (

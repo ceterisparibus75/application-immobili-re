@@ -14,6 +14,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Shield } from "lucide-react";
 import PermissionsMatrix from "./_components/permissions-matrix";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -22,7 +23,7 @@ interface PageProps {
 export default async function PermissionsPage({ params }: PageProps) {
   const { id: userId } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

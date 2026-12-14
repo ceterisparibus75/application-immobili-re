@@ -41,6 +41,7 @@ import { isEInvoicingConfigured } from "@/lib/pa-client";
 import { resolveActiveOwnership } from "@/lib/lot-ownership-resolver";
 import { Crown } from "lucide-react";
 import { EInvoicingBetaBanner } from "@/components/einvoicing-beta-banner";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const STATUS_LABELS: Record<InvoiceStatus, string> = {
   BROUILLON: "Brouillon", VALIDEE: "Validée", ENVOYEE: "Envoyée",
@@ -83,7 +84,7 @@ export default async function FactureDetailPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

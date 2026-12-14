@@ -11,6 +11,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, ClipboardList, User, Calendar, Home } from "lucide-react";
 import Link from "next/link";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const CONDITION_LABELS: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   BON: { label: "Bon état", variant: "default" },
@@ -31,7 +32,7 @@ export default async function InspectionDetailPage({
 }) {
   const { id, inspectionId } = await params;
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) return notFound();
 
   const inspection = await getInspectionById(societyId, inspectionId);

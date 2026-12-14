@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { SupplierInvoicesFilters } from "./_components/supplier-invoices-filters";
 import { SupplierInvoicesEmptyState } from "./_components/supplier-invoices-empty-state";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Factures fournisseurs" };
 
@@ -59,7 +60,7 @@ const PAYMENT_STATUS_LABELS: Record<string, string> = {
 
 export default async function FacturesFournisseursPage({ searchParams }: PageProps) {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const resolvedParams = await searchParams;
