@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -165,9 +166,10 @@ export function TenantContactsSection({
     });
   }
 
-  function handleDelete(contactId: string) {
+  const confirm = useConfirm();
+  async function handleDelete(contactId: string) {
     if (!activeSocietyId) return;
-    if (!confirm("Supprimer ce contact ?")) return;
+    if (!(await confirm({ title: "Supprimer ce contact ?", confirmLabel: "Supprimer", destructive: true }))) return;
     setError("");
 
     startTransition(async () => {

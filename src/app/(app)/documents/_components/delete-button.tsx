@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Trash2, Loader2 } from "lucide-react";
@@ -18,8 +19,9 @@ export function DeleteDocumentButton({
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
+  const confirm = useConfirm();
   async function handleDelete() {
-    if (!confirm(`Supprimer "${fileName}" ? Cette action est irréversible.`)) return;
+    if (!(await confirm({ title: `Supprimer « ${fileName} » ?`, description: "Le document sera retiré de la liste et archivé.", confirmLabel: "Supprimer", destructive: true }))) return;
     setLoading(true);
     await deleteDocument(societyId, documentId);
     setLoading(false);

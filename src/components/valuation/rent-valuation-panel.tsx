@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -67,8 +68,9 @@ export function RentValuationPanel({
     });
   }
 
-  function handleDelete(id: string) {
-    if (!confirm("Supprimer cette évaluation de loyer ?")) return;
+  const confirm = useConfirm();
+  async function handleDelete(id: string) {
+    if (!(await confirm({ title: "Supprimer cette évaluation de loyer ?", confirmLabel: "Supprimer", destructive: true }))) return;
     startTransition(async () => {
       const result = await deleteRentValuation(societyId, id);
       if (result.success) toast.success("Supprimée");

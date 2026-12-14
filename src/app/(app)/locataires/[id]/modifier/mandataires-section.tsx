@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -98,8 +99,9 @@ export function MandatairesSection({ societyId, tenantId }: Props) {
     setPendingId(null);
   }
 
+  const confirm = useConfirm();
   async function handleRemove(id: string) {
-    if (!confirm("Supprimer ce mandataire ? Il perdra l'accès au portail et ne recevra plus les emails.")) return;
+    if (!(await confirm({ title: "Supprimer ce mandataire ?", description: "Il perdra l'accès au portail et ne recevra plus les e-mails.", confirmLabel: "Supprimer", destructive: true }))) return;
     setPendingId(id);
     const res = await removeTenantMandataire(societyId, id);
     if (!res.success) setError(res.error ?? "Erreur");

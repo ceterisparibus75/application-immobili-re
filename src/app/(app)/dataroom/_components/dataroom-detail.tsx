@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -283,8 +284,9 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
     });
   }
 
-  function handleArchive() {
-    if (!confirm("Archiver cette dataroom ? Le lien de partage sera désactivé.")) return;
+  const confirm = useConfirm();
+  async function handleArchive() {
+    if (!(await confirm({ title: "Archiver cette dataroom ?", description: "Le lien de partage sera désactivé.", confirmLabel: "Archiver" }))) return;
     startTransition(async () => {
       const result = await archiveDataroom(societyId, dataroom.id);
       if (result.success) {
@@ -295,8 +297,8 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
     });
   }
 
-  function handleDelete() {
-    if (!confirm("Supprimer définitivement cette dataroom ?")) return;
+  async function handleDelete() {
+    if (!(await confirm({ title: "Supprimer définitivement cette dataroom ?", confirmLabel: "Supprimer", destructive: true }))) return;
     startTransition(async () => {
       const result = await deleteDataroom(societyId, dataroom.id);
       if (result.success) {
@@ -322,8 +324,8 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
     });
   }
 
-  function handleRemoveDoc(documentId: string) {
-    if (!confirm("Retirer ce document de la dataroom ?")) return;
+  async function handleRemoveDoc(documentId: string) {
+    if (!(await confirm({ title: "Retirer ce document de la dataroom ?", description: "Le document reste disponible dans la GED.", confirmLabel: "Retirer" }))) return;
     startTransition(async () => {
       const result = await removeDocumentFromDataroom(societyId, dataroom.id, documentId);
       if (result.success) {

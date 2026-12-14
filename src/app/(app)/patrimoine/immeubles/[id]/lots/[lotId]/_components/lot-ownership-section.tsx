@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import { Calendar, Crown, Plus, Scissors, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -196,8 +197,9 @@ function ActiveOwnershipRow({
     });
   }
 
-  function handleDelete() {
-    if (!confirm("Supprimer définitivement cette quote-part ?")) return;
+  const confirm = useConfirm();
+  async function handleDelete() {
+    if (!(await confirm({ title: "Supprimer définitivement cette quote-part ?", confirmLabel: "Supprimer", destructive: true }))) return;
     startTransition(async () => {
       const result = await deleteOwnership(societyId, row.id);
       if (result.success) toast.success("Quote-part supprimée");

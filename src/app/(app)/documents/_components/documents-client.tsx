@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -780,8 +781,9 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
     }
   };
 
+  const confirm = useConfirm();
   const handleDelete = async () => {
-    if (!confirm("Supprimer ce document ?")) return;
+    if (!(await confirm({ title: "Supprimer ce document ?", description: "Le document sera retiré de la liste et archivé.", confirmLabel: "Supprimer", destructive: true }))) return;
     setDeleting(true);
     await deleteDocument(societyId, doc.id);
     setDeleting(false);
@@ -1024,8 +1026,9 @@ export function DocumentsClient({ initialDocuments, societyId, datarooms, buildi
     });
     return filtered;
   }, [documents, building, category, themeFilter, search, sortKey, sortDir, expirationFilter, tagFilter]);
+  const confirm = useConfirm();
   const handleBulkDelete = async () => {
-    if (!confirm(`Supprimer ${selectedIds.size} document(s) ?`)) return;
+    if (!(await confirm({ title: `Supprimer ${selectedIds.size} document${selectedIds.size > 1 ? "s" : ""} ?`, description: "Les documents seront retirés de la liste et archivés.", confirmLabel: "Supprimer", destructive: true }))) return;
     await Promise.all([...selectedIds].map(id => deleteDocument(societyId, id)));
     setSelectedIds(new Set());
     await refresh();
