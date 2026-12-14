@@ -13,6 +13,7 @@ import {
   encryptRecoveryCodes,
   decryptRecoveryCodes,
   verifyTOTP,
+  verifyTOTPStep,
 } from "./two-factor";
 
 describe("generateTOTPSecret", () => {
@@ -150,5 +151,20 @@ describe("verifyTOTP", () => {
     const encrypted = encryptTOTPSecret(rawSecret);
     expect(verifyTOTP(encrypted, "12345")).toBe(false);
     expect(verifyTOTP(encrypted, "1234567")).toBe(false);
+  });
+});
+
+describe("verifyTOTPStep", () => {
+  it("retourne le pas de temps du code (et null pour un code faux)", () => {
+    const secret = generateTOTPSecret();
+    const encrypted = encryptTOTPSecret(secret);
+    const totp = new OTPAuth.TOTP({ algorithm: "SHA1", digits: 6, period: 30, secret: OTPAuth.Secret.fromBase32(secret) });
+    const timestamp = 1_800_000_000_000;
+    const token = totp.generate({ timestamp });
+    expect(verifyTOTPStep(encrypted, token, timestamp)).toBe(Math.floor(timestamp / 30_000));
+    // Code de la période précédente (fenêtre ±1) : pas de temps antérieur
+    const previous = totp.generate({ timestamp: timestamp - 30_000 });
+    expect(verifyTOTPStep(encrypted, previous, timestamp)).toBe(Math.floor(timestamp / 30_000) - 1);
+    expect(verifyTOTPStep(encrypted, "000000", timestamp + 10 * 60_000)).toBeNull();
   });
 });

@@ -43,10 +43,11 @@ export async function generateQRCode(uri: string): Promise<string> {
 }
 
 /**
- * Verifie un code TOTP contre un secret chiffre stocke en base.
- * Le secret doit avoir ete chiffre avec encryptTOTPSecret().
+ * Vérifie un code TOTP contre un secret chiffré stocké en base et retourne le
+ * pas de temps (compteur de 30 s) auquel il correspond, ou null s'il est faux.
+ * Le pas sert à refuser la réutilisation du même code (`claimTotpStep`).
  */
-export function verifyTOTP(encryptedSecret: string, token: string): boolean {
+export function verifyTOTPStep(encryptedSecret: string, token: string, timestamp: number = Date.now()): number | null {
   try {
     const secret = decrypt(encryptedSecret);
     const totp = new OTPAuth.TOTP({
@@ -57,11 +58,20 @@ export function verifyTOTP(encryptedSecret: string, token: string): boolean {
       period: 30,
       secret: OTPAuth.Secret.fromBase32(secret),
     });
-    const delta = totp.validate({ token, window: 1 });
-    return delta !== null;
+    const delta = totp.validate({ token, window: 1, timestamp });
+    if (delta === null) return null;
+    return totp.counter({ timestamp }) + delta;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * Verifie un code TOTP contre un secret chiffre stocke en base.
+ * Le secret doit avoir ete chiffre avec encryptTOTPSecret().
+ */
+export function verifyTOTP(encryptedSecret: string, token: string): boolean {
+  return verifyTOTPStep(encryptedSecret, token) !== null;
 }
 
 /**
