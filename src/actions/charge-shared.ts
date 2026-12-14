@@ -1,5 +1,8 @@
 // Helpers de calcul + types — pas de "use server".
 
+import { prisma } from "@/lib/prisma";
+import { computePeriodOccupancy, leaseOccupancyEnd, leaseOccupancyStart } from "@/lib/rent-period";
+
 export const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
 export type ChargePeriodLike = {
@@ -40,7 +43,9 @@ export function dayStart(date: Date): Date {
 export function inclusiveDays(start: Date, end: Date): number {
   const startTime = dayStart(start).getTime();
   const endTime = dayStart(end).getTime();
-  return Math.max(0, Math.floor((endTime - startTime) / MS_PER_DAY) + 1);
+  // Arrondi (et non troncature) : un passage à l'heure d'été retire une heure
+  // à l'écart et faisait perdre un jour aux périodes couvrant fin mars.
+  return Math.max(0, Math.round((endTime - startTime) / MS_PER_DAY) + 1);
 }
 
 export function dateOnlyIso(date: Date): string {
@@ -120,3 +125,495 @@ export function allocationRateForCategory(
 }
 
 // ─── Catégories de charges ────────────────────────────────────────────────────
+
+// ─── Document de régularisation (B5) ──────────────────────────────────────────
+
+/**
+ * Montants de la régularisation. Les charges récupérables suivent le régime de
+ * TVA du loyer (accessoire du loyer) : TVA au taux du bail si le bail y est
+ * soumis, sinon aucune. `balance` est HT.
+ */
+export function regularizationAmounts(balanceHT: number, lease: { vatApplicable: boolean; vatRate: number }) {
+  const vatRate = lease.vatApplicable ? lease.vatRate : 0;
+  const totalHT = roundMoney(balanceHT);
+  const totalVAT = roundMoney(totalHT * vatRate / 100);
+  return { vatRate, totalHT, totalVAT, totalTTC: roundMoney(totalHT + totalVAT) };
+}
+
+// ─── Taxe foncière et baux d'habitation (B15) ─────────────────────────────────
+
+/** Types de bail soumis à la loi n° 89-462 du 6 juillet 1989 (habitation). */
+const RESIDENTIAL_LEASE_TYPES: ReadonlySet<string> = new Set([
+  "HABITATION", "MEUBLE", "ETUDIANT", "MOBILITE", "COLOCATION", "ANAH", "GLISSANT", "MIXTE",
+]);
+
+export function isResidentialLease(leaseType: string | null | undefined): boolean {
+  return !!leaseType && RESIDENTIAL_LEASE_TYPES.has(leaseType);
+}
+
+function normalizeLabel(value: string): string {
+  return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/**
+ * Catégorie « taxe foncière » hors TEOM. La taxe d'enlèvement des ordures
+ * ménagères est récupérable (décret n° 87-713, annexe VIII) ; la taxe
+ * foncière elle-même ne l'est jamais sur un locataire d'habitation.
+ */
+export function isTaxeFonciereCategory(name: string | null | undefined): boolean {
+  if (!name) return false;
+  const n = normalizeLabel(name);
+  if (n.includes("teom") || n.includes("ordures")) return false;
+  return n.includes("taxe fonciere") || /\btfpb\b/.test(n);
+}
+
+export function taxeFonciereHabitationWarning(categoryName: string, tenantLabel: string): string {
+  return `Catégorie « ${categoryName} » exclue pour ${tenantLabel} : la taxe foncière n'est pas récupérable sur un locataire d'habitation (loi n° 89-462 art. 23, décret n° 87-713) ; seule la taxe d'enlèvement des ordures ménagères (TEOM) l'est. Créez une catégorie TEOM distincte pour la refacturer.`;
+}
+
+// ─── Régularisation annuelle : calcul unique (B4) ─────────────────────────────
+
+export type RegularizationCategory = {
+  id?: string;
+  name: string;
+  nature: ChargeNatureLike;
+  recoverableRate?: number | null;
+  allocationMethod: string;
+  allocationKeys?: Array<{ entries: Array<{ lotId: string; percentage: number }> }>;
+};
+
+export type RegularizationCharge = ChargePeriodLike & {
+  categoryId?: string;
+  category: RegularizationCategory;
+};
+
+export type RegularizationLot = { id: string; area: number; commonShares?: number | null };
+
+export type RegularizationLease = {
+  id: string;
+  leaseType?: string | null;
+  status?: string | null;
+  startDate: Date;
+  entryDate?: Date | null;
+  endDate?: Date | null;
+  exitDate?: Date | null;
+  /** Lots de l'immeuble loués par ce bail (lot principal + lots secondaires). */
+  lotIds: string[];
+  /** Provisions HT réellement appelées sur la période (factures validées). */
+  calledProvisions: number;
+  tenantLabel?: string;
+};
+
+export type RegularizationCategoryDetail = {
+  categoryName: string;
+  nature: string;
+  totalAmount: number;
+  recoverableAmount: number;
+  allocationMethod: string;
+  allocationRate: number;
+  tenantShare: number;
+  excludedReason?: string;
+};
+
+export type LeaseRegularizationResult = {
+  leaseId: string;
+  occupancyStart: Date;
+  occupancyEnd: Date;
+  prorataDays: number;
+  totalCharges: number;
+  totalProvisions: number;
+  balance: number;
+  shareRatio: number;
+  lotShares: number;
+  totalShares: number;
+  categories: RegularizationCategoryDetail[];
+  warnings: string[];
+};
+
+export type BuildingTotals = { totalTantiemes: number; totalSurface: number; nbLots: number };
+
+/** Totaux de répartition sur TOUS les lots de l'immeuble, vacants compris. */
+export function buildingTotals(lots: RegularizationLot[]): BuildingTotals {
+  return {
+    totalTantiemes: lots.reduce((s, l) => s + (l.commonShares ?? 0), 0),
+    totalSurface: lots.reduce((s, l) => s + (l.area ?? 0), 0),
+    nbLots: lots.length,
+  };
+}
+
+/**
+ * Quote-part (0..1) d'UN lot pour une catégorie. Le dénominateur couvre tous
+ * les lots de l'immeuble (ou de la clé) : la part des lots vacants reste à la
+ * charge du bailleur.
+ */
+export function lotAllocationRate(
+  category: Pick<RegularizationCategory, "allocationMethod" | "allocationKeys">,
+  lot: RegularizationLot,
+  totals: BuildingTotals
+): number {
+  const keys = category.allocationKeys ?? [];
+  if ((category.allocationMethod === "PERSONNALISE" || category.allocationMethod === "COMPTEUR") && keys.length > 0) {
+    const entry = keys[0]!.entries.find((e) => e.lotId === lot.id);
+    return entry ? entry.percentage / 100 : 0;
+  }
+  const byShares = () => (totals.totalTantiemes > 0 ? (lot.commonShares ?? 0) / totals.totalTantiemes : null);
+  const bySurface = () => (totals.totalSurface > 0 ? (lot.area ?? 0) / totals.totalSurface : null);
+  const byCount = () => (totals.nbLots > 0 ? 1 / totals.nbLots : 0);
+
+  if (category.allocationMethod === "SURFACE") return bySurface() ?? byCount();
+  if (category.allocationMethod === "NB_LOTS") return byCount();
+  return byShares() ?? bySurface() ?? byCount();
+}
+
+/** Jours d'occupation d'un bail dans la période, ou null s'il n'y en a aucun. */
+export function leaseOccupancyInPeriod(
+  lease: Pick<RegularizationLease, "startDate" | "entryDate" | "endDate" | "exitDate" | "status">,
+  periodStart: Date,
+  periodEnd: Date
+): { start: Date; end: Date; days: number } | null {
+  // Bornes ramenées au jour (une fin d'exercice « 31/12 23:59:59 » lue en UTC
+  // tomberait le 01/01 à Paris).
+  const occupancy = computePeriodOccupancy(dayStart(periodStart), dayStart(periodEnd), leaseOccupancyStart(lease), leaseOccupancyEnd(lease));
+  if (!occupancy.occupiedStart || !occupancy.occupiedEnd) return null;
+  return { start: occupancy.occupiedStart, end: occupancy.occupiedEnd, days: occupancy.occupiedDays };
+}
+
+/**
+ * Régularisation des charges d'un immeuble pour une période — calcul pur,
+ * partagé par `generateAnnualChargeReport` (écran) et `autoRegularizeCharges`.
+ *
+ *  - répartition sur tous les lots de l'immeuble ou de la clé (vacants inclus) ;
+ *  - occupation réelle de chaque bail (entrée, sortie effective ou résiliation ;
+ *    tacite reconduction et contentieux = toujours occupé) ;
+ *  - tous les lots du bail situés dans l'immeuble (lots secondaires inclus) ;
+ *  - provisions = montants réellement appelés (fournis par l'appelant) ;
+ *  - taxe foncière jamais récupérée sur un bail d'habitation (seule la TEOM).
+ */
+export function computeBuildingRegularization(input: {
+  periodStart: Date;
+  periodEnd: Date;
+  charges: RegularizationCharge[];
+  buildingLots: RegularizationLot[];
+  leases: RegularizationLease[];
+}): { results: LeaseRegularizationResult[]; warnings: string[] } {
+  const { periodStart, periodEnd, charges, buildingLots, leases } = input;
+  const totals = buildingTotals(buildingLots);
+  const lotsById = new Map(buildingLots.map((l) => [l.id, l]));
+  const warnings: string[] = [];
+
+  const byCategory = new Map<string, { category: RegularizationCategory; charges: RegularizationCharge[] }>();
+  for (const charge of charges) {
+    const key = `${charge.categoryId ?? charge.category.id ?? ""}|${charge.category.name}|${charge.category.nature}`;
+    const group = byCategory.get(key) ?? { category: charge.category, charges: [] };
+    group.charges.push(charge);
+    byCategory.set(key, group);
+  }
+
+  const results: LeaseRegularizationResult[] = [];
+  for (const lease of leases) {
+    const occupancy = leaseOccupancyInPeriod(lease, periodStart, periodEnd);
+    if (!occupancy) continue;
+
+    const leaseLots = [...new Set(lease.lotIds)]
+      .map((id) => lotsById.get(id))
+      .filter((lot): lot is RegularizationLot => !!lot);
+    const lotShares = leaseLots.reduce((s, l) => s + (l.commonShares ?? 0), 0);
+    const residential = isResidentialLease(lease.leaseType);
+    const tenantLabel = lease.tenantLabel ?? "ce locataire";
+    const leaseWarnings: string[] = [];
+
+    let totalTenantShare = 0;
+    const categories: RegularizationCategoryDetail[] = [];
+    for (const { category, charges: catCharges } of byCategory.values()) {
+      if (category.nature === "PROPRIETAIRE") continue;
+
+      const totalAmount = catCharges.reduce((s, c) => s + chargeAmountForPeriod(c, periodStart, periodEnd), 0);
+      let recoverableRate = recoverableRateFor(category.nature, category.recoverableRate);
+      let excludedReason: string | undefined;
+      if (residential && recoverableRate > 0 && isTaxeFonciereCategory(category.name)) {
+        recoverableRate = 0;
+        excludedReason = "Taxe foncière non récupérable sur un bail d'habitation (seule la TEOM l'est)";
+        leaseWarnings.push(taxeFonciereHabitationWarning(category.name, tenantLabel));
+      }
+      const allocationRate = leaseLots.reduce((s, lot) => s + lotAllocationRate(category, lot, totals), 0);
+      const occupiedAmount = catCharges.reduce((s, c) => s + chargeAmountForPeriod(c, occupancy.start, occupancy.end), 0);
+      const tenantShare = occupiedAmount * recoverableRate * allocationRate;
+      totalTenantShare += tenantShare;
+
+      categories.push({
+        categoryName: category.name,
+        nature: category.nature,
+        totalAmount: roundMoney(totalAmount),
+        recoverableAmount: roundMoney(totalAmount * recoverableRate),
+        allocationMethod: category.allocationMethod,
+        allocationRate: Math.round(allocationRate * 10000) / 100,
+        tenantShare: roundMoney(tenantShare),
+        ...(excludedReason ? { excludedReason } : {}),
+      });
+    }
+
+    const totalProvisions = roundMoney(lease.calledProvisions);
+    const totalCharges = roundMoney(totalTenantShare);
+    warnings.push(...leaseWarnings);
+    results.push({
+      leaseId: lease.id,
+      occupancyStart: occupancy.start,
+      occupancyEnd: occupancy.end,
+      prorataDays: occupancy.days,
+      totalCharges,
+      totalProvisions,
+      // Convention : positif = complément dû par le locataire, négatif = trop-perçu à rembourser.
+      balance: roundMoney(totalCharges - totalProvisions),
+      shareRatio: totals.totalTantiemes > 0 ? Math.round((lotShares / totals.totalTantiemes) * 10000) / 10000 : 0,
+      lotShares,
+      totalShares: totals.totalTantiemes,
+      categories,
+      warnings: leaseWarnings,
+    });
+  }
+
+  return { results, warnings };
+}
+
+// ─── Provisions réellement appelées ───────────────────────────────────────────
+
+export type CalledInvoiceLike = {
+  periodStart: Date | null;
+  periodEnd: Date | null;
+  lines: Array<{ label: string; totalHT: number }>;
+};
+
+/**
+ * Ligne de provision sur charges d'un appel de loyer. Les lignes générées
+ * portent le libellé de la provision du bail suivi de « — <période> » (ou
+ * « - <période> » pour le cron) ; à défaut, tout libellé mentionnant une
+ * provision hors ligne de loyer.
+ */
+export function isProvisionLine(label: string, provisionLabels: string[]): boolean {
+  // Les avoirs d'annulation reprennent les lignes préfixées « Avoir : ».
+  const trimmed = label.trim().replace(/^avoir\s*:\s*/i, "");
+  for (const raw of provisionLabels) {
+    const known = raw.trim();
+    if (!known) continue;
+    if (trimmed === known || trimmed.startsWith(`${known} —`) || trimmed.startsWith(`${known} -`)) return true;
+  }
+  const n = normalizeLabel(trimmed);
+  return !n.startsWith("loyer") && n.includes("provision");
+}
+
+/**
+ * Somme HT des provisions appelées sur la période (factures validées, avoirs
+ * d'annulation inclus en négatif). Une facture dont la période déborde de
+ * l'exercice n'est retenue qu'au prorata des jours communs.
+ */
+export function sumCalledProvisions(
+  invoices: CalledInvoiceLike[],
+  provisionLabels: string[],
+  periodStart: Date,
+  periodEnd: Date
+): number {
+  let total = 0;
+  for (const invoice of invoices) {
+    if (!invoice.periodStart || !invoice.periodEnd) continue;
+    const invoiceDays = inclusiveDays(invoice.periodStart, invoice.periodEnd);
+    if (invoiceDays === 0) continue;
+    const ratio = overlapDays(invoice.periodStart, invoice.periodEnd, periodStart, periodEnd) / invoiceDays;
+    if (ratio <= 0) continue;
+    const provisions = invoice.lines
+      .filter((line) => isProvisionLine(line.label, provisionLabels))
+      .reduce((s, line) => s + line.totalHT, 0);
+    total += provisions * ratio;
+  }
+  return roundMoney(total);
+}
+
+// ─── Régularisation : lecture en base et enregistrement ───────────────────────
+
+/** Statuts de bail retenus : un bail en contentieux occupe toujours le lot. */
+export const REGULARIZATION_LEASE_STATUSES = ["EN_COURS", "RESILIE", "RENOUVELE", "CONTENTIEUX"] as const;
+
+export type RunBuildingRegularizationResult =
+  | { ok: true; created: number; totalBalance: number; warnings: string[] }
+  | { ok: false; error: string };
+
+/**
+ * Charge les données d'un immeuble, calcule (`computeBuildingRegularization`)
+ * et enregistre une `ChargeRegularization` par bail occupant sur la période.
+ * Implémentation unique appelée par les deux actions serveur.
+ */
+export async function runBuildingRegularization(params: {
+  societyId: string;
+  buildingId: string;
+  fiscalYear: number;
+  periodStart: Date;
+  periodEnd: Date;
+}): Promise<RunBuildingRegularizationResult> {
+  const { societyId, buildingId, fiscalYear, periodStart, periodEnd } = params;
+
+  const charges = await prisma.charge.findMany({
+    where: {
+      societyId,
+      buildingId,
+      periodStart: { lte: periodEnd },
+      periodEnd: { gte: periodStart },
+    },
+    include: {
+      category: {
+        include: {
+          allocationKeys: {
+            include: { entries: { select: { lotId: true, percentage: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  if (charges.length === 0) {
+    return { ok: false, error: "Aucune charge trouvée pour cet immeuble sur cette période" };
+  }
+
+  const categoriesWithoutExplicitKey = [
+    ...new Set(
+      charges
+        .filter((charge) => {
+          const method = charge.category.allocationMethod;
+          const keys = charge.category.allocationKeys ?? [];
+          return charge.category.nature !== "PROPRIETAIRE" && (method === "COMPTEUR" || method === "PERSONNALISE") && keys.length === 0;
+        })
+        .map((charge) => charge.category.name)
+    ),
+  ];
+  if (categoriesWithoutExplicitKey.length > 0) {
+    return { ok: false, error: `Clé de répartition requise pour : ${categoriesWithoutExplicitKey.join(", ")}` };
+  }
+
+  // Tous les lots de l'immeuble, vacants compris (dénominateur de la répartition).
+  const buildingLots = await prisma.lot.findMany({
+    where: { buildingId, building: { societyId } },
+    select: { id: true, area: true, commonShares: true, number: true },
+  });
+  const buildingLotIds = buildingLots.map((l) => l.id);
+
+  const leases = await prisma.lease.findMany({
+    where: {
+      societyId,
+      deletedAt: null,
+      status: { in: [...REGULARIZATION_LEASE_STATUSES] },
+      startDate: { lte: periodEnd },
+      OR: [
+        { lotId: { in: buildingLotIds } },
+        { leaseLots: { some: { lotId: { in: buildingLotIds } } } },
+      ],
+    },
+    select: {
+      id: true,
+      leaseType: true,
+      status: true,
+      startDate: true,
+      entryDate: true,
+      endDate: true,
+      exitDate: true,
+      lotId: true,
+      lot: { select: { number: true } },
+      leaseLots: { select: { lotId: true } },
+      tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
+      chargeProvisions: { select: { label: true } },
+    },
+  });
+
+  const occupying = leases.filter((l) => leaseOccupancyInPeriod(l, periodStart, periodEnd) !== null);
+  if (occupying.length === 0) {
+    return { ok: false, error: "Aucun bail actif sur cet immeuble pour cette période" };
+  }
+
+  // Provisions réellement appelées : appels de loyer émis (hors brouillons et
+  // factures annulées) et avoirs qui les annulent.
+  const invoices = await prisma.invoice.findMany({
+    where: {
+      societyId,
+      leaseId: { in: occupying.map((l) => l.id) },
+      status: { notIn: ["BROUILLON", "ANNULEE"] },
+      periodStart: { lte: periodEnd },
+      periodEnd: { gte: periodStart },
+      OR: [
+        { invoiceType: "APPEL_LOYER" },
+        { invoiceType: "AVOIR", creditNoteFor: { invoiceType: "APPEL_LOYER", status: { not: "ANNULEE" } } },
+      ],
+    },
+    select: {
+      leaseId: true,
+      periodStart: true,
+      periodEnd: true,
+      lines: { select: { label: true, totalHT: true } },
+    },
+  });
+
+  const tenantNameOf = (lease: (typeof occupying)[number]) =>
+    lease.tenant.entityType === "PERSONNE_MORALE"
+      ? (lease.tenant.companyName ?? "Locataire")
+      : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim();
+
+  const { results, warnings } = computeBuildingRegularization({
+    periodStart,
+    periodEnd,
+    charges,
+    buildingLots,
+    leases: occupying.map((lease) => ({
+      id: lease.id,
+      leaseType: lease.leaseType,
+      status: lease.status,
+      startDate: lease.startDate,
+      entryDate: lease.entryDate,
+      endDate: lease.endDate,
+      exitDate: lease.exitDate,
+      lotIds: [lease.lotId, ...(lease.leaseLots ?? []).map((ll) => ll.lotId)],
+      calledProvisions: sumCalledProvisions(
+        (invoices ?? []).filter((inv) => inv.leaseId === lease.id),
+        (lease.chargeProvisions ?? []).map((p) => p.label),
+        periodStart,
+        periodEnd
+      ),
+      tenantLabel: tenantNameOf(lease) || "le locataire",
+    })),
+  });
+
+  const leaseById = new Map(occupying.map((l) => [l.id, l]));
+  let totalBalance = 0;
+  for (const result of results) {
+    const lease = leaseById.get(result.leaseId)!;
+    totalBalance += result.balance;
+    const details = {
+      tenantName: tenantNameOf(lease),
+      lotNumber: lease.lot?.number ?? null,
+      buildingId,
+      prorataDays: result.prorataDays,
+      occupancyStart: dateOnlyIso(result.occupancyStart),
+      occupancyEnd: dateOnlyIso(result.occupancyEnd),
+      monthsCovered: inclusiveMonths(result.occupancyStart, result.occupancyEnd),
+      shareRatio: result.shareRatio,
+      lotShares: result.lotShares,
+      totalShares: result.totalShares,
+      provisionsSource: "APPELS_VALIDES",
+      categories: result.categories,
+      totalRecoverableAllocated: result.totalCharges,
+      ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+    };
+    const data = {
+      societyId,
+      periodStart,
+      periodEnd,
+      totalCharges: result.totalCharges,
+      totalProvisions: result.totalProvisions,
+      balance: result.balance,
+      details,
+      isFinalized: false,
+    };
+    await prisma.chargeRegularization.upsert({
+      where: { leaseId_fiscalYear: { leaseId: result.leaseId, fiscalYear } },
+      update: data,
+      create: { ...data, leaseId: result.leaseId, fiscalYear },
+    });
+  }
+
+  return { ok: true, created: results.length, totalBalance: roundMoney(totalBalance), warnings };
+}

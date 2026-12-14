@@ -23,16 +23,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import {
-  chargeAmountForPeriod,
-  provisionAmountForPeriod,
-  recoverableRateFor,
-  allocationRateForCategory,
-  roundMoney,
-  inclusiveDays,
-  inclusiveMonths,
-  dateOnlyIso,
-} from "@/actions/charge-shared";
+import { runBuildingRegularization } from "@/actions/charge-shared";
 
 export async function createChargeCategory(
   societyId: string,
@@ -387,197 +378,24 @@ export async function autoRegularizeCharges(
     periodStart: string;
     periodEnd: string;
   }
-): Promise<ActionResult<{ regularizations: number; totalBalance: number }>> {
+): Promise<ActionResult<{ regularizations: number; totalBalance: number; warnings: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
     const { buildingId, fiscalYear, periodStart, periodEnd } = input;
     const start = new Date(periodStart);
     const end = new Date(periodEnd);
-
-    // 1. Total des charges réelles de l'immeuble sur la période
-    const charges = await prisma.charge.findMany({
-      where: {
-        societyId,
-        buildingId,
-        periodStart: { lte: end },
-        periodEnd: { gte: start },
-      },
-      include: {
-        category: {
-          include: {
-            allocationKeys: {
-              include: { entries: { select: { lotId: true, percentage: true } } },
-            },
-          },
-        },
-      },
-    });
-
-    const categoriesWithoutExplicitKey = [
-      ...new Set(
-        charges
-          .filter((charge) => {
-            const method = charge.category.allocationMethod;
-            const keys = charge.category.allocationKeys ?? [];
-            return charge.category.nature !== "PROPRIETAIRE" && (method === "COMPTEUR" || method === "PERSONNALISE") && keys.length === 0;
-          })
-          .map((charge) => charge.category.name)
-      ),
-    ];
-
-    if (categoriesWithoutExplicitKey.length > 0) {
-      return {
-        success: false,
-        error: `Clé de répartition requise pour : ${categoriesWithoutExplicitKey.join(", ")}`,
-      };
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
+      return { success: false, error: "Période de régularisation invalide" };
     }
 
-    // 2. Baux actifs sur l'immeuble avec leurs lots (pour les tantièmes)
-    const activeLeases = await prisma.lease.findMany({
-      where: {
-        societyId,
-        status: { in: ["EN_COURS", "RESILIE"] },
-        lot: { buildingId },
-        startDate: { lte: end },
-        endDate: { gte: start },
-      },
-      include: {
-        lot: { select: { id: true, area: true, commonShares: true, number: true } },
-        chargeProvisions: {
-          where: { isActive: true },
-          select: { monthlyAmount: true, startDate: true, endDate: true },
-        },
-        tenant: {
-          select: { firstName: true, lastName: true, companyName: true, entityType: true },
-        },
-      },
-    });
+    const building = await prisma.building.findFirst({ where: { id: buildingId, societyId }, select: { id: true } });
+    if (!building) return { success: false, error: "Immeuble introuvable" };
 
-    // Total des tantièmes de tous les lots actifs
-    const totalShares = activeLeases.reduce(
-      (s, l) => s + (l.lot.commonShares ?? 1),
-      0
-    );
-    const totalSurface = activeLeases.reduce((s, l) => s + l.lot.area, 0);
-    const nbLots = activeLeases.length;
-
-    let regularizationCount = 0;
-    let totalBalance = 0;
-
-    // 3. Pour chaque bail, calculer la quote-part et le solde
-    for (const lease of activeLeases) {
-      const lotShares = lease.lot.commonShares ?? 1;
-      const shareRatio = totalShares > 0 ? lotShares / totalShares : 0;
-
-      // Quote-part des charges réelles
-      let leaseChargeShare = 0;
-
-      // Nombre de mois de la période couverte par le bail
-      const leaseStart = new Date(Math.max(lease.startDate.getTime(), start.getTime()));
-      const leaseEnd = lease.endDate
-        ? new Date(Math.min(lease.endDate.getTime(), end.getTime()))
-        : end;
-      const monthsCovered = inclusiveMonths(leaseStart, leaseEnd);
-
-      // Total des provisions versées
-      const totalProvisions = lease.chargeProvisions.reduce((sum, cp) => {
-        return sum + provisionAmountForPeriod(cp, leaseStart, leaseEnd);
-      }, 0);
-
-      // Détails par catégorie de charge
-      const leaseDays = inclusiveDays(leaseStart, leaseEnd);
-      const details = charges.reduce<Record<string, {
-        categoryName: string;
-        nature: string;
-        totalAmount: number;
-        recoverableAmount: number;
-        allocationMethod: string;
-        allocationRate: number;
-        tenantShare: number;
-      }>>((acc, c) => {
-        const key = c.category.name;
-        const allocationRate = allocationRateForCategory(c.category, lease, { totalTantiemes: totalShares, totalSurface, nbLots });
-        if (!acc[key]) {
-          acc[key] = {
-            categoryName: key,
-            nature: c.category.nature,
-            totalAmount: 0,
-            recoverableAmount: 0,
-            allocationMethod: c.category.allocationMethod,
-            allocationRate: roundMoney(allocationRate * 100),
-            tenantShare: 0,
-          };
-        }
-        const amount = chargeAmountForPeriod(c, start, end);
-        const recoverableAmount = amount * recoverableRateFor(c.category.nature, c.category.recoverableRate);
-        const occupiedAmount = chargeAmountForPeriod(c, leaseStart, leaseEnd);
-        const allocatedAmount = occupiedAmount * recoverableRateFor(c.category.nature, c.category.recoverableRate) * allocationRate;
-        leaseChargeShare += allocatedAmount;
-        acc[key].totalAmount += amount;
-        acc[key].recoverableAmount += recoverableAmount;
-        acc[key].tenantShare += allocatedAmount;
-        return acc;
-      }, {});
-
-      // Convention ChargeRegularization.balance : positif = complément dû, négatif = avoir locataire.
-      const balance = leaseChargeShare - totalProvisions;
-      totalBalance += balance;
-
-      await prisma.chargeRegularization.upsert({
-        where: { leaseId_fiscalYear: { leaseId: lease.id, fiscalYear } },
-        update: {
-          periodStart: start,
-          periodEnd: end,
-          totalCharges: roundMoney(leaseChargeShare),
-          totalProvisions: roundMoney(totalProvisions),
-          balance: roundMoney(balance),
-          details: {
-            shareRatio: Math.round(shareRatio * 10000) / 10000,
-            lotShares,
-            totalShares,
-            monthsCovered,
-            prorataDays: leaseDays,
-            occupancyStart: dateOnlyIso(leaseStart),
-            occupancyEnd: dateOnlyIso(leaseEnd),
-            categories: Object.values(details).map((detail) => ({
-              ...detail,
-              totalAmount: roundMoney(detail.totalAmount),
-              recoverableAmount: roundMoney(detail.recoverableAmount),
-              tenantShare: roundMoney(detail.tenantShare),
-            })),
-          },
-          isFinalized: false,
-        },
-        create: {
-          leaseId: lease.id,
-          societyId,
-          fiscalYear,
-          periodStart: start,
-          periodEnd: end,
-          totalCharges: roundMoney(leaseChargeShare),
-          totalProvisions: roundMoney(totalProvisions),
-          balance: roundMoney(balance),
-          details: {
-            shareRatio: Math.round(shareRatio * 10000) / 10000,
-            lotShares,
-            totalShares,
-            monthsCovered,
-            prorataDays: leaseDays,
-            occupancyStart: dateOnlyIso(leaseStart),
-            occupancyEnd: dateOnlyIso(leaseEnd),
-            categories: Object.values(details).map((detail) => ({
-              ...detail,
-              totalAmount: roundMoney(detail.totalAmount),
-              recoverableAmount: roundMoney(detail.recoverableAmount),
-              tenantShare: roundMoney(detail.tenantShare),
-            })),
-          },
-        },
-      });
-
-      regularizationCount++;
-    }
+    // Calcul unique partagé avec generateAnnualChargeReport (src/actions/charge-shared.ts).
+    const run = await runBuildingRegularization({ societyId, buildingId, fiscalYear, periodStart: start, periodEnd: end });
+    if (!run.ok) return { success: false, error: run.error };
+    const { created: regularizationCount, totalBalance, warnings } = run;
 
     await createAuditLog({
       societyId,
@@ -585,7 +403,7 @@ export async function autoRegularizeCharges(
       action: "CREATE",
       entity: "ChargeRegularization",
       entityId: buildingId,
-      details: { fiscalYear, regularizationCount, totalBalance: roundMoney(totalBalance) },
+      details: { fiscalYear, regularizationCount, totalBalance, ...(warnings.length > 0 ? { warnings } : {}) },
     });
 
     revalidatePath("/charges");
@@ -593,7 +411,8 @@ export async function autoRegularizeCharges(
       success: true,
       data: {
         regularizations: regularizationCount,
-        totalBalance: roundMoney(totalBalance),
+        totalBalance,
+        warnings,
       },
     };
   } catch (error) {

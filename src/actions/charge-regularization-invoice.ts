@@ -1,4 +1,4 @@
-﻿"use server";
+"use server";
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
@@ -6,11 +6,19 @@ import { createAuditLog } from "@/lib/audit";
 import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
+import { regularizationAmounts, roundMoney } from "@/actions/charge-shared";
 
+/**
+ * Génère le document issu d'une régularisation finalisée :
+ *  - solde positif → facture de régularisation (complément dû) ;
+ *  - solde négatif → avoir (trop-perçu de provisions à rembourser ou imputer),
+ *    sans facture d'origine : rien n'est lettré automatiquement à sa validation.
+ * Les deux sont créés en BROUILLON, sans numéro (attribué à la validation).
+ */
 export async function generateInvoiceFromRegularization(
   societyId: string,
   regularizationId: string
-): Promise<ActionResult<{ invoiceId: string }>> {
+): Promise<ActionResult<{ invoiceId: string; invoiceType: "REGULARISATION_CHARGES" | "AVOIR" }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -21,6 +29,8 @@ export async function generateInvoiceFromRegularization(
           select: {
             id: true,
             tenantId: true,
+            vatApplicable: true,
+            vatRate: true,
             lot: { select: { id: true, building: { select: { id: true } } } },
           },
         },
@@ -29,43 +39,65 @@ export async function generateInvoiceFromRegularization(
 
     if (!reg) return { success: false, error: "Régularisation introuvable" };
     if (!reg.isFinalized) return { success: false, error: "La régularisation doit être finalisée avant de générer une facture" };
-    if (reg.balance <= 0) return { success: false, error: "Le solde est négatif ou nul : aucune facture à générer" };
+    if (roundMoney(reg.balance) === 0) return { success: false, error: "Le solde est nul : aucun document à générer" };
+
+    const isRefund = reg.balance < 0;
+    const invoiceType = isRefund ? "AVOIR" : "REGULARISATION_CHARGES";
 
     const existing = await prisma.invoice.findFirst({
       where: {
         societyId,
         leaseId: reg.leaseId,
-        invoiceType: "REGULARISATION_CHARGES",
         periodStart: reg.periodStart,
         periodEnd: reg.periodEnd,
+        status: { not: "ANNULEE" },
+        OR: [
+          { invoiceType: "REGULARISATION_CHARGES" },
+          { invoiceType: "AVOIR", creditNoteForId: null, note: { startsWith: "Régularisation des charges" } },
+        ],
       },
     });
-    if (existing) return { success: false, error: "Une facture de régularisation existe déjà pour cette période" };
+    if (existing) {
+      return {
+        success: false,
+        error: existing.invoiceType === "AVOIR"
+          ? "Un avoir de régularisation existe déjà pour cette période"
+          : "Une facture de régularisation existe déjà pour cette période",
+      };
+    }
+
+    const amounts = regularizationAmounts(reg.balance, reg.lease);
+    const label = isRefund
+      ? `Régularisation de charges ${reg.fiscalYear} — trop-perçu de provisions`
+      : `Régularisation de charges ${reg.fiscalYear}`;
 
     const invoice = await prisma.invoice.create({
       data: {
         societyId,
         tenantId: reg.lease.tenantId,
         leaseId: reg.leaseId,
-        invoiceType: "REGULARISATION_CHARGES",
+        invoiceType,
         status: "BROUILLON",
         issueDate: new Date(),
         dueDate: new Date(),
         periodStart: reg.periodStart,
         periodEnd: reg.periodEnd,
-        totalHT: reg.balance,
-        totalVAT: 0,
-        totalTTC: reg.balance,
+        totalHT: amounts.totalHT,
+        totalVAT: amounts.totalVAT,
+        totalTTC: amounts.totalTTC,
+        ...(isRefund
+          ? { note: `Régularisation des charges ${reg.fiscalYear} : provisions appelées supérieures aux charges réelles, montant à rembourser au locataire ou à imputer sur sa prochaine échéance.` }
+          : {}),
         lines: {
           create: [
             {
-              label: `Régularisation de charges ${reg.fiscalYear}`,
+              label,
               quantity: 1,
-              unitPrice: reg.balance,
-              vatRate: 0,
-              totalHT: reg.balance,
-              totalVAT: 0,
-              totalTTC: reg.balance,
+              unitPrice: amounts.totalHT,
+              vatRate: amounts.vatRate,
+              totalHT: amounts.totalHT,
+              totalVAT: amounts.totalVAT,
+              totalTTC: amounts.totalTTC,
             },
           ],
         },
@@ -79,9 +111,11 @@ export async function generateInvoiceFromRegularization(
       entity: "Invoice",
       entityId: invoice.id,
       details: {
-        event: "REGULARISATION_INVOICE_GENERATED",
+        event: isRefund ? "REGULARISATION_CREDIT_NOTE_GENERATED" : "REGULARISATION_INVOICE_GENERATED",
         regularizationId,
+        invoiceType,
         balance: reg.balance,
+        vatRate: amounts.vatRate,
         fiscalYear: reg.fiscalYear,
       },
     });
@@ -89,7 +123,7 @@ export async function generateInvoiceFromRegularization(
     revalidatePath("/charges/comptes-rendus");
     revalidatePath("/facturation");
 
-    return { success: true, data: { invoiceId: invoice.id } };
+    return { success: true, data: { invoiceId: invoice.id, invoiceType } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
