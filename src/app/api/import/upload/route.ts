@@ -9,6 +9,12 @@ export const maxDuration = 120;
 // sous la limite Vercel de 4.5 Mo. Chaque chunk est envoyé en base64 dans un JSON.
 // Le dernier chunk déclenche l'assemblage côté Supabase.
 
+// Bornes : 40 morceaux de 2,5 Mo au plus (100 Mo), identifiant d'upload
+// alphanumérique (il entre dans un chemin de stockage).
+const MAX_TOTAL_CHUNKS = 40;
+const MAX_CHUNK_BASE64_LENGTH = 4 * 1024 * 1024;
+const UPLOAD_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
 function getSupabase() {
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return null;
@@ -30,8 +36,24 @@ export async function POST(req: NextRequest) {
     };
 
     const { fileName, chunkIndex, totalChunks, data, uploadId } = body;
-    if (!data || !uploadId) {
+    if (!data || !uploadId || typeof data !== "string" || typeof fileName !== "string" || !fileName) {
       return NextResponse.json({ error: "Données manquantes" }, { status: 400 });
+    }
+    if (typeof uploadId !== "string" || !UPLOAD_ID_PATTERN.test(uploadId)) {
+      return NextResponse.json({ error: "Identifiant d'envoi invalide" }, { status: 400 });
+    }
+    if (
+      !Number.isInteger(totalChunks) ||
+      totalChunks < 1 ||
+      totalChunks > MAX_TOTAL_CHUNKS ||
+      !Number.isInteger(chunkIndex) ||
+      chunkIndex < 0 ||
+      chunkIndex >= totalChunks
+    ) {
+      return NextResponse.json({ error: "Découpage du fichier invalide" }, { status: 400 });
+    }
+    if (data.length > MAX_CHUNK_BASE64_LENGTH) {
+      return NextResponse.json({ error: "Morceau de fichier trop volumineux" }, { status: 413 });
     }
 
     const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";

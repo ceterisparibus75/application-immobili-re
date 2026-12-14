@@ -39,10 +39,10 @@ export async function POST(request: NextRequest) {
   try {
     switch (event.type) {
       case "checkout.session.completed":
-        await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+        await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session, event.account);
         break;
       case "account.updated":
-        await handleAccountUpdated(event.data.object as Stripe.Account);
+        await handleAccountUpdated(event.data.object as Stripe.Account, event.account);
         break;
       case "account.application.deauthorized":
         // Le bailleur a désautorisé depuis son dashboard Stripe : on nettoie
@@ -59,9 +59,18 @@ export async function POST(request: NextRequest) {
   }
 }
 
-async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
+async function handleCheckoutCompleted(
+  session: Stripe.Checkout.Session,
+  eventAccount: string | null | undefined
+) {
   const invoiceId = session.metadata?.mygestia_invoice_id;
   if (!invoiceId) return;
+
+  // Un événement Connect doit provenir d'un compte connecté.
+  if (!eventAccount) {
+    console.error("[stripe-connect webhook] checkout.session.completed sans compte connecté — ignoré");
+    return;
+  }
 
   const invoice = await prisma.invoice.findUnique({
     where: { id: invoiceId },
@@ -72,16 +81,42 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
       status: true,
       stripePaymentPaidAt: true,
       payments: { select: { amount: true } },
+      society: { select: { stripeConnectId: true } },
     },
   });
   if (!invoice) return;
   if (invoice.stripePaymentPaidAt) return; // Idempotent
 
+  // Le compte émetteur doit être celui de la société de la facture : sinon un
+  // bailleur pourrait « payer » la facture d'un autre via son propre compte.
+  if (!invoice.society?.stripeConnectId || invoice.society.stripeConnectId !== eventAccount) {
+    console.error(
+      `[stripe-connect webhook] Compte ${eventAccount} différent de celui de la société de la facture ${invoice.id} — ignoré`
+    );
+    return;
+  }
+
+  if (session.payment_status !== "paid") return;
+  if (session.currency && session.currency.toLowerCase() !== "eur") {
+    console.error(`[stripe-connect webhook] Devise ${session.currency} inattendue pour la facture ${invoice.id}`);
+    return;
+  }
+
   const amountCents = session.amount_total ?? 0;
   const amount = amountCents / 100;
+  const alreadyPaid = invoice.payments.reduce((s, p) => s + p.amount, 0);
+  const remaining = invoice.totalTTC - alreadyPaid;
+
+  // Le montant doit être positif et ne pas dépasser le reste dû.
+  if (!(amount > 0) || amount > remaining + 0.01) {
+    console.error(
+      `[stripe-connect webhook] Montant ${amount} incohérent avec le reste dû ${remaining} (facture ${invoice.id}) — ignoré`
+    );
+    return;
+  }
 
   // Enregistrer le Payment et marquer la facture
-  const paidNow = invoice.payments.reduce((s, p) => s + p.amount, 0) + amount;
+  const paidNow = alreadyPaid + amount;
   const isFullyPaid = paidNow >= invoice.totalTTC - 0.01;
 
   await prisma.$transaction([
@@ -106,7 +141,9 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   ]);
 }
 
-async function handleAccountUpdated(account: Stripe.Account) {
+async function handleAccountUpdated(account: Stripe.Account, eventAccount: string | null | undefined) {
+  // L'événement doit émaner du compte qu'il décrit.
+  if (eventAccount && eventAccount !== account.id) return;
   const society = await prisma.society.findFirst({
     where: { stripeConnectId: account.id },
     select: { id: true },

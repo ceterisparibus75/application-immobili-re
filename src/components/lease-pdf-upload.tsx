@@ -51,8 +51,9 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
         throw new Error("Préparation : " + extractErrorMessage(body));
       }
 
-      const { tusUrl, storagePath } = await initResponse.json() as {
+      const { tusUrl, tusToken, storagePath } = await initResponse.json() as {
         tusUrl: string;
+        tusToken: string;
         storagePath: string;
       };
 
@@ -65,6 +66,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
           headers: {
             "Content-Type": "application/octet-stream",
             "x-tus-url": tusUrl,
+            "x-tus-token": tusToken,
             "x-upload-offset": String(offset),
           },
           body: slice,

@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
 import { Webhook } from "svix";
 import { env } from "@/lib/env";
+import { escapeHtml } from "@/lib/escape-html";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -251,7 +252,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           from: `"${appName}" <${env.EMAIL_FROM ?? "noreply@mygestia.immo"}>`,
           to: notifyEmails,
           subject: `[${appName}] ${receivedCount} facture(s) reçue(s) par email`,
-          html: `<p>Vous avez reçu ${receivedCount} nouvelle(s) facture(s) fournisseur via l'adresse <strong>${toEmail}</strong>.</p><p>Expéditeur : ${extractEmail(from)}<br/>Sujet : ${subject}</p>`,
+          html: `<p>Vous avez reçu ${receivedCount} nouvelle(s) facture(s) fournisseur via l'adresse <strong>${escapeHtml(toEmail)}</strong>.</p><p>Expéditeur : ${escapeHtml(extractEmail(from))}<br/>Sujet : ${escapeHtml(subject)}</p>`,
         });
       } catch (mailErr) {
         console.error("[email-inbound] Notification email échouée", mailErr);

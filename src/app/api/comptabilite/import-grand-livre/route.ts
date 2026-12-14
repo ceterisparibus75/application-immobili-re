@@ -396,16 +396,38 @@ async function parseExcel(arrayBuffer: ArrayBuffer): Promise<ParsedEntry[]> {
   return result;
 }
 
+/** Taille maximale du fichier importé (10 Mo). */
+const MAX_IMPORT_FILE_SIZE = 10 * 1024 * 1024;
+const FILE_TOO_LARGE_MESSAGE = "Fichier trop volumineux (10 Mo maximum)";
+
+function isDeclaredBodyTooLarge(req: NextRequest): boolean {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  // Marge pour l'enveloppe multipart.
+  return Number.isFinite(declared) && declared > MAX_IMPORT_FILE_SIZE + 64 * 1024;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const context = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
     if (context instanceof NextResponse) return context;
+    if (isDeclaredBodyTooLarge(req)) {
+      return NextResponse.json(
+        { error: { code: "FILE_TOO_LARGE", message: FILE_TOO_LARGE_MESSAGE } },
+        { status: 413 }
+      );
+    }
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
     if (!file) {
       return NextResponse.json(
         { error: { code: "NO_FILE", message: "Aucun fichier fourni" } },
         { status: 400 }
+      );
+    }
+    if (file.size > MAX_IMPORT_FILE_SIZE) {
+      return NextResponse.json(
+        { error: { code: "FILE_TOO_LARGE", message: FILE_TOO_LARGE_MESSAGE } },
+        { status: 413 }
       );
     }
     const filename = file.name.toLowerCase();
