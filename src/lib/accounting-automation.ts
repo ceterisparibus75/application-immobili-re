@@ -134,6 +134,11 @@ export async function createCustomerInvoiceJournalEntry(
     },
   });
   if (!invoice || !invoice.invoiceNumber) return null;
+  // Une quittance est un reçu, pas une facture : le produit a déjà été constaté
+  // à la validation de l'appel de loyer et l'encaissement par l'écriture de
+  // paiement. Lui passer une écriture de vente doublait le chiffre d'affaires
+  // (anomalie B1, audit fonctionnel du 14/12/2026).
+  if (invoice.invoiceType === "QUITTANCE") return null;
 
   const tenantName =
     invoice.tenant.entityType === "PERSONNE_MORALE"
