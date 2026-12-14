@@ -7,7 +7,7 @@ process.env.DATABASE_URL = "postgresql://test"
 process.env.AUTH_SECRET = "test-secret"
 
 // Polyfill localStorage/sessionStorage — jsdom 29 + Node 24+ ne fournit pas
-// systématiquement ces APIs. Les tests de composants (welcome-screen,
+// systématiquement ces APIs. Les tests de composants
 // onboarding-wizard, widget-configurator, global-search) en ont besoin.
 function createStorage(): Storage {
   const store: Record<string, string> = {}
