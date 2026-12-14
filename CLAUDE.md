@@ -20,6 +20,15 @@ Le repo conserve un mix CRLF/LF hérité. Un `.gitattributes` à la racine impos
 - `npm` (utiliser `--legacy-peer-deps` configuré dans `.npmrc`)
 - Git, accès Supabase, Vercel CLI optionnel
 
+## Documentation à jour — règle obligatoire (14/12/2026)
+
+**Toute modification met à jour la documentation dans le même commit.** Un commit qui ajoute, change ou retire une fonctionnalité, une règle métier, une route, une variable d'environnement, un script SQL ou une précaution de sécurité modifie aussi chaque document concerné :
+- ce fichier `CLAUDE.md` (section du module, règles de sécurité, pièges) ;
+- `README.md` et les notes de `docs/` concernées (ex. `docs/runbook-pra.md`, `docs/dpa-registry.md`) ;
+- les pages d'aide de l'application (`src/app/(app)/aide/…`) et les pages publiques quand le comportement visible change.
+
+Aucun commit n'est poussé si la documentation n'a pas suivi ; un sous-agent rend ses notes de documentation, qui sont intégrées avant le déploiement. Les documents datés figés (audits, comptes rendus) ne se réécrivent pas.
+
 ## MCP Context7
 
 Utiliser **systématiquement** le MCP context7 pour toute recherche de documentation de bibliothèques, frameworks ou APIs.
@@ -485,6 +494,7 @@ Trois intégrations bancaires parallèles, toutes optionnelles :
 - **Factur-X (14/12/2026)** : SIREN vendeur (BT-30) et acheteur (BT-47) au schéma 0002, adresses électroniques 0225 + SIREN (contournement node-zugferd pour le SIREN acheteur dans `einvoice-generator.ts`) ; loyers à 0 % en catégorie E avec BT-120 + BT-121 selon le bail (261 D 1°, 1° bis, 2°, 4°), franchise → VATEX-FR-FRANCHISE, dépôt de garantie → O ; avoir = code 381, montants positifs, BT-25/26 de la facture d'origine. Transmission PA refusée (`einvoicing-data.ts`) : quittance, dépôt de garantie, locataire sans SIREN, facture entièrement exonérée (G2.32), avoir sans facture d'origine. Statuts : 204 prise en charge, 210 refusée, 211 paiement transmis, 212 encaissée (vendeur seulement). E-reporting des encaissements non implémenté.
 - **Quotas et sécurité (14/12/2026)** : tout nouvel appel IA consomme `consumeAiQuota` / `aiQuotaResponse` (`src/lib/ai-quota.ts`, mensuel par société) ; tout courriel déclenché par un utilisateur consomme `consumeEmailQuota` (`src/lib/email-quota.ts`, quotidien ; pas les crons). Effacement RGPD : uniquement `anonymizeTenant` (`src/lib/rgpd-anonymize.ts`, préfixe `anonymized_`) — toute nouvelle table de données personnelles du locataire doit y être ajoutée. CSP : `src/lib/csp.ts` (nonce pour l'espace authentifié, politique sans nonce pour les pages publiques et le portail). Liens magiques : stocker `hashPortalMagicToken(token)`, jamais le jeton ; sessions du portail signées par `getPortalSigningKey()`. Virement fournisseur : `assertSupplierIbanCleared` avant tout paiement (SEPA, Qonto). TOTP : `verifyTOTPStep` + `claimTotpStep` (un code ne sert qu'une fois).
 - **Types résidentiels (14/12/2026)** : `BuildingType` HABITATION/MAISON, `LotType` MAISON/STUDIO (`scripts/20261214_types_habitation.sql`, passé en production le 14/12/2026).
+- **Tableau défilant + `sr-only` (14/12/2026)** : un conteneur `overflow-x-auto` qui contient des éléments `sr-only` (position absolue) doit être `relative`, sinon ils sortent du conteneur et élargissent la page sur mobile (test E2E `mobile-audit` en échec sur l'accueil, tableau comparatif).
 - **Interface (14/12/2026)** : jamais `window.confirm()` — `useConfirm()` de `@/components/ui/confirm-dialog` (fournisseur dans `(app)/layout.tsx`) ; suppression logique (locataire, bail, document) = « archivé », jamais « irréversible ». Messages Zod en français : `src/lib/zod-fr.ts` (chargé par `prisma.ts` et les deux fichiers d'instrumentation). Réglages : pages uniques `/parametres`, `/rgpd`, `/administration/fusions`, `/administration/audit` ; les anciennes adresses `/compte/*` redirigent. Guide de démarrage : plus d'écran de bienvenue ; clés `onboarding-wizard-{seen,step}-<societyId>` (localStorage) et `-paused-` (sessionStorage).
 - **Lettrage** (`src/actions/lettering.ts`) : rapprochement des écritures comptables. `letterEntries()` / `unletterEntries()` posent/lèvent un code de lettrage. `getNextLetteringCode()` génère le prochain code disponible en séquence AA–ZZ. `getLetteringSuggestions()` retourne des `LetteringSuggestion[]` (groupes de lignes à équilibre nul ou quasi-nul) pour le lettrage assisté.
 - **Export RGPD** (`src/lib/rgpd-export.ts`) : export de toutes les données personnelles d'un locataire au format JSON/CSV.

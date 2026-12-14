@@ -81,7 +81,7 @@ export function Comparison() {
           </p>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-border/60 bg-white shadow-brand">
+        <div className="relative overflow-x-auto rounded-xl border border-border/60 bg-white shadow-brand">
           <table className="w-full text-sm">
             <caption className="sr-only">
               Comparaison des fonctionnalités de MyGestia avec un tableur, un outil bailleur et une suite professionnelle historique
