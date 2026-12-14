@@ -1,2 +1,6 @@
-export { default } from "@/app/(app)/rgpd/page";
-export const metadata = { title: "RGPD" };
+import { redirect } from "next/navigation";
+
+// Doublon historique : la page RGPD n'existe qu'à /rgpd.
+export default function CompteRgpdRedirect() {
+  redirect("/rgpd");
+}

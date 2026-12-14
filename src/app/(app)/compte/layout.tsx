@@ -5,14 +5,17 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { User, Users, CreditCard, ScrollText, ShieldCheck, Merge, Settings } from "lucide-react";
 
+// Les quatre derniers onglets mènent aux pages uniques (les anciennes
+// adresses /compte/logs, /compte/rgpd, /compte/fusions, /compte/parametres
+// redirigent vers elles).
 const TABS = [
   { href: "/compte", label: "Mon profil", icon: User },
   { href: "/compte/utilisateurs", label: "Utilisateurs", icon: Users },
-  { href: "/compte/logs", label: "Logs", icon: ScrollText },
-  { href: "/compte/rgpd", label: "RGPD", icon: ShieldCheck },
+  { href: "/administration/audit", label: "Journal d'audit", icon: ScrollText },
+  { href: "/rgpd", label: "RGPD", icon: ShieldCheck },
   { href: "/compte/abonnement", label: "Abonnement", icon: CreditCard },
-  { href: "/compte/fusions", label: "Fusions", icon: Merge },
-  { href: "/compte/parametres", label: "Paramètres", icon: Settings },
+  { href: "/administration/fusions", label: "Fusions", icon: Merge },
+  { href: "/parametres", label: "Paramètres", icon: Settings },
 ];
 
 export default function CompteLayout({ children }: { children: React.ReactNode }) {
