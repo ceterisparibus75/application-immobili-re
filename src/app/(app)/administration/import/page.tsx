@@ -469,7 +469,7 @@ export default function ImportPage() {
             {result.errors.length > 0 && (
               <div className="space-y-2">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <h4 className="font-medium">Detail des erreurs</h4>
+                  <h4 className="font-medium">Détail des erreurs</h4>
                   <Button asChild variant="outline" size="sm" className="gap-1.5">
                     <a
                       href={`data:text/csv;charset=utf-8,${encodeURIComponent(errorCsv)}`}

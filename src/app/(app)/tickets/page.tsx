@@ -49,7 +49,7 @@ const PRIORITY_VARIANTS: Record<string, "default" | "secondary" | "destructive" 
 const CATEGORY_LABELS: Record<string, string> = {
   MAINTENANCE: "Maintenance",
   PLOMBERIE: "Plomberie",
-  ELECTRICITE: "Electricite",
+  ELECTRICITE: "Électricité",
   CHAUFFAGE: "Chauffage",
   NUISANCES: "Nuisances",
   PARTIES_COMMUNES: "Parties communes",

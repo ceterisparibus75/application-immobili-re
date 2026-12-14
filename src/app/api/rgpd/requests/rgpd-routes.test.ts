@@ -177,7 +177,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(400);
-      expect(body.error).toContain("acces");
+      expect(body.error).toContain("accès");
     });
 
     it("retourne le JSON d'export et crée un audit log", async () => {
@@ -268,7 +268,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande refusee" });
+      expect(body).toEqual({ message: "Demande refusée" });
       expect(prismaMock.gdprRequest.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: "req-1" },
@@ -304,7 +304,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitee avec succes" });
+      expect(body).toEqual({ message: "Demande traitée avec succès" });
       expect(exportTenantData).toHaveBeenCalledWith("society-1", "alice@example.com");
       expect(createAuditLog).toHaveBeenNthCalledWith(1, {
         societyId: "society-1",
@@ -408,7 +408,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitee avec succes" });
+      expect(body).toEqual({ message: "Demande traitée avec succès" });
       expect(prismaMock.tenant.update).toHaveBeenCalledWith({
         where: { id: "tenant-1" },
         data: {
@@ -476,7 +476,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitee avec succes" });
+      expect(body).toEqual({ message: "Demande traitée avec succès" });
       expect(prismaMock.tenant.findMany).toHaveBeenCalledWith({
         where: { societyId: "society-1", email: "alice@example.com" },
       });
@@ -527,7 +527,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitee avec succes" });
+      expect(body).toEqual({ message: "Demande traitée avec succès" });
       expect(prismaMock.tenant.updateMany).toHaveBeenCalledWith({
         where: { societyId: "society-1", email: "alice@example.com" },
         data: { isActive: false },
@@ -567,7 +567,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitee avec succes" });
+      expect(body).toEqual({ message: "Demande traitée avec succès" });
       expect(prismaMock.tenant.updateMany).toHaveBeenCalledWith({
         where: { societyId: "society-1", email: "ghost@example.com" },
         data: { isActive: false },
@@ -604,7 +604,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitee avec succes" });
+      expect(body).toEqual({ message: "Demande traitée avec succès" });
       expect(exportTenantData).not.toHaveBeenCalled();
       expect(prismaMock.tenant.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.gdprRequest.update).toHaveBeenCalledWith(

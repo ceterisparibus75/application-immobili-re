@@ -32,7 +32,7 @@ export async function POST(
         processedBy: context.userId,
       },
     });
-    return NextResponse.json({ message: "Demande refusee" });
+    return NextResponse.json({ message: "Demande refusée" });
   }
 
   // Traiter la demande selon le type
@@ -90,7 +90,7 @@ export async function POST(
       details: { type: gdprRequest.requestType, email: gdprRequest.requesterEmail },
     });
 
-    return NextResponse.json({ message: "Demande traitee avec succes" });
+    return NextResponse.json({ message: "Demande traitée avec succès" });
   } catch (err) {
     console.error("[rgpd-process]", err);
     return NextResponse.json({ error: "Erreur lors du traitement" }, { status: 500 });

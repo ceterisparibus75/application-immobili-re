@@ -24,7 +24,7 @@ function ResetPasswordForm() {
     setError("");
 
     if (password.length < 12) {
-      setError("Le mot de passe doit contenir au moins 12 caracteres");
+      setError("Le mot de passe doit contenir au moins 12 caractères");
       return;
     }
 
@@ -78,7 +78,7 @@ function ResetPasswordForm() {
         <div className="flex justify-center">
           <CheckCircle2 className="h-12 w-12 text-green-600" />
         </div>
-        <h2 className="text-lg font-semibold">Mot de passe reinitialise</h2>
+        <h2 className="text-lg font-semibold">Mot de passe réinitialisé</h2>
         <p className="text-sm text-muted-foreground">
           Votre mot de passe a ete modifie avec succes. Vous allez etre redirige vers la page de connexion.
         </p>
@@ -110,7 +110,7 @@ function ResetPasswordForm() {
           <Input
             id="password"
             type="password"
-            placeholder="Minimum 12 caracteres"
+            placeholder="Minimum 12 caractères"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -144,7 +144,7 @@ function ResetPasswordForm() {
               Réinitialisation...
             </>
           ) : (
-            "Reinitialiser le mot de passe"
+            "Réinitialiser le mot de passe"
           )}
         </Button>
       </form>

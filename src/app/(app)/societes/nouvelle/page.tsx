@@ -203,10 +203,10 @@ export default function NouvelleSocietePage() {
                 <p className="text-xs text-muted-foreground">Si vous avez un SIRET en tant que loueur meublé, renseignez-le ici.</p>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="phys-fiscalRegime">Regime d&apos;exploitation *</Label>
+                <Label htmlFor="phys-fiscalRegime">Régime d&apos;exploitation *</Label>
                 <NativeSelect
                   id="phys-fiscalRegime"
-                  options={[{ value: "", label: "Choisir un regime..." }, ...FISCAL_REGIMES]}
+                  options={[{ value: "", label: "Choisir un régime..." }, ...FISCAL_REGIMES]}
                   value={physForm.fiscalRegime}
                   onChange={(e) => setPhysForm(prev => ({ ...prev, fiscalRegime: e.target.value }))}
                 />
@@ -216,7 +216,7 @@ export default function NouvelleSocietePage() {
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="phys-taxRegime">Regime d&apos;imposition</Label>
+                  <Label htmlFor="phys-taxRegime">Régime d&apos;imposition</Label>
                   <NativeSelect
                     id="phys-taxRegime"
                     options={[...TAX_REGIMES]}
@@ -225,7 +225,7 @@ export default function NouvelleSocietePage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="phys-vatRegime">Regime TVA</Label>
+                  <Label htmlFor="phys-vatRegime">Régime TVA</Label>
                   <NativeSelect
                     id="phys-vatRegime"
                     options={[...VAT_REGIMES]}

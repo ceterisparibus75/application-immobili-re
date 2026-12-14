@@ -116,7 +116,7 @@ export default function NouveauBailPage() {
                 <CardTitle className="text-base">Import depuis un PDF</CardTitle>
               </div>
               <CardDescription>
-                L&apos;IA analyse le bail signé et prérempli tout
+                L&apos;IA analyse le bail signé et préremplit tout
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">

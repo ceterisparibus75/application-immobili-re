@@ -244,11 +244,11 @@ export default function NouveauLotPage() {
             <Separator />
 
             <div className="space-y-2">
-              <Label htmlFor="fiscalRegime">Regime fiscal du lot</Label>
+              <Label htmlFor="fiscalRegime">Régime fiscal du lot</Label>
               <NativeSelect
                 id="fiscalRegime"
                 name="fiscalRegime"
-                options={[{ value: "", label: "Herite de la societe" }, ...FISCAL_REGIMES]}
+                options={[{ value: "", label: "Hérité de la société" }, ...FISCAL_REGIMES]}
               />
               <p className="text-[11px] text-muted-foreground">
                 Si different du regime de la societe (ex: un lot en LMNP et un autre en location nue).

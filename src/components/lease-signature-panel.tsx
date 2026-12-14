@@ -25,11 +25,11 @@ type SignatureRequest = {
 };
 
 const STATUS_CONFIG: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: React.ElementType }> = {
-  SENT: { label: "Envoye", variant: "default", icon: Send },
+  SENT: { label: "Envoyé", variant: "default", icon: Send },
   DELIVERED: { label: "Remis", variant: "default", icon: Clock },
   COMPLETED: { label: "Signe", variant: "secondary", icon: CheckCircle2 },
   DECLINED: { label: "Refuse", variant: "destructive", icon: XCircle },
-  VOIDED: { label: "Annule", variant: "outline", icon: Ban },
+  VOIDED: { label: "Annulé", variant: "outline", icon: Ban },
 };
 
 export function LeaseSignaturePanel({

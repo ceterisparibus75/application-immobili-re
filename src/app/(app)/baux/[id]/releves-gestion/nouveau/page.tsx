@@ -296,7 +296,7 @@ export default function NouveauDecompteGestionPage() {
                 <p className="text-sm font-medium">
                   {leaseInfo.managementFeeVatRate != null
                     ? `${leaseInfo.managementFeeVatRate} %`
-                    : "20 % (defaut)"}
+                    : "20 % (défaut)"}
                 </p>
               </div>
             </div>

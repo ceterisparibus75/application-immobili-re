@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
 
   // Toujours repondre OK pour eviter l'enumeration de comptes
   const genericResponse = NextResponse.json({
-    message: "Si un compte existe avec cet email, un lien de reinitialisation a ete envoye.",
+    message: "Si un compte existe avec cet email, un lien de réinitialisation a été envoyé.",
   });
 
   try {

@@ -42,7 +42,7 @@ describe("/api/admin/email-diagnostics", () => {
     const body = await response.json();
 
     expect(response.status).toBe(401);
-    expect(body).toEqual({ error: "Non autorise" });
+    expect(body).toEqual({ error: "Non autorisé" });
     expect(requireSuperAdmin).not.toHaveBeenCalled();
   });
 

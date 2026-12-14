@@ -34,7 +34,7 @@ export default async function PortalProfilePage() {
     <div className="max-w-lg space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Mon profil</h1>
-        <p className="text-muted-foreground">Mettez a jour vos coordonnees de contact.</p>
+        <p className="text-muted-foreground">Mettez à jour vos coordonnées de contact.</p>
       </div>
       <ProfileContactForm
         phone={tenant.phone ?? ""}

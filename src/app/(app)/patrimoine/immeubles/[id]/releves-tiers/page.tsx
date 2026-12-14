@@ -36,7 +36,7 @@ const STATUS_LABELS: Record<StatementStatus, string> = {
   PAYE: "Paye",
   PARTIELLEMENT_PAYE: "Partiellement paye",
   REGULARISE: "Regularise",
-  VERIFIE: "Verifie",
+  VERIFIE: "Vérifié",
   CONFORME: "Conforme",
   LITIGE: "Litige",
 };
@@ -108,7 +108,7 @@ export default async function RelevesTiersPage({
           {building.name}
         </Link>
         <ChevronRight className="h-3.5 w-3.5" />
-        <span className="text-foreground font-medium">Releves syndic</span>
+        <span className="text-foreground font-medium">Relevés syndic</span>
       </div>
 
       {/* Header */}
@@ -154,7 +154,7 @@ export default async function RelevesTiersPage({
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-16">
             <Receipt className="h-12 w-12 text-muted-foreground/30 mb-4" />
-            <p className="text-lg font-medium mb-1">Aucun releve syndic</p>
+            <p className="text-lg font-medium mb-1">Aucun relevé syndic</p>
             <p className="text-sm text-muted-foreground mb-6 text-center max-w-md">
               Enregistrez les appels de fonds et decomptes annuels de votre
               syndic pour suivre les charges de copropriete.
@@ -173,7 +173,7 @@ export default async function RelevesTiersPage({
         <Card>
           <CardHeader>
             <CardTitle>
-              {statements.length} releve{statements.length > 1 ? "s" : ""}
+              {statements.length} relevé{statements.length > 1 ? "s" : ""}
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
@@ -181,7 +181,7 @@ export default async function RelevesTiersPage({
               <TableHeader>
                 <TableRow>
                   <TableHead>Type</TableHead>
-                  <TableHead>Reference</TableHead>
+                  <TableHead>Référence</TableHead>
                   <TableHead>Période</TableHead>
                   <TableHead className="text-right">Montant</TableHead>
                   <TableHead className="text-center">Statut</TableHead>

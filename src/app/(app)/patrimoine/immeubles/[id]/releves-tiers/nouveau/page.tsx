@@ -53,8 +53,8 @@ function generateLineId(): string {
 }
 
 const NATURE_OPTIONS = [
-  { value: "RECUPERABLE", label: "Recuperable" },
-  { value: "PROPRIETAIRE", label: "Non recuperable" },
+  { value: "RECUPERABLE", label: "Récupérable" },
+  { value: "PROPRIETAIRE", label: "Non récupérable" },
   { value: "MIXTE", label: "Mixte" },
 ];
 
@@ -179,7 +179,7 @@ export default function NouveauReleveTiersPage() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!activeSociety) {
-      setError("Aucune societe selectionnee");
+      setError("Aucune société sélectionnée");
       return;
     }
     setError("");
@@ -329,11 +329,11 @@ export default function NouveauReleveTiersPage() {
         <Card>
           <CardHeader>
             <CardTitle>Informations generales</CardTitle>
-            <CardDescription>Type de releve et identification</CardDescription>
+            <CardDescription>Type de relevé et identification</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label>Type de releve *</Label>
+              <Label>Type de relevé *</Label>
               <NativeSelect
                 value={type}
                 onChange={(e) =>
@@ -360,7 +360,7 @@ export default function NouveauReleveTiersPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="reference">Reference</Label>
+                <Label htmlFor="reference">Référence</Label>
                 <Input
                   id="reference"
                   value={reference}
@@ -423,7 +423,7 @@ export default function NouveauReleveTiersPage() {
               </div>
               {type === "APPEL_FONDS" && (
                 <div className="space-y-2">
-                  <Label htmlFor="dueDate">Date d&apos;echeance</Label>
+                  <Label htmlFor="dueDate">Date d&apos;échéance</Label>
                   <Input
                     id="dueDate"
                     type="date"
@@ -441,7 +441,7 @@ export default function NouveauReleveTiersPage() {
           <CardHeader>
             <div className="flex items-center justify-between">
               <div>
-                <CardTitle>Lignes de detail</CardTitle>
+                <CardTitle>Lignes de détail</CardTitle>
                 <CardDescription>
                   Detaillez chaque poste de charges du releve
                 </CardDescription>
@@ -455,7 +455,7 @@ export default function NouveauReleveTiersPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[40%]">Libelle</TableHead>
+                  <TableHead className="w-[40%]">Libellé</TableHead>
                   <TableHead className="w-[20%] text-right">Montant</TableHead>
                   <TableHead className="w-[25%]">Nature</TableHead>
                   <TableHead className="w-[15%]" />
@@ -559,7 +559,7 @@ export default function NouveauReleveTiersPage() {
                 Enregistrement...
               </>
             ) : (
-              "Enregistrer le releve"
+              "Enregistrer le relevé"
             )}
           </Button>
         </div>

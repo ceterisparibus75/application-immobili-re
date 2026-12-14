@@ -111,7 +111,7 @@ export function OwnerProfileForm({ profile }: Props) {
         <CardContent>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <p className="text-sm text-muted-foreground">Prenom</p>
+              <p className="text-sm text-muted-foreground">Prénom</p>
               <p className="text-sm font-medium">{profile.firstName || "-"}</p>
             </div>
             <div>
@@ -123,7 +123,7 @@ export function OwnerProfileForm({ profile }: Props) {
               <p className="text-sm font-medium">{profile.email}</p>
             </div>
             <div>
-              <p className="text-sm text-muted-foreground">Telephone</p>
+              <p className="text-sm text-muted-foreground">Téléphone</p>
               <p className="text-sm font-medium">{profile.phone || "-"}</p>
             </div>
             <div>
@@ -173,13 +173,13 @@ export function OwnerProfileForm({ profile }: Props) {
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="firstName">Prenom *</Label>
+              <Label htmlFor="firstName">Prénom *</Label>
               <Input
                 id="firstName"
                 value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
                 required
-                placeholder="Prenom"
+                placeholder="Prénom"
               />
             </div>
             <div className="space-y-2">
@@ -202,7 +202,7 @@ export function OwnerProfileForm({ profile }: Props) {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="phone">Telephone</Label>
+              <Label htmlFor="phone">Téléphone</Label>
               <Input
                 id="phone"
                 value={phone}

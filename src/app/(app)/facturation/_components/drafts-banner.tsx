@@ -247,7 +247,7 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
                       )}
                     </div>
                     <p className="text-xs text-[var(--color-status-caution)]/60 truncate">
-                      {getTenantName(draft.tenant)} — Echeance {formatDate(draft.dueDate)}
+                      {getTenantName(draft.tenant)} — Échéance {formatDate(draft.dueDate)}
                     </p>
                   </div>
                   <span className="text-sm font-medium text-[var(--color-status-caution)] shrink-0 hidden sm:block">

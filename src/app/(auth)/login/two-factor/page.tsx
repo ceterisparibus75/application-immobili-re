@@ -95,7 +95,7 @@ export default function TwoFactorPage() {
                   Verification...
                 </>
               ) : (
-                "Verifier"
+                "Vérifier"
               )}
             </Button>
           </CardFooter>
