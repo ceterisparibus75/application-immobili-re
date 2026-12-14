@@ -7,13 +7,12 @@ import { ChevronDown, ChevronRight, Loader2, Wrench } from "lucide-react";
 
 import {
   backfillMissingAvoirJournalEntries,
-  backfillMissingQuittanceJournalEntries,
   type BackfillResult,
 } from "@/actions/accounting-backfill";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
-type BackfillKind = "avoir" | "quittance";
+type BackfillKind = "avoir";
 
 export function BackfillAdminTools({ societyId }: { societyId: string }) {
   const router = useRouter();
@@ -27,10 +26,7 @@ export function BackfillAdminTools({ societyId }: { societyId: string }) {
   function runBackfill(kind: BackfillKind) {
     setPendingKind(kind);
     startTransition(async () => {
-      const result =
-        kind === "avoir"
-          ? await backfillMissingAvoirJournalEntries(societyId)
-          : await backfillMissingQuittanceJournalEntries(societyId);
+      const result = await backfillMissingAvoirJournalEntries(societyId);
 
       setPendingKind(null);
 
@@ -40,7 +36,7 @@ export function BackfillAdminTools({ societyId }: { societyId: string }) {
       }
 
       setLastResult({ kind, data: result.data });
-      const label = kind === "avoir" ? "avoir(s)" : "quittance(s)";
+      const label = "avoir(s)";
       toast.success(
         `${result.data.succeeded}/${result.data.processed} ${label} rattrapé(s)`
       );
@@ -91,20 +87,6 @@ export function BackfillAdminTools({ societyId }: { societyId: string }) {
               Rattrapage données — Avoirs
             </Button>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => runBackfill("quittance")}
-              disabled={isPending}
-            >
-              {isPending && pendingKind === "quittance" ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Wrench className="h-3 w-3" />
-              )}
-              Rattrapage données — Quittances
-            </Button>
-
             <a href="/comptabilite/orphelines">
               <Button variant="outline" size="sm" type="button">
                 <Wrench className="h-3 w-3" />
@@ -117,7 +99,7 @@ export function BackfillAdminTools({ societyId }: { societyId: string }) {
             <div className="rounded-md border bg-muted/30 p-3 text-xs">
               <div className="font-medium">
                 Dernier rattrapage :{" "}
-                {lastResult.kind === "avoir" ? "avoirs" : "quittances"}
+                avoirs
               </div>
               <div className="text-muted-foreground">
                 {lastResult.data.processed} facture(s) analysée(s) ·{" "}

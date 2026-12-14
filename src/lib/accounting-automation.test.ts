@@ -66,6 +66,25 @@ describe("accounting automation", () => {
     );
   });
 
+  it("ne passe aucune écriture de vente pour une quittance (reçu, produit déjà constaté)", async () => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID,
+      invoiceNumber: "QUI-2026-0001",
+      invoiceType: "QUITTANCE",
+      issueDate: new Date("2026-01-31"),
+      totalTTC: 800,
+      totalVAT: 0,
+      tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+      lines: [{ label: "Loyer janvier", totalHT: 800, totalVAT: 0, accountingAccountCode: null }],
+    } as never);
+
+    const result = await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    expect(result).toBeNull();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
   it("crée une écriture bancaire pour un paiement client", async () => {
     prismaMock.journalEntry.findFirst.mockResolvedValue(null);
     prismaMock.payment.findFirst.mockResolvedValue({
