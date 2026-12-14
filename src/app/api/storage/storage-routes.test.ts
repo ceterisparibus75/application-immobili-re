@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 
 const {
   requireAuthenticatedRouteContext,
+  requireActiveSocietyRouteContext,
   requireSocietyAccess,
   createClient,
   downloadMock,
@@ -23,6 +24,7 @@ const {
 
   return {
     requireAuthenticatedRouteContext: vi.fn(),
+    requireActiveSocietyRouteContext: vi.fn(),
     requireSocietyAccess: vi.fn(),
     createClient: vi.fn(() => ({
       storage: {
@@ -41,6 +43,10 @@ const {
 
 vi.mock("@/lib/api-auth", () => ({
   requireAuthenticatedRouteContext,
+}));
+
+vi.mock("@/lib/api-society", () => ({
+  requireActiveSocietyRouteContext,
 }));
 
 vi.mock("@/lib/permissions", async () => {
@@ -64,11 +70,14 @@ vi.mock("@/lib/env", () => ({ env: process.env }));
 import { GET as viewFile } from "./view/route";
 import { POST as signedUpload } from "./signed-upload/route";
 import { POST as tusPatch } from "./tus-patch/route";
+import { createTusUploadToken } from "@/lib/tus-upload-token";
 
 describe("storage routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     requireAuthenticatedRouteContext.mockResolvedValue({ userId: "user-1" });
+    requireActiveSocietyRouteContext.mockResolvedValue({ userId: "user-1", societyId: "society-1" });
+    process.env.AUTH_SECRET = "test-auth-secret-0123456789abcdef0123456789";
     requireSocietyAccess.mockResolvedValue(undefined);
     downloadMock.mockResolvedValue({
       data: new Blob(["hello"], { type: "text/plain" }),
@@ -159,18 +168,63 @@ describe("storage routes", () => {
       expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1");
     });
 
-    it("bascule sur une URL signée si le download direct échoue", async () => {
+    it("relaie le fichier via une URL signée si le download direct échoue (sans redirection)", async () => {
       downloadMock.mockResolvedValue({
         data: null,
         error: { message: "not found" },
       });
+      global.fetch = vi.fn().mockResolvedValue(new Response("%PDF-1.7", { status: 200 }));
 
       const res = await viewFile(
         new NextRequest("http://localhost/api/storage/view?path=documents/society-1/test.pdf")
       );
 
-      expect(res.status).toBe(307);
-      expect(res.headers.get("location")).toBe("https://signed.example/file");
+      expect(res.status).toBe(200);
+      expect(global.fetch).toHaveBeenCalledWith("https://signed.example/file");
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.headers.get("content-type")).toBe("application/pdf");
+    });
+
+    it("sert un HTML en pièce jointe application/octet-stream, même si le stockage le déclare text/html", async () => {
+      downloadMock.mockResolvedValue({
+        data: new Blob(["<script>alert(1)</script>"], { type: "text/html" }),
+        error: null,
+      });
+
+      const res = await viewFile(
+        new NextRequest("http://localhost/api/storage/view?path=documents/society-1/page.html")
+      );
+
+      expect(res.headers.get("content-type")).toBe("application/octet-stream");
+      expect(res.headers.get("content-disposition")).toContain("attachment");
+    });
+
+    it("sert un fichier sans extension connue (ex. .docx) en pièce jointe", async () => {
+      downloadMock.mockResolvedValue({
+        data: new Blob(["PK"], { type: "text/html" }),
+        error: null,
+      });
+
+      const res = await viewFile(
+        new NextRequest("http://localhost/api/storage/view?path=documents/society-1/contrat.docx")
+      );
+
+      expect(res.headers.get("content-type")).toBe("application/octet-stream");
+      expect(res.headers.get("content-disposition")).toContain("attachment");
+    });
+
+    it("affiche en ligne les PDF, images et textes", async () => {
+      const pdf = await viewFile(
+        new NextRequest("http://localhost/api/storage/view?path=documents/society-1/bail.pdf")
+      );
+      expect(pdf.headers.get("content-type")).toBe("application/pdf");
+      expect(pdf.headers.get("content-disposition")).toBeNull();
+
+      const txt = await viewFile(
+        new NextRequest("http://localhost/api/storage/view?path=documents/society-1/notes.txt")
+      );
+      expect(txt.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(txt.headers.get("content-disposition")).toBeNull();
     });
 
     it("force le téléchargement des SVG au lieu de les servir inline", async () => {
@@ -425,7 +479,12 @@ describe("storage routes", () => {
       process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-key";
     });
 
-    function makeTusPatchRequest(body: ArrayBuffer, tusUrl = "https://supabase.example/storage/v1/upload/resumable/abc", offset = "0") {
+    function makeTusPatchRequest(
+      body: ArrayBuffer,
+      tusUrl = "https://supabase.example/storage/v1/upload/resumable/abc",
+      offset = "0",
+      token: string | null = createTusUploadToken({ tusUrl, userId: "user-1", societyId: "society-1" })
+    ) {
       return new NextRequest("http://localhost/api/storage/tus-patch", {
         method: "POST",
         body,
@@ -433,9 +492,58 @@ describe("storage routes", () => {
           "Content-Type": "application/offset+octet-stream",
           "x-tus-url": tusUrl,
           "x-upload-offset": offset,
+          ...(token ? { "x-tus-token": token } : {}),
         },
       });
     }
+
+    it("refuse un upload sans jeton TUS", async () => {
+      global.fetch = vi.fn();
+      const pdf = new TextEncoder().encode("%PDF-1.7");
+      const res = await tusPatch(
+        makeTusPatchRequest(pdf.buffer as ArrayBuffer, undefined, "0", null)
+      );
+
+      expect(res.status).toBe(403);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuse le jeton TUS d'un autre utilisateur ou d'une autre société", async () => {
+      global.fetch = vi.fn();
+      const tusUrl = "https://supabase.example/storage/v1/upload/resumable/abc";
+      const pdf = new TextEncoder().encode("%PDF-1.7");
+
+      const otherUser = createTusUploadToken({ tusUrl, userId: "user-2", societyId: "society-1" });
+      const res1 = await tusPatch(makeTusPatchRequest(pdf.buffer as ArrayBuffer, tusUrl, "0", otherUser));
+      expect(res1.status).toBe(403);
+
+      const otherSociety = createTusUploadToken({ tusUrl, userId: "user-1", societyId: "society-2" });
+      const res2 = await tusPatch(makeTusPatchRequest(pdf.buffer as ArrayBuffer, tusUrl, "0", otherSociety));
+      expect(res2.status).toBe(403);
+
+      const otherUrl = createTusUploadToken({
+        tusUrl: "https://supabase.example/storage/v1/upload/resumable/zzz",
+        userId: "user-1",
+        societyId: "society-1",
+      });
+      const res3 = await tusPatch(makeTusPatchRequest(pdf.buffer as ArrayBuffer, tusUrl, "0", otherUrl));
+      expect(res3.status).toBe(403);
+
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuse un jeton TUS expiré", async () => {
+      global.fetch = vi.fn();
+      const tusUrl = "https://supabase.example/storage/v1/upload/resumable/abc";
+      const expired = createTusUploadToken(
+        { tusUrl, userId: "user-1", societyId: "society-1" },
+        Date.now() - 2 * 24 * 60 * 60 * 1000
+      );
+      const pdf = new TextEncoder().encode("%PDF-1.7");
+      const res = await tusPatch(makeTusPatchRequest(pdf.buffer as ArrayBuffer, tusUrl, "0", expired));
+
+      expect(res.status).toBe(403);
+    });
 
     it("rejette si x-tus-url est absent", async () => {
       const req = new NextRequest("http://localhost/api/storage/tus-patch", {

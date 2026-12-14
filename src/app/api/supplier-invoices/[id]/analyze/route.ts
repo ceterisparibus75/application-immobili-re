@@ -99,7 +99,7 @@ export async function POST(
   let sessionSocietyId: string | undefined;
 
   if (!isCronCall) {
-    const context = await requireActiveSocietyRouteContext();
+    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) {
       return context;
     }
@@ -112,6 +112,7 @@ export async function POST(
     select: {
       id: true,
       societyId: true,
+      status: true,
       storagePath: true,
       mimeType: true,
       supplierName: true,
@@ -126,6 +127,15 @@ export async function POST(
   // Vérifier que la session a accès à cette société (si appel depuis session)
   if (!isCronCall && sessionSocietyId && invoice.societyId !== sessionSocietyId) {
     return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
+  }
+
+  // Une facture validée (ou payée) a déjà produit ses écritures : une nouvelle
+  // analyse écraserait les montants et le fournisseur contrôlés.
+  if (invoice.status === "VALIDATED" || invoice.status === "PAID") {
+    return NextResponse.json(
+      { error: "Une facture validée ne peut pas être réanalysée" },
+      { status: 409 }
+    );
   }
 
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;

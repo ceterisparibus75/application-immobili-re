@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { env } from "@/lib/env";
 import * as nodePath from "path";
+import { resolveServedContent } from "@/lib/storage-content-type";
 
 /**
  * Sanitize a storage path to prevent path traversal attacks.
@@ -107,60 +108,36 @@ export async function GET(req: NextRequest) {
 
   const supabase = createClient(supabaseUrl, supabaseKey);
   const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
-  const ext = cleanPath.split(".").pop()?.toLowerCase() ?? "";
-  const forceAttachmentExts = new Set(["svg", "html", "htm", "xml", "xhtml"]);
-  const mustForceDownload = forceDownload || forceAttachmentExts.has(ext);
+  const fileName = cleanPath.split("/").pop() ?? "document";
+  const served = resolveServedContent(fileName, forceDownload);
 
   // Téléchargement direct — contourne les problèmes de CORS et de policies sur les URLs signées
   const { data: blob, error } = await supabase.storage.from(bucket).download(cleanPath);
 
+  let ab: ArrayBuffer;
   if (error || !blob) {
     console.error("[storage/view] download error:", error?.message, "path:", cleanPath, "bucket:", bucket);
-    // Fallback : essayer avec une URL signée
+    // Repli : lecture via une URL signée, toujours relayée par cette route (pas de
+    // redirection : le type de contenu servi resterait celui du stockage).
     const { data: signed, error: signedErr } = await supabase.storage.from(bucket).createSignedUrl(cleanPath, 3600);
     if (signedErr || !signed?.signedUrl) {
       console.error("[storage/view] signedUrl error:", signedErr?.message);
       return new NextResponse(null, { status: 404 });
     }
-    if (mustForceDownload) {
-      // Cannot redirect for dl=1 (Content-Disposition not forwarded) — proxy through signed URL
-      const proxied = await fetch(signed.signedUrl).catch(() => null);
-      if (!proxied?.ok) return new NextResponse(null, { status: 404 });
-      const ab2 = await proxied.arrayBuffer();
-      const mimeMap2: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf" };
-      const ct2 = forceAttachmentExts.has(ext) ? "application/octet-stream" : (mimeMap2[ext] ?? proxied.headers.get("content-type") ?? "application/octet-stream");
-      const fn2 = cleanPath.split("/").pop() ?? "document";
-      return new NextResponse(ab2, { headers: {
-        "Content-Type": ct2,
-        "Content-Disposition": `attachment; filename="${encodeURIComponent(fn2)}"`,
-        "Cache-Control": "private, max-age=3600",
-        "Content-Length": String(ab2.byteLength),
-        "X-Content-Type-Options": "nosniff",
-      }});
-    }
-    const response = NextResponse.redirect(signed.signedUrl);
-    response.headers.set("Cache-Control", "private, max-age=3600");
-    return response;
+    const proxied = await fetch(signed.signedUrl).catch(() => null);
+    if (!proxied?.ok) return new NextResponse(null, { status: 404 });
+    ab = await proxied.arrayBuffer();
+  } else {
+    ab = await blob.arrayBuffer();
   }
 
-  const ab = await blob.arrayBuffer();
-  const mimeMap: Record<string, string> = {
-    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
-    gif: "image/gif", webp: "image/webp",
-    pdf: "application/pdf",
-  };
-  const contentType = forceAttachmentExts.has(ext)
-    ? "application/octet-stream"
-    : (mimeMap[ext] ?? blob.type ?? "application/octet-stream");
-
-  const fileName = cleanPath.split("/").pop() ?? "document";
   const headers: Record<string, string> = {
-    "Content-Type": contentType,
+    "Content-Type": served.contentType,
     "Cache-Control": "private, max-age=3600",
     "Content-Length": String(ab.byteLength),
     "X-Content-Type-Options": "nosniff",
   };
-  if (mustForceDownload) {
+  if (served.attachment) {
     headers["Content-Disposition"] = `attachment; filename="${encodeURIComponent(fileName)}"`;
   }
 

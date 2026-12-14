@@ -84,7 +84,11 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
       const err = await initRes.json().catch(() => ({}));
       throw new Error("Préparation : " + extractErrorMsg(err));
     }
-    const { tusUrl, storagePath } = await initRes.json() as { tusUrl: string; storagePath: string };
+    const { tusUrl, tusToken, storagePath } = await initRes.json() as {
+      tusUrl: string;
+      tusToken: string;
+      storagePath: string;
+    };
 
     // Étape 2 : envoyer le fichier en morceaux de 3,5 Mo (< limite Vercel 4,5 Mo)
     const CHUNK = 3_670_016;
@@ -96,6 +100,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
         headers: {
           "Content-Type": "application/octet-stream",
           "x-tus-url": tusUrl,
+          "x-tus-token": tusToken,
           "x-upload-offset": String(offset),
         },
         body: slice,

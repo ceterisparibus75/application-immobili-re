@@ -10,14 +10,15 @@ const createSchema = z.object({
   notes: z.string().optional().nullable(),
 });
 
-async function getSocietyContext() {
-  const context = await requireActiveSocietyRouteContext();
-  return context instanceof NextResponse ? null : context;
+// Les demandes RGPD contiennent des données personnelles de tiers : réservé
+// aux administrateurs de la société, comme l'export et le traitement.
+function getSocietyContext() {
+  return requireActiveSocietyRouteContext({ minRole: "ADMIN_SOCIETE" });
 }
 
 export async function GET() {
   const ctx = await getSocietyContext();
-  if (!ctx) return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
+  if (ctx instanceof NextResponse) return ctx;
 
   const requests = await prisma.gdprRequest.findMany({
     where: { societyId: ctx.societyId },
@@ -30,7 +31,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const ctx = await getSocietyContext();
-  if (!ctx) return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
+  if (ctx instanceof NextResponse) return ctx;
 
   const body = await req.json();
   const parsed = createSchema.safeParse(body);

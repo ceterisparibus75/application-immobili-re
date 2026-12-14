@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuthenticatedRouteContext } from "@/lib/api-auth";
+import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { isDangerousFileContent } from "@/lib/document-upload-security";
 import { env } from "@/lib/env";
+import { verifyTusUploadToken } from "@/lib/tus-upload-token";
 
 export const maxDuration = 60;
 
@@ -21,7 +22,8 @@ function resolveSupabaseTusUrl(rawTusUrl: string, supabaseUrl: string): string |
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireAuthenticatedRouteContext();
+    // Même niveau d'accès que tus-create, dans la société active.
+    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
 
     const tusUrl = req.headers.get("x-tus-url");
@@ -41,6 +43,12 @@ export async function POST(req: NextRequest) {
     if (!safeTusUrl) {
       console.error("[tus-patch] URL TUS rejetée", { tusUrl });
       return NextResponse.json({ error: "URL TUS non autorisée" }, { status: 400 });
+    }
+
+    // L'URL doit avoir été délivrée par tus-create à cet utilisateur, pour cette société.
+    const tusToken = req.headers.get("x-tus-token");
+    if (!verifyTusUploadToken(tusToken, { tusUrl, userId: context.userId, societyId: context.societyId })) {
+      return NextResponse.json({ error: "Upload non autorisé ou expiré" }, { status: 403 });
     }
 
     const chunkData = await req.arrayBuffer();

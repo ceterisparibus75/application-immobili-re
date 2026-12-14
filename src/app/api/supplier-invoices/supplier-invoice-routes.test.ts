@@ -91,7 +91,29 @@ describe("supplier invoice routes", () => {
     );
 
     expect(response.status).toBe(503);
-    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith();
+    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE" });
+  });
+
+  it.each(["VALIDATED", "PAID"])("refuse de réanalyser une facture %s", async (status) => {
+    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+      id: "inv-1",
+      societyId: "soc-1",
+      status,
+      storagePath: "supplier-invoices/inv.pdf",
+      mimeType: "application/pdf",
+      supplierName: "Fournisseur",
+      amountTTC: 120,
+    } as never);
+
+    const response = await analyzeRoute(
+      new Request("http://localhost/api/supplier-invoices/inv-1/analyze", { method: "POST" }) as never,
+      { params: Promise.resolve({ id: "inv-1" }) }
+    );
+
+    expect(response.status).toBe(409);
+    expect(createClient).not.toHaveBeenCalled();
+    expect(analyzeSupplierInvoice).not.toHaveBeenCalled();
+    expect(prismaMock.supplierInvoice.update).not.toHaveBeenCalled();
   });
 
   it("marque l'analyse en erreur si l'IA ne retourne aucune donnée exploitable", async () => {

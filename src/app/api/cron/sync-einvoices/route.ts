@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { env } from "@/lib/env";
+import { verifyCronSecret } from "@/lib/cron-auth";
 import { isEInvoicingConfigured } from "@/lib/pa-client";
 import { _syncForSociety } from "@/actions/einvoicing";
 
@@ -15,10 +15,8 @@ import { _syncForSociety } from "@/actions/einvoicing";
  * Protégée par Authorization: Bearer CRON_SECRET
  */
 export async function GET(request: Request) {
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = env.CRON_SECRET;
-
-  if (!cronSecret || authHeader !== "Bearer " + cronSecret) {
+  // Comparaison en temps constant (verifyCronSecret), comme les autres crons.
+  if (!verifyCronSecret(request.headers.get("authorization"))) {
     return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
   }
 

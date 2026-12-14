@@ -4,6 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { exchangeConnectOAuthCode, retrieveConnectAccount } from "@/lib/stripe-connect";
 import { requireSocietyAccess } from "@/lib/permissions";
+import { safeEqual } from "@/lib/signed-token";
+import {
+  isValidStripeConnectNonce,
+  STRIPE_CONNECT_NONCE_COOKIE,
+  stripeConnectNonceCookieOptions,
+} from "@/lib/stripe-connect-state";
 
 /**
  * Callback OAuth Stripe Connect.
@@ -14,12 +20,18 @@ import { requireSocietyAccess } from "@/lib/permissions";
  * 3. Stripe le renvoie ici avec ?code + ?state
  * 4. On échange le code contre un stripe_user_id (acct_xxx)
  * 5. On associe l'account à la société (state contient societyId.userId.nonce)
+ *
+ * Le nonce du state doit correspondre au cookie httpOnly posé au lancement
+ * (startStripeConnectOAuth) : sans lui, le retour est refusé. Le cookie est
+ * effacé à chaque passage (usage unique).
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");
   const state = searchParams.get("state");
   const errorParam = searchParams.get("error");
+
+  const storedNonce = req.cookies.get(STRIPE_CONNECT_NONCE_COOKIE)?.value ?? null;
 
   // L'utilisateur peut annuler la connexion depuis Stripe
   if (errorParam) {
@@ -34,7 +46,12 @@ export async function GET(req: NextRequest) {
   if (parts.length !== 3) {
     return redirectWithFlash("erreur", "État OAuth invalide");
   }
-  const [societyId, expectedUserId] = parts;
+  const [societyId, expectedUserId, nonce] = parts;
+
+  // Le nonce doit être celui posé en cookie au lancement de la connexion.
+  if (!isValidStripeConnectNonce(nonce) || !safeEqual(nonce, storedNonce)) {
+    return redirectWithFlash("erreur", "Demande de connexion expirée ou invalide — relancez la connexion Stripe");
+  }
 
   // Vérifier que la session utilisateur correspond au state
   const session = await auth();
@@ -87,7 +104,10 @@ export async function GET(req: NextRequest) {
 
 function redirectWithFlash(status: "ok" | "erreur" | "annule", message: string): NextResponse {
   const params = new URLSearchParams({ stripe_connect: status, message });
-  return NextResponse.redirect(
+  const response = NextResponse.redirect(
     new URL(`/parametres/facturation?${params.toString()}`, process.env.AUTH_URL ?? "http://localhost:3000")
   );
+  // Usage unique : le nonce est effacé quel que soit le résultat.
+  response.cookies.set(STRIPE_CONNECT_NONCE_COOKIE, "", stripeConnectNonceCookieOptions(0));
+  return response;
 }
