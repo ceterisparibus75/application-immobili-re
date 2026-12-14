@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -161,8 +162,9 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
     });
   }
 
-  function handleDelete(dataroomId: string, dataroomName: string) {
-    if (!confirm("Supprimer la dataroom « " + dataroomName + " » ?")) return;
+  const confirm = useConfirm();
+  async function handleDelete(dataroomId: string, dataroomName: string) {
+    if (!(await confirm({ title: `Supprimer la dataroom « ${dataroomName} » ?`, confirmLabel: "Supprimer", destructive: true }))) return;
     startDeleting(async () => {
       const result = await deleteDataroom(societyId, dataroomId);
       if (result.success) {

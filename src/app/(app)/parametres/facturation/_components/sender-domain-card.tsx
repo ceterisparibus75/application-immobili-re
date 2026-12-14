@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import {
@@ -150,8 +151,9 @@ export function SenderDomainCard({ societyId, initial }: Props) {
     });
   }
 
-  function handleRemove() {
-    if (!confirm("Supprimer la configuration expéditrice ? Les emails repasseront par noreply@mygestia.immo.")) return;
+  const confirm = useConfirm();
+  async function handleRemove() {
+    if (!(await confirm({ title: "Supprimer la configuration expéditrice ?", description: "Les e-mails repasseront par noreply@mygestia.immo.", confirmLabel: "Supprimer", destructive: true }))) return;
     startTransition(async () => {
       const res = await removeSenderDomain(societyId);
       apply(res, "Expéditeur retiré.");

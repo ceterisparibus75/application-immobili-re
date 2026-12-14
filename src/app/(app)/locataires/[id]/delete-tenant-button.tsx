@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { deleteTenant } from "@/actions/tenant-mutations";
@@ -13,9 +14,10 @@ export function DeleteTenantButton({ tenantId }: { tenantId: string }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState("");
 
-  function handleDelete() {
+  const confirm = useConfirm();
+  async function handleDelete() {
     if (!activeSociety) return;
-    if (!confirm("Êtes-vous sûr de vouloir supprimer ce locataire ? Cette action est irréversible.")) return;
+    if (!(await confirm({ title: "Supprimer ce locataire ?", description: "Il disparaîtra des listes et son accès au portail sera désactivé. Ses données restent archivées pour les durées de conservation légales.", confirmLabel: "Supprimer", destructive: true }))) return;
 
     setError("");
     startTransition(async () => {

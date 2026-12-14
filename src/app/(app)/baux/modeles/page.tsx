@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useSociety } from "@/providers/society-provider";
@@ -145,9 +146,10 @@ export default function ModelesPage() {
     }
   }
 
+  const confirm = useConfirm();
   async function handleDelete(templateId: string) {
     if (!activeSociety) return;
-    if (!confirm("Supprimer ce modèle ?")) return;
+    if (!(await confirm({ title: "Supprimer ce modèle de bail ?", confirmLabel: "Supprimer", destructive: true }))) return;
     await deleteLeaseTemplate(activeSociety.id, templateId);
     void refreshTemplates();
   }

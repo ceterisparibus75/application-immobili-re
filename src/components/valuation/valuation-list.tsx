@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -41,8 +42,9 @@ export function ValuationList({
 }) {
   const [isPending, startTransition] = useTransition();
 
-  function handleDelete(valuationId: string) {
-    if (!confirm("Supprimer cette évaluation et toutes ses données associées ?")) return;
+  const confirm = useConfirm();
+  async function handleDelete(valuationId: string) {
+    if (!(await confirm({ title: "Supprimer cette évaluation ?", description: "Toutes ses données associées seront supprimées.", confirmLabel: "Supprimer", destructive: true }))) return;
     startTransition(async () => {
       const result = await deleteValuation(societyId, valuationId);
       if (result.success) {
