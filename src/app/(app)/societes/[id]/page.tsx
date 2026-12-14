@@ -15,6 +15,8 @@ import type { BuildingType } from "@/generated/prisma/client";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
 
 const BUILDING_TYPE_LABELS: Record<BuildingType, string> = {
+  HABITATION: "Habitation",
+  MAISON: "Maison",
   BUREAU: "Bureau",
   COMMERCE: "Commerce",
   MIXTE: "Mixte",

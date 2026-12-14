@@ -69,12 +69,12 @@ describe("createBuildingSchema", () => {
   })
 
   it("echoue si buildingType invalide", () => {
-    const result = createBuildingSchema.safeParse({ ...validBuilding, buildingType: "MAISON" })
+    const result = createBuildingSchema.safeParse({ ...validBuilding, buildingType: "CHATEAU" })
     expect(result.success).toBe(false)
   })
 
-  it("accepte les 4 types valides", () => {
-    for (const t of ["BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]) {
+  it("accepte les 6 types valides", () => {
+    for (const t of ["HABITATION", "MAISON", "BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]) {
       expect(createBuildingSchema.safeParse({ ...validBuilding, buildingType: t }).success).toBe(true)
     }
   })

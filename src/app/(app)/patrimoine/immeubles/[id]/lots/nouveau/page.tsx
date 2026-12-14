@@ -20,6 +20,7 @@ import { LOT_TYPES, LOT_STATUSES, FISCAL_REGIMES } from "@/lib/constants";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import type { LotType } from "@/generated/prisma/client";
 
 export default function NouveauLotPage() {
   const router = useRouter();
@@ -44,16 +45,7 @@ export default function NouveauLotPage() {
     const result = await createLot(activeSociety.id, {
       buildingId: params.id,
       number: data.number,
-      lotType: data.lotType as
-        | "LOCAL_COMMERCIAL"
-        | "BUREAUX"
-        | "LOCAL_ACTIVITE"
-        | "RESERVE"
-        | "PARKING"
-        | "CAVE"
-        | "TERRASSE"
-        | "ENTREPOT"
-        | "APPARTEMENT",
+      lotType: data.lotType as LotType,
       area: parseFloat(data.area),
       commonShares: data.commonShares ? parseInt(data.commonShares) : undefined,
       floor: data.floor,

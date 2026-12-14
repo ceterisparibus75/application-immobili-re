@@ -143,6 +143,11 @@ function normalizeBuildingType(value: string): string {
     entrepot: "ENTREPOT",
     stockage: "ENTREPOT",
     logistique: "ENTREPOT",
+    habitation: "HABITATION",
+    immeubledhabitation: "HABITATION",
+    residentiel: "HABITATION",
+    logement: "HABITATION",
+    maison: "MAISON",
   };
 
   return mapping[normalized] ?? (value || "MIXTE");
@@ -163,7 +168,7 @@ export const importBuildingRowSchema = z.object({
     address: z.string(),
     postalCode: z.string(),
     city: z.string(),
-    type: z.enum(["BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]),
+    type: z.enum(["HABITATION", "MAISON", "BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]),
   }));
 
 export type ImportBuildingRow = z.infer<typeof importBuildingRowSchema>;
@@ -194,6 +199,8 @@ function normalizeLotType(value: string): string {
     stockage: "ENTREPOT",
     appartement: "APPARTEMENT",
     logement: "APPARTEMENT",
+    maison: "MAISON",
+    studio: "STUDIO",
   };
 
   return mapping[normalized] ?? (value || "BUREAUX");
@@ -224,6 +231,8 @@ export const importLotRowSchema = z
       "TERRASSE",
       "ENTREPOT",
       "APPARTEMENT",
+      "MAISON",
+      "STUDIO",
     ]),
     surface: z.number(),
     etage: z.string(),

@@ -117,6 +117,8 @@ export const FISCAL_REGIME_LABELS: Record<string, string> = {
 export const ITEMS_PER_PAGE = 25;
 
 export const BUILDING_TYPES = [
+  { value: "HABITATION", label: "Immeuble d'habitation" },
+  { value: "MAISON", label: "Maison" },
   { value: "BUREAU", label: "Bureau" },
   { value: "COMMERCE", label: "Commerce" },
   { value: "MIXTE", label: "Mixte" },
@@ -124,10 +126,12 @@ export const BUILDING_TYPES = [
 ] as const;
 
 export const LOT_TYPES = [
+  { value: "APPARTEMENT", label: "Appartement" },
+  { value: "STUDIO", label: "Studio" },
+  { value: "MAISON", label: "Maison" },
   { value: "LOCAL_COMMERCIAL", label: "Local commercial" },
   { value: "BUREAUX", label: "Bureaux" },
   { value: "LOCAL_ACTIVITE", label: "Local d'activité" },
-  { value: "APPARTEMENT", label: "Appartement" },
   { value: "RESERVE", label: "Réserve" },
   { value: "PARKING", label: "Parking" },
   { value: "CAVE", label: "Cave" },

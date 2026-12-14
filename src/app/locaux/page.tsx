@@ -12,6 +12,8 @@ const LOT_TYPE_LABELS: Record<string, string> = {
   LOCAL_ACTIVITE: "Local d'activité",
   ENTREPOT: "Entrepôt",
   APPARTEMENT: "Appartement",
+  MAISON: "Maison",
+  STUDIO: "Studio",
   PARKING: "Parking",
   CAVE: "Cave",
   TERRASSE: "Terrasse",

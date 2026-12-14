@@ -1,5 +1,7 @@
 // Types et constantes pour le workflow d'import par PDF.
 
+import { BUILDING_TYPES, LOT_TYPES } from "@/lib/constants";
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type BuildingOption = { id: string; name: string; city: string };
@@ -94,24 +96,9 @@ export type ReviewForm = {
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-export const BUILDING_TYPE_OPTIONS = [
-  { value: "BUREAU", label: "Bureau" },
-  { value: "COMMERCE", label: "Commerce" },
-  { value: "MIXTE", label: "Mixte" },
-  { value: "ENTREPOT", label: "Entrepôt" },
-];
+export const BUILDING_TYPE_OPTIONS = [...BUILDING_TYPES];
 
-export const LOT_TYPE_OPTIONS = [
-  { value: "LOCAL_COMMERCIAL", label: "Local commercial" },
-  { value: "BUREAUX", label: "Bureaux" },
-  { value: "LOCAL_ACTIVITE", label: "Local d'activité" },
-  { value: "APPARTEMENT", label: "Appartement" },
-  { value: "ENTREPOT", label: "Entrepôt" },
-  { value: "PARKING", label: "Parking" },
-  { value: "CAVE", label: "Cave" },
-  { value: "TERRASSE", label: "Terrasse" },
-  { value: "RESERVE", label: "Réserve" },
-];
+export const LOT_TYPE_OPTIONS = [...LOT_TYPES];
 
 export const LEASE_TYPE_OPTIONS = [
   { value: "HABITATION", label: "Bail d'habitation vide (loi 1989)" },

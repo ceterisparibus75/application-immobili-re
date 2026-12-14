@@ -20,6 +20,7 @@ import { BUILDING_TYPES } from "@/lib/constants";
 import { ArrowLeft, Calculator, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import type { BuildingType } from "@/generated/prisma/client";
 
 type Building = {
   id: string;
@@ -28,7 +29,7 @@ type Building = {
   addressLine2: string | null;
   city: string;
   postalCode: string;
-  buildingType: "BUREAU" | "COMMERCE" | "MIXTE" | "ENTREPOT";
+  buildingType: BuildingType;
   yearBuilt: number | null;
   totalArea: number | null;
   marketValue: number | null;
@@ -113,7 +114,7 @@ export default function ModifierImmeubleePage() {
       city: data.city,
       postalCode: data.postalCode,
       country: data.country || "France",
-      buildingType: data.buildingType as "BUREAU" | "COMMERCE" | "MIXTE" | "ENTREPOT",
+      buildingType: data.buildingType as BuildingType,
       yearBuilt: data.yearBuilt ? parseInt(data.yearBuilt) : undefined,
       totalArea: data.totalArea ? parseFloat(data.totalArea) : undefined,
       marketValue: totalAcq > 0 ? totalAcq : (data.marketValue ? parseFloat(data.marketValue) : undefined),

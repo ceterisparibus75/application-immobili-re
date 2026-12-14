@@ -10,7 +10,7 @@ export const dpeClassSchema = z.preprocess(
 
 export const createLotSchema = z.object({
   buildingId: z.string().cuid(),
-  number: z.string().min(1, "Le numero de lot est requis").max(50),
+  number: z.string().min(1, "Le numéro de lot est requis").max(50),
   lotType: z.enum([
     "LOCAL_COMMERCIAL",
     "BUREAUX",
@@ -21,8 +21,10 @@ export const createLotSchema = z.object({
     "TERRASSE",
     "ENTREPOT",
     "APPARTEMENT",
+    "MAISON",
+    "STUDIO",
   ]),
-  area: z.coerce.number().positive("La surface doit etre positive"),
+  area: z.coerce.number().positive("La surface doit être positive"),
   commonShares: z.coerce.number().int().min(0).optional().nullable(),
   floor: z.string().optional(),
   position: z.string().optional(),

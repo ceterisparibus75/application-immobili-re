@@ -88,6 +88,8 @@ enum BuildingType {
   COMMERCE
   MIXTE
   ENTREPOT
+  HABITATION
+  MAISON
 }
 
 enum LotType {
@@ -100,6 +102,8 @@ enum LotType {
   TERRASSE
   ENTREPOT
   APPARTEMENT
+  MAISON
+  STUDIO
 }
 
 enum LotStatus {

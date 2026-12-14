@@ -42,6 +42,8 @@ import { DeleteBuildingButton } from "./_components/delete-building-button";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const BUILDING_TYPE_LABELS: Record<BuildingType, string> = {
+  HABITATION: "Habitation",
+  MAISON: "Maison",
   BUREAU: "Bureau",
   COMMERCE: "Commerce",
   MIXTE: "Mixte",
@@ -58,6 +60,8 @@ const LOT_TYPE_LABELS: Record<LotType, string> = {
   TERRASSE: "Terrasse",
   ENTREPOT: "Entrepôt",
   APPARTEMENT: "Appartement",
+  MAISON: "Maison",
+  STUDIO: "Studio",
 };
 
 const LOT_STATUS_VARIANTS: Record<

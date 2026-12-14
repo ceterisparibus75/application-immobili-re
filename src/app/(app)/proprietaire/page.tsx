@@ -45,7 +45,7 @@ function pct(occupied: number, total: number) {
 }
 
 const BUILDING_TYPE_LABELS: Record<BuildingType, string> = {
-  BUREAU: "Bureau", COMMERCE: "Commerce", MIXTE: "Mixte", ENTREPOT: "Entrepôt",
+  HABITATION: "Habitation", MAISON: "Maison", BUREAU: "Bureau", COMMERCE: "Commerce", MIXTE: "Mixte", ENTREPOT: "Entrepôt",
 };
 
 const LEASE_STATUS_LABELS: Record<LeaseStatus, string> = {

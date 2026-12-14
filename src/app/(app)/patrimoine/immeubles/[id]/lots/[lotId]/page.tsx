@@ -49,6 +49,8 @@ const LOT_TYPE_LABELS: Record<LotType, string> = {
   TERRASSE: "Terrasse",
   ENTREPOT: "Entrepôt",
   APPARTEMENT: "Appartement",
+  MAISON: "Maison",
+  STUDIO: "Studio",
 };
 
 const LOT_STATUS_LABELS: Record<LotStatus, string> = {
