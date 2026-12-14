@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   AlertTriangle, ChevronDown, ChevronUp,
-  CheckCircle2, Loader2, FileText, Trash2,
+  CheckCircle2, Loader2, FileText, Trash2, Eye,
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -40,7 +40,16 @@ type DraftInvoice = {
     lastName?: string | null;
   };
   lease?: { lot?: { building?: { name: string } | null } | null } | null;
+  creditNoteFor?: { invoiceNumber: string | null } | null;
 };
+
+function draftLabel(d: DraftInvoice): string {
+  if (d.invoiceNumber) return d.invoiceNumber;
+  if (d.invoiceType === "AVOIR") {
+    return d.creditNoteFor?.invoiceNumber ? `Avoir sur ${d.creditNoteFor.invoiceNumber}` : "Avoir (brouillon)";
+  }
+  return "Brouillon";
+}
 
 function getTenantName(t: DraftInvoice["tenant"]): string {
   return t.entityType === "PERSONNE_MORALE"
@@ -219,7 +228,7 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
                     checked={selected.has(draft.id)}
                     onCheckedChange={() => toggleDraft(draft.id)}
                     disabled={batchValidating || isDeleting || isValidating}
-                    aria-label={`Sélectionner ${draft.invoiceNumber ?? "brouillon"}`}
+                    aria-label={`Sélectionner ${draftLabel(draft)}`}
                     className="shrink-0"
                   />
                   <FileText className="h-4 w-4 text-[var(--color-status-caution)]/70 shrink-0" />
@@ -229,7 +238,7 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
                         href={`/facturation/${draft.id}`}
                         className="text-sm font-medium hover:underline text-[var(--color-status-caution)]"
                       >
-                        {draft.invoiceNumber ?? "Brouillon"}
+                        {draftLabel(draft)}
                       </Link>
                       {building && (
                         <span className="text-xs text-[var(--color-status-caution)]/60 truncate">
@@ -244,6 +253,11 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
                   <span className="text-sm font-medium text-[var(--color-status-caution)] shrink-0 hidden sm:block">
                     {formatCurrency(draft.totalTTC)}
                   </span>
+                  <Button asChild size="sm" variant="ghost" className="shrink-0 px-2 text-[var(--color-status-caution)] hover:bg-[var(--color-status-caution-bg)]" title="Aperçu PDF">
+                    <Link href={`/facturation/${draft.id}/apercu`} aria-label={`Aperçu de ${draftLabel(draft)}`}>
+                      <Eye className="h-3.5 w-3.5" />
+                    </Link>
+                  </Button>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
                       <Button

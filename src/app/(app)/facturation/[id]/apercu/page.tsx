@@ -18,9 +18,14 @@ export default async function FactureApercuPage({
   const invoice = await getInvoiceById(societyId, id);
   if (!invoice) notFound();
 
-  const pdfUrl = `/api/invoices/${id}/pdf`;
-  const pdfViewerUrl = `${pdfUrl}?preview=1#toolbar=1&navpanes=0&view=FitH`;
-  const invoiceLabel = invoice.invoiceNumber ?? "Prévisualisation";
+  const finalPdfUrl = `/api/invoices/${id}/pdf`;
+  // Brouillon (sans numéro) : le PDF définitif est refusé, on sert toujours l'aperçu.
+  const previewPdfUrl = `${finalPdfUrl}?preview=1`;
+  const pdfUrl = invoice.invoiceNumber ? finalPdfUrl : previewPdfUrl;
+  const pdfViewerUrl = `${previewPdfUrl}#toolbar=1&navpanes=0&view=FitH`;
+  const invoiceLabel =
+    invoice.invoiceNumber ??
+    (invoice.invoiceType === "AVOIR" ? "Avoir en brouillon : numéroté à la validation" : "Brouillon : numéroté à la validation");
   const canExportPdf = Boolean(invoice.invoiceNumber);
 
   return (
