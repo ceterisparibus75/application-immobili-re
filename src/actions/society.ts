@@ -14,6 +14,7 @@ import { encrypt } from "@/lib/encryption";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSocietyLimit } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
+import { checkProprietaireLinkable, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
   createSocietySchema,
   updateSocietySchema,
@@ -47,6 +48,14 @@ export async function createSociety(
     // Vérifier la limite de sociétés du plan
     const socLimit = await checkSocietyLimit(context.userId);
     if (!socLimit.allowed) return { success: false, error: socLimit.message };
+
+    // Rattachement à un Proprietaire : uniquement un Proprietaire de l'appelant
+    // (droits de propriétaire, regroupement d'abonnement et exemption de
+    // facturation en dépendent).
+    if (data.proprietaireId) {
+      const linkError = await checkProprietaireLinkable(context.userId, data.proprietaireId);
+      if (linkError) return { success: false, error: linkError };
+    }
 
     // Vérifier que le SIRET n'existe pas déjà (si fourni)
     if (data.siret) {
@@ -153,6 +162,28 @@ export async function updateSociety(
     const { id, iban, bic, ...data } = parsed.data;
 
     const context = await requireSocietyActionContext(id, "ADMIN_SOCIETE");
+
+    // Changement de Proprietaire : réservé au propriétaire actuel de la société
+    // (ou SUPER_ADMIN), et seulement vers un Proprietaire de l'appelant. Sinon
+    // un ADMIN_SOCIETE pourrait se rendre propriétaire définitif de la société.
+    if (data.proprietaireId !== undefined) {
+      const current = await prisma.society.findUnique({
+        where: { id },
+        select: { ownerId: true, proprietaireId: true, proprietaire: { select: { userId: true } } },
+      });
+      if (current?.proprietaireId !== data.proprietaireId) {
+        const currentOwnerId = current?.proprietaire?.userId ?? current?.ownerId ?? null;
+        const isOwner = currentOwnerId === context.userId;
+        if (!isOwner && !(await isUserSuperAdmin(context.userId))) {
+          return {
+            success: false,
+            error: "Seul le propriétaire de la société peut modifier son rattachement",
+          };
+        }
+        const linkError = await checkProprietaireLinkable(context.userId, data.proprietaireId);
+        if (linkError) return { success: false, error: linkError };
+      }
+    }
 
     const updateData: Record<string, unknown> = { ...data };
 

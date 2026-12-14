@@ -9,9 +9,11 @@ import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { createAuditLogsForUserSocieties } from "@/lib/audit";
 import {
-  deleteResendDomain,
+  DOMAIN_OWNED_BY_OTHER_TENANT_MESSAGE,
   extractDomain,
   findOrCreateResendDomain,
+  isDomainOwnedByOtherTenant,
+  releaseResendDomain,
   getResendDomain,
   isResendConfigured,
   verifyResendDomain,
@@ -189,18 +191,19 @@ export async function configureUnifiedSender(input: {
       const details = await getResendDomain(existing.unifiedResendDomainId);
       await persistDomain(ctx.userId, parsed.data, details);
     } else {
-      // Changement de domaine : supprimer l'ancien puis créer
-      if (existing?.unifiedResendDomainId) {
-        try {
-          await deleteResendDomain(existing.unifiedResendDomainId);
-        } catch (err) {
-          console.warn("[configureUnifiedSender] delete previous", err);
-        }
+      // Changement de domaine. Un domaine déjà configuré par un autre client
+      // ne peut pas être repris (il serait aussitôt « vérifié »).
+      if (await isDomainOwnedByOtherTenant(domain, ctx.userId)) {
+        return { success: false, error: DOMAIN_OWNED_BY_OTHER_TENANT_MESSAGE };
       }
       // findOrCreate : réutilise le domaine s'il est déjà enregistré chez
-      // Resend (ex: par une société MyGestia qui l'a créé avant).
+      // Resend (ex: par une société de l'utilisateur qui l'a créé avant).
       const created = await findOrCreateResendDomain(domain);
       await persistDomain(ctx.userId, parsed.data, created);
+      // Puis libérer l'ancien domaine, sauf s'il sert encore ailleurs.
+      if (existing?.unifiedResendDomainId && existing.unifiedResendDomainId !== created.id) {
+        await releaseResendDomain(existing.unifiedResendDomainId, { userId: ctx.userId }, "configureUnifiedSender");
+      }
     }
 
     await createAuditLogsForUserSocieties({
@@ -299,11 +302,9 @@ export async function removeUnifiedSender(): Promise<ActionResult<UnifiedSenderO
       select: { unifiedResendDomainId: true },
     });
     if (user?.unifiedResendDomainId) {
-      try {
-        await deleteResendDomain(user.unifiedResendDomainId);
-      } catch (err) {
-        console.warn("[removeUnifiedSender] delete", err);
-      }
+      // Suppression chez Resend seulement si plus aucune société ni aucun
+      // autre utilisateur n'utilise ce domaine.
+      await releaseResendDomain(user.unifiedResendDomainId, { userId: ctx.userId }, "removeUnifiedSender");
     }
     await prisma.user.update({
       where: { id: ctx.userId },

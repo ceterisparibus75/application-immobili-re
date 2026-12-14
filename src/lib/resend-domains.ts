@@ -1,5 +1,7 @@
 import { Resend } from "resend";
 import { env } from "@/lib/env";
+import { prisma } from "@/lib/prisma";
+import { isUserSuperAdmin } from "@/lib/proprietaire-access";
 
 /**
  * Wrapper minimal autour de l'API Resend Domains.
@@ -139,4 +141,115 @@ export function extractDomain(email: string): string | null {
   const at = email.lastIndexOf("@");
   if (at < 1 || at === email.length - 1) return null;
   return email.slice(at + 1).toLowerCase().trim();
+}
+
+// ─── Cloisonnement des domaines entre clients ───────────────────────────────
+//
+// Le compte Resend est partagé par toute la plateforme : un domaine déjà
+// enregistré (et vérifié) par un client serait réutilisé tel quel par
+// `findOrCreateResendDomain`, ce qui permettrait à n'importe quel autre client
+// d'envoyer « au nom » de ce domaine sans contrôler son DNS. Inversement,
+// supprimer le domaine chez Resend casserait les envois des autres sociétés
+// qui l'utilisent. Faute de table dédiée, la propriété d'un domaine se déduit
+// des adresses expéditrices enregistrées (Society.senderEmail,
+// User.unifiedSenderEmail) et des identifiants Resend (resendDomainId,
+// unifiedResendDomainId).
+
+export const DOMAIN_OWNED_BY_OTHER_TENANT_MESSAGE =
+  "Ce domaine d'envoi est déjà utilisé par un autre compte de la plateforme. " +
+  "Contactez le support si vous en êtes le titulaire.";
+
+/**
+ * Le domaine est-il déjà configuré par un autre client que l'appelant ?
+ *
+ * Sont considérées comme « de l'appelant » : sa propre fiche utilisateur
+ * (expéditeur unifié) et les sociétés qu'il administre (ADMIN_SOCIETE,
+ * SUPER_ADMIN) ou dont il est le propriétaire. Toute autre société, ou tout
+ * autre utilisateur, qui référence ce domaine en est le titulaire.
+ * Un SUPER_ADMIN n'est jamais bloqué.
+ */
+export async function isDomainOwnedByOtherTenant(
+  domain: string,
+  callerUserId: string
+): Promise<boolean> {
+  const target = domain.toLowerCase().trim();
+  if (!target) return false;
+  const suffix = `@${target}`;
+
+  const [societies, users] = await Promise.all([
+    prisma.society.findMany({
+      where: { senderEmail: { endsWith: suffix, mode: "insensitive" } },
+      select: { id: true, ownerId: true },
+    }),
+    prisma.user.findMany({
+      where: {
+        unifiedSenderEmail: { endsWith: suffix, mode: "insensitive" },
+        id: { not: callerUserId },
+      },
+      select: { id: true },
+    }),
+  ]);
+
+  let foreign = (users ?? []).length > 0;
+  if (!foreign && (societies ?? []).length > 0) {
+    const notOwned = societies.filter((s) => s.ownerId !== callerUserId);
+    if (notOwned.length > 0) {
+      const adminMemberships = await prisma.userSociety.findMany({
+        where: {
+          userId: callerUserId,
+          societyId: { in: notOwned.map((s) => s.id) },
+          role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] },
+        },
+        select: { societyId: true },
+      });
+      const administered = new Set((adminMemberships ?? []).map((m) => m.societyId));
+      foreign = notOwned.some((s) => !administered.has(s.id));
+    }
+  }
+
+  if (!foreign) return false;
+  return !(await isUserSuperAdmin(callerUserId));
+}
+
+/**
+ * Le domaine Resend est-il encore utilisé par une autre société ou un autre
+ * utilisateur que celui qui s'en détache ? Si oui, il ne faut PAS le
+ * supprimer chez Resend.
+ */
+export async function isResendDomainReferencedElsewhere(
+  domainId: string,
+  exclude: { societyId?: string; userId?: string }
+): Promise<boolean> {
+  const [societyRefs, userRefs] = await Promise.all([
+    prisma.society.count({
+      where: {
+        resendDomainId: domainId,
+        ...(exclude.societyId ? { id: { not: exclude.societyId } } : {}),
+      },
+    }),
+    prisma.user.count({
+      where: {
+        unifiedResendDomainId: domainId,
+        ...(exclude.userId ? { id: { not: exclude.userId } } : {}),
+      },
+    }),
+  ]);
+  return (societyRefs ?? 0) > 0 || (userRefs ?? 0) > 0;
+}
+
+/**
+ * Supprime le domaine chez Resend uniquement s'il n'est plus référencé
+ * ailleurs. Les erreurs Resend sont ignorées (domaine déjà supprimé…).
+ */
+export async function releaseResendDomain(
+  domainId: string,
+  exclude: { societyId?: string; userId?: string },
+  logLabel: string
+): Promise<void> {
+  try {
+    if (await isResendDomainReferencedElsewhere(domainId, exclude)) return;
+    await deleteResendDomain(domainId);
+  } catch (err) {
+    console.error(`[${logLabel}] suppression du domaine Resend`, err);
+  }
 }
