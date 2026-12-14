@@ -24,6 +24,7 @@ import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import type { AiConfirmLine } from "@/components/ai-confirm-dialog";
+import type { BuildingType, LotType } from "@/generated/prisma/client";
 
 type ExtractedLot = {
   number: string;
@@ -257,13 +258,13 @@ export default function NouvelImmeubleePage() {
       const lotTypeMap: Record<string, string> = {
         BUREAU: "BUREAUX", BUREAUX: "BUREAUX",
         LOCAL_ACTIVITE: "LOCAL_ACTIVITE", LOCAL_COMMERCIAL: "LOCAL_COMMERCIAL",
-        APPARTEMENT: "APPARTEMENT", RESERVE: "RESERVE",
+        APPARTEMENT: "APPARTEMENT", MAISON: "MAISON", STUDIO: "STUDIO", RESERVE: "RESERVE",
         PARKING: "PARKING", CAVE: "CAVE", TERRASSE: "TERRASSE", ENTREPOT: "ENTREPOT",
       };
       const lotErrors: string[] = [];
       for (let i = 0; i < extractedLots.length; i++) {
         const lot = extractedLots[i];
-        const lotType = (lotTypeMap[lot.lotType] ?? "LOCAL_COMMERCIAL") as "LOCAL_COMMERCIAL" | "BUREAUX" | "LOCAL_ACTIVITE" | "APPARTEMENT" | "RESERVE" | "PARKING" | "CAVE" | "TERRASSE" | "ENTREPOT";
+        const lotType = (lotTypeMap[lot.lotType] ?? "LOCAL_COMMERCIAL") as LotType;
         const area = lot.area && lot.area > 0 ? lot.area : 1;
         const number = lot.number && lot.number.trim() ? lot.number.trim() : String(i + 1);
         const lotResult = await createLot(activeSociety.id, {
@@ -311,7 +312,7 @@ export default function NouvelImmeubleePage() {
       city: data.city,
       postalCode: data.postalCode,
       country: data.country || "France",
-      buildingType: data.buildingType as "BUREAU" | "COMMERCE" | "MIXTE" | "ENTREPOT",
+      buildingType: data.buildingType as BuildingType,
       yearBuilt: data.yearBuilt ? parseInt(data.yearBuilt) : undefined,
       totalArea: data.totalArea ? parseFloat(data.totalArea) : undefined,
       marketValue: totalAcq > 0 ? totalAcq : (data.marketValue ? parseFloat(data.marketValue) : undefined),

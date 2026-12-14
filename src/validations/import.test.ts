@@ -201,13 +201,20 @@ describe("importBuildingRowSchema", () => {
   });
 
   it("accepte tous les types d'immeuble valides", () => {
-    for (const type of ["BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]) {
+    for (const type of ["HABITATION", "MAISON", "BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]) {
       expect(importBuildingRowSchema.safeParse({ ...validBuilding, type }).success).toBe(true);
     }
   });
 
+  it("normalise les types résidentiels issus d'Excel", () => {
+    const habitation = importBuildingRowSchema.safeParse({ ...validBuilding, type: "Immeuble d'habitation" });
+    const maison = importBuildingRowSchema.safeParse({ ...validBuilding, type: "Maison" });
+    expect(habitation.success && habitation.data.type).toBe("HABITATION");
+    expect(maison.success && maison.data.type).toBe("MAISON");
+  });
+
   it("rejette un type invalide", () => {
-    const result = importBuildingRowSchema.safeParse({ ...validBuilding, type: "MAISON" });
+    const result = importBuildingRowSchema.safeParse({ ...validBuilding, type: "CHATEAU" });
     expect(result.success).toBe(false);
   });
 });
@@ -247,6 +254,8 @@ describe("importLotRowSchema", () => {
     expect(appartement.success).toBe(true);
     if (activite.success) expect(activite.data.type).toBe("LOCAL_ACTIVITE");
     if (appartement.success) expect(appartement.data.type).toBe("APPARTEMENT");
+    const studio = importLotRowSchema.safeParse({ ...validLot, type: "Studio" });
+    expect(studio.success && studio.data.type).toBe("STUDIO");
   });
 
   it("etage vaut chaîne vide par défaut", () => {

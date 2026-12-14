@@ -39,7 +39,7 @@ describe("createLotSchema", () => {
     const result = createLotSchema.safeParse({ ...validLot, number: "" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toMatch(/numero de lot est requis/);
+      expect(result.error.issues[0].message).toMatch(/numéro de lot est requis/);
     }
   });
 
@@ -49,14 +49,14 @@ describe("createLotSchema", () => {
   });
 
   it("rejette un lotType invalide", () => {
-    const result = createLotSchema.safeParse({ ...validLot, lotType: "MAISON" });
+    const result = createLotSchema.safeParse({ ...validLot, lotType: "CHATEAU" });
     expect(result.success).toBe(false);
   });
 
   it("accepte tous les lotType valides", () => {
     const types = [
       "LOCAL_COMMERCIAL", "BUREAUX", "LOCAL_ACTIVITE", "RESERVE",
-      "PARKING", "CAVE", "TERRASSE", "ENTREPOT", "APPARTEMENT",
+      "PARKING", "CAVE", "TERRASSE", "ENTREPOT", "APPARTEMENT", "MAISON", "STUDIO",
     ];
     for (const lotType of types) {
       expect(createLotSchema.safeParse({ ...validLot, lotType }).success).toBe(true);

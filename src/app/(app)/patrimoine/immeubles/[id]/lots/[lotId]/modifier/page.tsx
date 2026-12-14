@@ -20,6 +20,7 @@ import { LOT_TYPES, LOT_STATUSES } from "@/lib/constants";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import type { LotType } from "@/generated/prisma/client";
 
 type Lot = {
   id: string;
@@ -76,16 +77,7 @@ export default function ModifierLotPage() {
     const result = await updateLot(activeSociety.id, {
       id: params.lotId,
       number: data.number,
-      lotType: data.lotType as
-        | "LOCAL_COMMERCIAL"
-        | "BUREAUX"
-        | "LOCAL_ACTIVITE"
-        | "RESERVE"
-        | "PARKING"
-        | "CAVE"
-        | "TERRASSE"
-        | "ENTREPOT"
-        | "APPARTEMENT",
+      lotType: data.lotType as LotType,
       area: parseFloat(data.area),
       commonShares: data.commonShares ? parseInt(data.commonShares) : undefined,
       floor: data.floor,

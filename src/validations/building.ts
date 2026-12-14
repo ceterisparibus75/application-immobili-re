@@ -7,7 +7,7 @@ export const createBuildingSchema = z.object({
   city: z.string().min(2, "La ville est requise"),
   postalCode: z.string().regex(/^\d{5}$/, "Code postal invalide (5 chiffres)"),
   country: z.string().default("France"),
-  buildingType: z.enum(["BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]),
+  buildingType: z.enum(["HABITATION", "MAISON", "BUREAU", "COMMERCE", "MIXTE", "ENTREPOT"]),
   yearBuilt: z.coerce
     .number()
     .int()

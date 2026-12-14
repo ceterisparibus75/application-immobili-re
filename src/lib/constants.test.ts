@@ -98,8 +98,8 @@ describe("BUILDING_TYPES", () => {
 });
 
 describe("LOT_TYPES", () => {
-  it("contient 9 types de lot", () => {
-    expect(LOT_TYPES).toHaveLength(9);
+  it("contient 11 types de lot", () => {
+    expect(LOT_TYPES).toHaveLength(11);
   });
 
   it("contient APPARTEMENT et PARKING", () => {
