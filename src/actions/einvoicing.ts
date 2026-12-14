@@ -25,6 +25,7 @@ import { createAuditLog } from "@/lib/audit";
 import { getPAClient, PAClientError, isEInvoicingConfigured, type StatusUpdate } from "@/lib/pa-client";
 import { getSocietyAccessToken, disconnectSocietyFromSuperPDP } from "@/lib/pa-oauth";
 import { generateFacturXml } from "@/lib/einvoice-generator";
+import { buildEInvoiceExtras, eInvoiceSubmissionBlocker } from "@/lib/einvoicing-data";
 import {
   getChorusProClient,
   ChorusProError,
@@ -133,7 +134,9 @@ export async function syncReceivedInvoices(
 
 /**
  * Soumet une facture client (Invoice) vers la PA pour routage B2B vers le destinataire.
- * Génère le PDF Factur-X et le dépose sur la PA.
+ * Génère le XML CII (Factur-X, EN 16931) et le dépose sur la PA.
+ * Refusée pour une quittance, un dépôt de garantie, un locataire sans SIREN
+ * ou une facture entièrement exonérée (hors champ, art. 261 D du CGI).
  */
 export async function submitInvoice(
   societyId: string,
@@ -152,6 +155,7 @@ export async function submitInvoice(
         tenant: true,
         lines: true,
         lease: { include: { lot: { include: { building: true } } } },
+        creditNoteFor: { select: { invoiceNumber: true, issueDate: true } },
       },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
@@ -160,8 +164,23 @@ export async function submitInvoice(
     const soc = invoice.society;
     if (!soc?.siret) return { success: false, error: "SIRET de la société requis" };
 
+    const extras = buildEInvoiceExtras(invoice);
+    const buyerSiren = extras.buyer?.siren ?? null;
+    const blocker = eInvoiceSubmissionBlocker({
+      invoiceType: invoice.invoiceType,
+      vatRegime: soc.vatRegime,
+      leaseType: extras.leaseType,
+      buyerSiren,
+      lines: invoice.lines,
+      hasOriginInvoice: !!extras.precedingInvoice,
+      hasPeriod: !!(invoice.periodStart || invoice.periodEnd),
+    });
+    if (blocker) return { success: false, error: blocker };
+
     const tenantSiret =
-      invoice.tenant.entityType === "PERSONNE_MORALE" ? invoice.tenant.siret ?? undefined : undefined;
+      invoice.tenant.entityType === "PERSONNE_MORALE"
+        ? invoice.tenant.siret ?? undefined
+        : invoice.tenant.autoEntrepreneurSiret ?? undefined;
     const tenantName =
       invoice.tenant.entityType === "PERSONNE_MORALE"
         ? (invoice.tenant.companyName ?? "---")
@@ -184,18 +203,17 @@ export async function submitInvoice(
       totalTTC: invoice.totalTTC,
       previousBalance: 0,
       isAvoir: invoice.invoiceType === "AVOIR",
-      society: soc
-        ? {
-            name: soc.name,
-            addressLine1: soc.addressLine1,
-            postalCode: soc.postalCode,
-            city: soc.city,
-            country: soc.country,
-            vatNumber: soc.vatNumber,
-            email: soc.email ?? null,
-            siret: soc.siret ?? null,
-          }
-        : null,
+      society: {
+        name: soc.name,
+        addressLine1: soc.addressLine1,
+        postalCode: soc.postalCode,
+        city: soc.city,
+        country: soc.country,
+        vatNumber: soc.vatNumber,
+        vatRegime: soc.vatRegime,
+        email: soc.email ?? null,
+        siret: soc.siret,
+      },
       tenant: { name: tenantName, address: tenantAddress ?? null },
       lines: invoice.lines.map((l) => ({
         label: l.label,
@@ -204,6 +222,8 @@ export async function submitInvoice(
         totalTTC: l.totalTTC,
       })),
       payments: [],
+      note: invoice.note ?? null,
+      ...extras,
     });
     const xmlBuffer = Buffer.from(xmlString, "utf-8");
 
@@ -217,11 +237,17 @@ export async function submitInvoice(
       {
         invoiceNumber: invoice.invoiceNumber,
         issueDate: invoice.issueDate.toISOString().split("T")[0],
-        seller: { siren: soc.siret.slice(0, 9), siret: soc.siret, name: soc.name },
+        seller: {
+          siren: soc.siret.slice(0, 9),
+          siret: soc.siret,
+          name: soc.name,
+          ...(soc.vatNumber ? { vatNumber: soc.vatNumber } : {}),
+        },
         buyer: {
-          siren: tenantSiret ? tenantSiret.slice(0, 9) : "000000000",
+          siren: buyerSiren!,
           siret: tenantSiret,
           name: tenantName,
+          ...(invoice.tenant.vatNumber ? { vatNumber: invoice.tenant.vatNumber } : {}),
         },
         format: "CII",
         profile: "BASIC",
@@ -315,8 +341,9 @@ export async function getEInvoiceStatus(
 // ---------------------------------------------------------------------------
 
 /**
- * Émet l'accusé de réception obligatoire (statut RECUE) sur une facture reçue.
- * Obligation légale : doit être émis dans les délais réglementaires.
+ * Émet le statut « Prise en charge » (code 204) sur une facture reçue.
+ * Statut facultatif : seuls Déposée, Rejetée, Refusée (210) et Encaissée (212)
+ * sont transmis à l'administration.
  */
 export async function acknowledgeInvoice(
   societyId: string,

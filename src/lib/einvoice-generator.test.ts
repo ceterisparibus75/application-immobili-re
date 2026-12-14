@@ -1,189 +1,375 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+// @vitest-environment node
+import { describe, it, expect } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { createRequire } from "node:module";
+import { PDFDocument } from "pdf-lib";
 
-const mockToXML = vi.hoisted(() => vi.fn().mockResolvedValue("<rsm:CrossIndustryInvoice></rsm:CrossIndustryInvoice>"));
-const mockEmbedInPdf = vi.hoisted(() => vi.fn().mockResolvedValue(new Uint8Array([80, 68, 70])));
-const mockCreate = vi.hoisted(() =>
-  vi.fn().mockReturnValue({ toXML: mockToXML, embedInPdf: mockEmbedInPdf })
-);
+import {
+  generateFacturXml as generateRawXml,
+  generateFacturX,
+  resolveVatExemption,
+  sirenFrom,
+  normalizeCountryCode,
+  type EInvoiceData,
+} from "./einvoice-generator";
 
-vi.mock("node-zugferd", () => ({
-  zugferd: () => ({ create: mockCreate }),
-}));
-vi.mock("node-zugferd/profile/basic", () => ({ BASIC: {} }));
+// XSD Factur-X 1.07.3 BASIC livré avec node-zugferd
+const require = createRequire(import.meta.url);
+const XSD_BASIC = join(dirname(require.resolve("node-zugferd")), "Factur-X_1.07.3_BASIC.xsd");
+const HAS_XMLLINT = spawnSync("xmllint", ["--version"]).status === 0;
 
-import { generateFacturXml, generateFacturX } from "./einvoice-generator";
-import type { InvoicePdfData } from "./invoice-pdf";
+function validateAgainstXsd(xml: string): void {
+  const dir = mkdtempSync(join(tmpdir(), "facturx-"));
+  const file = join(dir, "factur-x.xml");
+  try {
+    writeFileSync(file, xml, "utf-8");
+    execFileSync("xmllint", ["--noout", "--schema", XSD_BASIC, file], { stdio: "pipe" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
+/** XML compacté (sans indentation entre balises) pour des assertions lisibles. */
+async function generateFacturXml(data: EInvoiceData): Promise<string> {
+  return (await generateRawXml(data)).replace(/>\s+</g, "><");
+}
 
-const MINIMAL_DATA: InvoicePdfData = {
-  invoiceNumber: "FAC-2025-001",
+/** Contenu des éléments `ram:tag` du XML. */
+function all(xml: string, tag: string): string[] {
+  const re = new RegExp(`<ram:${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</ram:${tag}>`, "g");
+  return Array.from(xml.matchAll(re), (m) => m[1]);
+}
+function one(xml: string, tag: string): string | undefined {
+  return all(xml, tag)[0];
+}
+
+const SOCIETY = {
+  name: "SCI Les Pins",
+  siret: "12345678901234",
+  email: "gestion@scilespins.fr",
+  addressLine1: "12 rue de la Paix",
+  postalCode: "75001",
+  city: "Paris",
+  country: "France",
+  vatNumber: "FR12123456789",
+  vatRegime: "TVA",
+};
+
+// Bail commercial avec option TVA, locataire société
+const B2B_TAXED: EInvoiceData = {
+  invoiceNumber: "SCI1-2026-0042",
   invoiceType: "APPEL_LOYER",
-  issueDate: "2025-01-31",
-  dueDate: "2025-02-05",
+  issueDate: "2026-10-01T00:00:00.000Z",
+  dueDate: "2026-10-05T00:00:00.000Z",
+  periodStart: "2026-10-01T00:00:00.000Z",
+  periodEnd: "2026-10-31T00:00:00.000Z",
+  totalHT: 1200,
+  totalVAT: 240,
+  totalTTC: 1440,
+  previousBalance: 0,
+  isAvoir: false,
+  society: SOCIETY,
+  tenant: { name: "Boulangerie Martin SAS", address: "3 avenue Foch 69006 Lyon" },
+  lines: [
+    { label: "Loyer octobre 2026", totalHT: 1000, vatRate: 20, totalTTC: 1200 },
+    { label: "Provision sur charges octobre 2026", totalHT: 200, vatRate: 20, totalTTC: 240 },
+  ],
+  payments: [],
+  buyer: { siren: "98765432100011", vatNumber: "FR34987654321", email: "compta@martin.test" },
+  leaseType: "COMMERCIAL_369",
+};
+
+// Bail d'habitation nu, loyer exonéré (art. 261 D 2° du CGI)
+const EXEMPT_RESIDENTIAL: EInvoiceData = {
+  ...B2B_TAXED,
+  invoiceNumber: "SCI1-2026-0043",
   totalHT: 800,
   totalVAT: 0,
   totalTTC: 800,
-  previousBalance: 0,
-  isAvoir: false,
-  society: {
-    name: "SCI Les Pins",
-    siret: "12345678901234",
-    email: "gestion@scilespins.fr",
-    addressLine1: "12 rue de la Paix",
-    postalCode: "75001",
-    city: "Paris",
-    country: "FR",
-  },
-  tenant: { name: "Jean Dupont", email: "jean@example.com" },
-  lotLabel: "Lot 3 - Résidence Les Pins",
-  lines: [{ label: "Loyer janvier 2025", totalHT: 800, vatRate: 0, totalTTC: 800 }],
-  payments: [],
+  tenant: { name: "Jean Dupont", address: "5 rue du Parc 75011 Paris" },
+  lines: [{ label: "Loyer octobre 2026", totalHT: 800, vatRate: 0, totalTTC: 800 }],
+  buyer: { siren: null, email: "jean@example.com" },
+  leaseType: "HABITATION",
 };
 
-describe("generateFacturXml", () => {
-  it("retourne une chaîne XML non vide", async () => {
-    const xml = await generateFacturXml(MINIMAL_DATA);
-    expect(typeof xml).toBe("string");
-    expect(xml.length).toBeGreaterThan(0);
-  });
+const AVOIR: EInvoiceData = {
+  ...B2B_TAXED,
+  invoiceNumber: "SCI1AV-2026-0001",
+  invoiceType: "AVOIR",
+  isAvoir: true,
+  totalHT: -1000,
+  totalVAT: -200,
+  totalTTC: -1200,
+  lines: [{ label: "Annulation loyer octobre 2026", totalHT: -1000, vatRate: 20, totalTTC: -1200 }],
+  precedingInvoice: { number: "SCI1-2026-0042", issueDate: "2026-10-01T00:00:00.000Z" },
+};
 
-  it("appelle invoicer.create avec un schéma", async () => {
-    await generateFacturXml(MINIMAL_DATA);
-    expect(mockCreate).toHaveBeenCalledOnce();
-    expect(mockToXML).toHaveBeenCalledOnce();
-  });
+const DEPOT: EInvoiceData = {
+  ...B2B_TAXED,
+  invoiceType: "DEPOT_DE_GARANTIE",
+  totalHT: 2000,
+  totalVAT: 0,
+  totalTTC: 2000,
+  lines: [{ label: "Dépôt de garantie", totalHT: 2000, vatRate: 0, totalTTC: 2000 }],
+};
 
-  it("utilise le code type 381 pour un avoir", async () => {
-    mockCreate.mockClear();
-    await generateFacturXml({ ...MINIMAL_DATA, isAvoir: true });
-    const schema = mockCreate.mock.calls[0][0] as { typeCode: string };
-    expect(schema.typeCode).toBe("381");
-  });
-
-  it("utilise le code type 380 pour une facture normale", async () => {
-    mockCreate.mockClear();
-    await generateFacturXml({ ...MINIMAL_DATA, isAvoir: false });
-    const schema = mockCreate.mock.calls[0][0] as { typeCode: string };
-    expect(schema.typeCode).toBe("380");
-  });
-
-  it("inclut le numéro de facture dans le schéma", async () => {
-    mockCreate.mockClear();
-    await generateFacturXml(MINIMAL_DATA);
-    const schema = mockCreate.mock.calls[0][0] as { number: string };
-    expect(schema.number).toBe("FAC-2025-001");
+describe("generateFacturXml — validité XSD Factur-X 1.07.3 BASIC", () => {
+  it.skipIf(!HAS_XMLLINT).each([
+    ["facture B2B taxée", B2B_TAXED],
+    ["loyer exonéré", EXEMPT_RESIDENTIAL],
+    ["avoir", AVOIR],
+    ["dépôt de garantie (hors champ)", DEPOT],
+    ["option TVA sur les débits", { ...B2B_TAXED, vatOnDebits: true }],
+  ] as Array<[string, EInvoiceData]>)("%s : le XML est valide", async (_label, data) => {
+    const xml = await generateFacturXml(data);
+    expect(() => validateAgainstXsd(xml)).not.toThrow();
   });
 });
 
-  it("regroupe les lignes avec le même taux de TVA (lignes 210-211)", async () => {
-    mockCreate.mockClear();
+describe("generateFacturXml — données de la réforme 2026", () => {
+  it("BT-30 : SIREN du vendeur (9 chiffres, schéma 0002) et non le SIRET", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(one(xml, "SellerTradeParty")).toContain(
+      '<ram:SpecifiedLegalOrganization><ram:ID schemeID="0002">123456789</ram:ID>'
+    );
+  });
+
+  it("BT-34 : adresse électronique du vendeur = SIREN, schéma 0225", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(one(xml, "SellerTradeParty")).toContain('<ram:URIID schemeID="0225">123456789</ram:URIID>');
+  });
+
+  it("BT-34 : à défaut de SIRET, l'email du vendeur (schéma EM)", async () => {
+    const xml = await generateFacturXml({ ...B2B_TAXED, society: { ...SOCIETY, siret: null } });
+    const seller = one(xml, "SellerTradeParty")!;
+    expect(seller).toContain('<ram:URIID schemeID="EM">gestion@scilespins.fr</ram:URIID>');
+    expect(seller).not.toContain("SpecifiedLegalOrganization");
+  });
+
+  it("BT-31 : numéro de TVA du vendeur", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(one(xml, "SellerTradeParty")).toContain('<ram:ID schemeID="VA">FR12123456789</ram:ID>');
+  });
+
+  it("BT-40 : pays du vendeur en code ISO même si la société stocke « France »", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(one(xml, "SellerTradeParty")).toContain("<ram:CountryID>FR</ram:CountryID>");
+  });
+
+  it("BT-47 : SIREN de l'acheteur extrait du SIRET (schéma 0002)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(one(xml, "BuyerTradeParty")).toContain(
+      '<ram:SpecifiedLegalOrganization><ram:ID schemeID="0002">987654321</ram:ID>'
+    );
+  });
+
+  it("BT-48 / BT-49 : TVA et adresse électronique (0225) de l'acheteur", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    const buyer = one(xml, "BuyerTradeParty")!;
+    expect(buyer).toContain('<ram:ID schemeID="VA">FR34987654321</ram:ID>');
+    expect(buyer).toContain('<ram:URIID schemeID="0225">987654321</ram:URIID>');
+  });
+
+  it("BT-49 : locataire particulier → email (schéma EM), pas de SIREN", async () => {
+    const xml = await generateFacturXml(EXEMPT_RESIDENTIAL);
+    const buyer = one(xml, "BuyerTradeParty")!;
+    expect(buyer).not.toContain("SpecifiedLegalOrganization");
+    expect(buyer).toContain('<ram:URIID schemeID="EM">jean@example.com</ram:URIID>');
+  });
+
+  it("BT-50/52/53/55 : adresse de l'acheteur découpée (ligne, code postal, ville, pays)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    const address = one(one(xml, "BuyerTradeParty")!, "PostalTradeAddress")!;
+    expect(address).toContain("<ram:PostcodeCode>69006</ram:PostcodeCode>");
+    expect(address).toContain("<ram:LineOne>3 avenue Foch</ram:LineOne>");
+    expect(address).toContain("<ram:CityName>Lyon</ram:CityName>");
+    expect(address).toContain("<ram:CountryID>FR</ram:CountryID>");
+  });
+
+  it("BT-23 : cadre de facturation S1 (prestation de services)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(xml).toContain("<ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>S1</ram:ID>");
+  });
+
+  it("BG-14 : période de facturation (période de loyer)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    const period = one(xml, "BillingSpecifiedPeriod")!;
+    expect(period).toContain('<udt:DateTimeString format="102">20261001</udt:DateTimeString>');
+    expect(period).toContain('<udt:DateTimeString format="102">20261031</udt:DateTimeString>');
+  });
+
+  it("BT-8 : absent par défaut (TVA à l'encaissement)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(xml).not.toContain("DueDateTypeCode");
+  });
+
+  it("BT-8 : code 5 si option pour le paiement de la TVA d'après les débits", async () => {
+    const xml = await generateFacturXml({ ...B2B_TAXED, vatOnDebits: true });
+    expect(one(xml, "ApplicableHeaderTradeSettlement")).toContain(
+      "<ram:DueDateTypeCode>5</ram:DueDateTypeCode>"
+    );
+  });
+
+  it("notes B2B : traitement B2B (BAR), pénalités (PMD), indemnité de 40 € (PMT), escompte (AAB)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(all(xml, "SubjectCode")).toEqual(expect.arrayContaining(["BAR", "PMD", "PMT", "AAB"]));
+    expect(xml).toContain("<ram:Content>B2B</ram:Content>");
+  });
+
+  it("pas de notes B2B pour un locataire particulier", async () => {
+    const xml = await generateFacturXml(EXEMPT_RESIDENTIAL);
+    expect(all(xml, "SubjectCode")).toEqual([]);
+  });
+});
+
+describe("generateFacturXml — TVA", () => {
+  it("regroupe les lignes de même catégorie et taux (BG-23)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    const taxes = all(one(xml, "ApplicableHeaderTradeSettlement")!, "ApplicableTradeTax");
+    expect(taxes).toHaveLength(1);
+    expect(taxes[0]).toContain("<ram:BasisAmount>1200</ram:BasisAmount>");
+    expect(taxes[0]).toContain("<ram:CalculatedAmount>240</ram:CalculatedAmount>");
+    expect(taxes[0]).toContain("<ram:CategoryCode>S</ram:CategoryCode>");
+  });
+
+  it("totaux cohérents (BR-CO-10/13/15)", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    const sums = one(xml, "SpecifiedTradeSettlementHeaderMonetarySummation")!;
+    expect(sums).toContain("<ram:LineTotalAmount>1200</ram:LineTotalAmount>");
+    expect(sums).toContain("<ram:TaxBasisTotalAmount>1200</ram:TaxBasisTotalAmount>");
+    expect(sums).toContain('<ram:TaxTotalAmount currencyID="EUR">240</ram:TaxTotalAmount>');
+    expect(sums).toContain("<ram:GrandTotalAmount>1440</ram:GrandTotalAmount>");
+    expect(sums).toContain("<ram:DuePayableAmount>1440</ram:DuePayableAmount>");
+  });
+
+  it("BR-E-10 / G1.41 : catégorie E avec motif (BT-120) ET code (BT-121) d'exonération", async () => {
+    const xml = await generateFacturXml(EXEMPT_RESIDENTIAL);
+    const tax = one(one(xml, "ApplicableHeaderTradeSettlement")!, "ApplicableTradeTax")!;
+    expect(tax).toContain("<ram:CategoryCode>E</ram:CategoryCode>");
+    expect(tax).toContain("<ram:ExemptionReasonCode>VATEX-FR-CGI261D-2</ram:ExemptionReasonCode>");
+    expect(tax).toContain("article 261 D 2° du CGI");
+    expect(tax).toContain("<ram:RateApplicablePercent>0</ram:RateApplicablePercent>");
+    expect(tax).toContain("<ram:CalculatedAmount>0</ram:CalculatedAmount>");
+  });
+
+  it("ventilation mixte : une catégorie S sans motif et une catégorie E avec motif", async () => {
     const xml = await generateFacturXml({
-      ...MINIMAL_DATA,
+      ...B2B_TAXED,
       lines: [
-        { label: "Loyer jan", totalHT: 800, vatRate: 20, totalTTC: 960 },
-        { label: "Charges jan", totalHT: 200, vatRate: 20, totalTTC: 240 },
+        { label: "Loyer bureau", totalHT: 1000, vatRate: 20, totalTTC: 1200 },
+        { label: "Loyer logement de fonction", totalHT: 500, vatRate: 0, totalTTC: 500 },
       ],
     });
-    // Two lines with the same VAT rate → merged into one vatBreakdown entry
-    expect(xml).toBeTruthy();
-    const schema = mockCreate.mock.calls[0][0] as {
-      transaction: { tradeSettlement: { vatBreakdown: Array<{ rateApplicablePercent: number; basisAmount: number }> } };
-    };
-    const vat20 = schema.transaction.tradeSettlement.vatBreakdown.find((v) => v.rateApplicablePercent === 20);
-    expect(vat20?.basisAmount).toBe(1000);
+    const taxes = all(one(xml, "ApplicableHeaderTradeSettlement")!, "ApplicableTradeTax");
+    expect(taxes).toHaveLength(2);
+    expect(taxes.some((t) => t.includes("<ram:CategoryCode>E</ram:CategoryCode>") && t.includes("ExemptionReasonCode"))).toBe(true);
+    expect(taxes.some((t) => t.includes("<ram:CategoryCode>S</ram:CategoryCode>") && !t.includes("ExemptionReason"))).toBe(true);
   });
 
-describe("generateFacturX", () => {
-  const PDF_BUFFER = Buffer.from("fake-pdf-bytes");
-
-  it("retourne un Buffer", async () => {
-    const result = await generateFacturX(PDF_BUFFER, MINIMAL_DATA);
-    expect(Buffer.isBuffer(result)).toBe(true);
+  it("franchise en base : VATEX-FR-FRANCHISE", async () => {
+    const xml = await generateFacturXml({
+      ...EXEMPT_RESIDENTIAL,
+      society: { ...SOCIETY, vatRegime: "FRANCHISE" },
+    });
+    expect(xml).toContain("<ram:ExemptionReasonCode>VATEX-FR-FRANCHISE</ram:ExemptionReasonCode>");
+    expect(xml).toContain("293 B du CGI");
   });
 
-  it("appelle embedInPdf avec le buffer PDF fourni", async () => {
-    mockEmbedInPdf.mockClear();
-    await generateFacturX(PDF_BUFFER, MINIMAL_DATA);
-    expect(mockEmbedInPdf).toHaveBeenCalledOnce();
-    const [buf] = mockEmbedInPdf.mock.calls[0] as [Buffer, unknown];
-    expect(buf).toEqual(PDF_BUFFER);
-  });
-
-  it("inclut le numéro de facture dans les métadonnées", async () => {
-    mockEmbedInPdf.mockClear();
-    await generateFacturX(PDF_BUFFER, MINIMAL_DATA);
-    const [, meta] = mockEmbedInPdf.mock.calls[0] as [unknown, { metadata: { title: string } }];
-    expect(meta.metadata.title).toContain("FAC-2025-001");
-  });
-
-  it("utilise 'MyGestia' si society.name est null dans les métadonnées (B0 arm1)", async () => {
-    mockEmbedInPdf.mockClear();
-    await generateFacturX(PDF_BUFFER, { ...MINIMAL_DATA, society: { ...MINIMAL_DATA.society!, name: null as unknown as string } });
-    const [, meta] = mockEmbedInPdf.mock.calls[0] as [unknown, { metadata: { author: string } }];
-    expect(meta.metadata.author).toBe("MyGestia");
+  it("dépôt de garantie : catégorie O, sans taux ni numéro de TVA (BR-O-2, BR-O-5)", async () => {
+    const xml = await generateFacturXml(DEPOT);
+    expect(xml).toContain("<ram:CategoryCode>O</ram:CategoryCode>");
+    expect(xml).toContain("<ram:ExemptionReasonCode>VATEX-EU-O</ram:ExemptionReasonCode>");
+    expect(xml).not.toContain("RateApplicablePercent");
+    expect(xml).not.toContain('schemeID="VA"');
   });
 });
 
-describe("generateFacturXml — champs société/locataire absents (B2-B11)", () => {
-  type SchemaType = {
-    transaction: {
-      tradeAgreement: {
-        seller: {
-          name: string;
-          postalAddress: { countryCode: string };
-          organization?: { registrationIdentifier: { value: string } };
-          electronicAddress?: { value: string; schemeIdentifier: string };
-          taxRegistration?: { vatIdentifier: string };
-        };
-        buyer: { postalAddress: { line1?: string } };
-      };
-    };
-  };
-
-  it("utilise les fallbacks quand country/siret/address null et vatNumber set (B2/B3/B4/B5/B6/B7 arm1, B8 arm1, B9 arm1, B10 arm0, B11 arm0)", async () => {
-    mockCreate.mockClear();
-    await generateFacturXml({
-      ...MINIMAL_DATA,
-      society: {
-        name: null as unknown as string,
-        country: null as unknown as string,
-        siret: null as unknown as string,
-        addressLine1: null as unknown as string,
-        postalCode: null as unknown as string,
-        city: null as unknown as string,
-        email: null as unknown as string,
-        vatNumber: "FR12345678901",
-      },
-      tenant: { name: "Locataire", email: "loc@example.com", address: "123 Rue de la Paix" },
-    });
-    const schema = mockCreate.mock.calls[0][0] as SchemaType;
-    const seller = schema.transaction.tradeAgreement.seller;
-    expect(seller.name).toBe("—"); // B3 arm1: soc.name=null → "—"
-    expect(seller.postalAddress.countryCode).toBe("FR"); // B2 arm1: country=null → "FR"
-    expect(seller.organization).toBeUndefined(); // B4 arm1: siret=null → {}
-    expect(seller.electronicAddress).toBeUndefined(); // B8+B9 arm1: email=null, siret=null → {}
-    expect(seller.taxRegistration?.vatIdentifier).toBe("FR12345678901"); // B10 arm0: vatNumber set
-    const buyer = schema.transaction.tradeAgreement.buyer;
-    expect(buyer.postalAddress.line1).toBe("123 Rue de la Paix"); // B11 arm0: address set
+describe("generateFacturXml — avoirs (TypeCode 381)", () => {
+  it("code type 381", async () => {
+    const xml = await generateFacturXml(AVOIR);
+    expect(xml).toContain("<ram:TypeCode>381</ram:TypeCode>");
   });
 
-  it("électronique par SIRET si email=null mais siret set (B9 arm0)", async () => {
-    mockCreate.mockClear();
-    await generateFacturXml({
-      ...MINIMAL_DATA,
-      society: {
-        ...MINIMAL_DATA.society!,
-        email: null as unknown as string,
-        siret: "12345678901234",
-      },
-    });
-    const schema = mockCreate.mock.calls[0][0] as SchemaType;
-    const seller = schema.transaction.tradeAgreement.seller;
-    // email null → inner ternary: siret set → electronicAddress with schemeIdentifier "0009"
-    expect(seller.electronicAddress?.schemeIdentifier).toBe("0009");
-    expect(seller.electronicAddress?.value).toBe("12345678901234");
+  it("montants positifs (lignes négatives en base)", async () => {
+    const xml = await generateFacturXml(AVOIR);
+    expect(xml).not.toMatch(/Amount[^>]*>-/);
+    expect(one(xml, "SpecifiedTradeSettlementHeaderMonetarySummation")).toContain(
+      "<ram:GrandTotalAmount>1200</ram:GrandTotalAmount>"
+    );
+    expect(one(xml, "IncludedSupplyChainTradeLineItem")).toContain(
+      "<ram:LineTotalAmount>1000</ram:LineTotalAmount>"
+    );
+  });
+
+  it("BT-25 / BT-26 : référence à la facture d'origine", async () => {
+    const xml = await generateFacturXml(AVOIR);
+    const ref = one(xml, "InvoiceReferencedDocument")!;
+    expect(ref).toContain("<ram:IssuerAssignedID>SCI1-2026-0042</ram:IssuerAssignedID>");
+    expect(ref).toContain('<qdt:DateTimeString format="102">20261001</qdt:DateTimeString>');
+  });
+
+  it("facture normale : code 380, sans référence antérieure", async () => {
+    const xml = await generateFacturXml(B2B_TAXED);
+    expect(xml).toContain("<ram:TypeCode>380</ram:TypeCode>");
+    expect(xml).not.toContain("InvoiceReferencedDocument");
+  });
+});
+
+describe("règles utilitaires", () => {
+  it("sirenFrom : SIREN depuis SIRET ou SIREN, null si invalide", () => {
+    expect(sirenFrom("12345678901234")).toBe("123456789");
+    expect(sirenFrom("123 456 789")).toBe("123456789");
+    expect(sirenFrom("1234")).toBeNull();
+    expect(sirenFrom(null)).toBeNull();
+  });
+
+  it("normalizeCountryCode", () => {
+    expect(normalizeCountryCode("France")).toBe("FR");
+    expect(normalizeCountryCode("be")).toBe("BE");
+    expect(normalizeCountryCode(null)).toBe("FR");
+  });
+
+  it.each([
+    ["HABITATION", "VATEX-FR-CGI261D-2"],
+    ["COMMERCIAL_369", "VATEX-FR-CGI261D-2"],
+    ["MEUBLE", "VATEX-FR-CGI261D-4"],
+    ["SAISONNIER", "VATEX-FR-CGI261D-4"],
+    ["RURAL", "VATEX-FR-CGI261D-1"],
+    ["EMPHYTEOTIQUE", "VATEX-FR-CGI261D-1BIS"],
+  ])("resolveVatExemption : bail %s → %s", (leaseType, code) => {
+    const exemption = resolveVatExemption({ vatRegime: "TVA", invoiceType: "APPEL_LOYER", leaseType });
+    expect(exemption.category).toBe("E");
+    expect(exemption.code).toBe(code);
+    expect(exemption.text).toContain("261 D");
+  });
+});
+
+describe("generateFacturX", () => {
+  async function blankPdf(): Promise<Buffer> {
+    const doc = await PDFDocument.create();
+    doc.addPage();
+    return Buffer.from(await doc.save());
+  }
+
+  it("retourne un PDF contenant le XML factur-x.xml", async () => {
+    const result = await generateFacturX(await blankPdf(), B2B_TAXED);
+    expect(Buffer.isBuffer(result)).toBe(true);
+    expect(result.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(result.toString("latin1")).toContain("factur-x.xml");
+  });
+
+  it("intitule le document « Avoir » pour un avoir", async () => {
+    const result = await generateFacturX(await blankPdf(), AVOIR);
+    const doc = await PDFDocument.load(result);
+    expect(doc.getTitle()).toBe(`Avoir ${AVOIR.invoiceNumber}`);
+  });
+
+  it("utilise 'MyGestia' comme auteur si la société est absente", async () => {
+    const result = await generateFacturX(await blankPdf(), { ...EXEMPT_RESIDENTIAL, society: null });
+    const doc = await PDFDocument.load(result);
+    expect(doc.getAuthor()).toBe("MyGestia");
   });
 });
