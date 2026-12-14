@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -17,7 +17,7 @@ import { prisma } from "@/lib/prisma";
  * destination d'origine (`?redirect=/dashboard` par défaut).
  */
 export async function GET(request: NextRequest) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) {
     return NextResponse.redirect(new URL("/login", request.url));
   }

@@ -89,3 +89,27 @@ describe("GET /api/storage/view", () => {
     expect(r.status).not.toBe(403);
   });
 });
+
+describe("GET /api/storage/view — traversée encodée", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth();
+    // Accès accordé à society-1 : seule la validation du chemin doit bloquer.
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: USER_A, proprietaire: null } as never);
+  });
+
+  // Valeur brute placée dans l'URL (la requête la décode une fois).
+  it.each([
+    ["simple", "documents/society-1/%2e%2e/%2e%2e/documents/society-2/x.pdf"],
+    ["majuscules", "documents/society-1/%2E%2E/%2E%2E/documents/society-2/x.pdf"],
+    ["mixte", "documents/society-1/.%2E/%2e./documents/society-2/x.pdf"],
+    ["double", "documents/society-1/%252e%252e/%252e%252e/documents/society-2/x.pdf"],
+    ["triple", "documents/society-1/%2525252e%2525252e/%2525252e%2525252e/documents/society-2/x.pdf"],
+    ["quadruple", "documents/society-1/%252525252e%252525252e/documents/society-2/x.pdf"],
+  ])("refuse l'encodage %s sans appeler le stockage", async (_label, rawQuery) => {
+    const r = await GET(new NextRequest(`http://localhost/api/storage/view?path=${rawQuery}`));
+    expect(r.status).toBe(400);
+    expect(createClient).not.toHaveBeenCalled();
+  });
+});
+

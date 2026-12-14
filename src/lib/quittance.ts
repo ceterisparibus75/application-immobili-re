@@ -11,7 +11,6 @@ import type { ActionResult } from "@/actions/society";
 import { decrypt } from "@/lib/encryption";
 import { buildStorageFileName } from "@/lib/storage-path";
 import { logNonBlocking } from "@/lib/non-blocking-log";
-import { createCustomerInvoiceJournalEntry } from "@/lib/accounting-automation";
 import { env } from "@/lib/env";
 import { getNextReceiptNumber } from "@/actions/invoice-shared";
 
@@ -103,18 +102,8 @@ export async function generateAndSendQuittance(
       data: { status: "PAYE" },
     });
 
-    // Ecriture comptable de vente associee a la quittance (411 debit / 70x + 4457 credit).
-    // Non bloquant : la quittance reste valide en DB meme si la comptabilite
-    // automatique echoue (le gestionnaire pourra creer manuellement l'OD si besoin).
-    await createCustomerInvoiceJournalEntry(prisma, societyId, quittance.id).catch(
-      (err) => {
-        console.error(
-          "[generateAndSendQuittance] Ecriture comptable echouee pour la quittance",
-          quittance.id,
-          err
-        );
-      }
-    );
+    // Aucune écriture comptable pour une quittance : c'est un reçu. Le produit
+    // est constaté à la validation de l'appel de loyer (audit du 14/12/2026, B1).
 
     // Attendu (et non plus lancé sans await) : sur Vercel, une promesse
     // orpheline est gelée dès la fin de la requête et l'email ne part jamais.

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type React from "react";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -59,7 +59,7 @@ export default async function CandidatureDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();

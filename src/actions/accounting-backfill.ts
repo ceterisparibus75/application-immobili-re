@@ -29,7 +29,7 @@ export type BackfillResult = {
 async function backfillMissingJournalEntries(
   societyId: string,
   invoiceType: InvoiceType,
-  source: "backfill_avoir" | "backfill_quittance"
+  source: "backfill_avoir"
 ): Promise<ActionResult<BackfillResult>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
@@ -124,10 +124,4 @@ export async function backfillMissingAvoirJournalEntries(
   societyId: string
 ): Promise<ActionResult<BackfillResult>> {
   return backfillMissingJournalEntries(societyId, "AVOIR", "backfill_avoir");
-}
-
-export async function backfillMissingQuittanceJournalEntries(
-  societyId: string
-): Promise<ActionResult<BackfillResult>> {
-  return backfillMissingJournalEntries(societyId, "QUITTANCE", "backfill_quittance");
 }

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
@@ -29,7 +29,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bgColor: str
 const PIPELINE_STAGES = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED", "ACCEPTED"];
 
 export default async function CandidaturesPage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user) redirect("/login");
 
   const cookieStore = await cookies();

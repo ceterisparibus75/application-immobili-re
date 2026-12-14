@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { EditJournalEntryForm } from "./edit-journal-entry-form";
@@ -20,7 +20,7 @@ export default async function EditJournalEntryPage({
   const { id } = await params;
   const h = await headers();
   const societyId = h.get("x-society-id");
-  const session = await auth();
+  const session = await getFullSession();
 
   if (!societyId || !session?.user?.id) return null;
 

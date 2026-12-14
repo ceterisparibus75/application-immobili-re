@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
@@ -58,7 +58,7 @@ function normalizeSteps(value: unknown): WorkflowStep[] {
 }
 
 export default async function WorkflowsPage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user) redirect("/login");
 
   const cookieStore = await cookies();

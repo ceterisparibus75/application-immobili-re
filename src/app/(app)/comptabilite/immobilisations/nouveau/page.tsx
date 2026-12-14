@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { FixedAssetForm } from "../_components/fixed-asset-form";
@@ -14,7 +14,7 @@ type PageProps = {
 export default async function NewFixedAssetPage({ searchParams }: PageProps) {
   const h = await headers();
   const societyId = h.get("x-society-id");
-  const session = await auth();
+  const session = await getFullSession();
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) return null;
 

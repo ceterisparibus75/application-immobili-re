@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDocuments, getExpiringDocuments } from "@/actions/document";
@@ -18,7 +18,7 @@ type DocumentsPageProps = {
 };
 
 export default async function DocumentsPage({ searchParams }: DocumentsPageProps) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();

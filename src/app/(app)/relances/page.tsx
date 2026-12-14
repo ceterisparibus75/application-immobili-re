@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { requireSocietyAccess } from "@/lib/permissions";
 import {
   Card,
@@ -38,7 +38,7 @@ export default async function RelancesPage() {
   const societyId = headersList.get("x-society-id");
   if (!societyId) redirect("/societes");
 
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
   await requireSocietyAccess(session.user.id, societyId);
 

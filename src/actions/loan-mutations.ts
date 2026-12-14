@@ -1,5 +1,6 @@
 "use server";
 
+import { isSocietyStoragePath } from "@/lib/society-storage-path";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -31,10 +32,6 @@ async function checkLoanBuilding(societyId: string, buildingId: string | null | 
   }
 }
 
-/** Le PDF doit avoir été déposé via /api/storage/signed-upload pour cette société. */
-function isSocietyDocumentPath(societyId: string, storagePath: string): boolean {
-  return storagePath.startsWith(`documents/${societyId}/`) && !storagePath.includes("..");
-}
 
 export async function createLoanFromPdf(
   societyId: string,
@@ -54,7 +51,8 @@ export async function createLoanFromPdf(
     // Anti-IDOR : immeuble de la société, PDF déposé dans l'espace de stockage de la société.
     const ownershipError = await checkLoanBuilding(societyId, d.buildingId);
     if (ownershipError) return { error: ownershipError };
-    if (pdfDoc && !isSocietyDocumentPath(societyId, pdfDoc.storagePath)) {
+    // Le PDF doit avoir été déposé via /api/storage/signed-upload pour cette société.
+    if (pdfDoc && !isSocietyStoragePath(pdfDoc.storagePath, "documents", societyId)) {
       return { error: "Fichier PDF invalide" };
     }
 

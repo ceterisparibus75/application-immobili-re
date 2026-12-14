@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { getEffectivePermissions, hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,7 +34,7 @@ function getJournalLabel(journalType: string): string {
 export default async function ComptabilitePage() {
   const h = await headers();
   const societyId = h.get("x-society-id");
-  const session = await auth();
+  const session = await getFullSession();
 
   if (!societyId || !session?.user?.id) return null;
 
