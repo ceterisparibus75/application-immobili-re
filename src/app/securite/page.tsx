@@ -16,25 +16,27 @@ import Link from "next/link";
 import type { Metadata } from "next";
 
 import { APP_NAME } from "@/lib/constants";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: `Sécurité & Conformité — ${APP_NAME}`,
+export const metadata: Metadata = publicPageMetadata({
+  title: "Sécurité et conformité des données",
   description:
-    "Infrastructure européenne, chiffrement AES-256-GCM, authentification multifacteur, conformité RGPD et export FEC. Découvrez les engagements de sécurité de MyGestia.",
-};
+    "Données hébergées dans l'Union européenne, chiffrement AES-256-GCM des données bancaires, authentification à deux facteurs, journal d'audit, RGPD et export FEC : les mesures de sécurité de MyGestia.",
+  path: "/securite",
+});
 
 const infraItems = [
   {
     icon: Globe,
-    title: "Hébergement souverain européen",
+    title: "Données hébergées dans l'Union européenne",
     description:
-      "Vos données sont hébergées exclusivement dans des datacenters européens (Frankfurt, Allemagne). Aucun transfert hors UE. Fournisseur conforme aux normes ISO 27001 et SOC 2.",
+      "La base de données et les fichiers sont hébergés dans l'Union européenne (Supabase) ; l'application est servie par Vercel. Les sous-traitants situés hors UE et leurs garanties (clauses contractuelles types) sont listés dans l'accord de traitement des données (DPA).",
   },
   {
     icon: Server,
-    title: "Haute disponibilité & redondance",
+    title: "Disponibilité et sauvegardes",
     description:
-      "Architecture distribuée avec réplication automatique des données. SLA de disponibilité garanti à 99,9%. Sauvegardes journalières avec rétention de 30 jours.",
+      "Infrastructure managée chez des hébergeurs reconnus, sauvegardes automatiques quotidiennes de la base de données et maintenances planifiées annoncées à l'avance.",
   },
   {
     icon: Database,
@@ -154,7 +156,7 @@ export default function SecurityPage() {
             <span className="text-brand-gradient">notre engagement fondateur.</span>
           </h1>
           <p className="text-lg sm:text-xl text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-            Hébergement souverain, chiffrement de grade bancaire, conformité réglementaire — chaque couche de MyGestia est conçue pour protéger vos actifs numériques.
+            Données hébergées dans l’Union européenne, chiffrement des données bancaires, conformité réglementaire — chaque couche de MyGestia est conçue pour protéger vos actifs numériques.
           </p>
         </div>
       </section>
@@ -255,9 +257,9 @@ export default function SecurityPage() {
           <h2 className="text-2xl font-bold text-[var(--color-brand-deep)] text-center mb-10">Nos engagements en synthèse</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
             {[
-              { label: "Hébergement", value: "UE (Frankfurt)" },
+              { label: "Hébergement", value: "Union européenne" },
               { label: "Chiffrement", value: "AES-256-GCM" },
-              { label: "Disponibilité", value: "SLA 99,9%" },
+              { label: "Maintenance", value: "Planifiée" },
               { label: "Sauvegardes", value: "Quotidiennes" },
               { label: "Authentification", value: "MFA (TOTP)" },
               { label: "RGPD", value: "Conforme" },

@@ -32,7 +32,7 @@ function form(overrides: Record<string, string> = {}): FormData {
     email: "jean@example.com",
     society: "SCI Test",
     portfolioSize: "10-50",
-    plan: "essentiel",
+    plan: "starter",
     message: "Bonjour, je souhaite une démonstration.",
     rgpd: "on",
     ...overrides,
