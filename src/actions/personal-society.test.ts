@@ -3,6 +3,7 @@ import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
 import { createAuditLog } from "@/lib/audit";
+import { checkSocietyLimit } from "@/lib/plan-limits";
 
 const revalidatePath = vi.hoisted(() => vi.fn());
 
@@ -262,5 +263,32 @@ describe("personal-society actions", () => {
         data: expect.objectContaining({ taxRegime: "IR", vatRegime: "FRANCHISE" }),
       })
     );
+  });
+
+  it("refuse la création si la limite de sociétés du plan est atteinte", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    vi.mocked(checkSocietyLimit).mockResolvedValueOnce({ allowed: false, message: "Limite de 1 sociétés atteinte." });
+
+    const result = await createPersonalSociety({ taxRegime: "IR", vatRegime: "FRANCHISE" });
+
+    expect(result).toEqual({ success: false, error: "Limite de 1 sociétés atteinte." });
+    expect(checkSocietyLimit).toHaveBeenCalledWith("user-1");
+    expect(prismaMock.society.create).not.toHaveBeenCalled();
+  });
+
+  it("refuse le rattachement au Proprietaire d'un autre utilisateur", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.proprietaire.findUnique.mockResolvedValue({ userId: "victim" } as never);
+    prismaMock.userSociety.findFirst.mockResolvedValue(null);
+
+    const result = await createPersonalSociety({
+      taxRegime: "IR",
+      vatRegime: "FRANCHISE",
+      proprietaireId: "clh3x2z4k0009qh8g7z1y2v3p",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/propriétaire que vous avez créé/);
+    expect(prismaMock.society.create).not.toHaveBeenCalled();
   });
 });
