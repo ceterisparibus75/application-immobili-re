@@ -252,6 +252,25 @@ describe("inviteContactAsUser", () => {
     });
   });
 
+  it("mot de passe temporaire tiré d'un aléa cryptographique (jamais Math.random)", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
+    prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.create.mockResolvedValue({ id: "new-user-id" } as never);
+    prismaMock.userSociety.create.mockResolvedValue({} as never);
+    const randomSpy = vi.spyOn(Math, "random");
+    const { hash } = await import("bcryptjs");
+    vi.mocked(hash).mockClear();
+
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
+    expect(result.success).toBe(true);
+    expect(randomSpy).not.toHaveBeenCalled();
+    const tempPassword = vi.mocked(hash).mock.calls[0][0] as string;
+    expect(tempPassword).toMatch(/^[A-Za-z0-9_-]{16}A1!$/);
+    randomSpy.mockRestore();
+  });
+
   it("le contrôle d'accès passe avant le contrôle du rôle (GESTIONNAIRE + SUPER_ADMIN)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "SUPER_ADMIN");

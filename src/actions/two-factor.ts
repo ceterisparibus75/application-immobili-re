@@ -18,6 +18,7 @@ import { compareSync } from "bcryptjs";
 import { createAuditLog } from "@/lib/audit";
 import { requiresTwoFactor } from "@/lib/plan-limits";
 import { env } from "@/lib/env";
+import { getTotpAttemptRatelimit } from "@/lib/rate-limit";
 
 export async function getTwoFactorStatus(): Promise<ActionResult<{ enabled: boolean }>> {
   try {
@@ -74,6 +75,10 @@ export async function confirmSetupTwoFactor(code: string): Promise<ActionResult<
       select: { pendingTwoFactorSecret: true },
     });
     if (!user?.pendingTwoFactorSecret) return { success: false, error: "Aucune configuration 2FA en attente" };
+
+    // 5 essais par 15 minutes et par compte
+    const { success: allowed } = await getTotpAttemptRatelimit().limit(`setup:${context.userId}`);
+    if (!allowed) return { success: false, error: "Trop de tentatives. Réessayez dans 15 minutes." };
     const pendingSecret = decryptTOTPSecret(user.pendingTwoFactorSecret);
 
     // Verifier le code avec le secret temporaire (dechiffre)

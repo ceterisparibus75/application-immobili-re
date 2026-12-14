@@ -10,6 +10,10 @@ declare module "next-auth" {
     };
     requires2FA?: boolean;
     twoFactorVerified?: boolean;
+    /** Présent seulement pendant la saisie du second facteur. */
+    twoFactorNonce?: string;
+    /** Uniquement dans unstable_update() côté serveur, jamais renvoyé au client. */
+    twoFactorProof?: string;
   }
 
   interface User {
@@ -26,5 +30,6 @@ declare module "next-auth/jwt" {
     id?: string;
     requires2FA?: boolean;
     twoFactorVerified?: boolean;
+    twoFactorNonce?: string;
   }
 }

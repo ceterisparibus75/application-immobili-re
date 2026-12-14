@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { hash } from "bcryptjs";
 import { randomInt } from "crypto";
 import { z } from "zod";
-import { sendSignupCodeEmail } from "@/lib/email";
+import { sendMail, sendSignupCodeEmail } from "@/lib/email";
 
 const registerSchema = z.object({
   email: z.string().email("Adresse email invalide"),
@@ -27,6 +27,14 @@ function generateConfirmationCode(): string {
   return randomInt(100000, 1000000).toString();
 }
 
+/**
+ * Inscription en attente : compte jamais activé (ni courriel vérifié, ni connexion).
+ * Un compte désactivé par un administrateur ou anonymisé n'en est pas une.
+ */
+function isPendingSignup(user: { isActive: boolean; emailVerified: Date | null; lastLoginAt: Date | null }): boolean {
+  return !user.isActive && user.emailVerified == null && user.lastLoginAt == null;
+}
+
 export async function registerUser(
   input: RegisterInput
 ): Promise<RegisterResult> {
@@ -43,17 +51,37 @@ export async function registerUser(
     const normalizedEmail = email.toLowerCase().trim();
     const fullName = `${firstName.trim()} ${name.trim()}`;
 
-    // Vérifier que l'email n'est pas déjà utilisé
+    // Ne jamais supprimer ni révéler un compte existant : la réponse est la même
+    // que pour une nouvelle inscription (pas d'énumération des comptes).
     const existing = await prisma.user.findUnique({
       where: { email: normalizedEmail },
     });
     if (existing) {
-      // Si le compte existe mais n'est pas activé, le supprimer pour permettre une nouvelle inscription
-      if (!existing.isActive && existing.resetToken) {
-        await prisma.user.delete({ where: { id: existing.id } });
-      } else {
-        return { success: false, error: "Un compte existe déjà avec cette adresse email", code: "ACCOUNT_EXISTS" };
+      if (isPendingSignup(existing)) {
+        // Inscription en attente : nouveau code envoyé à l'adresse, rien d'autre ne change
+        // (un tiers ne peut ni supprimer ni modifier l'inscription d'autrui).
+        const refreshedCode = generateConfirmationCode();
+        await prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            resetToken: refreshedCode,
+            resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
+          },
+        });
+        await sendSignupCodeEmail({
+          to: normalizedEmail,
+          name: existing.name ?? fullName,
+          code: refreshedCode,
+        }).catch((err) => console.error("[registerUser] email error", err));
+      } else if (existing.isActive) {
+        // Compte déjà actif : le titulaire est prévenu par courriel.
+        await sendMail(
+          normalizedEmail,
+          "Vous avez déjà un compte",
+          `<p>Bonjour,</p><p>Une inscription vient d'être demandée avec votre adresse, mais vous avez déjà un compte.</p><p>Connectez-vous ou, si vous avez oublié votre mot de passe, utilisez « Mot de passe oublié » sur la page de connexion.</p><p>Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>`,
+        ).catch((err) => console.error("[registerUser] email error", err));
       }
+      return { success: true, data: { email: normalizedEmail } };
     }
 
     // Générer un code de confirmation — le mot de passe sera défini par le client
@@ -102,11 +130,13 @@ export async function registerUser(
 
     return { success: true, data: { email: normalizedEmail } };
   } catch (error) {
-    console.error("[registerUser]", error);
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes("Unique constraint")) {
-      return { success: false, error: "Un compte existe déjà avec cette adresse email", code: "ACCOUNT_EXISTS" };
+      // Inscription concurrente sur la même adresse : même réponse qu'en cas de succès.
+      const email = typeof input?.email === "string" ? input.email.toLowerCase().trim() : "";
+      return { success: true, data: { email } };
     }
-    return { success: false, error: `Erreur lors de la création du compte : ${message.slice(0, 200)}` };
+    console.error("[registerUser]", error);
+    return { success: false, error: "Erreur lors de la création du compte. Réessayez plus tard." };
   }
 }

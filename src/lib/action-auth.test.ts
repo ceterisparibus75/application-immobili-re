@@ -6,6 +6,7 @@ vi.mock("@/lib/auth", () => ({ auth: authMock }));
 import {
   requireAuthenticatedActionContext,
   getOptionalAuthenticatedActionContext,
+  requirePendingTwoFactorActionContext,
 } from "./action-auth";
 import { UnauthenticatedActionError } from "./action-society";
 
@@ -54,5 +55,45 @@ describe("getOptionalAuthenticatedActionContext", () => {
 
     const ctx = await getOptionalAuthenticatedActionContext();
     expect(ctx).toBeNull();
+  });
+});
+
+describe("session à moitié ouverte (second facteur en attente)", () => {
+  const halfLogged = {
+    user: { id: "user-2fa" },
+    requires2FA: true,
+    twoFactorVerified: false,
+    twoFactorNonce: "nonce-1",
+  };
+
+  it("requireAuthenticatedActionContext la traite comme non authentifiée", async () => {
+    authMock.mockResolvedValue(halfLogged);
+    await expect(requireAuthenticatedActionContext()).rejects.toThrow(UnauthenticatedActionError);
+  });
+
+  it("getOptionalAuthenticatedActionContext retourne null", async () => {
+    authMock.mockResolvedValue(halfLogged);
+    expect(await getOptionalAuthenticatedActionContext()).toBeNull();
+  });
+
+  it("requirePendingTwoFactorActionContext l'accepte et fournit le nonce", async () => {
+    authMock.mockResolvedValue(halfLogged);
+    const ctx = await requirePendingTwoFactorActionContext();
+    expect(ctx.userId).toBe("user-2fa");
+    expect(ctx.twoFactorNonce).toBe("nonce-1");
+  });
+
+  it("requirePendingTwoFactorActionContext refuse une session complète, absente ou sans nonce", async () => {
+    authMock.mockResolvedValue({ user: { id: "u" }, requires2FA: false, twoFactorVerified: true });
+    await expect(requirePendingTwoFactorActionContext()).rejects.toThrow(UnauthenticatedActionError);
+    authMock.mockResolvedValue(null);
+    await expect(requirePendingTwoFactorActionContext()).rejects.toThrow(UnauthenticatedActionError);
+    authMock.mockResolvedValue({ ...halfLogged, twoFactorNonce: undefined });
+    await expect(requirePendingTwoFactorActionContext()).rejects.toThrow(UnauthenticatedActionError);
+  });
+
+  it("une session 2FA vérifiée reste authentifiée", async () => {
+    authMock.mockResolvedValue({ user: { id: "u" }, requires2FA: false, twoFactorVerified: true });
+    expect((await requireAuthenticatedActionContext()).userId).toBe("u");
   });
 });

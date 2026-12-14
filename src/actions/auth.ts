@@ -1,7 +1,9 @@
 "use server";
 
 import { update } from "@/lib/auth";
-import { requireAuthenticatedActionContext } from "@/lib/action-auth";
+import { requirePendingTwoFactorActionContext } from "@/lib/action-auth";
+import { createTwoFactorProof } from "@/lib/auth-jwt";
+import { getTotpAttemptRatelimit } from "@/lib/rate-limit";
 import { verifyTOTP, decryptRecoveryCodes } from "@/lib/two-factor";
 import { prisma } from "@/lib/prisma";
 import type { ActionResult } from "@/actions/society";
@@ -11,10 +13,15 @@ import { UnauthenticatedActionError } from "@/lib/action-society";
 
 export async function completeTwoFactorLogin(code: string): Promise<ActionResult<{ redirectTo: string }>> {
   try {
-    const context = await requireAuthenticatedActionContext();
+    // Seule action accessible avec une session à moitié ouverte (second facteur en attente).
+    const context = await requirePendingTwoFactorActionContext();
 
-    if (!context.session.requires2FA) {
-      return { success: false, error: "2FA non requis" };
+    // 5 essais par 15 minutes et par compte (en plus de la limite par IP du proxy).
+    const attempts = getTotpAttemptRatelimit();
+    const attemptKey = `user:${context.userId}`;
+    const { success: allowed } = await attempts.limit(attemptKey);
+    if (!allowed) {
+      return { success: false, error: "Trop de tentatives. Réessayez dans 15 minutes." };
     }
 
     const user = await prisma.user.findUnique({
@@ -53,7 +60,9 @@ export async function completeTwoFactorLogin(code: string): Promise<ActionResult
       });
     }
 
-    await update({ requires2FA: false, twoFactorVerified: true });
+    await attempts.resetUsedTokens?.(attemptKey);
+    // Preuve signée côté serveur : le callback jwt ignore toute autre donnée.
+    await update({ twoFactorProof: createTwoFactorProof(context.userId, context.twoFactorNonce) });
     await createAuditLogsForUserSocieties({
       userId: context.userId,
       action: "LOGIN",

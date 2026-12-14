@@ -1,9 +1,53 @@
 import { auth } from "@/lib/auth";
 import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
+import { selectPreAuthRateLimit } from "@/lib/rate-limit-routes";
 import { NextResponse } from "next/server";
+
+type Limiter = { limit: (key: string) => Promise<{ success: boolean; reset: number }> };
+
+function clientIp(req: Request): string {
+  return (
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    req.headers.get("x-real-ip") ??
+    "127.0.0.1"
+  );
+}
+
+function tooManyRequests(reset: number): Response {
+  const retryAfterSeconds = Math.max(1, Math.ceil((reset - Date.now()) / 1000));
+  return new Response(
+    JSON.stringify({ error: { code: "RATE_LIMIT", message: "Trop de requêtes. Réessayez dans quelques secondes." } }),
+    {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": String(retryAfterSeconds),
+      },
+    }
+  );
+}
 
 export default auth(async (req) => {
   const { pathname } = req.nextUrl;
+
+  // Rate limiting des routes sensibles AVANT tout retour anticipé (routes publiques,
+  // pages d'authentification, portail) — toujours actif (repli en mémoire sans Redis).
+  const preAuthKind = selectPreAuthRateLimit(pathname, req.method);
+  if (preAuthKind) {
+    const rl = await import("@/lib/rate-limit");
+    const limiters: Record<typeof preAuthKind, () => Limiter> = {
+      login: rl.getLoginRatelimit,
+      "2fa": rl.get2FARatelimit,
+      signup: rl.getSignupRatelimit,
+      portal: rl.getPortalRatelimit,
+      ai: rl.getAIRatelimit,
+      "auth-api": rl.getApiRatelimit,
+    };
+    // Clé préfixée : indépendante des compteurs tenus par les routes elles-mêmes.
+    const { success, reset } = await limiters[preAuthKind]().limit(`proxy:${preAuthKind}:${clientIp(req)}`);
+    if (!success) return tooManyRequests(reset);
+  }
+
   const isDebugRoute = pathname.startsWith("/api/debug");
   const allowDebugRoute = process.env.NODE_ENV === "development";
   const isAnalyzeRoute = isAnalyzeApiRoute(pathname);
@@ -86,19 +130,12 @@ export default auth(async (req) => {
     return NextResponse.next();
   }
 
-  // Rate limiting — toujours actif (fallback in-memory si pas de Redis)
+  // Rate limiting des autres routes API (les routes d'authentification, du portail
+  // et d'analyse sont limitées plus haut) — toujours actif (repli en mémoire sans Redis).
   {
-    const { getLoginRatelimit, getApiRatelimit, get2FARatelimit, getAIRatelimit } = await import("@/lib/rate-limit");
-    const ip =
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      req.headers.get("x-real-ip") ??
-      "127.0.0.1";
-    let limiter: { limit: (key: string) => Promise<{ success: boolean; reset: number }> } | undefined;
-    if (pathname === "/login/two-factor" || pathname === "/api/auth/callback/credentials") {
-      limiter = get2FARatelimit();
-    } else if (pathname === "/login" || pathname.startsWith("/api/auth")) {
-      limiter = getLoginRatelimit();
-    } else if (pathname.startsWith("/api/ai/")) {
+    const { getApiRatelimit, getAIRatelimit } = await import("@/lib/rate-limit");
+    let limiter: Limiter | undefined;
+    if (pathname.startsWith("/api/ai/")) {
       limiter = getAIRatelimit();
     } else if (
       pathname.startsWith("/api/") &&
@@ -108,20 +145,8 @@ export default auth(async (req) => {
       limiter = getApiRatelimit();
     }
     if (limiter) {
-      const { success, reset } = await limiter.limit(ip);
-      if (!success) {
-        const retryAfterSeconds = Math.ceil((reset - Date.now()) / 1000);
-        return new Response(
-          JSON.stringify({ error: { code: "RATE_LIMIT", message: "Trop de requetes. Reessayez dans quelques secondes." } }),
-          {
-            status: 429,
-            headers: {
-              "Content-Type": "application/json",
-              "Retry-After": String(retryAfterSeconds),
-            },
-          }
-        );
-      }
+      const { success, reset } = await limiter.limit(clientIp(req));
+      if (!success) return tooManyRequests(reset);
     }
   }
 

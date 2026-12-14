@@ -1,13 +1,14 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("bcryptjs", () => ({ hash: vi.fn().mockResolvedValue("hashed-password") }));
 vi.mock("@/lib/email", () => ({
   sendSignupCodeEmail: vi.fn().mockResolvedValue(undefined),
+  sendMail: vi.fn().mockResolvedValue({ success: true }),
 }));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { registerUser } from "./register";
-import { sendSignupCodeEmail } from "@/lib/email";
+import { sendMail, sendSignupCodeEmail } from "@/lib/email";
 
 const validInput = {
   email: "jean@example.com",
@@ -17,6 +18,10 @@ const validInput = {
 };
 
 describe("registerUser", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it("retourne une erreur si validation Zod échoue (email invalide)", async () => {
     const result = await registerUser({ ...validInput, email: "not-an-email" });
     expect(result.success).toBe(false);
@@ -27,7 +32,7 @@ describe("registerUser", () => {
     expect(result.success).toBe(false);
   });
 
-  it("retourne ACCOUNT_EXISTS si le compte actif existe déjà", async () => {
+  it("compte actif existant : même réponse qu'une inscription, titulaire prévenu, rien n'est modifié", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       id: "user-1",
       email: "jean@example.com",
@@ -36,27 +41,55 @@ describe("registerUser", () => {
     } as never);
 
     const result = await registerUser(validInput);
-    expect(result.success).toBe(false);
-    expect(result.code).toBe("ACCOUNT_EXISTS");
+    expect(result).toEqual({ success: true, data: { email: "jean@example.com" } });
+    expect(result.code).toBeUndefined();
+    expect(sendMail).toHaveBeenCalledWith("jean@example.com", expect.any(String), expect.any(String));
+    expect(sendSignupCodeEmail).not.toHaveBeenCalled();
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
-  it("supprime et recrée si le compte inactif existe avec un token", async () => {
+  it("inscription en attente : n'est jamais supprimée, un nouveau code est envoyé à l'adresse", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      email: "jean@example.com",
+      name: "Jean Dupont",
+      isActive: false,
+      emailVerified: null,
+      lastLoginAt: null,
+      resetToken: "123456",
+    } as never);
+    prismaMock.user.update.mockResolvedValue({} as never);
+
+    const result = await registerUser({ ...validInput, firstName: "Pirate" });
+    expect(result).toEqual({ success: true, data: { email: "jean@example.com" } });
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { resetToken: expect.stringMatching(/^\d{6}$/), resetTokenExpiresAt: expect.any(Date) },
+    });
+    expect(sendSignupCodeEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "jean@example.com", name: "Jean Dupont" })
+    );
+  });
+
+  it("compte désactivé : même réponse, aucun code ni modification", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       id: "user-1",
       email: "jean@example.com",
       isActive: false,
-      resetToken: "123456",
-    } as never);
-    prismaMock.user.delete.mockResolvedValue({} as never);
-    prismaMock.user.create.mockResolvedValue({
-      id: "user-2",
-      email: "jean@example.com",
+      emailVerified: new Date("2025-01-01"),
+      lastLoginAt: new Date("2025-02-01"),
+      resetToken: null,
     } as never);
 
     const result = await registerUser(validInput);
     expect(result.success).toBe(true);
-    expect(prismaMock.user.delete).toHaveBeenCalled();
-    expect(prismaMock.user.create).toHaveBeenCalled();
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+    expect(sendSignupCodeEmail).not.toHaveBeenCalled();
   });
 
   it("crée un nouvel utilisateur inactif avec succès", async () => {
@@ -110,32 +143,32 @@ describe("registerUser", () => {
     expect(prismaMock.user.create).toHaveBeenCalledTimes(2);
   });
 
-  it("retourne ACCOUNT_EXISTS si create propage une Unique constraint", async () => {
+  it("inscription concurrente (Unique constraint) : même réponse qu'un succès", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     // Message sans 'column'/'field'/'Unknown arg' → re-throw de l'inner catch
     prismaMock.user.create.mockRejectedValue(new Error("Unique constraint violation on email"));
 
     const result = await registerUser(validInput);
-    expect(result.success).toBe(false);
-    expect(result.code).toBe("ACCOUNT_EXISTS");
+    expect(result).toEqual({ success: true, data: { email: "jean@example.com" } });
   });
 
-  it("retourne une erreur générique si create lève une autre exception", async () => {
+  it("autre exception : message générique, sans le texte brut de l'erreur", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
-    prismaMock.user.create.mockRejectedValue(new Error("Connection timeout"));
+    prismaMock.user.create.mockRejectedValue(new Error("Connection timeout on db.internal:5432"));
 
     const result = await registerUser(validInput);
     expect(result.success).toBe(false);
-    expect(result.error).toContain("Connection timeout");
+    expect(result.error).not.toContain("timeout");
+    expect(result.error).not.toContain("5432");
   });
 
-  it("create lance une chaîne de caractères — branches false de instanceof (lignes 78 et 105)", async () => {
+  it("create lance une chaîne de caractères — message générique", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     prismaMock.user.create.mockRejectedValue("string error non-Error");
 
     const result = await registerUser(validInput);
     expect(result.success).toBe(false);
-    expect(result.error).toContain("string error non-Error");
+    expect(result.error).not.toContain("string error");
   });
 
   it("continue avec succès même si l'envoi d'email échoue", async () => {

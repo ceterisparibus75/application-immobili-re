@@ -62,3 +62,23 @@ describe("getOptionalAuthenticatedRouteContext", () => {
     expect(result).toBeNull();
   });
 });
+
+describe("session à moitié ouverte (second facteur en attente)", () => {
+  const halfLogged = { user: { id: "user-2fa" }, requires2FA: true, twoFactorVerified: false };
+
+  it("requireAuthenticatedRouteContext retourne 401", async () => {
+    authMock.mockResolvedValue(halfLogged);
+    const result = await requireAuthenticatedRouteContext();
+    expect((result as Response).status).toBe(401);
+  });
+
+  it("getOptionalAuthenticatedRouteContext retourne null", async () => {
+    authMock.mockResolvedValue(halfLogged);
+    expect(await getOptionalAuthenticatedRouteContext()).toBeNull();
+  });
+
+  it("session 2FA vérifiée acceptée", async () => {
+    authMock.mockResolvedValue({ user: { id: "u" }, requires2FA: false, twoFactorVerified: true });
+    expect(await getOptionalAuthenticatedRouteContext()).toEqual({ userId: "u" });
+  });
+});
