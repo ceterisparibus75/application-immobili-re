@@ -1,10 +1,9 @@
 import { Users } from "lucide-react";
 import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/help-page-layout";
 
-import { APP_NAME } from "@/lib/constants";
-
 export const metadata = {
-  title: `Gestion locative | Centre d'aide | ${APP_NAME}`,
+  title: "Gestion locative | Centre d'aide",
+  alternates: { canonical: "/aide/locatif" },
 };
 
 export default function LocatifPage() {

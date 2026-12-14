@@ -4,7 +4,8 @@ import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/h
 import { APP_NAME } from "@/lib/constants";
 
 export const metadata = {
-  title: `Sécurité et confidentialité | Centre d'aide | ${APP_NAME}`,
+  title: "Sécurité et confidentialité | Centre d'aide",
+  alternates: { canonical: "/aide/securite" },
 };
 
 export default function SecuritePage() {

@@ -9,6 +9,7 @@ import * as Sentry from "@sentry/nextjs";
 import { ZendeskWidget } from "@/components/zendesk-widget";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { ConsentAnalytics } from "@/components/layout/consent-analytics";
+import { OG_IMAGE, PUBLIC_SITE_URL } from "@/lib/seo";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -23,12 +24,25 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.AUTH_URL ?? "https://mygestia.immo"),
+  // Domaine canonique du site public (l'apex et app.mygestia.immo ne sont pas canoniques).
+  metadataBase: new URL(PUBLIC_SITE_URL),
   title: {
-    default: "MyGestia — Gestion immobiliere SaaS",
+    default: "MyGestia — Logiciel de gestion locative pour SCI et foncières",
     template: "%s | MyGestia",
   },
-  description: "Application de gestion locative et patrimoine immobilier",
+  description:
+    "Logiciel de gestion locative et de pilotage immobilier pour SCI, holdings et foncières multi-sociétés : baux, facturation, banque, comptabilité FEC et reporting.",
+  applicationName: "MyGestia",
+  openGraph: {
+    siteName: "MyGestia",
+    locale: "fr_FR",
+    type: "website",
+    images: [OG_IMAGE],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: [OG_IMAGE.url],
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

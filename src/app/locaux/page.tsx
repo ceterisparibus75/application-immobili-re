@@ -1,5 +1,6 @@
 import { Building2, MapPin, Ruler, ArrowRight } from "lucide-react";
 import Link from "next/link";
+import { publicPageMetadata } from "@/lib/seo";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { prisma } from "@/lib/prisma";
@@ -8,13 +9,13 @@ import { isSocietyBillingExempt } from "@/lib/plan-limits";
 const LOT_TYPE_LABELS: Record<string, string> = {
   LOCAL_COMMERCIAL: "Local commercial",
   BUREAUX: "Bureaux",
-  LOCAL_ACTIVITE: "Local d'activite",
-  ENTREPOT: "Entrepot",
+  LOCAL_ACTIVITE: "Local d'activité",
+  ENTREPOT: "Entrepôt",
   APPARTEMENT: "Appartement",
   PARKING: "Parking",
   CAVE: "Cave",
   TERRASSE: "Terrasse",
-  RESERVE: "Reserve",
+  RESERVE: "Réserve",
 };
 
 /**
@@ -57,9 +58,12 @@ async function getVacantLots() {
   }
 }
 
-export const metadata = {
-  title: "Locaux disponibles | MyGestia",
-};
+export const metadata = publicPageMetadata({
+  title: "Locaux disponibles à la location",
+  description:
+    "Locaux commerciaux, bureaux, locaux d'activité et logements disponibles à la location, avec ville et surface. Contactez-nous pour une visite ou une candidature.",
+  path: "/locaux",
+});
 
 export default async function LocauxPage() {
   const lots = await getVacantLots();
@@ -94,8 +98,8 @@ export default async function LocauxPage() {
             <Building2 className="h-12 w-12 text-muted-foreground mx-auto" />
             <h2 className="text-xl font-semibold">Aucun local disponible en ce moment</h2>
             <p className="text-muted-foreground max-w-md mx-auto">
-              Nos disponibilites evoluent regulierement. Contactez-nous pour connaitre
-              les prochaines opportunites ou deposer une candidature.
+              Nos disponibilités évoluent régulièrement. Contactez-nous pour connaître
+              les prochaines opportunités ou déposer une candidature.
             </p>
             <Button asChild className="mt-4">
               <Link href="/contact">Nous contacter<ArrowRight className="ml-2 h-4 w-4" /></Link>
@@ -121,7 +125,7 @@ export default async function LocauxPage() {
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Ruler className="h-4 w-4" />
                   <span>{lot.area} m²</span>
-                  {lot.floor && <span>• Etage {lot.floor}</span>}
+                  {lot.floor && <span>• Étage {lot.floor}</span>}
                 </div>
                 <Button variant="outline" className="w-full" asChild>
                   <Link href="/contact">Nous contacter<ArrowRight className="ml-2 h-4 w-4" /></Link>
@@ -136,8 +140,8 @@ export default async function LocauxPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row justify-between gap-4 text-sm text-muted-foreground">
           <p>&copy; {new Date().getFullYear()} MyGestia.</p>
           <div className="flex gap-4">
-            <Link href="/mentions-legales" className="hover:text-foreground">Mentions legales</Link>
-            <Link href="/politique-confidentialite" className="hover:text-foreground">Confidentialite</Link>
+            <Link href="/mentions-legales" className="hover:text-foreground">Mentions légales</Link>
+            <Link href="/politique-confidentialite" className="hover:text-foreground">Confidentialité</Link>
           </div>
         </div>
       </footer>

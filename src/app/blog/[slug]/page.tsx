@@ -5,9 +5,7 @@ import { ArrowLeft, Calendar, Clock } from "lucide-react";
 import { articles, getArticleBySlug, getCategoryColor } from "../_data/articles";
 
 import { APP_NAME } from "@/lib/constants";
-import { env } from "@/lib/env";
-
-const SITE_URL = env.AUTH_URL ?? "https://app.mygestia.immo";
+import { OG_IMAGE, PUBLIC_SITE_URL as SITE_URL, publicPageMetadata } from "@/lib/seo";
 
 export function generateStaticParams() {
   return articles.map((a) => ({ slug: a.slug }));
@@ -21,16 +19,13 @@ export async function generateMetadata({
   const { slug } = await params;
   const article = getArticleBySlug(slug);
   if (!article) return {};
-  return {
+  return publicPageMetadata({
     title: article.title,
     description: article.description,
-    openGraph: {
-      title: article.title,
-      description: article.description,
-      type: "article",
-      publishedTime: article.date,
-    },
-  };
+    path: `/blog/${article.slug}`,
+    type: "article",
+    publishedTime: article.date,
+  });
 }
 
 function formatDateFr(dateStr: string): string {
@@ -228,7 +223,7 @@ const ARTICLE_CONTENT: Record<string, React.ReactNode> = {
       <p>
         La transformation numérique de la gestion locative n&apos;est plus une option.
         En 2026, les gestionnaires qui n&apos;ont pas automatisé leurs processus
-        passent en moyenne 40% de leur temps sur des tâches administratives
+        consacrent une part importante de leur temps à des tâches administratives
         répétitives : saisie de quittances, suivi des encaissements, relances
         manuelles, classement de documents.
       </p>
@@ -364,6 +359,9 @@ export default async function BlogArticlePage({
     headline: article.title,
     description: article.description,
     datePublished: article.date,
+    inLanguage: "fr-FR",
+    mainEntityOfPage: `${SITE_URL}/blog/${article.slug}`,
+    image: `${SITE_URL}${OG_IMAGE.url}`,
     author: { "@type": "Organization", name: APP_NAME, url: SITE_URL },
     publisher: {
       "@type": "Organization",

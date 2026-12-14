@@ -4,7 +4,8 @@ import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/h
 import { APP_NAME } from "@/lib/constants";
 
 export const metadata = {
-  title: `Évaluations IA et emprunts | Centre d'aide | ${APP_NAME}`,
+  title: "Évaluations IA et emprunts | Centre d'aide",
+  alternates: { canonical: "/aide/emprunts" },
 };
 
 export default function EmpruntsPage() {

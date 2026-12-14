@@ -5,6 +5,22 @@ import { withSentryConfig } from "@sentry/nextjs";
 const enableSentryBuildUploads =
   process.env.VERCEL === "1" || process.env.SENTRY_UPLOAD_SOURCE_MAPS === "true";
 
+// Hôte applicatif (aligné sur APP_HOST de src/lib/seo.ts) ; la valeur est une expression
+// régulière ancrée par Next.js, d'où les points échappés.
+const APP_HOST_PATTERN = "app\\.mygestia\\.immo";
+
+const NOINDEX_PATHS = [
+  "/login",
+  "/login/:path*",
+  "/signup",
+  "/signup/:path*",
+  "/forgot-password",
+  "/reset-password",
+  "/portal",
+  "/portal/:path*",
+  "/dataroom/share/:path*",
+];
+
 const nextConfig: NextConfig = {
   typescript: {
     // TypeScript is checked in CI separately
@@ -28,8 +44,32 @@ const nextConfig: NextConfig = {
       },
     ],
   },
+  async redirects() {
+    return [
+      {
+        // app.mygestia.immo est l'hôte de l'application : sa racine mène à la connexion
+        // (le site vitrine canonique est www.mygestia.immo). Les autres chemins
+        // (/login, /portal, /api, /dataroom/share…) restent servis tels quels.
+        source: "/",
+        has: [{ type: "host", value: APP_HOST_PATTERN }],
+        destination: "/login",
+        permanent: false,
+      },
+    ];
+  },
   async headers() {
     return [
+      {
+        // Hôte applicatif : jamais indexé (doublon du site vitrine servi sur www).
+        source: "/:path*",
+        has: [{ type: "host", value: APP_HOST_PATTERN }],
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      ...NOINDEX_PATHS.map((source) => ({
+        // Pages techniques : connexion, inscription, portail locataire, liens partagés.
+        source,
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      })),
       {
         // Routes de fichiers binaires (PDF, images) : pas de X-Frame-Options
         // pour permettre la prévisualisation dans les iframes internes
