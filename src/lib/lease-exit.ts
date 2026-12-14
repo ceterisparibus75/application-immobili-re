@@ -1,0 +1,290 @@
+/**
+ * Sortie du locataire (B7) : préavis, date de sortie, dépôt de garantie et
+ * solde de tout compte. Fonctions pures (aucun accès base), partagées entre
+ * les actions serveur et le panneau de la fiche bail.
+ *
+ * Sources : loi n° 89-462 du 6 juillet 1989 art. 15 (bail vide), 25-8 (meublé),
+ * 25-12 (mobilité), 22 (dépôt de garantie) ; code de commerce L145-4, L145-9 ;
+ * loi n° 86-1290 art. 57 A (bail professionnel).
+ */
+
+import { toUtcDay } from "@/lib/lease-exit-prorata";
+
+export type NoticeGivenBy = "LOCATAIRE" | "BAILLEUR";
+
+/** Motifs de préavis réduit à un mois (art. 15 I loi 1989). */
+export const REDUCED_NOTICE_REASONS = {
+  ZONE_TENDUE: "Logement situé en zone tendue",
+  MUTATION: "Mutation professionnelle",
+  PERTE_EMPLOI: "Perte d'emploi",
+  NOUVEL_EMPLOI: "Nouvel emploi consécutif à une perte d'emploi",
+  PREMIER_EMPLOI: "Premier emploi",
+  SANTE: "État de santé justifiant un changement de domicile",
+  MINIMA_SOCIAUX: "Bénéficiaire du RSA ou de l'AAH",
+  LOGEMENT_SOCIAL: "Attribution d'un logement social",
+  VIOLENCES: "Ordonnance de protection / violences conjugales",
+} as const;
+export type ReducedNoticeReason = keyof typeof REDUCED_NOTICE_REASONS;
+
+type NoticeFamily = "VIDE" | "MEUBLE" | "MOBILITE" | "COMMERCIAL" | "PROFESSIONNEL" | "AUTRE";
+
+const FAMILY_BY_TYPE: Record<string, NoticeFamily> = {
+  HABITATION: "VIDE",
+  ANAH: "VIDE",
+  MIXTE: "VIDE",
+  GLISSANT: "VIDE",
+  COLOCATION: "VIDE",
+  SOUS_LOCATION: "VIDE",
+  MEUBLE: "MEUBLE",
+  ETUDIANT: "MEUBLE",
+  MOBILITE: "MOBILITE",
+  COMMERCIAL_369: "COMMERCIAL",
+  BAIL_PROFESSIONNEL: "PROFESSIONNEL",
+};
+
+/** Baux soumis à la loi de 1989 (majoration de 10 % pour restitution tardive du dépôt). */
+const LOI_1989_TYPES: ReadonlySet<string> = new Set([
+  "HABITATION", "ANAH", "MIXTE", "GLISSANT", "COLOCATION", "SOUS_LOCATION", "MEUBLE", "ETUDIANT", "MOBILITE",
+]);
+
+export function isLoi1989Lease(leaseType: string): boolean {
+  return LOI_1989_TYPES.has(leaseType);
+}
+
+/** Le préavis réduit à un mois est-il possible (bail vide, congé du locataire) ? */
+export function canReduceNotice(leaseType: string, givenBy: NoticeGivenBy): boolean {
+  return givenBy === "LOCATAIRE" && FAMILY_BY_TYPE[leaseType] === "VIDE";
+}
+
+export type NoticeRule = {
+  /** Durée du préavis en mois ; null = congé impossible pour cette partie. */
+  months: number | null;
+  basis: string;
+  /** Le congé doit viser le terme du bail (congé du bailleur). */
+  forTerm: boolean;
+  note: string | null;
+};
+
+export function getNoticeRule(leaseType: string, givenBy: NoticeGivenBy, reducedNotice = false): NoticeRule {
+  const family = FAMILY_BY_TYPE[leaseType] ?? "AUTRE";
+  const tenant = givenBy === "LOCATAIRE";
+  switch (family) {
+    case "VIDE":
+      return tenant
+        ? {
+            months: reducedNotice ? 1 : 3,
+            basis: "art. 15 I de la loi du 6 juillet 1989",
+            forTerm: false,
+            note: reducedNotice ? "Préavis réduit : le motif doit être justifié lors de l'envoi du congé." : null,
+          }
+        : {
+            months: 6,
+            basis: "art. 15 I de la loi du 6 juillet 1989",
+            forTerm: true,
+            note: "Congé pour vendre, reprendre ou motif légitime et sérieux, au moins six mois avant le terme.",
+          };
+    case "MEUBLE":
+      return tenant
+        ? { months: 1, basis: "art. 25-8 de la loi du 6 juillet 1989", forTerm: false, note: null }
+        : {
+            months: 3,
+            basis: "art. 25-8 de la loi du 6 juillet 1989",
+            forTerm: true,
+            note: "Congé motivé, au moins trois mois avant le terme.",
+          };
+    case "MOBILITE":
+      return tenant
+        ? { months: 1, basis: "art. 25-12 de la loi du 6 juillet 1989", forTerm: false, note: null }
+        : {
+            months: null,
+            basis: "art. 25-12 de la loi du 6 juillet 1989",
+            forTerm: true,
+            note: "Le bailleur ne peut pas donner congé : le bail mobilité prend fin à son terme.",
+          };
+    case "COMMERCIAL":
+      return tenant
+        ? {
+            months: 6,
+            basis: "art. L145-4 du code de commerce",
+            forTerm: false,
+            note: "Congé à l'expiration d'une période triennale, par acte extrajudiciaire ou lettre recommandée.",
+          }
+        : {
+            months: 6,
+            basis: "art. L145-9 du code de commerce",
+            forTerm: true,
+            note: "Congé par acte extrajudiciaire, pour le terme du bail ou, en tacite prolongation, pour le dernier jour d'un trimestre civil.",
+          };
+    case "PROFESSIONNEL":
+      return tenant
+        ? { months: 6, basis: "art. 57 A de la loi du 23 décembre 1986", forTerm: false, note: null }
+        : {
+            months: 6,
+            basis: "art. 57 A de la loi du 23 décembre 1986",
+            forTerm: true,
+            note: "Congé au moins six mois avant le terme.",
+          };
+    default:
+      return {
+        months: 0,
+        basis: "stipulations du contrat",
+        forTerm: false,
+        note: "Pas de préavis légal pour ce type de bail : se reporter au contrat.",
+      };
+  }
+}
+
+export function addMonthsUtc(date: Date, months: number): Date {
+  const d = toUtcDay(date);
+  const day = d.getUTCDate();
+  const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), Math.min(day, lastDay)));
+}
+
+function lastDayOfCivilQuarterOnOrAfter(date: Date): Date {
+  const d = toUtcDay(date);
+  const quarterEndMonth = Math.floor(d.getUTCMonth() / 3) * 3 + 3;
+  return new Date(Date.UTC(d.getUTCFullYear(), quarterEndMonth, 0));
+}
+
+function fmt(date: Date): string {
+  return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
+}
+
+export type NoticeComputation = {
+  rule: NoticeRule;
+  /** Fin du préavis (réception du congé + durée). */
+  noticeEndDate: Date | null;
+  /** Date de sortie à retenir (fin du préavis, échéance triennale ou terme). */
+  exitDate: Date | null;
+  warnings: string[];
+};
+
+/**
+ * Calcule la date de sortie à partir de la date de réception du congé.
+ * `currentTermEnd` = fin de la période en cours (après reconduction) ; null en
+ * tacite prolongation d'un bail commercial.
+ */
+export function computeNotice(params: {
+  leaseType: string;
+  givenBy: NoticeGivenBy;
+  noticeDate: Date;
+  reducedNotice?: boolean;
+  leaseStartDate: Date;
+  currentTermEnd: Date | null;
+}): NoticeComputation {
+  const reduced = Boolean(params.reducedNotice) && canReduceNotice(params.leaseType, params.givenBy);
+  const rule = getNoticeRule(params.leaseType, params.givenBy, reduced);
+  const warnings: string[] = [];
+  if (rule.months === null) {
+    return { rule, noticeEndDate: null, exitDate: params.currentTermEnd, warnings: rule.note ? [rule.note] : [] };
+  }
+  const noticeEndDate = addMonthsUtc(params.noticeDate, rule.months);
+  const family = FAMILY_BY_TYPE[params.leaseType] ?? "AUTRE";
+
+  // Locataire d'un bail commercial : sortie à la fin d'une période triennale.
+  if (family === "COMMERCIAL" && params.givenBy === "LOCATAIRE") {
+    let k = 1;
+    let triennial = addMonthsUtc(params.leaseStartDate, 36);
+    while (triennial.getTime() < noticeEndDate.getTime() && k < 40) {
+      k += 1;
+      triennial = addMonthsUtc(params.leaseStartDate, 36 * k);
+    }
+    // La période triennale s'achève la veille de l'anniversaire.
+    const exitDate = new Date(triennial.getTime() - 86_400_000);
+    if (exitDate.getTime() < noticeEndDate.getTime()) {
+      const next = addMonthsUtc(params.leaseStartDate, 36 * (k + 1));
+      return { rule, noticeEndDate, exitDate: new Date(next.getTime() - 86_400_000), warnings };
+    }
+    return { rule, noticeEndDate, exitDate, warnings };
+  }
+
+  if (rule.forTerm) {
+    // Bail commercial en tacite prolongation : dernier jour d'un trimestre civil.
+    if (family === "COMMERCIAL" && params.currentTermEnd === null) {
+      return { rule, noticeEndDate, exitDate: lastDayOfCivilQuarterOnOrAfter(noticeEndDate), warnings };
+    }
+    const term = params.currentTermEnd ? toUtcDay(params.currentTermEnd) : null;
+    if (term && noticeEndDate.getTime() > term.getTime()) {
+      warnings.push(
+        `Congé délivré moins de ${rule.months} mois avant le terme du ${fmt(term)} : il ne produit pas effet pour ce terme (${rule.basis}).`,
+      );
+    }
+    return { rule, noticeEndDate, exitDate: term ?? noticeEndDate, warnings };
+  }
+
+  return { rule, noticeEndDate, exitDate: noticeEndDate, warnings };
+}
+
+/** Échéance de restitution du dépôt : 1 mois si l'état des lieux de sortie est conforme, 2 mois sinon (art. 22). */
+export function computeDepositRefundDueDate(keysReturnedAt: Date, inventoryConforms: boolean): Date {
+  return addMonthsUtc(keysReturnedAt, inventoryConforms ? 1 : 2);
+}
+
+/**
+ * Majoration pour restitution tardive (art. 22) : 10 % du loyer mensuel hors
+ * charges par période mensuelle commencée en retard. Baux loi 1989 seulement.
+ */
+export function computeDepositLatePenalty(params: {
+  leaseType: string;
+  monthlyRentHT: number;
+  dueDate: Date;
+  /** Date de restitution effective, ou date du jour si non restitué. */
+  referenceDate: Date;
+}): { monthsLate: number; amount: number } {
+  if (!isLoi1989Lease(params.leaseType)) return { monthsLate: 0, amount: 0 };
+  const due = toUtcDay(params.dueDate);
+  const ref = toUtcDay(params.referenceDate);
+  if (ref.getTime() <= due.getTime()) return { monthsLate: 0, amount: 0 };
+  let monthsLate = 0;
+  while (addMonthsUtc(due, monthsLate).getTime() < ref.getTime() && monthsLate < 600) monthsLate += 1;
+  return { monthsLate, amount: Math.round(params.monthlyRentHT * 0.1 * monthsLate * 100) / 100 };
+}
+
+export type FinalStatementInput = {
+  depositHeld: number;
+  retentions: Array<{ reason: string; amount: number }>;
+  /** Solde du compte locataire (positif = dû par le locataire), factures validées. */
+  tenantBalance: number;
+  /** Factures de sortie en brouillon (non encore dans le solde). */
+  draftInvoicesTTC: number;
+  /** Restitutions déjà versées. */
+  refundsPaid: number;
+  latePenalty: number;
+};
+
+export type FinalStatement = {
+  depositHeld: number;
+  totalRetentions: number;
+  balanceDue: number;
+  /** Positif : à reverser au locataire ; négatif : reste dû par le locataire. */
+  net: number;
+  refundsPaid: number;
+  latePenalty: number;
+  remainingToRefund: number;
+  remainingDueByTenant: number;
+};
+
+const r2 = (value: number): number => Math.round(value * 100) / 100;
+
+/** Solde de tout compte : dépôt − retenues − sommes dues (+ majoration de retard). */
+export function computeFinalStatement(input: FinalStatementInput): FinalStatement {
+  const totalRetentions = r2(input.retentions.reduce((sum, r) => sum + r.amount, 0));
+  const balanceDue = r2(input.tenantBalance + input.draftInvoicesTTC);
+  const net = r2(input.depositHeld - totalRetentions - balanceDue + input.latePenalty);
+  const remaining = r2(net - input.refundsPaid);
+  return {
+    depositHeld: r2(input.depositHeld),
+    totalRetentions,
+    balanceDue,
+    net,
+    refundsPaid: r2(input.refundsPaid),
+    latePenalty: r2(input.latePenalty),
+    remainingToRefund: Math.max(0, remaining),
+    remainingDueByTenant: Math.max(0, -remaining),
+  };
+}
+
+/** Titre de l'événement juridique « sortie » (porte l'échéance de restitution du dépôt). */
+export const EXIT_EVENT_TITLE = "Sortie du locataire";
