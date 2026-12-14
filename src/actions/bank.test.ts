@@ -11,7 +11,7 @@ vi.mock("@/lib/encryption", () => ({
   encrypt: vi.fn((v: string) => `encrypted_${v}`),
   decrypt: vi.fn((v: string) => v.replace("encrypted_", "")),
 }))
-vi.mock("@/actions/cashflow", () => ({
+vi.mock("@/lib/transaction-auto-tag", () => ({
   applyAutoTag: vi.fn().mockResolvedValue(null),
 }))
 
@@ -195,6 +195,37 @@ describe("updateBankAccount", () => {
     const r = await updateBankAccount(SOCIETY_ID, validInput)
     expect(r.success).toBe(false)
     expect(r.error).toBe("Permissions insuffisantes pour cette action")
+  })
+
+  it("un COMPTABLE ne peut pas archiver ou réactiver le compte via isActive", async () => {
+    mockAuthSession(UserRole.COMPTABLE)
+    prismaMock.bankAccount.findFirst.mockResolvedValue({ id: VALID_CUID, isActive: true } as never)
+
+    const r = await updateBankAccount(SOCIETY_ID, { id: VALID_CUID, isActive: false })
+    expect(r).toEqual({ success: false, error: "Permissions insuffisantes pour cette action" })
+    expect(prismaMock.bankAccount.update).not.toHaveBeenCalled()
+  })
+
+  it("un COMPTABLE peut modifier le compte si isActive est inchangé", async () => {
+    mockAuthSession(UserRole.COMPTABLE)
+    prismaMock.bankAccount.findFirst.mockResolvedValue({ id: VALID_CUID, isActive: true } as never)
+    prismaMock.bankAccount.update.mockResolvedValue({} as never)
+
+    const r = await updateBankAccount(SOCIETY_ID, { id: VALID_CUID, bankName: "LCL", isActive: true })
+    expect(r.success).toBe(true)
+  })
+
+  it("un GESTIONNAIRE peut archiver le compte via isActive", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.bankAccount.findFirst.mockResolvedValue({ id: VALID_CUID, isActive: true } as never)
+    prismaMock.bankAccount.update.mockResolvedValue({} as never)
+
+    const r = await updateBankAccount(SOCIETY_ID, { id: VALID_CUID, isActive: false })
+    expect(r.success).toBe(true)
+    expect(prismaMock.bankAccount.update).toHaveBeenCalledWith({
+      where: { id: VALID_CUID },
+      data: { isActive: false },
+    })
   })
 
   it("erreur si compte introuvable", async () => {

@@ -1681,7 +1681,7 @@ describe("einvoicing actions", () => {
 
   // --- getSupabase null (B0 arm0) ---
 
-  it("_syncForSociety saute l'upload supabase si la clé supabase est absente (B0 arm0)", async () => {
+  it("syncReceivedInvoicesForSociety saute l'upload supabase si la clé supabase est absente (B0 arm0)", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
     prismaMock.society.findFirst.mockResolvedValue({ siret: "12345678901234", ppfRegisteredAt: new Date() } as never);
 

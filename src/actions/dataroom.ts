@@ -148,6 +148,12 @@ export async function createDataroom(
   }
 }
 
+function auditDetailsWithoutPassword<T extends { password?: string | null }>(data: T) {
+  const { password, ...rest } = data;
+  if (password === undefined) return rest;
+  return { ...rest, passwordChange: password ? "défini" : "retiré" };
+}
+
 export async function updateDataroom(
   societyId: string,
   dataroomId: string,
@@ -229,7 +235,9 @@ export async function updateDataroom(
       action: "UPDATE",
       entity: "Dataroom",
       entityId: dataroomId,
-      details: parsed.data,
+      // Jamais le mot de passe en clair dans le journal : seulement le fait
+      // qu'il a été défini ou retiré.
+      details: auditDetailsWithoutPassword(parsed.data),
     });
 
     revalidatePath("/dataroom");
@@ -334,32 +342,6 @@ export async function addDocumentToDataroom(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[addDocumentToDataroom]", error);
     return { success: false, error: "Erreur lors de l'ajout" };
-  }
-}
-
-export async function verifyDataroomPassword(
-  token: string,
-  password: string
-): Promise<ActionResult> {
-  try {
-    const dataroom = await prisma.dataroom.findUnique({
-      where: { shareToken: token },
-      select: { id: true, password: true, status: true, expiresAt: true },
-    });
-
-    if (!dataroom || dataroom.status !== "ACTIF")
-      return { success: false, error: "Dataroom introuvable ou inactive" };
-    if (dataroom.expiresAt && new Date(dataroom.expiresAt) < new Date())
-      return { success: false, error: "Cette dataroom a expiré" };
-    if (!dataroom.password)
-      return { success: true }; // no password required
-
-    const valid = await bcrypt.compare(password, dataroom.password);
-    if (!valid) return { success: false, error: "Mot de passe incorrect" };
-    return { success: true };
-  } catch (error) {
-    console.error("[verifyDataroomPassword]", error);
-    return { success: false, error: "Erreur lors de la vérification" };
   }
 }
 
@@ -554,48 +536,6 @@ export async function answerDataroomQuestion(
 
 
 // --- Fonctions complementaires ---
-
-export async function getDataroomByToken(token: string) {
-  const dataroom = await prisma.dataroom.findUnique({
-    where: { shareToken: token },
-    include: {
-      society: { select: { name: true, logoUrl: true } },
-      documents: {
-        orderBy: { sortOrder: "asc" },
-        include: {
-          document: {
-            select: {
-              id: true,
-              fileName: true,
-              fileUrl: true,
-              fileSize: true,
-              mimeType: true,
-              category: true,
-              description: true,
-              storagePath: true,
-            },
-          },
-        },
-      },
-    },
-  });
-
-  if (!dataroom || dataroom.status !== "ACTIF") return null;
-  if (dataroom.expiresAt && new Date(dataroom.expiresAt) < new Date()) return null;
-
-  // Incrementer accessCount et creer un acces
-  await Promise.all([
-    prisma.dataroom.update({
-      where: { id: dataroom.id },
-      data: { accessCount: { increment: 1 } },
-    }),
-    prisma.dataroomAccess.create({
-      data: { dataroomId: dataroom.id },
-    }),
-  ]);
-
-  return dataroom;
-}
 
 export async function getDataroomsForDocument(societyId: string) {
   const context = await getOptionalSocietyActionContext(societyId);

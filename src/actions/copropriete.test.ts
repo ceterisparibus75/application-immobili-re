@@ -31,6 +31,23 @@ const RESOLUTION_ID = "cresolut001";
 const VOTE_ID = "cvote012345";
 const BUDGET_ID = "cbudget0123";
 
+// Par défaut, chaque identifiant reçu appartient à la société de la session et
+// à la copropriété COPRO_ID ; les tests de cloisonnement surchargent ces mocks.
+type WhereArg = { where: { id: string } };
+beforeEach(() => {
+  prismaMock.copropriete.findFirst.mockImplementation(((a: WhereArg) =>
+    Promise.resolve({ id: a.where.id })) as never);
+  prismaMock.coproLot.findFirst.mockImplementation(((a: WhereArg) =>
+    Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
+  prismaMock.coproBudget.findFirst.mockImplementation(((a: WhereArg) =>
+    Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
+  prismaMock.coproAssembly.findFirst.mockImplementation(((a: WhereArg) =>
+    Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
+  prismaMock.coproResolution.findFirst.mockImplementation(((a: WhereArg) =>
+    Promise.resolve({ id: a.where.id, assembly: { coproprieteId: COPRO_ID } })) as never);
+  prismaMock.coproLot.deleteMany.mockResolvedValue({ count: 1 } as never);
+});
+
 // ─── createCopropriete ────────────────────────────────────────────────────────
 
 describe("createCopropriete", () => {
@@ -145,7 +162,6 @@ describe("deleteCoproLot", () => {
 
   it("supprime avec succès", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproLot.delete.mockResolvedValue({ id: CLOT_ID } as never);
 
     const r = await deleteCoproLot(SOCIETY_ID, CLOT_ID);
     expect(r.success).toBe(true);
@@ -390,7 +406,7 @@ describe("closeResolution", () => {
 
   it("erreur si résolution introuvable", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockResolvedValue(null);
+    prismaMock.coproResolution.findFirst.mockResolvedValue(null);
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
     expect(r.success).toBe(false);
     expect(r.error).toBe("Résolution introuvable");
@@ -398,7 +414,7 @@ describe("closeResolution", () => {
 
   it("majorité SIMPLE — adoptée si votesFor > votesAgainst", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockResolvedValue(
+    prismaMock.coproResolution.findFirst.mockResolvedValue(
       buildResolution("SIMPLE", 60, 40, 0, 1000) as never
     );
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
@@ -408,7 +424,7 @@ describe("closeResolution", () => {
 
   it("majorité SIMPLE — rejetée si votesFor < votesAgainst", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockResolvedValue(
+    prismaMock.coproResolution.findFirst.mockResolvedValue(
       buildResolution("SIMPLE", 40, 60, 0, 1000) as never
     );
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
@@ -418,7 +434,7 @@ describe("closeResolution", () => {
 
   it("majorité ABSOLUE — adoptée si votesFor > totalTantiemes / 2", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockResolvedValue(
+    prismaMock.coproResolution.findFirst.mockResolvedValue(
       buildResolution("ABSOLUE", 501, 499, 0, 1000) as never
     );
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
@@ -428,7 +444,7 @@ describe("closeResolution", () => {
 
   it("majorité DOUBLE — adoptée si votesFor >= totalTantiemes × 2/3", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockResolvedValue(
+    prismaMock.coproResolution.findFirst.mockResolvedValue(
       buildResolution("DOUBLE", 667, 333, 0, 1000) as never
     );
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
@@ -438,7 +454,7 @@ describe("closeResolution", () => {
 
   it("majorité UNANIMITE — adoptée si votesFor === totalTantiemes", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockResolvedValue(
+    prismaMock.coproResolution.findFirst.mockResolvedValue(
       buildResolution("UNANIMITE", 1000, 0, 0, 1000) as never
     );
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
@@ -448,7 +464,7 @@ describe("closeResolution", () => {
 
   it("majorité UNANIMITE — rejetée si un tantiemе manque", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockResolvedValue(
+    prismaMock.coproResolution.findFirst.mockResolvedValue(
       buildResolution("UNANIMITE", 999, 0, 1, 1000) as never
     );
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
@@ -573,7 +589,7 @@ describe("closeResolution — erreurs", () => {
 
   it("retourne une erreur générique si la BDD échoue", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproResolution.findUnique.mockRejectedValue(new Error("DB connection lost"));
+    prismaMock.coproResolution.findFirst.mockRejectedValue(new Error("DB connection lost"));
     const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
     expect(r).toEqual({ success: false, error: "Erreur lors de la clôture" });
   });
@@ -676,7 +692,7 @@ describe("updateCoproLot — Zod, ForbiddenError et DB (lignes 165, 182-184)", (
 describe("deleteCoproLot — erreur générique (lignes 210-211)", () => {
   it("retourne une erreur générique si la BDD échoue", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.coproLot.delete.mockRejectedValue(new Error("DB error"));
+    prismaMock.coproLot.deleteMany.mockRejectedValue(new Error("DB error"));
     const r = await deleteCoproLot(SOCIETY_ID, CLOT_ID);
     expect(r).toEqual({ success: false, error: "Erreur lors de la suppression" });
   });
@@ -781,5 +797,165 @@ describe("updateAssembly — branches date (ligne 327)", () => {
         data: expect.not.objectContaining({ date: expect.anything() }),
       })
     );
+  });
+});
+
+// ─── Cloisonnement entre sociétés ────────────────────────────────────────────
+
+describe("copropriété — identifiants d'une autre société refusés", () => {
+  const FOREIGN_COPRO = "cforeigncopro1";
+  const OTHER_COPRO = "cothercopro01";
+
+  beforeEach(() => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    vi.mocked(createAuditLog).mockClear();
+    prismaMock.copropriete.findFirst.mockResolvedValue(null);
+    prismaMock.coproLot.findFirst.mockResolvedValue(null);
+    prismaMock.coproBudget.findFirst.mockResolvedValue(null);
+    prismaMock.coproAssembly.findFirst.mockResolvedValue(null);
+    prismaMock.coproResolution.findFirst.mockResolvedValue(null);
+    prismaMock.coproLot.deleteMany.mockResolvedValue({ count: 0 } as never);
+  });
+
+  it("createCoproLot refuse une copropriété étrangère et filtre par société", async () => {
+    const r = await createCoproLot(SOCIETY_ID, {
+      coproprieteId: FOREIGN_COPRO,
+      lotNumber: "1",
+      ownerName: "X",
+      tantiemes: 10,
+    });
+    expect(r).toEqual({ success: false, error: "Copropriété introuvable" });
+    expect(prismaMock.copropriete.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: FOREIGN_COPRO, societyId: SOCIETY_ID } })
+    );
+    expect(prismaMock.coproLot.create).not.toHaveBeenCalled();
+  });
+
+  it("updateCoproLot refuse un lot étranger", async () => {
+    const r = await updateCoproLot(SOCIETY_ID, { id: CLOT_ID, ownerName: "Pirate" });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproLot.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: CLOT_ID, copropriete: { societyId: SOCIETY_ID } },
+      })
+    );
+    expect(prismaMock.coproLot.update).not.toHaveBeenCalled();
+  });
+
+  it("updateCoproLot refuse le déplacement vers une autre copropriété", async () => {
+    prismaMock.coproLot.findFirst.mockResolvedValue({ id: CLOT_ID, coproprieteId: COPRO_ID } as never);
+    const r = await updateCoproLot(SOCIETY_ID, { id: CLOT_ID, coproprieteId: FOREIGN_COPRO });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproLot.update).not.toHaveBeenCalled();
+  });
+
+  it("deleteCoproLot ne supprime que dans la société et signale l'absence", async () => {
+    const r = await deleteCoproLot(SOCIETY_ID, CLOT_ID);
+    expect(r).toEqual({ success: false, error: "Lot introuvable" });
+    expect(prismaMock.coproLot.deleteMany).toHaveBeenCalledWith({
+      where: { id: CLOT_ID, copropriete: { societyId: SOCIETY_ID } },
+    });
+    expect(prismaMock.coproLot.delete).not.toHaveBeenCalled();
+    expect(createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("createCoproBudget refuse une copropriété étrangère", async () => {
+    const r = await createCoproBudget(SOCIETY_ID, {
+      coproprieteId: FOREIGN_COPRO,
+      year: 2026,
+      totalAmount: 10,
+      lines: [{ category: "a", label: "b", amount: 10 }],
+    });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproBudget.create).not.toHaveBeenCalled();
+  });
+
+  it("approveBudget refuse un budget étranger", async () => {
+    const r = await approveBudget(SOCIETY_ID, BUDGET_ID);
+    expect(r).toEqual({ success: false, error: "Budget introuvable" });
+    expect(prismaMock.coproBudget.update).not.toHaveBeenCalled();
+  });
+
+  it("approveBudget refuse une AG d'une autre copropriété", async () => {
+    prismaMock.coproBudget.findFirst.mockResolvedValue({ id: BUDGET_ID, coproprieteId: COPRO_ID } as never);
+    prismaMock.coproAssembly.findFirst.mockResolvedValue({ id: ASSEMBLY_ID, coproprieteId: OTHER_COPRO } as never);
+    const r = await approveBudget(SOCIETY_ID, BUDGET_ID, ASSEMBLY_ID);
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproBudget.update).not.toHaveBeenCalled();
+  });
+
+  it("createAssembly refuse une copropriété étrangère", async () => {
+    const r = await createAssembly(SOCIETY_ID, {
+      coproprieteId: FOREIGN_COPRO,
+      title: "AG",
+      date: "2026-06-01",
+      type: "ORDINAIRE",
+      isOnline: false,
+      quorumRequired: 0.5,
+    });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproAssembly.create).not.toHaveBeenCalled();
+  });
+
+  it("updateAssembly refuse une AG étrangère", async () => {
+    const r = await updateAssembly(SOCIETY_ID, { id: ASSEMBLY_ID, title: "Pirate" });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproAssembly.update).not.toHaveBeenCalled();
+  });
+
+  it("updateAssembly refuse le rattachement à une copropriété étrangère", async () => {
+    prismaMock.coproAssembly.findFirst.mockResolvedValue({ id: ASSEMBLY_ID, coproprieteId: COPRO_ID } as never);
+    const r = await updateAssembly(SOCIETY_ID, { id: ASSEMBLY_ID, coproprieteId: FOREIGN_COPRO });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproAssembly.update).not.toHaveBeenCalled();
+  });
+
+  it("createResolution refuse une AG étrangère", async () => {
+    const r = await createResolution(SOCIETY_ID, {
+      assemblyId: ASSEMBLY_ID,
+      number: 1,
+      title: "R1",
+      majority: "SIMPLE",
+    });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproResolution.create).not.toHaveBeenCalled();
+  });
+
+  it("recordVote refuse une résolution étrangère", async () => {
+    const r = await recordVote(SOCIETY_ID, {
+      resolutionId: RESOLUTION_ID,
+      lotId: CLOT_ID,
+      vote: "POUR",
+      proxy: false,
+    });
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproVote.upsert).not.toHaveBeenCalled();
+  });
+
+  it("recordVote refuse un lot d'une autre copropriété", async () => {
+    prismaMock.coproResolution.findFirst.mockResolvedValue({
+      id: RESOLUTION_ID,
+      assembly: { coproprieteId: COPRO_ID },
+    } as never);
+    prismaMock.coproLot.findFirst.mockResolvedValue({ id: CLOT_ID, coproprieteId: OTHER_COPRO } as never);
+    const r = await recordVote(SOCIETY_ID, {
+      resolutionId: RESOLUTION_ID,
+      lotId: CLOT_ID,
+      vote: "POUR",
+      proxy: false,
+    });
+    expect(r).toEqual({ success: false, error: "Lot introuvable" });
+    expect(prismaMock.coproVote.upsert).not.toHaveBeenCalled();
+  });
+
+  it("closeResolution filtre par société et refuse une résolution étrangère", async () => {
+    const r = await closeResolution(SOCIETY_ID, RESOLUTION_ID);
+    expect(r.success).toBe(false);
+    expect(prismaMock.coproResolution.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: RESOLUTION_ID, assembly: { copropriete: { societyId: SOCIETY_ID } } },
+      })
+    );
+    expect(prismaMock.coproResolution.update).not.toHaveBeenCalled();
   });
 });

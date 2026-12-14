@@ -44,6 +44,28 @@ function candidateTenantNotes(candidate: {
   return details.length > 0 ? details.join("\n") : null;
 }
 
+// Le pipeline et le lot visé doivent appartenir à la société de l'action.
+async function candidateReferencesError(
+  societyId: string,
+  refs: { pipelineId?: string | null; lotId?: string | null }
+): Promise<string | null> {
+  if (refs.pipelineId) {
+    const pipeline = await prisma.candidatePipeline.findFirst({
+      where: { id: refs.pipelineId, societyId },
+      select: { id: true },
+    });
+    if (!pipeline) return "Pipeline introuvable";
+  }
+  if (refs.lotId) {
+    const lot = await prisma.lot.findFirst({
+      where: { id: refs.lotId, building: { societyId } },
+      select: { id: true },
+    });
+    if (!lot) return "Lot introuvable";
+  }
+  return null;
+}
+
 /* ─── Pipeline ──────────────────────────────────────────────────────── */
 
 export async function createPipeline(
@@ -81,6 +103,9 @@ export async function createCandidate(
 
     const parsed = createCandidateSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+
+    const refsError = await candidateReferencesError(societyId, parsed.data);
+    if (refsError) return { success: false, error: refsError };
 
     const data = {
       ...parsed.data,
@@ -135,13 +160,20 @@ export async function updateCandidate(
       desiredMoveIn: data.desiredMoveIn ? new Date(data.desiredMoveIn) : undefined,
     };
 
+    // La candidature doit appartenir à la société avant toute écriture
+    // (y compris l'activité de changement de statut).
+    const current = await prisma.candidate.findFirst({
+      where: { id, societyId },
+      select: { id: true, status: true },
+    });
+    if (!current) return { success: false, error: "Candidature introuvable" };
+
+    const refsError = await candidateReferencesError(societyId, data);
+    if (refsError) return { success: false, error: refsError };
+
     // Track status change
     if (data.status) {
-      const current = await prisma.candidate.findUnique({
-        where: { id },
-        select: { status: true },
-      });
-      if (current && current.status !== data.status) {
+      if (current.status !== data.status) {
         await prisma.candidateActivity.create({
           data: {
             candidateId: id,
@@ -334,6 +366,12 @@ export async function addActivity(
 
     const parsed = addActivitySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+
+    const candidate = await prisma.candidate.findFirst({
+      where: { id: parsed.data.candidateId, societyId },
+      select: { id: true },
+    });
+    if (!candidate) return { success: false, error: "Candidature introuvable" };
 
     const activity = await prisma.candidateActivity.create({
       data: { ...parsed.data, userId: context.userId },

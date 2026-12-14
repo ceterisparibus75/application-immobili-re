@@ -12,7 +12,7 @@ import {
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import type { InvoiceStatus } from "@/generated/prisma/client";
-import { generateAndSendQuittance } from "@/actions/invoice";
+import { generateAndSendQuittance } from "@/lib/quittance";
 import { runAfterResponse } from "@/lib/after-response";
 import {
   buildBankAccountFallback,
@@ -29,6 +29,22 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+
+// Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
+// une facture en brouillon ou annulée, ni sur un avoir ou une quittance (ce ne
+// sont pas des créances à encaisser).
+function nonReconcilableInvoiceError(invoice: {
+  status: InvoiceStatus;
+  invoiceType: string;
+}): string | null {
+  if (invoice.status === "BROUILLON" || invoice.status === "ANNULEE") {
+    return "Impossible d'enregistrer un paiement sur une facture en brouillon ou annulée";
+  }
+  if (invoice.invoiceType === "AVOIR" || invoice.invoiceType === "QUITTANCE") {
+    return "Un avoir ou une quittance ne peut pas être rapproché d'un encaissement";
+  }
+  return null;
+}
 
 // ─── Rapprochement automatique ────────────────────────────────────────────────
 
@@ -984,10 +1000,12 @@ export async function reconcileWithInvoice(
         include: { reconciliations: { select: { amount: true } } },
       }),
       prisma.invoice.findFirst({ where: { id: invoiceId, societyId } }),
-      prisma.payment.aggregate({ where: { invoiceId }, _sum: { amount: true } }),
+      prisma.payment.aggregate({ where: { invoiceId, invoice: { societyId } }, _sum: { amount: true } }),
     ]);
     if (!transaction) return { success: false, error: "Transaction introuvable ou déjà rapprochée" };
     if (!invoice) return { success: false, error: "Facture introuvable" };
+    const invoiceError = nonReconcilableInvoiceError(invoice);
+    if (invoiceError) return { success: false, error: invoiceError };
     if (transaction.amount <= 0) {
       return { success: false, error: "Une facture locataire doit être rapprochée avec une transaction bancaire créditrice" };
     }
@@ -1359,6 +1377,10 @@ export async function reconcileTransactionWithAllocations(
     });
     if (invoices.length !== allocations.length) {
       return { success: false, error: "Une ou plusieurs factures sont introuvables pour cette société" };
+    }
+    for (const invoice of invoices) {
+      const invoiceError = nonReconcilableInvoiceError(invoice);
+      if (invoiceError) return { success: false, error: invoiceError };
     }
 
     const uniqueTenants = new Set(invoices.map((i) => i.tenantId));

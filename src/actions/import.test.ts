@@ -763,6 +763,31 @@ describe("importFromPdf", () => {
     expect(r).toEqual({ success: false, error: "Erreur lors de l'import" });
   });
 
+  it("refuse un mandataire de gestion d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.contact.findFirst.mockResolvedValue(null);
+    const input = buildImportInput();
+    input.lease = { ...input.lease, isThirdPartyManaged: true, managingContactId: "ccontactforeign" };
+    const r = await importFromPdf(SOCIETY_ID, input);
+    expect(r).toEqual({ success: false, error: "Mandataire de gestion introuvable dans cette société" });
+    expect(prismaMock.contact.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "ccontactforeign", societyId: SOCIETY_ID } })
+    );
+    expect(prismaMock.lease.create).not.toHaveBeenCalled();
+  });
+
+  it("accepte un mandataire de gestion de la société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.contact.findFirst.mockResolvedValue({ id: "ccontact01" } as never);
+    const input = buildImportInput();
+    input.lease = { ...input.lease, isThirdPartyManaged: true, managingContactId: "ccontact01" };
+    const r = await importFromPdf(SOCIETY_ID, input);
+    expect(r.success).toBe(true);
+    expect(prismaMock.lease.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ managingContactId: "ccontact01" }) })
+    );
+  });
+
   it("importe le bail complet dans une transaction et crée un audit log", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await importFromPdf(SOCIETY_ID, buildImportInput());
