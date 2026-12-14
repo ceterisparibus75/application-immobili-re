@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { OnboardingWizard } from "./onboarding-wizard";
+import { getWizardSteps, OnboardingWizard } from "./onboarding-wizard";
 
 const push = vi.fn();
 const refresh = vi.fn();
+const toastError = vi.fn();
+const toastSuccess = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, refresh }),
@@ -15,36 +17,82 @@ vi.mock("@/providers/society-provider", () => ({
   useSociety: () => ({ activeSociety: { id: "society-1" } }),
 }));
 
+vi.mock("sonner", () => ({
+  toast: {
+    error: (...args: unknown[]) => toastError(...args),
+    success: (...args: unknown[]) => toastSuccess(...args),
+  },
+}));
+
 describe("OnboardingWizard", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     push.mockClear();
     refresh.mockClear();
+    toastError.mockClear();
+    toastSuccess.mockClear();
   });
 
-  it("reste masqué tant que l'écran de bienvenue n'a pas été passé", () => {
-    const { container } = render(<OnboardingWizard />);
-
-    expect(container).toBeEmptyDOMElement();
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it("affiche le guide après l'écran de bienvenue", () => {
-    localStorage.setItem("mygestia-welcome-seen", "true");
-
+  it("s'affiche sans écran de bienvenue préalable et saute l'étape société", () => {
     render(<OnboardingWizard />);
 
     expect(screen.getByRole("dialog", { name: "Bienvenue sur MyGestia" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Fermer le guide de démarrage" })).toBeInTheDocument();
-    expect(screen.getByText("Créez votre société")).toBeInTheDocument();
+    expect(screen.queryByText("Créez votre société")).not.toBeInTheDocument();
+    expect(screen.getByText("Étape 1 sur 4")).toBeInTheDocument();
+  });
+
+  it("ne propose plus de fausses vidéos", () => {
+    render(<OnboardingWizard />);
+    expect(screen.queryByText(/en 30 secondes/)).not.toBeInTheDocument();
   });
 
   it("mémorise la fermeture du guide pour la société active", () => {
-    localStorage.setItem("mygestia-welcome-seen", "true");
     const { container } = render(<OnboardingWizard />);
 
     fireEvent.click(screen.getByRole("button", { name: "Passer le guide" }));
 
     expect(localStorage.getItem("onboarding-wizard-seen-society-1")).toBe("true");
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("ouvrir une étape met le guide en pause sans le fermer définitivement", () => {
+    const { container } = render(<OnboardingWizard />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Saisir progressivement/ }));
+
+    expect(push).toHaveBeenCalledWith("/patrimoine/immeubles/nouveau");
+    expect(container).toBeEmptyDOMElement();
+    expect(localStorage.getItem("onboarding-wizard-seen-society-1")).toBeNull();
+    expect(localStorage.getItem("onboarding-wizard-step-society-1")).toBe("1");
+  });
+
+  it("signale l'échec du chargement de la démo", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: "Accès refusé" }) })
+    );
+    render(<OnboardingWizard />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Charger les données démo/ }));
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Accès refusé"));
+    expect(localStorage.getItem("onboarding-wizard-seen-society-1")).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+  });
+});
+
+describe("getWizardSteps", () => {
+  it("garde l'étape société quand aucune société n'existe", () => {
+    expect(getWizardSteps(false).map((s) => s.id)).toContain("society");
+  });
+
+  it("dirige l'étape bail vers le parcours complet", () => {
+    expect(getWizardSteps(true).find((s) => s.id === "lease")?.href).toBe("/baux/nouveau/complet");
   });
 });

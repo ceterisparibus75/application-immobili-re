@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useSociety } from "@/providers/society-provider";
 import { Button } from "@/components/ui/button";
 import { ProgressSteps } from "@/components/ui/progress-steps";
+import { toast } from "sonner";
 import {
   Building2,
   Home,
@@ -13,7 +14,6 @@ import {
   ArrowRight,
   ArrowLeft,
   Sparkles,
-  Play,
   X,
   CheckCircle2,
   Rocket,
@@ -26,19 +26,18 @@ import {
 interface WizardStep {
   id: string;
   title: string;
-  subtitle: string;
   description: string;
   icon: React.ElementType;
   tips: string[];
   href: string;
-  videoPlaceholder?: string;
+  /** Libellé du choix « saisie progressive » quand l'étape ouvre le guide. */
+  manualStartHint: string;
 }
 
 const WIZARD_STEPS: WizardStep[] = [
   {
     id: "society",
     title: "Créez votre société",
-    subtitle: "Étape 1 sur 5",
     description:
       "Choisissez votre mode de démarrage : démo réaliste, import d'un bail PDF ou saisie progressive. Chaque patrimoine reste ensuite structuré par société (SCI, SARL, nom propre…).",
     icon: Building2,
@@ -48,12 +47,11 @@ const WIZARD_STEPS: WizardStep[] = [
       "Créez d'abord la société si vous préférez une saisie contrôlée",
     ],
     href: "/societes/nouvelle",
-    videoPlaceholder: "Créer une société en 30 secondes",
+    manualStartHint: "Créez la première société puis complétez le socle.",
   },
   {
     id: "building",
     title: "Ajoutez votre premier immeuble",
-    subtitle: "Étape 2 sur 5",
     description:
       "Un immeuble regroupe vos lots (appartements, bureaux, commerces). Vous pourrez y rattacher des diagnostics, des maintenances et des documents.",
     icon: Home,
@@ -63,12 +61,11 @@ const WIZARD_STEPS: WizardStep[] = [
       "Ajoutez une photo de façade pour l'identifier facilement",
     ],
     href: "/patrimoine/immeubles/nouveau",
-    videoPlaceholder: "Ajouter un immeuble en 30 secondes",
+    manualStartHint: "Ajoutez votre premier immeuble puis complétez le socle.",
   },
   {
     id: "lot",
     title: "Créez un lot",
-    subtitle: "Étape 3 sur 5",
     description:
       "Le lot est l'unité locative : un appartement, un bureau, un parking… Chaque lot a sa surface, son loyer de référence et ses charges.",
     icon: Building2,
@@ -78,12 +75,11 @@ const WIZARD_STEPS: WizardStep[] = [
       "Le lot sera disponible pour y créer un bail",
     ],
     href: "/patrimoine",
-    videoPlaceholder: "Créer un lot en 30 secondes",
+    manualStartHint: "Créez votre premier lot puis complétez le socle.",
   },
   {
     id: "tenant",
     title: "Ajoutez un locataire",
-    subtitle: "Étape 4 sur 5",
     description:
       "Renseignez les coordonnées du locataire : nom, email, téléphone. Vous pourrez ensuite lui associer un bail et lui envoyer ses factures.",
     icon: Users,
@@ -93,12 +89,11 @@ const WIZARD_STEPS: WizardStep[] = [
       "Les pièces d'identité peuvent être importées plus tard",
     ],
     href: "/locataires/nouveau",
-    videoPlaceholder: "Ajouter un locataire en 30 secondes",
+    manualStartHint: "Ajoutez votre premier locataire puis complétez le socle.",
   },
   {
     id: "lease",
     title: "Configurez le bail",
-    subtitle: "Étape 5 sur 5",
     description:
       "Le bail associe un locataire à un lot. Il définit les dates, le loyer, les charges et l'indice de révision. C'est lui qui déclenche la facturation automatique.",
     icon: FileText,
@@ -108,32 +103,54 @@ const WIZARD_STEPS: WizardStep[] = [
       "Choisissez l'indice de révision (IRL, ILC, ILAT…)",
       "La facturation se déclenchera automatiquement",
     ],
-    href: "/baux/nouveau",
-    videoPlaceholder: "Créer un bail en 30 secondes",
+    href: "/baux/nouveau/complet",
+    manualStartHint: "Créez votre premier bail.",
   },
 ];
 
-const PROGRESS_LABELS = WIZARD_STEPS.map((s) => ({ label: s.title.split(" ").slice(0, 2).join(" ") }));
+/**
+ * Étapes affichées : la création de société n'a de sens que si l'utilisateur
+ * n'en a encore aucune (le guide ne s'ouvre qu'avec une société active, mais
+ * la règle reste explicite ici).
+ */
+export function getWizardSteps(hasSociety: boolean): WizardStep[] {
+  return hasSociety ? WIZARD_STEPS.filter((s) => s.id !== "society") : WIZARD_STEPS;
+}
 
-const WELCOME_STORAGE_KEY = "mygestia-welcome-seen";
-const WELCOME_STORAGE_EVENT = "mygestia-welcome-change";
 const ONBOARDING_STORAGE_EVENT = "mygestia-onboarding-change";
+
+/** Fermeture définitive du guide (« Passer le guide », croix, dernière étape). */
+function dismissedKey(societyId: string) {
+  return `onboarding-wizard-seen-${societyId}`;
+}
+/** Mise en pause pour la session : l'utilisateur est parti faire une étape. */
+function pausedKey(societyId: string) {
+  return `onboarding-wizard-paused-${societyId}`;
+}
+/** Étape à laquelle reprendre le guide à la prochaine session. */
+function stepKey(societyId: string) {
+  return `onboarding-wizard-step-${societyId}`;
+}
 
 function subscribeToOnboardingVisibility(onStoreChange: () => void) {
   window.addEventListener("storage", onStoreChange);
-  window.addEventListener(WELCOME_STORAGE_EVENT, onStoreChange);
   window.addEventListener(ONBOARDING_STORAGE_EVENT, onStoreChange);
   return () => {
     window.removeEventListener("storage", onStoreChange);
-    window.removeEventListener(WELCOME_STORAGE_EVENT, onStoreChange);
     window.removeEventListener(ONBOARDING_STORAGE_EVENT, onStoreChange);
   };
 }
 
 function getOnboardingVisibilitySnapshot(activeSocietyId: string | null) {
   if (!activeSocietyId) return false;
-  if (!localStorage.getItem(WELCOME_STORAGE_KEY)) return false;
-  return !localStorage.getItem(`onboarding-wizard-seen-${activeSocietyId}`);
+  if (localStorage.getItem(dismissedKey(activeSocietyId))) return false;
+  return !sessionStorage.getItem(pausedKey(activeSocietyId));
+}
+
+function readSavedStep(activeSocietyId: string | null, stepCount: number): number {
+  if (typeof window === "undefined" || !activeSocietyId) return 0;
+  const saved = Number(localStorage.getItem(stepKey(activeSocietyId)));
+  return Number.isInteger(saved) && saved >= 0 && saved < stepCount ? saved : 0;
 }
 
 function getServerOnboardingVisibilitySnapshot() {
@@ -151,8 +168,9 @@ function notifyOnboardingVisibilityChange() {
 export function OnboardingWizard() {
   const router = useRouter();
   const { activeSociety } = useSociety();
-  const [currentStep, setCurrentStep] = useState(0);
   const activeSocietyId = activeSociety?.id ?? null;
+  const steps = getWizardSteps(activeSocietyId !== null);
+  const [currentStep, setCurrentStep] = useState(() => readSavedStep(activeSocietyId, steps.length));
   const getVisibilitySnapshot = useCallback(
     () => getOnboardingVisibilitySnapshot(activeSocietyId),
     [activeSocietyId]
@@ -165,32 +183,54 @@ export function OnboardingWizard() {
 
   const dismiss = useCallback(() => {
     if (!activeSocietyId) return;
-    const key = `onboarding-wizard-seen-${activeSocietyId}`;
-    localStorage.setItem(key, "true");
+    localStorage.setItem(dismissedKey(activeSocietyId), "true");
+    localStorage.removeItem(stepKey(activeSocietyId));
     notifyOnboardingVisibilityChange();
   }, [activeSocietyId]);
 
-  const goToStep = useCallback((href: string) => {
+  /**
+   * Ouvre la page d'une étape sans fermer le guide pour de bon : il se met en
+   * pause pour la session et reprendra à l'étape suivante à la prochaine.
+   */
+  const goToStep = useCallback((href: string, stepIndex: number) => {
+    if (!activeSocietyId) return;
     router.push(href);
-    dismiss();
-  }, [router, dismiss]);
+    const next = Math.min(stepIndex + 1, steps.length - 1);
+    localStorage.setItem(stepKey(activeSocietyId), String(next));
+    sessionStorage.setItem(pausedKey(activeSocietyId), "true");
+    notifyOnboardingVisibilityChange();
+  }, [router, activeSocietyId, steps.length]);
 
+  const [demoLoading, setDemoLoading] = useState(false);
   const loadDemoData = useCallback(async () => {
+    setDemoLoading(true);
     try {
-      await fetch("/api/onboarding/demo", { method: "POST" });
+      const res = await fetch("/api/onboarding/demo", { method: "POST" });
+      // Réponse JSON de la route : { data: { message? } } ou { error }.
+      const body = (await res.json().catch(() => null)) as
+        | { error?: string; data?: { message?: string } }
+        | null;
+      if (!res.ok) {
+        toast.error(body?.error ?? "Le chargement des données de démonstration a échoué. Réessayez dans un instant.");
+        return;
+      }
+      toast.success(body?.data?.message ?? "Données de démonstration chargées.");
       dismiss();
       router.push("/dashboard");
       router.refresh();
     } catch {
-      // silently fail
+      toast.error("Le chargement des données de démonstration a échoué. Vérifiez votre connexion.");
+    } finally {
+      setDemoLoading(false);
     }
   }, [dismiss, router]);
 
   if (!visible) return null;
 
-  const step = WIZARD_STEPS[currentStep];
+  const step = steps[currentStep] ?? steps[0];
   const isFirst = currentStep === 0;
-  const isLast = currentStep === WIZARD_STEPS.length - 1;
+  const isLast = currentStep === steps.length - 1;
+  const progressLabels = steps.map((s) => ({ label: s.title.split(" ").slice(0, 2).join(" ") }));
   const Icon = step.icon;
 
   return (
@@ -227,7 +267,7 @@ export function OnboardingWizard() {
 
           {/* Progress */}
           <div className="overflow-x-auto px-4 py-3 sm:flex sm:justify-center sm:px-6 sm:py-4">
-            <ProgressSteps steps={PROGRESS_LABELS} currentStep={currentStep} className="min-w-max" />
+            <ProgressSteps steps={progressLabels} currentStep={currentStep} className="min-w-max" />
           </div>
 
           {/* Step content */}
@@ -238,7 +278,7 @@ export function OnboardingWizard() {
               </div>
               <div className="flex-1 space-y-2">
                 <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  {step.subtitle}
+                  Étape {currentStep + 1} sur {steps.length}
                 </p>
                 <h3 className="text-xl font-semibold text-foreground">{step.title}</h3>
                 <p className="text-sm text-muted-foreground leading-relaxed">
@@ -252,6 +292,7 @@ export function OnboardingWizard() {
                 <button
                   type="button"
                   onClick={loadDemoData}
+                  disabled={demoLoading}
                   className="rounded-xl border border-primary/20 bg-primary/5 p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/10"
                 >
                   <Sparkles className="mb-3 h-5 w-5 text-primary" />
@@ -262,7 +303,7 @@ export function OnboardingWizard() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => goToStep("/import")}
+                  onClick={() => goToStep("/import", currentStep)}
                   className="rounded-xl border border-border/60 bg-background p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
                 >
                   <FileText className="mb-3 h-5 w-5 text-primary" />
@@ -273,13 +314,13 @@ export function OnboardingWizard() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => goToStep(step.href)}
+                  onClick={() => goToStep(step.href, currentStep)}
                   className="rounded-xl border border-border/60 bg-background p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
                 >
                   <Building2 className="mb-3 h-5 w-5 text-primary" />
                   <p className="text-sm font-medium text-foreground">Saisir progressivement</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Créez la première société puis complétez le socle.
+                    {step.manualStartHint}
                   </p>
                 </button>
               </div>
@@ -297,35 +338,19 @@ export function OnboardingWizard() {
                 </div>
               ))}
             </div>
-
-            {/* Video placeholder */}
-            {step.videoPlaceholder && (
-              <button
-                className="mt-4 flex w-full items-center gap-3 rounded-xl border border-dashed border-border/50 bg-background p-3 text-left transition-colors hover:border-primary/30 hover:bg-primary/5"
-                onClick={() => goToStep(step.href)}
-              >
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                  <Play className="h-4 w-4 text-primary" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-foreground">{step.videoPlaceholder}</p>
-                  <p className="text-xs text-muted-foreground">Cliquez pour commencer cette étape</p>
-                </div>
-              </button>
-            )}
           </div>
 
           {/* Footer actions */}
           <div className="flex flex-col gap-3 border-t border-border/30 bg-muted/20 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div className="flex flex-wrap items-center gap-2">
               {isFirst && (
-                <Button variant="outline" size="sm" onClick={loadDemoData} className="gap-1.5 text-xs">
+                <Button variant="outline" size="sm" onClick={loadDemoData} disabled={demoLoading} className="gap-1.5 text-xs">
                   <Sparkles className="h-3.5 w-3.5" />
                   Charger les données démo
                 </Button>
               )}
               {isFirst && (
-                <Button variant="outline" size="sm" onClick={() => goToStep("/import")} className="gap-1.5 text-xs">
+                <Button variant="outline" size="sm" onClick={() => goToStep("/import", currentStep)} className="gap-1.5 text-xs">
                   <FileText className="h-3.5 w-3.5" />
                   Importer un bail PDF
                 </Button>
@@ -343,7 +368,14 @@ export function OnboardingWizard() {
                 Passer le guide
               </Button>
               {isLast ? (
-                <Button size="sm" onClick={() => goToStep(step.href)} className="gap-1.5">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    router.push(step.href);
+                    dismiss();
+                  }}
+                  className="gap-1.5"
+                >
                   Commencer
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
