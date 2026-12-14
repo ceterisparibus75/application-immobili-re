@@ -108,7 +108,7 @@ export default async function EmpruntDetailPage({
       {/* En-tête */}
       <div className="flex items-center gap-4">
         <Link href="/emprunts">
-          <Button variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>

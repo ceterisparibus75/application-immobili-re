@@ -364,7 +364,7 @@ export default function NouvelImmeubleePage() {
 
       <div className="flex items-center gap-4">
         <Link href="/patrimoine/immeubles">
-          <Button variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
@@ -433,7 +433,7 @@ export default function NouvelImmeubleePage() {
                       Analyse en cours...
                     </div>
                   )}
-                  <Button variant="ghost" size="icon" onClick={removePdf} disabled={isAnalyzing}>
+                  <Button aria-label="Retirer le PDF" variant="ghost" size="icon" onClick={removePdf} disabled={isAnalyzing}>
                     <X className="h-4 w-4" />
                   </Button>
                 </div>

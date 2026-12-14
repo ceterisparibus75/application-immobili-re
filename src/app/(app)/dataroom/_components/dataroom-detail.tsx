@@ -864,7 +864,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
                           <ChevronDown className="h-3.5 w-3.5" />
                         </Button>
                         <a href={dd.document.fileUrl} target="_blank" rel="noopener noreferrer">
-                          <Button variant="ghost" size="icon" className="h-7 w-7" title="Ouvrir">
+                          <Button aria-label="Ouvrir" variant="ghost" size="icon" className="h-7 w-7" title="Ouvrir">
                             <ExternalLink className="h-3.5 w-3.5" />
                           </Button>
                         </a>

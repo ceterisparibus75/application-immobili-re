@@ -74,7 +74,7 @@ export default function NouvelleCoproprietePage() {
     <div className="space-y-6 max-w-2xl">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" asChild>
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
           <Link href="/copropriete"><ArrowLeft className="h-4 w-4" /></Link>
         </Button>
         <div>

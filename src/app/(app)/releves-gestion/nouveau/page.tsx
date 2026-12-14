@@ -314,7 +314,7 @@ export default function NouveauDecompteGestionPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" asChild>
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
           <Link href="/releves-gestion"><ArrowLeft className="h-4 w-4" /></Link>
         </Button>
         <div>

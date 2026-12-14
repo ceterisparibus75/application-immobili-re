@@ -199,7 +199,7 @@ export function NotificationBell() {
               </Button>
             )}
             <Link href="/notifications/preferences" onClick={() => setOpen(false)}>
-              <Button variant="ghost" size="icon" className="h-7 w-7" title="Préférences">
+              <Button aria-label="Préférences" variant="ghost" size="icon" className="h-7 w-7" title="Préférences">
                 <Settings className="h-3.5 w-3.5 text-muted-foreground" />
               </Button>
             </Link>

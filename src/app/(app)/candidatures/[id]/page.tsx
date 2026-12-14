@@ -103,7 +103,7 @@ export default async function CandidatureDetailPage({
     <div className="space-y-6">
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
         <div className="flex items-start gap-3">
-          <Button asChild variant="ghost" size="icon" className="shrink-0">
+          <Button aria-label="Retour" asChild variant="ghost" size="icon" className="shrink-0">
             <Link href="/candidatures">
               <ArrowLeft className="h-4 w-4" />
             </Link>

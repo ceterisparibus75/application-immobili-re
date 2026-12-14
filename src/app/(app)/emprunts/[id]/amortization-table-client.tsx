@@ -231,7 +231,7 @@ export function AmortizationTableClient({
                       </Button>
                     </td>
                     <td className="py-1 text-center">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={cancelEdit} disabled={isLoading} title="Annuler">
+                      <Button aria-label="Annuler" variant="ghost" size="icon" className="h-7 w-7" onClick={cancelEdit} disabled={isLoading} title="Annuler">
                         <X className="h-4 w-4 text-muted-foreground" />
                       </Button>
                     </td>

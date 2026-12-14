@@ -69,7 +69,7 @@ export function TicketActions({
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="icon" disabled={loading}>
+          <Button aria-label="Plus d'actions" variant="outline" size="icon" disabled={loading}>
             <MoreHorizontal className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>

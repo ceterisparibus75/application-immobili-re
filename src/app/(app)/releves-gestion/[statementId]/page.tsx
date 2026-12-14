@@ -70,7 +70,7 @@ export default async function DecompteGestionDetailPage({ params }: Props) {
     <div className="space-y-6 max-w-4xl">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" asChild>
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
           <Link href="/releves-gestion"><ArrowLeft className="h-4 w-4" /></Link>
         </Button>
         <div className="flex-1">

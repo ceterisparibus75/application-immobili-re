@@ -75,7 +75,7 @@ export default async function BankAccountDetailPage({
       <div className="flex items-start justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <Link href="/banque">
-            <Button variant="ghost" size="icon" className="text-foreground">
+            <Button aria-label="Retour" variant="ghost" size="icon" className="text-foreground">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>

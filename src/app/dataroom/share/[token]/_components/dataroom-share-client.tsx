@@ -258,7 +258,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                         </a>
                         {allowDownload && doc.allowDownload && (
                           <a href={doc.signedUrl} download={doc.fileName}>
-                            <Button variant="ghost" size="icon" className="h-8 w-8" title="Télécharger">
+                            <Button aria-label="Télécharger" variant="ghost" size="icon" className="h-8 w-8" title="Télécharger">
                               <Download className="h-3.5 w-3.5" />
                             </Button>
                           </a>

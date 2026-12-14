@@ -325,7 +325,7 @@ export default function ImportStatement({
                 {file.filename} — {file.rows.length} lignes détectées
               </CardDescription>
             </div>
-            <Button variant="ghost" size="icon" onClick={handleReset}>
+            <Button aria-label="Annuler l'import" variant="ghost" size="icon" onClick={handleReset}>
               <X className="h-4 w-4" />
             </Button>
           </div>
@@ -475,7 +475,7 @@ export default function ImportStatement({
                 )}
               </CardDescription>
             </div>
-            <Button variant="ghost" size="icon" onClick={handleReset}>
+            <Button aria-label="Annuler l'import" variant="ghost" size="icon" onClick={handleReset}>
               <X className="h-4 w-4" />
             </Button>
           </div>

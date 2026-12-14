@@ -129,7 +129,7 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3">
           <Link href="/documents/preuves-envoi">
-            <Button variant="ghost" size="icon">
+            <Button aria-label="Retour" variant="ghost" size="icon">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>

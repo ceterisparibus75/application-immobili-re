@@ -114,7 +114,7 @@ export function ValuationList({
                   <Trash2 className="h-4 w-4" />
                 </Button>
                 <Link href={`/patrimoine/immeubles/${buildingId}/valorisation/${v.id}`}>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-[#94A3B8] hover:text-[var(--color-brand-blue)]">
+                  <Button aria-label="Suivant" variant="ghost" size="icon" className="h-8 w-8 text-[#94A3B8] hover:text-[var(--color-brand-blue)]">
                     <ChevronRight className="h-4 w-4" />
                   </Button>
                 </Link>

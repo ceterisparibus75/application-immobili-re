@@ -180,7 +180,7 @@ export default function ImportGrandLivrePage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" asChild>
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
           <Link href="/comptabilite/grand-livre">
             <ArrowLeft className="h-4 w-4" />
           </Link>

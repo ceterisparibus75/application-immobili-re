@@ -67,7 +67,7 @@ export default async function TicketDetailPage({
       <div className="flex items-start justify-between">
         <div className="flex items-start gap-4">
           <Link href="/tickets">
-            <Button variant="ghost" size="icon">
+            <Button aria-label="Retour" variant="ghost" size="icon">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>

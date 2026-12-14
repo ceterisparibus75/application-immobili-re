@@ -169,7 +169,7 @@ export function RentValuationPanel({
 
               <div className="flex items-center gap-1 ml-4">
                 <Link href={`/api/valuations/${v.id}/pdf?type=rent`} target="_blank">
-                  <Button variant="ghost" size="icon" className="h-8 w-8">
+                  <Button aria-label="Télécharger" variant="ghost" size="icon" className="h-8 w-8">
                     <Download className="h-4 w-4" />
                   </Button>
                 </Link>

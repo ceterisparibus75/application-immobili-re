@@ -17,7 +17,7 @@ export default async function NouvelleFacturePage() {
     <div className="space-y-6 max-w-2xl mx-auto">
       <div className="flex items-center gap-4">
         <Link href="/banque/factures-fournisseurs">
-          <Button variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>

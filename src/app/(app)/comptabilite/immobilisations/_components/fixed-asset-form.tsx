@@ -167,7 +167,7 @@ export function FixedAssetForm({
   return (
     <div className="max-w-5xl space-y-6">
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" asChild>
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
           <Link href="/comptabilite/immobilisations">
             <ArrowLeft className="h-4 w-4" />
           </Link>
