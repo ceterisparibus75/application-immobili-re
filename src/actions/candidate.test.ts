@@ -22,6 +22,12 @@ const CANDIDATE_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const PIPELINE_ID = "clh3x2z4k0001qh8g7z1y2v3u";
 const STAGE_ID = "stage-new";
 
+// Par défaut le pipeline et le lot visés appartiennent à la société.
+beforeEach(() => {
+  prismaMock.candidatePipeline.findFirst.mockResolvedValue({ id: PIPELINE_ID } as never);
+  prismaMock.lot.findFirst.mockResolvedValue({ id: "clot0000000000000000000001" } as never);
+});
+
 // ─── createPipeline ───────────────────────────────────────────────────────────
 
 describe("createPipeline", () => {
@@ -184,7 +190,7 @@ describe("updateCandidate", () => {
 
   it("crée une activité de changement de statut", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.candidate.findUnique.mockResolvedValue({
+    prismaMock.candidate.findFirst.mockResolvedValue({
       id: CANDIDATE_ID,
       status: "NEW",
     } as never);
@@ -206,7 +212,7 @@ describe("updateCandidate", () => {
 
   it("ne crée pas d'activité si le statut ne change pas", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.candidate.findUnique.mockResolvedValue({
+    prismaMock.candidate.findFirst.mockResolvedValue({
       id: CANDIDATE_ID,
       status: "CONTACTED",
     } as never);
@@ -226,7 +232,7 @@ describe("updateCandidate", () => {
 
   it("retourne une erreur générique si la BDD échoue dans updateCandidate", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.candidate.findUnique.mockRejectedValue(new Error("DB connection lost"));
+    prismaMock.candidate.findFirst.mockRejectedValue(new Error("DB connection lost"));
     const r = await updateCandidate(SOCIETY_ID, validInput);
     expect(r).toEqual({ success: false, error: "Erreur lors de la mise à jour" });
   });
@@ -239,7 +245,7 @@ describe("updateCandidate", () => {
 
   it("convertit desiredMoveIn en Date si fourni dans updateCandidate (ligne 111 branche true)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.candidate.findUnique.mockResolvedValue({ id: CANDIDATE_ID, status: "CONTACTED" } as never);
+    prismaMock.candidate.findFirst.mockResolvedValue({ id: CANDIDATE_ID, status: "CONTACTED" } as never);
     prismaMock.candidate.update.mockResolvedValue({ id: CANDIDATE_ID } as never);
 
     const r = await updateCandidate(SOCIETY_ID, { id: CANDIDATE_ID, desiredMoveIn: "2026-10-01" });
@@ -370,6 +376,10 @@ describe("addActivity", () => {
     content: "Premier contact téléphonique",
   };
 
+  beforeEach(() => {
+    prismaMock.candidate.findFirst.mockResolvedValue({ id: CANDIDATE_ID } as never);
+  });
+
   it("erreur si non authentifié", async () => {
     mockUnauthenticated();
     const r = await addActivity(SOCIETY_ID, validInput);
@@ -407,5 +417,74 @@ describe("addActivity", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await addActivity(SOCIETY_ID, { candidateId: "not-a-cuid", type: "NOTE" });
     expect(r.success).toBe(false);
+  });
+});
+
+// ─── Cloisonnement entre sociétés ────────────────────────────────────────────
+
+describe("candidatures — identifiants d'une autre société refusés", () => {
+  const FOREIGN_ID = "clh3x2z4k0009qh8g7z1y2v3z";
+
+  beforeEach(() => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+  });
+
+  it("addActivity refuse une candidature d'une autre société", async () => {
+    prismaMock.candidate.findFirst.mockResolvedValue(null);
+    const r = await addActivity(SOCIETY_ID, { candidateId: FOREIGN_ID, type: "NOTE", content: "x" });
+    expect(r).toEqual({ success: false, error: "Candidature introuvable" });
+    expect(prismaMock.candidate.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: FOREIGN_ID, societyId: SOCIETY_ID } })
+    );
+    expect(prismaMock.candidateActivity.create).not.toHaveBeenCalled();
+  });
+
+  it("updateCandidate n'écrit aucune activité sur une candidature étrangère", async () => {
+    prismaMock.candidate.findFirst.mockResolvedValue(null);
+    const r = await updateCandidate(SOCIETY_ID, { id: FOREIGN_ID, status: "CONTACTED" });
+    expect(r).toEqual({ success: false, error: "Candidature introuvable" });
+    expect(prismaMock.candidateActivity.create).not.toHaveBeenCalled();
+    expect(prismaMock.candidate.update).not.toHaveBeenCalled();
+  });
+
+  it("updateCandidate refuse un pipeline d'une autre société", async () => {
+    prismaMock.candidate.findFirst.mockResolvedValue({ id: CANDIDATE_ID, status: "NEW" } as never);
+    prismaMock.candidatePipeline.findFirst.mockResolvedValue(null);
+    const r = await updateCandidate(SOCIETY_ID, { id: CANDIDATE_ID, pipelineId: FOREIGN_ID });
+    expect(r).toEqual({ success: false, error: "Pipeline introuvable" });
+    expect(prismaMock.candidate.update).not.toHaveBeenCalled();
+  });
+
+  it("updateCandidate refuse un lot d'une autre société", async () => {
+    prismaMock.candidate.findFirst.mockResolvedValue({ id: CANDIDATE_ID, status: "NEW" } as never);
+    prismaMock.lot.findFirst.mockResolvedValue(null);
+    const r = await updateCandidate(SOCIETY_ID, { id: CANDIDATE_ID, lotId: FOREIGN_ID });
+    expect(r).toEqual({ success: false, error: "Lot introuvable" });
+    expect(prismaMock.lot.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: FOREIGN_ID, building: { societyId: SOCIETY_ID } } })
+    );
+    expect(prismaMock.candidate.update).not.toHaveBeenCalled();
+  });
+
+  it("createCandidate refuse un pipeline d'une autre société", async () => {
+    prismaMock.candidatePipeline.findFirst.mockResolvedValue(null);
+    const r = await createCandidate(SOCIETY_ID, {
+      pipelineId: FOREIGN_ID,
+      firstName: "Marie",
+      lastName: "Dupont",
+    });
+    expect(r).toEqual({ success: false, error: "Pipeline introuvable" });
+    expect(prismaMock.candidate.create).not.toHaveBeenCalled();
+  });
+
+  it("createCandidate refuse un lot d'une autre société", async () => {
+    prismaMock.lot.findFirst.mockResolvedValue(null);
+    const r = await createCandidate(SOCIETY_ID, {
+      lotId: FOREIGN_ID,
+      firstName: "Marie",
+      lastName: "Dupont",
+    });
+    expect(r).toEqual({ success: false, error: "Lot introuvable" });
+    expect(prismaMock.candidate.create).not.toHaveBeenCalled();
   });
 });

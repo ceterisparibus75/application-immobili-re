@@ -43,7 +43,7 @@ vi.mock("@/lib/qonto", () => ({
   getQontoOrganization,
   getQontoTransactions,
 }));
-vi.mock("@/actions/cashflow", () => ({
+vi.mock("@/lib/transaction-auto-tag", () => ({
   applyAutoTag: vi.fn(),
 }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
@@ -53,8 +53,8 @@ import {
   deleteBankConnection,
   getGocardlessInstitutions,
   initiateOpenBanking,
-  syncQontoTransactionsInternal,
 } from "./bank-connection";
+import { syncQontoTransactionsInternal } from "@/lib/bank-sync";
 
 describe("bank connection actions", () => {
   const previousAuthUrl = process.env.AUTH_URL;

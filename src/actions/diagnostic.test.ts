@@ -260,3 +260,76 @@ describe("diagnostic actions", () => {
     });
   });
 });
+
+describe("diagnostic — cloisonnement entre sociétés", () => {
+  const OTHER_BUILDING = "cm8m6m6m6000008l2a1bcdefz";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthSession(UserRole.GESTIONNAIRE);
+  });
+
+  it("createDiagnostic refuse un fichier rangé sous une autre société", async () => {
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    const result = await createDiagnostic(SOCIETY_ID, {
+      buildingId: BUILDING_ID,
+      type: "DPE",
+      performedAt: "2026-04-20",
+      fileStoragePath: "diagnostics/society-2/1_dpe.pdf",
+    });
+    expect(result).toEqual({ success: false, error: "Chemin de fichier invalide" });
+    expect(prismaMock.diagnostic.create).not.toHaveBeenCalled();
+  });
+
+  it("createDiagnostic refuse une remontée de dossier", async () => {
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    const result = await createDiagnostic(SOCIETY_ID, {
+      buildingId: BUILDING_ID,
+      type: "DPE",
+      performedAt: "2026-04-20",
+      fileStoragePath: "diagnostics/society-1/../../documents/society-2/bail.pdf",
+    });
+    expect(result.success).toBe(false);
+    expect(prismaMock.diagnostic.create).not.toHaveBeenCalled();
+  });
+
+  it("createDiagnostic accepte un fichier de la société", async () => {
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.diagnostic.create.mockResolvedValue({ id: DIAGNOSTIC_ID, type: "DPE", buildingId: BUILDING_ID } as never);
+    const result = await createDiagnostic(SOCIETY_ID, {
+      buildingId: BUILDING_ID,
+      type: "DPE",
+      performedAt: "2026-04-20",
+      fileStoragePath: "diagnostics/society-1/1_dpe.pdf",
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("updateDiagnostic refuse un fichier d'une autre société", async () => {
+    prismaMock.diagnostic.findFirst.mockResolvedValue({ id: DIAGNOSTIC_ID, buildingId: BUILDING_ID } as never);
+    const result = await updateDiagnostic(SOCIETY_ID, {
+      id: DIAGNOSTIC_ID,
+      fileStoragePath: "documents/society-2/secret.pdf",
+    });
+    expect(result).toEqual({ success: false, error: "Chemin de fichier invalide" });
+    expect(prismaMock.diagnostic.update).not.toHaveBeenCalled();
+  });
+
+  it("updateDiagnostic refuse le rattachement à un immeuble d'une autre société", async () => {
+    prismaMock.diagnostic.findFirst.mockResolvedValue({ id: DIAGNOSTIC_ID, buildingId: BUILDING_ID } as never);
+    prismaMock.building.findFirst.mockResolvedValue(null);
+    const result = await updateDiagnostic(SOCIETY_ID, { id: DIAGNOSTIC_ID, buildingId: OTHER_BUILDING });
+    expect(result).toEqual({ success: false, error: "Immeuble introuvable" });
+    expect(prismaMock.building.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: OTHER_BUILDING, societyId: SOCIETY_ID } })
+    );
+    expect(prismaMock.diagnostic.update).not.toHaveBeenCalled();
+  });
+
+  it("updateDiagnostic accepte un immeuble de la société", async () => {
+    prismaMock.diagnostic.findFirst.mockResolvedValue({ id: DIAGNOSTIC_ID, buildingId: BUILDING_ID } as never);
+    prismaMock.building.findFirst.mockResolvedValue({ id: OTHER_BUILDING } as never);
+    const result = await updateDiagnostic(SOCIETY_ID, { id: DIAGNOSTIC_ID, buildingId: OTHER_BUILDING });
+    expect(result).toEqual({ success: true });
+  });
+});

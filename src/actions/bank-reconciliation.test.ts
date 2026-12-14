@@ -6,7 +6,7 @@ import { UserRole } from "@/generated/prisma/client";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 // generateAndSendQuittance est appelé de façon asynchrone dans reconcileWithInvoice
-vi.mock("@/actions/invoice", () => ({
+vi.mock("@/lib/quittance", () => ({
   generateAndSendQuittance: vi.fn().mockResolvedValue({ success: true }),
 }));
 
@@ -813,7 +813,7 @@ describe("reconcileWithInvoice", () => {
     mockAuthSession(UserRole.COMPTABLE);
     prismaMock.bankTransaction.findFirst.mockResolvedValue(buildTransaction() as never);
     prismaMock.invoice.findFirst.mockResolvedValue({
-      id: INVOICE_ID, totalTTC: 500, invoiceType: "APPEL_LOYER",
+      id: INVOICE_ID, totalTTC: 500, invoiceType: "APPEL_LOYER", status: "ENVOYEE",
       isThirdPartyManaged: false, expectedNetAmount: null, tenantId: "ctenant001",
     } as never);
     prismaMock.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } } as never);
@@ -848,6 +848,30 @@ describe("reconcileWithInvoice", () => {
     const r = await reconcileWithInvoice(SOCIETY_ID, TX_ID, INVOICE_ID);
     expect(r.success).toBe(false);
     expect(r.error).toMatch(/créditrice/i);
+  });
+
+  it.each([
+    [{ status: "BROUILLON" }, /brouillon ou annulée/],
+    [{ status: "ANNULEE" }, /brouillon ou annulée/],
+    [{ invoiceType: "AVOIR" }, /avoir ou une quittance/],
+    [{ invoiceType: "QUITTANCE" }, /avoir ou une quittance/],
+  ])("refuse une facture non encaissable %j", async (override, message) => {
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID, totalTTC: 500, invoiceType: "APPEL_LOYER", status: "ENVOYEE",
+      isThirdPartyManaged: false, expectedNetAmount: null, tenantId: "ctenant001",
+      ...override,
+    } as never);
+    const r = await reconcileWithInvoice(SOCIETY_ID, TX_ID, INVOICE_ID);
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(message);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("ne lit les paiements que des factures de la société", async () => {
+    await reconcileWithInvoice(SOCIETY_ID, TX_ID, INVOICE_ID);
+    expect(prismaMock.payment.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { invoiceId: INVOICE_ID, invoice: { societyId: SOCIETY_ID } } })
+    );
   });
 
   it("rapproche avec succès", async () => {
@@ -913,7 +937,7 @@ describe("reconcileWithInvoice", () => {
   });
 
   it("log l'erreur si la génération de quittance auto échoue silencieusement (ligne 582)", async () => {
-    const { generateAndSendQuittance } = await import("@/actions/invoice");
+    const { generateAndSendQuittance } = await import("@/lib/quittance");
     vi.mocked(generateAndSendQuittance).mockRejectedValueOnce(new Error("quittance KO"));
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
       fn(prismaMock)

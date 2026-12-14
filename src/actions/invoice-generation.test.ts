@@ -120,8 +120,26 @@ describe("createInvoice", () => {
     expect(result.data?.id).toBe(INVOICE_ID);
   });
 
+  it("refuse un bail d'une autre société ou d'un autre locataire", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID } as never);
+    prismaMock.lease.findFirst.mockResolvedValue(null);
+    const result = await createInvoice(SOCIETY_ID, {
+      tenantId: TENANT_ID,
+      leaseId: LEASE_ID,
+      dueDate: FUTURE_DUE_DATE,
+      invoiceType: "APPEL_LOYER",
+      lines: [{ label: "Loyer", quantity: 1, unitPrice: 800, vatRate: 0 }],
+    });
+    expect(result).toEqual({ success: false, error: "Bail introuvable" });
+    expect(prismaMock.lease.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: LEASE_ID, societyId: SOCIETY_ID, tenantId: TENANT_ID } })
+    );
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
   it("revalide le chemin du bail si leaseId fourni (ligne 95)", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID } as never);
+    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID } as never);
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
       fn(prismaMock)
     );

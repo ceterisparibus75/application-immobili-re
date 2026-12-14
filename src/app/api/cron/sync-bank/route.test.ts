@@ -11,7 +11,7 @@ const { getPowensConnectionsStatus } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/encryption", () => ({ decrypt }));
-vi.mock("@/actions/bank-connection", () => ({
+vi.mock("@/lib/bank-sync", () => ({
   syncAccountTransactionsInternal,
   syncQontoTransactionsInternal,
 }));

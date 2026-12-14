@@ -59,7 +59,7 @@ describe("chargeProvision actions", () => {
 
   it("crée une provision sur bail existant et écrit l'audit", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID } as never);
+    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID, lotId: LOT_ID, leaseLots: [] } as never);
     prismaMock.chargeProvision.create.mockResolvedValue({ id: PROVISION_ID } as never);
 
     const result = await createChargeProvision(SOCIETY_ID, {
@@ -271,7 +271,7 @@ describe("chargeProvision actions", () => {
 
   it("createChargeProvision sans endDate → endDate null (B ligne 44 arm1)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID } as never);
+    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID, lotId: LOT_ID, leaseLots: [] } as never);
     prismaMock.chargeProvision.create.mockResolvedValue({ id: PROVISION_ID } as never);
 
     const result = await createChargeProvision(SOCIETY_ID, {
@@ -314,6 +314,49 @@ describe("chargeProvision actions", () => {
         data: expect.objectContaining({
           endDate: new Date("2026-06-30"),
           isActive: true,
+        }),
+      })
+    );
+  });
+});
+
+describe("chargeProvision — lot rattaché au bail", () => {
+  const OTHER_LOT = "cm8m6m6m6000008l2a1bcdefz";
+  const input = {
+    leaseId: LEASE_ID,
+    lotId: OTHER_LOT,
+    label: "Taxe foncière",
+    monthlyAmount: 85,
+    vatRate: 10,
+    startDate: "2026-01-01",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthSession(UserRole.GESTIONNAIRE);
+  });
+
+  it("refuse un lot qui n'appartient pas au bail (autre société comprise)", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID, lotId: LOT_ID, leaseLots: [] } as never);
+    const result = await createChargeProvision(SOCIETY_ID, input);
+    expect(result).toEqual({ success: false, error: "Ce lot n'est pas rattaché au bail" });
+    expect(prismaMock.chargeProvision.create).not.toHaveBeenCalled();
+  });
+
+  it("accepte un lot annexe du bail", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue({
+      id: LEASE_ID,
+      lotId: LOT_ID,
+      leaseLots: [{ id: "ll-1" }],
+    } as never);
+    prismaMock.chargeProvision.create.mockResolvedValue({ id: PROVISION_ID } as never);
+    const result = await createChargeProvision(SOCIETY_ID, input);
+    expect(result.success).toBe(true);
+    expect(prismaMock.lease.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: LEASE_ID, societyId: SOCIETY_ID },
+        select: expect.objectContaining({
+          leaseLots: { where: { lotId: OTHER_LOT }, select: { id: true } },
         }),
       })
     );

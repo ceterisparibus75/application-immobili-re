@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { isEInvoicingConfigured } from "@/lib/pa-client";
-import { _syncForSociety } from "@/actions/einvoicing";
+import { syncReceivedInvoicesForSociety } from "@/lib/einvoicing-sync";
 
 /**
  * Route CRON : synchronise les factures électroniques reçues depuis la PA partenaire
@@ -47,7 +47,7 @@ export async function GET(request: Request) {
 
   for (const society of societies) {
     try {
-      const result = await _syncForSociety(society.id, society.siret!);
+      const result = await syncReceivedInvoicesForSociety(society.id, society.siret!);
       summary.push({
         societyId: society.id,
         name: society.name,

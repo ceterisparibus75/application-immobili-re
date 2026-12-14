@@ -11,6 +11,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { isSocietyStoragePath, storageViewUrl } from "@/lib/society-storage-path";
 
 const updateDocumentSchema = z.object({
   category: z.string().min(1, "Catégorie requise"),
@@ -141,10 +142,19 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
 export async function createDocumentVersion(
   societyId: string,
   parentDocumentId: string,
-  input: { fileName: string; fileUrl: string; storagePath: string; fileSize?: number; mimeType?: string }
+  // fileUrl : ignoré (dérivé de storagePath), conservé pour compatibilité d'appel.
+  input: { fileName: string; fileUrl?: string; storagePath: string; fileSize?: number; mimeType?: string }
 ): Promise<ActionResult<{ id: string; versionNumber: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    // Le fichier doit avoir été déposé sous documents/<societyId>/… ; l'URL est
+    // dérivée du chemin (jamais reprise du client) et passe par le contrôle
+    // d'accès de /api/storage/view.
+    if (!isSocietyStoragePath(input.storagePath, "documents", societyId)) {
+      return { success: false, error: "Chemin de fichier invalide" };
+    }
+    const fileUrl = storageViewUrl(input.storagePath);
 
     const parent = await prisma.document.findFirst({
       where: { id: parentDocumentId, societyId, deletedAt: null, versionOf: null },
@@ -161,7 +171,7 @@ export async function createDocumentVersion(
         versionOf: parentDocumentId,
         versionNumber: nextVersion,
         fileName: input.fileName,
-        fileUrl: input.fileUrl,
+        fileUrl,
         storagePath: input.storagePath,
         fileSize: input.fileSize ?? null,
         mimeType: input.mimeType ?? null,

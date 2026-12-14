@@ -15,6 +15,15 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { isSocietyStoragePath } from "@/lib/society-storage-path";
+
+const INVALID_STORAGE_PATH_ERROR = "Chemin de fichier invalide";
+
+// Le fichier d'un diagnostic est déposé par /api/diagnostics/analyze sous
+// diagnostics/<societyId>/… : tout autre chemin désignerait l'objet d'autrui.
+function isAllowedDiagnosticPath(path: string | null | undefined, societyId: string): boolean {
+  return !path || isSocietyStoragePath(path, "diagnostics", societyId);
+}
 
 export async function createDiagnostic(
   societyId: string,
@@ -32,6 +41,10 @@ export async function createDiagnostic(
     }
 
     const data = parsed.data;
+
+    if (!isAllowedDiagnosticPath(data.fileStoragePath, societyId)) {
+      return { success: false, error: INVALID_STORAGE_PATH_ERROR };
+    }
 
     // Vérifier que l'immeuble appartient à la société
     const building = await prisma.building.findFirst({
@@ -103,8 +116,20 @@ export async function updateDiagnostic(
       return { success: false, error: "Diagnostic introuvable" };
     }
 
+    if (!isAllowedDiagnosticPath(data.fileStoragePath, societyId)) {
+      return { success: false, error: INVALID_STORAGE_PATH_ERROR };
+    }
+
+    if (data.buildingId && data.buildingId !== existing.buildingId) {
+      const building = await prisma.building.findFirst({
+        where: { id: data.buildingId, societyId },
+        select: { id: true },
+      });
+      if (!building) return { success: false, error: "Immeuble introuvable" };
+    }
+
     await prisma.diagnostic.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         ...data,
         performedAt: data.performedAt ? new Date(data.performedAt) : undefined,
