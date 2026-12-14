@@ -1,6 +1,7 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
+import { shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 
 export type InvoicePdfData = {
   invoiceNumber: string; invoiceType: string; issueDate: string; dueDate: string;
@@ -22,7 +23,11 @@ export type InvoicePdfData = {
   payments: Array<{ paidAt: string; method?: string | null; amount: number }>;
   creditNoteForNumber?: string | null;
   note?: string | null;
+  /** Type du bail (LeaseType) : conditionne les mentions de pénalités de retard. */
+  leaseType?: string | null;
 };
+
+export { shouldPrintLatePaymentPenalties };
 
 function splitAddress(addr: string): [string, string] | null {
   const m = addr.match(/^(.*?)\s+(\d{5}\s*.+)$/);
@@ -241,7 +246,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
 
         <View style={s.legal}>
           {soc?.vatRegime === "FRANCHISE" ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>TVA non applicable - art. 293 B du CGI</Text> : null}
-          <Text>{"Pas d'escompte pour règlement anticipé. En cas de retard de paiement, une pénalité égale à 3 fois le taux intérêt légal sera exigible (Article L 441-10, alinéa 12 du Code de Commerce). Pour tout professionnel, en sus des indemnités de retard, toute somme, y compris l'acompte, non payée à sa date d'exigibilité produira de plein droit le paiement d'une indemnité forfaitaire de 40 euros due au titre des frais de recouvrement (Art. 441-6, I al. 12 du code de commerce et D. 441-5 ibidem)."}</Text>
+          {shouldPrintLatePaymentPenalties(data) ? <Text>{"Pas d'escompte pour règlement anticipé. En cas de retard de paiement, une pénalité égale à 3 fois le taux intérêt légal sera exigible (Article L 441-10, alinéa 12 du Code de Commerce). Pour tout professionnel, en sus des indemnités de retard, toute somme, y compris l'acompte, non payée à sa date d'exigibilité produira de plein droit le paiement d'une indemnité forfaitaire de 40 euros due au titre des frais de recouvrement (Art. 441-6, I al. 12 du code de commerce et D. 441-5 ibidem)."}</Text> : null}
           {soc?.legalMentions ? <Text style={{ marginTop: 3 }}>{soc.legalMentions}</Text> : null}
         </View>
 

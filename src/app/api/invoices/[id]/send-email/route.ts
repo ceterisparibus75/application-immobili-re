@@ -57,7 +57,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         lines: true,
         payments: { orderBy: { paidAt: "asc" } },
         creditNoteFor: { select: { invoiceNumber: true } },
-        lease: { select: { id: true, lot: { select: { id: true, number: true, building: { select: { name: true, addressLine1: true } } } } } },
+        lease: { select: { id: true, leaseType: true, lot: { select: { id: true, number: true, building: { select: { name: true, addressLine1: true } } } } } },
       },
     });
     if (!invoice)
@@ -165,6 +165,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       totalTTC: invoice.totalTTC,
       previousBalance,
       isAvoir: invoice.invoiceType === "AVOIR",
+      leaseType: invoice.lease?.leaseType ?? null,
       society: soc ? {
         name: soc.name,
         addressLine1: soc.addressLine1,
