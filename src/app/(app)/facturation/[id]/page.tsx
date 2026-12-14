@@ -1,6 +1,7 @@
 ﻿export const maxDuration = 30;
 
 import { getInvoiceById } from "@/actions/invoice";
+import { shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -444,7 +445,13 @@ export default async function FactureDetailPage({
                 {invoice.society.vatRegime === "FRANCHISE" && (
                   <p className="font-medium text-foreground">TVA non applicable — art. 293 B du CGI</p>
                 )}
-                <p>En cas de retard de paiement, des pénalités de retard sont exigibles au taux de 3 fois le taux d&apos;intérêt légal, ainsi qu&apos;une indemnité forfaitaire de recouvrement de 40 € (art. D. 441-5 C. com.).</p>
+                {shouldPrintLatePaymentPenalties({
+                  invoiceType: invoice.invoiceType,
+                  isAvoir: invoice.invoiceType === "AVOIR",
+                  leaseType: invoice.lease?.leaseType ?? null,
+                }) && (
+                  <p>En cas de retard de paiement, des pénalités de retard sont exigibles au taux de 3 fois le taux d&apos;intérêt légal, ainsi qu&apos;une indemnité forfaitaire de recouvrement de 40 € (art. D. 441-5 C. com.).</p>
+                )}
                 {invoice.society.legalMentions && (
                   <p className="whitespace-pre-wrap">{invoice.society.legalMentions}</p>
                 )}
