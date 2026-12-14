@@ -2,7 +2,9 @@
  * GET /api/invoices/[id]/facturx
  *
  * Génère et retourne un PDF/A-3b Factur-X (XML CII BASIC embarqué).
- * Conforme à la réforme française de facturation électronique B2B (EN 16931).
+ * Structure EN 16931 avec les données exigées par la réforme (SIREN, catégorie
+ * d'opération, motif d'exonération, facture d'origine des avoirs) — voir
+ * src/lib/einvoice-generator.ts. Refusé pour une quittance (ce n'est pas une facture).
  *
  * Le PDF standard est d'abord généré via @react-pdf/renderer, puis le XML
  * CII est embarqué dedans via node-zugferd pour produire un fichier hybride
@@ -16,6 +18,7 @@ import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePdf } from "@/lib/invoice-pdf";
 import { generateFacturX } from "@/lib/einvoice-generator";
+import { buildEInvoiceExtras } from "@/lib/einvoicing-data";
 import { createClient } from "@supabase/supabase-js";
 import { createAuditLog } from "@/lib/audit";
 import * as nodePath from "path";
@@ -65,7 +68,7 @@ export async function GET(
         tenant: true,
         lines: true,
         payments: { orderBy: { paidAt: "asc" } },
-        creditNoteFor: { select: { invoiceNumber: true } },
+        creditNoteFor: { select: { invoiceNumber: true, issueDate: true } },
         lease: { include: { lot: { include: { building: true } } } },
       },
     });
@@ -73,6 +76,10 @@ export async function GET(
       return NextResponse.json({ error: { code: "NOT_FOUND", message: "Facture introuvable" } }, { status: 404 });
     if (!invoice.invoiceNumber)
       return NextResponse.json({ error: { code: "DRAFT", message: "Impossible de générer un Factur-X pour un brouillon non validé" } }, { status: 400 });
+    // Une quittance n'est pas une facture : un Factur-X (type 380) la ferait passer
+    // pour une seconde facture de la même opération.
+    if (invoice.invoiceType === "QUITTANCE")
+      return NextResponse.json({ error: { code: "NOT_AN_INVOICE", message: "Une quittance n'est pas une facture : aucun Factur-X n'est généré" } }, { status: 400 });
 
     const soc = invoice.society;
 
@@ -236,7 +243,11 @@ export async function GET(
     const pdfBuffer = await renderToBuffer(React.createElement(InvoicePdf, { data: pdfData }) as any);
 
     // 10. Embedding XML Factur-X dans le PDF → PDF/A-3b
-    const facturXBuffer = await generateFacturX(pdfBuffer, pdfData);
+    const facturXBuffer = await generateFacturX(pdfBuffer, {
+      ...pdfData,
+      note: invoice.note ?? null,
+      ...buildEInvoiceExtras(invoice),
+    });
 
     // 11. Stockage dans Supabase (optionnel)
     const sanitize = (s: string) =>
