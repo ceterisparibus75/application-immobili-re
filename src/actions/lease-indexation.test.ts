@@ -50,6 +50,7 @@ describe("createLease — indexation", () => {
       tenantId: VALID_CUID2,
       leaseType: "COMMERCIAL_369",
       startDate: "2024-01-01",
+      durationMonths: 108, // bail commercial : 9 ans minimum (L145-4)
       baseRentHT: 1500,
       indexType: "ILC",
       baseIndexValue: 130.5,
@@ -183,6 +184,7 @@ describe("createLease — clauses particulières", () => {
       tenantId: VALID_CUID2,
       leaseType: "COMMERCIAL_369",
       startDate: "2024-01-01",
+      durationMonths: 108, // bail commercial : 9 ans minimum (L145-4)
       baseRentHT: 1500,
       indexType: "ILC",
       baseIndexValue: 130.5,

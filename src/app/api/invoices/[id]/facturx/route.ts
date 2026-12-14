@@ -188,6 +188,7 @@ export async function GET(
       totalTTC: invoice.totalTTC,
       previousBalance,
       isAvoir: invoice.invoiceType === "AVOIR",
+      leaseType: invoice.lease?.leaseType ?? null,
       society: soc
         ? {
             name: soc.name,

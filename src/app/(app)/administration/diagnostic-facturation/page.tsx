@@ -117,7 +117,10 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
       societyId: { in: societyIds },
       status: "EN_COURS",
       startDate: { lte: end },
-      NOT: { endDate: { lt: start } },
+      // Pas de filtre sur endDate : un bail EN_COURS dont le terme est dépassé
+      // est reconduit / prolongé tacitement (art. 10 loi 1989, L145-9 C. com.).
+      // La sortie effective (exitDate) borne seule la période facturable.
+      OR: [{ exitDate: null }, { exitDate: { gte: start } }],
     },
     select: {
       id: true,

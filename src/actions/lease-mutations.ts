@@ -24,6 +24,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { formatTenantName, generateLeaseNumber } from "@/actions/lease-shared";
+import { getLeaseLegalIssues } from "@/validations/lease-legal";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
 const TRACKED_LEASE_FIELDS = [
@@ -66,10 +67,19 @@ function diffTrackedLeaseFields(
   return changes;
 }
 
+/** Forme juridique du bailleur (durée minimale des baux d'habitation, art. 10). */
+async function getLandlordLegalForm(societyId: string): Promise<string | null> {
+  const society = await prisma.society.findFirst({
+    where: { id: societyId },
+    select: { legalForm: true },
+  });
+  return society?.legalForm ?? null;
+}
+
 export async function createLease(
   societyId: string,
   input: CreateLeaseInput
-): Promise<ActionResult<{ id: string }>> {
+): Promise<ActionResult<{ id: string; warnings: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -85,6 +95,19 @@ export async function createLease(
     }
 
     const data = parsed.data;
+
+    // B10 : contrôles légaux par type de bail (dépôt, durée, TVA).
+    const legal = getLeaseLegalIssues({
+      leaseType: data.leaseType,
+      baseRentHT: data.baseRentHT,
+      depositAmount: data.depositAmount,
+      durationMonths: data.durationMonths,
+      paymentFrequency: data.paymentFrequency,
+      billingTerm: data.billingTerm,
+      vatApplicable: data.vatApplicable,
+      landlordLegalForm: await getLandlordLegalForm(societyId),
+    });
+    if (legal.errors.length > 0) return { success: false, error: legal.errors.join(" ") };
 
     // Le premier lot de la liste est le lot principal
     const primaryLotId = data.lotIds[0];
@@ -220,6 +243,7 @@ export async function createLease(
         tenantId: data.tenantId,
         baseRentHT: data.baseRentHT,
         startDate: data.startDate,
+        ...(legal.warnings.length > 0 ? { legalWarnings: legal.warnings } : {}),
       },
     });
 
@@ -229,7 +253,7 @@ export async function createLease(
     }
     revalidatePath(`/locataires/${data.tenantId}`);
 
-    return { success: true, data: { id: lease.id } };
+    return { success: true, data: { id: lease.id, warnings: legal.warnings } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifié" };
@@ -242,10 +266,21 @@ export async function createLease(
   }
 }
 
+/** Champs soumis aux contrôles légaux B10. */
+const LEGAL_LEASE_FIELDS = [
+  "leaseType",
+  "baseRentHT",
+  "depositAmount",
+  "durationMonths",
+  "paymentFrequency",
+  "billingTerm",
+  "vatApplicable",
+] as const;
+
 export async function updateLease(
   societyId: string,
   input: UpdateLeaseInput
-): Promise<ActionResult> {
+): Promise<ActionResult<{ warnings: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -280,6 +315,41 @@ export async function updateLease(
       indexationCapPct: data.indexationCapPct !== undefined ? data.indexationCapPct : existing.indexationCapPct,
     });
     if (clauseIssues.length > 0) return { success: false, error: clauseIssues.join(", ") };
+
+    // B10 : contrôles légaux sur les valeurs fusionnées, seulement si un champ
+    // concerné est modifié. Une anomalie déjà présente avant la modification
+    // (bail ancien) n'est qu'un avertissement : elle ne bloque pas l'édition.
+    let legalWarnings: string[] = [];
+    if (LEGAL_LEASE_FIELDS.some((field) => data[field] !== undefined)) {
+      const landlordLegalForm = await getLandlordLegalForm(societyId);
+      const before = getLeaseLegalIssues({
+        leaseType: existing.leaseType,
+        baseRentHT: existing.baseRentHT,
+        depositAmount: existing.depositAmount,
+        durationMonths: existing.durationMonths,
+        paymentFrequency: existing.paymentFrequency,
+        billingTerm: existing.billingTerm,
+        vatApplicable: existing.vatApplicable,
+        landlordLegalForm,
+      });
+      const after = getLeaseLegalIssues({
+        leaseType: data.leaseType ?? existing.leaseType,
+        baseRentHT: data.baseRentHT ?? existing.baseRentHT,
+        depositAmount: data.depositAmount ?? existing.depositAmount,
+        durationMonths: data.durationMonths ?? existing.durationMonths,
+        paymentFrequency: data.paymentFrequency ?? existing.paymentFrequency,
+        billingTerm: data.billingTerm ?? existing.billingTerm,
+        vatApplicable: data.vatApplicable ?? existing.vatApplicable,
+        landlordLegalForm,
+      });
+      // Comparaison par code : un montant modifié ne rend pas « nouvelle » une anomalie ancienne.
+      const newErrors = after.errors.filter((_, i) => !before.errorCodes.includes(after.errorCodes[i]));
+      if (newErrors.length > 0) return { success: false, error: newErrors.join(" ") };
+      legalWarnings = [
+        ...after.warnings,
+        ...after.errors.map((message) => `Anomalie existante à corriger : ${message}`),
+      ];
+    }
 
     const updateData: Record<string, unknown> = { ...data };
     if (entryDate !== undefined) updateData.entryDate = entryDate ? new Date(entryDate) : null;
@@ -321,7 +391,7 @@ export async function updateLease(
     revalidatePath("/baux");
     revalidatePath(`/baux/${id}`);
 
-    return { success: true };
+    return { success: true, data: { warnings: legalWarnings } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifié" };
