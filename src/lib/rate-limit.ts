@@ -3,6 +3,11 @@ import { Redis } from "@upstash/redis";
 import { env } from "@/lib/env";
 
 let _redis: Redis | null = null;
+/** Client Redis partagé (null si Upstash n'est pas configuré). Utilisé aussi par les quotas par société et l'anti-rejeu TOTP. */
+export function getRateLimitRedis(): Redis | null {
+  return getRedis();
+}
+
 function getRedis(): Redis | null {
   if (!_redis) {
     const url = env.UPSTASH_REDIS_REST_URL?.trim();

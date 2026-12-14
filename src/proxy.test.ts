@@ -117,3 +117,35 @@ describe("proxy — routes publiques et session à moitié ouverte", () => {
   });
 });
 
+
+describe("proxy — Content-Security-Policy", () => {
+  beforeEach(() => {
+    mocks.limit.mockReset();
+    mocks.limit.mockResolvedValue({ success: true, reset: Date.now() + 10_000 });
+  });
+
+  it.each(["/", "/login", "/pricing", "/cgu", "/portal", "/portal/factures", "/dataroom/share/jeton-public", "/signup"])(
+    "%s : politique publique sans nonce (compatible pages pré-rendues)",
+    async (path) => {
+      const res = await (proxy as unknown as Handler)(req(path, "GET"));
+      const csp = res.headers.get("content-security-policy");
+      expect(csp).toBeTruthy();
+      expect(csp).not.toContain("nonce-");
+      expect(csp).toContain("frame-ancestors 'self'");
+      expect(csp).toContain("object-src 'self' blob:");
+      expect(csp).toContain("form-action 'self'");
+    }
+  );
+
+  it("routes API publiques et du portail : pas de CSP de page", async () => {
+    const res = await (proxy as unknown as Handler)(req("/api/portal/documents", "GET"));
+    expect(res.headers.get("content-security-policy")).toBeNull();
+  });
+
+  it("espace authentifié : politique à nonce", async () => {
+    const res = await (proxy as unknown as Handler)(
+      req("/proprietaire", "GET", { user: { id: "u" }, requires2FA: false, twoFactorVerified: true })
+    );
+    expect(res.headers.get("content-security-policy")).toMatch(/'nonce-[^']+' 'wasm-unsafe-eval' 'strict-dynamic'/);
+  });
+});

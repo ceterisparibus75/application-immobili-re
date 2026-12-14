@@ -21,6 +21,7 @@ import { z } from "zod";
 import { COMPARISON_INDEX_MODES, INDEXATION_REGIMES, getIndexationClauseIssues } from "@/validations/lease";
 import { dpeClassSchema } from "@/validations/lot";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
+import { consumeAiQuota } from "@/lib/ai-quota";
 
 const importIndexationClauseSchema = z.object({
   indexationRegime: z.enum(INDEXATION_REGIMES).nullable(),
@@ -403,6 +404,8 @@ export async function analyzePdfAction(formData: FormData): Promise<ActionResult
     if (file.type !== "application/pdf") return { success: false, error: "Seuls les fichiers PDF sont acceptés" };
     if (file.size > 20 * 1024 * 1024) return { success: false, error: "Fichier trop volumineux (max 20 Mo)" };
 
+    const aiQuotaError = await consumeAiQuota(societyId);
+    if (aiQuotaError) return { success: false, error: aiQuotaError };
     const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
     const fileBuffer = Buffer.from(await file.arrayBuffer());
     const pdfBase64 = fileBuffer.toString("base64");

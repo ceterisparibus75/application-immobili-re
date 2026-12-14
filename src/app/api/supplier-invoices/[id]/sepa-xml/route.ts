@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { buildPain001Xml, type SepaCreditTransferInput } from "@/lib/sepa-credit-transfer";
 import { decrypt } from "@/lib/encryption";
 import { env } from "@/lib/env";
+import { assertSupplierIbanCleared } from "@/lib/supplier-iban-check";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +71,12 @@ export async function POST(
       { error: "Seules les factures validées peuvent générer un virement SEPA" },
       { status: 422 }
     );
+  }
+
+  // IBAN différent de ceux déjà payés à ce fournisseur et non confirmé : pas de virement.
+  const ibanBlock = await assertSupplierIbanCleared(context.societyId, invoice.id);
+  if (ibanBlock) {
+    return NextResponse.json({ error: ibanBlock, code: "IBAN_MISMATCH" }, { status: 409 });
   }
 
   if (!invoice.supplierIbanEncrypted) {

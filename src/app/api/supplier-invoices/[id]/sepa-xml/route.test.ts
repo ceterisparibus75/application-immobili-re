@@ -14,6 +14,8 @@ vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@supabase/supabase-js", () => ({ createClient }));
 vi.mock("@/lib/encryption", () => ({ decrypt: (v: string) => v.replace(/^enc:/, "") }));
 vi.mock("@/lib/sepa-credit-transfer", () => ({ buildPain001Xml: () => "<Document/>" }));
+const ibanCheck = vi.hoisted(() => ({ assertSupplierIbanCleared: vi.fn().mockResolvedValue(null) }));
+vi.mock("@/lib/supplier-iban-check", () => ibanCheck);
 
 import * as route from "./route";
 
@@ -79,5 +81,16 @@ describe("POST /api/supplier-invoices/[id]/sepa-xml", () => {
       where: { id: "inv-1", societyId: "soc-1" },
       data: expect.objectContaining({ paymentStatus: "SUBMITTED" }),
     });
+  });
+
+  it("refuse le virement (409) quand l'IBAN diffère de ceux connus et n'est pas confirmé", async () => {
+    ibanCheck.assertSupplierIbanCleared.mockResolvedValueOnce("IBAN différent");
+
+    const res = await route.POST(request(), { params: Promise.resolve({ id: "inv-1" }) });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("IBAN_MISMATCH");
+    expect(ibanCheck.assertSupplierIbanCleared).toHaveBeenCalledWith("soc-1", "inv-1");
+    expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
   });
 });

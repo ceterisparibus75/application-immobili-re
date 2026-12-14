@@ -7,6 +7,8 @@ vi.mock("@/lib/encryption", () => ({
   decrypt: vi.fn().mockReturnValue("decrypted"),
 }));
 vi.mock("@/lib/qonto", () => ({ createQontoTransfer: vi.fn().mockResolvedValue({ id: "qonto-1" }) }));
+const ibanCheck = vi.hoisted(() => ({ assertSupplierIbanCleared: vi.fn().mockResolvedValue(null) }));
+vi.mock("@/lib/supplier-iban-check", () => ibanCheck);
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
@@ -1112,6 +1114,18 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
     const result = await markSupplierInvoicePaid(SOCIETY_ID, noRef);
     expect(result.success).toBe(true);
     expect(result.data?.bankJournalEntryId).toBe("bque-x");
+  });
+});
+
+describe("initiateQontoPayment — IBAN modifié", () => {
+  it("bloque le virement quand l'IBAN diffère de ceux connus et n'est pas confirmé", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeValidatedInvoice() as never);
+    ibanCheck.assertSupplierIbanCleared.mockResolvedValueOnce("IBAN différent");
+
+    const result = await initiateQontoPayment(SOCIETY_ID, INVOICE_ID, BANK_ACCOUNT_ID);
+    expect(result).toEqual({ success: false, error: "IBAN différent" });
+    expect(prismaMock.bankAccount.findFirst).not.toHaveBeenCalled();
   });
 });
 

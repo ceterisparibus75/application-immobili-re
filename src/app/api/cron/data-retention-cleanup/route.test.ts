@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
+const anonymizeTenant = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/rgpd-anonymize", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rgpd-anonymize")>()),
+  anonymizeTenant,
+}));
 
 import { GET } from "./route";
 
@@ -61,20 +66,24 @@ describe("GET /api/cron/data-retention-cleanup", () => {
         leases: [{ endDate: fiveYearsAgo }],
       } as never,
     ]);
-    prismaMock.tenant.update.mockResolvedValue({} as never);
+    anonymizeTenant.mockResolvedValue({ tenantId: "tenant-old", alreadyAnonymized: false, documentsDeleted: 0, filesDeleted: 0 });
 
     const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
     const body = await res.json();
 
     expect(res.status).toBe(200);
     expect(body.anonymized).toBe(1);
-    expect(prismaMock.tenant.update).toHaveBeenCalledWith(
+    // Même anonymisation que la route des demandes RGPD (préfixe unique, données liées)
+    expect(anonymizeTenant).toHaveBeenCalledWith("soc-1", "tenant-old");
+  });
+
+  it("exclut les locataires déjà anonymisés (nouveau et ancien préfixe)", async () => {
+    await GET(makeRequest(`Bearer ${CRON_SECRET}`));
+
+    expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "tenant-old" },
-        data: expect.objectContaining({
-          email: "anonymized_tenant-old@purge.rgpd",
-          firstName: null,
-          lastName: null,
+        where: expect.objectContaining({
+          NOT: [{ email: { startsWith: "anonymized_" } }, { email: { startsWith: "anonymise-" } }],
         }),
       })
     );
@@ -89,7 +98,7 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     const body = await res.json();
 
     expect(body.anonymized).toBe(0);
-    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+    expect(anonymizeTenant).not.toHaveBeenCalled();
   });
 
   it("purge les consentements revoques", async () => {

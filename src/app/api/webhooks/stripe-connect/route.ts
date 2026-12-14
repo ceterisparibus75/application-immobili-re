@@ -59,6 +59,18 @@ export async function POST(request: NextRequest) {
   }
 }
 
+/**
+ * Enregistre le paiement d'une session Checkout payée.
+ *
+ * Idempotence : la session Stripe (`session.id`) est la clé du paiement
+ * (`Payment.reference`). Le contrôle « déjà enregistrée ? », le calcul du reste
+ * dû et la création se font dans une même transaction, après verrouillage de la
+ * ligne de la facture (`SELECT … FOR UPDATE`) : deux livraisons simultanées du
+ * même événement (ou de deux sessions de la même facture) sont sérialisées et
+ * la seconde voit le paiement de la première. Plusieurs sessions partielles
+ * légitimes d'une même facture restent possibles (pas de blocage sur
+ * `stripePaymentPaidAt`, qui ne garde que la date du dernier paiement en ligne).
+ */
 async function handleCheckoutCompleted(
   session: Stripe.Checkout.Session,
   eventAccount: string | null | undefined
@@ -72,55 +84,59 @@ async function handleCheckoutCompleted(
     return;
   }
 
-  const invoice = await prisma.invoice.findUnique({
-    where: { id: invoiceId },
-    select: {
-      id: true,
-      societyId: true,
-      totalTTC: true,
-      status: true,
-      stripePaymentPaidAt: true,
-      payments: { select: { amount: true } },
-      society: { select: { stripeConnectId: true } },
-    },
-  });
-  if (!invoice) return;
-  if (invoice.stripePaymentPaidAt) return; // Idempotent
-
-  // Le compte émetteur doit être celui de la société de la facture : sinon un
-  // bailleur pourrait « payer » la facture d'un autre via son propre compte.
-  if (!invoice.society?.stripeConnectId || invoice.society.stripeConnectId !== eventAccount) {
-    console.error(
-      `[stripe-connect webhook] Compte ${eventAccount} différent de celui de la société de la facture ${invoice.id} — ignoré`
-    );
-    return;
-  }
-
   if (session.payment_status !== "paid") return;
   if (session.currency && session.currency.toLowerCase() !== "eur") {
-    console.error(`[stripe-connect webhook] Devise ${session.currency} inattendue pour la facture ${invoice.id}`);
+    console.error(`[stripe-connect webhook] Devise ${session.currency} inattendue pour la facture ${invoiceId}`);
     return;
   }
 
   const amountCents = session.amount_total ?? 0;
   const amount = amountCents / 100;
-  const alreadyPaid = invoice.payments.reduce((s, p) => s + p.amount, 0);
-  const remaining = invoice.totalTTC - alreadyPaid;
 
-  // Le montant doit être positif et ne pas dépasser le reste dû.
-  if (!(amount > 0) || amount > remaining + 0.01) {
-    console.error(
-      `[stripe-connect webhook] Montant ${amount} incohérent avec le reste dû ${remaining} (facture ${invoice.id}) — ignoré`
-    );
-    return;
-  }
+  await prisma.$transaction(async (tx) => {
+    // Verrou de ligne : sérialise les livraisons concurrentes pour cette facture.
+    await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} FOR UPDATE`;
 
-  // Enregistrer le Payment et marquer la facture
-  const paidNow = alreadyPaid + amount;
-  const isFullyPaid = paidNow >= invoice.totalTTC - 0.01;
+    const invoice = await tx.invoice.findUnique({
+      where: { id: invoiceId },
+      select: {
+        id: true,
+        societyId: true,
+        totalTTC: true,
+        status: true,
+        payments: { select: { amount: true, reference: true } },
+        society: { select: { stripeConnectId: true } },
+      },
+    });
+    if (!invoice) return;
 
-  await prisma.$transaction([
-    prisma.payment.create({
+    // Le compte émetteur doit être celui de la société de la facture : sinon un
+    // bailleur pourrait « payer » la facture d'un autre via son propre compte.
+    if (!invoice.society?.stripeConnectId || invoice.society.stripeConnectId !== eventAccount) {
+      console.error(
+        `[stripe-connect webhook] Compte ${eventAccount} différent de celui de la société de la facture ${invoice.id} — ignoré`
+      );
+      return;
+    }
+
+    // Session déjà enregistrée (nouvelle livraison du même événement) : rien à faire.
+    if (invoice.payments.some((payment) => payment.reference === session.id)) return;
+
+    const alreadyPaid = invoice.payments.reduce((sum, payment) => sum + payment.amount, 0);
+    const remaining = invoice.totalTTC - alreadyPaid;
+
+    // Le montant doit être positif et ne pas dépasser le reste dû.
+    if (!(amount > 0) || amount > remaining + 0.01) {
+      console.error(
+        `[stripe-connect webhook] Montant ${amount} incohérent avec le reste dû ${remaining} (facture ${invoice.id}) — ignoré`
+      );
+      return;
+    }
+
+    const paidNow = alreadyPaid + amount;
+    const isFullyPaid = paidNow >= invoice.totalTTC - 0.01;
+
+    await tx.payment.create({
       data: {
         invoiceId: invoice.id,
         amount,
@@ -130,15 +146,15 @@ async function handleCheckoutCompleted(
         notes: `Paiement en ligne Stripe — session ${session.id}`,
         isReconciled: false,
       },
-    }),
-    prisma.invoice.update({
+    });
+    await tx.invoice.update({
       where: { id: invoice.id },
       data: {
         stripePaymentPaidAt: new Date(),
         status: isFullyPaid ? "PAYE" : "PARTIELLEMENT_PAYE",
       },
-    }),
-  ]);
+    });
+  });
 }
 
 async function handleAccountUpdated(account: Stripe.Account, eventAccount: string | null | undefined) {

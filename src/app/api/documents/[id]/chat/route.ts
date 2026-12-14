@@ -5,6 +5,8 @@ import { ForbiddenError } from "@/lib/permissions";
 import { createClient } from "@supabase/supabase-js";
 import { chatWithDocument } from "@/lib/document-ai";
 import { env } from "@/lib/env";
+import { aiQuotaResponse } from "@/lib/ai-quota";
+import { aiChatRequestSchema } from "@/lib/ai-chat-input";
 
 export const maxDuration = 60;
 
@@ -31,13 +33,10 @@ export async function POST(
     if (!doc || !doc.storagePath)
       return NextResponse.json({ error: "Document introuvable" }, { status: 404 });
 
-    const body = await req.json() as { messages: Array<{ role: string; content: string }> };
-    const messages = (body.messages ?? []).filter(
-      (m) => m.role === "user" || m.role === "assistant"
-    ) as Array<{ role: "user" | "assistant"; content: string }>;
-
-    if (messages.length === 0)
-      return NextResponse.json({ error: "Aucun message" }, { status: 400 });
+    const parsed = aiChatRequestSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success)
+      return NextResponse.json({ error: parsed.error.errors.map((e) => e.message).join(", ") }, { status: 400 });
+    const messages = parsed.data.messages;
 
     const supabase = getSupabase();
     if (!supabase) {
@@ -49,6 +48,8 @@ export async function POST(
       return NextResponse.json({ error: "Impossible de charger le document" }, { status: 500 });
 
     const fileBuffer = Buffer.from(await blob.arrayBuffer());
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const reply = await chatWithDocument(fileBuffer, doc.mimeType ?? "application/pdf", messages);
 
     return NextResponse.json({ reply });

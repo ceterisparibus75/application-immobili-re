@@ -3,6 +3,7 @@ import { isHalfLoggedSession } from "@/lib/auth-jwt";
 import { isPublicRoute } from "@/lib/public-routes";
 import { selectPreAuthRateLimit } from "@/lib/rate-limit-routes";
 import { NextResponse } from "next/server";
+import { applyPublicCsp, buildNonceCsp } from "@/lib/csp";
 
 type Limiter = { limit: (key: string) => Promise<{ success: boolean; reset: number }> };
 
@@ -67,7 +68,7 @@ export default auth(async (req) => {
     // Si 2FA requis et non vérifié, laisser passer vers login/two-factor
     if (authData.requires2FA && !authData.twoFactorVerified) {
       if (pathname === "/login" || pathname.startsWith("/login/two-factor")) {
-        return NextResponse.next();
+        return applyPublicCsp(NextResponse.next(), pathname);
       }
     }
     return NextResponse.redirect(new URL("/proprietaire", req.url));
@@ -80,14 +81,14 @@ export default auth(async (req) => {
     if (pathname.startsWith("/aide")) {
       const requestHeaders = new Headers(req.headers);
       requestHeaders.set("x-pathname", pathname);
-      return NextResponse.next({ request: { headers: requestHeaders } });
+      return applyPublicCsp(NextResponse.next({ request: { headers: requestHeaders } }), pathname);
     }
-    return NextResponse.next();
+    return applyPublicCsp(NextResponse.next(), pathname);
   }
 
   // Portail locataire - auth geree par JWT portail, pas NextAuth
   if (pathname.startsWith("/portal") || pathname.startsWith("/api/portal")) {
-    return NextResponse.next();
+    return applyPublicCsp(NextResponse.next(), pathname);
   }
 
   // Page 2FA - accessible uniquement si session partielle avec 2FA requis
@@ -98,7 +99,7 @@ export default auth(async (req) => {
     if (!(req.auth as { requires2FA?: boolean }).requires2FA) {
       return NextResponse.redirect(new URL("/proprietaire", req.url));
     }
-    return NextResponse.next();
+    return applyPublicCsp(NextResponse.next(), pathname);
   }
 
   // Rate limiting des autres routes API (les routes d'authentification, du portail
@@ -160,30 +161,7 @@ export default auth(async (req) => {
 
   // Generer un nonce unique par requete pour Content-Security-Policy
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
-  const cspValue = [
-    "default-src 'self'",
-    // 'wasm-unsafe-eval' est requis par @react-pdf/renderer côté client
-    // (Yoga layout engine compile un module WebAssembly). Ce token CSP3
-    // autorise uniquement l'instantiation WebAssembly, sans réactiver eval().
-    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval' 'strict-dynamic' https://static.zdassets.com https://*.zendesk.com https://*.zopim.com`,
-    // 'unsafe-inline' est ignoré dès qu'un nonce est présent dans le source-list
-    // (spec CSP3). Radix UI / @react-pdf / tooltips injectent des styles inline
-    // sans nonce — on garde donc 'unsafe-inline' seul pour les styles. Le risque
-    // d'injection XSS reste contenu par strict-dynamic + nonce sur script-src.
-    `style-src 'self' 'unsafe-inline'`,
-    "img-src 'self' blob: data: https:",
-    "font-src 'self' https://static.zdassets.com",
-    // blob: est requis pour l'aperçu PDF client-side de @react-pdf/renderer
-    // (PDFViewer génère un blob et l'affiche dans un <iframe>) et pour Chrome
-    // qui utilise <embed> pour rendre le PDF à l'intérieur de l'iframe.
-    "object-src 'self' blob:",
-    "frame-src 'self' blob: https://*.zendesk.com",
-    "connect-src 'self' https://*.zendesk.com https://*.zopim.com wss://*.zendesk.com wss://*.zopim.com https://ekr.zdassets.com",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'self'",
-    "upgrade-insecure-requests",
-  ].join("; ");
+  const cspValue = buildNonceCsp(nonce);
 
   // Injecter les headers dans la requete (accessibles via headers() dans les Server Components)
   const requestHeaders = new Headers(req.headers);

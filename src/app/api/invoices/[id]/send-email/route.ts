@@ -13,6 +13,7 @@ import { getMandataireBccEmails } from "@/lib/tenant-email-routing";
 import { env } from "@/lib/env";
 import { buildStorageFileName } from "@/lib/storage-path";
 import React from "react";
+import { emailQuotaResponse } from "@/lib/email-quota";
 
 export const maxDuration = 60;
 
@@ -259,6 +260,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       },
     };
 
+    const emailQuota = await emailQuotaResponse(context.societyId);
+    if (emailQuota) return emailQuota;
     const emailResult = isQuittance
       ? await sendReceiptEmail({
           to,

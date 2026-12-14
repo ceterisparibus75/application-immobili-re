@@ -6,6 +6,7 @@ import { sendMail } from "@/lib/email";
 import { createAuditLog } from "@/lib/audit";
 import { env } from "@/lib/env";
 import type { ActionResult } from "@/actions/society";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 function fmtMonthYear(d: Date): string {
   return d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
@@ -70,6 +71,8 @@ export async function notifyTenantNewQuittance(
 
     const siteUrl = env.AUTH_URL ?? "https://app.mygestia.immo";
 
+    const emailQuotaError = await consumeEmailQuota(societyId);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
     const result = await sendMail(
       invoice.tenant.email,
       `Votre quittance ${period} est disponible`,
