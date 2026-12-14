@@ -90,7 +90,7 @@ describe("personal-society actions", () => {
 
     expect(result).toEqual({
       success: false,
-      error: "Erreur lors de la creation de l'espace proprietaire",
+      error: "Erreur lors de la création de l'espace propriétaire",
     });
   });
 

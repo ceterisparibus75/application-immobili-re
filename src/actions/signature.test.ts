@@ -599,7 +599,7 @@ describe("signature actions", () => {
         signerEmail: "alice@example.com",
         signerName: "Alice",
       });
-      expect(result).toEqual({ success: false, error: "Erreur lors de la creation de la demande de signature" });
+      expect(result).toEqual({ success: false, error: "Erreur lors de la création de la demande de signature" });
     });
   });
 
@@ -652,7 +652,7 @@ describe("signature actions", () => {
         signerEmail: "alice@example.com",
         signerName: "Alice",
       });
-      expect(result).toEqual({ success: false, error: "Erreur lors de la creation de la demande de signature" });
+      expect(result).toEqual({ success: false, error: "Erreur lors de la création de la demande de signature" });
     });
   });
 
