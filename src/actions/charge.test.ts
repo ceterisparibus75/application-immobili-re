@@ -812,6 +812,10 @@ function makeLot() {
 function makeLease() {
   return {
     id: LEASE_ID,
+    lotId: VALID_CUID_2,
+    status: "EN_COURS",
+    leaseType: "COMMERCIAL_369",
+    leaseLots: [] as Array<{ lotId: string }>,
     startDate: new Date("2024-01-01"),
     endDate: null,
     lot: { ...makeLot(), building: { id: BUILDING_ID } },
@@ -819,6 +823,26 @@ function makeLease() {
     chargeProvisions: [],
   }
 }
+
+/** Appel de loyer validé portant une ligne de provision sur charges. */
+function makeCalledInvoice(amountHT: number, periodStart: string, periodEnd: string, leaseId = LEASE_ID) {
+  return {
+    leaseId,
+    periodStart: new Date(periodStart),
+    periodEnd: new Date(periodEnd),
+    lines: [
+      { label: "Loyer A101 — période", totalHT: 3000 },
+      { label: "Provision sur charges — période", totalHT: amountHT },
+    ],
+  }
+}
+
+// Régularisation : immeuble de la société, un lot loué, aucun appel par défaut.
+beforeEach(() => {
+  prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never)
+  prismaMock.lot.findMany.mockResolvedValue([makeLot()] as never)
+  prismaMock.invoice.findMany.mockResolvedValue([] as never)
+})
 
 describe("generateAnnualChargeReport", () => {
   it("retourne une erreur si non authentifié", async () => {
@@ -913,9 +937,11 @@ describe("generateAnnualChargeReport", () => {
       {
         ...makeLease(),
         startDate: new Date("2024-07-01"),
-        chargeProvisions: [{ monthlyAmount: 100, startDate: new Date("2024-07-01"), endDate: null }],
+        chargeProvisions: [{ label: "Provision sur charges" }],
       },
     ] as never)
+    // 6 mois × 100 € appelés : 600 €
+    prismaMock.invoice.findMany.mockResolvedValue([makeCalledInvoice(600, "2024-07-01", "2024-12-31")] as never)
     prismaMock.chargeRegularization.upsert.mockResolvedValue({} as never)
 
     const r = await generateAnnualChargeReport(SOCIETY_ID, BUILDING_ID, 2024)
@@ -1018,6 +1044,93 @@ describe("generateAnnualChargeReport", () => {
   })
 })
 
+// ─── Régularisation : calcul unique (B4) ──────────────────────────────────────
+
+describe("régularisation — implémentation unique pour l'écran et l'automatisme", () => {
+  function setupBuilding() {
+    // Lot A loué (100 tantièmes) + parking P (50) en lot secondaire du même bail
+    // + lot V vacant (850) : total 1 000 tantièmes.
+    prismaMock.lot.findMany.mockResolvedValue([
+      { id: "A", area: 50, commonShares: 100, number: "A" },
+      { id: "P", area: 12, commonShares: 50, number: "P" },
+      { id: "V", area: 200, commonShares: 850, number: "V" },
+    ] as never)
+    prismaMock.charge.findMany.mockResolvedValue([
+      { ...makeCharge(), amount: 10000, periodStart: new Date(2024, 0, 1), periodEnd: new Date(2024, 11, 31) },
+    ] as never)
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        ...makeLease(),
+        lotId: "A",
+        status: "CONTENTIEUX",
+        endDate: new Date(2023, 11, 31),
+        leaseLots: [{ lotId: "A" }, { lotId: "P" }],
+        chargeProvisions: [{ label: "Provision sur charges" }],
+      },
+    ] as never)
+    prismaMock.invoice.findMany.mockResolvedValue([makeCalledInvoice(1200, "2024-01-01", "2024-12-31")] as never)
+    prismaMock.chargeRegularization.upsert.mockResolvedValue({} as never)
+  }
+
+  // 10 000 € × (100 + 50) / 1 000 = 1 500 € ; provisions appelées 1 200 € → solde 300 €.
+  const expected = expect.objectContaining({
+    update: expect.objectContaining({ totalCharges: 1500, totalProvisions: 1200, balance: 300 }),
+  })
+
+  it("generateAnnualChargeReport : vacants au dénominateur, lot secondaire, contentieux, provisions appelées", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    setupBuilding()
+    const r = await generateAnnualChargeReport(SOCIETY_ID, BUILDING_ID, 2024)
+    expect(r.success).toBe(true)
+    expect(prismaMock.chargeRegularization.upsert).toHaveBeenCalledWith(expected)
+    expect(prismaMock.lease.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        status: { in: ["EN_COURS", "RESILIE", "RENOUVELE", "CONTENTIEUX"] },
+        OR: [
+          { lotId: { in: ["A", "P", "V"] } },
+          { leaseLots: { some: { lotId: { in: ["A", "P", "V"] } } } },
+        ],
+      }),
+    }))
+    expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: { notIn: ["BROUILLON", "ANNULEE"] } }),
+    }))
+  })
+
+  it("autoRegularizeCharges donne exactement le même résultat", async () => {
+    mockAuthSession(UserRole.COMPTABLE)
+    setupBuilding()
+    const r = await autoRegularizeCharges(SOCIETY_ID, {
+      buildingId: BUILDING_ID, fiscalYear: 2024, periodStart: "2024-01-01", periodEnd: "2024-12-31",
+    })
+    expect(r.success).toBe(true)
+    expect(r.data?.totalBalance).toBe(300)
+    expect(prismaMock.chargeRegularization.upsert).toHaveBeenCalledWith(expected)
+  })
+
+  it("refuse un immeuble d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.building.findFirst.mockResolvedValue(null)
+    const r = await generateAnnualChargeReport(SOCIETY_ID, BUILDING_ID, 2024)
+    expect(r).toEqual({ success: false, error: "Immeuble introuvable" })
+  })
+
+  it("bail d'habitation : la taxe foncière est exclue et signalée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.charge.findMany.mockResolvedValue([
+      { ...makeCharge(), categoryId: "tf", amount: 900, category: { ...makeCharge().category, id: "tf", name: "Taxe foncière" } },
+    ] as never)
+    prismaMock.lease.findMany.mockResolvedValue([{ ...makeLease(), leaseType: "HABITATION" }] as never)
+    prismaMock.chargeRegularization.upsert.mockResolvedValue({} as never)
+    const r = await generateAnnualChargeReport(SOCIETY_ID, BUILDING_ID, 2024)
+    expect(r.success).toBe(true)
+    expect(r.data?.warnings[0]).toContain("taxe foncière n'est pas récupérable")
+    expect(prismaMock.chargeRegularization.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ totalCharges: 0 }),
+    }))
+  })
+})
+
 // ─── autoRegularizeCharges ────────────────────────────────────────────────────
 
 describe("autoRegularizeCharges", () => {
@@ -1060,9 +1173,11 @@ describe("autoRegularizeCharges", () => {
     prismaMock.lease.findMany.mockResolvedValue([
       {
         ...makeLease(),
-        chargeProvisions: [{ monthlyAmount: 50, startDate: new Date("2024-01-01"), endDate: null }],
+        chargeProvisions: [{ label: "Provision sur charges" }],
       },
     ] as never)
+    // 12 × 50 € appelés = 600 €
+    prismaMock.invoice.findMany.mockResolvedValue([makeCalledInvoice(600, "2024-01-01", "2024-12-31")] as never)
     prismaMock.chargeRegularization.upsert.mockResolvedValue({} as never)
 
     const r = await autoRegularizeCharges(SOCIETY_ID, validInput)
@@ -1080,14 +1195,20 @@ describe("autoRegularizeCharges", () => {
     )
   })
 
-  it("proratise chaque provision sur sa propre période de validité", async () => {
+  it("retient les provisions réellement appelées, pas la provision configurée", async () => {
     mockAuthSession(UserRole.COMPTABLE)
     prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
     prismaMock.lease.findMany.mockResolvedValue([
       {
         ...makeLease(),
-        chargeProvisions: [{ monthlyAmount: 100, startDate: new Date("2024-07-01"), endDate: new Date("2024-12-31") }],
+        // Provision configurée aujourd'hui à 300 €/mois : sans effet sur le calcul.
+        chargeProvisions: [{ label: "Provision sur charges" }],
       },
+    ] as never)
+    // Deux semestres appelés à 300 € chacun = 600 €
+    prismaMock.invoice.findMany.mockResolvedValue([
+      makeCalledInvoice(300, "2024-01-01", "2024-06-30"),
+      makeCalledInvoice(300, "2024-07-01", "2024-12-31"),
     ] as never)
     prismaMock.chargeRegularization.upsert.mockResolvedValue({} as never)
 
@@ -1119,9 +1240,10 @@ describe("autoRegularizeCharges", () => {
       {
         ...makeLease(),
         startDate: new Date("2024-07-01"),
-        chargeProvisions: [{ monthlyAmount: 100, startDate: new Date("2024-07-01"), endDate: null }],
+        chargeProvisions: [{ label: "Provision sur charges" }],
       },
     ] as never)
+    prismaMock.invoice.findMany.mockResolvedValue([makeCalledInvoice(600, "2024-07-01", "2024-12-31")] as never)
     prismaMock.chargeRegularization.upsert.mockResolvedValue({} as never)
 
     const r = await autoRegularizeCharges(SOCIETY_ID, validInput)
@@ -1153,16 +1275,22 @@ describe("autoRegularizeCharges", () => {
         category: { name: "Entretien", nature: "RECUPERABLE", recoverableRate: 100, allocationMethod: "SURFACE", allocationKeys: [] },
       },
     ] as never)
+    prismaMock.lot.findMany.mockResolvedValue([
+      { ...makeLot(), id: "lot-small", area: 25 },
+      { ...makeLot(), id: "lot-large", area: 75 },
+    ] as never)
     prismaMock.lease.findMany.mockResolvedValue([
       {
         ...makeLease(),
         id: "lease-small",
+        lotId: "lot-small",
         lot: { ...makeLot(), id: "lot-small", area: 25, commonShares: 100, number: "A101" },
         chargeProvisions: [],
       },
       {
         ...makeLease(),
         id: "lease-large",
+        lotId: "lot-large",
         lot: { ...makeLot(), id: "lot-large", area: 75, commonShares: 100, number: "A102" },
         chargeProvisions: [],
       },
@@ -1239,6 +1367,7 @@ describe("autoRegularizeCharges", () => {
   it("commonShares 0 et surface 0 → fallback par nombre de lots", async () => {
     mockAuthSession(UserRole.COMPTABLE)
     prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
+    prismaMock.lot.findMany.mockResolvedValue([{ ...makeLot(), area: 0, commonShares: 0 }] as never)
     prismaMock.lease.findMany.mockResolvedValue([{
       ...makeLease(),
       lot: { ...makeLease().lot, area: 0, commonShares: 0 },
@@ -1698,6 +1827,7 @@ describe("generateAnnualChargeReport — branches dates bail et provisions", () 
       {
         ...makeLease(),
         id: "lease-2",
+        lotId: "lot-2",
         lot: { ...makeLot(), id: "lot-2", commonShares: null, area: 60, building: { id: BUILDING_ID } },
         chargeProvisions: [],
       },

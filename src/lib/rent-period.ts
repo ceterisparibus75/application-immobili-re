@@ -155,11 +155,17 @@ export function computeRevisionProrata(
   vatRate: number,
   lotLabel: string,
   periodLabel: string,
-  separator: string = "—"
+  separator: string = "—",
+  occupiedRange?: { start: Date; end: Date } | null
 ): RevisionProrataResult | null {
   if (!revisions || revisions.length === 0) return null;
-  const startDay = toParisDay(periodStart).getTime();
-  const endDay = toParisDay(periodEnd).getTime();
+  // Sous-période réellement occupée (entrée / sortie en cours de période) :
+  // les jours avant / après révision sont comptés dans cette plage, rapportés
+  // au nombre de jours de la période ENTIÈRE.
+  const rangeStart = occupiedRange?.start ?? periodStart;
+  const rangeEnd = occupiedRange?.end ?? periodEnd;
+  const startDay = toParisDay(rangeStart).getTime();
+  const endDay = toParisDay(rangeEnd).getTime();
   const revision = [...revisions]
     .filter((r) => {
       const t = toParisDay(new Date(r.effectiveDate)).getTime();
@@ -171,8 +177,8 @@ export function computeRevisionProrata(
 
   const effectiveDate = new Date(revision.effectiveDate);
   const totalDays = parisDaysBetween(periodStart, periodEnd) + 1;
-  const daysBefore = parisDaysBetween(periodStart, effectiveDate);
-  const daysAfter = totalDays - daysBefore;
+  const daysBefore = parisDaysBetween(rangeStart, effectiveDate);
+  const daysAfter = parisDaysBetween(effectiveDate, rangeEnd) + 1;
 
   if (daysBefore <= 0 || daysAfter <= 0) return null;
 
@@ -231,3 +237,171 @@ export const validatedRevisionsSelect = {
   orderBy: { effectiveDate: "asc" as const },
   select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
 };
+
+// ─── Occupation réelle et prorata d'entrée / de sortie ─────────────────────
+//
+// Les périodes de facturation sont calées sur le calendrier (mois, trimestre
+// civil, semestre, année ou cycle annuel ancré). Un bail qui commence ou se
+// termine en cours de période ne doit loyer ET provisions que pour les jours
+// réellement occupés, quelle que soit la périodicité.
+
+export type LeaseOccupancyLike = {
+  startDate: Date;
+  entryDate?: Date | null;
+  endDate?: Date | null;
+  exitDate?: Date | null;
+  status?: string | null;
+};
+
+/** Premier jour d'occupation : prise en jouissance, à défaut date d'effet du bail. */
+export function leaseOccupancyStart(lease: LeaseOccupancyLike): Date {
+  return toParisDay(new Date(lease.entryDate ?? lease.startDate));
+}
+
+/**
+ * Dernier jour d'occupation, ou `null` si le bail court toujours.
+ *
+ * La date de sortie effective prime. À défaut, la date de fin n'est retenue
+ * que si le bail est réellement résilié : un bail arrivé à son terme sans
+ * congé se poursuit par tacite reconduction (art. 10 loi n° 89-462,
+ * art. L145-9 C. com.) et le lot reste occupé.
+ */
+export function leaseOccupancyEnd(lease: LeaseOccupancyLike): Date | null {
+  if (lease.exitDate) return toParisDay(new Date(lease.exitDate));
+  if (lease.status === "RESILIE" && lease.endDate) return toParisDay(new Date(lease.endDate));
+  return null;
+}
+
+export type PeriodOccupancy = {
+  /** Premier jour occupé dans la période (null si aucun). */
+  occupiedStart: Date | null;
+  /** Dernier jour occupé dans la période (null si aucun). */
+  occupiedEnd: Date | null;
+  occupiedDays: number;
+  totalDays: number;
+  /** occupiedDays / totalDays (0 à 1). */
+  factor: number;
+};
+
+/** Jours réellement occupés d'une période (bornes incluses, jours Europe/Paris). */
+export function computePeriodOccupancy(
+  periodStart: Date,
+  periodEnd: Date,
+  occupancyStart: Date,
+  occupancyEnd: Date | null
+): PeriodOccupancy {
+  const pStart = toParisDay(periodStart);
+  const pEnd = toParisDay(periodEnd);
+  const totalDays = Math.max(0, parisDaysBetween(pStart, pEnd) + 1);
+  const oStart = toParisDay(occupancyStart);
+  const start = oStart > pStart ? oStart : pStart;
+  const oEnd = occupancyEnd ? toParisDay(occupancyEnd) : null;
+  const end = oEnd && oEnd < pEnd ? oEnd : pEnd;
+  const occupiedDays = end >= start ? parisDaysBetween(start, end) + 1 : 0;
+  if (occupiedDays === 0 || totalDays === 0) {
+    return { occupiedStart: null, occupiedEnd: null, occupiedDays: 0, totalDays, factor: 0 };
+  }
+  return { occupiedStart: start, occupiedEnd: end, occupiedDays, totalDays, factor: occupiedDays / totalDays };
+}
+
+/**
+ * Premier jour payant après la franchise de loyer (`rentFreeMonths`, mois
+ * éventuellement décimal) : mois entiers ajoutés à la date d'occupation, puis
+ * la fraction convertie en jours du mois suivant.
+ */
+export function firstPaidDay(occupancyStart: Date, rentFreeMonths: number): Date {
+  const start = toParisDay(occupancyStart);
+  if (!rentFreeMonths || rentFreeMonths <= 0) return start;
+  const whole = Math.floor(rentFreeMonths);
+  const frac = rentFreeMonths - whole;
+  const afterWhole = new Date(start.getFullYear(), start.getMonth() + whole, start.getDate());
+  if (frac <= 0) return afterWhole;
+  const daysInMonth = new Date(afterWhole.getFullYear(), afterWhole.getMonth() + 1, 0).getDate();
+  return new Date(afterWhole.getFullYear(), afterWhole.getMonth(), afterWhole.getDate() + Math.round(frac * daysInMonth));
+}
+
+export type ProratedPeriodRentInput = {
+  periodStart: Date;
+  periodEnd: Date;
+  lease: LeaseOccupancyLike & {
+    currentRentHT: number;
+    progressiveRent: unknown;
+    rentFreeMonths?: number | null;
+    rentSteps?: RentStepLike[] | null;
+    rentRevisions?: ValidatedRevisionLike[] | null;
+  };
+};
+
+export type ProratedPeriodRent = {
+  /** Loyer HT dû pour la période (prorata d'occupation et franchise appliqués). */
+  rentHT: number;
+  /** Loyer de référence d'une période pleine (avant prorata). */
+  fullPeriodRentHT: number;
+  occupancy: PeriodOccupancy;
+  /** Jours payants (occupés hors franchise). */
+  paidDays: number;
+  /** Premier jour payant de la période (null si aucun). */
+  paidStart: Date | null;
+  /** Mentions à ajouter au libellé de la ligne de loyer. */
+  prorataLabel: string;
+};
+
+/**
+ * Loyer d'une période, proratisé aux jours réellement occupés (entrée et
+ * sortie en cours de période) et à la franchise, pour toute périodicité.
+ *
+ * Exemple : bail trimestriel de 3 000 € entré le 15/02/2026, période civile
+ * T1 (01/01–31/03 = 90 j.) → 45 j. occupés → 3 000 × 45 / 90 = 1 500 €.
+ *
+ * Les provisions sur charges suivent `occupancy.factor` (la franchise ne
+ * porte que sur le loyer).
+ */
+export function computeProratedPeriodRent({ periodStart, periodEnd, lease }: ProratedPeriodRentInput): ProratedPeriodRent {
+  const occupancy = computePeriodOccupancy(periodStart, periodEnd, leaseOccupancyStart(lease), leaseOccupancyEnd(lease));
+  const rentFreeMonths = lease.rentFreeMonths ?? 0;
+  if (occupancy.occupiedDays === 0 || !occupancy.occupiedStart || !occupancy.occupiedEnd) {
+    return { rentHT: 0, fullPeriodRentHT: 0, occupancy, paidDays: 0, paidStart: null, prorataLabel: "" };
+  }
+
+  const paidFrom = firstPaidDay(leaseOccupancyStart(lease), rentFreeMonths);
+  const paidStart = paidFrom > occupancy.occupiedStart ? paidFrom : occupancy.occupiedStart;
+  const paidDays = paidStart <= occupancy.occupiedEnd ? parisDaysBetween(paidStart, occupancy.occupiedEnd) + 1 : 0;
+  const freeDays = occupancy.occupiedDays - paidDays;
+
+  let label = "";
+  if (occupancy.occupiedDays < occupancy.totalDays) {
+    label += ` (prorata ${occupancy.occupiedDays}/${occupancy.totalDays} j.)`;
+  }
+  if (freeDays > 0) {
+    label += ` (franchise ${freeDays}/${occupancy.totalDays} j.)`;
+  }
+
+  if (paidDays === 0) {
+    return { rentHT: 0, fullPeriodRentHT: 0, occupancy, paidDays, paidStart: null, prorataLabel: label };
+  }
+
+  // Loyer en vigueur au premier jour payant de la période (paliers, loyer
+  // progressif, chaîne des révisions).
+  const fullPeriodRentHT = computeRentForPeriod(
+    lease.startDate,
+    lease.currentRentHT,
+    lease.progressiveRent,
+    rentFreeMonths,
+    lease.rentSteps,
+    lease.entryDate,
+    paidStart,
+    lease.rentRevisions
+  );
+  const rentHT = paidDays === occupancy.totalDays
+    ? fullPeriodRentHT
+    : Math.round((fullPeriodRentHT * paidDays / occupancy.totalDays) * 100) / 100;
+
+  return { rentHT, fullPeriodRentHT, occupancy, paidDays, paidStart, prorataLabel: label };
+}
+
+/** Provision d'une période (mensualité × nombre de mois) au prorata des jours occupés. */
+export function proratedProvisionHT(monthlyAmount: number, monthsInPeriod: number, occupancy: PeriodOccupancy): number {
+  const full = monthlyAmount * monthsInPeriod;
+  if (occupancy.factor >= 1) return full;
+  return Math.round(full * occupancy.factor * 100) / 100;
+}

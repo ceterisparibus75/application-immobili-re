@@ -1,4 +1,4 @@
-﻿import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -30,6 +30,8 @@ const baseRegularization = {
   lease: {
     id: "lease-1",
     tenantId: "tenant-1",
+    vatApplicable: false,
+    vatRate: 20,
     lot: { id: "lot-1", building: { id: "building-1" } },
   },
 };
@@ -63,14 +65,15 @@ describe("generateInvoiceFromRegularization", () => {
     expect(result.error).toContain("finalis");
   });
 
-  it("retourne une erreur si le solde est negatif ou nul", async () => {
+  it("retourne une erreur si le solde est nul", async () => {
     prismaMock.chargeRegularization.findFirst.mockResolvedValue({
       ...baseRegularization,
-      balance: -100,
+      balance: 0,
     } as never);
     const result = await generateInvoiceFromRegularization("soc-1", "reg-1");
     expect(result.success).toBe(false);
     expect(result.error).toContain("solde");
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur si une facture de regularisation existe deja pour ce bail et cette periode", async () => {
@@ -151,5 +154,72 @@ describe("generateInvoiceFromRegularization", () => {
         }),
       })
     );
+  });
+
+  it("bail soumis à TVA : la régularisation suit le régime du loyer (400 € HT + 20 % = 480 € TTC)", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({
+      ...baseRegularization,
+      lease: { ...baseRegularization.lease, vatApplicable: true, vatRate: 20 },
+    } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.create.mockResolvedValue({ id: "invoice-new" } as never);
+
+    const result = await generateInvoiceFromRegularization("soc-1", "reg-1");
+
+    expect(result.success).toBe(true);
+    expect(prismaMock.invoice.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        invoiceType: "REGULARISATION_CHARGES",
+        totalHT: 400,
+        totalVAT: 80,
+        totalTTC: 480,
+        lines: { create: [expect.objectContaining({ vatRate: 20, totalHT: 400, totalVAT: 80, totalTTC: 480 })] },
+      }),
+    }));
+  });
+
+  it("solde négatif : crée un avoir brouillon sans numéro pour rembourser le trop-perçu", async () => {
+    // Provisions appelées 1 350 € HT, charges réelles 1 200 € → −150 € HT ; TVA 20 % → −180 € TTC
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({
+      ...baseRegularization,
+      totalProvisions: 1350,
+      balance: -150,
+      lease: { ...baseRegularization.lease, vatApplicable: true, vatRate: 20 },
+    } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.create.mockResolvedValue({ id: "avoir-new" } as never);
+
+    const result = await generateInvoiceFromRegularization("soc-1", "reg-1");
+
+    expect(result).toEqual({ success: true, data: { invoiceId: "avoir-new", invoiceType: "AVOIR" } });
+    const call = prismaMock.invoice.create.mock.calls[0]![0] as { data: Record<string, unknown> };
+    expect(call.data).toEqual(expect.objectContaining({
+      invoiceType: "AVOIR",
+      status: "BROUILLON",
+      leaseId: "lease-1",
+      tenantId: "tenant-1",
+      totalHT: -150,
+      totalVAT: -30,
+      totalTTC: -180,
+      periodStart: baseRegularization.periodStart,
+      periodEnd: baseRegularization.periodEnd,
+    }));
+    expect(call.data).not.toHaveProperty("invoiceNumber");
+    expect(call.data).not.toHaveProperty("creditNoteForId");
+    expect(String(call.data.note)).toMatch(/^Régularisation des charges 2024/);
+    expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ event: "REGULARISATION_CREDIT_NOTE_GENERATED", invoiceType: "AVOIR" }),
+    }));
+  });
+
+  it("refuse un second avoir de régularisation pour la même période", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({ ...baseRegularization, balance: -150 } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue({ id: "avoir-existant", invoiceType: "AVOIR" } as never);
+
+    const result = await generateInvoiceFromRegularization("soc-1", "reg-1");
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("avoir de régularisation existe déjà");
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 });
