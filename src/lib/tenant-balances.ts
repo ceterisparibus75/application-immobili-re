@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
+import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 
 /**
  * Calculs de solde locataire SANS contrôle d'accès.
@@ -19,7 +20,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
 
   // Chargement batch — invoices (avec payments détaillés pour dédup echo) et
   // adjustments (avec info réconciliation).
-  const [invoices, adjustments] = await Promise.all([
+  const [allInvoices, adjustments] = await Promise.all([
     prisma.invoice.findMany({
       where: {
         societyId,
@@ -32,6 +33,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
         tenantId: true,
         totalTTC: true,
         invoiceType: true,
+        creditNoteFor: { select: { status: true } },
         payments: {
           select: { id: true, amount: true, method: true, reference: true },
         },
@@ -46,6 +48,8 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
       },
     }),
   ]);
+
+  const invoices = (allInvoices ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
 
   // BankReconciliation → BankTransaction pour chaque tenant : on retrouve le
   // tenantId via payment.invoiceId → invoice.tenantId.
@@ -204,6 +208,7 @@ export async function computeInvoicePreviousBalance(
         id: true,
         totalTTC: true,
         invoiceType: true,
+        creditNoteFor: { select: { status: true } },
         payments: {
           select: { id: true, amount: true, method: true, reference: true },
         },
@@ -218,7 +223,7 @@ export async function computeInvoicePreviousBalance(
       },
     }),
   ]);
-  const invoices = invoicesRaw ?? [];
+  const invoices = (invoicesRaw ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
   const adjustments = adjustmentsRaw ?? [];
 
   // Adjustments comptés au signe brut (débits/crédits nets).

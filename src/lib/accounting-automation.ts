@@ -23,22 +23,27 @@ function roundCents(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+type AccountFallbackDefinition = { code: string; label: string; type: string };
+
+/**
+ * Retrouve le compte de la société par préfixes, dans l'ordre de priorité
+ * donné (le premier préfixe qui trouve un compte actif l'emporte), sinon crée
+ * le compte de repli.
+ */
 async function ensureAccount(
   tx: AccountingClient,
   societyId: string,
   candidates: string[],
-  fallback: { code: string; label: string; type: string }
+  fallback: AccountFallbackDefinition
 ): Promise<AccountingAccountRef> {
-  const existing = await tx.accountingAccount.findFirst({
-    where: {
-      societyId,
-      isActive: true,
-      OR: candidates.map((code) => ({ code: { startsWith: code } })),
-    },
-    select: { id: true, code: true, label: true },
-    orderBy: { code: "asc" },
-  });
-  if (existing) return existing;
+  for (const code of candidates) {
+    const existing = await tx.accountingAccount.findFirst({
+      where: { societyId, isActive: true, code: { startsWith: code } },
+      select: { id: true, code: true, label: true },
+      orderBy: { code: "asc" },
+    });
+    if (existing) return existing;
+  }
 
   return tx.accountingAccount.upsert({
     where: { societyId_code: { societyId, code: fallback.code } },
@@ -54,24 +59,152 @@ async function ensureAccount(
   });
 }
 
-async function resolveRevenueAccount(
+/** Nature comptable d'une ligne de facture client. */
+export type InvoiceLineNature =
+  | "LOYER_HABITATION"
+  | "LOYER_COMMERCIAL"
+  | "LOYER_PARKING"
+  | "LOYER_DIVERS"
+  | "CHARGES"
+  | "DEPOT_GARANTIE";
+
+/**
+ * Comptes par nature de ligne. Les codes suivent le plan comptable immobilier
+ * par défaut (`initDefaultChartOfAccounts`, src/actions/accounting-import.ts) :
+ * 706100 / 706200 / 706300 / 706400 pour les loyers, 165000 pour les dépôts
+ * de garantie (dette envers le locataire, jamais un produit).
+ *
+ * Provisions et régularisations de charges : produit 708100 « Charges
+ * locatives refacturées » (même compte que le rapprochement bancaire par
+ * catégorie, accounting-category-mapping.ts) ; une société qui a gardé le
+ * 706500 « Refacturation de charges locatives » du plan par défaut l'utilise.
+ * Le plan de l'application n'a pas de compte 419 de provisions reçues : la
+ * régularisation annuelle est facturée (ou remboursée par avoir) et passe par
+ * ce même compte de produit.
+ */
+export const INVOICE_LINE_ACCOUNTS: Record<
+  InvoiceLineNature,
+  { prefixes: string[]; fallback: AccountFallbackDefinition }
+> = {
+  LOYER_HABITATION: {
+    prefixes: ["7061"],
+    fallback: { code: "706100", label: "Loyers - Locaux d'habitation", type: "7" },
+  },
+  LOYER_COMMERCIAL: {
+    prefixes: ["7062"],
+    fallback: { code: "706200", label: "Loyers - Locaux commerciaux et professionnels", type: "7" },
+  },
+  LOYER_PARKING: {
+    prefixes: ["7063"],
+    fallback: { code: "706300", label: "Loyers - Parkings et garages", type: "7" },
+  },
+  LOYER_DIVERS: {
+    prefixes: ["7064"],
+    fallback: { code: "706400", label: "Loyers - Terrains et locaux divers", type: "7" },
+  },
+  CHARGES: {
+    prefixes: ["7081", "706500"],
+    fallback: { code: "708100", label: "Charges locatives refacturees", type: "7" },
+  },
+  DEPOT_GARANTIE: {
+    prefixes: ["165"],
+    fallback: { code: "165000", label: "Depots et cautionnements recus", type: "1" },
+  },
+};
+
+const COMMERCIAL_LEASE_TYPES = new Set([
+  "COMMERCIAL_369",
+  "DEROGATOIRE",
+  "PRECAIRE",
+  "BAIL_PROFESSIONNEL",
+]);
+const COMMERCIAL_DESTINATIONS = new Set([
+  "BUREAU",
+  "COMMERCE",
+  "ACTIVITE",
+  "ENTREPOT",
+  "INDUSTRIEL",
+  "PROFESSIONNEL",
+  "HOTELLERIE",
+  "EQUIPEMENT",
+]);
+const LAND_DESTINATIONS = new Set(["TERRAIN", "AGRICOLE"]);
+
+type LeaseNatureInput = { leaseType: string | null; destination: string | null } | null;
+
+/** Nature du loyer selon le bail : type de bail d'abord, destination ensuite. */
+export function rentNatureForLease(lease: LeaseNatureInput): InvoiceLineNature {
+  if (!lease) return "LOYER_HABITATION";
+  if (lease.leaseType && COMMERCIAL_LEASE_TYPES.has(lease.leaseType)) return "LOYER_COMMERCIAL";
+  if (lease.leaseType === "RURAL") return "LOYER_DIVERS";
+  if (lease.destination === "PARKING") return "LOYER_PARKING";
+  if (lease.destination && LAND_DESTINATIONS.has(lease.destination)) return "LOYER_DIVERS";
+  if (lease.destination && COMMERCIAL_DESTINATIONS.has(lease.destination)) return "LOYER_COMMERCIAL";
+  return "LOYER_HABITATION";
+}
+
+function normalizeLabel(label: string): string {
+  return label
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+}
+
+const DEPOSIT_LABEL = /\b(depot de garantie|depot garantie|cautionnement)\b/;
+const RENT_LABEL = /^(avoir\s*:\s*)?loyers?\b/;
+const CHARGES_LABEL =
+  /\b(charges?|provisions?|regularisation|teom|ordures menageres|eau|chauffage|ascenseur|gardiennage)\b/;
+
+/**
+ * Nature d'une ligne de facture : le type de la facture (ou de la facture
+ * d'origine pour un avoir) prime, puis le libellé de la ligne. Les lignes de
+ * loyer sont générées avec un libellé « Loyer … », les provisions avec le
+ * libellé de la provision du bail (« Provision sur charges … »).
+ */
+export function classifyInvoiceLine(input: {
+  label: string;
+  invoiceType: string;
+  originInvoiceType?: string | null;
+  lease: LeaseNatureInput;
+}): InvoiceLineNature {
+  const effectiveType =
+    input.invoiceType === "AVOIR" && input.originInvoiceType
+      ? input.originInvoiceType
+      : input.invoiceType;
+  const label = normalizeLabel(input.label);
+
+  if (effectiveType === "DEPOT_DE_GARANTIE" || DEPOSIT_LABEL.test(label)) return "DEPOT_GARANTIE";
+  if (effectiveType === "REGULARISATION_CHARGES") return "CHARGES";
+  if (RENT_LABEL.test(label)) return rentNatureForLease(input.lease);
+  if (CHARGES_LABEL.test(label)) return "CHARGES";
+  if (effectiveType === "REFACTURATION") return "CHARGES";
+  return rentNatureForLease(input.lease);
+}
+
+async function resolveLineAccount(
   tx: AccountingClient,
   societyId: string,
-  accountingAccountCode: string | null
+  accountingAccountCode: string | null,
+  nature: InvoiceLineNature
 ): Promise<AccountingAccountRef> {
-  if (accountingAccountCode) {
+  // Un compte saisi sur la ligne prime toujours ; s'il n'existe pas encore
+  // dans le plan de la société, il est créé (code numérique uniquement).
+  const forcedCode = accountingAccountCode?.trim();
+  if (forcedCode && /^\d{3,}$/.test(forcedCode)) {
     const account = await tx.accountingAccount.findUnique({
-      where: { societyId_code: { societyId, code: accountingAccountCode } },
+      where: { societyId_code: { societyId, code: forcedCode } },
       select: { id: true, code: true, label: true },
     });
     if (account) return account;
+    return ensureAccount(tx, societyId, [], {
+      code: forcedCode,
+      label: `Compte ${forcedCode}`,
+      type: forcedCode.charAt(0),
+    });
   }
 
-  return ensureAccount(tx, societyId, ["706", "70"], {
-    code: "706100",
-    label: "Loyers - Locaux d'habitation",
-    type: "7",
-  });
+  const target = INVOICE_LINE_ACCOUNTS[nature];
+  return ensureAccount(tx, societyId, target.prefixes, target.fallback);
 }
 
 function pushGroupedLine(lines: JournalLineInput[], next: JournalLineInput): void {
@@ -115,6 +248,8 @@ export async function createCustomerInvoiceJournalEntry(
       issueDate: true,
       totalTTC: true,
       totalVAT: true,
+      lease: { select: { leaseType: true, destination: true } },
+      creditNoteFor: { select: { invoiceType: true } },
       tenant: {
         select: {
           firstName: true,
@@ -172,10 +307,20 @@ export async function createCustomerInvoiceJournalEntry(
   });
 
   for (const invoiceLine of invoice.lines) {
-    const revenueAccount = await resolveRevenueAccount(
+    // Ventilation par nature (anomalie B3, audit du 14/12/2026) : loyer
+    // d'habitation / commercial, charges refacturées, dépôt de garantie en
+    // dette 165 — tout partait auparavant en 706100.
+    const nature = classifyInvoiceLine({
+      label: invoiceLine.label,
+      invoiceType: invoice.invoiceType,
+      originInvoiceType: invoice.creditNoteFor?.invoiceType ?? null,
+      lease: invoice.lease ?? null,
+    });
+    const revenueAccount = await resolveLineAccount(
       tx,
       societyId,
-      invoiceLine.accountingAccountCode
+      invoiceLine.accountingAccountCode,
+      nature
     );
     const amountHT = Math.abs(roundCents(invoiceLine.totalHT));
     pushGroupedLine(lines, {

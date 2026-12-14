@@ -9,6 +9,7 @@ import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { computeTenantBalances } from "@/lib/tenant-balances";
+import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 
 /**
  * Calcule le solde d'un locataire (montant dû).
@@ -335,7 +336,7 @@ export async function getTenantAccountStatement(
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return null;
 
-  const [invoices, adjustments] = await Promise.all([
+  const [allInvoices, adjustments] = await Promise.all([
     prisma.invoice.findMany({
       where: {
         societyId,
@@ -354,6 +355,7 @@ export async function getTenantAccountStatement(
         totalHT: true,
         totalVAT: true,
         totalTTC: true,
+        creditNoteFor: { select: { status: true } },
         payments: {
           select: {
             id: true,
@@ -388,6 +390,10 @@ export async function getTenantAccountStatement(
       orderBy: { dueDate: "desc" },
     }),
   ]);
+
+  // Avoir d'une facture annulée : la paire est neutre, l'avoir n'est ni
+  // affiché ni compté (sinon crédit fantôme — anomalie B16).
+  const invoices = allInvoices.filter((inv) => !isNeutralizedCreditNote(inv));
 
   // Charger les transactions bancaires liées aux reprises rapprochées pour
   // afficher la ligne "Paiement reprise" dans le compte locataire et calculer

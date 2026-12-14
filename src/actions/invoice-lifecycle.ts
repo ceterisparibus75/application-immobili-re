@@ -542,79 +542,33 @@ export async function validateBatchInvoices(
 }
 
 /**
- * Annule une facture. Génère automatiquement un avoir si la facture a déjà été envoyée.
+ * Annule un BROUILLON (jamais numéroté, sans écriture comptable).
+ *
+ * Une facture validée ne s'annule pas : elle est numérotée et comptabilisée,
+ * seul un avoir (createCreditNote) la neutralise (anomalie B16, audit du
+ * 14/12/2026). L'ancienne branche « annulation + avoir automatique » passait
+ * la facture en ANNULEE — exclue des soldes — alors que son avoir restait
+ * compté : crédit fantôme au compte du locataire.
  */
 export async function cancelInvoice(
   societyId: string,
   invoiceId: string,
   reason?: string
-): Promise<ActionResult<{ id: string; creditNoteId?: string }>> {
+): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
-      include: { lines: true, creditNotes: true },
+      select: { id: true, status: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (invoice.status === "ANNULEE") return { success: false, error: "Facture déjà annulée" };
-    if (invoice.status === "PAYE") return { success: false, error: "Impossible d'annuler une facture payée" };
-    if (invoice.creditNotes.length > 0) return { success: false, error: "Un avoir existe déjà pour cette facture" };
-
-    let creditNoteId: string | undefined;
-
-    const needsCreditNote = ["ENVOYEE", "EN_ATTENTE", "PARTIELLEMENT_PAYE", "EN_RETARD", "RELANCEE", "LITIGIEUX"].includes(invoice.status);
-
-    if (needsCreditNote) {
-      const creditNote = await prisma.$transaction(async (tx) => {
-        const invoiceNumber = await getNextCreditNoteNumber(societyId, tx);
-        return tx.invoice.create({
-          data: {
-            societyId,
-            tenantId: invoice.tenantId,
-            leaseId: invoice.leaseId,
-            invoiceNumber,
-            invoiceType: "AVOIR",
-            status: "VALIDEE",
-            issueDate: new Date(),
-            dueDate: new Date(),
-            periodStart: invoice.periodStart,
-            periodEnd: invoice.periodEnd,
-            totalHT: -invoice.totalHT,
-            totalVAT: -invoice.totalVAT,
-            totalTTC: -invoice.totalTTC,
-            creditNoteForId: invoiceId,
-            validatedAt: new Date(),
-            lines: {
-              create: invoice.lines.map((line) => ({
-                label: `Avoir : ${line.label}`,
-                quantity: line.quantity,
-                unitPrice: -line.unitPrice,
-                vatRate: line.vatRate,
-                totalHT: -line.totalHT,
-                totalVAT: -line.totalVAT,
-                totalTTC: -line.totalTTC,
-              })),
-            },
-          },
-        });
-      });
-      creditNoteId = creditNote.id;
-
-      // Contre-passation comptable : createCustomerInvoiceJournalEntry
-      // detecte invoiceType === "AVOIR" (ou totalTTC < 0) et inverse les comptes
-      // 411 / 70x / 4457 par rapport a la facture originale. Non bloquant :
-      // si l'ecriture echoue on garde l'avoir en DB pour conserver la tracabilite
-      // (le gestionnaire pourra creer manuellement l'OD si besoin).
-      await createCustomerInvoiceJournalEntry(prisma, societyId, creditNote.id).catch(
-        (err) => {
-          console.error(
-            "[cancelInvoice] Contre-passation comptable echouee pour l'avoir",
-            creditNote.id,
-            err
-          );
-        }
-      );
+    if (invoice.status !== "BROUILLON") {
+      return {
+        success: false,
+        error: "Une facture validée ne peut pas être annulée : émettez un avoir",
+      };
     }
 
     await prisma.invoice.update({
@@ -628,12 +582,12 @@ export async function cancelInvoice(
       action: "UPDATE",
       entity: "Invoice",
       entityId: invoiceId,
-      details: { transition: `${invoice.status} → ANNULEE`, reason, creditNoteId },
+      details: { transition: "BROUILLON → ANNULEE", reason },
     });
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
-    return { success: true, data: { id: invoiceId, creditNoteId } };
+    return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

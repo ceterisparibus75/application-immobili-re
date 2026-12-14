@@ -22,6 +22,9 @@ export type AccountingJournalClient = Pick<
   "accountingAccount" | "bankTransaction" | "fiscalYear" | "journalEntry"
 >;
 
+export type PaymentReconciliationJournalClient = AccountingJournalClient &
+  Pick<Prisma.TransactionClient, "journalEntryLine">;
+
 export type BankJournalTransaction = {
   id: string;
   bankAccountId: string;
@@ -405,6 +408,120 @@ export async function createBankJournalEntryForTransaction(
   return entry.id;
 }
 
+/**
+ * Rapprochement impossible sans doublon d'écriture de banque : la transaction
+ * porte déjà une écriture validée (ou d'un exercice clos) et le paiement a sa
+ * propre écriture d'encaissement.
+ */
+export class BankEntryConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BankEntryConflictError";
+  }
+}
+
+/** Écriture d'encaissement propre à un paiement saisi à la main (recordPayment). */
+export async function findOwnPaymentJournalEntry(
+  client: Pick<Prisma.TransactionClient, "journalEntry">,
+  societyId: string,
+  paymentId: string
+) {
+  return client.journalEntry.findFirst({
+    where: { societyId, reference: `payment:${paymentId}` },
+    select: { id: true, status: true, isValidated: true },
+  });
+}
+
+/**
+ * Écriture BQUE à rattacher à une transaction bancaire rapprochée d'un
+ * paiement locataire — une seule écriture 512 par mouvement de trésorerie
+ * (anomalie B2, audit du 14/12/2026).
+ *
+ * - Le paiement a été saisi à la main (recordPayment) : il a déjà son écriture
+ *   512/411 (`payment:<id>`). Elle est rattachée à la transaction au lieu d'en
+ *   créer une seconde ; tant qu'elle est en brouillon, sa ligne 512 est portée
+ *   sur le compte 512 de la banque de la transaction. Si la transaction avait
+ *   déjà une écriture générée (brouillon), celle-ci est supprimée ; si elle est
+ *   validée, le rapprochement est refusé (BankEntryConflictError).
+ * - Le paiement est créé par le rapprochement (sans écriture propre) :
+ *   l'écriture de la transaction est reprise ou créée, comme avant.
+ */
+export async function resolvePaymentReconciliationJournalEntry(
+  client: PaymentReconciliationJournalClient,
+  societyId: string,
+  transaction: Omit<BankJournalTransaction, "reconciliations">,
+  payment: {
+    id: string;
+    invoice: { isThirdPartyManaged: boolean; managementFeeTTC?: number | null } | null;
+  }
+): Promise<string> {
+  const ownEntry = await findOwnPaymentJournalEntry(client, societyId, payment.id);
+
+  if (!ownEntry) {
+    if (transaction.journalEntryId) return transaction.journalEntryId;
+    return createBankJournalEntryForTransaction(
+      client,
+      societyId,
+      { ...transaction, reconciliations: [{ payment: { invoice: payment.invoice } }] },
+      { linkTransaction: false }
+    );
+  }
+
+  if (transaction.journalEntryId === ownEntry.id) return ownEntry.id;
+
+  const linkedElsewhere = await client.bankTransaction.findFirst({
+    where: { journalEntryId: ownEntry.id, id: { not: transaction.id } },
+    select: { id: true },
+  });
+  if (linkedElsewhere) {
+    throw new BankEntryConflictError(
+      "Ce paiement est déjà rapproché d'une autre transaction bancaire"
+    );
+  }
+
+  if (transaction.journalEntryId) {
+    const transactionEntry = await client.journalEntry.findFirst({
+      where: { id: transaction.journalEntryId, societyId },
+      select: {
+        id: true,
+        status: true,
+        isValidated: true,
+        fiscalYear: { select: { isClosed: true } },
+      },
+    });
+    if (transactionEntry) {
+      if (
+        transactionEntry.isValidated ||
+        transactionEntry.status !== "BROUILLON" ||
+        transactionEntry.fiscalYear?.isClosed
+      ) {
+        throw new BankEntryConflictError(
+          "La transaction a déjà une écriture de banque validée et le paiement a sa propre écriture d'encaissement : contre-passez l'une des deux avant de rapprocher"
+        );
+      }
+      await client.bankTransaction.update({
+        where: { id: transaction.id },
+        data: { journalEntryId: null },
+      });
+      await client.journalEntry.delete({ where: { id: transactionEntry.id } });
+    }
+  }
+
+  if (!ownEntry.isValidated && ownEntry.status === "BROUILLON" && transaction.bankAccount) {
+    const bankAccount = await upsertAccountingAccount(
+      client,
+      societyId,
+      buildBankAccountFallback(transaction.bankAccount)
+    );
+    await client.journalEntryLine.updateMany({
+      where: { journalEntryId: ownEntry.id, account: { code: { startsWith: "512" } } },
+      data: { accountId: bankAccount.id },
+    });
+  }
+
+  return ownEntry.id;
+}
+
 export async function createReconciliationRecord(
   transactionId: string,
   paymentId: string,
@@ -436,17 +553,12 @@ export async function createReconciliationRecord(
           notes: notes ?? null,
         },
       });
-      const journalEntryId = journalContext.transaction.journalEntryId
-        ? journalContext.transaction.journalEntryId
-        : await createBankJournalEntryForTransaction(
-            tx,
-            journalContext.societyId,
-            {
-              ...journalContext.transaction,
-              reconciliations: [{ payment: { invoice: journalContext.payment.invoice } }],
-            },
-            { linkTransaction: false }
-          );
+      const journalEntryId = await resolvePaymentReconciliationJournalEntry(
+        tx,
+        journalContext.societyId,
+        journalContext.transaction,
+        { id: paymentId, invoice: journalContext.payment.invoice }
+      );
       await tx.bankTransaction.update({
         where: { id: transactionId },
         data: { isReconciled: true, journalEntryId },

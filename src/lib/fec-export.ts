@@ -46,6 +46,33 @@ function fmtAmount(n: number): string {
 function sanitize(s: string): string {
   return s.replace(/[\t\r\n]/g, " ").trim();
 }
+
+/**
+ * Code auxiliaire stable d'un locataire (CompAuxNum) : « LOC » + identifiant
+ * du locataire en majuscules. L'identifiant est immuable et unique : le code ne
+ * change jamais d'un export à l'autre et permet le lettrage par locataire du
+ * compte collectif 411 (anomalie B12, audit du 14/12/2026).
+ */
+export function tenantAuxiliaryCode(tenantId: string): string {
+  return `LOC${tenantId.toUpperCase()}`;
+}
+
+function tenantAuxiliaryLabel(tenant: {
+  displayName: string | null;
+  companyName: string | null;
+  firstName: string | null;
+  lastName: string | null;
+}): string {
+  return (
+    tenant.displayName?.trim() ||
+    tenant.companyName?.trim() ||
+    `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() ||
+    "Locataire"
+  );
+}
+
+const INVOICE_REFERENCE = /^invoice:([^:]+):validation$/;
+const PAYMENT_REFERENCE = /^payment:(.+)$/;
 export interface FecOptions {
   fiscalYearId?: string;
   year?: number;
@@ -180,6 +207,13 @@ export async function generateFec(
           auxiliaryProprietaire: { select: { id: true, label: true } },
         },
       },
+      bankTransaction: {
+        select: {
+          reconciliations: {
+            select: { payment: { select: { invoice: { select: { tenantId: true } } } } },
+          },
+        },
+      },
     },
     orderBy: [
       { fecEcritureNum: { sort: "asc", nulls: "last" } },
@@ -187,6 +221,58 @@ export async function generateFec(
       { createdAt: "asc" },
     ],
   });
+
+  // Locataire de chaque écriture, pour les comptes auxiliaires des lignes 411 :
+  // écriture de vente (invoice:<id>:validation), d'encaissement (payment:<id>)
+  // ou de banque rapprochée d'un paiement.
+  const invoiceIdByEntry = new Map<string, string>();
+  const paymentIdByEntry = new Map<string, string>();
+  const tenantIdByEntry = new Map<string, string>();
+  for (const entry of entries) {
+    const invoiceMatch = entry.reference?.match(INVOICE_REFERENCE);
+    const paymentMatch = entry.reference?.match(PAYMENT_REFERENCE);
+    if (invoiceMatch) invoiceIdByEntry.set(entry.id, invoiceMatch[1]);
+    else if (paymentMatch) paymentIdByEntry.set(entry.id, paymentMatch[1]);
+    else {
+      const tenantIds = new Set(
+        (entry.bankTransaction?.reconciliations ?? [])
+          .map((r) => r.payment?.invoice?.tenantId)
+          .filter((id): id is string => Boolean(id))
+      );
+      if (tenantIds.size === 1) tenantIdByEntry.set(entry.id, [...tenantIds][0]);
+    }
+  }
+  const [referencedInvoices, referencedPayments] = await Promise.all([
+    invoiceIdByEntry.size > 0
+      ? prisma.invoice.findMany({
+          where: { societyId, id: { in: [...new Set(invoiceIdByEntry.values())] } },
+          select: { id: true, tenantId: true },
+        })
+      : Promise.resolve([]),
+    paymentIdByEntry.size > 0
+      ? prisma.payment.findMany({
+          where: { id: { in: [...new Set(paymentIdByEntry.values())] }, invoice: { societyId } },
+          select: { id: true, invoice: { select: { tenantId: true } } },
+        })
+      : Promise.resolve([]),
+  ]);
+  const tenantByInvoice = new Map((referencedInvoices ?? []).map((i) => [i.id, i.tenantId]));
+  const tenantByPayment = new Map((referencedPayments ?? []).map((p) => [p.id, p.invoice.tenantId]));
+  for (const [entryId, invoiceId] of invoiceIdByEntry) {
+    const tenantId = tenantByInvoice.get(invoiceId);
+    if (tenantId) tenantIdByEntry.set(entryId, tenantId);
+  }
+  for (const [entryId, paymentId] of paymentIdByEntry) {
+    const tenantId = tenantByPayment.get(paymentId);
+    if (tenantId) tenantIdByEntry.set(entryId, tenantId);
+  }
+  const tenants = tenantIdByEntry.size > 0
+    ? (await prisma.tenant.findMany({
+        where: { societyId, id: { in: [...new Set(tenantIdByEntry.values())] } },
+        select: { id: true, displayName: true, companyName: true, firstName: true, lastName: true },
+      })) ?? []
+    : [];
+  const tenantById = new Map(tenants.map((t) => [t.id, t]));
 
   const rows: string[] = [FEC_HEADER];
   const anomalies: FecAnomaly[] = [];
@@ -271,7 +357,12 @@ export async function generateFec(
       });
     }
 
-    const validDate = entry.isValidated ? fmtDate(entry.entryDate) : "";
+    // ValidDate = date de validation effective de l'écriture (DGFiP A.47 A-1),
+    // pas sa date comptable. Repli sur la date d'écriture pour les écritures
+    // validées avant l'introduction de validatedAt.
+    const validDate = entry.isValidated ? fmtDate(entry.validatedAt ?? entry.entryDate) : "";
+    const entryTenantId = tenantIdByEntry.get(entry.id);
+    const entryTenant = entryTenantId ? tenantById.get(entryTenantId) : undefined;
     const pieceRef = entry.piece ? sanitize(entry.piece) : "";
     const pieceDate = fmtDate(entry.entryDate);
     for (const line of entry.lines) {
@@ -310,12 +401,20 @@ export async function generateFec(
       // est rattachée à un Proprietaire (usufruitier / nu-propriétaire en
       // démembrement par exemple). Format AUX-XXXXXXXX (8 premiers caractères
       // du CUID, en majuscules).
+      // Lignes du collectif 411 : compte auxiliaire du locataire.
+      const tenantAux = !line.auxiliaryProprietaire && entryTenant && line.account.code.startsWith("411")
+        ? entryTenant
+        : null;
       const auxCode = line.auxiliaryProprietaire
         ? "AUX-" + line.auxiliaryProprietaire.id.slice(0, 8).toUpperCase()
-        : "";
+        : tenantAux
+          ? tenantAuxiliaryCode(tenantAux.id)
+          : "";
       const auxLib = line.auxiliaryProprietaire
         ? sanitize(line.auxiliaryProprietaire.label)
-        : "";
+        : tenantAux
+          ? sanitize(tenantAuxiliaryLabel(tenantAux))
+          : "";
 
       rows.push([
         journalCode,
