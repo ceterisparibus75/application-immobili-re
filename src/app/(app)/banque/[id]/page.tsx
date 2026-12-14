@@ -34,6 +34,7 @@ import { ExportTransactions } from "@/components/exports/export-transactions";
 import { RenewConsentButton } from "../_components/renew-consent-button";
 import { PowensDiagnosticButton } from "../_components/powens-diagnostic-button";
 import { BankAccountActionsMenu } from "../_components/bank-account-actions-menu";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const CONSENT_WARNING_MS = 15 * 24 * 60 * 60 * 1000;
 
@@ -54,7 +55,7 @@ export default async function BankAccountDetailPage({
   const { id } = await params;
   const filters = await searchParams;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { SeasonalPropertyActions } from "../_components/seasonal-property-actions";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -40,7 +41,7 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
   if (!session?.user) redirect("/login");
 
   const cookieStore = await cookies();
-  const societyId = cookieStore.get("active-society-id")?.value;
+  const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/");
 
   const property = await prisma.seasonalProperty.findUnique({

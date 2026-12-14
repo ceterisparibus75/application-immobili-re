@@ -7,6 +7,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { notFound } from "next/navigation";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function ValorisationPage({
   params,
@@ -15,7 +16,7 @@ export default async function ValorisationPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

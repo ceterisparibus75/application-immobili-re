@@ -40,6 +40,11 @@ export default function ContactPage() {
         )}
 
         <form action={action} className="space-y-5">
+          {/* Champ piège anti-robots : invisible pour les visiteurs, laissé vide par un humain */}
+          <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+            <label htmlFor="website">Ne pas remplir ce champ</label>
+            <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
+          </div>
           {/* Prénom + Nom */}
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">

@@ -11,6 +11,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Building2, Calendar, Tag, Pencil } from "lucide-react";
 import Link from "next/link";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const NATURE_LABELS: Record<string, string> = {
   PROPRIETAIRE: "Propriétaire",
@@ -25,7 +26,7 @@ export default async function ChargeDetailPage({
 }) {
   const { id } = await params;
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) return notFound();
 
   const charge = await getChargeById(societyId, id);

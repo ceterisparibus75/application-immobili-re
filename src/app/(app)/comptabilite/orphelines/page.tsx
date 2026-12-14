@@ -7,12 +7,13 @@ import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { listOrphanJournalEntries } from "@/actions/orphan-journal-entries";
 import { formatDate } from "@/lib/utils";
 import { OrphanGroupCard } from "./_components/orphan-group-card";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Écritures orphelines" };
 
 export default async function OrphelinesPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const result = await listOrphanJournalEntries();

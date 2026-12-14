@@ -3,12 +3,13 @@ import { getLeases } from "@/actions/lease";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { BatchEvaluationClient } from "./_components/batch-evaluation-client";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Évaluations en lot" };
 
 export default async function BatchEvaluationPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const [buildings, leases] = await Promise.all([

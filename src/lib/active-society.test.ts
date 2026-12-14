@@ -8,6 +8,18 @@ vi.mock("next/headers", () => ({
   cookies: vi.fn().mockResolvedValue(mockCookies),
 }));
 
+const mockAuth = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth", () => ({ auth: mockAuth }));
+
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn((url: string) => {
+    throw new Error(`NEXT_REDIRECT:${url}`);
+  }),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+}));
+
 vi.mock("@/lib/permissions", () => ({
   requireSocietyAccess: vi.fn().mockResolvedValue({ userId: "user-1", societyId: "society-1", role: "GESTIONNAIRE" }),
   ForbiddenError: class ForbiddenError extends Error {
@@ -16,7 +28,7 @@ vi.mock("@/lib/permissions", () => ({
 }));
 
 import { requireSocietyAccess, ForbiddenError } from "@/lib/permissions";
-import { getOptionalAccessibleActiveSocietyId } from "./active-society";
+import { getOptionalAccessibleActiveSocietyId, requirePageSocietyAccess } from "./active-society";
 
 const USER_ID = "user-1";
 const SOCIETY_ID = "society-1";
@@ -59,5 +71,39 @@ describe("getOptionalAccessibleActiveSocietyId", () => {
 
     await getOptionalAccessibleActiveSocietyId(USER_ID, "GESTIONNAIRE" as never);
     expect(requireSocietyAccess).toHaveBeenCalledWith(USER_ID, SOCIETY_ID, "GESTIONNAIRE");
+  });
+});
+
+describe("requirePageSocietyAccess", () => {
+  it("redirige vers /societes si aucune société n'est sélectionnée", async () => {
+    await expect(requirePageSocietyAccess(null)).rejects.toThrow("NEXT_REDIRECT:/societes");
+    await expect(requirePageSocietyAccess(undefined)).rejects.toThrow("NEXT_REDIRECT:/societes");
+  });
+
+  it("redirige vers /login sans session", async () => {
+    mockAuth.mockResolvedValueOnce(null);
+    await expect(requirePageSocietyAccess(SOCIETY_ID)).rejects.toThrow("NEXT_REDIRECT:/login");
+  });
+
+  it("retourne la société quand l'utilisateur en est membre", async () => {
+    mockAuth.mockResolvedValueOnce({ user: { id: USER_ID } });
+    vi.mocked(requireSocietyAccess).mockResolvedValue(ACCESS);
+
+    await expect(requirePageSocietyAccess(SOCIETY_ID)).resolves.toBe(SOCIETY_ID);
+    expect(requireSocietyAccess).toHaveBeenCalledWith(USER_ID, SOCIETY_ID, undefined);
+  });
+
+  it("renvoie une 404 si l'utilisateur n'est pas membre (cookie forgé)", async () => {
+    mockAuth.mockResolvedValueOnce({ user: { id: USER_ID } });
+    vi.mocked(requireSocietyAccess).mockRejectedValue(new ForbiddenError("Accès refusé"));
+
+    await expect(requirePageSocietyAccess("societe-d-un-autre-client")).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+
+  it("propage les autres erreurs", async () => {
+    mockAuth.mockResolvedValueOnce({ user: { id: USER_ID } });
+    vi.mocked(requireSocietyAccess).mockRejectedValue(new Error("Erreur DB"));
+
+    await expect(requirePageSocietyAccess(SOCIETY_ID)).rejects.toThrow("Erreur DB");
   });
 });

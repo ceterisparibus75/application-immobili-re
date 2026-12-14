@@ -18,6 +18,7 @@ import { headers } from "next/headers";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { CRGUploadForm } from "./crg-upload-form";
 import type { TenantEntityType } from "@/generated/prisma/client";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 function tenantName(t: {
   entityType: TenantEntityType;
@@ -37,7 +38,7 @@ export default async function GestionTiersPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

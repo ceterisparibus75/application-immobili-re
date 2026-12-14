@@ -9,6 +9,7 @@ import { parsePaginationParams } from "@/lib/pagination";
 import type { RiskIndicator, TenantEntityType } from "@/generated/prisma/client";
 import { TenantsDataTable, type TenantGroupBy, type TenantViewSort } from "./_components/tenants-data-table";
 import { LocatairesEmptyState } from "./_components/locataires-empty-state";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Gestion des locataires" };
 
@@ -154,7 +155,7 @@ interface PageProps {
 
 export default async function LocatairesPage({ searchParams }: PageProps) {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const resolvedParams = await searchParams;

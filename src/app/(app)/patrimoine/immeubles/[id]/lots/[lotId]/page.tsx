@@ -30,6 +30,7 @@ import { LotRevenueBreakdownCard } from "./_components/lot-revenue-breakdown-car
 import { buildLotRevenueBreakdown } from "@/lib/lot-revenue-breakdown";
 import { LotFiscalSummaryCard } from "./_components/lot-fiscal-summary-card";
 import { buildLotFiscalSummary } from "@/lib/lot-fiscal-summary";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const FREQUENCY_LABELS: Record<PaymentFrequency, string> = {
   MENSUEL: "mois",
@@ -74,7 +75,7 @@ export default async function LotDetailPage({
 }) {
   const { id, lotId } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) {
     redirect("/societes");

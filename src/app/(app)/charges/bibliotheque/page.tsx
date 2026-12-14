@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Plus, BookOpen, Pencil, Lock } from "lucide-react";
 import Link from "next/link";
 import { DeleteSocietyCategoryButton } from "./_components/delete-button";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Bibliothèque de charges" };
 
@@ -16,7 +17,7 @@ const METHOD_LABELS = { TANTIEME: "Tantièmes", SURFACE: "Surface", NB_LOTS: "Nb
 
 export default async function BibliothequeChargesPage() {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const categories = await getSocietyChargeCategories(societyId);

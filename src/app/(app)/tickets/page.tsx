@@ -14,6 +14,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { TenantEntityType } from "@/generated/prisma/client";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const STATUS_LABELS: Record<string, string> = {
   OUVERT: "Ouvert",
@@ -66,7 +67,7 @@ function tenantName(t: { entityType: TenantEntityType; companyName?: string | nu
 
 export default async function TicketsPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const tickets = await getTickets(societyId);

@@ -1,4 +1,13 @@
 import { NextResponse } from "next/server";
+import { getApiRatelimit } from "@/lib/rate-limit";
+
+function getClientIp(request: Request): string {
+  return (
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    request.headers.get("x-real-ip")?.trim() ||
+    "inconnue"
+  );
+}
 
 /**
  * GET /api/public/siret?q=12345678901234
@@ -6,6 +15,17 @@ import { NextResponse } from "next/server";
  * Pas de clé API requise — gratuit et ouvert.
  */
 export async function GET(request: Request) {
+  // Route publique relayant une API tierce : limitée par IP (10 requêtes / 10 s)
+  // pour éviter qu'elle serve de relais de scraping ou d'amplification.
+  const rate = await getApiRatelimit().limit(`public-siret:${getClientIp(request)}`);
+  if (!rate.success) {
+    const retryAfter = Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000));
+    return NextResponse.json(
+      { error: "Trop de requêtes. Réessayez dans quelques secondes." },
+      { status: 429, headers: { "Retry-After": String(retryAfter) } }
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const query = searchParams.get("q")?.trim();
 

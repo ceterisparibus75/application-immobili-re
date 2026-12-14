@@ -9,6 +9,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, FileText, GitMerge } from "luci
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Contrôle comptable banque" };
 
@@ -20,7 +21,7 @@ const SEVERITY_VARIANTS = {
 
 export default async function BankAccountingControlPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const dashboard = await getBankOperationsDashboard(societyId);

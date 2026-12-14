@@ -35,6 +35,7 @@ import {
   sendLetterEmail,
   sendWelcomeTrialEmail,
   sendChargeStatementEmail,
+  sendNewTicketEmail,
 } from "./email";
 
 beforeEach(() => {
@@ -693,5 +694,51 @@ describe("sendWelcomeTrialEmail", () => {
     await sendWelcomeTrialEmail("new@example.com", "Alice", "Starter");
     const html: string = mockEmailsSend.mock.calls[mockEmailsSend.mock.calls.length - 1][0].html;
     expect(html).toContain("/login");
+  });
+});
+
+// ── Échappement HTML des valeurs saisies ──────────────────────
+
+describe("échappement HTML des valeurs interpolées", () => {
+  const payload = '<img src=x onerror="alert(1)">';
+
+  function sentHtml(): string {
+    return mockEmailsSend.mock.calls[0][0].html as string;
+  }
+
+  it("échappe les valeurs saisies dans les paragraphes et le tableau d'informations", async () => {
+    await sendNewTicketEmail({
+      to: "gestion@example.com",
+      managerName: payload,
+      tenantName: "Dupont & Fils",
+      ticketNumber: "T-1",
+      ticketSubject: payload,
+      category: "<b>Plomberie</b>",
+      ticketId: "ticket-1",
+      societyName: "SCI <script>",
+    });
+
+    const html = sentHtml();
+    expect(html).not.toContain("<img src=x");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<b>Plomberie</b>");
+    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(html).toContain("Dupont &amp; Fils");
+    expect(html).toContain("SCI &lt;script&gt;");
+  });
+
+  it("conserve le HTML voulu par le gabarit et échappe le mot de passe", async () => {
+    await sendNewUserEmail({
+      to: "user@example.com",
+      name: payload,
+      email: "user@example.com",
+      password: "a<b>c",
+      appUrl: "https://app.example.com/login",
+    });
+
+    const html = sentHtml();
+    expect(html).toContain("<strong>&lt;img src=x onerror=&quot;alert(1)&quot;&gt;</strong>");
+    expect(html).toContain("a&lt;b&gt;c</span>");
+    expect(html).not.toContain("a<b>c");
   });
 });

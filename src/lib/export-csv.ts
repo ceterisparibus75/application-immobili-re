@@ -9,10 +9,27 @@ export interface CsvColumn<T> {
   accessor: (row: T) => string | number | null | undefined;
 }
 
-/** Échappe une valeur CSV (guillemets, points-virgules, retours à la ligne) */
+/** Caractères qui font interpréter une cellule comme une formule par Excel / LibreOffice. */
+const FORMULA_TRIGGERS = ["=", "+", "-", "@", "\t", "\r"];
+
+/** Montant ou nombre pur (ex. « -12,50 », « +3 ») : ne peut pas être une formule. */
+const NUMERIC_LITERAL = /^[-+]?\d[\d\s.,]*$/;
+
+/**
+ * Neutralise l'injection de formule (CSV injection) : une cellule texte qui
+ * commence par = + - @ tabulation ou retour chariot est préfixée d'une
+ * apostrophe pour être affichée comme du texte par le tableur.
+ */
+export function neutralizeCsvFormula(str: string): string {
+  if (str.length === 0 || !FORMULA_TRIGGERS.includes(str[0])) return str;
+  if (NUMERIC_LITERAL.test(str)) return str;
+  return `'${str}`;
+}
+
+/** Échappe une valeur CSV (formules, guillemets, points-virgules, retours à la ligne) */
 function escapeCsv(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const str = String(value);
+  const str = typeof value === "number" ? String(value) : neutralizeCsvFormula(String(value));
   if (str.includes('"') || str.includes(";") || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }

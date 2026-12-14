@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/utils";
 import { buildRelatedEmailDeliveryProofWhere } from "@/lib/email-delivery-proof-related";
 import { payloadSha256FromEventPayload } from "@/lib/email-delivery-proof-integrity";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const STATUS_LABELS: Record<string, string> = {
   SENT: "Envoyé",
@@ -82,7 +83,7 @@ function DeliveryEventCard({ event }: { event: DeliveryEventView }) {
 
 export default async function EmailDeliveryProofDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const { id } = await params;

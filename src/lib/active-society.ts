@@ -1,5 +1,7 @@
 import { UserRole } from "@/generated/prisma/client";
 import { cookies } from "next/headers";
+import { notFound, redirect } from "next/navigation";
+import { auth } from "@/lib/auth";
 import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
 
 /**
@@ -26,4 +28,43 @@ export async function getOptionalAccessibleActiveSocietyId(
     }
     throw error;
   }
+}
+
+/**
+ * Garde des pages serveur de l'espace (app) : valide la société active lue
+ * dans l'en-tête `x-society-id` ou le cookie `active-society-id`.
+ *
+ * La vérification d'appartenance de la layout (app) ne suffit pas : lors d'une
+ * navigation côté client (requête RSC), Next.js peut ne rendre que le segment
+ * de la page, sans repasser par la layout. Chaque page qui interroge la base
+ * avec l'identifiant de société issu du cookie doit donc le valider elle-même.
+ *
+ * - aucune société sélectionnée → redirection vers /societes ;
+ * - pas de session → redirection vers /login ;
+ * - société dont l'utilisateur n'est pas membre (cookie forgé ou périmé) → 404.
+ */
+export async function requirePageSocietyAccess(
+  societyId: string | null | undefined,
+  minRole?: UserRole
+): Promise<string> {
+  if (!societyId) {
+    redirect("/societes");
+  }
+
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) {
+    redirect("/login");
+  }
+
+  try {
+    await requireSocietyAccess(userId, societyId, minRole);
+  } catch (error) {
+    if (error instanceof ForbiddenError) {
+      notFound();
+    }
+    throw error;
+  }
+
+  return societyId;
 }

@@ -2,21 +2,27 @@
 
 import { z } from "zod";
 import { Resend } from "resend";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { env } from "@/lib/env";
+import { escapeHtml } from "@/lib/html-escape";
+import { getPortalRatelimit } from "@/lib/rate-limit";
 
 const contactSchema = z.object({
-  firstName: z.string().min(2, "Prénom requis"),
-  name: z.string().min(2, "Nom requis"),
-  email: z.string().email("Email invalide"),
-  society: z.string().min(2, "Société requise"),
+  firstName: z.string().min(2, "Prénom requis").max(100, "Prénom trop long"),
+  name: z.string().min(2, "Nom requis").max(100, "Nom trop long"),
+  email: z.string().email("Email invalide").max(254, "Email trop long"),
+  society: z.string().min(2, "Société requise").max(200, "Nom de société trop long"),
   portfolioSize: z.enum(["<10", "10-50", "50-200", "200+"], {
     errorMap: () => ({ message: "Taille du portefeuille requise" }),
   }),
   plan: z.enum(["essentiel", "professionnel", "institutionnel", "unknown"], {
     errorMap: () => ({ message: "Plan requis" }),
   }),
-  message: z.string().min(10, "Message trop court (10 caractères minimum)"),
+  message: z
+    .string()
+    .min(10, "Message trop court (10 caractères minimum)")
+    .max(5000, "Message trop long (5 000 caractères maximum)"),
   rgpd: z.literal("on", { errorMap: () => ({ message: "Vous devez accepter la politique de confidentialité" }) }),
 });
 
@@ -38,6 +44,24 @@ export async function sendContactEmail(
   _prevState: { success: boolean; error?: string },
   formData: FormData
 ): Promise<{ success: boolean; error?: string }> {
+  // Champ piège : rempli uniquement par les robots. On simule un envoi réussi
+  // sans rien transmettre, pour ne pas leur indiquer qu'ils ont été repérés.
+  const honeypot = formData.get("website");
+  if (typeof honeypot === "string" && honeypot.trim() !== "") {
+    redirect("/contact/merci");
+  }
+
+  // Limite d'envoi par adresse IP (5 messages par tranche de 5 minutes).
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || "inconnue";
+  const rate = await getPortalRatelimit().limit(`contact:${ip}`);
+  if (!rate.success) {
+    return {
+      success: false,
+      error: "Trop de messages envoyés depuis votre connexion. Réessayez dans quelques minutes.",
+    };
+  }
+
   const raw = {
     firstName: formData.get("firstName"),
     name: formData.get("name"),
@@ -58,6 +82,14 @@ export async function sendContactEmail(
   }
 
   const { firstName, name, email, society, portfolioSize, plan, message } = parsed.data;
+  // Valeurs saisies échappées avant insertion dans le corps HTML de l'email.
+  const safe = {
+    firstName: escapeHtml(firstName),
+    name: escapeHtml(name),
+    email: escapeHtml(email),
+    society: escapeHtml(society),
+    message: escapeHtml(message),
+  };
 
   if (!env.RESEND_API_KEY) {
     console.error("[sendContactEmail] RESEND_API_KEY manquant");
@@ -78,15 +110,15 @@ export async function sendContactEmail(
     <table style="width:100%;border-collapse:collapse;font-size:14px;">
       <tr>
         <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#64748B;width:40%;">Nom</td>
-        <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#0F172A;font-weight:600;">${firstName} ${name}</td>
+        <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#0F172A;font-weight:600;">${safe.firstName} ${safe.name}</td>
       </tr>
       <tr>
         <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#64748B;">Email</td>
-        <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#0F172A;font-weight:600;">${email}</td>
+        <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#0F172A;font-weight:600;">${safe.email}</td>
       </tr>
       <tr>
         <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#64748B;">Société</td>
-        <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#0F172A;font-weight:600;">${society}</td>
+        <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#0F172A;font-weight:600;">${safe.society}</td>
       </tr>
       <tr>
         <td style="padding:10px 0;border-bottom:1px solid #F1F5F9;color:#64748B;">Portefeuille</td>
@@ -100,12 +132,12 @@ export async function sendContactEmail(
 
     <div style="margin-top:24px;">
       <p style="font-size:13px;color:#64748B;margin:0 0 8px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;">Message</p>
-      <div style="background:#F8FAFC;border-radius:6px;padding:16px;font-size:14px;color:#334155;line-height:1.7;white-space:pre-wrap;">${message}</div>
+      <div style="background:#F8FAFC;border-radius:6px;padding:16px;font-size:14px;color:#334155;line-height:1.7;white-space:pre-wrap;">${safe.message}</div>
     </div>
 
     <div style="margin-top:28px;padding-top:20px;border-top:1px solid #F1F5F9;">
-      <a href="mailto:${email}" style="display:inline-block;background:linear-gradient(135deg,#1B4F8A,#22B8CF);color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px;">
-        Répondre à ${firstName}
+      <a href="mailto:${safe.email}" style="display:inline-block;background:linear-gradient(135deg,#1B4F8A,#22B8CF);color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px;">
+        Répondre à ${safe.firstName}
       </a>
     </div>
   </div>
