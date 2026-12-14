@@ -146,7 +146,7 @@ export async function disableTwoFactor(password: string): Promise<ActionResult<v
     if (mandatory) {
       return {
         success: false,
-        error: "L'authentification a deux facteurs est obligatoire pour les comptes Institutionnel.",
+        error: "L'authentification à deux facteurs est obligatoire pour les comptes Enterprise.",
       };
     }
 

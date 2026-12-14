@@ -11,7 +11,7 @@ export const openApiSpec = {
   info: {
     title: `${APP_NAME} API`,
     version: "1.0.0",
-    description: `API publique ${APP_NAME} pour l'intégration avec des systèmes tiers. Nécessite un plan Institutionnel avec accès API activé.`,
+    description: `API publique ${APP_NAME} pour l'intégration avec des systèmes tiers. Nécessite l’offre Enterprise avec accès API activé.`,
     contact: {
       name: "Support API",
       email: "api@mygestia.immo",
