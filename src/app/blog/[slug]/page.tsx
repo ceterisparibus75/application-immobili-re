@@ -39,6 +39,175 @@ function formatDateFr(dateStr: string): string {
 // ── Article content by slug ──────────────────────────────────────────
 
 const ARTICLE_CONTENT: Record<string, React.ReactNode> = {
+  "choisir-logiciel-gestion-immobiliere": (
+    <>
+      <p>
+        Le marché des logiciels de gestion immobilière va de l&apos;application gratuite pour
+        bailleur particulier à la suite professionnelle pour administrateur de biens. Entre les
+        deux, les propriétaires de plusieurs lots, les SCI et les foncières privées cherchent un
+        outil capable de tenir leurs sociétés, leurs baux et leur comptabilité sans multiplier les
+        logiciels. Voici dix critères pour comparer les offres et éviter une migration ratée.
+      </p>
+
+      <h2>1. Le modèle multi-sociétés</h2>
+      <p>
+        Si votre patrimoine est réparti entre plusieurs SCI ou une holding et ses filiales, le
+        logiciel doit représenter chaque société comme une entité distincte : son patrimoine, ses
+        comptes bancaires, sa comptabilité. Vérifiez aussi qu&apos;il existe une vue consolidée au
+        niveau du propriétaire. Un outil pensé pour un bailleur unique obligera à ouvrir un compte
+        par société et à consolider à la main.
+      </p>
+
+      <h2>2. Tous vos types de baux</h2>
+      <p>
+        Habitation vide ou meublée, bail commercial, bail professionnel, parking, location
+        saisonnière : chaque contrat a ses règles d&apos;indexation, de TVA et de dépôt de garantie.
+        Un portefeuille mixte exige un logiciel qui gère ces variantes sans bricolage.
+      </p>
+
+      <h2>3. Les révisions de loyer automatiques</h2>
+      <p>
+        Les indices IRL, ILC et ILAT doivent être récupérés depuis l&apos;INSEE et appliqués à la date
+        anniversaire, avec l&apos;indice de référence prévu au bail. C&apos;est l&apos;une des sources
+        d&apos;erreur les plus fréquentes en gestion manuelle, et l&apos;une des plus coûteuses quand une
+        révision est oubliée plusieurs années.
+      </p>
+
+      <h2>4. Quittancement et relances</h2>
+      <p>
+        Appels de loyer et quittances générés automatiquement, suivi des paiements partiels,
+        relances progressives jusqu&apos;à la mise en demeure, preuve d&apos;envoi conservée : ces
+        fonctions font gagner le plus de temps au quotidien.
+      </p>
+
+      <h2>5. Banque et rapprochement</h2>
+      <p>
+        La connexion aux comptes bancaires et le rapprochement automatique des loyers reçus avec les
+        factures émises suppriment la vérification ligne par ligne du relevé. Demandez quelles
+        banques sont couvertes et comment sont traités les virements groupés.
+      </p>
+
+      <h2>6. La comptabilité et l&apos;export FEC</h2>
+      <p>
+        Pour une SCI à l&apos;IS ou une foncière, le logiciel doit tenir des écritures dans un plan
+        comptable immobilier et produire un Fichier des Écritures Comptables conforme. Sans cela,
+        l&apos;expert-comptable ressaisit tout et la gestion reste déconnectée des comptes.
+      </p>
+
+      <h2>7. Les charges et leur régularisation</h2>
+      <p>
+        Clés de répartition, provisions, charges récupérables et décompte annuel par locataire :
+        vérifiez que la régularisation produit le document à envoyer et la facture ou l&apos;avoir
+        correspondant.
+      </p>
+
+      <h2>8. La sécurité des données</h2>
+      <p>
+        Un logiciel de gestion immobilière manipule des IBAN, des pièces d&apos;identité et des
+        données financières. Exigez le chiffrement des coordonnées bancaires, la double
+        authentification, un journal d&apos;audit, un hébergement dans l&apos;Union européenne et une
+        politique de conservation conforme au RGPD.
+      </p>
+
+      <h2>9. La reprise de l&apos;existant</h2>
+      <p>
+        Le meilleur logiciel ne sert à rien si la reprise prend trois mois. Regardez s&apos;il existe un
+        compte de démonstration, un import des baux (idéalement assisté pour lire un bail PDF) et une
+        saisie progressive des soldes d&apos;ouverture.
+      </p>
+
+      <h2>10. Le prix rapporté à votre portefeuille</h2>
+      <p>
+        Comparez le prix par lot et par société, pas seulement l&apos;abonnement de base : les limites
+        de lots, de sociétés et d&apos;utilisateurs déterminent le coût réel. Un essai gratuit sur vos
+        propres données reste le meilleur test.
+      </p>
+
+      <h2>En résumé</h2>
+      <p>
+        Pour un seul logement, un outil léger suffit. Dès que vous gérez plusieurs lots et
+        plusieurs sociétés, privilégiez un{" "}
+        <Link href="/logiciel-gestion-immobiliere">logiciel de gestion immobilière</Link> qui réunit
+        location, banque et comptabilité, avec une vue consolidée. C&apos;est l&apos;approche de MyGestia,
+        conçu pour les <Link href="/logiciel-gestion-sci">SCI</Link> et les{" "}
+        <Link href="/logiciel-fonciere">foncières privées</Link>.
+      </p>
+    </>
+  ),
+
+  "tableur-ou-logiciel-gestion-locative": (
+    <>
+      <p>
+        Beaucoup de propriétaires commencent avec un tableur : une ligne par lot, une colonne par
+        mois, quelques formules. Cela fonctionne pour deux ou trois logements. Au-delà, le tableur
+        devient une source d&apos;erreurs silencieuses. Comment savoir qu&apos;il est temps de passer à
+        un logiciel de gestion locative, et comment réussir la transition ?
+      </p>
+
+      <h2>Les signaux qui ne trompent pas</h2>
+      <ul>
+        <li>
+          <strong>Une révision de loyer oubliée</strong> : l&apos;indice n&apos;a pas été appliqué à la
+          date anniversaire, et le rattrapage est limité dans le temps.
+        </li>
+        <li>
+          <strong>Des quittances envoyées en retard</strong> ou établies alors que le loyer
+          n&apos;était que partiellement payé.
+        </li>
+        <li>
+          <strong>Le rapprochement bancaire fait à la main</strong>, relevé imprimé et surligneur,
+          chaque mois.
+        </li>
+        <li>
+          <strong>Une régularisation de charges approximative</strong>, faute d&apos;avoir affecté les
+          dépenses au bon immeuble tout au long de l&apos;année.
+        </li>
+        <li>
+          <strong>Plusieurs fichiers pour plusieurs SCI</strong>, et aucune vue d&apos;ensemble de la
+          trésorerie ou de l&apos;endettement.
+        </li>
+        <li>
+          <strong>Une seule personne sait comment fonctionne le fichier</strong>, et tout
+          s&apos;arrête quand elle est absente.
+        </li>
+      </ul>
+
+      <h2>Ce qu&apos;apporte un logiciel de gestion locative</h2>
+      <p>
+        Un logiciel structure les données (société, immeuble, lot, bail, locataire) et automatise ce
+        qui revient chaque mois ou chaque année : appels de loyer, quittances, révisions IRL ou ILC,
+        relances, régularisation des charges. Les paiements sont rapprochés depuis la banque et
+        l&apos;historique de chaque locataire reste consultable. Pour les sociétés, la comptabilité et
+        l&apos;export FEC évitent une double saisie chez l&apos;expert-comptable.
+      </p>
+
+      <h2>Le vrai coût du tableur</h2>
+      <p>
+        Le tableur paraît gratuit, mais il coûte en temps (saisie, vérifications, relances
+        manuelles), en erreurs (révisions oubliées, charges mal réparties) et en risque (fichier
+        perdu, données personnelles non protégées). Un abonnement de quelques dizaines d&apos;euros par
+        mois est souvent amorti par une seule révision de loyer correctement appliquée.
+      </p>
+
+      <h2>Réussir la migration</h2>
+      <ul>
+        <li>Recensez vos sociétés, immeubles, lots et baux en cours.</li>
+        <li>Rassemblez les baux signés, le dernier indice appliqué et les dépôts de garantie.</li>
+        <li>Notez les soldes locataires et bancaires à la date de bascule.</li>
+        <li>Commencez par une société ou un immeuble, vérifiez un cycle complet de quittancement.</li>
+        <li>Étendez ensuite au reste du portefeuille et confiez le FEC à votre expert-comptable.</li>
+      </ul>
+
+      <h2>Par où commencer ?</h2>
+      <p>
+        MyGestia propose un compte de démonstration, l&apos;import assisté d&apos;un bail PDF et 14 jours
+        d&apos;essai sans carte bancaire. Découvrez notre{" "}
+        <Link href="/logiciel-gestion-locative">logiciel de gestion locative</Link> ou, pour un
+        patrimoine en société, notre <Link href="/logiciel-gestion-sci">logiciel de gestion de SCI</Link>.
+      </p>
+    </>
+  ),
+
   "gerer-fonciere-multi-immeubles": (
     <>
       <p>
@@ -432,7 +601,7 @@ export default async function BlogArticlePage({
           {article.title}
         </h1>
 
-        <div className="article-content space-y-5 text-base leading-relaxed text-gray-700 [&_h2]:mb-4 [&_h2]:mt-10 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-gray-900 [&_h3]:mb-3 [&_h3]:mt-8 [&_h3]:text-xl [&_h3]:font-semibold [&_h3]:text-gray-900 [&_li]:ml-6 [&_li]:list-disc [&_li]:leading-relaxed [&_strong]:font-semibold [&_strong]:text-gray-900 [&_ul]:space-y-2">
+        <div className="article-content space-y-5 text-base leading-relaxed text-gray-700 [&_h2]:mb-4 [&_h2]:mt-10 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-gray-900 [&_h3]:mb-3 [&_h3]:mt-8 [&_h3]:text-xl [&_h3]:font-semibold [&_h3]:text-gray-900 [&_li]:ml-6 [&_li]:list-disc [&_li]:leading-relaxed [&_strong]:font-semibold [&_strong]:text-gray-900 [&_ul]:space-y-2 [&_a]:font-medium [&_a]:text-blue-600 [&_a]:underline [&_a]:underline-offset-2">
           {content}
         </div>
       </article>

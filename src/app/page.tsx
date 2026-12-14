@@ -25,10 +25,10 @@ import {
 } from "@/components/landing/data";
 
 export const metadata: Metadata = publicPageMetadata({
-  title: "Logiciel de gestion locative pour SCI et foncières | MyGestia",
+  title: "Logiciel de gestion immobilière et locative pour SCI et foncières | MyGestia",
   absoluteTitle: true,
   description:
-    "MyGestia, logiciel de gestion locative pour SCI, holdings et foncières : baux, quittances, révisions IRL/ILC, rapprochement bancaire, comptabilité FEC et reporting consolidé multi-sociétés.",
+    "MyGestia, logiciel de gestion immobilière et locative en ligne pour SCI, holdings et foncières : baux, quittances, révisions IRL/ILC, rapprochement bancaire, comptabilité FEC et reporting multi-sociétés.",
   path: "/",
 });
 

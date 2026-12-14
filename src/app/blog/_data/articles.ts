@@ -9,6 +9,24 @@ export interface Article {
 
 export const articles: Article[] = [
   {
+    slug: "choisir-logiciel-gestion-immobiliere",
+    title: "Comment choisir un logiciel de gestion immobilière : 10 critères",
+    description:
+      "Multi-sociétés, comptabilité et FEC, révisions IRL/ILC, banque, sécurité, reprise des données, prix : la grille pour comparer les logiciels de gestion immobilière et locative.",
+    date: "2026-12-14",
+    readTime: "9 min",
+    category: "Gestion",
+  },
+  {
+    slug: "tableur-ou-logiciel-gestion-locative",
+    title: "Tableur ou logiciel de gestion locative : quand passer le cap ?",
+    description:
+      "Erreurs de révision, quittances oubliées, rapprochements manuels : les signaux qui montrent qu'un tableur ne suffit plus, et comment migrer vers un logiciel de gestion locative.",
+    date: "2026-12-14",
+    readTime: "7 min",
+    category: "Technologie",
+  },
+  {
     slug: "gerer-fonciere-multi-immeubles",
     title: "Comment gérer efficacement une foncière multi-immeubles",
     description:

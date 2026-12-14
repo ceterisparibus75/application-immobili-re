@@ -13,6 +13,12 @@ describe("isPublicRoute", () => {
     "/api/cron/daily",
     "/api/webhooks/stripe",
     "/blog/article",
+    "/logiciel-gestion-immobiliere",
+    "/logiciel-gestion-locative",
+    "/logiciel-gestion-sci",
+    "/logiciel-fonciere",
+    "/logiciel-gestion-patrimoine-immobilier",
+    "/logiciel-gestion-baux-commerciaux",
   ])("%s est public", (path) => {
     expect(isPublicRoute(path)).toBe(true);
   });
@@ -29,6 +35,8 @@ describe("isPublicRoute", () => {
     "/api/documents/doc-1/chat",
     "/proprietaire",
     "/login/two-factor",
+    "/logiciel",
+    "/logiciel-gestion-immobiliere/autre",
   ])("%s n'est pas public", (path) => {
     expect(isPublicRoute(path)).toBe(false);
   });

@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { articles } from "@/app/blog/_data/articles";
 import { PUBLIC_SITE_URL } from "@/lib/seo";
+import { SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 
 /** Date de dernière révision du contenu des pages publiques (à mettre à jour avec le contenu). */
 const PAGES_REVISEES_LE = new Date("2026-12-14");
@@ -51,6 +52,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     lastModified: PAGES_REVISEES_LE,
     ...rest,
   }));
+  // Pages de référencement « logiciel de gestion immobilière » et requêtes voisines.
+  const landings: MetadataRoute.Sitemap = SEO_LANDING_SLUGS.map((slug) => ({
+    url: `${PUBLIC_SITE_URL}/${slug}`,
+    lastModified: PAGES_REVISEES_LE,
+    changeFrequency: "monthly",
+    priority: 0.9,
+  }));
   const blog: MetadataRoute.Sitemap = articles.map((article) => ({
     url: `${PUBLIC_SITE_URL}/blog/${article.slug}`,
     lastModified: new Date(article.date),
@@ -63,5 +71,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     changeFrequency: "monthly",
     priority: 0.4,
   }));
-  return [...pages, ...blog, ...aide];
+  return [...pages, ...landings, ...blog, ...aide];
 }

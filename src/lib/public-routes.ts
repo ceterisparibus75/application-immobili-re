@@ -1,4 +1,5 @@
 import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
+import { SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 
 /**
  * Routes que le proxy laisse passer sans session NextAuth complète.
@@ -27,6 +28,11 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
     pathname === "/contact" ||
     pathname.startsWith("/contact/")
   ) {
+    return true;
+  }
+
+  // Pages de référencement (« /logiciel-… ») : chemins exacts, jamais un préfixe.
+  if ((SEO_LANDING_SLUGS as readonly string[]).includes(pathname.replace(/^\/|\/$/g, ""))) {
     return true;
   }
 
