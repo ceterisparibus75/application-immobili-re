@@ -17,6 +17,7 @@ import {
   extractSocietyStoragePath,
   storageViewUrl,
 } from "@/lib/society-storage";
+import { consumeAiQuota } from "@/lib/ai-quota";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -223,6 +224,8 @@ export async function uploadAndAnalyzeReport(
     const mimeType = storagePath.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg";
 
     // Call AI analysis
+    const aiQuotaError = await consumeAiQuota(societyId);
+    if (aiQuotaError) return { success: false, error: aiQuotaError };
     const aiResult = await analyzeManagementReport(fileBuffer, mimeType, leaseContext);
 
     // Create the ManagementReport

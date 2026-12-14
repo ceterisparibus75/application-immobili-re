@@ -29,6 +29,7 @@ import {
 import { runAfterResponse } from "@/lib/after-response";
 import { getNextInvoiceNumber, getNextCreditNoteNumber } from "./invoice-shared";
 import { generateAndSendQuittance } from "@/lib/quittance";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 // Numéro alloué à la validation, pas à la création du brouillon.
 
@@ -290,6 +291,8 @@ export async function sendInvoiceToTenant(
     const { getMandataireBccEmails: getMBcc } = await import("@/lib/tenant-email-routing");
     const mandataireBcc = await getMBcc(invoice.tenantId, "invoice", [to]);
 
+    const emailQuotaError = await consumeEmailQuota(societyId);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
     const result = await sendInvoiceEmail({
       to,
       tenantName,

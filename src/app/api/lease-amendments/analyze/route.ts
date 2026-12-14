@@ -6,6 +6,7 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import { isAllowedTemporaryPath } from "@/lib/storage-paths";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export const maxDuration = 120;
 
@@ -124,6 +125,8 @@ Contexte bail actuel :
 Si l'avenant confirme les données actuelles sans changement chiffré, conserve newRentHT ou newEndDate à null.`;
 
     const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const response = await anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 2048,

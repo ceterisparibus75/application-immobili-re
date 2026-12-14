@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { generateLetter } from "@/lib/ai-letter-generator";
 import { createAuditLog } from "@/lib/audit";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 const LETTER_TYPES = [
   "relance_loyer",
@@ -55,6 +56,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const letter = await generateLetter(parsed.data);
 
     await createAuditLog({

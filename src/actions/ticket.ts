@@ -17,6 +17,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 // ── Actions gestionnaire (manager side) ──────────────────────────
 
@@ -65,7 +66,7 @@ export async function addTicketMessageFromManager(
       where: { id: ticket.tenantId },
       select: { email: true, firstName: true, lastName: true, entityType: true, companyName: true },
     });
-    if (tenantToNotify?.email) {
+    if (tenantToNotify?.email && !(await consumeEmailQuota(societyId))) {
       const tName =
         tenantToNotify.entityType === "PERSONNE_MORALE"
           ? (tenantToNotify.companyName ?? "Locataire")

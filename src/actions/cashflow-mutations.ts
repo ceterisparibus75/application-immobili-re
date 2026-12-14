@@ -19,6 +19,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { consumeAiQuota } from "@/lib/ai-quota";
 
 export async function categorizeTransactions(
   societyId: string,
@@ -258,6 +259,8 @@ export async function aiSuggestCategories(
       `${i + 1}. id="${tx.id}" | label="${tx.label}" | montant=${tx.amount.toFixed(2)}€ (${tx.amount < 0 ? "DÉBIT" : "CRÉDIT"}) | ref="${tx.reference ?? ""}"`
     ).join("\n");
 
+    const aiQuotaError = await consumeAiQuota(societyId);
+    if (aiQuotaError) return { success: false, error: aiQuotaError };
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const client = new Anthropic({ apiKey });
 

@@ -26,6 +26,7 @@ import {
   tenantLedgerImportSchema,
   type TenantContactInput,
 } from "@/actions/tenant-shared";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 export async function createTenant(
   societyId: string,
@@ -140,12 +141,15 @@ export async function createTenant(
         ? (tenant.companyName ?? "")
         : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
 
-    await sendPortalActivationEmail({
-      to: tenant.email,
-      tenantName,
-      activationCode,
-      portalUrl: env.AUTH_URL,
-    }).catch((err) => console.error("[createTenant] portal email error", err));
+    // Plafond quotidien atteint : le locataire est créé, l'invitation pourra être renvoyée.
+    if (!(await consumeEmailQuota(societyId))) {
+      await sendPortalActivationEmail({
+        to: tenant.email,
+        tenantName,
+        activationCode,
+        portalUrl: env.AUTH_URL,
+      }).catch((err) => console.error("[createTenant] portal email error", err));
+    }
 
     return { success: true, data: { id: tenant.id } };
   } catch (error) {
@@ -496,6 +500,8 @@ export async function inviteOrReinviteTenant(
         ? (tenant.companyName ?? "")
         : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
 
+    const emailQuotaError = await consumeEmailQuota(societyId);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
     await sendPortalActivationEmail({
       to: tenant.email,
       tenantName,
