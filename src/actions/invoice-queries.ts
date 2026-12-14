@@ -29,6 +29,7 @@ const INVOICE_INCLUDE = {
     },
   },
   building: { select: { id: true, name: true } },
+  creditNoteFor: { select: { invoiceNumber: true } },
   _count: { select: { payments: true } },
 } as const;
 
