@@ -33,7 +33,10 @@ const mockComputeInvoicePreview = vi.hoisted(() =>
   })
 );
 
-vi.mock("./invoice-shared", () => ({
+// buildRentCallLines / rentCallDisplayStart restent réels : ce sont eux qui
+// calculent les lignes d'appel (prorata d'occupation, provisions).
+vi.mock("./invoice-shared", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./invoice-shared")>()),
   computeLines: mockComputeLines,
   getNextInvoiceNumber: mockGetNextInvoiceNumber,
   getNextCreditNoteNumber: mockGetNextCreditNoteNumber,
@@ -1257,5 +1260,94 @@ describe("createCreditNotesBatch", () => {
     expect(r.data?.crees).toHaveLength(0);
     expect(r.data?.ecartees.map((e) => e.motif)).toEqual(["C’est déjà un avoir", "Facture en brouillon : à supprimer plutôt qu’à annuler par avoir"]);
     expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+});
+
+// ─── B6 : la génération proratise loyer ET provisions comme l'aperçu ─────────
+
+describe("génération des appels — prorata d'entrée et de sortie", () => {
+  function leaseFor(overrides: Record<string, unknown>) {
+    return {
+      id: LEASE_ID, tenantId: TENANT_ID,
+      startDate: new Date(2020, 0, 1), entryDate: null,
+      endDate: new Date(2035, 0, 1), exitDate: null, status: "EN_COURS",
+      paymentFrequency: "MENSUEL", billingTerm: "A_ECHOIR",
+      billingAnchorMonth: null, billingAnchorDay: null,
+      currentRentHT: 800, vatApplicable: false, vatRate: 0,
+      rentFreeMonths: 0, progressiveRent: null, rentSteps: [], rentRevisions: [],
+      isThirdPartyManaged: false, managementFeeType: null, managementFeeValue: null,
+      managementFeeBasis: null, managementFeeVatRate: 20,
+      chargeProvisions: [{ monthlyAmount: 100, vatRate: 0, label: "Provision sur charges" }],
+      lot: { number: "12", building: { name: "Résidence Les Pins" } },
+      ...overrides,
+    };
+  }
+
+  function createdLines(): Array<{ label: string; totalHT: number }> {
+    const call = prismaMock.invoice.create.mock.calls.at(-1)![0] as { data: { lines: { create: Array<{ label: string; totalHT: number }> } } };
+    return call.data.lines.create;
+  }
+
+  beforeEach(() => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+    prismaMock.invoiceGenerationExclusion.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.invoiceGenerationExclusion.findMany.mockResolvedValue([] as never);
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID, invoiceNumber: null } as never);
+  });
+
+  it("trimestriel 3 000 € entré le 15/02/2026 : T1 = 1 500 € de loyer + 150 € de provisions (et non 0 € + 300 €)", async () => {
+    // T1 = 90 j., occupé 45 j. : 3 000 × 45/90 = 1 500 ; 100 × 3 × 45/90 = 150
+    mockComputePeriodDates.mockReturnValueOnce({ periodStart: new Date(2026, 0, 1), periodEnd: new Date(2026, 2, 31) });
+    prismaMock.lease.findFirst.mockResolvedValue(leaseFor({
+      startDate: new Date(2026, 1, 15), paymentFrequency: "TRIMESTRIEL", currentRentHT: 3000,
+    }) as never);
+
+    const result = await generateInvoiceFromLease(SOCIETY_ID, { leaseId: LEASE_ID, periodMonth: "2026-01" });
+
+    expect(result.success).toBe(true);
+    const lines = createdLines();
+    expect(lines[0]!.totalHT).toBe(1500);
+    expect(lines[0]!.label).toContain("(prorata 45/90 j.)");
+    expect(lines[1]!.totalHT).toBe(150);
+  });
+
+  it("mensuel entré le 15/03/2025 : 17/31 j. sur loyer et provision", async () => {
+    // 800 × 17/31 = 438,71 ; 100 × 17/31 = 54,84
+    mockComputePeriodDates.mockReturnValueOnce({ periodStart: new Date(2025, 2, 1), periodEnd: new Date(2025, 2, 31) });
+    prismaMock.lease.findFirst.mockResolvedValue(leaseFor({ startDate: new Date(2025, 2, 15) }) as never);
+
+    await generateInvoiceFromLease(SOCIETY_ID, { leaseId: LEASE_ID, periodMonth: "2025-03" });
+
+    const lines = createdLines();
+    expect(lines[0]!.totalHT).toBe(438.71);
+    expect(lines[1]!.totalHT).toBe(54.84);
+  });
+
+  it("génération en masse : sortie effective le 15/05/2026 sur un trimestre → 45/91 j.", async () => {
+    // T2 = 91 j., occupé 01/04–15/05 = 45 j. : 3 000 × 45/91 = 1 483,52 ; 300 × 45/91 = 148,35
+    mockComputePeriodDates.mockReturnValueOnce({ periodStart: new Date(2026, 3, 1), periodEnd: new Date(2026, 5, 30) });
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFor({ paymentFrequency: "TRIMESTRIEL", currentRentHT: 3000, exitDate: new Date(2026, 4, 15) }),
+    ] as never);
+
+    const result = await generateBatchInvoices(SOCIETY_ID, { periodMonth: "2026-04" });
+
+    expect(result.data?.created).toBe(1);
+    const lines = createdLines();
+    expect(lines[0]!.totalHT).toBe(1483.52);
+    expect(lines[1]!.totalHT).toBe(148.35);
+  });
+
+  it("génération en masse : la même facture que l'aperçu pour un mois sans prorata", async () => {
+    mockComputePeriodDates.mockReturnValueOnce({ periodStart: new Date(2026, 3, 1), periodEnd: new Date(2026, 3, 30) });
+    prismaMock.lease.findMany.mockResolvedValue([leaseFor({})] as never);
+
+    await generateBatchInvoices(SOCIETY_ID, { periodMonth: "2026-04" });
+
+    const lines = createdLines();
+    expect(lines.map((l) => l.totalHT)).toEqual([800, 100]);
   });
 });

@@ -7,7 +7,8 @@ const { getNextInvoiceNumber, sendDraftsReadyEmail } = vi.hoisted(() => ({
   sendDraftsReadyEmail: vi.fn().mockResolvedValue({ success: true }),
 }));
 
-vi.mock("@/actions/invoice-shared", () => ({
+vi.mock("@/actions/invoice-shared", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/actions/invoice-shared")>()),
   getNextInvoiceNumber,
 }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
@@ -221,5 +222,42 @@ describe("GET /api/cron/generate-drafts", () => {
 
     expect(body).toMatchObject({ success: true, created: 0, notified: 0 });
     expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+  });
+
+  it("sortie effective en cours de mois : loyer et provisions du brouillon proratisés", async () => {
+    // Échéance de mai 2026 (31 j.), sortie le 10/05 : 1 000 × 10/31 = 322,58 ; 62 × 10/31 = 20
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        id: "lease-1",
+        societyId: "society-1",
+        tenantId: "tenant-1",
+        startDate: new Date(2024, 0, 1),
+        endDate: new Date(2033, 0, 1),
+        exitDate: new Date(2026, 4, 10),
+        status: "EN_COURS",
+        paymentFrequency: "MENSUEL",
+        billingTerm: "A_ECHOIR",
+        currentRentHT: 1000,
+        vatApplicable: false,
+        vatRate: 20,
+        rentFreeMonths: 0,
+        progressiveRent: null,
+        rentSteps: [],
+        rentRevisions: [],
+        chargeProvisions: [{ monthlyAmount: 62, vatRate: 0, label: "Provision sur charges" }],
+        lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } },
+        tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
+      },
+    ] as never);
+
+    await GET(
+      new Request("http://localhost/api/cron/generate-drafts", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+
+    const data = (prismaMock.invoice.create.mock.calls[0]![0] as { data: { lines: { create: Array<{ label: string; totalHT: number }> } } }).data;
+    expect(data.lines.create.map((l) => l.totalHT)).toEqual([322.58, 20]);
+    expect(data.lines.create[0]!.label).toContain("(prorata 10/31 j.)");
   });
 });

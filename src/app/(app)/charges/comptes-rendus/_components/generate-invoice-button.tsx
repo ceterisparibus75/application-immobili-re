@@ -10,9 +10,12 @@ import { useSociety } from "@/providers/society-provider";
 
 interface GenerateInvoiceButtonProps {
   regularizationId: string;
+  /** Solde de la régularisation : négatif = trop-perçu → avoir. */
+  balance: number;
 }
 
-export function GenerateInvoiceButton({ regularizationId }: GenerateInvoiceButtonProps) {
+export function GenerateInvoiceButton({ regularizationId, balance }: GenerateInvoiceButtonProps) {
+  const isRefund = balance < 0;
   const [isLoading, setIsLoading] = useState(false);
   const { activeSociety } = useSociety();
   const router = useRouter();
@@ -23,7 +26,12 @@ export function GenerateInvoiceButton({ regularizationId }: GenerateInvoiceButto
     const result = await generateInvoiceFromRegularization(activeSociety.id, regularizationId);
     setIsLoading(false);
     if (result.success) {
-      toast.success("Facture créée", { description: "Brouillon disponible dans Facturation" });
+      const isCreditNote = result.data?.invoiceType === "AVOIR";
+      toast.success(isCreditNote ? "Avoir créé" : "Facture créée", {
+        description: isCreditNote
+          ? "Brouillon d'avoir disponible dans Facturation (trop-perçu de provisions à rembourser)"
+          : "Brouillon disponible dans Facturation",
+      });
       router.push(`/facturation/${result.data?.invoiceId}`);
     } else {
       toast.error(result.error ?? "Erreur inconnue");
@@ -37,7 +45,7 @@ export function GenerateInvoiceButton({ regularizationId }: GenerateInvoiceButto
       ) : (
         <FileText className="h-3.5 w-3.5" />
       )}
-      Facturer
+      {isRefund ? "Créer l'avoir" : "Facturer"}
     </Button>
   );
 }
