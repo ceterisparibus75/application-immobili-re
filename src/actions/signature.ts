@@ -158,7 +158,7 @@ export async function createSignatureRequest(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[createSignatureRequest]", error);
-    return { success: false, error: "Erreur lors de la creation de la demande de signature" };
+    return { success: false, error: "Erreur lors de la création de la demande de signature" };
   }
 }
 
@@ -265,7 +265,7 @@ export async function createSignatureRequestFromUrl(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[createSignatureRequestFromUrl]", error);
-    return { success: false, error: "Erreur lors de la creation de la demande de signature" };
+    return { success: false, error: "Erreur lors de la création de la demande de signature" };
   }
 }
 

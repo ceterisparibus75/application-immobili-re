@@ -152,6 +152,6 @@ export async function createPersonalSociety(
       return { success: false, error: "Non authentifie" };
     }
     console.error("[createPersonalSociety]", error);
-    return { success: false, error: "Erreur lors de la creation de l'espace proprietaire" };
+    return { success: false, error: "Erreur lors de la création de l'espace propriétaire" };
   }
 }
