@@ -8,6 +8,10 @@ import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import type { ProprietaireEntityType } from "@/generated/prisma/client";
+import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
+
+const MANDATAIRE_SIRET_REFUSE =
+  "Ce SIRET est réservé au groupe mandataire de la plateforme et ne peut pas être utilisé";
 
 // ── Types ──
 
@@ -72,6 +76,13 @@ export type ProprietaireDetail = {
   hasBic: boolean;
   // Associés
   associes: ProprietaireAssocie[];
+  /**
+   * true si l'utilisateur courant est le propriétaire (ou SUPER_ADMIN) : seul
+   * cas où les données sensibles (naissance, nationalité, banque, associés)
+   * sont renvoyées et où la modification est permise. Les administrateurs
+   * des sociétés rattachées n'ont qu'une vue réduite, en lecture seule.
+   */
+  canEdit: boolean;
 };
 
 export type AssocieInput = {
@@ -201,6 +212,7 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
     },
     select: {
       id: true,
+      userId: true,
       label: true,
       entityType: true,
       email: true,
@@ -247,15 +259,39 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
 
   if (!proprietaire) return { success: false, error: "Propriétaire introuvable" };
 
+  const canEdit =
+    proprietaire.userId === context.userId || (await isUserSuperAdmin(context.userId));
+
   // Ne pas exposer les valeurs chiffrées au client ; ne renvoyer que des
   // booléens indiquant si l'IBAN/BIC sont renseignés.
-  const { ibanEncrypted, bicEncrypted, ...rest } = proprietaire;
+  const { ibanEncrypted, bicEncrypted, userId: _ownerId, ...rest } = proprietaire;
+  void _ownerId;
+  if (!canEdit) {
+    // Administrateur d'une société rattachée, sans être le propriétaire :
+    // données personnelles et bancaires masquées.
+    return {
+      success: true,
+      data: {
+        ...rest,
+        birthDate: null,
+        birthPlace: null,
+        nationality: null,
+        profession: null,
+        bankName: null,
+        hasIban: false,
+        hasBic: false,
+        associes: [],
+        canEdit: false,
+      },
+    };
+  }
   return {
     success: true,
     data: {
       ...rest,
       hasIban: Boolean(ibanEncrypted),
       hasBic: Boolean(bicEncrypted),
+      canEdit: true,
     },
   };
 }
@@ -266,6 +302,12 @@ export async function createProprietaire(input: CreateProprietaireInput): Promis
 
   if (!input.label?.trim()) {
     return { success: false, error: "Le libellé est obligatoire" };
+  }
+
+  // Le SIRET du groupe mandataire ouvre l'exemption de facturation : réservé
+  // aux SUPER_ADMIN.
+  if (isMandataireSiret(input.siret) && !(await isUserSuperAdmin(context.userId))) {
+    return { success: false, error: MANDATAIRE_SIRET_REFUSE };
   }
 
   const proprietaire = await prisma.proprietaire.create({
@@ -333,29 +375,20 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
     return { success: false, error: "Le libellé est obligatoire" };
   }
 
-  // Vérifier que l'utilisateur est créateur du propriétaire OU admin d'une de ses sociétés
-  const existing = await prisma.proprietaire.findFirst({
-    where: {
-      id: input.id,
-      OR: [
-        { userId: context.userId },
-        {
-          societies: {
-            some: {
-              userSocieties: {
-                some: {
-                  userId: context.userId,
-                  role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] },
-                },
-              },
-            },
-          },
-        },
-      ],
-    },
-    select: { id: true },
+  // Seul le propriétaire (créateur) ou un SUPER_ADMIN peut modifier la fiche :
+  // un administrateur d'une société rattachée ne doit pas pouvoir réécrire
+  // l'identité, le SIRET, l'IBAN ou les associés du propriétaire.
+  const existing = await prisma.proprietaire.findUnique({
+    where: { id: input.id },
+    select: { id: true, userId: true },
   });
-  if (!existing) return { success: false, error: "Propriétaire introuvable ou accès refusé" };
+  const isSuperAdmin = await isUserSuperAdmin(context.userId);
+  if (!existing || (existing.userId !== context.userId && !isSuperAdmin)) {
+    return { success: false, error: "Propriétaire introuvable ou accès refusé" };
+  }
+  if (isMandataireSiret(input.siret) && !isSuperAdmin) {
+    return { success: false, error: MANDATAIRE_SIRET_REFUSE };
+  }
 
   // Mettre à jour le propriétaire
   await prisma.proprietaire.update({
@@ -604,8 +637,12 @@ export async function getProprietairesWithSocieties(): Promise<ActionResult<{
       lastName: true,
       companyName: true,
       legalForm: true,
+      userId: true,
       societies: {
-        select: { id: true, name: true, legalForm: true, city: true, isActive: true, logoUrl: true },
+        select: {
+          id: true, name: true, legalForm: true, city: true, isActive: true, logoUrl: true,
+          userSocieties: { where: { userId: context.userId }, select: { id: true } },
+        },
         orderBy: { name: "asc" },
       },
     },
@@ -622,7 +659,14 @@ export async function getProprietairesWithSocieties(): Promise<ActionResult<{
         : [p.firstName, p.lastName].filter(Boolean).join(" ") || p.label,
       entityType: p.entityType,
       legalForm: p.legalForm,
-      societies: p.societies,
+      // Un membre d'une société du groupe qui n'est pas le propriétaire ne voit
+      // que les sociétés dont il est lui-même membre.
+      societies: p.societies
+        .filter((soc) => p.userId === context.userId || (soc.userSocieties?.length ?? 0) > 0)
+        .map((soc) => ({
+          id: soc.id, name: soc.name, legalForm: soc.legalForm, city: soc.city,
+          isActive: soc.isActive, logoUrl: soc.logoUrl,
+        })),
     })),
   };
 }

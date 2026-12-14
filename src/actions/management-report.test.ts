@@ -1,12 +1,17 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/management-report-ai", () => ({ analyzeManagementReport: vi.fn() }));
+vi.mock("@/lib/society-storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/society-storage")>()),
+  downloadSocietyStorageFile: vi.fn(),
+}));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { analyzeManagementReport } from "@/lib/management-report-ai";
+import { downloadSocietyStorageFile } from "@/lib/society-storage";
 import {
   getManagementReports,
   getManagementReportById,
@@ -292,7 +297,7 @@ describe("deleteManagementReport", () => {
 
 describe("uploadAndAnalyzeReport", () => {
   const FILE_URL = "https://cdn.example.com/report.pdf";
-  const STORAGE_PATH = "reports/society/report.pdf";
+  const STORAGE_PATH = `documents/${SOCIETY_ID}/crg/${LEASE_ID}/report.pdf`;
 
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated();
@@ -321,22 +326,18 @@ describe("uploadAndAnalyzeReport", () => {
   it("retourne une erreur si le téléchargement du fichier échoue", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue(null);
 
     const result = await uploadAndAnalyzeReport(SOCIETY_ID, LEASE_ID, FILE_URL, STORAGE_PATH);
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/telecharger/);
 
-    vi.unstubAllGlobals();
   });
 
   it("analyse le fichier et crée le relevé avec succès", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true,
-      arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-    }));
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.alloc(8), contentType: null });
     vi.mocked(analyzeManagementReport).mockResolvedValue(aiResult as never);
     prismaMock.managementReport.create.mockResolvedValue(makeReport({ aiAnalyzed: true }) as never);
 
@@ -345,11 +346,15 @@ describe("uploadAndAnalyzeReport", () => {
     expect(result.data?.id).toBe(REPORT_ID);
     expect(prismaMock.managementReport.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ aiAnalyzed: true, grossRent: 1200, reportFileUrl: FILE_URL }),
+        data: expect.objectContaining({
+          aiAnalyzed: true,
+          grossRent: 1200,
+          reportFileUrl: `/api/storage/view?path=${encodeURIComponent(STORAGE_PATH)}`,
+          reportFileStoragePath: STORAGE_PATH,
+        }),
       })
     );
 
-    vi.unstubAllGlobals();
   });
 
   it("retourne ForbiddenError si rôle insuffisant (ligne 248)", async () => {
@@ -364,6 +369,51 @@ describe("uploadAndAnalyzeReport", () => {
     prismaMock.lease.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await uploadAndAnalyzeReport(SOCIETY_ID, LEASE_ID, FILE_URL, STORAGE_PATH);
     expect(result).toEqual({ success: false, error: "Erreur lors de l'analyse du compte rendu de gestion" });
+  });
+});
+
+describe("uploadAndAnalyzeReport — fichiers limités au stockage de la société", () => {
+  beforeEach(() => {
+    vi.mocked(downloadSocietyStorageFile).mockClear();
+  });
+
+  it("refuse un chemin de stockage d'une autre société sans rien télécharger", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const result = await uploadAndAnalyzeReport(
+      SOCIETY_ID, LEASE_ID, "https://cdn.example.com/x.pdf", "documents/autre-societe/crg/x.pdf"
+    );
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/espace de la societe/);
+    expect(downloadSocietyStorageFile).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(prismaMock.managementReport.create).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("refuse une URL arbitraire (SSRF) même sans chemin de stockage", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const result = await uploadAndAnalyzeReport(SOCIETY_ID, LEASE_ID, "http://169.254.169.254/latest/meta-data", "");
+    expect(result.success).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("refuse une traversée de répertoire", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
+    const result = await uploadAndAnalyzeReport(
+      SOCIETY_ID, LEASE_ID, "", `documents/${SOCIETY_ID}/../autre-societe/x.pdf`
+    );
+    expect(result.success).toBe(false);
+    expect(downloadSocietyStorageFile).not.toHaveBeenCalled();
   });
 });
 
@@ -544,16 +594,13 @@ describe("confirmManagementReport", () => {
 // ── Branches manquantes uploadAndAnalyzeReport ────────────────────────────────
 
 describe("uploadAndAnalyzeReport — branches restantes", () => {
-  const STORAGE_PATH = "reports/society/report.pdf";
+  const STORAGE_PATH = `documents/${SOCIETY_ID}/crg/${LEASE_ID}/report.pdf`;
 
   it("utilise image/jpeg si l'URL ne se termine pas par .pdf (B17 arm1)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     const JPG_URL = "https://cdn.example.com/report.jpg";
     prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true,
-      arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-    }));
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.alloc(8), contentType: null });
     vi.mocked(analyzeManagementReport).mockResolvedValue({
       ...aiResult,
       periodStart: null,
@@ -565,14 +612,13 @@ describe("uploadAndAnalyzeReport — branches restantes", () => {
     } as never);
     prismaMock.managementReport.create.mockResolvedValue(makeReport({ aiAnalyzed: true }) as never);
 
-    const result = await uploadAndAnalyzeReport(SOCIETY_ID, LEASE_ID, JPG_URL, STORAGE_PATH);
+    const result = await uploadAndAnalyzeReport(SOCIETY_ID, LEASE_ID, JPG_URL, STORAGE_PATH.replace(".pdf", ".jpg"));
     expect(result.success).toBe(true);
     expect(vi.mocked(analyzeManagementReport)).toHaveBeenCalledWith(
       expect.anything(),
       "image/jpeg",
       expect.anything()
     );
-    vi.unstubAllGlobals();
   });
 
   it("utilise les fallback null pour les champs IA manquants et tenant sans nom (B13-B16, B18-B20, B22-B24)", async () => {
@@ -584,10 +630,7 @@ describe("uploadAndAnalyzeReport — branches restantes", () => {
         managementFeeType: null,
       }) as never
     );
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true,
-      arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-    }));
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.alloc(8), contentType: null });
     vi.mocked(analyzeManagementReport).mockResolvedValue({
       periodStart: null,
       periodEnd: null,
@@ -607,6 +650,5 @@ describe("uploadAndAnalyzeReport — branches restantes", () => {
         data: expect.objectContaining({ grossRent: 0, feeAmountHT: 0, feeAmountTTC: 0, netTransfer: 0 }),
       })
     );
-    vi.unstubAllGlobals();
   });
 });

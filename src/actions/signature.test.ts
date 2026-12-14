@@ -26,6 +26,18 @@ vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("crypto", () => ({ randomUUID: vi.fn(() => "client-user-1") }));
 vi.mock("@/lib/audit", () => ({ createAuditLog }));
 vi.mock("@/lib/plan-limits", () => ({ checkSignatureFeature }));
+vi.mock("@/lib/env", () => ({
+  env: {
+    AUTH_URL: "https://app.test",
+    NEXT_PUBLIC_SUPABASE_URL: "https://proj.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-key",
+    SUPABASE_STORAGE_BUCKET: "documents",
+  },
+}));
+vi.mock("@/lib/society-storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/society-storage")>()),
+  downloadSocietyStorageFile: vi.fn(),
+}));
 vi.mock("@/lib/docusign", () => ({
   createEnvelope,
   getEmbeddedSigningUrl,
@@ -33,6 +45,7 @@ vi.mock("@/lib/docusign", () => ({
   getEnvelopeStatus,
 }));
 
+import { downloadSocietyStorageFile } from "@/lib/society-storage";
 import {
   cancelSignatureRequest,
   createSignatureRequest,
@@ -46,7 +59,11 @@ describe("signature actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkSignatureFeature.mockResolvedValue({ allowed: true });
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from("pdf"), contentType: "application/pdf" });
   });
+
+  const OWN_SIGNED_URL =
+    "https://proj.supabase.co/storage/v1/object/sign/documents/leases/society-1/123_bail.pdf?token=abc";
 
   describe("createSignatureRequest", () => {
     it("retourne une erreur si non authentifié", async () => {
@@ -146,42 +163,65 @@ describe("signature actions", () => {
   });
 
   describe("createSignatureRequestFromUrl", () => {
-    it("crée une demande depuis une URL distante et persiste l'enveloppe", async () => {
+    it("crée une demande depuis un fichier du stockage de la société, sans fetch de l'URL", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-      });
+      const fetchMock = vi.fn();
       vi.stubGlobal("fetch", fetchMock);
+      prismaMock.lease.findFirst.mockResolvedValue({ id: "lease-1", leaseFileStoragePath: null } as never);
 
       createEnvelope.mockResolvedValue("env-url-1");
       prismaMock.signatureRequest.create.mockResolvedValue({ id: "sig-url-1" } as never);
 
       const result = await createSignatureRequestFromUrl("society-1", {
-        documentUrl: "https://storage.test/bail.pdf",
+        documentUrl: OWN_SIGNED_URL,
         documentName: "Bail.pdf",
         documentType: "BAIL",
+        documentId: "lease-1",
         signerEmail: "bob@example.com",
         signerName: "Bob Dupont",
         leaseId: "lease-1",
       });
 
       expect(result).toEqual({ success: true, data: { id: "sig-url-1" } });
-      expect(fetchMock).toHaveBeenCalledWith("https://storage.test/bail.pdf");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(downloadSocietyStorageFile).toHaveBeenCalledWith("leases/society-1/123_bail.pdf", "society-1");
+      expect(prismaMock.lease.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "lease-1", societyId: "society-1" } })
+      );
       expect(createEnvelope).toHaveBeenCalledWith(
-        expect.objectContaining({ signers: [{ email: "bob@example.com", name: "Bob Dupont" }] })
+        expect.objectContaining({
+          documents: [{ contentBase64: Buffer.from("pdf").toString("base64"), name: "Bail.pdf" }],
+          signers: [{ email: "bob@example.com", name: "Bob Dupont" }],
+        })
       );
       expect(revalidatePath).toHaveBeenCalledWith("/baux/lease-1");
 
       vi.unstubAllGlobals();
     });
 
-    it("retourne une erreur si le document est inaccessible", async () => {
+    it("accepte une URL /api/storage/view de la société", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+      createEnvelope.mockResolvedValue("env-url-2");
+      prismaMock.signatureRequest.create.mockResolvedValue({ id: "sig-url-2" } as never);
 
       const result = await createSignatureRequestFromUrl("society-1", {
-        documentUrl: "https://storage.test/missing.pdf",
+        documentUrl: `/api/storage/view?path=${encodeURIComponent("documents/society-1/bail.pdf")}`,
+        documentName: "Bail.pdf",
+        documentType: "BAIL",
+        signerEmail: "bob@example.com",
+        signerName: "Bob Dupont",
+      });
+
+      expect(result.success).toBe(true);
+      expect(downloadSocietyStorageFile).toHaveBeenCalledWith("documents/society-1/bail.pdf", "society-1");
+    });
+
+    it("retourne une erreur si le document est inaccessible", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.mocked(downloadSocietyStorageFile).mockResolvedValue(null);
+
+      const result = await createSignatureRequestFromUrl("society-1", {
+        documentUrl: "documents/society-1/missing.pdf",
         documentName: "Missing.pdf",
         documentType: "BAIL",
         signerEmail: "bob@example.com",
@@ -189,7 +229,68 @@ describe("signature actions", () => {
       });
 
       expect(result).toEqual({ success: false, error: "Impossible de recuperer le document" });
+    });
+
+    it.each([
+      ["une URL externe arbitraire", "https://evil.test/doc.pdf"],
+      ["une adresse interne (SSRF)", "http://169.254.169.254/latest/meta-data/"],
+      ["une URL Supabase d'un autre projet", "https://other.supabase.co/storage/v1/object/sign/documents/leases/society-1/a.pdf?token=x"],
+      ["un fichier d'une autre société", "https://proj.supabase.co/storage/v1/object/sign/documents/leases/society-2/a.pdf?token=x"],
+      ["une traversée de répertoire", "/api/storage/view?path=documents%2Fsociety-1%2F..%2F..%2Fdocuments%2Fsociety-2%2Fa.pdf"],
+      ["un dossier non autorisé", "temp/society-1/a.pdf"],
+    ])("refuse %s sans rien télécharger ni envoyer", async (_label, documentUrl) => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const result = await createSignatureRequestFromUrl("society-1", {
+        documentUrl,
+        documentName: "doc.pdf",
+        documentType: "AUTRE",
+        signerEmail: "attacker@example.com",
+        signerName: "Attaquant",
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/Document non autorisé/);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(downloadSocietyStorageFile).not.toHaveBeenCalled();
+      expect(createEnvelope).not.toHaveBeenCalled();
       vi.unstubAllGlobals();
+    });
+
+    it("refuse un bail d'une autre société", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.lease.findFirst.mockResolvedValue(null);
+
+      const result = await createSignatureRequestFromUrl("society-1", {
+        documentUrl: OWN_SIGNED_URL,
+        documentName: "Bail.pdf",
+        documentType: "BAIL",
+        leaseId: "lease-other",
+        signerEmail: "bob@example.com",
+        signerName: "Bob",
+      });
+
+      expect(result).toEqual({ success: false, error: "Bail introuvable" });
+      expect(createEnvelope).not.toHaveBeenCalled();
+    });
+
+    it("refuse un document d'une autre société", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.document.findFirst.mockResolvedValue(null);
+
+      const result = await createSignatureRequestFromUrl("society-1", {
+        documentUrl: OWN_SIGNED_URL,
+        documentName: "Bail.pdf",
+        documentType: "AUTRE",
+        documentId: "doc-other",
+        signerEmail: "bob@example.com",
+        signerName: "Bob",
+      });
+
+      expect(result).toEqual({ success: false, error: "Document introuvable" });
+      expect(createEnvelope).not.toHaveBeenCalled();
     });
   });
 
@@ -219,7 +320,7 @@ describe("signature actions", () => {
 
   describe("getEmbeddedSigningUrlForRequest", () => {
     it("retourne une erreur si la demande n'a pas de signerClientId", async () => {
-      mockAuthSession(UserRole.LECTURE);
+      mockAuthSession(UserRole.GESTIONNAIRE);
       prismaMock.signatureRequest.findFirst.mockResolvedValue({
         id: "sig-1",
         societyId: "society-1",
@@ -241,7 +342,7 @@ describe("signature actions", () => {
     });
 
     it("retourne une erreur si la demande est introuvable", async () => {
-      mockAuthSession(UserRole.LECTURE);
+      mockAuthSession(UserRole.GESTIONNAIRE);
       prismaMock.signatureRequest.findFirst.mockResolvedValue(null);
 
       const result = await getEmbeddedSigningUrlForRequest("society-1", "sig-404", "https://app.test/retour");
@@ -249,7 +350,7 @@ describe("signature actions", () => {
     });
 
     it("retourne une erreur si le document a déjà été signé", async () => {
-      mockAuthSession(UserRole.LECTURE);
+      mockAuthSession(UserRole.GESTIONNAIRE);
       prismaMock.signatureRequest.findFirst.mockResolvedValue({
         id: "sig-1",
         societyId: "society-1",
@@ -265,7 +366,7 @@ describe("signature actions", () => {
     });
 
     it("retourne l'URL de signature si la demande est valide", async () => {
-      mockAuthSession(UserRole.LECTURE);
+      mockAuthSession(UserRole.GESTIONNAIRE);
       prismaMock.signatureRequest.findFirst.mockResolvedValue({
         id: "sig-1",
         societyId: "society-1",
@@ -279,6 +380,41 @@ describe("signature actions", () => {
 
       const result = await getEmbeddedSigningUrlForRequest("society-1", "sig-1", "https://app.test/retour");
       expect(result).toEqual({ success: true, data: { signingUrl: "https://sign.test/embedded" } });
+    });
+
+    it("accepte un chemin relatif et le transforme en URL de l'application", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.signatureRequest.findFirst.mockResolvedValue({
+        id: "sig-1", societyId: "society-1", signerClientId: "client-1", status: "SENT",
+        envelopeId: "env-1", signerEmail: "alice@example.com", signerName: "Alice",
+      } as never);
+      getEmbeddedSigningUrl.mockResolvedValue("https://sign.test/embedded");
+
+      const result = await getEmbeddedSigningUrlForRequest("society-1", "sig-1", "/baux/lease-1?signed=1");
+      expect(result.success).toBe(true);
+      expect(getEmbeddedSigningUrl).toHaveBeenCalledWith(
+        "env-1", expect.anything(), "https://app.test/baux/lease-1?signed=1"
+      );
+    });
+
+    it.each([
+      "https://evil.test/phishing",
+      "//evil.test/phishing",
+      "/\\evil.test/phishing",
+      "javascript:alert(1)",
+    ])("refuse l'URL de retour hors application %s", async (returnUrl) => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      const result = await getEmbeddedSigningUrlForRequest("society-1", "sig-1", returnUrl);
+      expect(result).toEqual({ success: false, error: "URL de retour non autorisée" });
+      expect(prismaMock.signatureRequest.findFirst).not.toHaveBeenCalled();
+      expect(getEmbeddedSigningUrl).not.toHaveBeenCalled();
+    });
+
+    it("refuse un utilisateur en LECTURE", async () => {
+      mockAuthSession(UserRole.LECTURE);
+      const result = await getEmbeddedSigningUrlForRequest("society-1", "sig-1", "https://app.test/retour");
+      expect(result.success).toBe(false);
+      expect(getEmbeddedSigningUrl).not.toHaveBeenCalled();
     });
   });
 
@@ -385,6 +521,39 @@ describe("signature actions", () => {
     });
   });
 
+  describe("createSignatureRequest — cloisonnement", () => {
+    it("refuse un documentId qui n'appartient pas à la société", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.document.findFirst.mockResolvedValue(null);
+      prismaMock.lease.findFirst.mockResolvedValue(null);
+      const result = await createSignatureRequest("society-1", {
+        documentType: "BAIL",
+        documentId: "clh3x2z4k0000qh8g7z1y2v3t",
+        documentName: "Bail",
+        documentBase64: "ZmFrZQ==",
+        signerEmail: "alice@example.com",
+        signerName: "Alice",
+      });
+      expect(result).toEqual({ success: false, error: "Document introuvable" });
+      expect(createEnvelope).not.toHaveBeenCalled();
+    });
+
+    it("refuse une URL de retour hors application", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      const result = await createSignatureRequest("society-1", {
+        documentType: "BAIL",
+        documentName: "Bail",
+        documentBase64: "ZmFrZQ==",
+        signerEmail: "alice@example.com",
+        signerName: "Alice",
+        embedded: true,
+        returnUrl: "https://evil.test/retour",
+      });
+      expect(result).toEqual({ success: false, error: "URL de retour non autorisée" });
+      expect(createEnvelope).not.toHaveBeenCalled();
+    });
+  });
+
   describe("createSignatureRequest — branches manquantes", () => {
     it("retourne une erreur Zod si l'input est invalide (ligne 38)", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
@@ -474,21 +643,16 @@ describe("signature actions", () => {
 
     it("retourne une erreur generique si la BDD echoue (lignes 175-176)", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-        ok: true,
-        arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-      }));
       createEnvelope.mockResolvedValue("env-url-dberr");
       prismaMock.signatureRequest.create.mockRejectedValue(new Error("DB error"));
       const result = await createSignatureRequestFromUrl("society-1", {
-        documentUrl: "https://storage.test/doc.pdf",
+        documentUrl: OWN_SIGNED_URL,
         documentName: "doc.pdf",
         documentType: "BAIL",
         signerEmail: "alice@example.com",
         signerName: "Alice",
       });
       expect(result).toEqual({ success: false, error: "Erreur lors de la creation de la demande de signature" });
-      vi.unstubAllGlobals();
     });
   });
 
@@ -500,7 +664,7 @@ describe("signature actions", () => {
     });
 
     it("retourne une erreur generique si la BDD echoue (lignes 229-230)", async () => {
-      mockAuthSession(UserRole.LECTURE);
+      mockAuthSession(UserRole.GESTIONNAIRE);
       prismaMock.signatureRequest.findFirst.mockRejectedValue(new Error("DB error"));
       const result = await getEmbeddedSigningUrlForRequest("society-1", "sig-1", "https://app.test/retour");
       expect(result).toEqual({ success: false, error: "Impossible d'obtenir l'URL de signature" });

@@ -14,11 +14,61 @@ import { createSignatureRequestSchema } from "@/validations/signature";
 import type { ActionResult } from "@/actions/society";
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "crypto";
+import { env } from "@/lib/env";
+import {
+  downloadSocietyStorageFile,
+  extractSocietyStoragePath,
+} from "@/lib/society-storage";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+
+// ── Garde-fous ────────────────────────────────────────────────────
+
+const DOCUMENT_NON_AUTORISE =
+  "Document non autorisé : seuls les documents enregistrés dans la société peuvent être envoyés à la signature";
+
+/**
+ * N'accepte comme URL de retour (signature embarquée) qu'un chemin de
+ * l'application, ou une URL absolue de même origine que l'application.
+ * Retourne l'URL absolue à transmettre à DocuSign, ou null si refusée
+ * (redirection ouverte vers un site tiers après signature).
+ */
+function resolveSameOriginReturnUrl(returnUrl: string | undefined | null): string | null {
+  if (!returnUrl) return null;
+  let appOrigin: string;
+  try {
+    appOrigin = new URL(env.AUTH_URL).origin;
+  } catch {
+    return null;
+  }
+  const value = returnUrl.trim();
+  if (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\")) {
+    try {
+      const url = new URL(value, appOrigin);
+      return url.origin === appOrigin ? url.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const url = new URL(value);
+    return url.origin === appOrigin ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** L'identifiant désigne-t-il un document ou un bail de la société ? */
+async function isSocietyDocumentOrLease(societyId: string, id: string): Promise<boolean> {
+  const [document, lease] = await Promise.all([
+    prisma.document.findFirst({ where: { id, societyId }, select: { id: true } }),
+    prisma.lease.findFirst({ where: { id, societyId }, select: { id: true } }),
+  ]);
+  return Boolean(document || lease);
+}
 
 // ── Creer une demande de signature ────────────────────────────────
 
@@ -41,6 +91,17 @@ export async function createSignatureRequest(
       documentType, documentId, documentName, documentBase64,
       signerEmail, signerName, subject, message, embedded, returnUrl,
     } = parsed.data;
+
+    // Le document référencé doit appartenir à la société
+    if (documentId && !(await isSocietyDocumentOrLease(societyId, documentId))) {
+      return { success: false, error: "Document introuvable" };
+    }
+
+    // URL de retour limitée à l'application
+    const safeReturnUrl = returnUrl ? resolveSameOriginReturnUrl(returnUrl) : null;
+    if (returnUrl && !safeReturnUrl) {
+      return { success: false, error: "URL de retour non autorisée" };
+    }
 
     // clientUserId unique pour la signature embarquee
     const clientUserId = embedded ? randomUUID() : undefined;
@@ -83,11 +144,11 @@ export async function createSignatureRequest(
     revalidatePath("/documents");
 
     // Generer l'URL de signature embarquee si demande
-    if (embedded && clientUserId && returnUrl) {
+    if (embedded && clientUserId && safeReturnUrl) {
       const signingUrl = await getEmbeddedSigningUrl(
         envelopeId,
         { email: signerEmail, name: signerName, clientUserId },
-        returnUrl
+        safeReturnUrl
       );
       return { success: true, data: { id: record.id, signingUrl } };
     }
@@ -125,12 +186,43 @@ export async function createSignatureRequestFromUrl(
     const featureCheck = await checkSignatureFeature(societyId);
     if (!featureCheck.allowed) return { success: false, error: featureCheck.message! };
 
-    const response = await fetch(input.documentUrl);
-    if (!response.ok)
+    // Bail et document référencés : uniquement ceux de la société
+    let lease: { id: string; leaseFileStoragePath: string | null } | null = null;
+    if (input.leaseId) {
+      lease = await prisma.lease.findFirst({
+        where: { id: input.leaseId, societyId },
+        select: { id: true, leaseFileStoragePath: true },
+      });
+      if (!lease) return { success: false, error: "Bail introuvable" };
+    }
+    let document: { id: string; storagePath: string | null } | null = null;
+    if (input.documentId && input.documentId !== input.leaseId) {
+      document = await prisma.document.findFirst({
+        where: { id: input.documentId, societyId },
+        select: { id: true, storagePath: true },
+      });
+      if (!document) return { success: false, error: "Document introuvable" };
+    }
+
+    // Le serveur ne récupère JAMAIS une URL fournie par le client (SSRF) :
+    // seul un fichier du stockage de la société est lu, via le client
+    // Supabase serveur. L'URL transmise n'est qu'un moyen de désigner ce
+    // fichier (chemin, /api/storage/view?path=…, URL Supabase du projet).
+    let storagePath: string | null = null;
+    if (input.documentUrl?.trim()) {
+      storagePath = extractSocietyStoragePath(input.documentUrl, societyId);
+      if (!storagePath) return { success: false, error: DOCUMENT_NON_AUTORISE };
+    } else {
+      const fallback = document?.storagePath ?? lease?.leaseFileStoragePath ?? null;
+      storagePath = fallback ? extractSocietyStoragePath(fallback, societyId) : null;
+      if (!storagePath) return { success: false, error: DOCUMENT_NON_AUTORISE };
+    }
+
+    const file = await downloadSocietyStorageFile(storagePath, societyId);
+    if (!file)
       return { success: false, error: "Impossible de recuperer le document" };
 
-    const buffer = await response.arrayBuffer();
-    const documentBase64 = Buffer.from(buffer).toString("base64");
+    const documentBase64 = file.buffer.toString("base64");
 
     const envelopeId = await createEnvelope({
       subject: input.subject ?? `Signature requise : ${input.documentName}`,
@@ -204,7 +296,10 @@ export async function getEmbeddedSigningUrlForRequest(
   returnUrl: string
 ): Promise<ActionResult<{ signingUrl: string }>> {
   try {
-    await requireSocietyActionContext(societyId);
+    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    const safeReturnUrl = resolveSameOriginReturnUrl(returnUrl);
+    if (!safeReturnUrl) return { success: false, error: "URL de retour non autorisée" };
 
     const record = await prisma.signatureRequest.findFirst({
       where: { id: signatureRequestId, societyId },
@@ -219,7 +314,7 @@ export async function getEmbeddedSigningUrlForRequest(
     const signingUrl = await getEmbeddedSigningUrl(
       record.envelopeId,
       { email: record.signerEmail, name: record.signerName, clientUserId: record.signerClientId },
-      returnUrl
+      safeReturnUrl
     );
 
     return { success: true, data: { signingUrl } };
