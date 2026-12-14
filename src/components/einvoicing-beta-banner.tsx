@@ -34,8 +34,8 @@ export function EInvoicingBetaBanner({ variant = "default" }: { variant?: "defau
           <p className="text-xs text-amber-800 dark:text-amber-300">
             Les flux Chorus Pro (B2G) et Plateforme Agréée B2B sont implémentés
             et testables en sandbox. Le passage en production réelle dépend de
-            la validation du contrat partenaire avec la PA choisie et de la
-            certification DGFiP. À utiliser pour préparer la conformité à
+            la validation du contrat partenaire avec la plateforme agréée
+            choisie. À utiliser pour préparer la conformité à
             l&apos;obligation du 1<sup>er</sup> septembre 2026, pas comme
             système de production exclusif tant que la validation pilote n&apos;est
             pas faite.

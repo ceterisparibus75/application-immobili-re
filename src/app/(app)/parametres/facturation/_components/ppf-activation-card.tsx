@@ -130,7 +130,7 @@ export function PPFActivationCard({
             </CardTitle>
             <CardDescription>
               {isMandataireMode
-                ? "MyGestia est une Solution Compatible (SC) certifiée DGFiP — mandataire de transmission pour toutes vos sociétés."
+                ? "MyGestia transmet vos factures, pour toutes vos sociétés, par la plateforme agréée avec laquelle elle a contracté."
                 : "Recevez et émettez des factures au format Factur-X / UBL via l'Annuaire PPF."}
             </CardDescription>
           </div>

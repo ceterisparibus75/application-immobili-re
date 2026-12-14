@@ -74,6 +74,8 @@ export type InvoicePdfData = {
   payments: Array<{ paidAt: string; method?: string | null; amount: number }>;
   creditNoteForNumber?: string | null;
   note?: string | null;
+  // Type de bail : les pénalités de retard L.441-10 ne s'impriment pas sur un bail d'habitation (B9).
+  leaseType?: string | null;
 };
 
 export type InvoicePreview = {
@@ -458,6 +460,7 @@ export async function computeInvoicePreview(
     where: { id: leaseId, societyId, status: "EN_COURS" },
     select: {
       id: true,
+      leaseType: true,
       tenantId: true,
       startDate: true,
       entryDate: true,
@@ -690,6 +693,7 @@ export async function computeInvoicePreview(
     payments: [],
     creditNoteForNumber: null,
     note: null,
+    leaseType: lease.leaseType,
   };
 
   return {
