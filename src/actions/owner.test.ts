@@ -24,8 +24,8 @@ import {
   getConsolidatedLeases,
   getConsolidatedLoans,
   getOwnerAnalytics,
-  isOwnerOfSociety,
 } from "./owner";
+import { isOwnerOfSociety } from "@/lib/society-owner";
 
 describe("owner actions", () => {
   beforeEach(() => {

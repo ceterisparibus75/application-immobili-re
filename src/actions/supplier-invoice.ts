@@ -1,5 +1,6 @@
 "use server";
 
+import { isSocietyDocumentPath } from "@/lib/storage-paths";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import {
@@ -103,12 +104,19 @@ export async function uploadSupplierInvoice(
       };
     }
 
+    // Le fichier doit avoir été déposé par /api/supplier-invoices/upload pour CETTE société :
+    // le chemin est ensuite lu avec la clé « service role » (analyse IA).
+    if (!isSocietyDocumentPath(parsed.data.storagePath, societyId, "supplier-invoices")) {
+      return { success: false, error: "Fichier de facture invalide" };
+    }
+
     const invoice = await prisma.supplierInvoice.create({
       data: {
         societyId,
         fileName: parsed.data.fileName,
         storagePath: parsed.data.storagePath,
-        fileUrl: parsed.data.fileUrl,
+        // Jamais une URL libre fournie par le client : la route d'upload renvoie le chemin.
+        fileUrl: parsed.data.storagePath,
         fileSize: parsed.data.fileSize ?? null,
         status: "PENDING_REVIEW",
         source: "manual_upload",

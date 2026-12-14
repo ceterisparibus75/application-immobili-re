@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import {
@@ -43,7 +43,7 @@ const REQUEST_TYPE_LABELS: Record<string, string> = {
 export default async function RgpdPage() {
   const h = await headers();
   const societyId = h.get("x-society-id");
-  const session = await auth();
+  const session = await getFullSession();
 
   let requests: Awaited<ReturnType<typeof prisma.gdprRequest.findMany>> = [];
   let records: Awaited<ReturnType<typeof prisma.dataProcessingRecord.findMany>> = [];

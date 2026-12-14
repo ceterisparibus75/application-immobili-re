@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import {
   Code2, Key, Webhook, BookOpen, Zap, Shield,
@@ -36,7 +36,7 @@ const METHOD_COLORS: Record<string, string> = {
 };
 
 export default async function ApiDocsPage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user) redirect("/login");
 
   return (

@@ -1,7 +1,7 @@
 import { UserRole } from "@/generated/prisma/client";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
 
 export type ActiveSocietyRouteContext = {
@@ -21,7 +21,8 @@ type RequireActiveSocietyOptions = {
 export async function requireActiveSocietyRouteContext(
   options: RequireActiveSocietyOptions = {}
 ): Promise<ActiveSocietyRouteContext | NextResponse> {
-  const session = await auth();
+  // Session à moitié ouverte (2FA en attente) = non authentifiée.
+  const session = await getFullSession();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
   }

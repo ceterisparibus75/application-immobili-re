@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -10,7 +10,7 @@ type NouveauDocumentPageProps = {
 };
 
 export default async function NouveauDocumentPage({ searchParams }: NouveauDocumentPageProps) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();

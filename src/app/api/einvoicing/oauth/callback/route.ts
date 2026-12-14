@@ -13,7 +13,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { storeSocietyTokens } from "@/lib/pa-oauth";
 import { env } from "@/lib/env";
@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
   // Vérifier que la session active correspond à l'utilisateur ayant initié
   // l'authorize. Empêche un autre utilisateur authentifié de finaliser
   // l'OAuth sur une société qu'il ne possède pas (CSRF / fixation).
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id || session.user.id !== oauthState.userId) {
     console.warn(
       `[oauth/callback] User mismatch ou pas de session — state=${state} expectedUserId=${oauthState.userId} sessionUserId=${session?.user?.id ?? "none"}`

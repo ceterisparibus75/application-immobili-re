@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDatarooms } from "@/actions/dataroom";
@@ -13,7 +13,7 @@ import { DataroomList } from "./_components/dataroom-list";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function DataroomPage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();

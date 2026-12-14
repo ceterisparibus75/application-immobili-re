@@ -459,14 +459,6 @@ export async function getOwnerAnalytics(proprietaireId?: string): Promise<Action
   }
 }
 
-export async function isOwnerOfSociety(userId: string, societyId: string): Promise<boolean> {
-  const society = await prisma.society.findFirst({
-    where: { id: societyId, ownerId: userId },
-    select: { id: true },
-  });
-  return !!society;
-}
-
 export async function getClaimableSocieties(): Promise<ActionResult<{ id: string; name: string; legalForm: string; siret: string | null; city: string }[]>> {
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return { success: false, error: "Non authentifie" };

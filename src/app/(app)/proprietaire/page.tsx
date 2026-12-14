@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { getOwnerAnalytics, getClaimableSocieties, getConsolidatedBuildings, getConsolidatedLeases, getConsolidatedLoans } from "@/actions/owner";
 import { getConsolidatedAnalyticsData } from "@/actions/analytics";
@@ -98,7 +98,7 @@ export default async function ProprietaireDashboardPage({
 }: {
   searchParams: Promise<{ pid?: string }>;
 }) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   // Migration automatique : si l'utilisateur n'a pas de proprietaire, en créer un
