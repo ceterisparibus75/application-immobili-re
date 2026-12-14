@@ -1,5 +1,6 @@
 "use server";
 
+import { consumeEmailQuota } from "@/lib/email-quota";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -214,6 +215,9 @@ export async function sendLetterByEmail(
     const slug = parsed.data.templateId.replace(/_/g, "-");
     const filename = `courrier-${slug}-${ds}.pdf`;
 
+    const emailQuotaError = await consumeEmailQuota(societyId);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
+
     // Envoyer l'email avec le template HTML professionnel
     const tenantName = getTenantDisplayName(tenant, "");
     const emailResult = await sendLetterEmail({
@@ -326,6 +330,10 @@ export async function sendLetterToBuilding(
     if (tenantLeases.length === 0) {
       return { success: false, error: "Aucun locataire avec email dans cet immeuble" };
     }
+
+    // Plafond quotidien d'envoi : l'envoi groupé est réservé en entier ou refusé.
+    const emailQuotaError = await consumeEmailQuota(societyId, tenantLeases.length);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
 
     const society = await prisma.society.findUnique({
       where: { id: societyId },
@@ -530,6 +538,19 @@ export async function sendLetterToOwnerTenants(
 
     if (tenantLeases.length === 0) {
       return { success: false, error: "Aucun locataire avec email pour ce propriétaire" };
+    }
+
+    // Plafond quotidien d'envoi, société par société, avant tout envoi.
+    const countBySociety = new Map<string, number>();
+    for (const lease of tenantLeases) {
+      countBySociety.set(lease.societyId, (countBySociety.get(lease.societyId) ?? 0) + 1);
+    }
+    for (const [quotaSocietyId, count] of countBySociety) {
+      const emailQuotaError = await consumeEmailQuota(quotaSocietyId, count);
+      if (emailQuotaError) {
+        const name = societyById.get(quotaSocietyId)?.name ?? "une société";
+        return { success: false, error: `${name} : ${emailQuotaError}` };
+      }
     }
 
     const sendResults = await mapWithConcurrency(

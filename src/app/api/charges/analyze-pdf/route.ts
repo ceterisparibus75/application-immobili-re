@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
 import { isAllowedTemporaryPath } from "@/lib/storage-paths";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export const maxDuration = 60;
 
@@ -89,6 +90,8 @@ export async function POST(req: NextRequest) {
     const pdfBase64 = pdfBuffer.toString("base64");
     const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
 
+    const aiQuota = await aiQuotaResponse(context.societyId);
+    if (aiQuota) return aiQuota;
     const message = await anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 1024,

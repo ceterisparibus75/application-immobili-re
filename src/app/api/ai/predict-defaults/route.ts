@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { collectTenantPaymentData, predictWithAI, calculateRiskScore, type PredictionSummary } from "@/lib/ai-prediction";
 import { env } from "@/lib/env";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export async function GET() {
   try {
@@ -12,6 +13,10 @@ export async function GET() {
     const profiles = await collectTenantPaymentData(context.societyId);
 
     // Use AI if available, otherwise rule-based
+    if (env.ANTHROPIC_API_KEY) {
+      const aiQuota = await aiQuotaResponse(context.societyId);
+      if (aiQuota) return aiQuota;
+    }
     const predictions = env.ANTHROPIC_API_KEY
       ? await predictWithAI(profiles)
       : profiles.map(calculateRiskScore);

@@ -40,6 +40,7 @@ import {
   loadRevisionLetterRecord,
   storeRevisionLetter,
 } from "@/lib/revision-letter-server";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 /** Conflit détecté dans la transaction (double validation, loyer modifié). */
 class RevisionConflictError extends Error {}
@@ -565,6 +566,8 @@ export async function sendRevisionNotification(
     const fileName = revisionLetterFileName(letter);
     const society = revision.lease.society;
 
+    const emailQuotaError = await consumeEmailQuota(societyId);
+    if (emailQuotaError) return { success: false, error: emailQuotaError };
     const { sendRevisionNotificationEmail } = await import("@/lib/email");
     const result = await sendRevisionNotificationEmail({
       to,

@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 
 import { env } from "@/lib/env";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
+import { aiQuotaResponse } from "@/lib/ai-quota";
 
 // Map common column names to fields
 
@@ -195,6 +196,8 @@ export async function POST(req: NextRequest) {
 
     try {
 
+      const aiQuota = await aiQuotaResponse(context.societyId);
+      if (aiQuota) return aiQuota;
       const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
 
       const base64 = buffer.toString("base64");

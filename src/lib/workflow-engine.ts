@@ -17,6 +17,7 @@
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/email";
 import { assertUserMemberOfSociety } from "@/lib/society-ownership";
+import { consumeEmailQuota } from "@/lib/email-quota";
 
 export type WorkflowContext = {
   societyId: string;
@@ -109,6 +110,8 @@ async function handleSendEmail(
   const subject = resolveTemplate(String(config.subject ?? "Notification"), ctx);
   const body = resolveTemplate(String(config.body ?? ""), ctx);
 
+  const emailQuotaError = await consumeEmailQuota(ctx.societyId);
+  if (emailQuotaError) throw new Error(emailQuotaError);
   await sendMail(to, subject, body);
   return { output: `Email envoyé à ${to}` };
 }

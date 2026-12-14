@@ -1,3 +1,4 @@
+import { consumeAiQuota } from "@/lib/ai-quota";
 import { NextRequest, NextResponse } from "next/server";
 import { getPortalSession } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
@@ -100,7 +101,8 @@ export async function POST(request: NextRequest) {
   // AI analysis (if requested and Anthropic API available)
   let analysis: { category?: string; summary?: string; tags?: string[] } | null = null;
 
-  if (analyze && metadataValidation.mimeType === "application/pdf") {
+  // Quota IA de la société : au-delà, le dépôt réussit sans analyse.
+  if (analyze && metadataValidation.mimeType === "application/pdf" && !(await consumeAiQuota(tenant.societyId))) {
     try {
       const { analyzeDocument } = await import("@/lib/document-ai");
       const result = await analyzeDocument(fileBuffer, metadataValidation.mimeType, null);

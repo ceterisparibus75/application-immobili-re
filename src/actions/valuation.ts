@@ -27,6 +27,7 @@ import { collectBuildingData } from "@/lib/valuation/data-collector";
 import { searchDvfTransactions } from "@/lib/valuation/dvf-service";
 import { callClaude, callOpenAI, extractReportData } from "@/lib/valuation/ai-service";
 import type { AiValuationResult } from "@/lib/valuation/types";
+import { consumeAiQuota } from "@/lib/ai-quota";
 
 // ============================================================
 // Création d'une évaluation
@@ -115,6 +116,8 @@ export async function runAiAnalysis(
       where: { id: valuationId, societyId },
     });
     if (!valuation) return { success: false, error: "Évaluation introuvable" };
+    const aiQuotaError = await consumeAiQuota(societyId, Math.max(1, parsed.data.providers.length));
+    if (aiQuotaError) return { success: false, error: aiQuotaError };
 
     // Passer en IN_PROGRESS
     await prisma.propertyValuation.update({
@@ -329,6 +332,9 @@ export async function uploadExpertReport(
     let methodology: string | null = null;
 
     try {
+      // Quota IA atteint : le rapport est enregistré sans extraction automatique.
+      const aiQuotaError = await consumeAiQuota(societyId);
+      if (aiQuotaError) throw new Error(aiQuotaError);
       const extraction = await extractReportData(buffer);
       extractedData = extraction.result;
       estimatedValue = extraction.result.valuation.estimatedValue;

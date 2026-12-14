@@ -492,3 +492,25 @@ async function getSocietyPlan(societyId: string): Promise<PlanId> {
   if (subscription.status === "CANCELED" || subscription.status === "UNPAID") return "STARTER";
   return subscription.planId as PlanId;
 }
+
+/**
+ * Niveau d'usage d'une société pour les quotas de consommation (IA, courriels) :
+ * groupe exempté, plan effectif, et essai en cours (statut TRIALING ou absent,
+ * non couvert par l'abonnement actif d'une autre société du même titulaire).
+ */
+export type SocietyUsageTier = { exempt: boolean; planId: PlanId; trial: boolean };
+
+export async function getSocietyUsageTier(societyId: string): Promise<SocietyUsageTier> {
+  if (await isSocietyBillingExempt(societyId)) return { exempt: true, planId: "ENTERPRISE", trial: false };
+  const subscription = await prisma.subscription.findUnique({
+    where: { societyId },
+    select: { status: true },
+  });
+  const planId = await getEffectivePlan(societyId);
+  let trial = !subscription || subscription.status === "TRIALING";
+  if (trial) {
+    const coverage = await checkCoveredByOwnerSubscription(societyId);
+    if (coverage.covered) trial = false;
+  }
+  return { exempt: false, planId, trial };
+}
