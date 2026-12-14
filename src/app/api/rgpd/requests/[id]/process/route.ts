@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createAuditLog } from "@/lib/audit";
 import { exportTenantData } from "@/lib/rgpd-export";
+import { anonymizeTenant, eraseTenantRelatedPerson, maskEmail } from "@/lib/rgpd-anonymize";
 
 export async function POST(
   request: NextRequest,
@@ -87,7 +88,11 @@ export async function POST(
       action: "UPDATE",
       entity: "GdprRequest",
       entityId: id,
-      details: { type: gdprRequest.requestType, email: gdprRequest.requesterEmail },
+      // Après un effacement, le journal ne reprend pas l'adresse en clair.
+      details: {
+        type: gdprRequest.requestType,
+        email: gdprRequest.requestType === "deletion" ? maskEmail(gdprRequest.requesterEmail) : gdprRequest.requesterEmail,
+      },
     });
 
     return NextResponse.json({ message: "Demande traitee avec succes" });
@@ -98,48 +103,36 @@ export async function POST(
 }
 
 async function processDataDeletion(societyId: string, email: string) {
-  // Trouver les locataires correspondants
+  const normalizedEmail = email.trim();
+  // Recherche insensible à la casse : « Jean.Dupont@x.fr » = « jean.dupont@x.fr ».
   const tenants = await prisma.tenant.findMany({
-    where: { societyId, email },
+    where: { societyId, email: { equals: normalizedEmail, mode: "insensitive" } },
+    select: { id: true, firstName: true, lastName: true, companyName: true },
   });
 
   for (const tenant of tenants) {
-    // Verifier qu'il n'y a pas de bail actif
+    // Un bail en cours impose de conserver les données (exécution du contrat).
     const activeLeases = await prisma.lease.count({
-      where: { tenantId: tenant.id, status: "EN_COURS" },
+      where: { tenantId: tenant.id, status: "EN_COURS", deletedAt: null },
     });
-
     if (activeLeases > 0) {
-      throw new Error(`Le locataire ${tenant.firstName} ${tenant.lastName} a un bail actif — impossible de supprimer`);
+      const name = [tenant.firstName, tenant.lastName].filter(Boolean).join(" ") || tenant.companyName || "Le locataire";
+      throw new Error(`${name} a un bail en cours — effacement impossible`);
     }
-
-    // Anonymiser les donnees personnelles (soft delete)
-    await prisma.tenant.update({
-      where: { id: tenant.id },
-      data: {
-        firstName: "ANONYMISE",
-        lastName: "ANONYMISE",
-        email: `anonymise-${tenant.id}@deleted.local`,
-        phone: null,
-        mobile: null,
-        birthDate: null,
-        birthPlace: null,
-        personalAddress: null,
-        idDocumentUrl: null,
-        notes: null,
-        isActive: false,
-      },
-    });
   }
 
-  // Supprimer les documents d'identite associes (si categories comme tels)
-  // Les documents comptables sont conserves 10 ans (obligation legale)
+  for (const tenant of tenants) {
+    await anonymizeTenant(societyId, tenant.id, [normalizedEmail]);
+  }
+
+  // La personne peut aussi être mandataire ou contact d'un autre locataire.
+  await eraseTenantRelatedPerson(societyId, normalizedEmail);
 }
 
 async function processOpposition(societyId: string, email: string) {
   // Archiver les locataires qui s'opposent au traitement
   await prisma.tenant.updateMany({
-    where: { societyId, email },
+    where: { societyId, email: { equals: email.trim(), mode: "insensitive" } },
     data: { isActive: false },
   });
 }
