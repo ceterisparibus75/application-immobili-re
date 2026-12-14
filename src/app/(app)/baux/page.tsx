@@ -19,6 +19,7 @@ import type { LeaseIndexationListStatus } from "@/lib/revision-list-status";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import type { ValidatedRevisionLike } from "@/lib/rent-period";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { getLeaseTermStatus } from "@/lib/lease-term";
 
 export const metadata = { title: "Gestion des baux" };
 
@@ -201,6 +202,9 @@ function indexationStatusFor(lease: Lease, statuses: IndexationStatuses): LeaseI
 
 function toLeaseSummary(lease: Lease, statuses: IndexationStatuses, future: FutureRevisions): LeaseSummary {
   const idx = indexationStatusFor(lease, statuses);
+  // B11 : bail échu sans congé → reconduit / prolongé tacitement, toujours en cours.
+  const term = getLeaseTermStatus(lease);
+  const termEnd = term.currentTermEnd ?? lease.endDate;
   return {
     id: lease.id,
     tenantName: tenantName(lease.tenant),
@@ -216,7 +220,10 @@ function toLeaseSummary(lease: Lease, statuses: IndexationStatuses, future: Futu
     currentRentHT: leaseRentInForce(lease, future),
     paymentFrequency: lease.paymentFrequency,
     startDate: lease.startDate.toISOString(),
-    endDate: lease.endDate ? lease.endDate.toISOString() : lease.startDate.toISOString(),
+    endDate: termEnd ? termEnd.toISOString() : lease.startDate.toISOString(),
+    termLabel: term.shortLabel,
+    termDetail: term.detail,
+    termIndefinite: term.regime === "PROLONGATION" || term.regime === "REQUALIFICATION",
     status: lease.status,
     statusLabel: STATUS_LABELS[lease.status],
     statusVariant: STATUS_VARIANTS[lease.status],
