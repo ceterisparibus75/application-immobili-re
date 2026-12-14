@@ -6,7 +6,7 @@ import { Resend } from "resend";
 
 export async function GET() {
   const context = await requireAuthenticatedRouteContext();
-  if (context instanceof NextResponse) return NextResponse.json({ error: "Non autorise" }, { status: 401 });
+  if (context instanceof NextResponse) return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
 
   try {
     await requireSuperAdmin(context.userId);
@@ -33,7 +33,7 @@ export async function GET() {
   if (domainsError || !domainsData) {
     return NextResponse.json({
       status: "error",
-      message: "Impossible de recuperer les domaines: " + (domainsError?.message ?? "erreur inconnue"),
+      message: "Impossible de récupérer les domaines: " + (domainsError?.message ?? "erreur inconnue"),
       emailFrom,
     });
   }
@@ -106,7 +106,7 @@ export async function GET() {
 // Supprime un domaine Resend par son ID
 export async function POST(request: Request) {
   const context = await requireAuthenticatedRouteContext();
-  if (context instanceof NextResponse) return NextResponse.json({ error: "Non autorise" }, { status: 401 });
+  if (context instanceof NextResponse) return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
 
   try {
     await requireSuperAdmin(context.userId);
@@ -167,13 +167,13 @@ export async function POST(request: Request) {
   if (body.action === "test_send" && body.to) {
     const resend = new Resend(apiKey);
     const fromAddress = env.EMAIL_FROM ?? "noreply@mygestia.immo";
-    const appName = env.NEXT_PUBLIC_APP_NAME ?? "Gestion Immobiliere";
+    const appName = env.NEXT_PUBLIC_APP_NAME ?? "Gestion Immobilière";
     const { data, error } = await resend.emails.send({
       from: `"${appName}" <${fromAddress}>`,
       to: body.to as string,
       replyTo: fromAddress,
       subject: "[TEST] Verification de livraison email",
-      html: `<p>Ceci est un email de test envoye depuis ${appName}.</p><p>Si vous recevez ce message, la configuration email fonctionne correctement.</p><p>Heure d envoi : ${new Date().toISOString()}</p>`,
+      html: `<p>Ceci est un email de test envoyé depuis ${appName}.</p><p>Si vous recevez ce message, la configuration email fonctionne correctement.</p><p>Heure d envoi : ${new Date().toISOString()}</p>`,
     });
     if (error) return NextResponse.json({ success: false, error: error.message });
     return NextResponse.json({ success: true, emailId: data?.id, sentTo: body.to });

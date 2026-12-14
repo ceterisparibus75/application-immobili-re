@@ -29,7 +29,7 @@ export async function GET(
     gdprRequest.requestType !== "portability"
   ) {
     return NextResponse.json(
-      { error: "L'export n'est disponible que pour les demandes d'acces ou de portabilite" },
+      { error: "L'export n'est disponible que pour les demandes d'accès ou de portabilité" },
       { status: 400 }
     );
   }
@@ -66,7 +66,7 @@ export async function GET(
   } catch (error) {
     console.error("[rgpd-export]", error);
     return NextResponse.json(
-      { error: "Erreur lors de l'export des donnees" },
+      { error: "Erreur lors de l'export des données" },
       { status: 500 }
     );
   }

@@ -123,7 +123,7 @@ export function SignatureRequestDialog({
               value={signerName}
               onChange={(e) => setSignerName(e.target.value)}
               required
-              placeholder="Prenom Nom"
+              placeholder="Prénom Nom"
             />
           </div>
           <div className="space-y-2">

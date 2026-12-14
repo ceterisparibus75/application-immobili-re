@@ -28,7 +28,7 @@ function getSupabaseClient() {
 const TYPE_LABELS: Record<string, string> = {
   APPEL_LOYER: "votre appel de loyers",
   QUITTANCE: "votre quittance de loyer",
-  REGULARISATION_CHARGES: "votre regularisation de charges",
+  REGULARISATION_CHARGES: "votre régularisation de charges",
   REFACTURATION: "votre refacturation",
   AVOIR: "votre avoir",
 };
@@ -38,7 +38,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     const routeContext = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
     if (routeContext instanceof NextResponse) {
       if (routeContext.status === 400) {
-        return NextResponse.json({ error: { code: "NO_SOCIETY", message: "Societe non selectionnee" } }, { status: 400 });
+        return NextResponse.json({ error: { code: "NO_SOCIETY", message: "Société non sélectionnée" } }, { status: 400 });
       }
       if (routeContext.status === 403) {
         return NextResponse.json({ error: { code: "FORBIDDEN", message: "Accès refusé" } }, { status: 403 });

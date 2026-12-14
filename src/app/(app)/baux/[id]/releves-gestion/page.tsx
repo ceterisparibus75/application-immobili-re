@@ -38,7 +38,7 @@ export const metadata = { title: "Décomptes de gestion" };
 const STATUS_LABELS: Record<string, string> = {
   BROUILLON: "Brouillon",
   VALIDE: "Valide",
-  VERIFIE: "Verifie",
+  VERIFIE: "Vérifié",
   CONFORME: "Conforme",
   LITIGE: "Litige",
   PAYE: "Paye",
@@ -62,7 +62,7 @@ const STATUS_VARIANTS: Record<
 
 const VERIFICATION_LABELS: Record<string, string> = {
   CONFORME: "Conforme",
-  ECART: "Ecart",
+  ECART: "Écart",
   ANOMALIE: "Anomalie",
 };
 

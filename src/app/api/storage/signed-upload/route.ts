@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
       const cookieStore = await cookies();
       const activeSocietyId = cookieStore.get("active-society-id")?.value;
       if (!activeSocietyId || activeSocietyId !== societyId) {
-        return NextResponse.json({ error: "Societe non autorisee" }, { status: 403 });
+        return NextResponse.json({ error: "Société non autorisée" }, { status: 403 });
       }
       await requireSocietyAccess(context.userId, societyId, "GESTIONNAIRE");
       storagePath = `documents/${societyId}/${cleanEntityFolder}/${timestamp}_${safeName}`;
@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
       });
       if (createErr && !createErr.message.includes("already exists")) {
         console.error("[signed-upload] createBucket error", createErr);
-        return NextResponse.json({ error: "Impossible de creer le bucket de stockage" }, { status: 500 });
+        return NextResponse.json({ error: "Impossible de créer le bucket de stockage" }, { status: 500 });
       }
     }
 
@@ -117,10 +117,10 @@ export async function POST(req: NextRequest) {
       .createSignedUploadUrl(storagePath);
 
     if (error || !data) {
-      const msg = error?.message ?? "Reponse vide de Supabase Storage";
+      const msg = error?.message ?? "Réponse vide de Supabase Storage";
       console.error("[signed-upload] supabase error", msg, "bucket:", bucket);
       return NextResponse.json(
-        { error: `Impossible de creer l'URL d'upload : ${msg}` },
+        { error: `Impossible de créer l'URL d'upload : ${msg}` },
         { status: 500 }
       );
     }

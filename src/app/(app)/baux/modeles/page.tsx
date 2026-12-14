@@ -147,7 +147,7 @@ export default function ModelesPage() {
 
   async function handleDelete(templateId: string) {
     if (!activeSociety) return;
-    if (!confirm("Supprimer ce modele ?")) return;
+    if (!confirm("Supprimer ce modèle ?")) return;
     await deleteLeaseTemplate(activeSociety.id, templateId);
     void refreshTemplates();
   }
@@ -162,7 +162,7 @@ export default function ModelesPage() {
             </Button>
           </Link>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Modeles de bail</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Modèles de bail</h1>
             <p className="text-muted-foreground">
               Gerez vos modeles de bail reutilisables
             </p>
@@ -178,7 +178,7 @@ export default function ModelesPage() {
           </DialogTrigger>
           <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>Creer un modele de bail</DialogTitle>
+              <DialogTitle>Créer un modèle de bail</DialogTitle>
               <DialogDescription>
                 Definissez les clauses et parametres par defaut pour vos baux.
                 Les variables disponibles : {"{{bailleur.nom}}"}, {"{{locataire.nom}}"}, {"{{lot.adresse}}"}, {"{{bail.loyer}}"}, {"{{bail.duree}}"}.
@@ -192,7 +192,7 @@ export default function ModelesPage() {
             <form onSubmit={handleCreate} className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="name">Nom du modele *</Label>
+                  <Label htmlFor="name">Nom du modèle *</Label>
                   <Input id="name" name="name" required placeholder="Bail habitation standard" />
                 </div>
                 <div className="space-y-2">
@@ -216,12 +216,12 @@ export default function ModelesPage() {
 
               <div className="space-y-2">
                 <Label htmlFor="description">Description</Label>
-                <Input id="description" name="description" placeholder="Description du modele..." />
+                <Input id="description" name="description" placeholder="Description du modèle..." />
               </div>
 
               <div className="flex items-center gap-2">
                 <input type="checkbox" id="isDefault" name="isDefault" className="h-4 w-4" />
-                <Label htmlFor="isDefault">Modele par defaut pour ce type de bail</Label>
+                <Label htmlFor="isDefault">Modèle par défaut pour ce type de bail</Label>
               </div>
 
               <div className="space-y-2">
@@ -237,22 +237,22 @@ export default function ModelesPage() {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="partiesClause">Designation des parties</Label>
-                  <Textarea id="partiesClause" name="partiesClause" rows={4} placeholder="Entre les soussignes :\n\nLe bailleur : {{bailleur.nom}}..." />
+                  <Textarea id="partiesClause" name="partiesClause" rows={4} placeholder="Entre les soussignés :\n\nLe bailleur : {{bailleur.nom}}..." />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="premisesClause">Designation des locaux</Label>
-                  <Textarea id="premisesClause" name="premisesClause" rows={3} placeholder="Le bailleur loue au preneur le bien situe a {{lot.adresse}}..." />
+                  <Textarea id="premisesClause" name="premisesClause" rows={3} placeholder="Le bailleur loue au preneur le bien situé à {{lot.adresse}}..." />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="durationClause">Duree et renouvellement</Label>
-                  <Textarea id="durationClause" name="durationClause" rows={3} placeholder="Le present bail est consenti pour une duree de {{bail.duree}} mois..." />
+                  <Label htmlFor="durationClause">Durée et renouvellement</Label>
+                  <Textarea id="durationClause" name="durationClause" rows={3} placeholder="Le présent bail est consenti pour une durée de {{bail.duree}} mois..." />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="rentClause">Loyer et charges</Label>
-                  <Textarea id="rentClause" name="rentClause" rows={3} placeholder="Le loyer mensuel est fixe a {{bail.loyer}} euros HT..." />
+                  <Textarea id="rentClause" name="rentClause" rows={3} placeholder="Le loyer mensuel est fixé à {{bail.loyer}} euros HT..." />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="depositClause">Depot de garantie</Label>
+                  <Label htmlFor="depositClause">Dépôt de garantie</Label>
                   <Textarea id="depositClause" name="depositClause" rows={3} />
                 </div>
                 <div className="space-y-2">
@@ -261,7 +261,7 @@ export default function ModelesPage() {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="signatureClause">Clause de signature</Label>
-                  <Textarea id="signatureClause" name="signatureClause" rows={3} placeholder="Fait en deux exemplaires, a {{societe.ville}}, le {{bail.date}}." />
+                  <Textarea id="signatureClause" name="signatureClause" rows={3} placeholder="Fait en deux exemplaires, à {{societe.ville}}, le {{bail.date}}." />
                 </div>
               </div>
 
@@ -287,7 +287,7 @@ export default function ModelesPage() {
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <FileText className="h-12 w-12 text-muted-foreground/40 mb-4" />
-            <p className="text-muted-foreground mb-2">Aucun modele de bail</p>
+            <p className="text-muted-foreground mb-2">Aucun modèle de bail</p>
             <p className="text-sm text-muted-foreground mb-4">
               Creez un modele pour standardiser vos baux et gagner du temps.
             </p>

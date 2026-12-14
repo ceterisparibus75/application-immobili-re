@@ -39,7 +39,7 @@ export const metadata = { title: "Détail décompte de gestion" };
 const STATUS_LABELS: Record<string, string> = {
   BROUILLON: "Brouillon",
   VALIDE: "Valide",
-  VERIFIE: "Verifie",
+  VERIFIE: "Vérifié",
   CONFORME: "Conforme",
   LITIGE: "Litige",
   PAYE: "Paye",
@@ -156,7 +156,7 @@ function VerificationBadge({ status }: { status: string }) {
       className: "bg-blue-50 text-blue-700 border-blue-200",
     },
     ECART: {
-      label: "Ecart",
+      label: "Écart",
       className: "bg-amber-50 text-amber-700 border-amber-200",
     },
     ANOMALIE: {
@@ -247,7 +247,7 @@ export default async function DetailDecompteGestionPage({
               {statement.thirdPartyName}
               {statement.contact?.company &&
                 ` (${statement.contact.company})`}
-              {" — "}Recu le {formatDate(statement.receivedDate)}
+              {" — "}Reçu le {formatDate(statement.receivedDate)}
             </p>
           </div>
         </div>
@@ -295,7 +295,7 @@ export default async function DetailDecompteGestionPage({
               <p className="text-sm font-medium">{statement.thirdPartyName}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Periode</p>
+              <p className="text-xs text-muted-foreground">Période</p>
               <p className="text-sm font-medium">{periodLabel}</p>
               {verification && (
                 <p className="text-xs text-muted-foreground">
@@ -344,7 +344,7 @@ export default async function DetailDecompteGestionPage({
                     <TableHead className="pl-5">Poste</TableHead>
                     <TableHead className="text-right">Declare</TableHead>
                     <TableHead className="text-right">Attendu</TableHead>
-                    <TableHead className="text-right">Ecart</TableHead>
+                    <TableHead className="text-right">Écart</TableHead>
                     <TableHead className="text-center pr-5">Statut</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -474,7 +474,7 @@ export default async function DetailDecompteGestionPage({
                             ? "Encaissement"
                             : line.lineType === "HONORAIRES"
                               ? "Honoraires"
-                              : "Deduction"}
+                              : "Déduction"}
                         </Badge>
                       </TableCell>
                       <TableCell

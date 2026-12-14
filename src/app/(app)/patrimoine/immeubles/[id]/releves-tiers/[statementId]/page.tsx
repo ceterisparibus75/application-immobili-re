@@ -56,8 +56,8 @@ const STATUS_VARIANTS: Record<
 };
 
 const NATURE_LABELS: Record<string, string> = {
-  RECUPERABLE: "Recuperable",
-  PROPRIETAIRE: "Non recuperable",
+  RECUPERABLE: "Récupérable",
+  PROPRIETAIRE: "Non récupérable",
   MIXTE: "Mixte",
 };
 

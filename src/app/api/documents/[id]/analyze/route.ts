@@ -54,7 +54,7 @@ export async function POST(
     const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
     const { data: blob, error: dlError } = await supabase.storage.from(bucket).download(doc.storagePath);
     if (dlError || !blob)
-      throw new Error("Impossible de telecharger le fichier: " + (dlError?.message ?? "inconnu"));
+      throw new Error("Impossible de télécharger le fichier: " + (dlError?.message ?? "inconnu"));
 
     const fileBuffer = Buffer.from(await blob.arrayBuffer());
     const mimeType = doc.mimeType ?? "application/pdf";

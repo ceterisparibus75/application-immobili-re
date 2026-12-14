@@ -65,7 +65,7 @@ export function AddToDataroomButton({ societyId, documentId }: { societyId: stri
             </SelectContent>
           </Select>
           {loaded && datarooms.length === 0 && (
-            <p className="text-xs text-muted-foreground mt-2">Aucune dataroom disponible. Creez-en une depuis le menu Datarooms.</p>
+            <p className="text-xs text-muted-foreground mt-2">Aucune dataroom disponible. Créez-en une depuis le menu Datarooms.</p>
           )}
         </div>
         <DialogFooter>

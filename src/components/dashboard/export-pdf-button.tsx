@@ -14,7 +14,7 @@ export function ExportPdfButton() {
       const res = await fetch("/api/dashboard/export");
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new Error(body?.error ?? "Erreur lors de la generation du PDF");
+        throw new Error(body?.error ?? "Erreur lors de la génération du PDF");
       }
 
       const blob = await res.blob();

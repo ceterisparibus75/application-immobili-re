@@ -56,7 +56,7 @@ export function ClaimSocietyDialog({ societies }: { societies: ClaimableSociety[
       </DialogTrigger>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Rattacher une societe</DialogTitle>
+          <DialogTitle>Rattacher une société</DialogTitle>
           <DialogDescription>
             Voici les societes dont vous etes administrateur et qui ne sont pas encore rattachees a un compte proprietaire.
           </DialogDescription>

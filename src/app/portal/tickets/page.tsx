@@ -167,7 +167,7 @@ export default function PortalTicketsPage() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="category">Categorie *</Label>
+                  <Label htmlFor="category">Catégorie *</Label>
                   <select
                     id="category"
                     name="category"
@@ -182,7 +182,7 @@ export default function PortalTicketsPage() {
                   </select>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="priority">Priorite</Label>
+                  <Label htmlFor="priority">Priorité</Label>
                   <select
                     id="priority"
                     name="priority"
@@ -214,7 +214,7 @@ export default function PortalTicketsPage() {
                   required
                   rows={5}
                   maxLength={5000}
-                  placeholder="Decrivez votre probleme en detail..."
+                  placeholder="Décrivez votre problème en détail..."
                 />
               </div>
 

@@ -28,9 +28,9 @@ export function ProfileContactForm({ phone, mobile, address }: Props) {
     startTransition(async () => {
       const result = await updatePortalTenantContact(data);
       if (result.success) {
-        toast.success("Coordonnees mises a jour");
+        toast.success("Coordonnées mises à jour");
       } else {
-        toast.error(result.error ?? "Erreur lors de la mise a jour");
+        toast.error(result.error ?? "Erreur lors de la mise à jour");
       }
     });
   }
@@ -47,7 +47,7 @@ export function ProfileContactForm({ phone, mobile, address }: Props) {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="phone">Telephone fixe</Label>
+            <Label htmlFor="phone">Téléphone fixe</Label>
             <Input
               id="phone"
               type="tel"

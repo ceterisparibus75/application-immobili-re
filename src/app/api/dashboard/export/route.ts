@@ -27,12 +27,12 @@ export async function GET(): Promise<NextResponse> {
   try {
     const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
     if (context instanceof NextResponse) {
-      return NextResponse.json({ error: context.status === 400 ? "Aucune societe selectionnee" : "Non authentifie" }, { status: context.status });
+      return NextResponse.json({ error: context.status === 400 ? "Aucune société sélectionnée" : "Non authentifié" }, { status: context.status });
     }
 
     const data = await getAnalyticsData(context.societyId, { includeTopTenants: true });
     if (!data) {
-      return NextResponse.json({ error: "Impossible de charger les donnees" }, { status: 500 });
+      return NextResponse.json({ error: "Impossible de charger les données" }, { status: 500 });
     }
 
     // Fetch society name for branding
@@ -57,7 +57,7 @@ export async function GET(): Promise<NextResponse> {
     });
   } catch (error) {
     console.error("[dashboard/export]", error);
-    return NextResponse.json({ error: "Erreur lors de la generation du PDF" }, { status: 500 });
+    return NextResponse.json({ error: "Erreur lors de la génération du PDF" }, { status: 500 });
   }
 }
 
@@ -104,12 +104,12 @@ async function generateDashboardPdf(
     }
     p.drawText("Tableau de bord", { x: MRG, y: PH - 28, size: 14, font: serifBold, color: WHITE });
     p.drawText(`Synthese au ${ds}`, { x: MRG, y: PH - 48, size: 9, font: reg, color: rgb(0.82, 0.87, 0.96) });
-    p.drawText(`Genere le ${ds}`, { x: PW - 150, y: PH - 48, size: 8, font: reg, color: rgb(0.82, 0.87, 0.96) });
+    p.drawText(`Généré le ${ds}`, { x: PW - 150, y: PH - 48, size: 8, font: reg, color: rgb(0.82, 0.87, 0.96) });
     // Footer
     p.drawLine({ start: { x: MRG, y: 30 }, end: { x: PW - MRG, y: 30 }, thickness: 0.5, color: GRAY });
     const footerLabel = societyName
-      ? `${societyName} — Genere le ${ds} — Page ${pageCount}`
-      : `Application de gestion immobiliere — Genere le ${ds} — Page ${pageCount}`;
+      ? `${societyName} — Généré le ${ds} — Page ${pageCount}`
+      : `Application de gestion immobilière — Généré le ${ds} — Page ${pageCount}`;
     p.drawText(footerLabel, { x: MRG, y: 18, size: 7, font: reg, color: GRAY });
     if (societyFooter) {
       p.drawText(societyFooter, { x: MRG, y: 9, size: 6, font: reg, color: GRAY });
@@ -160,17 +160,17 @@ async function generateDashboardPdf(
   let y = PH - 80;
 
   // ── Indicateurs cles ──
-  y = sectionHeader(p, y, "Indicateurs cles");
+  y = sectionHeader(p, y, "Indicateurs clés");
   y = kpiRow(p, y, "Revenus du mois", pdfCur(kpis.currentMonthRevenue));
   const changeStr = kpis.revenueChange >= 0 ? `+${kpis.revenueChange}%` : `${kpis.revenueChange}%`;
-  y = kpiRow(p, y, "Evolution vs mois precedent", changeStr, kpis.revenueChange >= 0 ? rgb(0.13, 0.55, 0.13) : RED);
+  y = kpiRow(p, y, "Évolution vs mois précédent", changeStr, kpis.revenueChange >= 0 ? rgb(0.13, 0.55, 0.13) : RED);
   y = kpiRow(p, y, "Taux d'occupation", `${kpis.occupancyRate}%`);
   y = kpiRow(p, y, "Impayes", pdfCur(kpis.totalOverdueAmount), kpis.totalOverdueAmount > 0 ? RED : BLACK);
   y = kpiRow(p, y, "Factures impayees", `${kpis.unpaidInvoiceCount}`);
   if (kpis.grossYield !== null) {
     y = kpiRow(p, y, "Rendement brut", `${kpis.grossYield.toFixed(1)}%`);
   }
-  y = kpiRow(p, y, "Tresorerie disponible", pdfCur(kpis.availableCash), kpis.availableCash < 0 ? RED : BLACK);
+  y = kpiRow(p, y, "Trésorerie disponible", pdfCur(kpis.availableCash), kpis.availableCash < 0 ? RED : BLACK);
 
   y -= 10;
 
@@ -217,7 +217,7 @@ async function generateDashboardPdf(
   if (kpis.activeLoanCount > 0) {
     y = sectionHeader(p, y, "Endettement");
     y = kpiRow(p, y, "Capital restant du", pdfCur(kpis.totalDebt), RED);
-    y = kpiRow(p, y, "Mensualite totale", pdfCur(kpis.monthlyLoanPayment));
+    y = kpiRow(p, y, "Mensualité totale", pdfCur(kpis.monthlyLoanPayment));
     y = kpiRow(p, y, "Emprunts actifs", `${kpis.activeLoanCount}`);
     if (kpis.ltv !== null) {
       y = kpiRow(p, y, "LTV", `${kpis.ltv}%`, kpis.ltv > 80 ? RED : kpis.ltv > 60 ? rgb(0.8, 0.5, 0.0) : rgb(0.13, 0.55, 0.13));
@@ -302,7 +302,7 @@ async function generateDashboardPdf(
     }
     y = sectionHeader(p, y, "Endettement par etablissement");
     const lenderWs = [CW * 0.25, CW * 0.12, CW * 0.21, CW * 0.21, CW * 0.21];
-    y = tableRow(p, y, ["Etablissement", "Emprunts", "Restant du", "Mensualite", "Rembourse"], lenderWs, true);
+    y = tableRow(p, y, ["Établissement", "Emprunts", "Restant dû", "Mensualité", "Remboursé"], lenderWs, true);
     for (const ls of lenderSummaries) {
       if (y < 60) {
         p = newPage();

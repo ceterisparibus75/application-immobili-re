@@ -15,7 +15,7 @@ function getStrength(password: string): number {
   return score;
 }
 
-const LABELS = ["", "Tres faible", "Faible", "Moyen", "Fort", "Tres fort"];
+const LABELS = ["", "Très faible", "Faible", "Moyen", "Fort", "Très fort"];
 const COLORS = [
   "",
   "bg-[var(--color-status-negative)]",

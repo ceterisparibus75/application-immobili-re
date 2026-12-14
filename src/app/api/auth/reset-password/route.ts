@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({ message: "Mot de passe reinitialise avec succes" });
+    return NextResponse.json({ message: "Mot de passe réinitialisé avec succès" });
   } catch (err) {
     console.error("[reset-password]", err);
     return NextResponse.json({ error: "Erreur lors de la reinitialisation" }, { status: 500 });

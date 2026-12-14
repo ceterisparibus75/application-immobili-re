@@ -29,7 +29,7 @@ interface PermissionsMatrixProps {
 
 const PERMISSION_LABELS: Record<Permission, string> = {
   read: "Lecture",
-  write: "Ecriture",
+  write: "Écriture",
   delete: "Suppression",
 };
 
@@ -100,7 +100,7 @@ export default function PermissionsMatrix({
 
       if (result.success) {
         setIsCustom(true);
-        toast.success("Permissions mises a jour");
+        toast.success("Permissions mises à jour");
       } else {
         toast.error(result.error ?? "Erreur lors de la sauvegarde");
       }
@@ -114,7 +114,7 @@ export default function PermissionsMatrix({
       if (result.success) {
         setPermissions(getDefaultPermissions(role as UserRole));
         setIsCustom(false);
-        toast.success("Permissions reinitialises aux valeurs par defaut");
+        toast.success("Permissions réinitialisées aux valeurs par défaut");
       } else {
         toast.error(result.error ?? "Erreur lors de la reinitialisation");
       }

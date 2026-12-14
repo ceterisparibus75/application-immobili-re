@@ -584,7 +584,7 @@ function PdfImportForm({
     };
     const result = await createLoanFromPdf(activeSocietyId, data, pdfDoc);
     if ("error" in result) {
-      setError(result.error ?? "Erreur lors de la creation");
+      setError(result.error ?? "Erreur lors de la création");
       setStep("preview");
     } else if ("data" in result && result.data) {
       router.push("/emprunts/" + result.data.id);

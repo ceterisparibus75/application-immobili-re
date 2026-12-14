@@ -130,10 +130,10 @@ function EditLoanDialog({
       } else {
         if (result.data?.regenerated) {
           toast.success(
-            "Emprunt mis Ã  jour â€” tableau rÃ©gÃ©nÃ©rÃ© (" + result.data.linesCount + " Ã©chÃ©ances)"
+            "Emprunt mis à jour — tableau régénéré (" + result.data.linesCount + " échéances)"
           );
         } else {
-          toast.success("Emprunt mis Ã  jour");
+          toast.success("Emprunt mis à jour");
         }
         router.refresh();
         onClose();
@@ -145,15 +145,15 @@ function EditLoanDialog({
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="edit-label">LibellÃ©</Label>
+          <Label htmlFor="edit-label">Libellé</Label>
           <Input id="edit-label" value={label} onChange={(e) => setLabel(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="edit-lender">Ã‰tablissement prÃªteur</Label>
+          <Label htmlFor="edit-lender">Établissement prêteur</Label>
           <Input id="edit-lender" value={lender} onChange={(e) => setLender(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="edit-amount">Capital empruntÃ© (â‚¬)</Label>
+          <Label htmlFor="edit-amount">Capital emprunté (€)</Label>
           <Input
             id="edit-amount"
             type="number"
@@ -183,7 +183,7 @@ function EditLoanDialog({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="edit-duration">DurÃ©e (mois)</Label>
+          <Label htmlFor="edit-duration">Durée (mois)</Label>
           <Input
             id="edit-duration"
             type="number"
@@ -194,7 +194,7 @@ function EditLoanDialog({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="edit-start">Date de dÃ©but</Label>
+          <Label htmlFor="edit-start">Date de début</Label>
           <Input
             id="edit-start"
             type="date"
@@ -228,7 +228,7 @@ function EditLoanDialog({
 
       {newMonthly > 0 && (
         <div className="rounded-lg border bg-muted/40 p-3 space-y-1 text-sm">
-          <p className="font-medium">{"AperÃ§u de l'Ã©chÃ©ance mensuelle"}</p>
+          <p className="font-medium">{"Aperçu de l'échéance mensuelle"}</p>
           <div className="flex justify-between">
             <span className="text-muted-foreground">{"Actuelle :"}</span>
             <span>{fmt(currentMonthly + currentMonthlyIns)}</span>
@@ -244,7 +244,7 @@ function EditLoanDialog({
         <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 dark:bg-amber-950/20 p-3 text-sm text-amber-800 dark:text-amber-300">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>
-            {"Le tableau d'amortissement sera rÃ©gÃ©nÃ©rÃ© avec les nouveaux paramÃ¨tres. Les Ã©chÃ©ances dÃ©jÃ  pointÃ©es seront conservÃ©es."}
+            {"Le tableau d'amortissement sera régénéré avec les nouveaux paramètres. Les échéances déjà pointées seront conservées."}
           </span>
         </div>
       )}
@@ -257,7 +257,7 @@ function EditLoanDialog({
           onClick={handleSubmit}
           disabled={isPending || !label.trim() || !lender.trim() || amountN <= 0 || monthsN <= 0}
         >
-          {isPending ? "Enregistrementâ€¦" : "Enregistrer"}
+          {isPending ? "Enregistrement…" : "Enregistrer"}
         </Button>
       </DialogFooter>
     </div>
@@ -287,7 +287,7 @@ export function LoanActionsClient({
       if ("error" in result) {
         toast.error(result.error);
       } else {
-        toast.success("Emprunt supprimÃ©");
+        toast.success("Emprunt supprimé");
         router.push("/emprunts");
       }
       setAction(null);
@@ -344,8 +344,8 @@ export function LoanActionsClient({
             <AlertDialogHeader>
               <AlertDialogTitle>Supprimer cet emprunt ?</AlertDialogTitle>
               <AlertDialogDescription>
-                {"L'emprunt Â«"} {loanLabel}
-                {" Â» et tout son tableau d'amortissement seront dÃ©finitivement supprimÃ©s. Cette action est irrÃ©versible."}
+                {"L'emprunt «"} {loanLabel}
+                {" » et tout son tableau d'amortissement seront définitivement supprimés. Cette action est irréversible."}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -354,7 +354,7 @@ export function LoanActionsClient({
                 onClick={handleDelete}
                 className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >
-                {action === "delete" && isPending ? "Suppressionâ€¦" : "Supprimer"}
+                {action === "delete" && isPending ? "Suppression…" : "Supprimer"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

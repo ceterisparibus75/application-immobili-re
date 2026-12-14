@@ -75,7 +75,7 @@ describe("ExportPdfButton", () => {
 
     render(<ExportPdfButton />);
     fireEvent.click(screen.getByRole("button"));
-    await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith("Erreur lors de la generation du PDF"));
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith("Erreur lors de la génération du PDF"));
   });
 
   it("affiche un toast d'erreur si fetch lève une exception", async () => {

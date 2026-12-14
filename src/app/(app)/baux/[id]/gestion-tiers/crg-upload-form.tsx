@@ -64,7 +64,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
 
       if (!signedRes.ok) {
         const err = await signedRes.json();
-        throw new Error(err.error || "Erreur lors de la creation de l'URL d'upload");
+        throw new Error(err.error || "Erreur lors de la création de l'URL d'upload");
       }
 
       const { signedUrl, token, storagePath, bucket, anonKey, supabaseUrl } = await signedRes.json();
@@ -200,7 +200,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
           <CardContent className="space-y-4">
             {/* Period */}
             <div>
-              <p className="text-sm text-muted-foreground">Periode</p>
+              <p className="text-sm text-muted-foreground">Période</p>
               <p className="text-sm font-medium">
                 {formatPeriod(analysis.report.periodStart, analysis.report.periodEnd)}
               </p>
@@ -280,7 +280,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
                   Confirmation en cours...
                 </>
               ) : (
-                "Confirmer et creer les ecritures"
+                "Confirmer et créer les écritures"
               )}
             </Button>
           </CardContent>
