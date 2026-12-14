@@ -1,0 +1,45 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import type { ActionResult } from "@/actions/society";
+import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
+import { ForbiddenError } from "@/lib/permissions";
+import { createAuditLog } from "@/lib/audit";
+import { acknowledgeSupplierInvoiceIban, checkSupplierInvoiceIban } from "@/lib/supplier-iban-check";
+
+/**
+ * Confirme l'IBAN d'une facture fournisseur qui diffère de ceux déjà connus
+ * pour ce fournisseur (après vérification par un autre canal). Débloque le
+ * virement SEPA / Qonto pour cet IBAN précis.
+ */
+export async function confirmSupplierInvoiceIban(
+  societyId: string,
+  invoiceId: string
+): Promise<ActionResult<void>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+
+    const check = await checkSupplierInvoiceIban(societyId, invoiceId);
+    if (check.status === "NONE") return { success: false, error: "Aucun IBAN à confirmer sur cette facture" };
+
+    const saved = await acknowledgeSupplierInvoiceIban(societyId, invoiceId, context.userId);
+    if (!saved) return { success: false, error: "L'IBAN a changé entre-temps : rechargez la page et vérifiez-le à nouveau" };
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "SupplierInvoice",
+      entityId: invoiceId,
+      details: { event: "IBAN_CONFIRMED", iban: check.currentMasked, previous: check.knownMasked },
+    });
+
+    revalidatePath(`/banque/factures-fournisseurs/${invoiceId}`);
+    return { success: true };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[confirmSupplierInvoiceIban]", error);
+    return { success: false, error: "Erreur lors de la confirmation de l'IBAN" };
+  }
+}
