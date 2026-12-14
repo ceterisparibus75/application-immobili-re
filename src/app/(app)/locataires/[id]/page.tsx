@@ -179,7 +179,7 @@ export default async function LocataireDetailPage({
       {/* ── Header ─────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3">
         <Link href="/locataires">
-          <Button variant="ghost" size="icon" className="shrink-0">
+          <Button aria-label="Retour" variant="ghost" size="icon" className="shrink-0">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>

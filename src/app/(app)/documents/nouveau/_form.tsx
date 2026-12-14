@@ -166,7 +166,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/documents"><Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
+        <Link href="/documents"><Button aria-label="Retour" variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Ajouter des documents</h1>
           <p className="text-muted-foreground">Importer un fichier ou un dossier entier dans la GED</p>

@@ -144,7 +144,7 @@ export default function PortalTicketDetailPage() {
       {/* Header */}
       <div className="flex items-start gap-4">
         <Link href="/portal/tickets">
-          <Button variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
@@ -232,7 +232,7 @@ export default function PortalTicketDetailPage() {
                 className="flex-1 resize-none"
                 maxLength={5000}
               />
-              <Button
+              <Button aria-label="Envoyer"
                 type="submit"
                 size="icon"
                 disabled={sending || !newMessage.trim()}

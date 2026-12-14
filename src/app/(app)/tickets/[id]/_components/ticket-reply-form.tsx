@@ -48,7 +48,7 @@ export function TicketReplyForm({
         className="flex-1 resize-none"
         maxLength={5000}
       />
-      <Button
+      <Button aria-label="Envoyer"
         type="submit"
         size="icon"
         disabled={sending || !content.trim()}

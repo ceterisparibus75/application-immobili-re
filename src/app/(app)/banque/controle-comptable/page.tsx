@@ -36,7 +36,7 @@ export default async function BankAccountingControlPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Link href="/banque">
-            <Button variant="ghost" size="icon">
+            <Button aria-label="Retour" variant="ghost" size="icon">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>

@@ -120,7 +120,7 @@ export function EditDraftForm({
       {/* En-tête */}
       <div className="flex items-center gap-4">
         <Link href={`/facturation/${invoiceId}`}>
-          <Button variant="ghost" size="icon" type="button">
+          <Button aria-label="Retour" variant="ghost" size="icon" type="button">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>

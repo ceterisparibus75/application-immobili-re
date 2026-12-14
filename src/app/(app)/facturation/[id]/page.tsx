@@ -178,7 +178,7 @@ export default async function FactureDetailPage({
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-4">
           <Link href="/facturation">
-            <Button variant="ghost" size="icon">
+            <Button aria-label="Retour" variant="ghost" size="icon">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>

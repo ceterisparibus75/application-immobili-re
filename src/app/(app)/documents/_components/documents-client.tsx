@@ -619,7 +619,7 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
               <span className="text-xs text-muted-foreground">v{v.versionNumber}</span>
               <span className="text-xs text-muted-foreground">{new Date(v.createdAt).toLocaleDateString("fr-FR")}</span>
               <a href={v.storagePath ? `/api/storage/view?path=${encodeURIComponent(v.storagePath)}&dl=1` : v.fileUrl} download={v.fileName} target="_blank" rel="noopener noreferrer">
-                <Button size="icon" variant="ghost" className="h-6 w-6"><Download className="h-3.5 w-3.5" /></Button>
+                <Button aria-label="Télécharger" size="icon" variant="ghost" className="h-6 w-6"><Download className="h-3.5 w-3.5" /></Button>
               </a>
             </div>
           </div>

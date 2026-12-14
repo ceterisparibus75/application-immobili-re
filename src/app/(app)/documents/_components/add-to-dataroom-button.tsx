@@ -44,7 +44,7 @@ export function AddToDataroomButton({ societyId, documentId }: { societyId: stri
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-7 w-7" title="Ajouter à une dataroom">
+        <Button aria-label="Ajouter à une dataroom" variant="ghost" size="icon" className="h-7 w-7" title="Ajouter à une dataroom">
           <Share2 className="h-3.5 w-3.5" />
         </Button>
       </DialogTrigger>

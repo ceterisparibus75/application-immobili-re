@@ -68,7 +68,7 @@ export function PaStatusCard({ invoiceId, societyId, flowId, submittedAt }: Prop
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-medium flex items-center justify-between">
           <span>Transmission PA B2B</span>
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={refresh} disabled={checking} title="Vérifier le statut sur la Plateforme Agréée">
+          <Button aria-label="Vérifier le statut sur la Plateforme Agréée" variant="ghost" size="icon" className="h-7 w-7" onClick={refresh} disabled={checking} title="Vérifier le statut sur la Plateforme Agréée">
             {checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           </Button>
         </CardTitle>

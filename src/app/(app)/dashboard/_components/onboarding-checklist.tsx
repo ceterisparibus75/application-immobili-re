@@ -95,7 +95,7 @@ export function OnboardingChecklist({ progress, societyId }: Props) {
               </p>
             </div>
           </div>
-          <Button
+          <Button aria-label="Masquer temporairement (réapparaît à la prochaine étape)"
             variant="ghost"
             size="icon"
             onClick={handleDismiss}
