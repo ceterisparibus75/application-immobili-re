@@ -1,3 +1,6 @@
+// Messages Zod en français pour tout le code serveur (actions, routes, pages) :
+// prisma.ts est importé par chacun d'eux.
+import "@/lib/zod-fr";
 import { PrismaClient } from "@/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 

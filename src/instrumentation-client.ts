@@ -2,6 +2,8 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+// Messages Zod en français dans les formulaires (validation côté navigateur).
+import "@/lib/zod-fr";
 
 Sentry.init({
   // DSN via env publique — pas de DSN hardcodé.
