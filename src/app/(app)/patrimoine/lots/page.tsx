@@ -13,6 +13,7 @@ import { redirect } from "next/navigation";
 import type { LotType, LotStatus, PaymentFrequency } from "@/generated/prisma/client";
 import { LotsEmptyState } from "./_components/lots-empty-state";
 import { Upload } from "lucide-react";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const FREQUENCY_SHORT: Record<PaymentFrequency, string> = {
   MENSUEL: "€/mois",
@@ -54,7 +55,7 @@ const LOT_STATUS_VARIANTS: Record<
 
 export default async function LotsPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) {
     redirect("/societes");

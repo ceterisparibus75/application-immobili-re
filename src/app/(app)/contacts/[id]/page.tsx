@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { InviteContactButton } from "./invite-contact-button";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const TYPE_LABELS: Record<string, string> = {
   LOCATAIRE: "Locataire",
@@ -38,7 +39,7 @@ export default async function ContactDetailPage({
 }) {
   const { id } = await params;
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) return notFound();
 
   const contact = await getContactById(societyId, id);

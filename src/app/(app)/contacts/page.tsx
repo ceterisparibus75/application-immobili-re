@@ -11,6 +11,7 @@ import { redirect } from "next/navigation";
 import { SyncTenantsButton } from "./_components/sync-tenants-button";
 import { ExportContacts } from "@/components/exports/export-contacts";
 import { ContactsEmptyState } from "./_components/contacts-empty-state";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Contacts" };
 
@@ -36,7 +37,7 @@ const TYPE_COLORS: Record<string, string> = {
 
 export default async function ContactsPage() {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
 
   if (!societyId) redirect("/login");
 

@@ -12,6 +12,7 @@ import {
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { RepairButton } from "./_components/repair-button";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Réparation paiements" };
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ export default async function ReparationPaiementsPage() {
   if (!session?.user?.id) redirect("/login");
 
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const result = await detectOverAllocatedTransactions(societyId);

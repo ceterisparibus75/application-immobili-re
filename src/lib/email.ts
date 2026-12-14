@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { escapeHtml as esc } from "@/lib/html-escape";
 import { withRetry } from "@/lib/retryable";
 import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
@@ -133,7 +134,7 @@ function baseTemplate(title: string, content: string, options?: { societyName?: 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <title>${title}</title>
+  <title>${esc(title)}</title>
   <!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]-->
   <style>
     @media only screen and (max-width: 620px) {
@@ -176,7 +177,7 @@ function baseTemplate(title: string, content: string, options?: { societyName?: 
         <tr>
           <td class="footer-pad" style="padding:20px 40px;background-color:${BRAND.bg};border-top:1px solid ${BRAND.border};">
             <p style="margin:0 0 4px;color:${BRAND.muted};font-size:11px;text-align:center;line-height:1.6;">
-              ${footerName} — Gestion locative intelligente
+              ${esc(footerName)} — Gestion locative intelligente
             </p>
             <p style="margin:0;color:${BRAND.muted};font-size:11px;text-align:center;line-height:1.6;">
               <a href="${SITE_URL}" style="color:${BRAND.blue};text-decoration:none;">MyGestia.immo</a>
@@ -211,19 +212,23 @@ function ctaButton(label: string, href: string): string {
   return `
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
       <tr><td align="center" style="padding:24px 0 8px;">
-        <a href="${href}" class="cta-btn" style="display:inline-block;padding:14px 36px;background-color:${BRAND.blue};color:${BRAND.white};text-decoration:none;border-radius:6px;font-weight:700;font-size:14px;letter-spacing:-0.2px;" target="_blank">
-          ${label}
+        <a href="${esc(href)}" class="cta-btn" style="display:inline-block;padding:14px 36px;background-color:${BRAND.blue};color:${BRAND.white};text-decoration:none;border-radius:6px;font-weight:700;font-size:14px;letter-spacing:-0.2px;" target="_blank">
+          ${esc(label)}
         </a>
       </td></tr>
     </table>`;
 }
 
 /** Tableau d'informations (clé-valeur) */
-function infoTable(rows: Array<{ label: string; value: string; bold?: boolean }>): string {
+/**
+ * Tableau d'informations (clé-valeur). Les valeurs sont échappées, sauf si la
+ * ligne porte `html: true` (fragment HTML construit ici même, jamais saisi).
+ */
+function infoTable(rows: Array<{ label: string; value: string; bold?: boolean; html?: boolean }>): string {
   const rowsHtml = rows.map((r) => `
     <tr>
-      <td style="padding:10px 16px;color:${BRAND.muted};font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid ${BRAND.border};white-space:nowrap;vertical-align:top;">${r.label}</td>
-      <td style="padding:10px 16px;color:${r.bold ? BRAND.deep : BRAND.text};font-size:14px;font-weight:${r.bold ? "700" : "400"};border-bottom:1px solid ${BRAND.border};text-align:right;">${r.value}</td>
+      <td style="padding:10px 16px;color:${BRAND.muted};font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid ${BRAND.border};white-space:nowrap;vertical-align:top;">${esc(r.label)}</td>
+      <td style="padding:10px 16px;color:${r.bold ? BRAND.deep : BRAND.text};font-size:14px;font-weight:${r.bold ? "700" : "400"};border-bottom:1px solid ${BRAND.border};text-align:right;">${r.html ? r.value : esc(r.value)}</td>
     </tr>`).join("");
 
   return `
@@ -238,7 +243,7 @@ function codeBlock(code: string): string {
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
       <tr><td align="center" style="padding:28px 0;">
         <div style="display:inline-block;padding:20px 40px;background:${BRAND.bg};border:2px solid ${BRAND.border};border-radius:12px;">
-          <span class="code-text" style="font-size:36px;font-weight:800;letter-spacing:10px;color:${BRAND.deep};font-family:'JetBrains Mono','Courier New',monospace;">${code}</span>
+          <span class="code-text" style="font-size:36px;font-weight:800;letter-spacing:10px;color:${BRAND.deep};font-family:'JetBrains Mono','Courier New',monospace;">${esc(code)}</span>
         </div>
       </td></tr>
     </table>`;
@@ -262,7 +267,7 @@ function infoBox(text: string, variant: "info" | "warning" | "success" = "info")
 
 /** Titre h2 */
 function heading(text: string): string {
-  return `<h2 style="margin:0 0 8px;color:${BRAND.deep};font-size:20px;font-weight:700;line-height:1.3;">${text}</h2>`;
+  return `<h2 style="margin:0 0 8px;color:${BRAND.deep};font-size:20px;font-weight:700;line-height:1.3;">${esc(text)}</h2>`;
 }
 
 /** Paragraphe */
@@ -280,7 +285,7 @@ function badge(text: string, variant: "default" | "amber" | "red" = "default"): 
     red: { bg: "#FEF2F2", text: "#DC2626" },
   };
   const c = colors[variant];
-  return `<span style="display:inline-block;padding:3px 10px;background:${c.bg};color:${c.text};border-radius:4px;font-size:12px;font-weight:600;">${text}</span>`;
+  return `<span style="display:inline-block;padding:3px 10px;background:${c.bg};color:${c.text};border-radius:4px;font-size:12px;font-weight:600;">${esc(text)}</span>`;
 }
 
 /** Signature société */
@@ -288,7 +293,7 @@ function signature(name: string): string {
   return `
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-top:24px;border-top:1px solid ${BRAND.border};padding-top:16px;">
       <tr><td>
-        <p style="margin:0;color:${BRAND.muted};font-size:12px;line-height:1.5;">${name}</p>
+        <p style="margin:0;color:${BRAND.muted};font-size:12px;line-height:1.5;">${esc(name)}</p>
       </td></tr>
     </table>`;
 }
@@ -435,7 +440,7 @@ export async function sendReminderEmail(params: ReminderEmailParams): Promise<Em
   const content = `
     ${heading(`${label} — Loyer impayé`)}
     ${params.reminderLevel >= 2 ? `<p style="margin:0 0 16px;">${badge(label, badgeVariant)}</p>` : ""}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
     ${params.reminderLevel === 1
       ? para("Nous vous informons que le règlement ci-dessous est en attente. Si vous avez déjà effectué ce paiement, veuillez ignorer ce message.")
       : params.reminderLevel === 2
@@ -448,7 +453,7 @@ export async function sendReminderEmail(params: ReminderEmailParams): Promise<Em
       { label: "Montant dû", value: fmt(params.amount), bold: true },
     ])}
     ${paymentCta}
-    ${params.contactEmail ? para(`Pour toute question : <a href="mailto:${params.contactEmail}" style="color:${BRAND.blue};text-decoration:none;">${params.contactEmail}</a>`) : ""}
+    ${params.contactEmail ? para(`Pour toute question : <a href="mailto:${esc(params.contactEmail)}" style="color:${BRAND.blue};text-decoration:none;">${esc(params.contactEmail)}</a>`) : ""}
     ${signature(params.societyName)}
   `;
 
@@ -508,10 +513,10 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
 
   // M8 : plus de citation de L. 145-37 pour tous les baux — le texte suit le régime.
   const intro = isTriennial
-    ? `Nous vous informons de notre demande de révision du loyer du local situé : <strong>${params.lotLabel}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    ? `Nous vous informons de notre demande de révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
     : regime === "LOI_1989"
-      ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous procédons à la révision annuelle du loyer du logement situé : <strong>${params.lotLabel}</strong>.`
-      : `Conformément aux stipulations de votre bail, nous procédons à la révision du loyer du local situé : <strong>${params.lotLabel}</strong>.`;
+      ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous procédons à la révision annuelle du loyer du logement situé : <strong>${esc(params.lotLabel)}</strong>.`
+      : `Conformément aux stipulations de votre bail, nous procédons à la révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>.`;
 
   // N'affirme plus « appliqué sur les prochains appels » quand l'effet est passé.
   const effectSentence = params.effectiveDateValue
@@ -520,7 +525,7 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
 
   const content = `
     ${heading(title)}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
     ${para(intro)}
     ${infoTable([
       { label: "Mode d'indexation", value: indexLabel(params.indexType, null) },
@@ -530,12 +535,12 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
       { label: "Variation", value: `${sign}${fmt(variationHT)} (${sign}${variationPct.toFixed(2)} %)` },
     ])}
     ${para("Détail du calcul :", { small: true })}
-    ${para(`<code style="font-family:monospace;background:#f3f4f6;padding:6px 10px;border-radius:4px;display:inline-block;">${params.formula}</code>`, { small: true })}
+    ${para(`<code style="font-family:monospace;background:#f3f4f6;padding:6px 10px;border-radius:4px;display:inline-block;">${esc(params.formula)}</code>`, { small: true })}
     ${para(effectSentence)}
     ${legalBasis.map((line) => para(line, { small: true, muted: true })).join("\n")}
     ${isTriennial ? para("Ce message vous est adressé à titre d'information : la demande de révision triennale vous est notifiée par lettre recommandée avec demande d'avis de réception ou par acte de commissaire de justice.", { small: true }) : ""}
     ${params.pdfAttachment ? para("Vous trouverez le courrier de révision en pièce jointe (PDF).", { small: true }) : ""}
-    ${params.contactEmail ? para(`Pour toute question : <a href="mailto:${params.contactEmail}" style="color:${BRAND.blue};text-decoration:none;">${params.contactEmail}</a>`) : ""}
+    ${params.contactEmail ? para(`Pour toute question : <a href="mailto:${esc(params.contactEmail)}" style="color:${BRAND.blue};text-decoration:none;">${esc(params.contactEmail)}</a>`) : ""}
     ${signature(params.societyName)}
   `;
 
@@ -590,11 +595,11 @@ export async function sendInvoiceEmail(params: InvoiceEmailParams): Promise<Emai
   // une mention qui explique que la somme est créditée au compte locataire.
   const bodyParagraphs = isAvoir
     ? [
-        para(`Nous vous prions de bien vouloir trouver ci-joint ${typeLabel} n°&nbsp;<strong>${params.invoiceRef}</strong> concernant vos locaux pour la période de <strong>${params.period}</strong>.`),
+        para(`Nous vous prions de bien vouloir trouver ci-joint ${typeLabel} n°&nbsp;<strong>${esc(params.invoiceRef)}</strong> concernant vos locaux pour la période de <strong>${esc(params.period)}</strong>.`),
         para(`Le montant de <strong>${new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(params.amount)}</strong> est crédité sur votre compte locataire et viendra en déduction du prochain appel de loyer. Aucune action n'est requise de votre part.`),
       ]
     : [
-        para(`Nous vous prions de bien vouloir trouver ci-joint ${typeLabel} n°&nbsp;<strong>${params.invoiceRef}</strong> concernant vos locaux pour la période de <strong>${params.period}</strong>.`),
+        para(`Nous vous prions de bien vouloir trouver ci-joint ${typeLabel} n°&nbsp;<strong>${esc(params.invoiceRef)}</strong> concernant vos locaux pour la période de <strong>${esc(params.period)}</strong>.`),
         para("Nous vous remercions de bien vouloir régler cette somme à la date d'échéance indiquée."),
       ];
 
@@ -638,14 +643,14 @@ interface ReceiptEmailParams {
 export async function sendReceiptEmail(params: ReceiptEmailParams): Promise<EmailResult> {
   const content = `
     ${heading(`Quittance de loyer — ${params.period}`)}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
     ${para("Nous accusons réception de votre paiement et vous adressons votre quittance de loyer.")}
     ${infoTable([
       { label: "Référence", value: params.invoiceRef },
       { label: "Période", value: params.period },
       { label: "Montant réglé", value: fmt(params.amount), bold: true },
       { label: "Date de paiement", value: params.paidAt },
-      { label: "Statut", value: badge("Payé", "default") },
+      { label: "Statut", value: badge("Payé", "default"), html: true },
     ])}
     ${params.pdfAttachment ? para("Vous trouverez votre quittance en pièce jointe de cet email. Ce document est également disponible dans votre espace locataire.") : ""}
     ${para("Nous vous remercions de votre règlement.")}
@@ -676,7 +681,7 @@ interface SignupCodeEmailParams {
 export async function sendSignupCodeEmail(params: SignupCodeEmailParams): Promise<EmailResult> {
   const content = `
     ${heading("Confirmez votre inscription")}
-    ${para(`Bonjour <strong>${params.name}</strong>, votre compte est presque prêt ! Saisissez le code ci-dessous pour confirmer votre adresse email et définir votre mot de passe.`)}
+    ${para(`Bonjour <strong>${esc(params.name)}</strong>, votre compte est presque prêt ! Saisissez le code ci-dessous pour confirmer votre adresse email et définir votre mot de passe.`)}
     ${codeBlock(params.code)}
     ${para(`Ce code est valable <strong>30 minutes</strong>.`, { muted: true })}
     ${infoBox("Après confirmation, vous pourrez créer votre profil propriétaire et commencer à gérer votre patrimoine immobilier.", "success")}
@@ -701,12 +706,12 @@ interface NewUserEmailParams {
 export async function sendNewUserEmail(params: NewUserEmailParams): Promise<EmailResult> {
   const content = `
     ${heading(`Votre accès à ${APP_NAME}`)}
-    ${para(`Bonjour <strong>${params.name}</strong>,`)}
-    ${para(`Un compte a été créé pour vous sur <strong>${APP_NAME}</strong>${params.societyName ? ` pour la société <strong>${params.societyName}</strong>` : ""}.`)}
+    ${para(`Bonjour <strong>${esc(params.name)}</strong>,`)}
+    ${para(`Un compte a été créé pour vous sur <strong>${APP_NAME}</strong>${params.societyName ? ` pour la société <strong>${esc(params.societyName)}</strong>` : ""}.`)}
     ${para("Voici vos identifiants de connexion :")}
     ${infoTable([
       { label: "Adresse email", value: params.email },
-      { label: "Mot de passe", value: `<span style="font-family:'JetBrains Mono','Courier New',monospace;font-size:16px;font-weight:700;">${params.password}</span>`, bold: true },
+      { label: "Mot de passe", value: `<span style="font-family:'JetBrains Mono','Courier New',monospace;font-size:16px;font-weight:700;">${esc(params.password)}</span>`, bold: true, html: true },
     ])}
     ${ctaButton("Se connecter", params.appUrl)}
     ${infoBox("Pour des raisons de sécurité, nous vous recommandons de modifier votre mot de passe dès votre première connexion.", "warning")}
@@ -732,8 +737,8 @@ interface NewUserInviteEmailParams {
 export async function sendNewUserInviteEmail(params: NewUserInviteEmailParams): Promise<EmailResult> {
   const content = `
     ${heading(`Bienvenue sur ${APP_NAME}`)}
-    ${para(`Bonjour <strong>${params.name}</strong>,`)}
-    ${para(`Un compte a été créé pour vous sur <strong>${APP_NAME}</strong>${params.societyName ? ` pour la société <strong>${params.societyName}</strong>` : ""}.`)}
+    ${para(`Bonjour <strong>${esc(params.name)}</strong>,`)}
+    ${para(`Un compte a été créé pour vous sur <strong>${APP_NAME}</strong>${params.societyName ? ` pour la société <strong>${esc(params.societyName)}</strong>` : ""}.`)}
     ${para("Votre adresse de connexion :")}
     ${infoTable([
       { label: "Adresse email", value: params.email },
@@ -765,14 +770,14 @@ interface WelcomeEmailParams {
 export async function sendWelcomeEmail(params: WelcomeEmailParams): Promise<EmailResult> {
   const content = `
     ${heading("Bienvenue dans votre nouveau logement")}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
-    ${para(`Bienvenue à <strong>${params.propertyAddress}</strong>. Voici votre récapitulatif de bail :`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
+    ${para(`Bienvenue à <strong>${esc(params.propertyAddress)}</strong>. Voici votre récapitulatif de bail :`)}
     ${infoTable([
       { label: "Adresse", value: params.propertyAddress },
       { label: "Entrée dans les lieux", value: params.leaseStart },
       { label: "Loyer mensuel", value: fmt(params.monthlyRent), bold: true },
     ])}
-    ${params.contactEmail ? para(`Contact : <a href="mailto:${params.contactEmail}" style="color:${BRAND.blue};text-decoration:none;">${params.contactEmail}</a>`) : ""}
+    ${params.contactEmail ? para(`Contact : <a href="mailto:${esc(params.contactEmail)}" style="color:${BRAND.blue};text-decoration:none;">${esc(params.contactEmail)}</a>`) : ""}
     ${ctaButton("Accéder à mon espace locataire", `${SITE_URL}/portal`)}
     ${para("Nous vous souhaitons un agréable séjour.")}
     ${signature(params.societyName)}
@@ -802,7 +807,7 @@ interface PortalActivationEmailParams {
 export async function sendPortalActivationEmail(params: PortalActivationEmailParams): Promise<EmailResult> {
   const content = `
     ${heading("Activez votre espace locataire")}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
     ${para("Votre espace locataire a été créé. Utilisez le code ci-dessous pour l'activer :")}
     ${codeBlock(params.activationCode)}
     ${ctaButton("Activer mon espace", `${params.portalUrl}/portal/activate`)}
@@ -830,7 +835,7 @@ interface PortalLoginCodeEmailParams {
 export async function sendPortalLoginCodeEmail(params: PortalLoginCodeEmailParams): Promise<EmailResult> {
   const content = `
     ${heading("Votre code de connexion")}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
     ${para("Voici votre code de connexion à votre espace locataire :")}
     ${codeBlock(params.code)}
     ${para("Ce code expire dans <strong>15 minutes</strong>. Si vous n'avez pas demandé ce code, ignorez cet email.", { muted: true, small: true })}
@@ -862,11 +867,11 @@ export async function sendPortalMagicLinkEmail(
   params: PortalMagicLinkEmailParams
 ): Promise<EmailResult> {
   const greeting = params.recipientName
-    ? `Bonjour <strong>${params.recipientName}</strong>,`
+    ? `Bonjour <strong>${esc(params.recipientName)}</strong>,`
     : "Bonjour,";
 
   const roleLine = params.role
-    ? para(`En tant que <strong>${params.role}</strong> de <strong>${params.tenantName}</strong>, vous pouvez accéder à l'espace locataire pour consulter les documents et déposer vos justificatifs.`)
+    ? para(`En tant que <strong>${esc(params.role)}</strong> de <strong>${esc(params.tenantName)}</strong>, vous pouvez accéder à l'espace locataire pour consulter les documents et déposer vos justificatifs.`)
     : para(`Cliquez sur le bouton ci-dessous pour vous connecter directement à votre espace locataire — sans code à saisir.`);
 
   const expiryLabel = params.expiresAt.toLocaleDateString("fr-FR", {
@@ -881,7 +886,7 @@ export async function sendPortalMagicLinkEmail(
     ${roleLine}
     ${ctaButton("Accéder à mon espace", params.url)}
     ${infoBox(
-      `Ce lien est personnel et à usage unique. Il expire le <strong>${expiryLabel}</strong>. Si vous ne l'utilisez pas d'ici là, demandez-en un nouveau depuis la page de connexion.`,
+      `Ce lien est personnel et à usage unique. Il expire le <strong>${esc(expiryLabel)}</strong>. Si vous ne l'utilisez pas d'ici là, demandez-en un nouveau depuis la page de connexion.`,
       "info"
     )}
     ${para(`Vous pouvez aussi vous connecter classiquement avec un code à 6 chiffres sur <a href="${SITE_URL}/portal/login" style="color:${BRAND.blue};">${SITE_URL}/portal/login</a>.`, { small: true, muted: true })}
@@ -928,14 +933,14 @@ export async function sendBankConsentExpiryEmail(
 ): Promise<EmailResult> {
   const isExpired = params.daysUntil <= 0;
   const greeting = params.recipientName
-    ? `Bonjour <strong>${params.recipientName}</strong>,`
+    ? `Bonjour <strong>${esc(params.recipientName)}</strong>,`
     : "Bonjour,";
   const headline = isExpired
     ? `Consentement bancaire expiré — ${params.institutionName}`
     : `Consentement bancaire à renouveler sous ${params.daysUntil} jour${params.daysUntil > 1 ? "s" : ""}`;
   const summaryLine = isExpired
-    ? `Le consentement PSD2 pour <strong>${params.institutionName} — ${params.accountName}</strong> a expiré le <strong>${params.expiresAt.toLocaleDateString("fr-FR")}</strong>. La synchronisation est stoppée.`
-    : `Le consentement PSD2 pour <strong>${params.institutionName} — ${params.accountName}</strong> expire le <strong>${params.expiresAt.toLocaleDateString("fr-FR")}</strong>. Passé cette date, la synchronisation sera stoppée.`;
+    ? `Le consentement PSD2 pour <strong>${esc(params.institutionName)} — ${esc(params.accountName)}</strong> a expiré le <strong>${params.expiresAt.toLocaleDateString("fr-FR")}</strong>. La synchronisation est stoppée.`
+    : `Le consentement PSD2 pour <strong>${esc(params.institutionName)} — ${esc(params.accountName)}</strong> expire le <strong>${params.expiresAt.toLocaleDateString("fr-FR")}</strong>. Passé cette date, la synchronisation sera stoppée.`;
 
   const content = `
     ${heading(headline)}
@@ -963,7 +968,7 @@ export async function sendBankConsentExpiryEmail(
 export async function sendInsuranceReminderEmail(params: InsuranceReminderEmailParams): Promise<EmailResult> {
   const content = `
     ${heading("Attestation d'assurance requise")}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
     ${para("Conformément à votre bail, vous devez nous fournir une <strong>attestation d'assurance</strong> en cours de validité.")}
     ${para("À ce jour, nous n'avons pas reçu ce document. Nous vous invitons à le déposer dans votre espace locataire dans les meilleurs délais.")}
     ${ctaButton("Déposer mon attestation", `${params.portalUrl}/portal/assurance`)}
@@ -997,7 +1002,7 @@ interface DataroomDocumentAddedEmailParams {
 }
 
 export async function sendDataroomDocumentAddedEmail(params: DataroomDocumentAddedEmailParams): Promise<EmailResult> {
-  const greeting = params.recipientName ? `Bonjour <strong>${params.recipientName}</strong>,` : "Bonjour,";
+  const greeting = params.recipientName ? `Bonjour <strong>${esc(params.recipientName)}</strong>,` : "Bonjour,";
   const sharedBy = params.sharedByName?.trim() || params.sharedByEmail?.trim() || params.societyName;
   const sharedByWithEmail = params.sharedByEmail?.trim()
     ? `${sharedBy} (${params.sharedByEmail.trim()})`
@@ -1005,8 +1010,8 @@ export async function sendDataroomDocumentAddedEmail(params: DataroomDocumentAdd
   const content = `
     ${heading("Nouveau document disponible")}
     ${para(greeting)}
-    ${para(`<strong>${sharedBy}</strong> vous partage un nouveau document dans la dataroom <strong>${params.dataroomName}</strong>.`)}
-    ${infoBox(`Cette dataroom est partagée par <strong>${sharedByWithEmail}</strong> pour le compte de <strong>${params.societyName}</strong>.`)}
+    ${para(`<strong>${esc(sharedBy)}</strong> vous partage un nouveau document dans la dataroom <strong>${esc(params.dataroomName)}</strong>.`)}
+    ${infoBox(`Cette dataroom est partagée par <strong>${esc(sharedByWithEmail)}</strong> pour le compte de <strong>${esc(params.societyName)}</strong>.`)}
     ${infoTable([
       { label: "Dataroom", value: params.dataroomName, bold: true },
       { label: "Partagé par", value: sharedByWithEmail },
@@ -1039,7 +1044,7 @@ interface DataroomAccessEmailParams {
 }
 
 export async function sendDataroomAccessEmail(params: DataroomAccessEmailParams): Promise<EmailResult> {
-  const rows: Array<{ label: string; value: string; bold?: boolean }> = [
+  const rows: Array<{ label: string; value: string; bold?: boolean; html?: boolean }> = [
     { label: "Date", value: params.accessedAt },
   ];
   if (params.viewerIp) rows.push({ label: "Adresse IP", value: params.viewerIp });
@@ -1047,7 +1052,7 @@ export async function sendDataroomAccessEmail(params: DataroomAccessEmailParams)
 
   const content = `
     ${heading("Accès à votre dataroom")}
-    ${para(`Votre dataroom <strong>${params.dataroomName}</strong> vient d'être consultée.`)}
+    ${para(`Votre dataroom <strong>${esc(params.dataroomName)}</strong> vient d'être consultée.`)}
     ${infoTable(rows)}
     ${ctaButton("Voir la dataroom", params.dataroomUrl)}
     ${signature(APP_NAME)}
@@ -1077,7 +1082,7 @@ interface InvoiceReminderEmailParams {
 export async function sendInvoiceReminderEmail(params: InvoiceReminderEmailParams): Promise<EmailResult> {
   const content = `
     ${heading("Rappel — Facture en attente de règlement")}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
     ${para("Nous vous informons que la facture ci-dessous est en attente de règlement :")}
     ${infoTable([
       { label: "N° Facture", value: params.invoiceNumber },
@@ -1123,21 +1128,21 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
     .map(
       (d) => `
         <tr>
-          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${d.tenantName}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${d.lotLabel}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.tenantName)}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.lotLabel)}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};text-align:right;">${d.dueDate.toLocaleDateString("fr-FR")}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.deep};text-align:right;font-weight:600;">${fmt(d.totalTTC)}</td>
         </tr>`
     )
     .join("");
 
-  const greeting = params.recipientName ? `Bonjour <strong>${params.recipientName}</strong>,` : "Bonjour,";
+  const greeting = params.recipientName ? `Bonjour <strong>${esc(params.recipientName)}</strong>,` : "Bonjour,";
   const url = `${SITE_URL}/facturation?tab=brouillons`;
 
   const content = `
     ${heading(`${count} brouillon${count > 1 ? "s" : ""} de facture prêt${count > 1 ? "s" : ""} à valider`)}
     ${para(greeting)}
-    ${para(`Le système vient de générer <strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer pour la société <strong>${params.societyName}</strong>. Les échéances arrivent dans les 15 prochains jours.`)}
+    ${para(`Le système vient de générer <strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer pour la société <strong>${esc(params.societyName)}</strong>. Les échéances arrivent dans les 15 prochains jours.`)}
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border:1px solid ${BRAND.border};border-radius:8px;margin:16px 0;overflow:hidden;">
       <thead>
         <tr style="background:${BRAND.bg};">
@@ -1219,9 +1224,9 @@ interface DailyDigestEmailParams {
 function digestKpiCell(label: string, value: string, href: string): string {
   return `
     <td style="padding:12px;background:${BRAND.bg};border-radius:6px;text-align:center;vertical-align:top;">
-      <a href="${href}" style="text-decoration:none;color:${BRAND.deep};">
-        <div style="font-size:22px;font-weight:700;line-height:1.1;">${value}</div>
-        <div style="font-size:11px;color:${BRAND.muted};margin-top:4px;">${label}</div>
+      <a href="${esc(href)}" style="text-decoration:none;color:${BRAND.deep};">
+        <div style="font-size:22px;font-weight:700;line-height:1.1;">${esc(value)}</div>
+        <div style="font-size:11px;color:${BRAND.muted};margin-top:4px;">${esc(label)}</div>
       </a>
     </td>`;
 }
@@ -1282,7 +1287,7 @@ function digestSocietyBlock(s: DigestSocietyBlockParams): string {
 
   return `
     <div style="margin:16px 0;padding:12px 16px;border-left:3px solid ${BRAND.cyan};background:${BRAND.bg};border-radius:0 6px 6px 0;">
-      <p style="margin:0 0 8px;font-weight:600;color:${BRAND.deep};font-size:14px;">${s.societyName}</p>
+      <p style="margin:0 0 8px;font-weight:600;color:${BRAND.deep};font-size:14px;">${esc(s.societyName)}</p>
       <ul style="margin:0;padding-left:0;list-style:none;">
         ${rows.join("")}
       </ul>
@@ -1294,7 +1299,7 @@ export async function sendDailyDigestEmail(params: DailyDigestEmailParams): Prom
     return { success: true }; // Silence : rien à signaler = pas d'email
   }
 
-  const greeting = params.recipientName ? `Bonjour <strong>${params.recipientName}</strong>,` : "Bonjour,";
+  const greeting = params.recipientName ? `Bonjour <strong>${esc(params.recipientName)}</strong>,` : "Bonjour,";
   const dateLabel = params.date.toLocaleDateString("fr-FR", {
     weekday: "long",
     day: "numeric",
@@ -1377,12 +1382,12 @@ interface ConsolidatedReportEmailParams {
 }
 
 export async function sendConsolidatedReportEmail(params: ConsolidatedReportEmailParams): Promise<EmailResult> {
-  const reportList = params.reportLabels.map((r) => `<li style="margin:4px 0;color:${BRAND.text};">${r}</li>`).join("");
+  const reportList = params.reportLabels.map((r) => `<li style="margin:4px 0;color:${BRAND.text};">${esc(r)}</li>`).join("");
 
   const content = `
     ${heading(`Rapport consolidé — ${params.frequencyLabel}`)}
     ${para(`Bonjour,`)}
-    ${para(`Veuillez trouver ci-joint le rapport consolidé <strong>${params.scheduleName}</strong> pour la société <strong>${params.societyName}</strong>.`)}
+    ${para(`Veuillez trouver ci-joint le rapport consolidé <strong>${esc(params.scheduleName)}</strong> pour la société <strong>${esc(params.societyName)}</strong>.`)}
     ${para("Ce rapport inclut les sections suivantes :")}
     <ul style="margin:0 0 16px;padding-left:24px;font-size:14px;">
       ${reportList}
@@ -1410,11 +1415,11 @@ export async function sendPasswordResetEmail(params: {
 }): Promise<EmailResult> {
   const content = `
     ${heading("Réinitialisation de votre mot de passe")}
-    ${para(`Bonjour <strong>${params.name}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(params.name)}</strong>,`)}
     ${para("Vous avez demandé la réinitialisation de votre mot de passe. Cliquez sur le bouton ci-dessous pour en définir un nouveau.")}
     ${ctaButton("Réinitialiser mon mot de passe", params.resetUrl)}
     ${infoBox("Ce lien est valable <strong>1 heure</strong>. Si vous n'avez pas demandé cette réinitialisation, ignorez simplement cet email.", "warning")}
-    ${para(`Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br/><a href="${params.resetUrl}" style="color:${BRAND.blue};word-break:break-all;">${params.resetUrl}</a>`, { muted: true, small: true })}
+    ${para(`Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br/><a href="${esc(params.resetUrl)}" style="color:${BRAND.blue};word-break:break-all;">${esc(params.resetUrl)}</a>`, { muted: true, small: true })}
   `;
 
   return sendMail(
@@ -1440,9 +1445,9 @@ interface SendLetterEmailParams {
 export async function sendLetterEmail(params: SendLetterEmailParams): Promise<EmailResult> {
   const content = `
     ${heading(params.subject)}
-    ${para(`Bonjour <strong>${params.tenantName}</strong>,`)}
-    ${para(`Veuillez trouver ci-joint un courrier de la part de <strong>${params.societyName}</strong>.`)}
-    ${para(`Objet : <strong>${params.subject}</strong>`)}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
+    ${para(`Veuillez trouver ci-joint un courrier de la part de <strong>${esc(params.societyName)}</strong>.`)}
+    ${para(`Objet : <strong>${esc(params.subject)}</strong>`)}
     ${infoBox("Ce courrier est également disponible en pièce jointe au format PDF.", "info")}
     ${signature(params.societyName)}
   `;
@@ -1516,7 +1521,7 @@ export async function sendWelcomeTrialEmail(
 
   const content = `
     ${heading(`Bienvenue, ${firstName} !`)}
-    ${para(`Votre compte <strong>${APP_NAME}</strong> est activé sur le plan <strong>${planName}</strong>. Vous disposez de <strong>14 jours d'essai gratuit</strong> — sans carte bancaire.`)}
+    ${para(`Votre compte <strong>${APP_NAME}</strong> est activé sur le plan <strong>${esc(planName)}</strong>. Vous disposez de <strong>14 jours d'essai gratuit</strong> — sans carte bancaire.`)}
 
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin:24px 0 8px;">
       <tr>
@@ -1559,8 +1564,8 @@ export async function sendTicketReplyToTenantEmail(params: TicketReplyEmailParam
   const title = `Reponse a votre demande — ${ticketNumber}`;
   const content = `
     ${heading("Votre gestionnaire a repondu")}
-    ${para(`Bonjour <strong>${tenantName}</strong>,`)}
-    ${para(`<strong>${managerName}</strong> a repondu a votre demande <strong>${ticketNumber}</strong> : &laquo;&nbsp;${ticketSubject}&nbsp;&raquo;.`)}
+    ${para(`Bonjour <strong>${esc(tenantName)}</strong>,`)}
+    ${para(`<strong>${esc(managerName)}</strong> a repondu a votre demande <strong>${esc(ticketNumber)}</strong> : &laquo;&nbsp;${esc(ticketSubject)}&nbsp;&raquo;.`)}
     ${infoTable([
       { label: "Reference", value: ticketNumber },
       { label: "Sujet", value: ticketSubject },
@@ -1588,8 +1593,8 @@ export async function sendNewTicketEmail(params: NewTicketEmailParams): Promise<
   const title = `Nouvelle demande locataire — ${ticketNumber}`;
   const content = `
     ${heading("Nouvelle demande")}
-    ${para(`Bonjour <strong>${managerName}</strong>,`)}
-    ${para(`Le locataire <strong>${tenantName}</strong> a ouvert une nouvelle demande.`)}
+    ${para(`Bonjour <strong>${esc(managerName)}</strong>,`)}
+    ${para(`Le locataire <strong>${esc(tenantName)}</strong> a ouvert une nouvelle demande.`)}
     ${infoTable([
       { label: "N° Ticket", value: ticketNumber, bold: true },
       { label: "Sujet", value: ticketSubject },
@@ -1625,12 +1630,12 @@ export async function sendInsuranceExpiryEmail(params: InsuranceExpiryEmailParam
     : `Votre attestation d'assurance expire dans ${daysLeft} jour${daysLeft > 1 ? "s" : ""}`;
 
   const alertText = isExpired
-    ? `Votre attestation d'assurance a <strong>expire le ${expiryDateStr}</strong>. Vous devez deposer un nouveau document des que possible.`
-    : `Votre attestation d'assurance arrive a expiration le <strong>${expiryDateStr}</strong> (dans ${daysLeft} jour${daysLeft > 1 ? "s" : ""}). Pensez a la renouveler et a deposer votre nouvelle attestation.`;
+    ? `Votre attestation d'assurance a <strong>expire le ${esc(expiryDateStr)}</strong>. Vous devez deposer un nouveau document des que possible.`
+    : `Votre attestation d'assurance arrive a expiration le <strong>${esc(expiryDateStr)}</strong> (dans ${daysLeft} jour${daysLeft > 1 ? "s" : ""}). Pensez a la renouveler et a deposer votre nouvelle attestation.`;
 
   const content = `
     ${heading(isExpired ? "Attestation d'assurance expiree" : "Renouvellement d'assurance")}
-    ${para(`Bonjour <strong>${tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(tenantName)}</strong>,`)}
     ${para(alertText)}
     ${infoBox(
       "Conformement a votre bail, une attestation d'assurance en cours de validite est obligatoire.",
@@ -1664,11 +1669,11 @@ export async function sendChargeStatementEmail(params: ChargeStatementEmailParam
 
   const content = `
     ${heading(`Décompte de charges ${fiscalYear}`)}
-    ${para(`Bonjour <strong>${tenantName}</strong>,`)}
+    ${para(`Bonjour <strong>${esc(tenantName)}</strong>,`)}
     ${para(`Votre décompte annuel de charges pour l'exercice <strong>${fiscalYear}</strong> est disponible en pièce jointe.`)}
     ${infoTable([
       { label: "Exercice", value: String(fiscalYear) },
-      { label: "Solde", value: `<span style="color:${balanceColor};font-weight:700;">${isDebt ? "+" : ""}${new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(Math.abs(balance))}</span>`, bold: true },
+      { label: "Solde", value: `<span style="color:${balanceColor};font-weight:700;">${isDebt ? "+" : ""}${new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(Math.abs(balance))}</span>`, bold: true, html: true },
       { label: "Statut", value: balance === 0 ? "Solde nul" : `Vous avez ${balanceLabel}` },
     ])}
     ${infoBox("Le détail des charges récupérables et des provisions versées figure dans le document joint.", "info")}

@@ -27,6 +27,7 @@ import { AmortizationTableClient } from "./amortization-table-client";
 import { LoanActionsClient, type LoanEditData } from "./loan-actions-client";
 import { MovementsClient } from "./movements-client";
 import { calculateLoanRepaymentMetrics } from "@/lib/loan-metrics";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const STATUS_LABELS: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
   EN_COURS: { label: "En cours", variant: "default" },
@@ -56,7 +57,7 @@ export default async function EmpruntDetailPage({
 }) {
   const { id } = await params;
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) return notFound();
 
   const loan = await getLoanById(societyId, id);

@@ -6,13 +6,14 @@ import { listMappings } from "@/actions/accounting-category-mapping";
 import { ALL_CATEGORIES } from "@/lib/cashflow-categories";
 
 import { MappingManager } from "./_components/mapping-manager";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Mappings comptables" };
 export const dynamic = "force-dynamic";
 
 export default async function ComptabiliteMappingsPage() {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const res = await listMappings(societyId);

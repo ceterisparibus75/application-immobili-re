@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Diagnostic santé des données" };
 export const dynamic = "force-dynamic";
@@ -51,7 +52,7 @@ const SEVERITY_META: Record<
 
 export default async function DiagnosticPage() {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   return (

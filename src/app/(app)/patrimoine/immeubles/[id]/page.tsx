@@ -39,6 +39,7 @@ const FREQUENCY_SHORT: Record<PaymentFrequency, string> = {
   ANNUEL: "€/an",
 };
 import { DeleteBuildingButton } from "./_components/delete-building-button";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const BUILDING_TYPE_LABELS: Record<BuildingType, string> = {
   BUREAU: "Bureau",
@@ -83,7 +84,7 @@ export default async function ImmeubleDetailPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) {
     redirect("/societes");

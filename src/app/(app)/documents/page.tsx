@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { AlertTriangle, ArrowRight, FileStack, FileUp, FolderLock, Plus } from "lucide-react";
 import Link from "next/link";
 import { DocumentsClient } from "./_components/documents-client";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata: Metadata = { title: "Documents" };
 
@@ -21,7 +22,7 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();
-  const societyId = cookieStore.get("active-society-id")?.value;
+  const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/dashboard");
 
   const params = (await searchParams) ?? {};

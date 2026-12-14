@@ -16,6 +16,7 @@ import { EmpruntsEmptyState } from "./_components/emprunts-empty-state";
 import { getLoansForDebtProfile } from "@/actions/loan";
 import { buildDebtProfile } from "@/lib/loan-debt-profile";
 import { DebtProfileChart } from "./_components/debt-profile-chart";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 
 export const metadata = { title: "Emprunts" };
@@ -36,7 +37,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 export default async function EmpruntsPage() {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const loans = await getLoans(societyId);
