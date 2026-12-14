@@ -4,7 +4,8 @@ import { update } from "@/lib/auth";
 import { requirePendingTwoFactorActionContext } from "@/lib/action-auth";
 import { createTwoFactorProof } from "@/lib/auth-jwt";
 import { getTotpAttemptRatelimit } from "@/lib/rate-limit";
-import { verifyTOTP, decryptRecoveryCodes } from "@/lib/two-factor";
+import { verifyTOTPStep, decryptRecoveryCodes } from "@/lib/two-factor";
+import { claimTotpStep } from "@/lib/totp-replay";
 import { prisma } from "@/lib/prisma";
 import type { ActionResult } from "@/actions/society";
 import { createAuditLogsForUserSocieties } from "@/lib/audit";
@@ -33,9 +34,14 @@ export async function completeTwoFactorLogin(code: string): Promise<ActionResult
       return { success: false, error: "Configuration 2FA introuvable" };
     }
 
-    const isValidTOTP = verifyTOTP(user.twoFactorSecret, code.replace(/\s/g, ""));
+    const totpStep = verifyTOTPStep(user.twoFactorSecret, code.replace(/\s/g, ""));
 
-    if (!isValidTOTP) {
+    if (totpStep !== null) {
+      // Un code déjà accepté (même pas de 30 s) ne rouvre pas une seconde session.
+      if (!(await claimTotpStep(context.userId, totpStep))) {
+        return { success: false, error: "Ce code a déjà été utilisé. Attendez le code suivant de votre application." };
+      }
+    } else {
       // Verify recovery code using constant-time comparison to prevent timing attacks
       const decryptedCodes = decryptRecoveryCodes(user.twoFactorRecoveryCodes);
       const inputCode = code.trim().toUpperCase();
@@ -53,11 +59,16 @@ export async function completeTwoFactorLogin(code: string): Promise<ActionResult
       }
 
       // Supprimer le code de recuperation utilise (usage unique)
+      // Consommation atomique : la liste ne change que si personne ne l'a modifiée
+      // entre-temps (deux envois simultanés du même code de secours).
       const newEncryptedCodes = user.twoFactorRecoveryCodes.filter((_, i) => i !== codeIndex);
-      await prisma.user.update({
-        where: { id: context.userId },
+      const { count } = await prisma.user.updateMany({
+        where: { id: context.userId, twoFactorRecoveryCodes: { equals: user.twoFactorRecoveryCodes } },
         data: { twoFactorRecoveryCodes: newEncryptedCodes },
       });
+      if (count !== 1) {
+        return { success: false, error: "Code invalide ou expire" };
+      }
     }
 
     await attempts.resetUsedTokens?.(attemptKey);

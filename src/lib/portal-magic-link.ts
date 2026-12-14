@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 
@@ -11,13 +11,23 @@ import { env } from "@/lib/env";
  * (facture, quittance, relance) pour simplifier l'accès.
  *
  * Sécurité :
- *  - Usage unique (usedAt posé à la première utilisation)
+ *  - Seule l'empreinte SHA-256 du jeton est stockée (`h:<hex>`) : une lecture de
+ *    la base ne livre pas de lien utilisable. Les liens émis avant ce changement
+ *    (jeton en clair) restent acceptés jusqu'à leur expiration (7 jours).
+ *  - Usage unique, consommé atomiquement (deux clics simultanés : une seule session)
  *  - Expiration configurable (défaut : 7 jours)
  *  - IP + userAgent tracés à l'usage pour audit
  *  - Lié à un tenant OU à un mandataire (JWT session contient l'identité)
  */
 
 const DEFAULT_TTL_DAYS = 7;
+const HASH_PREFIX = "h:";
+const TOKEN_FORMAT = /^[a-f0-9]{64}$/;
+
+/** Valeur stockée en base pour un jeton (empreinte préfixée). */
+export function hashPortalMagicToken(token: string): string {
+  return `${HASH_PREFIX}${createHash("sha256").update(token).digest("hex")}`;
+}
 
 export async function generatePortalMagicLink(params: {
   tenantId: string;
@@ -32,7 +42,7 @@ export async function generatePortalMagicLink(params: {
     data: {
       tenantId: params.tenantId,
       mandataireId: params.mandataireId ?? null,
-      token,
+      token: hashPortalMagicToken(token),
       expiresAt,
     },
   });
@@ -56,8 +66,12 @@ export async function consumePortalMagicLink(
   mandataireId: string | null;
   mandataireEmail: string | null;
 } | null> {
-  const link = await prisma.portalMagicLink.findUnique({
-    where: { token },
+  // Jeton émis : 64 caractères hexadécimaux. Tout autre format (dont une
+  // empreinte « h:… » lue en base) est refusé avant toute requête.
+  if (!TOKEN_FORMAT.test(token)) return null;
+
+  const link = await prisma.portalMagicLink.findFirst({
+    where: { token: { in: [hashPortalMagicToken(token), token] } },
     include: {
       tenant: { select: { id: true, email: true, isActive: true, deletedAt: true } },
       mandataire: { select: { id: true, email: true, canAccessPortal: true } },
@@ -66,19 +80,21 @@ export async function consumePortalMagicLink(
 
   if (!link) return null;
   if (link.usedAt) return null;
-  if (link.expiresAt < new Date()) return null;
+  const now = new Date();
+  if (link.expiresAt < now) return null;
   if (!link.tenant || !link.tenant.isActive || link.tenant.deletedAt) return null;
   if (link.mandataireId && (!link.mandataire || !link.mandataire.canAccessPortal)) return null;
 
-  // Marquer utilisé (idempotent — pas de retry possible)
-  await prisma.portalMagicLink.update({
-    where: { id: link.id },
+  // Consommation atomique : seule la requête qui pose usedAt ouvre une session.
+  const { count } = await prisma.portalMagicLink.updateMany({
+    where: { id: link.id, usedAt: null, expiresAt: { gte: now } },
     data: {
-      usedAt: new Date(),
+      usedAt: now,
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent?.slice(0, 500) ?? null,
     },
   });
+  if (count !== 1) return null;
 
   // Trace du login sur l'entité active
   if (link.mandataireId) {

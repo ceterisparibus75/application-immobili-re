@@ -12,6 +12,7 @@ import {
   encryptRecoveryCodes,
 } from "@/lib/two-factor";
 import { prisma } from "@/lib/prisma";
+import { claimTotpStep } from "@/lib/totp-replay";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { compareSync } from "bcryptjs";
@@ -91,8 +92,11 @@ export async function confirmSetupTwoFactor(code: string): Promise<ActionResult<
       period: 30,
       secret: Secret.fromBase32(pendingSecret),
     });
-    const delta = totp.validate({ token: code.replace(/\s/g, ""), window: 1 });
+    const now = Date.now();
+    const delta = totp.validate({ token: code.replace(/\s/g, ""), window: 1, timestamp: now });
     if (delta === null) return { success: false, error: "Code invalide ou expire" };
+    // Le code d'activation ne pourra pas resservir à la connexion.
+    await claimTotpStep(context.userId, totp.counter({ timestamp: now }) + delta);
 
     const encryptedSecret = encryptTOTPSecret(pendingSecret);
     const recoveryCodes = generateRecoveryCodes(8);

@@ -16,14 +16,18 @@ vi.mock("@/lib/rate-limit", () => ({
   getTotpAttemptRatelimit: () => rateLimit,
 }));
 vi.mock("@/lib/two-factor", () => ({
-  verifyTOTP: vi.fn().mockReturnValue(true),
+  verifyTOTPStep: vi.fn().mockReturnValue(1000),
   decryptRecoveryCodes: vi.fn().mockReturnValue([]),
+}));
+vi.mock("@/lib/totp-replay", () => ({
+  claimTotpStep: vi.fn().mockResolvedValue(true),
 }));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { auth, update } from "@/lib/auth";
 import { verifyTwoFactorProof } from "@/lib/auth-jwt";
-import { verifyTOTP, decryptRecoveryCodes } from "@/lib/two-factor";
+import { verifyTOTPStep, decryptRecoveryCodes } from "@/lib/two-factor";
+import { claimTotpStep } from "@/lib/totp-replay";
 import { completeTwoFactorLogin } from "./auth";
 
 function mockAuthWith2FA(requires2FA: boolean) {
@@ -108,7 +112,7 @@ describe("completeTwoFactorLogin", () => {
       twoFactorRecoveryCodes: ["encrypted-code"],
     } as never);
 
-    vi.mocked(verifyTOTP).mockReturnValueOnce(false);
+    vi.mocked(verifyTOTPStep).mockReturnValueOnce(null);
     vi.mocked(decryptRecoveryCodes).mockReturnValueOnce(["AAAAA-BBBBB"]);
 
     const result = await completeTwoFactorLogin("000000");
@@ -123,7 +127,7 @@ describe("completeTwoFactorLogin", () => {
       twoFactorRecoveryCodes: [],
     } as never);
 
-    vi.mocked(verifyTOTP).mockReturnValueOnce(true);
+    vi.mocked(verifyTOTPStep).mockReturnValueOnce(1000);
 
     const result = await completeTwoFactorLogin("123456");
     expect(result.success).toBe(true);
@@ -142,17 +146,49 @@ describe("completeTwoFactorLogin", () => {
       twoFactorSecret: "encrypted-secret",
       twoFactorRecoveryCodes: ["encrypted-AAAAA-BBBBB"],
     } as never);
-    prismaMock.user.update.mockResolvedValue({} as never);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
 
-    vi.mocked(verifyTOTP).mockReturnValueOnce(false);
+    vi.mocked(verifyTOTPStep).mockReturnValueOnce(null);
     vi.mocked(decryptRecoveryCodes).mockReturnValueOnce(["AAAAA-BBBBB"]);
 
     const result = await completeTwoFactorLogin("AAAAA-BBBBB");
     expect(result.success).toBe(true);
-    // Le code doit être supprimé de la liste
-    expect(prismaMock.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { twoFactorRecoveryCodes: [] } })
-    );
+    // Le code doit être supprimé de la liste, à condition qu'elle n'ait pas changé entre-temps
+    expect(prismaMock.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "user-1", twoFactorRecoveryCodes: { equals: ["encrypted-AAAAA-BBBBB"] } },
+      data: { twoFactorRecoveryCodes: [] },
+    });
+  });
+
+  it("refuse un code de récupération consommé en parallèle par une autre requête", async () => {
+    mockAuthWith2FA(true);
+    prismaMock.user.findUnique.mockResolvedValue({
+      twoFactorSecret: "encrypted-secret",
+      twoFactorRecoveryCodes: ["encrypted-AAAAA-BBBBB"],
+    } as never);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 0 });
+    vi.mocked(verifyTOTPStep).mockReturnValueOnce(null);
+    vi.mocked(decryptRecoveryCodes).mockReturnValueOnce(["AAAAA-BBBBB"]);
+
+    const result = await completeTwoFactorLogin("AAAAA-BBBBB");
+    expect(result.success).toBe(false);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuse un code TOTP déjà utilisé (rejeu dans la même fenêtre)", async () => {
+    mockAuthWith2FA(true);
+    prismaMock.user.findUnique.mockResolvedValue({
+      twoFactorSecret: "encrypted-secret",
+      twoFactorRecoveryCodes: [],
+    } as never);
+    vi.mocked(verifyTOTPStep).mockReturnValueOnce(1234);
+    vi.mocked(claimTotpStep).mockResolvedValueOnce(false);
+
+    const result = await completeTwoFactorLogin("123456");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/déjà été utilisé/);
+    expect(claimTotpStep).toHaveBeenCalledWith("user-1", 1234);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("retourne false dans findIndex si timingSafeEqual lève une erreur (ligne 40)", async () => {
@@ -162,7 +198,7 @@ describe("completeTwoFactorLogin", () => {
       twoFactorRecoveryCodes: ["encrypted"],
     } as never);
 
-    vi.mocked(verifyTOTP).mockReturnValueOnce(false);
+    vi.mocked(verifyTOTPStep).mockReturnValueOnce(null);
     // "AAÀ" a la même longueur de caractères que "AAB" (3) mais une longueur d'octets différente
     vi.mocked(decryptRecoveryCodes).mockReturnValueOnce(["AAÀ"]);
 
