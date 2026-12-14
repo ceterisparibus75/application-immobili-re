@@ -4,18 +4,14 @@ import { ArrowRight, Clock, Calendar } from "lucide-react";
 import { articles, getCategoryColor } from "./_data/articles";
 
 import { APP_NAME } from "@/lib/constants";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Blog — Gestion immobilière, réglementation et fiscalité foncière",
+export const metadata: Metadata = publicPageMetadata({
+  title: "Blog — gestion locative, réglementation et fiscalité immobilière",
   description:
-    "Articles et guides pratiques sur la gestion immobilière professionnelle : RGPD, comptabilité FEC, révisions de loyer, digitalisation de la gestion locative.",
-  openGraph: {
-    title: `Blog ${APP_NAME} — Ressources pour gestionnaires immobiliers`,
-    description:
-      "Guides, analyses et bonnes pratiques pour les professionnels de la gestion immobilière et les foncières privées.",
-    type: "website",
-  },
-};
+    "Guides pratiques pour SCI, foncières et gestionnaires : révisions de loyer IRL/ILC/ILAT, comptabilité FEC et TVA, RGPD, pilotage d'une foncière multi-immeubles.",
+  path: "/blog",
+});
 
 function formatDateFr(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString("fr-FR", {
@@ -124,7 +120,7 @@ export default function BlogPage() {
       <section className="border-t border-gray-100 bg-slate-50 py-16">
         <div className="mx-auto max-w-3xl px-6 text-center">
           <h2 className="text-2xl font-bold text-gray-900">
-            Passez de la lecture a l&apos;action
+            Passez de la lecture à l&apos;action
           </h2>
           <p className="mt-4 text-gray-600">
             {APP_NAME} centralise la gestion de votre patrimoine immobilier :

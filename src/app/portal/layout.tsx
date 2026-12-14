@@ -8,6 +8,11 @@ import {
 import "../globals.css";
 
 import { APP_NAME } from "@/lib/constants";
+import type { Metadata } from "next";
+import { NOINDEX_METADATA } from "@/lib/seo";
+
+/** Portail locataire : jamais indexé. */
+export const metadata: Metadata = NOINDEX_METADATA;
 
 /* ------------------------------------------------------------------ */
 /*  Nav links                                                          */

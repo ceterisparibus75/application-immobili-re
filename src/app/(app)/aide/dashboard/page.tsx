@@ -1,10 +1,9 @@
 import { BarChart3 } from "lucide-react";
 import { HelpPageLayout, HelpSection, InfoBox } from "../_components/help-page-layout";
 
-import { APP_NAME } from "@/lib/constants";
-
 export const metadata = {
-  title: `Tableau de bord et rapports | Centre d'aide | ${APP_NAME}`,
+  title: "Tableau de bord et rapports | Centre d'aide",
+  alternates: { canonical: "/aide/dashboard" },
 };
 
 export default function DashboardPage() {

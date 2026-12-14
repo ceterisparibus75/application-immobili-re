@@ -4,7 +4,8 @@ import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/h
 import { APP_NAME } from "@/lib/constants";
 
 export const metadata = {
-  title: `Documents, preuves et signatures | Centre d'aide | ${APP_NAME}`,
+  title: "Documents, preuves et signatures | Centre d'aide",
+  alternates: { canonical: "/aide/documents" },
 };
 
 export default function DocumentsPage() {

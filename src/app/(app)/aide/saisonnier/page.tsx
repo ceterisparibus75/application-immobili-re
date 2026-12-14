@@ -4,7 +4,8 @@ import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/h
 import { APP_NAME } from "@/lib/constants";
 
 export const metadata = {
-  title: `Location saisonnière | Centre d'aide | ${APP_NAME}`,
+  title: "Location saisonnière | Centre d'aide",
+  alternates: { canonical: "/aide/saisonnier" },
 };
 
 export default function SaisonnierPage() {

@@ -1,10 +1,9 @@
 import { Banknote } from "lucide-react";
 import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/help-page-layout";
 
-import { APP_NAME } from "@/lib/constants";
-
 export const metadata = {
-  title: `Banque, comptabilité et cash-flow | Centre d'aide | ${APP_NAME}`,
+  title: "Banque, comptabilité et cash-flow | Centre d'aide",
+  alternates: { canonical: "/aide/banque" },
 };
 
 export default function BanquePage() {

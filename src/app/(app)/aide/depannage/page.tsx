@@ -1,10 +1,9 @@
 import { Wrench } from "lucide-react";
 import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/help-page-layout";
 
-import { APP_NAME } from "@/lib/constants";
-
 export const metadata = {
-  title: `Problèmes fréquents et solutions | Centre d'aide | ${APP_NAME}`,
+  title: "Problèmes fréquents et solutions | Centre d'aide",
+  alternates: { canonical: "/aide/depannage" },
 };
 
 export default function DepannagePage() {
