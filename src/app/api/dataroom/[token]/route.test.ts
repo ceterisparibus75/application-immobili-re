@@ -36,6 +36,7 @@ describe("GET /api/dataroom/[token]", () => {
     });
     prismaMock.dataroom.findUnique.mockResolvedValue({
       id: "dr-1",
+      societyId: "soc-1",
       name: "Due diligence",
       description: "Documents",
       status: "ACTIF",
@@ -47,6 +48,7 @@ describe("GET /api/dataroom/[token]", () => {
           sortOrder: 1,
           document: {
             id: "doc-1",
+            societyId: "soc-1",
             fileName: "bail.pdf",
             fileSize: 123,
             mimeType: "application/pdf",
@@ -78,6 +80,77 @@ describe("GET /api/dataroom/[token]", () => {
         dataroomUrl: "https://app.test/dataroom/dr-1",
         viewerIp: "203.0.113.10",
         viewerEmail: "viewer@test.fr",
+      })
+    );
+  });
+
+  it("exclut les documents supprimés et masqués dès la requête", async () => {
+    await GET(new NextRequest("http://localhost/api/dataroom/share-token"), {
+      params: Promise.resolve({ token: "share-token" }),
+    });
+
+    expect(prismaMock.dataroom.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          documents: expect.objectContaining({
+            where: { accessLevel: { not: "HIDDEN" }, document: { deletedAt: null } },
+          }),
+        }),
+      })
+    );
+  });
+
+  it("n'expose pas un document rattaché d'une autre société", async () => {
+    prismaMock.dataroom.findUnique.mockResolvedValue({
+      id: "dr-1",
+      societyId: "soc-1",
+      name: "Due diligence",
+      description: null,
+      status: "ACTIF",
+      expiresAt: null,
+      password: null,
+      creator: null,
+      documents: [
+        {
+          sortOrder: 1,
+          accessLevel: "INHERIT",
+          document: {
+            id: "doc-x",
+            societyId: "soc-2",
+            fileName: "autre.pdf",
+            fileSize: 1,
+            mimeType: "application/pdf",
+            category: "autre",
+            description: null,
+            storagePath: "documents/soc-2/general/autre.pdf",
+          },
+        },
+      ],
+    } as never);
+
+    const response = await GET(new NextRequest("http://localhost/api/dataroom/share-token"), {
+      params: Promise.resolve({ token: "share-token" }),
+    });
+    const body = await response.json();
+
+    expect(body.documents).toEqual([]);
+  });
+
+  it("échappe l'email et l'IP fournis par le visiteur avant la notification", async () => {
+    await GET(
+      new NextRequest("http://localhost/api/dataroom/share-token", {
+        headers: {
+          "x-forwarded-for": "<b>1.2.3.4</b>",
+          "x-viewer-email": '<a href="https://phish.test">cliquez</a>',
+        },
+      }),
+      { params: Promise.resolve({ token: "share-token" }) }
+    );
+
+    expect(sendDataroomAccessEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        viewerIp: "&lt;b&gt;1.2.3.4&lt;/b&gt;",
+        viewerEmail: "&lt;a href=&quot;https://phish.test&quot;&gt;cliquez&lt;/a&gt;",
       })
     );
   });

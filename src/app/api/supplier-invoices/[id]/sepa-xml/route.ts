@@ -8,7 +8,13 @@ import { env } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(
+/**
+ * POST : génère le virement SEPA (PAIN.001) d'une facture fournisseur validée,
+ * l'archive et marque le paiement comme soumis. Réservé aux rôles COMPTABLE et
+ * plus. Pas de GET : un simple lien (préchargement, image, lien piégé) ne doit
+ * jamais modifier l'état de paiement.
+ */
+export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ): Promise<Response> {
@@ -20,7 +26,7 @@ export async function GET(
     return NextResponse.json({ error: "Société non identifiée" }, { status: 400 });
   }
 
-  const context = await requireActiveSocietyRouteContext({ societyId });
+  const context = await requireActiveSocietyRouteContext({ societyId, minRole: "COMPTABLE" });
   if (context instanceof NextResponse) {
     return context;
   }
@@ -182,8 +188,8 @@ export async function GET(
         console.error("[sepa-xml] Upload XML Supabase échoué", uploadError);
       } else {
         // Mettre à jour la facture avec les infos de paiement SEPA
-        await prisma.supplierInvoice.update({
-          where: { id },
+        await prisma.supplierInvoice.updateMany({
+          where: { id: invoice.id, societyId: context.societyId },
           data: {
             sepaXmlStoragePath: xmlStoragePath,
             sepaXmlUrl: xmlStoragePath,

@@ -10,6 +10,7 @@ import {
   verifyDocumentMagicBytes,
 } from "@/lib/document-upload-security";
 import { resolveDocumentLeaseAssociation } from "@/lib/document-lease-association";
+import { findForeignDocumentEntity } from "@/lib/document-entity-scope";
 
 export const maxDuration = 60;
 
@@ -54,6 +55,17 @@ export async function POST(req: NextRequest) {
         { error: "Le contenu du fichier ne correspond pas au type déclaré" },
         { status: 400 }
       );
+    }
+
+    // Chaque entité de rattachement doit appartenir à la société active.
+    const foreignEntity = await findForeignDocumentEntity(context.societyId, {
+      buildingId,
+      lotId,
+      leaseId,
+      tenantId,
+    });
+    if (foreignEntity) {
+      return NextResponse.json({ error: `Rattachement refusé : ${foreignEntity} introuvable` }, { status: 404 });
     }
 
     const entityFolder = buildingId

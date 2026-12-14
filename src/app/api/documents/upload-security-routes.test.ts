@@ -23,6 +23,7 @@ vi.mock("@supabase/supabase-js", () => ({
 
 import { POST as registerDocument } from "./register/route";
 import { POST as createTusUpload } from "../storage/tus-create/route";
+import { POST as uploadStream } from "./upload-stream/route";
 
 const SOCIETY_CONTEXT = {
   societyId: "society-1",
@@ -48,6 +49,11 @@ describe("document upload route security", () => {
 
     requireActiveSocietyRouteContext.mockResolvedValue(SOCIETY_CONTEXT);
     createAuditLog.mockResolvedValue(undefined);
+    // Entités de rattachement : de la société active par défaut.
+    prismaMock.building.findFirst.mockResolvedValue({ id: "building-1" } as never);
+    prismaMock.lot.findFirst.mockResolvedValue({ id: "lot-1" } as never);
+    prismaMock.lease.findFirst.mockResolvedValue({ id: "lease-1" } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
     createClient.mockReturnValue({
       storage: {
         from: vi.fn().mockReturnValue({
@@ -278,5 +284,55 @@ describe("document upload route security", () => {
         }),
       })
     );
+  });
+
+  it("refuse l'enregistrement TUS rattaché à un locataire d'une autre société", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(null);
+
+    const response = await registerDocument(
+      jsonRequest("http://localhost/api/documents/register", {
+        fileName: "bail.pdf",
+        fileSize: 1024,
+        mimeType: "application/pdf",
+        storagePath: "documents/society-1/general/1700000000000_bail.pdf",
+        tenantId: "tenant-autre-societe",
+      }) as never
+    );
+
+    expect(response.status).toBe(404);
+    expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith({
+      where: { id: "tenant-autre-societe", societyId: "society-1" },
+      select: { id: true },
+    });
+    expect(prismaMock.document.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["x-building-id", "building"],
+    ["x-lot-id", "lot"],
+    ["x-lease-id", "lease"],
+    ["x-tenant-id", "tenant"],
+  ] as const)("upload-stream refuse un en-tête %s d'une autre société", async (header, model) => {
+    prismaMock[model].findFirst.mockResolvedValue(null as never);
+    const upload = vi.fn();
+    createClient.mockReturnValue({ storage: { from: vi.fn(() => ({ upload })) } });
+
+    const response = await uploadStream(
+      new Request("http://localhost/api/documents/upload-stream", {
+        method: "POST",
+        headers: {
+          "content-type": "application/pdf",
+          "x-filename": "bail.pdf",
+          "x-filesize": "1024",
+          "x-entity-type": model === "building" ? "building" : model,
+          [header]: "id-autre-societe",
+        },
+        body: new Uint8Array([0x25, 0x50, 0x44, 0x46]),
+      }) as never
+    );
+
+    expect(response.status).toBe(404);
+    expect(upload).not.toHaveBeenCalled();
+    expect(prismaMock.document.create).not.toHaveBeenCalled();
   });
 });

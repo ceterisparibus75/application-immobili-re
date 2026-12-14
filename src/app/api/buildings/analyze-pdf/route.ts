@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
 import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
+import { isAllowedTemporaryPath } from "@/lib/storage-paths";
 
 export const maxDuration = 60;
 
@@ -62,6 +63,10 @@ export async function POST(req: NextRequest) {
       const { storagePath } = await req.json() as { storagePath?: string };
       if (!storagePath) {
         return NextResponse.json({ error: "storagePath requis" }, { status: 400 });
+      }
+      // Seul un fichier temporaire de l'appelant peut être lu (puis supprimé).
+      if (!isAllowedTemporaryPath(storagePath, context)) {
+        return NextResponse.json({ error: "Accès non autorisé au fichier" }, { status: 403 });
       }
       if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
         return NextResponse.json({ error: "Stockage non configuré" }, { status: 503 });

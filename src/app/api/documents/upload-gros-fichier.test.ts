@@ -14,6 +14,7 @@ import { mockAuthSession, mockUnauthenticated } from "@/test/helpers"
 import { createClient } from "@supabase/supabase-js"
 import { cookies } from "next/headers"
 import { createAuditLog } from "@/lib/audit"
+import { createTusUploadToken } from "@/lib/tus-upload-token"
 
 // ── Mocks hoistés ─────────────────────────────────────────────────────────────
 
@@ -77,6 +78,7 @@ function chunkRequest(offset: number, size: number): NextRequest {
     headers: {
       "Content-Type": "application/octet-stream",
       "x-tus-url": TUS_URL,
+      "x-tus-token": createTusUploadToken({ tusUrl: TUS_URL, userId: "user-1", societyId: SOCIETY_ID }),
       "x-upload-offset": String(offset),
     },
   })
@@ -88,6 +90,7 @@ describe.skipIf(!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_S
   beforeEach(() => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co"
     process.env.SUPABASE_SERVICE_ROLE_KEY = "x".repeat(120)
+    process.env.AUTH_SECRET ??= "test-auth-secret-0123456789abcdef0123456789"
     process.env.SUPABASE_STORAGE_BUCKET = "documents"
     process.env.AUTH_URL = "http://localhost:3000"
     process.env.CRON_SECRET = "test-cron"

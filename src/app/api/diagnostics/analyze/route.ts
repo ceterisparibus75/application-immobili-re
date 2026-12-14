@@ -45,6 +45,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Fichier trop volumineux (max 10 Mo)" }, { status: 400 });
     }
 
+    // Le diagnostic à mettre à jour doit appartenir à un immeuble de la société active.
+    if (diagnosticId) {
+      const diagnostic = await prisma.diagnostic.findFirst({
+        where: { id: diagnosticId, building: { societyId: context.societyId } },
+        select: { id: true },
+      });
+      if (!diagnostic) {
+        return NextResponse.json({ error: "Diagnostic introuvable" }, { status: 404 });
+      }
+    }
+
     // Upload vers Supabase Storage
     const fileBuffer = Buffer.from(await file.arrayBuffer());
     const timestamp = Date.now();
@@ -91,8 +102,8 @@ export async function POST(req: NextRequest) {
 
     // Mise à jour du diagnostic si un ID est fourni
     if (diagnosticId) {
-      await prisma.diagnostic.update({
-        where: { id: diagnosticId },
+      await prisma.diagnostic.updateMany({
+        where: { id: diagnosticId, building: { societyId: context.societyId } },
         data: {
           fileUrl,
           fileStoragePath: storagePath,

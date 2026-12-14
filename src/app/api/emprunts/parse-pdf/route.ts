@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { jsonrepair } from "jsonrepair";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
+import { isAllowedTemporaryPath, isSocietyDocumentPath } from "@/lib/storage-paths";
 
 const EXTRACTION_PROMPT = `Tu es un expert comptable spécialisé dans l'analyse de tableaux d'amortissement de prêts immobiliers français.
 
@@ -142,6 +143,14 @@ export async function POST(req: NextRequest) {
       const { storagePath } = (await req.json()) as { storagePath?: string };
       if (!storagePath || typeof storagePath !== "string") {
         return NextResponse.json({ error: "storagePath requis" }, { status: 400 });
+      }
+      // Seuls le dossier temporaire de l'appelant et les PDF d'emprunts de la
+      // société active peuvent être lus avec la clé de service.
+      if (
+        !isAllowedTemporaryPath(storagePath, context) &&
+        !isSocietyDocumentPath(storagePath, context.societyId, "emprunts")
+      ) {
+        return NextResponse.json({ error: "Accès non autorisé au fichier" }, { status: 403 });
       }
       const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
       const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;

@@ -10,6 +10,7 @@ import {
   sanitizeDocumentStorageFolder,
   validateDocumentUploadMetadata,
 } from "@/lib/document-upload-security";
+import { findForeignDocumentEntity } from "@/lib/document-entity-scope";
 
 export const maxDuration = 60;
 
@@ -47,6 +48,18 @@ export async function POST(req: NextRequest) {
     const metadataValidation = validateDocumentUploadMetadata({ fileName, fileSize, mimeType });
     if (!metadataValidation.ok) {
       return NextResponse.json({ error: metadataValidation.error }, { status: 400 });
+    }
+
+    // Les en-têtes de rattachement viennent du client : chaque entité doit
+    // appartenir à la société active.
+    const foreignEntity = await findForeignDocumentEntity(context.societyId, {
+      buildingId,
+      lotId,
+      leaseId,
+      tenantId,
+    });
+    if (foreignEntity) {
+      return NextResponse.json({ error: `Rattachement refusé : ${foreignEntity} introuvable` }, { status: 404 });
     }
 
     const rawEntityFolder = entityType === "building" && buildingId ? "buildings/" + buildingId

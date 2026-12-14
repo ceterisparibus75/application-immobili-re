@@ -10,6 +10,7 @@ import bcrypt from "bcryptjs";
 import { sendDataroomAccessEmail } from "@/lib/email";
 import { getApiRatelimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
+import { escapeHtml } from "@/lib/escape-html";
 
 export async function GET(
   req: NextRequest,
@@ -35,11 +36,14 @@ export async function GET(
     where: { shareToken: token },
     include: {
       documents: {
+        // Documents supprimés (corbeille) et masqués exclus d'office.
+        where: { accessLevel: { not: "HIDDEN" }, document: { deletedAt: null } },
         orderBy: { sortOrder: "asc" },
         include: {
           document: {
             select: {
               id: true,
+              societyId: true,
               fileName: true,
               fileSize: true,
               mimeType: true,
@@ -62,7 +66,9 @@ export async function GET(
     return NextResponse.json({ error: "Cette dataroom a expiré" }, { status: 410 });
   }
 
-  const viewerEmail = req.headers.get("x-viewer-email") ?? null;
+  // En-tête fourni par le visiteur : longueur bornée, jamais réinjecté tel quel en HTML.
+  const rawViewerEmail = req.headers.get("x-viewer-email")?.trim() || null;
+  const viewerEmail = rawViewerEmail ? rawViewerEmail.slice(0, 254) : null;
   if (dataroom.accessMode === "EMAIL_REQUIRED" && !viewerEmail) {
     return NextResponse.json({ error: "Votre email est requis pour accéder à cette dataroom" }, { status: 401 });
   }
@@ -85,16 +91,22 @@ export async function GET(
   const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
   const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-  const visibleDataroomDocuments = dataroom.documents.filter((dd) => dd.accessLevel !== "HIDDEN");
+  const visibleDataroomDocuments = dataroom.documents.filter(
+    (dd) =>
+      dd.accessLevel !== "HIDDEN" &&
+      // Défense en profondeur : seul un document de la société de la dataroom est exposé.
+      dd.document.societyId === dataroom.societyId
+  );
   const documents = await Promise.all(
     visibleDataroomDocuments.map(async (dd) => {
       let signedUrl: string | null = null;
       const documentAllowsDownload = dd.allowDownload ?? dataroom.allowDownload;
 
       if (dd.document.storagePath && supabase) {
+        // Sans droit de téléchargement, l'URL ne sert qu'à la consultation : durée réduite.
         const { data } = await supabase.storage
           .from(bucket)
-          .createSignedUrl(dd.document.storagePath, 3600); // 1 heure
+          .createSignedUrl(dd.document.storagePath, documentAllowsDownload ? 3600 : 600);
         signedUrl = data?.signedUrl ?? null;
       }
 
@@ -118,7 +130,7 @@ export async function GET(
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
     req.headers.get("x-real-ip") ??
     null;
-  const viewerName = req.headers.get("x-viewer-name") ?? null;
+  const viewerName = req.headers.get("x-viewer-name")?.slice(0, 200) ?? null;
 
   await Promise.all([
     prisma.dataroomAccess.create({
@@ -144,8 +156,9 @@ export async function GET(
     void sendDataroomAccessEmail({
       to: dataroom.creator.email,
       dataroomName: dataroom.name,
-      viewerIp: ip,
-      viewerEmail: viewerEmail ?? null,
+      // Valeurs contrôlées par le visiteur (en-têtes) : échappées avant le gabarit HTML.
+      viewerIp: escapeHtml(ip.slice(0, 64)),
+      viewerEmail: viewerEmail ? escapeHtml(viewerEmail) : null,
       accessedAt: new Date().toLocaleString("fr-FR"),
       dataroomUrl: `${appUrl}/dataroom/${dataroom.id}`,
     }).catch((err) => console.error("[dataroom] email notification failed:", err));
