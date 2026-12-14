@@ -16,7 +16,7 @@ const contactSchema = z.object({
   portfolioSize: z.enum(["<10", "10-50", "50-200", "200+"], {
     errorMap: () => ({ message: "Taille du portefeuille requise" }),
   }),
-  plan: z.enum(["essentiel", "professionnel", "institutionnel", "unknown"], {
+  plan: z.enum(["starter", "pro", "enterprise", "unknown"], {
     errorMap: () => ({ message: "Plan requis" }),
   }),
   message: z
@@ -27,9 +27,9 @@ const contactSchema = z.object({
 });
 
 const PLAN_LABELS: Record<string, string> = {
-  essentiel: "Essentiel — 19€/mois",
-  professionnel: "Professionnel — 79€/mois",
-  institutionnel: "Institutionnel — 199€/mois",
+  starter: "Starter — 19 € HT/mois",
+  pro: "Pro — 79 € HT/mois",
+  enterprise: "Enterprise — 199 € HT/mois",
   unknown: "Je ne sais pas encore",
 };
 

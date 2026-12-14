@@ -12,7 +12,7 @@ const solutionCards = [
       "Rendement brut, LTV et taux d'occupation en temps réel",
       "Reporting propriétaire multi-sociétés",
       "Comptabilité, FEC et justificatifs par société",
-      "Facturation électronique B2B 2026 pour les entités concernées",
+      "Facturation électronique B2B 2026 (intégration en cours)",
       "Gestion des emprunts et de l'amortissement",
     ],
   },
