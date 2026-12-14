@@ -10,6 +10,7 @@ import {
   validateDocumentUploadMetadata,
 } from "@/lib/document-upload-security";
 import { resolveDocumentLeaseAssociation } from "@/lib/document-lease-association";
+import { findForeignDocumentEntity } from "@/lib/document-entity-scope";
 import { extractAndStoreFullText } from "@/lib/document-fulltext";
 
 export async function POST(req: NextRequest) {
@@ -47,6 +48,17 @@ export async function POST(req: NextRequest) {
     });
     if (!metadataValidation.ok) {
       return NextResponse.json({ error: metadataValidation.error }, { status: 400 });
+    }
+
+    // Chaque entité de rattachement doit appartenir à la société active.
+    const foreignEntity = await findForeignDocumentEntity(context.societyId, {
+      buildingId,
+      lotId,
+      leaseId,
+      tenantId,
+    });
+    if (foreignEntity) {
+      return NextResponse.json({ error: `Rattachement refusé : ${foreignEntity} introuvable` }, { status: 404 });
     }
 
     // Générer une URL signée longue durée pour la consultation

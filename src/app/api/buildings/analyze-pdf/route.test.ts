@@ -36,4 +36,26 @@ describe("POST /api/buildings/analyze-pdf", () => {
     expect(createClient).not.toHaveBeenCalled();
     expect(Anthropic).not.toHaveBeenCalled();
   });
+
+  it.each([
+    "documents/soc-2/general/bail.pdf",
+    "temp/user-2/acte.pdf",
+    "temp/user-1/../user-2/acte.pdf",
+    "logos/soc-1/logo.png",
+  ])("refuse de lire (et supprimer) un storagePath hors des fichiers temporaires de l'appelant : %s", async (storagePath) => {
+    process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
+
+    const response = await POST(
+      new Request("http://localhost/api/buildings/analyze-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storagePath }),
+      }) as never
+    );
+
+    expect(response.status).toBe(403);
+    expect(createClient).not.toHaveBeenCalled();
+  });
 });

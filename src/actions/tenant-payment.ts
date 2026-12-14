@@ -18,6 +18,11 @@ import {
   retrieveConnectAccount,
 } from "@/lib/stripe-connect";
 import { randomBytes } from "node:crypto";
+import { cookies } from "next/headers";
+import {
+  STRIPE_CONNECT_NONCE_COOKIE,
+  stripeConnectNonceCookieOptions,
+} from "@/lib/stripe-connect-state";
 
 // ─── Types publics ─────────────────────────────────────────────────────────
 
@@ -122,6 +127,11 @@ export async function startStripeConnectOAuth(
     const redirectUri = `${appUrl}/api/stripe/connect/callback`;
 
     const url = buildConnectOAuthUrl(state, redirectUri);
+
+    // Le nonce est conservé côté serveur (cookie httpOnly, 10 min) et exigé
+    // au retour : un state forgé ou rejoué sans ce cookie est refusé.
+    const cookieStore = await cookies();
+    cookieStore.set(STRIPE_CONNECT_NONCE_COOKIE, nonce, stripeConnectNonceCookieOptions());
 
     await createAuditLog({
       societyId,

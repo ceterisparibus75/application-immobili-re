@@ -3,6 +3,7 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createClient } from "@supabase/supabase-js";
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "@/lib/env";
+import { isAllowedTemporaryPath } from "@/lib/storage-paths";
 
 export const maxDuration = 120;
 
@@ -79,13 +80,6 @@ function getSupabase() {
     return null;
   }
   return createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
-}
-
-function isAllowedTemporaryPath(storagePath: string, context: { societyId: string; userId: string }) {
-  return (
-    storagePath.startsWith(`temp/${context.societyId}/import/`) ||
-    storagePath.startsWith(`temp/${context.userId}/`)
-  );
 }
 
 // Flux : le client upload le PDF directement vers Supabase (via signed URL),

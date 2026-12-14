@@ -141,6 +141,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   const [rejecting, startReject] = useTransition();
   const [paying, startPay] = useTransition();
   const [qontoPaying, startQontoPay] = useTransition();
+  const [sepaGenerating, startSepaGenerate] = useTransition();
   const [analyzing, startAnalyze] = useTransition();
 
   const isReadonly = invoice.status === "PAID" || invoice.status === "ARCHIVED";
@@ -264,6 +265,31 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
       } else {
         toast.error(result.error ?? "Erreur lors du marquage");
       }
+    });
+  }
+
+  // Génération du virement SEPA : POST (la génération marque le paiement comme
+  // soumis), puis téléchargement du fichier reçu.
+  function handleSepaDownload() {
+    startSepaGenerate(async () => {
+      const response = await fetch(`/api/supplier-invoices/${invoice.id}/sepa-xml`, { method: "POST" });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        toast.error(body?.error ?? "Erreur lors de la génération du virement SEPA");
+        return;
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get("content-disposition") ?? "";
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = match?.[1] ?? `virement-${invoice.id}.xml`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      router.refresh();
     });
   }
 
@@ -692,12 +718,20 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
             </p>
 
             {/* SEPA XML */}
-            <a href={`/api/supplier-invoices/${invoice.id}/sepa-xml`} download>
-              <Button variant="outline" size="sm" className="w-full gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full gap-1.5"
+              onClick={handleSepaDownload}
+              disabled={sepaGenerating}
+            >
+              {sepaGenerating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
                 <Download className="h-4 w-4" />
-                Télécharger SEPA XML
-              </Button>
-            </a>
+              )}
+              Télécharger SEPA XML
+            </Button>
 
             {/* Paiement Qonto */}
             {qontoAccounts.length > 0 && (

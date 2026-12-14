@@ -76,6 +76,18 @@ describe("RGPD routes", () => {
       expect(response.status).toBe(401);
       expect(body).toEqual({ error: "Non authentifié" });
     });
+
+    it("exige le rôle ADMIN_SOCIETE", async () => {
+      requireActiveSocietyRouteContext.mockResolvedValue(
+        NextResponse.json({ error: "Accès refusé" }, { status: 403 })
+      );
+
+      const response = await listRequests();
+
+      expect(response.status).toBe(403);
+      expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "ADMIN_SOCIETE" });
+      expect(prismaMock.gdprRequest.findMany).not.toHaveBeenCalled();
+    });
   });
 
   describe("POST /api/rgpd/requests", () => {

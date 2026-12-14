@@ -188,4 +188,21 @@ describe("POST /api/emprunts/parse-pdf", () => {
 
     consoleError.mockRestore();
   });
+
+  it.each([
+    "documents/society-2/emprunts/pret.pdf",
+    "documents/society-1/leases/bail.pdf",
+    "temp/user-2/pret.pdf",
+    "documents/society-1/emprunts/../leases/bail.pdf",
+  ])("refuse un storagePath hors du périmètre de l'appelant : %s", async (storagePath) => {
+    const response = await POST(
+      new Request("http://localhost/api/emprunts/parse-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storagePath }),
+      }) as never
+    );
+
+    expect(response.status).toBe(403);
+  });
 });

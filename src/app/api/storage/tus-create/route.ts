@@ -6,6 +6,7 @@ import {
   validateDocumentUploadMetadata,
 } from "@/lib/document-upload-security";
 import { env } from "@/lib/env";
+import { createTusUploadToken } from "@/lib/tus-upload-token";
 
 export async function POST(req: NextRequest) {
   try {
@@ -74,7 +75,10 @@ export async function POST(req: NextRequest) {
     if (tusUrl && !tusUrl.startsWith("http")) tusUrl = supabaseUrl + tusUrl;
     if (!tusUrl) return NextResponse.json({ error: "TUS: Location manquant" }, { status: 500 });
 
-    return NextResponse.json({ tusUrl, storagePath, bucket });
+    // Jeton exigé par tus-patch : l'URL n'est utilisable que par cet utilisateur, dans cette société.
+    const tusToken = createTusUploadToken({ tusUrl, userId: context.userId, societyId: context.societyId });
+
+    return NextResponse.json({ tusUrl, tusToken, storagePath, bucket });
   } catch (error) {
     if (error instanceof ForbiddenError) return NextResponse.json({ error: error.message }, { status: 403 });
     console.error("[tus-create]", error);
