@@ -4,7 +4,8 @@ import { HelpPageLayout, HelpSection, InfoBox } from "../_components/help-page-l
 import { APP_NAME } from "@/lib/constants";
 
 export const metadata = {
-  title: `Automatisation et IA | Centre d'aide | ${APP_NAME}`,
+  title: "Automatisation et IA | Centre d'aide",
+  alternates: { canonical: "/aide/automatisation" },
 };
 
 export default function AutomatisationPage() {

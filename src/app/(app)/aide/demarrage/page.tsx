@@ -4,7 +4,8 @@ import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/h
 import { APP_NAME } from "@/lib/constants";
 
 export const metadata = {
-  title: `Démarrage rapide | Centre d'aide | ${APP_NAME}`,
+  title: "Démarrage rapide | Centre d'aide",
+  alternates: { canonical: "/aide/demarrage" },
 };
 
 export default function DemarragePage() {

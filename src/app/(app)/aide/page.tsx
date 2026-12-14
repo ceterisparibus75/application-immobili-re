@@ -29,11 +29,14 @@ import { HelpSearch } from "./_components/help-search";
 import { FaqAccordion } from "./_components/faq-accordion";
 
 import { APP_NAME } from "@/lib/constants";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: `Centre d'aide | ${APP_NAME}`,
-  description: "Guides, FAQ et support pour la gestion de votre patrimoine immobilier",
-};
+export const metadata = publicPageMetadata({
+  title: "Centre d'aide",
+  description:
+    "Centre d'aide MyGestia : guides pas à pas (baux, facturation, banque, comptabilité FEC, portail locataire), glossaire immobilier et solutions aux problèmes fréquents.",
+  path: "/aide",
+});
 
 // ─── Données sérialisables (pour la recherche côté client) ──────────────────
 

@@ -1,10 +1,9 @@
 import { BookOpen } from "lucide-react";
 import { HelpPageLayout, HelpSection, InfoBox } from "../_components/help-page-layout";
 
-import { APP_NAME } from "@/lib/constants";
-
 export const metadata = {
-  title: `Glossaire immobilier | Centre d'aide | ${APP_NAME}`,
+  title: "Glossaire immobilier | Centre d'aide",
+  alternates: { canonical: "/aide/glossaire" },
 };
 
 type Term = { term: string; definition: string };

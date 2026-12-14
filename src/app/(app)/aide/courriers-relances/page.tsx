@@ -1,10 +1,9 @@
 import { Send } from "lucide-react";
 import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/help-page-layout";
 
-import { APP_NAME } from "@/lib/constants";
-
 export const metadata = {
-  title: `Courriers et relances | Centre d'aide | ${APP_NAME}`,
+  title: "Courriers et relances | Centre d'aide",
+  alternates: { canonical: "/aide/courriers-relances" },
 };
 
 export default function CourriersRelancesPage() {

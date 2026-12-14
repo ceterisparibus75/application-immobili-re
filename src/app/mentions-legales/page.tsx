@@ -1,9 +1,13 @@
 import { Building2 } from "lucide-react";
 import Link from "next/link";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: "Mentions légales | MyGestia",
-};
+export const metadata = publicPageMetadata({
+  title: "Mentions légales",
+  description:
+    "Mentions légales du site MyGestia : éditeur, hébergement, propriété intellectuelle et contact.",
+  path: "/mentions-legales",
+});
 
 export default function MentionsLegalesPage() {
   return (

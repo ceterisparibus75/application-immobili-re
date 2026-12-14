@@ -1,10 +1,9 @@
 import { UserCog } from "lucide-react";
 import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/help-page-layout";
 
-import { APP_NAME } from "@/lib/constants";
-
 export const metadata = {
-  title: `Utilisateurs et droits d'accès | Centre d'aide | ${APP_NAME}`,
+  title: "Utilisateurs et droits d'accès | Centre d'aide",
+  alternates: { canonical: "/aide/utilisateurs" },
 };
 
 export default function UtilisateursPage() {
