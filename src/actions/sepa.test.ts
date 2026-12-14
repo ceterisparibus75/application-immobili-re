@@ -64,8 +64,10 @@ function makeInvoice(overrides = {}) {
   return {
     id: INVOICE_ID,
     societyId: SOCIETY_ID,
+    tenantId: TENANT_ID,
     invoiceNumber: "FAC-2025-001",
     totalTTC: 850,
+    payments: [],
     ...overrides,
   };
 }
@@ -292,5 +294,50 @@ describe("getSepaMandates", () => {
     const result = await getSepaMandates(SOCIETY_ID, TENANT_ID);
     expect(result).toHaveLength(1);
     expect(result?.[0]).toMatchObject({ id: MANDATE_ID, status: "ACTIVE" });
+  });
+});
+
+describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
+  const OTHER_TENANT = "clh3x2z4k0009qh8g7z1y2v9z";
+
+  it("refuse le mandat d'un autre locataire que celui de la facture", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate({ tenantId: OTHER_TENANT }) as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice() as never);
+
+    const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
+    expect(result).toEqual({ success: false, error: "Le mandat n'appartient pas au locataire de la facture" });
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse un montant supérieur au reste dû", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 800 }] }) as never);
+
+    const result = await triggerSepaPayment(SOCIETY_ID, { ...validPaymentInput, amount: 100 });
+    expect(result).toEqual({ success: false, error: "Le montant dépasse le reste dû sur la facture" });
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse une facture déjà réglée", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 850 }] }) as never);
+
+    const result = await triggerSepaPayment(SOCIETY_ID, { ...validPaymentInput, amount: 10 });
+    expect(result).toEqual({ success: false, error: "Cette facture est déjà réglée" });
+  });
+
+  it("prélève le reste dû exact après un paiement partiel", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 350 }] }) as never);
+    prismaMock.invoice.update.mockResolvedValue({} as never);
+    const { createPayment } = await import("@/lib/gocardless-sepa");
+
+    const result = await triggerSepaPayment(SOCIETY_ID, { ...validPaymentInput, amount: 500 });
+    expect(result.success).toBe(true);
+    expect(createPayment).toHaveBeenLastCalledWith(expect.objectContaining({ amountEuros: 500 }));
   });
 });

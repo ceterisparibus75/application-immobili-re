@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
+import { assertBuildingInSociety } from "@/lib/society-ownership";
 import {
   createLotSchema,
   updateLotSchema,
@@ -127,6 +128,9 @@ export async function updateLot(
     if (!lot) {
       return { success: false, error: "Lot introuvable" };
     }
+
+    // Anti-IDOR : un lot ne peut être déplacé que vers un immeuble de la même société.
+    await assertBuildingInSociety(societyId, data.buildingId);
 
     const updateData: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data)) {

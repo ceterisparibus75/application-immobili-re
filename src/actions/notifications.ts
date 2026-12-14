@@ -3,6 +3,7 @@
 import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { requireSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
+import { assertUserMemberOfSociety } from "@/lib/society-ownership";
 import { revalidatePath } from "next/cache";
 import type { NotificationType } from "@/generated/prisma/client";
 
@@ -18,15 +19,11 @@ export async function createNotification(input: {
   message: string;
   link?: string;
 }) {
-  await requireSocietyActionContext(input.societyId);
+  // Créer une notification pour un tiers est réservé aux gestionnaires.
+  await requireSocietyActionContext(input.societyId, "GESTIONNAIRE");
 
-  // Verify the target user also belongs to this society
-  const targetMembership = await prisma.userSociety.findFirst({
-    where: { userId: input.userId, societyId: input.societyId },
-  });
-  if (!targetMembership) {
-    throw new Error("Utilisateur cible non membre de cette société");
-  }
+  // Anti-IDOR : le destinataire doit être membre (ou propriétaire) de cette société.
+  await assertUserMemberOfSociety(input.societyId, input.userId);
 
   return prisma.notification.create({
     data: {

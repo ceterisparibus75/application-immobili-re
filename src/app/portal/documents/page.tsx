@@ -1,4 +1,5 @@
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -15,14 +16,19 @@ export default async function PortalDocumentsPage() {
     redirect("/portal/login");
   }
 
+  // Locataire de la session (tenantId du JWT) : actif, accès portail non révoqué —
+  // jamais de recherche par email, qui traverserait les sociétés.
+  const portal = await resolvePortalTenant(session);
+  if (!portal) redirect("/api/portal/logout");
+
   const tenants = await prisma.tenant.findMany({
-    where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
+    where: { id: portal.tenantId, societyId: portal.societyId },
     select: { id: true },
   });
   const tenantIds = tenants.map((t) => t.id);
 
   const leases = await prisma.lease.findMany({
-    where: { tenantId: { in: tenantIds } },
+    where: { tenantId: { in: tenantIds }, societyId: portal.societyId, deletedAt: null },
     select: {
       id: true,
       status: true,
@@ -36,8 +42,11 @@ export default async function PortalDocumentsPage() {
 
   const ownLeaseIds = leases.map((l) => l.id);
 
+  // Documents GED : société du locataire uniquement, hors corbeille (deletedAt).
   const gedDocuments = await prisma.document.findMany({
     where: {
+      societyId: portal.societyId,
+      deletedAt: null,
       OR: [
         { tenantId: { in: tenantIds } },
         ...(ownLeaseIds.length > 0 ? [{ leaseId: { in: ownLeaseIds } }] : []),
@@ -51,7 +60,7 @@ export default async function PortalDocumentsPage() {
   });
 
   const invoices = await prisma.invoice.findMany({
-    where: { tenantId: { in: tenantIds }, status: { not: "BROUILLON" } },
+    where: { tenantId: { in: tenantIds }, societyId: portal.societyId, status: { not: "BROUILLON" } },
     select: {
       id: true, invoiceNumber: true, invoiceType: true, status: true,
       totalHT: true, totalTTC: true, issueDate: true, dueDate: true, fileUrl: true,

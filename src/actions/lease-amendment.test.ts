@@ -296,3 +296,68 @@ describe("getLeaseAmendments", () => {
     });
   });
 });
+
+describe("createLeaseAmendment — cloisonnement des lots (anti-IDOR)", () => {
+  beforeEach(() => {
+    prismaMock.$transaction.mockImplementation(
+      async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock)
+    );
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValue(
+      buildLease({ leaseLots: [{ lotId: "lot-own-1", isPrimary: true }] }) as never
+    );
+    prismaMock.leaseAmendment.create.mockResolvedValue({ id: AMENDMENT_ID, amendmentNumber: 3 } as never);
+  });
+
+  const base = {
+    leaseId: LEASE_ID,
+    effectiveDate: "2026-06-01",
+    description: "Avenant lots",
+    amendmentType: "AVENANT_LOT",
+  };
+
+  it("refuse d'ajouter un lot d'une autre société", async () => {
+    prismaMock.lot.count.mockResolvedValue(0 as never);
+    const r = await createLeaseAmendment(SOCIETY_ID, { ...base, lotsToAdd: ["lot-foreign"] });
+    expect(r).toEqual({ success: false, error: "Lot introuvable dans cette société" });
+    expect(prismaMock.lot.count).toHaveBeenCalledWith({
+      where: { id: { in: ["lot-foreign"] }, building: { societyId: SOCIETY_ID } },
+    });
+    expect(prismaMock.leaseLot.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.lot.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse de retirer un lot d'une autre société", async () => {
+    prismaMock.lot.count.mockResolvedValue(0 as never);
+    const r = await createLeaseAmendment(SOCIETY_ID, { ...base, lotsToRemove: ["lot-foreign"] });
+    expect(r.success).toBe(false);
+    expect(prismaMock.lot.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse un lot principal d'une autre société", async () => {
+    prismaMock.lot.count.mockResolvedValue(0 as never);
+    const r = await createLeaseAmendment(SOCIETY_ID, { ...base, newPrimaryLotId: "lot-foreign" });
+    expect(r.success).toBe(false);
+    expect(prismaMock.lease.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse un lot principal non rattaché au bail", async () => {
+    prismaMock.lot.count.mockResolvedValue(1 as never);
+    const r = await createLeaseAmendment(SOCIETY_ID, { ...base, newPrimaryLotId: "lot-own-2" });
+    expect(r).toEqual({ success: false, error: "Le nouveau lot principal doit être rattaché au bail" });
+  });
+
+  it("refuse un type d'avenant inconnu (validation Zod)", async () => {
+    const r = await createLeaseAmendment(SOCIETY_ID, { ...base, amendmentType: "PIRATAGE" });
+    expect(r).toEqual({ success: false, error: "Type d'avenant invalide" });
+    expect(prismaMock.lease.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("ajoute un lot de la société (chemin légitime)", async () => {
+    prismaMock.lot.count.mockResolvedValue(1 as never);
+    const r = await createLeaseAmendment(SOCIETY_ID, { ...base, lotsToAdd: ["lot-own-2"] });
+    expect(r.success).toBe(true);
+    expect(prismaMock.leaseLot.upsert).toHaveBeenCalledTimes(1);
+    expect(prismaMock.lot.update).toHaveBeenCalledWith({ where: { id: "lot-own-2" }, data: { status: "OCCUPE" } });
+  });
+});

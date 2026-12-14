@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { requirePortalAuth } from "@/lib/portal-auth";
-import { prisma } from "@/lib/prisma";
-import { addTicketMessageFromPortal } from "@/actions/ticket";
+import { getPortalTenant } from "@/lib/portal-tenant";
+import { addTicketMessageFromPortal } from "@/lib/portal-tickets";
 
 // POST — Ajouter un message au ticket
 export async function POST(
@@ -9,37 +8,26 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await requirePortalAuth();
+    const portal = await getPortalTenant();
+    if (!portal) {
+      return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
+    }
     const { id: ticketId } = await params;
 
-    const body = await request.json();
-    const { content } = body as { content: string };
-
-    if (!content?.trim()) {
+    const body = (await request.json().catch(() => null)) as { content?: unknown } | null;
+    const content = typeof body?.content === "string" ? body.content.trim() : "";
+    if (!content) {
       return NextResponse.json({ error: "Le message est requis" }, { status: 400 });
     }
 
-    // Trouver le locataire
-    const tenant = await prisma.tenant.findFirst({
-      where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
-      select: { id: true },
-    });
-
-    if (!tenant) {
-      return NextResponse.json({ error: "Locataire introuvable" }, { status: 404 });
-    }
-
-    const result = await addTicketMessageFromPortal(tenant.id, {
-      ticketId,
-      content: content.trim(),
-    });
-
+    // Locataire de la session (tenantId du JWT) — le ticket doit lui appartenir.
+    const result = await addTicketMessageFromPortal(portal.tenantId, { ticketId, content });
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }
 
     return NextResponse.json({ data: result.data }, { status: 201 });
   } catch {
-    return NextResponse.json({ error: "Non autorise" }, { status: 401 });
+    return NextResponse.json({ error: "Erreur lors de l'envoi du message" }, { status: 500 });
   }
 }

@@ -31,6 +31,11 @@ import {
 
 const importActions = async () => import("@/actions/loan")
 
+// Par défaut, l'immeuble cité appartient à la société (contrôle anti-IDOR).
+beforeEach(() => {
+  prismaMock.building.count.mockResolvedValue(1 as never)
+})
+
 // ---------------------------------------------------------------------------
 // createLoan
 // ---------------------------------------------------------------------------
@@ -1097,5 +1102,56 @@ describe("addLoanMovement — ForbiddenError", () => {
       loanId: LOAN_ID, date: "2025-01-01", type: "APPORT", amount: 1000,
     })
     expect(r.error).toBe("Accès refusé")
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Cloisonnement de l'immeuble et du PDF (anti-IDOR)
+// ---------------------------------------------------------------------------
+describe("emprunts — cloisonnement (anti-IDOR)", () => {
+  const FOREIGN_BUILDING = "clh3x2z4k0009qh8g7z1y2v9z"
+  const pdfInput = {
+    label: "Prêt PDF",
+    lender: "Banque",
+    loanType: "AMORTISSABLE" as const,
+    amount: 1000,
+    interestRate: 1,
+    insuranceRate: 0,
+    durationMonths: 1,
+    startDate: "2025-01-01",
+    buildingId: VALID_CUID,
+    schedule: [{ period: 1, dueDate: "2025-02-01", principal: 1000, interest: 1, insurance: 0, total: 1001, balance: 0 }],
+  }
+
+  it("createLoan refuse un immeuble d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.building.count.mockResolvedValue(0 as never)
+    const { createLoan } = await importActions()
+    const r = await createLoan("society-1", { ...validLoanInput, buildingId: FOREIGN_BUILDING })
+    expect(r).toEqual({ error: "Immeuble introuvable dans cette société" })
+    expect(prismaMock.building.count).toHaveBeenCalledWith({ where: { id: FOREIGN_BUILDING, societyId: "society-1" } })
+    expect(prismaMock.loan.create).not.toHaveBeenCalled()
+  })
+
+  it("createLoanFromPdf refuse un immeuble d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.building.count.mockResolvedValue(0 as never)
+    const { createLoanFromPdf } = await importActions()
+    const r = await createLoanFromPdf("society-1", { ...pdfInput, buildingId: FOREIGN_BUILDING })
+    expect(r).toEqual({ error: "Immeuble introuvable dans cette société" })
+    expect(prismaMock.loan.create).not.toHaveBeenCalled()
+  })
+
+  it("createLoanFromPdf refuse un PDF stocké dans l'espace d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    const { createLoanFromPdf } = await importActions()
+    const r = await createLoanFromPdf("society-1", pdfInput, {
+      fileName: "x.pdf",
+      fileUrl: "https://example.test/x.pdf",
+      storagePath: "documents/society-2/emprunts/x.pdf",
+      fileSize: 10,
+    })
+    expect(r).toEqual({ error: "Fichier PDF invalide" })
+    expect(prismaMock.loan.create).not.toHaveBeenCalled()
   })
 })

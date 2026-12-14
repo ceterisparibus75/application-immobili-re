@@ -16,6 +16,7 @@ import {
   getThirdPartyManagedLeases,
   markStatementConforme,
   recordStatementPayment,
+  updateStatement,
   validateStatement,
 } from "./third-party-statement";
 
@@ -71,6 +72,7 @@ describe("third-party-statement actions", () => {
   it("crée un relevé, ses lignes et ses charges liées", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
     prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.chargeCategory.count.mockResolvedValue(1 as never);
     prismaMock.$transaction.mockImplementation(async (callback) =>
       callback(prismaMock as never)
     );
@@ -271,5 +273,79 @@ describe("third-party-statement actions", () => {
     expect(prismaMock.thirdPartyStatement.delete).toHaveBeenCalledWith({
       where: { id: STATEMENT_ID },
     });
+  });
+});
+
+describe("relevés tiers — cloisonnement des rattachements (anti-IDOR)", () => {
+  const FOREIGN_ID = "clh3x2z4k0009qh8g7z1y2v9z";
+  const baseCreate = {
+    type: "APPEL_FONDS" as const,
+    buildingId: BUILDING_ID,
+    thirdPartyName: "Tiers",
+    periodStart: "2026-01-01",
+    periodEnd: "2026-01-31",
+    receivedDate: "2026-02-01",
+    totalAmount: 100,
+    lines: [{ lineType: "CHARGE" as const, label: "Ligne", amount: 100 }],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    prismaMock.$transaction.mockImplementation(async (callback) => callback(prismaMock as never));
+    prismaMock.thirdPartyStatement.create.mockResolvedValue({ id: STATEMENT_ID } as never);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+  });
+
+  it("createStatement cherche le contact dans la société et refuse un contact étranger", async () => {
+    prismaMock.contact.findFirst.mockResolvedValue(null);
+    const result = await createStatement(SOCIETY_ID, { ...baseCreate, contactId: FOREIGN_ID } as never);
+    expect(result).toEqual({ success: false, error: "Contact introuvable" });
+    expect(prismaMock.contact.findFirst).toHaveBeenCalledWith({ where: { id: FOREIGN_ID, societyId: SOCIETY_ID } });
+    expect(prismaMock.thirdPartyStatement.create).not.toHaveBeenCalled();
+  });
+
+  it("createStatement refuse une catégorie de ligne d'une autre société", async () => {
+    prismaMock.chargeCategory.count.mockResolvedValue(0 as never);
+    const result = await createStatement(SOCIETY_ID, {
+      ...baseCreate,
+      lines: [{ lineType: "CHARGE", label: "Ligne", amount: 100, categoryId: FOREIGN_ID }],
+    } as never);
+    expect(result).toEqual({ success: false, error: "Catégorie de charge introuvable dans cette société" });
+    expect(prismaMock.thirdPartyStatement.create).not.toHaveBeenCalled();
+  });
+
+  it("updateStatement refuse immeuble, contact ou baux d'une autre société", async () => {
+    prismaMock.thirdPartyStatement.findFirst.mockResolvedValue({ id: STATEMENT_ID, status: "BROUILLON" } as never);
+    prismaMock.building.count.mockResolvedValue(0 as never);
+    let result = await updateStatement(SOCIETY_ID, { id: STATEMENT_ID, buildingId: FOREIGN_ID } as never);
+    expect(result).toEqual({ success: false, error: "Immeuble introuvable dans cette société" });
+
+    prismaMock.contact.count.mockResolvedValue(0 as never);
+    result = await updateStatement(SOCIETY_ID, { id: STATEMENT_ID, contactId: FOREIGN_ID } as never);
+    expect(result).toEqual({ success: false, error: "Contact introuvable dans cette société" });
+
+    prismaMock.lease.count.mockResolvedValue(0 as never);
+    result = await updateStatement(SOCIETY_ID, { id: STATEMENT_ID, leaseIds: [FOREIGN_ID] } as never);
+    expect(result).toEqual({ success: false, error: "Bail introuvable dans cette société" });
+    result = await updateStatement(SOCIETY_ID, { id: STATEMENT_ID, leaseId: FOREIGN_ID } as never);
+    expect(result).toEqual({ success: false, error: "Bail introuvable dans cette société" });
+
+    expect(prismaMock.thirdPartyStatement.update).not.toHaveBeenCalled();
+  });
+
+  it("updateStatement accepte des rattachements de la société", async () => {
+    prismaMock.thirdPartyStatement.findFirst.mockResolvedValue({ id: STATEMENT_ID, status: "BROUILLON" } as never);
+    prismaMock.building.count.mockResolvedValue(1 as never);
+    prismaMock.contact.count.mockResolvedValue(1 as never);
+    prismaMock.lease.count.mockResolvedValue(1 as never);
+    const result = await updateStatement(SOCIETY_ID, {
+      id: STATEMENT_ID,
+      buildingId: BUILDING_ID,
+      contactId: FOREIGN_ID,
+      leaseIds: [FOREIGN_ID],
+    } as never);
+    expect(result.success).toBe(true);
+    expect(prismaMock.thirdPartyStatement.update).toHaveBeenCalled();
   });
 });

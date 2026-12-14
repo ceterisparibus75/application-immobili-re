@@ -5,7 +5,7 @@ import { decrypt } from "@/lib/encryption";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { logNonBlocking } from "@/lib/non-blocking-log";
-import { computeInvoicePreviousBalance } from "@/actions/tenant-queries";
+import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
 import {
   computeRentForPeriod,
   buildRevisionProrataLines,

@@ -1,4 +1,5 @@
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,22 +14,26 @@ export default async function PortalChargesPage() {
     redirect("/portal/login");
   }
 
-  // Trouver TOUS les locataires avec cet email (multi-société)
+  // Locataire de la session (tenantId du JWT) : actif, accès portail non révoqué —
+  // jamais de recherche par email, qui traverserait les sociétés.
+  const portal = await resolvePortalTenant(session);
+  if (!portal) redirect("/api/portal/logout");
+
   const tenants = await prisma.tenant.findMany({
-    where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
+    where: { id: portal.tenantId, societyId: portal.societyId },
     select: { id: true },
   });
   const tenantIds = tenants.map((t) => t.id);
 
   // Trouver les baux de tous les locataires
   const leases = await prisma.lease.findMany({
-    where: { tenantId: { in: tenantIds } },
+    where: { tenantId: { in: tenantIds }, societyId: portal.societyId, deletedAt: null },
     select: { id: true },
   });
   const leaseIds = leases.map((l) => l.id);
 
   const regularizations = await prisma.chargeRegularization.findMany({
-    where: { leaseId: { in: leaseIds }, isFinalized: true },
+    where: { leaseId: { in: leaseIds }, societyId: portal.societyId, isFinalized: true },
     include: {
       lease: {
         include: {

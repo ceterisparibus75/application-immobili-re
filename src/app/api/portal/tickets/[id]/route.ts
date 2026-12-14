@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { requirePortalAuth } from "@/lib/portal-auth";
 import { prisma } from "@/lib/prisma";
+import { getPortalTenant } from "@/lib/portal-tenant";
+import { getPortalTicketById } from "@/lib/portal-tickets";
 
 // GET — Detail du ticket avec messages
 export async function GET(
@@ -8,37 +9,26 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await requirePortalAuth();
+    const portal = await getPortalTenant();
+    if (!portal) {
+      return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
+    }
     const { id } = await params;
 
-    // Trouver les tenants de cet email
-    const tenants = await prisma.tenant.findMany({
-      where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
-      select: { id: true },
-    });
-    const tenantIds = tenants.map((t) => t.id);
-
-    const ticket = await prisma.ticket.findFirst({
-      where: { id, tenantId: { in: tenantIds } },
-      include: {
-        messages: {
-          orderBy: { createdAt: "asc" },
-        },
-      },
-    });
-
+    // Ticket du seul locataire de la session (tenantId du JWT).
+    const ticket = await getPortalTicketById(portal.tenantId, id, portal.societyId);
     if (!ticket) {
       return NextResponse.json({ error: "Ticket introuvable" }, { status: 404 });
     }
 
     // Marquer les messages du gestionnaire comme lus
     await prisma.ticketMessage.updateMany({
-      where: { ticketId: id, authorType: "MANAGER", isRead: false },
+      where: { ticketId: ticket.id, authorType: "MANAGER", isRead: false },
       data: { isRead: true },
     });
 
     return NextResponse.json({ data: ticket });
   } catch {
-    return NextResponse.json({ error: "Non autorise" }, { status: 401 });
+    return NextResponse.json({ error: "Erreur lors du chargement de la demande" }, { status: 500 });
   }
 }
