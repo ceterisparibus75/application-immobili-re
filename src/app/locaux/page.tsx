@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { prisma } from "@/lib/prisma";
+import { isSocietyBillingExempt } from "@/lib/plan-limits";
 
 const LOT_TYPE_LABELS: Record<string, string> = {
   LOCAL_COMMERCIAL: "Local commercial",
@@ -16,11 +17,38 @@ const LOT_TYPE_LABELS: Record<string, string> = {
   RESERVE: "Reserve",
 };
 
+/**
+ * Page publique (indexée) : seuls les lots vacants des sociétés du groupe
+ * mandataire (exemptées de facturation, cf. `isSocietyBillingExempt`) sont
+ * publiés. Les lots des sociétés clientes ne doivent jamais apparaître ici,
+ * faute d'un indicateur « publié » choisi par chaque client.
+ *
+ * Seuls les champs publics sont lus : ni description interne (texte libre),
+ * ni valeur locative de marché, ni nom ou adresse précise de l'immeuble.
+ */
 async function getVacantLots() {
   try {
+    const societies = await prisma.building.findMany({
+      where: { lots: { some: { status: "VACANT" } } },
+      select: { societyId: true },
+      distinct: ["societyId"],
+    });
+    const exemptions = await Promise.all(
+      societies.map(async ({ societyId }) => ((await isSocietyBillingExempt(societyId)) ? societyId : null))
+    );
+    const publishableSocietyIds = exemptions.filter((id): id is string => id !== null);
+    if (publishableSocietyIds.length === 0) return [];
+
     return await prisma.lot.findMany({
-      where: { status: "VACANT" },
-      include: { building: { select: { name: true, addressLine1: true, city: true, postalCode: true } } },
+      where: { status: "VACANT", building: { societyId: { in: publishableSocietyIds } } },
+      select: {
+        id: true,
+        number: true,
+        lotType: true,
+        area: true,
+        floor: true,
+        building: { select: { city: true, postalCode: true } },
+      },
       orderBy: { createdAt: "desc" },
       take: 50,
     });
@@ -95,15 +123,6 @@ export default async function LocauxPage() {
                   <span>{lot.area} m²</span>
                   {lot.floor && <span>• Etage {lot.floor}</span>}
                 </div>
-                {lot.marketRentValue && (
-                  <p className="font-semibold text-lg">
-                    {new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(lot.marketRentValue)}
-                    <span className="text-sm font-normal text-muted-foreground">/mois</span>
-                  </p>
-                )}
-                {lot.description && (
-                  <p className="text-sm text-muted-foreground line-clamp-3">{lot.description}</p>
-                )}
                 <Button variant="outline" className="w-full" asChild>
                   <Link href="/contact">Nous contacter<ArrowRight className="ml-2 h-4 w-4" /></Link>
                 </Button>

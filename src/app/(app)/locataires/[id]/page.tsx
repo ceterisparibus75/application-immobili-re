@@ -39,6 +39,7 @@ import { redirect } from "next/navigation";
 import type { LeaseStatus, RiskIndicator, TenantEntityType } from "@/generated/prisma/client";
 import { TenantPaymentChart, type PaymentMonthData } from "./_components/tenant-payment-chart";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 // ── Mappings ────────────────────────────────────────────────────────────────
 
@@ -112,7 +113,7 @@ export default async function LocataireDetailPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

@@ -19,10 +19,11 @@ import type { PlanId } from "@/lib/stripe";
 import UsersClient from "./_components/users-client";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function UtilisateursPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

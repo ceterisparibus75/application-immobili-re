@@ -8,6 +8,7 @@ import { formatCurrency } from "@/lib/utils";
 import { rentInForce } from "@/lib/rent-in-force";
 import { BuildingsViewToggle, type BuildingSummary } from "./_components/buildings-view-toggle";
 import { ImmeublesEmptyState } from "./_components/immeubles-empty-state";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Immeubles" };
 
@@ -15,7 +16,7 @@ const FREQ_MULT: Record<string, number> = { MENSUEL: 12, TRIMESTRIEL: 4, SEMESTR
 
 export default async function ImmeublesPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const buildings = await getBuildings(societyId);

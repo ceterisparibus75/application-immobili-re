@@ -9,6 +9,7 @@ import { formatCurrency } from "@/lib/utils";
 import { getChargeBudgetSummary } from "@/actions/charge-budget";
 import { getTenantChargeDetail } from "@/actions/charge-tenant-detail";
 import { prisma } from "@/lib/prisma";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Budget prévisionnel des charges" };
 
@@ -18,7 +19,7 @@ interface PageProps {
 
 export default async function ChargeBudgetPage({ searchParams }: PageProps) {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const params = await searchParams;

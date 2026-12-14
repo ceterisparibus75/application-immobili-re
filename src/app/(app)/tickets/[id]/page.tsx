@@ -13,6 +13,7 @@ import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { TicketActions } from "./_components/ticket-actions";
 import { TicketReplyForm } from "./_components/ticket-reply-form";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const STATUS_LABELS: Record<string, string> = {
   OUVERT: "Ouvert",
@@ -50,7 +51,7 @@ export default async function TicketDetailPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const ticket = await getTicketById(societyId, id);

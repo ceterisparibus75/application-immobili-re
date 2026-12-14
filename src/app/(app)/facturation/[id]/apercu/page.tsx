@@ -4,6 +4,7 @@ import { ArrowLeft, Download, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function FactureApercuPage({
   params,
@@ -12,7 +13,7 @@ export default async function FactureApercuPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const invoice = await getInvoiceById(societyId, id);

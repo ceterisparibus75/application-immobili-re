@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const PROPERTY_TYPE_LABELS: Record<string, string> = {
   APARTMENT: "Appartement",
@@ -27,7 +28,7 @@ export default async function SaisonnierPage() {
   if (!session?.user) redirect("/login");
 
   const cookieStore = await cookies();
-  const societyId = cookieStore.get("active-society-id")?.value;
+  const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/");
 
   const properties = await prisma.seasonalProperty.findMany({

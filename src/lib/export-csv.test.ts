@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { generateCsv, downloadCsv, type CsvColumn } from "./export-csv";
+import { generateCsv, downloadCsv, neutralizeCsvFormula, type CsvColumn } from "./export-csv";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // generateCsv
@@ -125,5 +125,47 @@ describe("downloadCsv", () => {
     expect(blob).toBeInstanceOf(Blob);
     // Le BOM (﻿) est le premier caractère — on vérifie juste que le Blob existe
     expect(blob.size).toBeGreaterThan(0);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Injection de formule (CSV injection)
+// ──────────────────────────────────────────────────────────────────────────────
+
+describe("neutralizeCsvFormula", () => {
+  it.each(["=HYPERLINK(\"http://x\")", "+1+cmd|' /C calc'!A0", "-2+3", "@SUM(A1:A2)", "\t=1", "\r=1"])(
+    "préfixe d'une apostrophe la valeur %j",
+    (value) => {
+      expect(neutralizeCsvFormula(value)).toBe(`'${value}`);
+    }
+  );
+
+  it("laisse intactes les valeurs ordinaires", () => {
+    expect(neutralizeCsvFormula("Martin")).toBe("Martin");
+    expect(neutralizeCsvFormula("a=b")).toBe("a=b");
+    expect(neutralizeCsvFormula("")).toBe("");
+  });
+
+  it("laisse intacts les montants négatifs ou signés", () => {
+    expect(neutralizeCsvFormula("-12,50")).toBe("-12,50");
+    expect(neutralizeCsvFormula("+3")).toBe("+3");
+    expect(neutralizeCsvFormula("-1 200.00")).toBe("-1 200.00");
+  });
+});
+
+describe("generateCsv — injection de formule", () => {
+  it("neutralise une cellule texte commençant par =", () => {
+    const csv = generateCsv([{ name: "=1+1", amount: 0 }], columns);
+    expect(csv.split("\r\n")[1]).toBe("'=1+1;0;");
+  });
+
+  it("neutralise puis met entre guillemets une formule contenant un point-virgule", () => {
+    const csv = generateCsv([{ name: '=HYPERLINK("http://x";"clic")', amount: 0 }], columns);
+    expect(csv.split("\r\n")[1]).toBe(`"'=HYPERLINK(""http://x"";""clic"")";0;`);
+  });
+
+  it("ne modifie pas les nombres négatifs", () => {
+    const csv = generateCsv([{ name: "A", amount: -42 }], columns);
+    expect(csv.split("\r\n")[1]).toBe("A;-42;");
   });
 });

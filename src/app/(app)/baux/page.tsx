@@ -18,6 +18,7 @@ import { getLeasesIndexationStatus } from "@/actions/rent-revision-list";
 import type { LeaseIndexationListStatus } from "@/lib/revision-list-status";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import type { ValidatedRevisionLike } from "@/lib/rent-period";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Gestion des baux" };
 
@@ -243,7 +244,7 @@ function toBuildingGroupSummaries(
 
 export default async function BauxPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 

@@ -17,12 +17,13 @@ import { InvoicePrefixForm } from "./_components/invoice-prefix-form";
 import { SenderDomainCard } from "./_components/sender-domain-card";
 import { StripeConnectCard } from "./_components/stripe-connect-card";
 import { EInvoicingBetaBanner } from "@/components/einvoicing-beta-banner";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Paramètres de facturation" };
 
 export default async function ParametresFacturationPage() {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const [config, society, senderResult, stripeConnectResult] = await Promise.all([

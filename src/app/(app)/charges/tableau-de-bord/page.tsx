@@ -8,6 +8,7 @@ import { formatCurrency } from "@/lib/utils";
 import { getChargeDashboardData } from "@/actions/charge-dashboard";
 import { prisma } from "@/lib/prisma";
 import { MonthlyChart } from "./_components/monthly-chart";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Tableau de bord des charges" };
 
@@ -17,7 +18,7 @@ interface PageProps {
 
 export default async function ChargeDashboardPage({ searchParams }: PageProps) {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const params = await searchParams;

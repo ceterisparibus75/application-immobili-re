@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { ChargesDataTable } from "./_components/charges-data-table";
 import { ExportCharges } from "@/components/exports/export-charges";
 import { ChargesEmptyState } from "./_components/charges-empty-state";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Charges" };
 
@@ -20,7 +21,7 @@ interface PageProps {
 
 export default async function ChargesPage({ searchParams }: PageProps) {
   const h = await headers();
-  const societyId = h.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const resolvedParams = await searchParams;

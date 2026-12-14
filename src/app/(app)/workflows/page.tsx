@@ -18,6 +18,7 @@ import type { WorkflowStep, WorkflowTrigger } from "@/validations/workflow";
 import { WorkflowsEmptyState } from "./_components/workflows-empty-state";
 import { WorkflowActions } from "./_components/workflow-actions";
 import { WorkflowCreateDialog } from "./_components/workflow-create-dialog";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const TRIGGER_LABELS: Record<string, { label: string; icon: typeof Zap }> = {
   event: { label: "Événement", icon: Zap },
@@ -61,7 +62,7 @@ export default async function WorkflowsPage() {
   if (!session?.user) redirect("/login");
 
   const cookieStore = await cookies();
-  const societyId = cookieStore.get("active-society-id")?.value;
+  const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/");
 
   const workflows = await prisma.workflow.findMany({

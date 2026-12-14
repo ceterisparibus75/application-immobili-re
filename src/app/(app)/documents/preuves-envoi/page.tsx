@@ -13,6 +13,7 @@ import {
   type EmailDeliveryProofSearchParams,
 } from "@/lib/email-delivery-proof-filters";
 import { buildEmailDeliveryProofStatusSummary, type EmailDeliveryProofStatusTone } from "@/lib/email-delivery-proof-status-summary";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const STATUS_LABELS: Record<string, string> = {
   SENT: "Envoyé",
@@ -73,7 +74,7 @@ function statusSummaryClassName(tone: EmailDeliveryProofStatusTone): string {
 
 export default async function EmailDeliveryProofsPage({ searchParams }: EmailDeliveryProofsPageProps) {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const resolvedSearchParams = (await searchParams) ?? {};

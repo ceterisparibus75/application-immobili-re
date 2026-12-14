@@ -5,6 +5,7 @@ import { ArrowRight, BarChart, TrendingUp } from "lucide-react";
 import { getSocietyRevisions } from "@/actions/rent-revision-list";
 import { Button } from "@/components/ui/button";
 import { RevisionList, type RevisionStatusFilter } from "./_components/revision-list";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Révisions de loyer" };
 
@@ -27,7 +28,7 @@ export default async function RevisionsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
   const filter = parseFilter((await searchParams).statut);

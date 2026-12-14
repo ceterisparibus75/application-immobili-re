@@ -27,6 +27,7 @@ import { redirect } from "next/navigation";
 import SyncAllButton from "./_components/sync-all-button";
 import { SyncHealthBanner } from "./_components/sync-health-banner";
 import { getBankSyncHealthAlerts } from "@/lib/bank-sync-health";
+import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Banque" };
 
@@ -56,7 +57,7 @@ function formatSignedCurrency(value: number): string {
 
 export default async function BanquePage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 
