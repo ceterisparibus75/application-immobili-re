@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import {
+  classifyInvoiceLine,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
+  rentNatureForLease,
 } from "./accounting-automation";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
@@ -143,5 +145,171 @@ describe("accounting automation", () => {
 
     expect(result).toBe("existing-entry");
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("ventilation des produits par nature de ligne (B3)", () => {
+  /** Plan comptable simulé : recherche par préfixe, création au besoin. */
+  function installChartOfAccounts(existingCodes: string[]) {
+    const accounts = new Map(existingCodes.map((code) => [code, { id: `acc-${code}`, code, label: code }]));
+    prismaMock.accountingAccount.findFirst.mockImplementation((async (args: {
+      where: { code: { startsWith: string } };
+    }) => {
+      const prefix = args.where.code.startsWith;
+      return [...accounts.values()].sort((a, b) => a.code.localeCompare(b.code)).find((a) => a.code.startsWith(prefix)) ?? null;
+    }) as never);
+    prismaMock.accountingAccount.findUnique.mockImplementation((async (args: {
+      where: { societyId_code: { code: string } };
+    }) => accounts.get(args.where.societyId_code.code) ?? null) as never);
+    prismaMock.accountingAccount.upsert.mockImplementation((async (args: {
+      create: { code: string; label: string };
+    }) => {
+      const created = { id: `acc-${args.create.code}`, code: args.create.code, label: args.create.label };
+      accounts.set(created.code, created);
+      return created;
+    }) as never);
+    return accounts;
+  }
+
+  function invoiceWith(overrides: Record<string, unknown>) {
+    return {
+      id: INVOICE_ID,
+      invoiceNumber: "FAC-2026-0002",
+      invoiceType: "APPEL_LOYER",
+      issueDate: new Date("2026-02-01"),
+      totalVAT: 0,
+      lease: { leaseType: "HABITATION", destination: "HABITATION" },
+      creditNoteFor: null,
+      tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+      ...overrides,
+    };
+  }
+
+  function createdLines(): Array<{ accountId: string; debit: number; credit: number }> {
+    const call = prismaMock.journalEntry.create.mock.calls[0]?.[0] as unknown as {
+      data: { lines: { create: Array<{ accountId: string; debit: number; credit: number }> } };
+    };
+    return call.data.lines.create;
+  }
+
+  it("bail d'habitation : loyer en 706100, provision sur charges en 708100", async () => {
+    installChartOfAccounts(["411000", "706100"]);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoiceWith({
+      totalTTC: 900,
+      lines: [
+        { label: "Loyer Lot 3 — Février 2026", totalHT: 800, totalVAT: 0, accountingAccountCode: null },
+        { label: "Provision sur charges — Février 2026", totalHT: 100, totalVAT: 0, accountingAccountCode: null },
+      ],
+    }) as never);
+
+    await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    expect(createdLines()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: "acc-411000", debit: 900 }),
+      expect.objectContaining({ accountId: "acc-706100", credit: 800 }),
+      expect.objectContaining({ accountId: "acc-708100", credit: 100 }),
+    ]));
+  });
+
+  it("bail commercial : loyer en 706200 (créé s'il manque), TVA inchangée", async () => {
+    installChartOfAccounts(["411000", "445710", "706100"]);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoiceWith({
+      totalTTC: 2400,
+      totalVAT: 400,
+      lease: { leaseType: "COMMERCIAL_369", destination: "COMMERCE" },
+      lines: [{ label: "Loyer Boutique — T1 2026", totalHT: 2000, totalVAT: 400, accountingAccountCode: null }],
+    }) as never);
+
+    await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    expect(prismaMock.accountingAccount.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ code: "706200", type: "7" }),
+    }));
+    expect(createdLines()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: "acc-706200", credit: 2000 }),
+      expect.objectContaining({ accountId: "acc-445710", credit: 400 }),
+    ]));
+  });
+
+  it("dépôt de garantie : 165000 (dette), jamais un produit", async () => {
+    installChartOfAccounts(["411000"]);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoiceWith({
+      invoiceType: "DEPOT_DE_GARANTIE",
+      totalTTC: 800,
+      lines: [{ label: "Dépôt de garantie", totalHT: 800, totalVAT: 0, accountingAccountCode: null }],
+    }) as never);
+
+    await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    const lines = createdLines();
+    expect(lines).toEqual(expect.arrayContaining([expect.objectContaining({ accountId: "acc-165000", credit: 800 })]));
+    expect(lines.some((l) => l.accountId.startsWith("acc-7"))).toBe(false);
+  });
+
+  it("avoir d'un dépôt de garantie : débit 165000 (type de la facture d'origine)", async () => {
+    installChartOfAccounts(["411000", "165000"]);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoiceWith({
+      invoiceType: "AVOIR",
+      creditNoteFor: { invoiceType: "DEPOT_DE_GARANTIE" },
+      totalTTC: -800,
+      lines: [{ label: "Versement", totalHT: -800, totalVAT: 0, accountingAccountCode: null }],
+    }) as never);
+
+    await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    expect(createdLines()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: "acc-165000", debit: 800, credit: 0 }),
+      expect.objectContaining({ accountId: "acc-411000", debit: 0, credit: 800 }),
+    ]));
+  });
+
+  it("le compte saisi sur la ligne prime, et il est créé s'il manque au plan", async () => {
+    installChartOfAccounts(["411000", "706100"]);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoiceWith({
+      totalTTC: 50,
+      lines: [{ label: "Loyer parking", totalHT: 50, totalVAT: 0, accountingAccountCode: "706300" }],
+    }) as never);
+
+    await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    expect(createdLines()).toEqual(expect.arrayContaining([expect.objectContaining({ accountId: "acc-706300", credit: 50 })]));
+  });
+
+  it("charges : reprend le 706500 du plan par défaut s'il existe et qu'aucun 7081 n'est ouvert", async () => {
+    installChartOfAccounts(["411000", "706100", "706500"]);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoiceWith({
+      invoiceType: "REGULARISATION_CHARGES",
+      totalTTC: 120,
+      lines: [{ label: "Régularisation 2025", totalHT: 120, totalVAT: 0, accountingAccountCode: null }],
+    }) as never);
+
+    await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    expect(createdLines()).toEqual(expect.arrayContaining([expect.objectContaining({ accountId: "acc-706500", credit: 120 })]));
+  });
+
+  it("classe les natures par bail et libellé", () => {
+    expect(rentNatureForLease(null)).toBe("LOYER_HABITATION");
+    expect(rentNatureForLease({ leaseType: "BAIL_PROFESSIONNEL", destination: null })).toBe("LOYER_COMMERCIAL");
+    expect(rentNatureForLease({ leaseType: "CIVIL", destination: "BUREAU" })).toBe("LOYER_COMMERCIAL");
+    expect(rentNatureForLease({ leaseType: "CIVIL", destination: "PARKING" })).toBe("LOYER_PARKING");
+    expect(rentNatureForLease({ leaseType: "MIXTE", destination: "MIXTE" })).toBe("LOYER_HABITATION");
+    const lease = { leaseType: "HABITATION", destination: null };
+    expect(classifyInvoiceLine({ label: "Avoir : Loyer Lot 1", invoiceType: "AVOIR", lease })).toBe("LOYER_HABITATION");
+    expect(classifyInvoiceLine({ label: "Taxe d'enlèvement des ordures ménagères", invoiceType: "APPEL_LOYER", lease })).toBe("CHARGES");
+    expect(classifyInvoiceLine({ label: "Remplacement serrure", invoiceType: "REFACTURATION", lease })).toBe("CHARGES");
+    expect(classifyInvoiceLine({ label: "Complément dépôt de garantie", invoiceType: "APPEL_LOYER", lease })).toBe("DEPOT_GARANTIE");
   });
 });

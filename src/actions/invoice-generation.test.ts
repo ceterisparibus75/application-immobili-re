@@ -773,6 +773,25 @@ describe("createCreditNote", () => {
     expect(result.error).toContain("avoir sur un avoir");
   });
 
+  it.each([
+    ["BROUILLON", "brouillon"],
+    ["ANNULEE", "déjà annulée"],
+  ])("refuse un avoir sur une facture %s", async (status, message) => {
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID,
+      invoiceType: "APPEL_LOYER",
+      status,
+      lines: [],
+    } as never);
+    const result = await createCreditNote(SOCIETY_ID, {
+      originalInvoiceId: INVOICE_ID,
+      dueDate: "2025-02-28",
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain(message);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
   it("retourne une erreur si un avoir existe déjà", async () => {
     prismaMock.invoice.findFirst
       .mockResolvedValueOnce({

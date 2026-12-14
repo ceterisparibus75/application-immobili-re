@@ -37,4 +37,19 @@ describe("tenant-balances — hors frontière \"use server\"", () => {
       expect.objectContaining({ where: { societyId: "society-1", tenantId: "t-1" } })
     );
   });
+
+  it("un avoir émis sur une facture annulée ne crée pas de crédit fantôme", async () => {
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { id: "inv-1", tenantId: "t-1", totalTTC: 500, invoiceType: "APPEL_LOYER", creditNoteFor: null, payments: [] },
+      // Avoir de l'ancien flux « annuler » : sa facture d'origine est ANNULEE (exclue).
+      { id: "av-1", tenantId: "t-1", totalTTC: -800, invoiceType: "AVOIR", creditNoteFor: { status: "ANNULEE" }, payments: [] },
+      // Avoir normal : sa facture d'origine reste comptée, l'avoir aussi.
+      { id: "av-2", tenantId: "t-1", totalTTC: -100, invoiceType: "AVOIR", creditNoteFor: { status: "PAYE" }, payments: [] },
+    ] as never);
+    prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
+    prismaMock.bankReconciliation.findMany.mockResolvedValue([] as never);
+
+    expect((await computeTenantBalances("society-1", ["t-1"])).get("t-1")).toBe(400);
+    expect(await computeInvoicePreviousBalance("society-1", "t-1")).toBe(400);
+  });
 });

@@ -480,4 +480,55 @@ describe("generateFec", () => {
       expect(rentCols[7]).toBe("Alice SCI");
     });
   });
+
+  describe("date de validation et comptes auxiliaires locataires (B12)", () => {
+    const TENANT_ID = "cltenant0000abcd1234";
+
+    it("ValidDate = date de validation, pas date d'écriture", async () => {
+      prismaMock.journalEntry.findMany.mockResolvedValue([
+        makeEntry({ validatedAt: new Date(2025, 2, 10, 12) }),
+      ] as never);
+
+      const result = await generateFec(SOCIETY_ID);
+      const cols = result.content.split("\r\n")[1].split("\t");
+
+      expect(cols[3]).toBe("20250115"); // EcritureDate
+      expect(cols[15]).toBe("20250310"); // ValidDate
+      expect(cols).toHaveLength(18);
+    });
+
+    it("renseigne CompAuxNum/CompAuxLib du locataire sur les lignes 411 (vente, encaissement, banque)", async () => {
+      prismaMock.journalEntry.findMany.mockResolvedValue([
+        makeEntry({ id: "e-vente", reference: "inv-ref-placeholder" }),
+        makeEntry({ id: "e-vente2", reference: "invoice:cinv001:validation" }),
+        makeEntry({ id: "e-reglement", reference: "payment:cpay001" }),
+        makeEntry({
+          id: "e-banque",
+          reference: "VIR-1",
+          bankTransaction: { reconciliations: [{ payment: { invoice: { tenantId: TENANT_ID } } }] },
+        }),
+      ] as never);
+      prismaMock.invoice.findMany.mockResolvedValue([{ id: "cinv001", tenantId: TENANT_ID }] as never);
+      prismaMock.payment.findMany.mockResolvedValue([{ id: "cpay001", invoice: { tenantId: TENANT_ID } }] as never);
+      prismaMock.tenant.findMany.mockResolvedValue([
+        { id: TENANT_ID, displayName: null, companyName: null, firstName: "Jean", lastName: "Dupont" },
+      ] as never);
+
+      const result = await generateFec(SOCIETY_ID);
+      const rows = result.content.split("\r\n").slice(1).map((r) => r.split("\t"));
+
+      const auxOf = (index: number) => [rows[index][4], rows[index][6], rows[index][7]];
+      // Écriture sans référence exploitable : pas d'auxiliaire.
+      expect(auxOf(0)).toEqual(["411000", "", ""]);
+      // Ventes, règlement, banque : même code auxiliaire stable sur la ligne 411.
+      for (const index of [2, 4, 6]) {
+        expect(auxOf(index)).toEqual(["411000", `LOC${TENANT_ID.toUpperCase()}`, "Jean Dupont"]);
+      }
+      // Lignes hors 411 : jamais d'auxiliaire locataire.
+      expect(auxOf(3)).toEqual(["706000", "", ""]);
+      expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { societyId: SOCIETY_ID, id: { in: [TENANT_ID] } } })
+      );
+    });
+  });
 });

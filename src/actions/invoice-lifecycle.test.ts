@@ -594,25 +594,21 @@ describe("cancelInvoice", () => {
     expect(result.error).toMatch(/déjà annulée/);
   });
 
-  it("retourne une erreur si la facture est payée", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
-    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status: "PAYE", creditNotes: [] }) as never);
+  it.each(["VALIDEE", "ENVOYEE", "EN_RETARD", "PARTIELLEMENT_PAYE", "PAYE"])(
+    "refuse d'annuler une facture %s : seul un avoir la neutralise",
+    async (status) => {
+      mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+      prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status, creditNotes: [] }) as never);
 
-    const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID);
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/payée/);
-  });
-
-  it("retourne une erreur si un avoir existe déjà", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
-    prismaMock.invoice.findFirst.mockResolvedValue(
-      makeInvoice({ status: "ENVOYEE", creditNotes: [{ id: "avoir-1" }] }) as never
-    );
-
-    const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID);
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/avoir/);
-  });
+      const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID);
+      expect(result).toEqual({
+        success: false,
+        error: "Une facture validée ne peut pas être annulée : émettez un avoir",
+      });
+      expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+    }
+  );
 
   it("annule un brouillon sans créer d'avoir", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
@@ -621,26 +617,7 @@ describe("cancelInvoice", () => {
 
     const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID, "Erreur de saisie");
     expect(result.success).toBe(true);
-    expect(result.data?.creditNoteId).toBeUndefined();
-    expect(prismaMock.invoice.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "ANNULEE" }) })
-    );
-  });
-
-  it("annule une facture ENVOYEE et crée un avoir", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
-    prismaMock.invoice.findFirst.mockResolvedValue(
-      makeInvoice({ status: "ENVOYEE", creditNotes: [], lines: [
-        { label: "Loyer", quantity: 1, unitPrice: 800, vatRate: 0, totalHT: 800, totalVAT: 0, totalTTC: 800 },
-      ] }) as never
-    );
-    prismaMock.$transaction.mockResolvedValue({ id: "avoir-id" } as never);
-    prismaMock.invoice.update.mockResolvedValue({} as never);
-
-    const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID);
-    expect(result.success).toBe(true);
-    expect(result.data?.creditNoteId).toBe("avoir-id");
-    expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
     expect(prismaMock.invoice.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "ANNULEE" }) })
     );
@@ -660,27 +637,6 @@ describe("cancelInvoice", () => {
     expect(result).toEqual({ success: false, error: "Erreur lors de l'annulation" });
   });
 
-  it("exécute le callback $transaction pour créer un avoir (lignes 530-531, 549)", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
-    prismaMock.invoice.findFirst.mockResolvedValue(
-      makeInvoice({ status: "ENVOYEE", creditNotes: [], lines: [
-        { label: "Loyer", quantity: 1, unitPrice: 800, vatRate: 0, totalHT: 800, totalVAT: 0, totalTTC: 800 },
-      ] }) as never
-    );
-    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
-    prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 1, nextCreditNoteNumber: 1, nextReceiptNumber: 1, invoicePrefix: "FAC" },
-    ] as never);
-    prismaMock.invoice.create.mockResolvedValue({ id: "avoir-id" } as never);
-    prismaMock.invoice.update.mockResolvedValue({} as never);
-
-    const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID);
-    expect(result.success).toBe(true);
-    expect(result.data?.creditNoteId).toBe("avoir-id");
-    expect(prismaMock.invoice.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ invoiceType: "AVOIR" }) })
-    );
-  });
 });
 
 // ── markAsLitigious ────────────────────────────────────────────
