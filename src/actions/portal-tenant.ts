@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { createAuditLog } from "@/lib/audit";
 import type { ActionResult } from "@/actions/society";
 
@@ -27,8 +28,12 @@ export async function updatePortalTenantContact(
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
 
+    // Locataire de la session (tenantId du JWT), accès portail non révoqué.
+    const portal = await resolvePortalTenant(session);
+    if (!portal) return { success: false, error: "Locataire introuvable" };
+
     const tenant = await prisma.tenant.findFirst({
-      where: { id: session.tenantId, email: { equals: session.email, mode: "insensitive" }, isActive: true },
+      where: { id: portal.tenantId, societyId: portal.societyId },
       select: { id: true, societyId: true, entityType: true, phone: true, mobile: true, personalAddress: true, companyAddress: true },
     });
     if (!tenant) return { success: false, error: "Locataire introuvable" };

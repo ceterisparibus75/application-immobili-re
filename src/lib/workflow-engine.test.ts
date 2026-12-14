@@ -184,6 +184,37 @@ describe("executeWorkflowSteps", () => {
       expect(results[0].output).toMatch(/2 notification/);
     });
 
+    it("refuse un destinataire explicite qui n'est pas membre de la société", async () => {
+      prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-A" }] as never);
+      prismaMock.society.findUnique.mockResolvedValue({ ownerId: "owner-1", proprietaire: null } as never);
+
+      const results = await executeWorkflowSteps(
+        [{ id: "s1", type: "send_notification", config: { title: "T", message: "M", targetUserId: "user-autre-client" } }],
+        baseCtx
+      );
+
+      expect(results[0].status).toBe("failed");
+      expect(results[0].error).toMatch(/Utilisateur introuvable/);
+      expect(prismaMock.notification.create).not.toHaveBeenCalled();
+    });
+
+    it("notifie un destinataire explicite membre de la société", async () => {
+      prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-A" }] as never);
+      prismaMock.society.findUnique.mockResolvedValue({ ownerId: "owner-1", proprietaire: null } as never);
+      prismaMock.notification.create.mockResolvedValue({} as never);
+
+      const results = await executeWorkflowSteps(
+        [{ id: "s1", type: "send_notification", config: { title: "T", message: "M", targetUserId: "user-A" } }],
+        baseCtx
+      );
+
+      expect(results[0].status).toBe("success");
+      expect(prismaMock.notification.create).toHaveBeenCalledTimes(1);
+      expect(prismaMock.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ userId: "user-A", societyId: SOCIETY_ID }) })
+      );
+    });
+
     it("résout les variables {{societyId}} et {{entityId}} dans le titre", async () => {
       prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-A" }] as never);
       prismaMock.notification.create.mockResolvedValue({} as never);

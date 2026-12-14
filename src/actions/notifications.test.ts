@@ -23,7 +23,7 @@ describe("notifications actions", () => {
 
   it("crée une notification si l'utilisateur cible appartient à la société", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.userSociety.findFirst.mockResolvedValue({ userId: "user-2", societyId: "society-1" } as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-2" }] as never);
     prismaMock.notification.create.mockResolvedValue({ id: "notif-1" } as never);
 
     const result = await createNotification({
@@ -60,7 +60,7 @@ describe("notifications actions", () => {
 
   it("lance une erreur si l'utilisateur cible n'est pas membre de la société (ligne 28)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.userSociety.findFirst.mockResolvedValue(null as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
     await expect(
       createNotification({
         userId: "user-2",
@@ -70,7 +70,23 @@ describe("notifications actions", () => {
         message: "Test",
         link: "/test",
       })
-    ).rejects.toThrow("Utilisateur cible non membre");
+    ).rejects.toThrow("Utilisateur introuvable dans cette société");
+    expect(prismaMock.notification.create).not.toHaveBeenCalled();
+  });
+
+  it("refuse la création d'une notification à un rôle inférieur à GESTIONNAIRE", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-2" }] as never);
+    await expect(
+      createNotification({
+        userId: "user-2",
+        societyId: "society-1",
+        type: "TICKET_CREATED",
+        title: "Test",
+        message: "Test",
+      })
+    ).rejects.toThrow("Permissions insuffisantes");
+    expect(prismaMock.notification.create).not.toHaveBeenCalled();
   });
 
   it("retourne les notifications de l'utilisateur connecté (ligne 49)", async () => {

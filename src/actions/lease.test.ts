@@ -894,3 +894,51 @@ describe("getRentSteps", () => {
     expect(result).toHaveLength(1);
   });
 });
+
+describe("createLease / updateLease — cloisonnement contact et modèle (anti-IDOR)", () => {
+  const FOREIGN_ID = "clh3x2z4k0009qh8g7z1y2v9z"
+
+  function mockCreatePrerequisites() {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lot.findMany.mockResolvedValue([{ id: VALID_CUID, buildingId: "b1" }] as never)
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenantPhysique({ id: VALID_CUID2 }) as never)
+    prismaMock.leaseLot.findMany.mockResolvedValue([])
+    prismaMock.lease.create.mockResolvedValue({ id: "lease-new" } as never)
+    prismaMock.lot.updateMany.mockResolvedValue({ count: 1 } as never)
+    prismaMock.lot.update.mockResolvedValue({} as never)
+  }
+
+  it("createLease refuse un contact gestionnaire d'une autre société", async () => {
+    mockCreatePrerequisites()
+    prismaMock.contact.count.mockResolvedValue(0 as never)
+    const r = await createLease("society-1", { ...validLeaseInput, managingContactId: FOREIGN_ID } as CreateLeaseInput)
+    expect(r).toEqual({ success: false, error: "Contact introuvable dans cette société" })
+    expect(prismaMock.contact.count).toHaveBeenCalledWith({ where: { id: FOREIGN_ID, societyId: "society-1" } })
+    expect(prismaMock.lease.create).not.toHaveBeenCalled()
+  })
+
+  it("createLease refuse un modèle de bail d'une autre société", async () => {
+    mockCreatePrerequisites()
+    prismaMock.leaseTemplate.count.mockResolvedValue(0 as never)
+    const r = await createLease("society-1", { ...validLeaseInput, leaseTemplateId: FOREIGN_ID } as CreateLeaseInput)
+    expect(r).toEqual({ success: false, error: "Modèle de bail introuvable dans cette société" })
+    expect(prismaMock.lease.create).not.toHaveBeenCalled()
+  })
+
+  it("createLease accepte contact et modèle de la société", async () => {
+    mockCreatePrerequisites()
+    prismaMock.contact.count.mockResolvedValue(1 as never)
+    prismaMock.leaseTemplate.count.mockResolvedValue(1 as never)
+    const r = await createLease("society-1", { ...validLeaseInput, managingContactId: FOREIGN_ID, leaseTemplateId: FOREIGN_ID } as CreateLeaseInput)
+    expect(r.success).toBe(true)
+  })
+
+  it("updateLease refuse un contact gestionnaire d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lease.findFirst.mockResolvedValue({ id: VALID_CUID, societyId: "society-1", lotId: "lot-1", status: "EN_COURS" } as never)
+    prismaMock.contact.count.mockResolvedValue(0 as never)
+    const r = await updateLease("society-1", { id: VALID_CUID, managingContactId: FOREIGN_ID })
+    expect(r).toEqual({ success: false, error: "Contact introuvable dans cette société" })
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
+  })
+})

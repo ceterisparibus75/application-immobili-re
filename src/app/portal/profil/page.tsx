@@ -1,4 +1,5 @@
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { ProfileContactForm } from "./_form";
@@ -13,8 +14,12 @@ export default async function PortalProfilePage() {
     redirect("/portal/login");
   }
 
+  // Locataire de la session (tenantId du JWT), accès portail non révoqué.
+  const portal = await resolvePortalTenant(session);
+  if (!portal) redirect("/api/portal/logout");
+
   const tenant = await prisma.tenant.findFirst({
-    where: { id: session.tenantId, email: { equals: session.email, mode: "insensitive" }, isActive: true },
+    where: { id: portal.tenantId, societyId: portal.societyId },
     select: { phone: true, mobile: true, personalAddress: true, companyAddress: true, entityType: true },
   });
 

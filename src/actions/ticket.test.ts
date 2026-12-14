@@ -11,14 +11,20 @@ vi.mock("@/lib/notifications-internal", () => ({
 
 import {
   addTicketMessageFromManager,
-  addTicketMessageFromPortal,
-  createTicketFromPortal,
-  getPortalTicketById,
-  getPortalTickets,
   getTicketById,
   getTickets,
   updateTicket,
 } from "./ticket";
+import * as ticketActions from "./ticket";
+// Les fonctions du portail ne sont plus des Server Actions : elles vivent dans
+// un module serveur pur, appelé seulement par /api/portal/** après résolution
+// du locataire depuis la session portail.
+import {
+  addTicketMessageFromPortal,
+  createTicketFromPortal,
+  getPortalTicketById,
+  getPortalTickets,
+} from "@/lib/portal-tickets";
 import { createAuditLog } from "@/lib/audit";
 import { createInternalNotification } from "@/lib/notifications-internal";
 
@@ -608,3 +614,67 @@ describe("getTicketById — succes", () => {
   });
 });
 
+
+
+// ─── Cloisonnement du portail ─────────────────────────────────────────────────
+
+describe("tickets du portail — exposition et cloisonnement", () => {
+  it("les fonctions du portail ne sont plus exportées par le fichier \"use server\"", () => {
+    const exported = Object.keys(ticketActions);
+    expect(exported).not.toContain("createTicketFromPortal");
+    expect(exported).not.toContain("addTicketMessageFromPortal");
+    expect(exported).not.toContain("getPortalTickets");
+    expect(exported).not.toContain("getPortalTicketById");
+  });
+
+  it("refuse un lot qui n'est pas loué par le locataire", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenant() as never);
+    prismaMock.lease.count.mockResolvedValue(0 as never);
+
+    const r = await createTicketFromPortal(TENANT_ID, SOCIETY_ID, {
+      ...validCreateInput,
+      lotId: "clh3x2z4k0009qh8g7z1y2v9z",
+    });
+
+    expect(r).toEqual({ success: false, error: "Lot introuvable" });
+    expect(prismaMock.lease.count).toHaveBeenCalledWith({
+      where: {
+        tenantId: TENANT_ID,
+        societyId: SOCIETY_ID,
+        deletedAt: null,
+        OR: [
+          { lotId: "clh3x2z4k0009qh8g7z1y2v9z" },
+          { leaseLots: { some: { lotId: "clh3x2z4k0009qh8g7z1y2v9z" } } },
+        ],
+      },
+    });
+    expect(prismaMock.ticket.create).not.toHaveBeenCalled();
+  });
+
+  it("accepte un lot loué par le locataire", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenant() as never);
+    prismaMock.lease.count.mockResolvedValue(1 as never);
+    prismaMock.ticket.count.mockResolvedValue(0);
+    prismaMock.ticket.create.mockResolvedValue({ id: TICKET_ID } as never);
+    prismaMock.ticketMessage.create.mockResolvedValue({ id: MESSAGE_ID } as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+
+    const r = await createTicketFromPortal(TENANT_ID, SOCIETY_ID, {
+      ...validCreateInput,
+      lotId: "clh3x2z4k0009qh8g7z1y2v9z",
+    });
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.ticket.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ lotId: "clh3x2z4k0009qh8g7z1y2v9z" }) })
+    );
+  });
+
+  it("getPortalTickets restreint à la société quand elle est fournie", async () => {
+    prismaMock.ticket.findMany.mockResolvedValue([] as never);
+    await getPortalTickets(TENANT_ID, SOCIETY_ID);
+    expect(prismaMock.ticket.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tenantId: TENANT_ID, societyId: SOCIETY_ID } })
+    );
+  });
+});

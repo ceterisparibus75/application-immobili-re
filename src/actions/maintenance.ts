@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
+import { assertBuildingInSociety, assertLotInSociety } from "@/lib/society-ownership";
 import {
   createMaintenanceSchema,
   updateMaintenanceSchema,
@@ -40,6 +41,9 @@ export async function createMaintenance(
     if (!building) {
       return { success: false, error: "Immeuble introuvable" };
     }
+
+    // Anti-IDOR : le lot éventuel doit appartenir à la société.
+    await assertLotInSociety(societyId, data.lotId);
 
     const maintenance = await prisma.maintenance.create({
       data: {
@@ -103,6 +107,10 @@ export async function updateMaintenance(
     if (!existing) {
       return { success: false, error: "Intervention introuvable" };
     }
+
+    // Anti-IDOR : immeuble et lot éventuellement modifiés doivent appartenir à la société.
+    await assertBuildingInSociety(societyId, data.buildingId);
+    await assertLotInSociety(societyId, data.lotId);
 
     await prisma.maintenance.update({
       where: { id },

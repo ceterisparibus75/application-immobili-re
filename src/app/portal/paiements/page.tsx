@@ -1,4 +1,5 @@
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
@@ -25,8 +26,13 @@ export default async function PortalPaiementsPage() {
     redirect("/portal/login");
   }
 
+  // Locataire de la session (tenantId du JWT) : actif, accès portail non révoqué —
+  // jamais de recherche par email, qui traverserait les sociétés.
+  const portal = await resolvePortalTenant(session);
+  if (!portal) redirect("/api/portal/logout");
+
   const tenants = await prisma.tenant.findMany({
-    where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
+    where: { id: portal.tenantId, societyId: portal.societyId },
     select: { id: true },
   });
   const tenantIds = tenants.map((t) => t.id);
@@ -37,6 +43,7 @@ export default async function PortalPaiementsPage() {
   const invoices = await prisma.invoice.findMany({
     where: {
       tenantId: { in: tenantIds },
+      societyId: portal.societyId,
       invoiceType: { in: ["QUITTANCE", "APPEL_LOYER"] },
       issueDate: { gte: since },
       status: { not: "BROUILLON" },

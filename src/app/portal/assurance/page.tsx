@@ -1,4 +1,5 @@
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,9 +16,13 @@ export default async function PortalAssurancePage() {
     redirect("/portal/login");
   }
 
-  // Trouver TOUS les locataires avec cet email (multi-société)
+  // Locataire de la session (tenantId du JWT) : actif, accès portail non révoqué —
+  // jamais de recherche par email, qui traverserait les sociétés.
+  const portal = await resolvePortalTenant(session);
+  if (!portal) redirect("/api/portal/logout");
+
   const tenants = await prisma.tenant.findMany({
-    where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
+    where: { id: portal.tenantId, societyId: portal.societyId },
     select: {
       id: true,
       insuranceFileUrl: true,

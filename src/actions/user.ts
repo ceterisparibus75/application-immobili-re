@@ -656,6 +656,15 @@ export async function resetModulePermissions(
       return { success: false, error: "Utilisateur non membre de cette société" };
     }
 
+    // Mêmes garde-fous que updateModulePermissions : pas sur soi-même, et les
+    // permissions d'un SUPER_ADMIN ne sont touchées que par un SUPER_ADMIN.
+    if (userId === context.userId) {
+      return { success: false, error: "Vous ne pouvez pas réinitialiser vos propres permissions" };
+    }
+    if (membership.role === "SUPER_ADMIN") {
+      await requireSuperAdmin(context.userId);
+    }
+
     await prisma.userSociety.update({
       where: { userId_societyId: { userId, societyId } },
       data: { modulePermissions: Prisma.DbNull },
@@ -840,6 +849,21 @@ export async function toggleEmailCopy(
     // Un non-admin ne peut modifier que sa propre copie cachée
     if (!isAdmin && !isSelf) {
       return { success: false, error: "Vous ne pouvez modifier cette option que pour votre propre compte" };
+    }
+
+    if (!isSelf) {
+      // Anti-IDOR : la cible doit être membre de cette société.
+      const targetMembership = await prisma.userSociety.findUnique({
+        where: { userId_societyId: { userId: targetUserId, societyId } },
+        select: { role: true },
+      });
+      if (!targetMembership) {
+        return { success: false, error: "Utilisateur non membre de cette société" };
+      }
+      // Un ADMIN_SOCIETE ne modifie pas le compte d'un SUPER_ADMIN.
+      if (targetMembership.role === "SUPER_ADMIN" && membership.role !== "SUPER_ADMIN") {
+        return { success: false, error: "Accès refusé" };
+      }
     }
 
     await prisma.user.update({

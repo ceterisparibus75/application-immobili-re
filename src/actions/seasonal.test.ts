@@ -475,3 +475,34 @@ describe("createBlockedDate — erreur Zod (ligne 266)", () => {
     expect(r.error).toBeTruthy();
   });
 });
+
+describe("biens saisonniers — cloisonnement du lot (anti-IDOR)", () => {
+  const FOREIGN_LOT = "clh3x2z4k0009qh8g7z1y2v9z";
+
+  it("createSeasonalProperty refuse un lot d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lot.count.mockResolvedValue(0 as never);
+    const r = await createSeasonalProperty(SOCIETY_ID, { ...buildValidProperty(), lotId: FOREIGN_LOT });
+    expect(r).toEqual({ success: false, error: "Lot introuvable dans cette société" });
+    expect(prismaMock.lot.count).toHaveBeenCalledWith({
+      where: { id: { in: [FOREIGN_LOT] }, building: { societyId: SOCIETY_ID } },
+    });
+    expect(prismaMock.seasonalProperty.create).not.toHaveBeenCalled();
+  });
+
+  it("createSeasonalProperty accepte un lot de la société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lot.count.mockResolvedValue(1 as never);
+    prismaMock.seasonalProperty.create.mockResolvedValue({ id: PROP_ID } as never);
+    const r = await createSeasonalProperty(SOCIETY_ID, { ...buildValidProperty(), lotId: FOREIGN_LOT });
+    expect(r.success).toBe(true);
+  });
+
+  it("updateSeasonalProperty refuse un lot d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lot.count.mockResolvedValue(0 as never);
+    const r = await updateSeasonalProperty(SOCIETY_ID, { id: PROP_ID, lotId: FOREIGN_LOT } as never);
+    expect(r).toEqual({ success: false, error: "Lot introuvable dans cette société" });
+    expect(prismaMock.seasonalProperty.update).not.toHaveBeenCalled();
+  });
+});

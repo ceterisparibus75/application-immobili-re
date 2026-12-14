@@ -5,7 +5,7 @@ import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePdf } from "@/lib/invoice-pdf";
 import { createClient } from "@supabase/supabase-js";
-import { computeInvoicePreviousBalance } from "@/actions/tenant-queries";
+import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { createAuditLog } from "@/lib/audit";
 import * as nodePath from "path";
 import { env } from "@/lib/env";
