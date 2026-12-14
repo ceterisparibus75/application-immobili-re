@@ -6,10 +6,14 @@ const {
   requireActiveSocietyRouteContext,
   createAuditLog,
   exportTenantData,
+  anonymizeTenant,
+  eraseTenantRelatedPerson,
 } = vi.hoisted(() => ({
   requireActiveSocietyRouteContext: vi.fn(),
   createAuditLog: vi.fn(),
   exportTenantData: vi.fn(),
+  anonymizeTenant: vi.fn(),
+  eraseTenantRelatedPerson: vi.fn(),
 }));
 
 vi.mock("@/lib/api-society", () => ({
@@ -28,6 +32,12 @@ vi.mock("@/lib/rgpd-export", () => ({
   exportTenantData,
 }));
 
+vi.mock("@/lib/rgpd-anonymize", () => ({
+  anonymizeTenant,
+  eraseTenantRelatedPerson,
+  maskEmail: (email: string) => `${email.slice(0, 1)}***@${email.split("@")[1]}`,
+}));
+
 import { GET as listRequests, POST as createRequest } from "./route";
 import { GET as exportRequest } from "./[id]/export/route";
 import { POST as processRequest } from "./[id]/process/route";
@@ -44,6 +54,10 @@ describe("RGPD routes", () => {
     createAuditLog.mockReset();
     createAuditLog.mockResolvedValue(undefined);
     exportTenantData.mockReset();
+    anonymizeTenant.mockReset();
+    anonymizeTenant.mockResolvedValue({ alreadyAnonymized: false, documentsDeleted: 0, filesDeleted: 0 });
+    eraseTenantRelatedPerson.mockReset();
+    eraseTenantRelatedPerson.mockResolvedValue(0);
     requireActiveSocietyRouteContext.mockResolvedValue(SOCIETY_CONTEXT);
   });
 
@@ -409,31 +423,18 @@ describe("RGPD routes", () => {
 
       expect(response.status).toBe(200);
       expect(body).toEqual({ message: "Demande traitee avec succes" });
-      expect(prismaMock.tenant.update).toHaveBeenCalledWith({
-        where: { id: "tenant-1" },
-        data: {
-          firstName: "ANONYMISE",
-          lastName: "ANONYMISE",
-          email: "anonymise-tenant-1@deleted.local",
-          phone: null,
-          mobile: null,
-          birthDate: null,
-          birthPlace: null,
-          personalAddress: null,
-          idDocumentUrl: null,
-          notes: null,
-          isActive: false,
-        },
-      });
+      expect(anonymizeTenant).toHaveBeenCalledWith("society-1", "tenant-1", ["alice@example.com"]);
+      expect(eraseTenantRelatedPerson).toHaveBeenCalledWith("society-1", "alice@example.com");
       expect(createAuditLog).toHaveBeenCalledWith({
         societyId: "society-1",
         userId: "user-1",
         action: "UPDATE",
         entity: "GdprRequest",
         entityId: "req-1",
+        // Après effacement, l'adresse n'est plus journalisée en clair
         details: {
           type: "deletion",
-          email: "alice@example.com",
+          email: "a***@example.com",
         },
       });
     });
@@ -477,33 +478,50 @@ describe("RGPD routes", () => {
 
       expect(response.status).toBe(200);
       expect(body).toEqual({ message: "Demande traitee avec succes" });
-      expect(prismaMock.tenant.findMany).toHaveBeenCalledWith({
-        where: { societyId: "society-1", email: "alice@example.com" },
-      });
+      expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { societyId: "society-1", email: { equals: "alice@example.com", mode: "insensitive" } },
+        })
+      );
       expect(prismaMock.lease.count).toHaveBeenNthCalledWith(1, {
-        where: { tenantId: "tenant-1", status: "EN_COURS" },
+        where: { tenantId: "tenant-1", status: "EN_COURS", deletedAt: null },
       });
       expect(prismaMock.lease.count).toHaveBeenNthCalledWith(2, {
-        where: { tenantId: "tenant-2", status: "EN_COURS" },
+        where: { tenantId: "tenant-2", status: "EN_COURS", deletedAt: null },
       });
-      expect(prismaMock.tenant.update).toHaveBeenNthCalledWith(1, {
-        where: { id: "tenant-1" },
-        data: expect.objectContaining({
-          firstName: "ANONYMISE",
-          lastName: "ANONYMISE",
-          email: "anonymise-tenant-1@deleted.local",
-          isActive: false,
-        }),
+      expect(anonymizeTenant).toHaveBeenNthCalledWith(1, "society-1", "tenant-1", ["alice@example.com"]);
+      expect(anonymizeTenant).toHaveBeenNthCalledWith(2, "society-1", "tenant-2", ["alice@example.com"]);
+    });
+
+    it("recherche l'adresse sans tenir compte de la casse et n'anonymise rien si un bail est en cours", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        id: "req-1",
+        societyId: "society-1",
+        requestType: "deletion",
+        requesterEmail: " Alice@Example.com ",
+        status: "pending",
+      } as never);
+      prismaMock.tenant.findMany.mockResolvedValue([
+        { id: "tenant-1", firstName: "Alice", lastName: "Durand" },
+        { id: "tenant-2", firstName: "Alice", lastName: "Martin" },
+      ] as never);
+      prismaMock.lease.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+
+      const request = new Request("http://localhost/api/rgpd/requests/req-1/process", {
+        method: "POST",
+        body: JSON.stringify({ action: "approve" }),
+        headers: { "Content-Type": "application/json" },
       });
-      expect(prismaMock.tenant.update).toHaveBeenNthCalledWith(2, {
-        where: { id: "tenant-2" },
-        data: expect.objectContaining({
-          firstName: "ANONYMISE",
-          lastName: "ANONYMISE",
-          email: "anonymise-tenant-2@deleted.local",
-          isActive: false,
-        }),
-      });
+      const response = await processRequest(request as never, { params: Promise.resolve({ id: "req-1" }) });
+
+      expect(response.status).toBe(500);
+      expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { societyId: "society-1", email: { equals: "Alice@Example.com", mode: "insensitive" } },
+        })
+      );
+      // Contrôle de tous les baux AVANT toute anonymisation : rien n'est effacé à moitié.
+      expect(anonymizeTenant).not.toHaveBeenCalled();
     });
 
     it("traite une opposition en désactivant les locataires puis clôture la demande", async () => {
@@ -529,7 +547,7 @@ describe("RGPD routes", () => {
       expect(response.status).toBe(200);
       expect(body).toEqual({ message: "Demande traitee avec succes" });
       expect(prismaMock.tenant.updateMany).toHaveBeenCalledWith({
-        where: { societyId: "society-1", email: "alice@example.com" },
+        where: { societyId: "society-1", email: { equals: "alice@example.com", mode: "insensitive" } },
         data: { isActive: false },
       });
       expect(createAuditLog).toHaveBeenCalledWith({
@@ -569,7 +587,7 @@ describe("RGPD routes", () => {
       expect(response.status).toBe(200);
       expect(body).toEqual({ message: "Demande traitee avec succes" });
       expect(prismaMock.tenant.updateMany).toHaveBeenCalledWith({
-        where: { societyId: "society-1", email: "ghost@example.com" },
+        where: { societyId: "society-1", email: { equals: "ghost@example.com", mode: "insensitive" } },
         data: { isActive: false },
       });
       expect(prismaMock.gdprRequest.update).toHaveBeenCalledWith(

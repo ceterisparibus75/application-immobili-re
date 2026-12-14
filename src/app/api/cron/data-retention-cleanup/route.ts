@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { anonymizeTenant, NOT_ANONYMIZED_TENANT_FILTER } from "@/lib/rgpd-anonymize";
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -66,8 +67,8 @@ async function runDataRetentionCleanup() {
           endDate: { lt: fiveYearsAgo },
         },
       },
-      // Exclure ceux déjà anonymisés (email remplacé par placeholder)
-      NOT: { email: { startsWith: "anonymized_" } },
+      // Exclure ceux déjà anonymisés (préfixe actuel et ancien préfixe de la route)
+      ...NOT_ANONYMIZED_TENANT_FILTER,
     },
     select: {
       id: true,
@@ -84,28 +85,12 @@ async function runDataRetentionCleanup() {
 
   let anonymized = 0;
   for (const tenant of eligibleTenants) {
-    await prisma.tenant.update({
-      where: { id: tenant.id },
-      data: {
-        // Données personnelles identifiantes — effacées
-        firstName: null,
-        lastName: null,
-        birthDate: null,
-        birthPlace: null,
-        personalAddress: null,
-        idDocumentUrl: null,
-        idExpiresAt: null,
-        // Email : remplacé par un placeholder non-réidentifiant
-        email: `anonymized_${tenant.id}@purge.rgpd`,
-        billingEmail: null,
-        phone: null,
-        mobile: null,
-        notes: null,
-        // Données bancaires — effacées (obligation de conservation 10 ans via factures)
-        // Les factures elles-mêmes sont conservées pour l'obligation comptable
-      },
-    });
-    anonymized++;
+    try {
+      const result = await anonymizeTenant(tenant.societyId, tenant.id);
+      if (result && !result.alreadyAnonymized) anonymized++;
+    } catch (error) {
+      console.error("[cron/data-retention-cleanup] anonymisation échouée", tenant.id, error);
+    }
   }
 
   return { auditDeleted, gdprDeleted, consentDeleted, notificationsDeleted, anonymized };
