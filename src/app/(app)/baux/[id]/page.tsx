@@ -45,6 +45,9 @@ import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseExitSummary } from "@/actions/lease-exit";
+import { LeaseExitPanel } from "./_components/lease-exit-panel";
 
 const STATUS_LABELS: Record<LeaseStatus, string> = {
   EN_COURS: "En cours",
@@ -142,7 +145,7 @@ export default async function BailDetailPage({
 
   if (!societyId) redirect("/societes");
 
-  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult, arrearsResult] = await Promise.all([
+  const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult, arrearsResult, exitSummary] = await Promise.all([
     getLeaseById(societyId, id),
     getLeaseFinancialSummary(societyId, id),
     getLeaseDocuments(societyId, id),
@@ -151,10 +154,13 @@ export default async function BailDetailPage({
     getLeaseRentSimulation(societyId, { leaseId: id, years: 3 }),
     getSocietyRevisions(societyId, { leaseId: id, limit: 50 }),
     getLeaseIndexationArrears(societyId, id),
+    getLeaseExitSummary(societyId, id),
   ]);
   if (!lease) notFound();
 
   const isActive = lease.status === "EN_COURS";
+  // B11 : terme dépassé sans congé → reconduction / prolongation tacite.
+  const term = getLeaseTermStatus(lease);
   // eslint-disable-next-line react-hooks/purity
   const nowMs = Date.now();
 
@@ -199,6 +205,11 @@ export default async function BailDetailPage({
               <Badge variant={STATUS_VARIANTS[lease.status]}>
                 {STATUS_LABELS[lease.status]}
               </Badge>
+              {term.shortLabel && (
+                <Badge variant="outline" title={term.detail ?? undefined}>
+                  {term.shortLabel}
+                </Badge>
+              )}
             </div>
             <p className="text-muted-foreground">
               {lease.lot.building.name} —{" "}
@@ -226,11 +237,17 @@ export default async function BailDetailPage({
         </div>
       </div>
 
+      {term.detail && (
+        <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-100">
+          {term.detail}
+        </div>
+      )}
+
       {/* ── Timeline de progression ────────────────────────────────────────── */}
       {lease.endDate && (
         <LeaseTimelineBar
           startDate={lease.startDate}
-          endDate={lease.endDate}
+          endDate={term.currentTermEnd ?? lease.endDate}
           now={nowMs}
           rentRevisions={(lease.rentRevisions ?? []).filter((r) => r.status === "VALIDEE").map((r) => ({
             effectiveDate: r.effectiveDate,
@@ -376,6 +393,20 @@ export default async function BailDetailPage({
 
         {/* ── Sidebar (1/3) ────────────────────────────────────────────────── */}
         <div className="space-y-6">
+          {/* Sortie du locataire (B7) */}
+          {exitSummary && (
+            <LeaseExitPanel
+              societyId={societyId}
+              leaseId={lease.id}
+              leaseType={lease.leaseType}
+              leaseStartDate={lease.startDate.toISOString()}
+              currentTermEnd={term.currentTermEnd?.toISOString() ?? null}
+              paymentFrequency={lease.paymentFrequency}
+              periodRentHT={lease.currentRentHT}
+              summary={exitSummary}
+            />
+          )}
+
           {/* Locataire */}
           <Card>
             <CardHeader>
