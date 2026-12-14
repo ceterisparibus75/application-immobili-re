@@ -54,6 +54,8 @@ describe("setAllocationKey", () => {
     prismaMock.allocationKey.create.mockResolvedValue(existingKey as never);
     prismaMock.allocationKeyEntry.deleteMany.mockResolvedValue({ count: 0 });
     prismaMock.allocationKeyEntry.createMany.mockResolvedValue({ count: 2 });
+    prismaMock.lot.findMany.mockImplementation(((a: { where: { id: { in: string[] } } }) =>
+      Promise.resolve(a.where.id.in.map((id) => ({ id })))) as never);
   });
 
   it("retourne une erreur si l'auth echoue", async () => {
@@ -141,6 +143,7 @@ describe("getOrCreateAllocationKey", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     requireSocietyActionContext.mockResolvedValue({ userId: "user-1" });
+    prismaMock.chargeCategory.findFirst.mockResolvedValue(baseCategory as never);
   });
 
   it("retourne la cle existante si elle existe", async () => {
@@ -172,8 +175,68 @@ describe("deleteAllocationKey", () => {
     const result = await deleteAllocationKey("soc-1", "cat-1");
     expect(result.success).toBe(true);
     expect(prismaMock.allocationKey.deleteMany).toHaveBeenCalledWith({
-      where: { categoryId: "cat-1" },
+      where: { categoryId: "cat-1", category: { societyId: "soc-1" } },
     });
   });
 });
 
+
+describe("clés de répartition — cloisonnement entre sociétés", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    requireSocietyActionContext.mockResolvedValue({ userId: "user-1" });
+    prismaMock.$transaction.mockImplementation(async (fn) => fn(prismaMock));
+  });
+
+  it("deleteAllocationKey s'arrête si la catégorie n'appartient pas à la société", async () => {
+    prismaMock.chargeCategory.findFirst.mockResolvedValue(null);
+    const result = await deleteAllocationKey("soc-1", "cat-foreign");
+    expect(result).toEqual({ success: false, error: "Categorie introuvable" });
+    expect(prismaMock.allocationKey.deleteMany).not.toHaveBeenCalled();
+    expect(createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("getOrCreateAllocationKey ne lit pas la clé d'une catégorie étrangère", async () => {
+    prismaMock.chargeCategory.findFirst.mockResolvedValue(null);
+    prismaMock.allocationKey.findFirst.mockResolvedValue(existingKey as never);
+    const result = await getOrCreateAllocationKey("soc-1", "cat-foreign");
+    expect(result.success).toBe(false);
+    expect(prismaMock.chargeCategory.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "cat-foreign", societyId: "soc-1" } })
+    );
+    expect(prismaMock.allocationKey.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.lot.findMany).not.toHaveBeenCalled();
+  });
+
+  it("setAllocationKey refuse un lot hors de l'immeuble de la catégorie", async () => {
+    prismaMock.chargeCategory.findFirst.mockResolvedValue(baseCategory as never);
+    prismaMock.lot.findMany.mockResolvedValue([{ id: "lot-1" }] as never);
+    const result = await setAllocationKey("soc-1", {
+      categoryId: "cat-1",
+      entries: [
+        { lotId: "lot-1", percentage: 50 },
+        { lotId: "lot-foreign", percentage: 50 },
+      ],
+    });
+    expect(result.success).toBe(false);
+    expect(prismaMock.lot.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ["lot-1", "lot-foreign"] }, buildingId: "building-1" },
+      })
+    );
+    expect(prismaMock.allocationKeyEntry.createMany).not.toHaveBeenCalled();
+  });
+
+  it("setAllocationKey refuse un lot en double", async () => {
+    prismaMock.chargeCategory.findFirst.mockResolvedValue(baseCategory as never);
+    const result = await setAllocationKey("soc-1", {
+      categoryId: "cat-1",
+      entries: [
+        { lotId: "lot-1", percentage: 50 },
+        { lotId: "lot-1", percentage: 50 },
+      ],
+    });
+    expect(result.success).toBe(false);
+    expect(prismaMock.allocationKeyEntry.createMany).not.toHaveBeenCalled();
+  });
+});

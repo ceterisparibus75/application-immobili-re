@@ -164,8 +164,16 @@ export async function deleteBuilding(
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
+    const building = await prisma.building.findFirst({
+      where: { id: buildingId, societyId },
+      select: { id: true },
+    });
+    if (!building) return { success: false, error: "Immeuble introuvable" };
+
     // Vérifier l'absence de lots (la relation Lot→Building est Restrict en base)
-    const lotCount = await prisma.lot.count({ where: { buildingId } });
+    const lotCount = await prisma.lot.count({
+      where: { buildingId: building.id, building: { societyId } },
+    });
     if (lotCount > 0) {
       return {
         success: false,
@@ -173,7 +181,10 @@ export async function deleteBuilding(
       };
     }
 
-    await prisma.building.delete({ where: { id: buildingId } });
+    const { count } = await prisma.building.deleteMany({
+      where: { id: building.id, societyId },
+    });
+    if (count === 0) return { success: false, error: "Immeuble introuvable" };
 
     await createAuditLog({
       societyId,

@@ -101,7 +101,15 @@ export async function updateChargeCategory(
     });
     if (!existing) return { success: false, error: "Catégorie introuvable" };
 
-    await prisma.chargeCategory.update({ where: { id }, data });
+    if (data.buildingId && data.buildingId !== existing.buildingId) {
+      const building = await prisma.building.findFirst({
+        where: { id: data.buildingId, societyId },
+        select: { id: true },
+      });
+      if (!building) return { success: false, error: "Immeuble introuvable" };
+    }
+
+    await prisma.chargeCategory.update({ where: { id: existing.id }, data });
 
     await createAuditLog({
       societyId,
@@ -209,12 +217,28 @@ export async function updateCharge(
     const existing = await prisma.charge.findFirst({ where: { id, societyId } });
     if (!existing) return { success: false, error: "Charge introuvable" };
 
+    // Un nouvel immeuble ou une nouvelle catégorie doivent appartenir à la société.
+    if (rest.buildingId && rest.buildingId !== existing.buildingId) {
+      const building = await prisma.building.findFirst({
+        where: { id: rest.buildingId, societyId },
+        select: { id: true },
+      });
+      if (!building) return { success: false, error: "Immeuble introuvable" };
+    }
+    if (rest.categoryId && rest.categoryId !== existing.categoryId) {
+      const category = await prisma.chargeCategory.findFirst({
+        where: { id: rest.categoryId, societyId },
+        select: { id: true },
+      });
+      if (!category) return { success: false, error: "Catégorie introuvable" };
+    }
+
     const updateData: Record<string, unknown> = { ...rest };
     if (date) updateData.date = new Date(date);
     if (periodStart) updateData.periodStart = new Date(periodStart);
     if (periodEnd) updateData.periodEnd = new Date(periodEnd);
 
-    await prisma.charge.update({ where: { id }, data: updateData });
+    await prisma.charge.update({ where: { id: existing.id }, data: updateData });
 
     await createAuditLog({
       societyId,
@@ -302,7 +326,8 @@ export async function updateSocietyChargeCategory(
     const { id, ...data } = parsed.data;
     const existing = await prisma.societyChargeCategory.findUnique({ where: { id } });
     if (existing?.isGlobal) return { success: false, error: "Les catégories standards ne peuvent pas être modifiées" };
-    await prisma.societyChargeCategory.update({ where: { id }, data });
+    if (!existing || existing.societyId !== societyId) return { success: false, error: "Catégorie introuvable" };
+    await prisma.societyChargeCategory.update({ where: { id: existing.id }, data });
     revalidatePath("/charges/bibliotheque");
     return { success: true };
   } catch (error) {
@@ -317,7 +342,8 @@ export async function deleteSocietyChargeCategory(societyId: string, id: string)
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const existing = await prisma.societyChargeCategory.findUnique({ where: { id } });
     if (existing?.isGlobal) return { success: false, error: "Les catégories standards ne peuvent pas être supprimées" };
-    await prisma.societyChargeCategory.delete({ where: { id } });
+    if (!existing || existing.societyId !== societyId) return { success: false, error: "Catégorie introuvable" };
+    await prisma.societyChargeCategory.delete({ where: { id: existing.id } });
     revalidatePath("/charges/bibliotheque");
     return { success: true };
   } catch (error) {
@@ -333,10 +359,11 @@ export async function deleteSocietyChargeCategory(societyId: string, id: string)
 export async function finalizeChargeReport(societyId: string, regularizationId: string): Promise<ActionResult> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-    await prisma.chargeRegularization.update({
-      where: { id: regularizationId },
+    const { count } = await prisma.chargeRegularization.updateMany({
+      where: { id: regularizationId, societyId },
       data: { isFinalized: true, finalizedAt: new Date() },
     });
+    if (count === 0) return { success: false, error: "Régularisation introuvable" };
     revalidatePath("/charges/comptes-rendus");
     return { success: true };
   } catch (error) {

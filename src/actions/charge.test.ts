@@ -681,7 +681,7 @@ describe("updateSocietyChargeCategory", () => {
 
   it("met à jour avec succès une catégorie non globale", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({ id: VALID_CUID_3, isGlobal: false } as never)
+    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({ id: VALID_CUID_3, isGlobal: false, societyId: SOCIETY_ID } as never)
     prismaMock.societyChargeCategory.update.mockResolvedValue({} as never)
     const r = await updateSocietyChargeCategory(SOCIETY_ID, validUpdate)
     expect(r.success).toBe(true)
@@ -718,11 +718,14 @@ describe("finalizeChargeReport", () => {
 
   it("finalise le rapport avec succès", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.chargeRegularization.update.mockResolvedValue({} as never)
+    prismaMock.chargeRegularization.updateMany.mockResolvedValue({ count: 1 } as never)
     const r = await finalizeChargeReport(SOCIETY_ID, "reg-1")
     expect(r.success).toBe(true)
-    expect(prismaMock.chargeRegularization.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ isFinalized: true }) })
+    expect(prismaMock.chargeRegularization.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "reg-1", societyId: SOCIETY_ID },
+        data: expect.objectContaining({ isFinalized: true }),
+      })
     )
   })
 
@@ -735,7 +738,7 @@ describe("finalizeChargeReport", () => {
 
   it("retourne une erreur générique si la BDD échoue dans finalizeChargeReport", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.chargeRegularization.update.mockRejectedValue(new Error("DB error"))
+    prismaMock.chargeRegularization.updateMany.mockRejectedValue(new Error("DB error"))
     const r = await finalizeChargeReport(SOCIETY_ID, "reg-1")
     expect(r).toEqual({ success: false, error: "Erreur lors de la finalisation" })
   })
@@ -1424,7 +1427,7 @@ describe("updateSocietyChargeCategory — branches manquantes", () => {
 
   it("retourne une erreur générique si la BDD échoue (ligne 425)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({ id: VALID_CUID_3, isGlobal: false } as never)
+    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({ id: VALID_CUID_3, isGlobal: false, societyId: SOCIETY_ID } as never)
     prismaMock.societyChargeCategory.update.mockRejectedValue(new Error("DB error"))
     const r = await updateSocietyChargeCategory("society-1", { id: VALID_CUID_3, name: "Test" })
     expect(r.success).toBe(false)
@@ -1437,7 +1440,7 @@ describe("updateSocietyChargeCategory — branches manquantes", () => {
 describe("deleteSocietyChargeCategory — erreur générique DB", () => {
   it("retourne une erreur générique si la BDD échoue (ligne 440)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({ id: "scc-1", isGlobal: false } as never)
+    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({ id: "scc-1", isGlobal: false, societyId: SOCIETY_ID } as never)
     prismaMock.societyChargeCategory.delete.mockRejectedValue(new Error("DB error"))
     const r = await deleteSocietyChargeCategory("society-1", "scc-1")
     expect(r.success).toBe(false)
@@ -1701,5 +1704,97 @@ describe("generateAnnualChargeReport — branches dates bail et provisions", () 
     ] as never)
     const r = await generateAnnualChargeReport(SOCIETY_ID, BUILDING_ID, 2024)
     expect(r.success).toBe(true)
+  })
+})
+
+// ─── Cloisonnement entre sociétés ────────────────────────────────────────────
+
+describe("charges — identifiants d'une autre société refusés", () => {
+  const FOREIGN = "clh3x2z4k0009qh8g7z1y2v3z"
+
+  beforeEach(() => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+  })
+
+  it("updateSocietyChargeCategory refuse une catégorie d'une autre société", async () => {
+    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({
+      id: VALID_CUID_3,
+      isGlobal: false,
+      societyId: "society-2",
+    } as never)
+    const r = await updateSocietyChargeCategory(SOCIETY_ID, { id: VALID_CUID_3, name: "Pirate" })
+    expect(r).toEqual({ success: false, error: "Catégorie introuvable" })
+    expect(prismaMock.societyChargeCategory.update).not.toHaveBeenCalled()
+  })
+
+  it("updateSocietyChargeCategory refuse une catégorie inexistante", async () => {
+    prismaMock.societyChargeCategory.findUnique.mockResolvedValue(null)
+    const r = await updateSocietyChargeCategory(SOCIETY_ID, { id: VALID_CUID_3, name: "Pirate" })
+    expect(r.success).toBe(false)
+    expect(prismaMock.societyChargeCategory.update).not.toHaveBeenCalled()
+  })
+
+  it("deleteSocietyChargeCategory refuse une catégorie d'une autre société", async () => {
+    prismaMock.societyChargeCategory.findUnique.mockResolvedValue({
+      id: "scc-1",
+      isGlobal: false,
+      societyId: "society-2",
+    } as never)
+    const r = await deleteSocietyChargeCategory(SOCIETY_ID, "scc-1")
+    expect(r).toEqual({ success: false, error: "Catégorie introuvable" })
+    expect(prismaMock.societyChargeCategory.delete).not.toHaveBeenCalled()
+  })
+
+  it("finalizeChargeReport refuse une régularisation d'une autre société", async () => {
+    prismaMock.chargeRegularization.updateMany.mockResolvedValue({ count: 0 } as never)
+    const r = await finalizeChargeReport(SOCIETY_ID, "reg-foreign")
+    expect(r).toEqual({ success: false, error: "Régularisation introuvable" })
+    expect(prismaMock.chargeRegularization.update).not.toHaveBeenCalled()
+  })
+
+  it("updateChargeCategory refuse un immeuble d'une autre société", async () => {
+    prismaMock.chargeCategory.findFirst.mockResolvedValue({ id: VALID_CUID_3, buildingId: VALID_CUID } as never)
+    prismaMock.building.findFirst.mockResolvedValue(null)
+    const r = await updateChargeCategory(SOCIETY_ID, { id: VALID_CUID_3, buildingId: FOREIGN })
+    expect(r).toEqual({ success: false, error: "Immeuble introuvable" })
+    expect(prismaMock.building.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: FOREIGN, societyId: SOCIETY_ID } })
+    )
+    expect(prismaMock.chargeCategory.update).not.toHaveBeenCalled()
+  })
+
+  it("updateChargeCategory accepte un immeuble de la société", async () => {
+    prismaMock.chargeCategory.findFirst.mockResolvedValue({ id: VALID_CUID_3, buildingId: VALID_CUID } as never)
+    prismaMock.building.findFirst.mockResolvedValue({ id: VALID_CUID_2 } as never)
+    prismaMock.chargeCategory.update.mockResolvedValue({} as never)
+    const r = await updateChargeCategory(SOCIETY_ID, { id: VALID_CUID_3, buildingId: VALID_CUID_2 })
+    expect(r.success).toBe(true)
+  })
+
+  it("updateCharge refuse un immeuble d'une autre société", async () => {
+    prismaMock.charge.findFirst.mockResolvedValue({
+      id: VALID_CUID_3,
+      buildingId: VALID_CUID,
+      categoryId: VALID_CUID_2,
+    } as never)
+    prismaMock.building.findFirst.mockResolvedValue(null)
+    const r = await updateCharge(SOCIETY_ID, { id: VALID_CUID_3, buildingId: FOREIGN })
+    expect(r).toEqual({ success: false, error: "Immeuble introuvable" })
+    expect(prismaMock.charge.update).not.toHaveBeenCalled()
+  })
+
+  it("updateCharge refuse une catégorie d'une autre société", async () => {
+    prismaMock.charge.findFirst.mockResolvedValue({
+      id: VALID_CUID_3,
+      buildingId: VALID_CUID,
+      categoryId: VALID_CUID_2,
+    } as never)
+    prismaMock.chargeCategory.findFirst.mockResolvedValue(null)
+    const r = await updateCharge(SOCIETY_ID, { id: VALID_CUID_3, categoryId: FOREIGN })
+    expect(r).toEqual({ success: false, error: "Catégorie introuvable" })
+    expect(prismaMock.chargeCategory.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: FOREIGN, societyId: SOCIETY_ID } })
+    )
+    expect(prismaMock.charge.update).not.toHaveBeenCalled()
   })
 })

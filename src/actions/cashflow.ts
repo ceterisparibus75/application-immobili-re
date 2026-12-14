@@ -18,5 +18,4 @@ export {
 export {
   categorizeTransactions,
   aiSuggestCategories,
-  applyAutoTag,
 } from "@/actions/cashflow-mutations";

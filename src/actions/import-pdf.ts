@@ -188,6 +188,15 @@ export async function importFromPdf(
         }
       }
 
+      // Mandataire de gestion : contact de la société uniquement.
+      if (input.lease.managingContactId) {
+        const contact = await tx.contact.findFirst({
+          where: { id: input.lease.managingContactId, societyId },
+          select: { id: true },
+        });
+        if (!contact) throw new Error("Mandataire de gestion introuvable dans cette société");
+      }
+
       // 4. Bail
       const startDate = new Date(input.lease.startDate);
       const endDate = new Date(startDate);

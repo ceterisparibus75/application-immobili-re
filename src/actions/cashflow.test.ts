@@ -18,10 +18,10 @@ vi.mock("@/lib/env", () => ({ env: process.env }));
 import {
   getUncategorizedTransactions,
   categorizeTransactions,
-  applyAutoTag,
   aiSuggestCategories,
   getCashflowDashboard,
 } from "./cashflow";
+import { applyAutoTag } from "@/lib/transaction-auto-tag";
 import { createAuditLog } from "@/lib/audit";
 
 const SOCIETY_ID = "society-1";

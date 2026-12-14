@@ -26,16 +26,19 @@ function mockTransaction(amount: number, existingAllocations: number[] = []) {
   } as never);
 }
 
-function mockInvoices(invoices: Array<{ id: string; tenantId: string; totalTTC: number }>) {
+function mockInvoices(
+  invoices: Array<{ id: string; tenantId: string; totalTTC: number; status?: string; invoiceType?: string }>
+) {
   prismaMock.invoice.findMany.mockResolvedValue(
     invoices.map((i) => ({
       id: i.id,
       tenantId: i.tenantId,
       leaseId: "clease0001",
       totalTTC: i.totalTTC,
-      invoiceType: "APPEL_LOYER",
+      invoiceType: i.invoiceType ?? "APPEL_LOYER",
       isThirdPartyManaged: false,
       expectedNetAmount: null,
+      status: i.status ?? "ENVOYEE",
     })) as never,
   );
 }
@@ -265,5 +268,33 @@ describe("reconcileTransactionWithAllocations", () => {
 
     expect(r.success).toBe(false);
     expect(r.error).toMatch(/introuvables/);
+  });
+});
+
+describe("reconcileTransactionWithAllocations — factures non encaissables", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthSession(UserRole.COMPTABLE);
+    mockTransaction(1000);
+  });
+
+  it.each([
+    [{ status: "BROUILLON" }, /brouillon ou annulée/],
+    [{ status: "ANNULEE" }, /brouillon ou annulée/],
+    [{ invoiceType: "AVOIR" }, /avoir ou une quittance/],
+    [{ invoiceType: "QUITTANCE" }, /avoir ou une quittance/],
+  ])("refuse %j", async (override, message) => {
+    const { txMock } = mockTxScope();
+    mockInvoices([
+      { id: INVOICE_A, tenantId: TENANT_ID, totalTTC: 500 },
+      { id: INVOICE_B, tenantId: TENANT_ID, totalTTC: 500, ...override },
+    ]);
+    const r = await reconcileTransactionWithAllocations(SOCIETY_ID, TX_ID, [
+      { invoiceId: INVOICE_A, amount: 500 },
+      { invoiceId: INVOICE_B, amount: 500 },
+    ]);
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(message);
+    expect(txMock.payment.create).not.toHaveBeenCalled();
   });
 });

@@ -30,8 +30,18 @@ export async function createChargeProvision(
     // Vérifier que le bail appartient bien à cette société
     const lease = await prisma.lease.findFirst({
       where: { id: parsed.data.leaseId, societyId },
+      select: {
+        id: true,
+        lotId: true,
+        leaseLots: { where: { lotId: parsed.data.lotId }, select: { id: true } },
+      },
     });
     if (!lease) return { success: false, error: "Bail introuvable" };
+
+    // Le lot doit être celui du bail (lot principal ou lot annexe du bail).
+    if (lease.lotId !== parsed.data.lotId && (lease.leaseLots ?? []).length === 0) {
+      return { success: false, error: "Ce lot n'est pas rattaché au bail" };
+    }
 
     const provision = await prisma.chargeProvision.create({
       data: {

@@ -14,7 +14,7 @@ import {
 } from "@/validations/bank";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
-import { applyAutoTag } from "@/actions/cashflow";
+import { applyAutoTag } from "@/lib/transaction-auto-tag";
 import { normalizeLabel } from "@/lib/normalize-label";
 import {
   getOptionalSocietyActionContext,
@@ -129,7 +129,14 @@ export async function updateBankAccount(
     });
     if (!existing) return { success: false, error: "Compte introuvable" };
 
-    await prisma.bankAccount.update({ where: { id }, data });
+    // Archiver / réactiver un compte relève du GESTIONNAIRE (comme
+    // archiveBankAccount et setBankAccountActive) : un COMPTABLE ne peut pas
+    // contourner cette règle en passant isActive ici.
+    if (data.isActive !== undefined && data.isActive !== existing.isActive) {
+      await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    }
+
+    await prisma.bankAccount.update({ where: { id: existing.id }, data });
 
     await createAuditLog({
       societyId,
