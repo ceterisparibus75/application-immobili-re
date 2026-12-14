@@ -172,13 +172,23 @@ NEXT_PUBLIC_ZENDESK_KEY                           # Widget support Zendesk
 La logique middleware est dans `src/proxy.ts` (exportée depuis `middleware.ts`) :
 
 1. Authentification via NextAuth wrapper
-2. Redirige vers `/login` si non authentifié (sauf routes publiques : `/`, `/locaux`, `/contact`, `/mentions-legales`, `/politique-confidentialite`, `/api/public`, `/api/auth`, `/dataroom`, `/api/webhooks`)
+2. Redirige vers `/login` si non authentifié (sauf routes publiques de `src/lib/public-routes.ts` : `/`, `/locaux`, `/contact`, les pages SEO `/logiciel-…` de `SEO_LANDING_SLUGS`, `/mentions-legales`, `/politique-confidentialite`, `/api/public`, `/api/auth`, `/dataroom/share/<jeton>`, `/api/webhooks`…)
 3. **2FA** : si l'utilisateur a 2FA activé, redirige vers `/login/two-factor` tant que non vérifié
 4. **Rate limiting** via Upstash Redis (si configuré) — fallback mémoire si Redis absent :
    - Login : 3 req/10s ; API : 10 req/10s ; 2FA : 5 req/60s ; Portal : 5 req/5min
 5. **En-têtes de sécurité** (`next.config.ts`) : CSP avec nonce, HSTS, Permissions-Policy. `X-Frame-Options: SAMEORIGIN` sur tout sauf `/api/storage/view` et `/api/invoices/[id]/pdf` (iframe PDF autorisé)
 6. Injecte `x-society-id` et `x-nonce` dans les headers pour les Server Components
 7. Routes portail (`/portal`, `/api/portal`) utilisent une auth JWT séparée (`src/lib/portal-auth.ts`)
+
+### Site public et référencement (14/12/2026)
+
+Site vitrine servi sur `https://www.mygestia.immo` (`PUBLIC_SITE_URL`, `src/lib/seo.ts`) ; `mygestia.immo`, `mygestia.com`, `mygestia.fr` (et leurs `www`) redirigent en 308 vers lui (domaines Vercel du projet).
+
+- **Métadonnées** : toute page publique passe par `publicPageMetadata()` (`src/lib/seo.ts`) — titre, description, canonique `www`, Open Graph.
+- **Pages de référencement** (requêtes « logiciel de gestion immobilière », « gestion locative », « SCI », « foncière », « patrimoine immobilier », « baux commerciaux ») : contenu dans `src/lib/seo-landings.ts` (`SEO_LANDINGS`, `SEO_LANDING_SLUGS`), gabarit unique `src/components/landing/seo-landing-page.tsx` (fil d'Ariane, FAQ, JSON-LD `BreadcrumbList`/`WebPage`/`FAQPage`, tarifs lus dans `plans` de `src/components/landing/data.ts`), une route `src/app/<slug>/page.tsx` par page.
+- **Ajouter une page** : une entrée dans `SEO_LANDINGS` + son slug dans `SEO_LANDING_SLUGS` + la route `src/app/<slug>/page.tsx` ; le slug devient automatiquement public (`public-routes.ts`, correspondance exacte), entre dans `sitemap.ts` et dans les liens du pied de page et de la section Solutions.
+- **Règle de contenu** : ces pages et les articles du blog (`src/app/blog/_data/articles.ts` + contenu dans `src/app/blog/[slug]/page.tsx`) ne décrivent QUE des fonctions réellement présentes dans l'application ; pas de page « administrateur de biens » tant que la gestion pour compte de tiers (comptabilité mandant, comptes rendus de gérance) n'existe pas. Les prix et limites cités dans les FAQ doivent suivre `plans` et `src/lib/plan-limits.ts`.
+- **Liens internes** : la barre de navigation et le pied de page pointent vers `/#ancre` (et non `#ancre`) pour fonctionner hors de la page d'accueil.
 
 ### Multi-tenant & Multi-propriétaire
 

@@ -121,7 +121,7 @@ export function Hero() {
           </div>
 
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.08] mb-5 text-[var(--color-brand-deep)]">
-            Logiciel de gestion locative pour SCI et foncières{" "}
+            Logiciel de gestion immobilière et locative pour SCI et foncières{" "}
             <span className="text-brand-gradient">multi-sociétés</span>
           </h1>
           <p className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--color-brand-deep)] mb-6">

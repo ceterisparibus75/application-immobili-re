@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Landmark, Users, Check, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SEO_LANDINGS, SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 
 const solutionCards = [
   {
@@ -70,6 +71,21 @@ export function Solutions() {
             </div>
           ))}
         </div>
+        <nav aria-label="Solutions par besoin" className="mt-12 max-w-5xl mx-auto">
+          <p className="text-center text-sm font-semibold text-[var(--color-brand-deep)] mb-4">Explorer par besoin</p>
+          <ul className="flex flex-wrap justify-center gap-2.5">
+            {SEO_LANDING_SLUGS.map((slug) => (
+              <li key={slug}>
+                <Link
+                  href={`/${slug}`}
+                  className="inline-flex rounded-full border border-border/60 bg-white px-4 py-2 text-sm text-[var(--color-brand-deep)] hover:border-[var(--color-brand-cyan)] transition-colors"
+                >
+                  {SEO_LANDINGS[slug].label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </div>
     </section>
   );

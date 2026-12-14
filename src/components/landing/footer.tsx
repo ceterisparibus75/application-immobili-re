@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Shield, Lock, Globe } from "lucide-react";
 import { APP_NAME } from "./data";
+import { SEO_LANDINGS, SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 
 const TRUST_BADGES = [
   { icon: Shield, label: "Conforme RGPD" },
@@ -38,17 +39,14 @@ export function Footer() {
           <div>
             <p className="font-semibold text-sm mb-4">Produit</p>
             <div className="space-y-2.5 text-sm text-muted-foreground">
-              <a href="#fonctionnalites" className="block hover:text-foreground transition-colors">
+              <Link href="/#fonctionnalites" className="block hover:text-foreground transition-colors">
                 Fonctionnalités
-              </a>
-              <a href="#tarifs" className="block hover:text-foreground transition-colors">
-                Tarifs
-              </a>
-              <Link href="/securite" className="block hover:text-foreground transition-colors">
-                Sécurité
               </Link>
               <Link href="/pricing" className="block hover:text-foreground transition-colors">
-                Comparatif
+                Tarifs
+              </Link>
+              <Link href="/securite" className="block hover:text-foreground transition-colors">
+                Sécurité
               </Link>
               <Link href="/contact" className="block hover:text-foreground transition-colors">
                 Démonstration
@@ -56,19 +54,15 @@ export function Footer() {
             </div>
           </div>
 
-          {/* Solutions */}
+          {/* Solutions : pages de référencement (src/lib/seo-landings.ts) */}
           <div>
             <p className="font-semibold text-sm mb-4">Solutions</p>
             <div className="space-y-2.5 text-sm text-muted-foreground">
-              <a href="#solutions" className="block hover:text-foreground transition-colors">
-                Foncières & Family Offices
-              </a>
-              <a href="#solutions" className="block hover:text-foreground transition-colors">
-                Cabinets de gestion
-              </a>
-              <a href="#solutions" className="block hover:text-foreground transition-colors">
-                SCI familiales
-              </a>
+              {SEO_LANDING_SLUGS.map((slug) => (
+                <Link key={slug} href={`/${slug}`} className="block hover:text-foreground transition-colors">
+                  {SEO_LANDINGS[slug].label}
+                </Link>
+              ))}
               <Link href="/locaux" className="block hover:text-foreground transition-colors">
                 Locaux disponibles
               </Link>

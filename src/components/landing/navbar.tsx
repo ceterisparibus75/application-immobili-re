@@ -12,9 +12,9 @@ import {
 import { APP_NAME } from "./data";
 
 const NAV_LINKS = [
-  { href: "#solutions", label: "Solutions", isAnchor: true },
-  { href: "#fonctionnalites", label: "Fonctionnalités", isAnchor: true },
-  { href: "#tarifs", label: "Tarifs", isAnchor: true },
+  { href: "/#solutions", label: "Solutions", isAnchor: true },
+  { href: "/#fonctionnalites", label: "Fonctionnalités", isAnchor: true },
+  { href: "/#tarifs", label: "Tarifs", isAnchor: true },
   { href: "/securite", label: "Sécurité", isAnchor: false },
   { href: "/contact", label: "Contact", isAnchor: false },
 ];
