@@ -18,6 +18,7 @@ import {
 import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { toast } from "sonner";
 import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
 import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
 
@@ -353,6 +354,8 @@ export default function ModifierBailPage() {
     setIsLoading(false);
 
     if (result.success) {
+      // Avertissements légaux (B10) : l'enregistrement est fait, à vérifier.
+      for (const warning of result.data?.warnings ?? []) toast.warning(warning, { duration: 10000 });
       router.push(`/baux/${params.id}`);
     } else {
       setError(result.error ?? "Erreur inconnue");

@@ -20,6 +20,7 @@ import type {
 import { z } from "zod";
 import { COMPARISON_INDEX_MODES, INDEXATION_REGIMES, getIndexationClauseIssues } from "@/validations/lease";
 import { dpeClassSchema } from "@/validations/lot";
+import { getLeaseLegalIssues } from "@/validations/lease-legal";
 
 const importIndexationClauseSchema = z.object({
   indexationRegime: z.enum(INDEXATION_REGIMES).nullable(),
@@ -63,6 +64,20 @@ export async function importFromPdf(
       indexationCapPct: clause.data.indexationCapPct,
     });
     if (clauseIssues.length > 0) return { success: false, error: clauseIssues.join(", ") };
+
+    // B10 : contrôles légaux bloquants (dépôt, durée, TVA) — comme createLease.
+    const landlord = await prisma.society.findFirst({ where: { id: societyId }, select: { legalForm: true } });
+    const legal = getLeaseLegalIssues({
+      leaseType: input.lease.leaseType,
+      baseRentHT: input.lease.baseRentHT,
+      depositAmount: input.lease.depositAmount ?? 0,
+      durationMonths: input.lease.durationMonths,
+      paymentFrequency: input.lease.paymentFrequency,
+      billingTerm: input.lease.billingTerm ?? "A_ECHOIR",
+      vatApplicable: input.lease.vatApplicable,
+      landlordLegalForm: landlord?.legalForm ?? null,
+    });
+    if (legal.errors.length > 0) return { success: false, error: legal.errors.join(" ") };
 
     const result = await prisma.$transaction(async (tx) => {
       // 1. Immeuble
