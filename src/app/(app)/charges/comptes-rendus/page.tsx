@@ -175,8 +175,8 @@ export default async function ComptesRendusPage() {
                                 />
                               )}
                               {report.isFinalized && !report.lease.tenant.email && <MissingTenantEmailBadge />}
-                              {report.isFinalized && report.balance > 0 && (
-                                <GenerateInvoiceButton regularizationId={report.id} />
+                              {report.isFinalized && Math.abs(report.balance) >= 0.01 && (
+                                <GenerateInvoiceButton regularizationId={report.id} balance={report.balance} />
                               )}
                             </div>
                           </div>
