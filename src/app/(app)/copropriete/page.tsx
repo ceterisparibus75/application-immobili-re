@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function CoproprietePage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user) redirect("/login");
 
   const cookieStore = await cookies();

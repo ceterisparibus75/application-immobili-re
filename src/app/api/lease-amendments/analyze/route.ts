@@ -5,6 +5,7 @@ import { jsonrepair } from "jsonrepair";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { isAllowedTemporaryPath } from "@/lib/storage-paths";
 
 export const maxDuration = 120;
 
@@ -39,13 +40,6 @@ function getSupabase() {
     return null;
   }
   return createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
-}
-
-function isAllowedTemporaryPath(storagePath: string, context: { societyId: string; userId: string }) {
-  return (
-    storagePath.startsWith(`temp/${context.societyId}/import/`) ||
-    storagePath.startsWith(`temp/${context.userId}/`)
-  );
 }
 
 export async function POST(req: NextRequest) {

@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
-import * as nodePath from "path";
 import { env } from "@/lib/env";
+import { isSafeStoragePath, normalizeRequestedStoragePath } from "@/lib/storage-paths";
 
 /**
  * Accès serveur aux fichiers d'une société dans Supabase Storage.
@@ -24,29 +24,20 @@ const SOCIETY_ID_FOLDERS = new Set([
   "portal",
 ]);
 
-/** Normalise un chemin brut ; null en cas de tentative de traversée. */
+/**
+ * Normalise un chemin brut (décodage des encodages supplémentaires puis refus de tout
+ * `%` résiduel, `..`, antislash… — voir `normalizeRequestedStoragePath`) ; null en cas
+ * de tentative de traversée.
+ */
 function sanitizeStoragePath(raw: string): string | null {
-  let decoded = raw;
-  try {
-    decoded = decodeURIComponent(decoded);
-    decoded = decodeURIComponent(decoded);
-  } catch {
-    // Valeur brute conservée si le décodage échoue
-  }
-  decoded = decoded.replace(/\0/g, "").replace(/\\/g, "/");
-  if (decoded.split("/").some((seg) => seg === "..")) return null;
-  const resolved = nodePath.posix.normalize(decoded).replace(/^\/+/, "");
-  if (!resolved || resolved === "." || resolved.startsWith("..") || resolved.includes("/../")) {
-    return null;
-  }
-  return resolved;
+  return normalizeRequestedStoragePath(raw.replace(/^\/+/, ""));
 }
 
 /** Le chemin appartient-il au stockage de la société (`<dossier>/<societyId>/…`) ? */
 export function isSocietyStoragePath(path: string, societyId: string): boolean {
-  const clean = sanitizeStoragePath(path);
-  if (!clean || clean !== path.replace(/^\/+/, "")) return false;
-  const [root, owner, ...rest] = clean.split("/");
+  // Le chemin est transmis tel quel au stockage : il doit être sûr SANS décodage.
+  if (!isSafeStoragePath(path)) return false;
+  const [root, owner, ...rest] = path.split("/");
   return SOCIETY_ID_FOLDERS.has(root) && owner === societyId && rest.length > 0 && rest.every(Boolean);
 }
 

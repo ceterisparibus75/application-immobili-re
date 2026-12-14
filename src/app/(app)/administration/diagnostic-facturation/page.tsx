@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import {
@@ -78,7 +78,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export default async function DiagnosticFacturationPage(props: { searchParams: SearchParams }) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
   const userId = session.user.id;
 

@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { isPublicRoute } from "./public-routes";
+
+describe("isPublicRoute", () => {
+  it.each([
+    "/",
+    "/login",
+    "/signup",
+    "/dataroom/share/tok-1",
+    "/api/dataroom/tok-1",
+    "/api/documents/doc-1/analyze",
+    "/api/supplier-invoices/inv-1/analyze",
+    "/api/cron/daily",
+    "/api/webhooks/stripe",
+    "/blog/article",
+  ])("%s est public", (path) => {
+    expect(isPublicRoute(path)).toBe(true);
+  });
+
+  it.each([
+    "/dataroom",
+    "/dataroom/dr-1",
+    "/dataroom/shareholders",
+    "/dataroom/share",
+    "/dataroom/share/tok-1/autre",
+    "/api/dataroom",
+    "/api/dataroom/tok-1/documents",
+    "/api/admin/migrate",
+    "/api/documents/doc-1/chat",
+    "/proprietaire",
+    "/login/two-factor",
+  ])("%s n'est pas public", (path) => {
+    expect(isPublicRoute(path)).toBe(false);
+  });
+
+  it("routes de débogage : seulement si autorisées", () => {
+    expect(isPublicRoute("/api/debug/x")).toBe(false);
+    expect(isPublicRoute("/api/debug/x", { allowDebugRoutes: true })).toBe(true);
+  });
+});

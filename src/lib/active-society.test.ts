@@ -107,3 +107,10 @@ describe("requirePageSocietyAccess", () => {
     await expect(requirePageSocietyAccess(SOCIETY_ID)).rejects.toThrow("Erreur DB");
   });
 });
+
+describe("requirePageSocietyAccess — session à moitié ouverte", () => {
+  it("redirige vers la saisie du second facteur", async () => {
+    mockAuth.mockResolvedValue({ user: { id: USER_ID }, requires2FA: true, twoFactorVerified: false });
+    await expect(requirePageSocietyAccess(SOCIETY_ID)).rejects.toThrow("NEXT_REDIRECT:/login/two-factor");
+  });
+});

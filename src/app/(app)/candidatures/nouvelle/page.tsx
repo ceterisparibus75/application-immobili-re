@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { CandidateForm } from "../_components/candidate-form";
@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Nouvelle candidature" };
 export default async function NewCandidatePage() {
   const h = await headers();
   const societyId = h.get("x-society-id");
-  const session = await auth();
+  const session = await getFullSession();
 
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) redirect("/login");

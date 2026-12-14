@@ -1,0 +1,57 @@
+import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
+
+/**
+ * Routes que le proxy laisse passer sans session NextAuth complète.
+ *
+ * Chaque exception doit viser précisément une page ou une route qui gère elle-même
+ * son accès : jamais un préfixe qui couvrirait aussi des pages de l'espace (app)
+ * (ex. `/dataroom/<id>` est une page authentifiée ; seul `/dataroom/share/<jeton>`
+ * est public).
+ */
+export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: boolean } = {}): boolean {
+  if (pathname.startsWith("/api/debug")) return options.allowDebugRoutes === true;
+
+  // Routes d'analyse : appel interne (secret cron) OU session complète exigée par la route
+  // elle-même (requireActiveSocietyRouteContext refuse une session à moitié ouverte).
+  if (isAnalyzeApiRoute(pathname)) return true;
+
+  // Data room partagée par lien : page publique /dataroom/share/<jeton> et route /api/dataroom/<jeton>.
+  if (/^\/dataroom\/share\/[^/]+\/?$/.test(pathname)) return true;
+  if (/^\/api\/dataroom\/[^/]+\/?$/.test(pathname)) return true;
+
+  if (
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/sw.js" ||
+    pathname === "/offline.html" ||
+    pathname === "/contact" ||
+    pathname.startsWith("/contact/")
+  ) {
+    return true;
+  }
+
+  const publicPrefixes = [
+    "/signup",
+    "/forgot-password",
+    "/reset-password",
+    "/locaux",
+    "/mentions-legales",
+    "/politique-confidentialite",
+    "/cgu",
+    "/cgv",
+    "/dpa",
+    "/pricing",
+    "/securite",
+    "/presse",
+    "/recrutement",
+    "/blog",
+    "/aide",
+    "/api/public",
+    "/api/auth",
+    "/api/webhooks",
+    "/api/cron",
+    "/_next",
+    "/favicon",
+  ];
+  return publicPrefixes.some((prefix) => pathname.startsWith(prefix));
+}

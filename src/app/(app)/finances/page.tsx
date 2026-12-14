@@ -11,7 +11,7 @@ import {
   Plus,
   Wallet,
 } from "lucide-react";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { getFinancesGuidance } from "@/lib/module-guidance";
@@ -24,7 +24,7 @@ export const metadata = { title: "Finances" };
 export default async function FinancesPage() {
   const h = await headers();
   const societyId = h.get("x-society-id");
-  const session = await auth();
+  const session = await getFullSession();
 
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) redirect("/login");

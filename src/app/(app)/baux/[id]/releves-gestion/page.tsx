@@ -26,7 +26,7 @@ import {
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { TenantEntityType } from "@/generated/prisma/client";
@@ -127,7 +127,7 @@ export default async function RelevesGestionPage({
 
   if (!societyId) redirect("/societes");
 
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   await requireSocietyAccess(session.user.id, societyId);

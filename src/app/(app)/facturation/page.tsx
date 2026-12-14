@@ -18,7 +18,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { FacturationTabs } from "./_components/facturation-tabs";
 import { ExportFactures } from "@/components/exports/export-factures";
@@ -95,7 +95,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
   const societyId = headersList.get("x-society-id");
   if (!societyId) redirect("/societes");
 
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   await requireSocietyAccess(session.user.id, societyId);

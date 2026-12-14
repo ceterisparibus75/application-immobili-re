@@ -43,6 +43,8 @@ describe("extractSocietyStoragePath", () => {
     ["préfixe de société partiel", "documents/soc-10/a.pdf"],
     ["traversée", "documents/soc-1/../soc-2/a.pdf"],
     ["traversée encodée", "documents/soc-1/%2e%2e/soc-2/a.pdf"],
+    ["traversée triplement encodée", "documents/soc-1/%25252e%25252e/soc-2/a.pdf"],
+    ["traversée avec encodage invalide", "documents/soc-1/%zz/%2e%2e/%2e%2e/documents/soc-2/a.pdf"],
     ["dossier inconnu", "secret/soc-1/a.pdf"],
     ["dossier temp", "temp/soc-1/a.pdf"],
     ["dossier de société sans fichier", "documents/soc-1"],
@@ -57,6 +59,9 @@ describe("isSocietyStoragePath / storageViewUrl", () => {
   it("valide le préfixe exact", () => {
     expect(isSocietyStoragePath("leases/soc-1/a.pdf", SID)).toBe(true)
     expect(isSocietyStoragePath("leases/soc-1/../x.pdf", SID)).toBe(false)
+    // Décodage impossible (%zz) : le chemin ne doit pas pour autant passer avec %2e%2e.
+    expect(isSocietyStoragePath("leases/soc-1/%zz/%2e%2e/%2e%2e/leases/soc-2/x.pdf", SID)).toBe(false)
+    expect(isSocietyStoragePath("leases/soc-1/%25252e%25252e/x.pdf", SID)).toBe(false)
     expect(storageViewUrl("documents/soc-1/a b.pdf")).toBe("/api/storage/view?path=documents%2Fsoc-1%2Fa%20b.pdf")
   })
 })

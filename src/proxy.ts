@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
-import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
+import { isHalfLoggedSession } from "@/lib/auth-jwt";
+import { isPublicRoute } from "@/lib/public-routes";
 import { selectPreAuthRateLimit } from "@/lib/rate-limit-routes";
 import { NextResponse } from "next/server";
 
@@ -48,9 +49,7 @@ export default auth(async (req) => {
     if (!success) return tooManyRequests(reset);
   }
 
-  const isDebugRoute = pathname.startsWith("/api/debug");
   const allowDebugRoute = process.env.NODE_ENV === "development";
-  const isAnalyzeRoute = isAnalyzeApiRoute(pathname);
 
   // Pages auth (signup, login, forgot-password, reset-password)
   // Si l'utilisateur est déjà connecté → rediriger vers /dashboard
@@ -74,37 +73,9 @@ export default auth(async (req) => {
     return NextResponse.redirect(new URL("/proprietaire", req.url));
   }
 
-  // Routes publiques - pas de verification
+  // Routes publiques - pas de verification (liste précise : voir src/lib/public-routes.ts)
   if (
-    isAuthPage ||
-    pathname.startsWith("/locaux") ||
-    (pathname === "/contact" || pathname.startsWith("/contact/")) ||
-    pathname.startsWith("/mentions-legales") ||
-    pathname.startsWith("/politique-confidentialite") ||
-    pathname.startsWith("/cgu") ||
-    pathname.startsWith("/cgv") ||
-    pathname.startsWith("/dpa") ||
-    pathname.startsWith("/pricing") ||
-    pathname.startsWith("/securite") ||
-    pathname.startsWith("/presse") ||
-    pathname.startsWith("/recrutement") ||
-    pathname.startsWith("/blog") ||
-    pathname.startsWith("/aide") ||
-    pathname.startsWith("/api/public") ||
-    pathname.startsWith("/api/auth") ||
-    pathname.startsWith("/api/webhooks") ||
-    (isDebugRoute && allowDebugRoute) ||
-    isAnalyzeRoute ||
-    pathname.startsWith("/dataroom/share") ||
-    pathname.startsWith("/api/admin/migrate") ||
-    pathname.startsWith("/api/dataroom") ||
-    pathname.startsWith("/api/cron") ||
-    pathname.startsWith("/dataroom") ||
-    pathname === "/sw.js" ||
-    pathname === "/offline.html" ||
-    pathname.startsWith("/_next") ||
-    pathname.startsWith("/favicon") ||
-    pathname === "/"
+    isPublicRoute(pathname, { allowDebugRoutes: allowDebugRoute })
   ) {
     if (pathname.startsWith("/aide")) {
       const requestHeaders = new Headers(req.headers);
@@ -157,13 +128,16 @@ export default auth(async (req) => {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Verifier si 2FA est requis et non encore verifie
-  const authData = req.auth as { requires2FA?: boolean; twoFactorVerified?: boolean };
-  if (authData.requires2FA && !authData.twoFactorVerified) {
-    if (!pathname.startsWith("/login/two-factor")) {
-      return NextResponse.redirect(new URL("/login/two-factor", req.url));
+  // Session à moitié ouverte (second facteur en attente) : aucun accès à l'espace
+  // authentifié — 401 pour l'API, page de saisie du code pour le reste.
+  if (isHalfLoggedSession(req.auth)) {
+    if (pathname.startsWith("/api/")) {
+      return new Response(
+        JSON.stringify({ error: "Vérification en deux étapes requise" }),
+        { status: 401, headers: { "Content-Type": "application/json" } }
+      );
     }
-    return NextResponse.next();
+    return NextResponse.redirect(new URL("/login/two-factor", req.url));
   }
 
   // Lire la societe active depuis le cookie
