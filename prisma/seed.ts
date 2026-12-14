@@ -11,7 +11,13 @@ async function main() {
   console.log("Seeding database...");
 
   // Créer l'utilisateur admin
-  const passwordHash = await hash("Admin123!", 12);
+  // Mot de passe du compte de démonstration fourni par l'environnement, jamais écrit dans le dépôt
+  // (14/12/2026 : l'ancien mot de passe en clair donnait un accès super-administrateur).
+  const seedPassword = process.env.SEED_ADMIN_PASSWORD;
+  if (!seedPassword || seedPassword.length < 16) {
+    throw new Error("SEED_ADMIN_PASSWORD manquant ou trop court (16 caractères minimum)");
+  }
+  const passwordHash = await hash(seedPassword, 12);
 
   const admin = await prisma.user.upsert({
     where: { email: "admin@gestimmo.fr" },

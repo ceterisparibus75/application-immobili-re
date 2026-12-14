@@ -308,7 +308,12 @@ export default async function AdminSupervisionPage() {
                         <td className="whitespace-nowrap p-3 text-xs text-muted-foreground">
                           {formatDateTime(login.createdAt)}
                         </td>
-                        <td className="p-3">{login.userName ?? login.email ?? "Utilisateur inconnu"}</td>
+                        <td className="p-3">
+                          <div>{login.userName ?? login.email ?? "Utilisateur inconnu"}</div>
+                          {login.userName && login.email && (
+                            <div className="text-xs text-muted-foreground">{login.email}</div>
+                          )}
+                        </td>
                         <td className="p-3 text-muted-foreground">{login.societyName}</td>
                         <td className="p-3">
                           <Badge variant={login.event === "LOGIN_FAILED" || login.event === "ACCOUNT_LOCKED" ? "destructive" : "outline"}>
