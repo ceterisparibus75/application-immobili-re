@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useSociety } from "@/providers/society-provider";
 
@@ -12,10 +12,26 @@ declare global {
 }
 
 const ZENDESK_KEY = process.env.NEXT_PUBLIC_ZENDESK_KEY;
+/** Même clé que le bandeau cookies et `ConsentAnalytics`. */
+const CONSENT_KEY = "cookie-consent";
+
+/** Le visiteur a-t-il accepté les cookies (bandeau) ? Suit les changements en direct. */
+export function useCookieConsentAccepted(): boolean {
+  const [accepted, setAccepted] = useState(false);
+  useEffect(() => {
+    const check = () => setAccepted(localStorage.getItem(CONSENT_KEY) === "accepted");
+    check();
+    window.addEventListener("cookie-consent-updated", check);
+    return () => window.removeEventListener("cookie-consent-updated", check);
+  }, []);
+  return accepted;
+}
 
 /**
  * Widget Zendesk Messaging.
  *
+ * - Chargé seulement après acceptation des cookies (le script Zendesk dépose
+ *   des cookies tiers) : sans consentement, aucune requête vers Zendesk.
  * - Sur les pages publiques : widget anonyme (pas de session).
  * - Dans l'application : identifie automatiquement l'utilisateur
  *   (nom, email, société) pour que le support ait le contexte.
@@ -24,10 +40,11 @@ export function ZendeskWidget() {
   const { data: session } = useSession();
   const { activeSociety } = useSociety();
   const identifiedRef = useRef(false);
+  const consented = useCookieConsentAccepted();
 
-  // 1. Charger le script Zendesk une seule fois
+  // 1. Charger le script Zendesk une seule fois, après consentement
   useEffect(() => {
-    if (!ZENDESK_KEY) return;
+    if (!ZENDESK_KEY || !consented) return;
     if (document.getElementById("ze-snippet")) return;
 
     // Pré-configuration avant chargement du script
@@ -49,11 +66,11 @@ export function ZendeskWidget() {
     script.src = `https://static.zdassets.com/ekr/snippet.js?key=${ZENDESK_KEY}`;
     script.async = true;
     document.head.appendChild(script);
-  }, []);
+  }, [consented]);
 
   // 2. Identifier l'utilisateur connecté auprès de Zendesk
   useEffect(() => {
-    if (!ZENDESK_KEY || !session?.user) return;
+    if (!ZENDESK_KEY || !consented || !session?.user) return;
 
     const identify = () => {
       if (!window.zE) return;
@@ -114,7 +131,7 @@ export function ZendeskWidget() {
         clearTimeout(timeout);
       };
     }
-  }, [session, activeSociety]);
+  }, [session, activeSociety, consented]);
 
   // Pas de clé = pas de widget
   if (!ZENDESK_KEY) return null;
