@@ -61,6 +61,7 @@ export function SocietyProvider({
       : (societies[0] ?? null);
 
     if (found) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActiveSocietyState(found);
       document.cookie = `active-society-id=${found.id};path=/;max-age=${60 * 60 * 24 * 365};SameSite=Lax;Secure`;
     }

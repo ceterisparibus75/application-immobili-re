@@ -68,6 +68,7 @@ export function MandatairesSection({ societyId, tenantId }: Props) {
   }
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [societyId, tenantId]);

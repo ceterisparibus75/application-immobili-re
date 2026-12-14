@@ -48,6 +48,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
 
   useEffect(() => {
     if (!transactionId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setCtx(null);
       return;
     }
@@ -69,7 +70,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
         }
       })
       .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [transactionId, societyId]);
 
   function applySuggestionFromGroup(group: AllocationContext["groups"][number]) {

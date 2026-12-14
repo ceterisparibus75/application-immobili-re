@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 import path from "path";
-import { withSentryConfig } from "@sentry/nextjs";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 const enableSentryBuildUploads =
   process.env.VERCEL === "1" || process.env.SENTRY_UPLOAD_SOURCE_MAPS === "true";
@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname),
   },
+  // unzipper (dépendance d'exceljs, forcé en 0.12.5 pour la faille Zip Slip) contient un
+  // require facultatif de « @aws-sdk/client-s3 » que Turbopack ne sait pas résoudre :
+  // chargé par Node à l'exécution plutôt qu'empaqueté.
+  serverExternalPackages: ["unzipper"],
   images: {
     formats: ["image/avif", "image/webp"],
     remotePatterns: [

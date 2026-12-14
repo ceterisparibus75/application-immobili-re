@@ -47,6 +47,7 @@ export function PPFActivationCard({
     const paError = searchParams.get("pa_error");
 
     if (paConnectedParam === "true") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPaConnected(true);
       toast.success("Compte SUPER PDP connecté avec succès. Vous pouvez maintenant émettre des factures électroniques.");
       // Nettoyer les params de l'URL

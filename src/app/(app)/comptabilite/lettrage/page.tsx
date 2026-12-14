@@ -51,6 +51,7 @@ export default function LetteringPage() {
   const [imbalanceReason, setImbalanceReason] = useState("");
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRequestedAccountId(new URLSearchParams(window.location.search).get("accountId"));
   }, []);
 

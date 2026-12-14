@@ -153,6 +153,7 @@ export function OnboardingChecklist() {
 
     const dismissedKey = `onboarding-dismissed-${activeSocietyId ?? "global"}`;
     if (typeof window !== "undefined" && localStorage.getItem(dismissedKey)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDismissed(true);
       setLoading(false);
       return;

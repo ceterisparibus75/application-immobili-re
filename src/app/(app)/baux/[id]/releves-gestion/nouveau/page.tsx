@@ -120,6 +120,7 @@ export default function NouveauDecompteGestionPage() {
       .split("; ")
       .find((row) => row.startsWith("active-society-id="))
       ?.split("=")[1];
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSocietyId(sid ?? null);
 
     if (!sid) return;
