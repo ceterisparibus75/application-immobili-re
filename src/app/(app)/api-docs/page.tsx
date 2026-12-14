@@ -48,7 +48,7 @@ export default async function ApiDocsPage() {
           API publique
         </h1>
         <p className="text-muted-foreground text-sm mt-1">
-          Intégrez MyGestia avec vos outils via notre API REST. Nécessite un plan Institutionnel.
+          Intégrez MyGestia avec vos outils via notre API REST. Nécessite l’offre Enterprise.
         </p>
       </div>
 

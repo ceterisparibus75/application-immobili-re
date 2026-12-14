@@ -110,7 +110,7 @@ export function TwoFactorSection({ twoFactorEnabled: initialEnabled, twoFactorRe
           <div className="flex items-start gap-3 rounded-md border border-blue-200 bg-blue-50 p-4">
             <Info className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
             <p className="text-sm text-blue-800">
-              L&apos;authentification à deux facteurs est obligatoire pour votre plan Institutionnel.
+              L&apos;authentification à deux facteurs est obligatoire pour votre offre Enterprise.
               {!enabled && " Veuillez l'activer pour continuer à utiliser l'application."}
             </p>
           </div>
