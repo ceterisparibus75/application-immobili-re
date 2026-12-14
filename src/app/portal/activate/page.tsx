@@ -85,6 +85,9 @@ export default function PortalActivatePage() {
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="123456"
                 maxLength={6}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
                 className="pl-9 text-center text-lg tracking-widest font-mono"
                 required
               />

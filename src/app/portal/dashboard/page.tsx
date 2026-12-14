@@ -3,7 +3,7 @@ import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Building2, FileText, Shield, AlertTriangle, UserCheck, Clock } from "lucide-react";
+import { Building2, FileText, Shield, AlertTriangle, UserCheck, Clock, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -50,12 +50,23 @@ export default async function PortalDashboardPage() {
     where: {
       tenantId: { in: tenantIds },
       societyId: portal.societyId,
-      status: { in: ["EN_ATTENTE", "EN_RETARD", "VALIDEE", "ENVOYEE"] },
-      invoiceType: { not: "QUITTANCE" },
+      status: { in: ["EN_ATTENTE", "EN_RETARD", "VALIDEE", "ENVOYEE", "RELANCEE", "PARTIELLEMENT_PAYE"] },
+      invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
+    },
+    select: {
+      id: true,
+      totalTTC: true,
+      dueDate: true,
+      payments: { select: { amount: true } },
     },
     orderBy: { dueDate: "asc" },
-    take: 10,
   });
+  // Restant dû = total TTC − paiements déjà reçus (paiements partiels déduits).
+  const amountDue = unpaidInvoices.reduce(
+    (sum, inv) => sum + Math.max(0, inv.totalTTC - inv.payments.reduce((paid, p) => paid + p.amount, 0)),
+    0
+  );
+  const nextDueDate = unpaidInvoices[0]?.dueDate ?? null;
 
   const firstTenant = tenants[0];
   const tenantName =
@@ -114,21 +125,46 @@ export default async function PortalDashboardPage() {
         </div>
       )}
 
-      {unpaidInvoices.length > 0 && (
-        <div className="rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/20 p-4 shadow-sm">
+      {/* Montant dû */}
+      <div
+        className={
+          amountDue > 0.005
+            ? "rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/20 p-4 shadow-sm"
+            : "rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-900/20 p-4 shadow-sm"
+        }
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400" />
+            {amountDue > 0.005 ? (
+              <AlertTriangle className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            )}
             <div>
-              <p className="text-sm font-medium text-red-800 dark:text-red-300">
-                {unpaidInvoices.length} facture{unpaidInvoices.length > 1 ? "s" : ""} en attente de règlement
-              </p>
-              <Link href="/portal/documents" className="text-xs text-red-700 dark:text-red-400 underline">
-                Voir les factures
-              </Link>
+              <p className="text-xs uppercase tracking-wider text-muted-foreground">Montant dû</p>
+              <p className="text-2xl font-bold tabular-nums">{formatCurrency(amountDue)}</p>
+              {amountDue > 0.005 ? (
+                <p className="text-xs text-red-700 dark:text-red-400">
+                  {unpaidInvoices.length} facture{unpaidInvoices.length > 1 ? "s" : ""} en attente de règlement
+                  {nextDueDate ? ` — prochaine échéance le ${formatDate(nextDueDate)}` : ""}
+                </p>
+              ) : (
+                <p className="text-xs text-emerald-700 dark:text-emerald-400">Vous êtes à jour de vos règlements.</p>
+              )}
             </div>
           </div>
+          <div className="flex flex-wrap gap-3 text-sm">
+            <Link href="/portal/paiements" className="font-medium text-primary underline-offset-4 hover:underline">
+              Historique des paiements
+            </Link>
+            {amountDue > 0.005 && (
+              <Link href="/portal/documents" className="font-medium text-primary underline-offset-4 hover:underline">
+                Voir les factures
+              </Link>
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Left column: Leases + Insurance */}
