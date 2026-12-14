@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { requireSocietyAccess } from "@/lib/permissions";
@@ -38,7 +38,7 @@ const LINE_STATUS_ICON: Record<string, { icon: typeof CheckCircle; color: string
 export default async function DecompteGestionDetailPage({ params }: Props) {
   const { statementId } = await params;
 
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();

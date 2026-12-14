@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { detectOverAllocatedTransactions } from "@/actions/bank-repair";
@@ -18,7 +18,7 @@ export const metadata = { title: "Réparation paiements" };
 export const dynamic = "force-dynamic";
 
 export default async function ReparationPaiementsPage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const headersList = await headers();

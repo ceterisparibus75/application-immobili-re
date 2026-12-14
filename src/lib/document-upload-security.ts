@@ -1,3 +1,5 @@
+import { isSafeStoragePath } from "@/lib/storage-paths";
+
 // ── Logos ────────────────────────────────────────────────────────────────────
 
 export const ALLOWED_LOGO_MIME_TYPES = [
@@ -161,7 +163,9 @@ export function sanitizeDocumentStorageFolder(rawFolder: string | null | undefin
 }
 
 export function isDocumentStoragePathForSociety(storagePath: string, societyId: string): boolean {
-  const normalized = storagePath.replace(/\\/g, "/");
+  // Chemin transmis tel quel au stockage : « % », antislash, « ? », « # »… refusés.
+  if (!isSafeStoragePath(storagePath)) return false;
+  const normalized = storagePath;
   const prefix = `documents/${societyId}/`;
   if (!normalized.startsWith(prefix)) return false;
   const segments = normalized.split("/");

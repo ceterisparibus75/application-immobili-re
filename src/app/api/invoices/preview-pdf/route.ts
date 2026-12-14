@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { env } from "@/lib/env";
@@ -71,7 +71,7 @@ async function readEntry(token: string): Promise<CacheEntry | null> {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id)
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id)
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 

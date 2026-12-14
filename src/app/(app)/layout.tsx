@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { isHalfLoggedSession } from "@/lib/auth-jwt";
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { getSocieties } from "@/actions/society";
@@ -44,6 +45,10 @@ export default async function AppLayout({
   const session = await auth();
   if (!session?.user) {
     redirect("/login");
+  }
+  // Session à moitié ouverte (second facteur en attente) : aucune page de l'espace.
+  if (isHalfLoggedSession(session)) {
+    redirect("/login/two-factor");
   }
 
   // Verifier si le 2FA est obligatoire (plan Enterprise) mais pas encore active

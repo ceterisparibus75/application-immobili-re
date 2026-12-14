@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
@@ -73,7 +73,7 @@ export default async function StatementDetailPage({
   params: Promise<{ id: string; statementId: string }>;
 }) {
   const { id, statementId } = await params;
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();

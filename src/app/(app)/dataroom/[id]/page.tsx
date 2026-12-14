@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { getDataroom } from "@/actions/dataroom";
@@ -7,7 +7,7 @@ import { DataroomDetail } from "../_components/dataroom-detail";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function DataroomDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const cookieStore = await cookies();

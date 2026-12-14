@@ -9,15 +9,48 @@
 
 type StoragePathContext = { societyId: string; userId: string };
 
-/** Refuse les chemins vides, absolus, avec traversée, octet nul ou barre oblique inverse. */
+/**
+ * Caractères interdits dans un chemin de stockage : `%` (storage-js insère le chemin
+ * tel quel dans l'URL, et `%2e%2e` y serait résolu en `..`), antislash (traité comme
+ * `/` par l'analyseur d'URL), `?` et `#` (couperaient le chemin), caractères de contrôle.
+ */
+const FORBIDDEN_STORAGE_PATH_CHARS = /[%\\?#\u0000-\u001f\u007f]/;
+
+/**
+ * Refuse les chemins vides, absolus, avec traversée (`.`, `..`, segment vide),
+ * encodage `%`, antislash, `?`, `#` ou caractère de contrôle.
+ */
 export function isSafeStoragePath(storagePath: unknown): storagePath is string {
   if (typeof storagePath !== "string" || storagePath.length === 0 || storagePath.length > 512) {
     return false;
   }
-  if (storagePath.startsWith("/") || storagePath.includes("\\") || storagePath.includes("\0")) {
+  if (storagePath.startsWith("/") || FORBIDDEN_STORAGE_PATH_CHARS.test(storagePath)) {
     return false;
   }
   return storagePath.split("/").every((segment) => segment !== ".." && segment !== "." && segment !== "");
+}
+
+/**
+ * Normalise le chemin demandé à /api/storage/view (paramètre `path`, déjà décodé une
+ * fois par l'analyse de l'URL) : décode les encodages supplémentaires éventuels
+ * (liens doublement encodés), au plus 3 fois, puis refuse tout ce qui n'est pas un
+ * chemin sûr — en particulier tout `%` restant. Le chemin renvoyé est exactement
+ * celui à contrôler (propriété) ET à transmettre au stockage.
+ */
+export function normalizeRequestedStoragePath(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let current = raw.trim();
+  for (let i = 0; i < 3 && current.includes("%"); i++) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return null;
+    }
+    if (decoded === current) break;
+    current = decoded;
+  }
+  return isSafeStoragePath(current) ? current : null;
 }
 
 /**
