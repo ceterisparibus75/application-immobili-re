@@ -139,6 +139,9 @@ export async function getContactById(societyId: string, contactId: string) {
 }
 
 
+const ROLES_INVITATION_CONTACT = ["ADMIN_SOCIETE", "GESTIONNAIRE", "COMPTABLE", "LECTURE"] as const;
+type RoleInvitationContact = (typeof ROLES_INVITATION_CONTACT)[number];
+
 export async function inviteContactAsUser(
   societyId: string,
   contactId: string,
@@ -146,6 +149,13 @@ export async function inviteContactAsUser(
 ): Promise<ActionResult<{ userId: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+
+    // Rôle contrôlé côté serveur (14/12/2026) : l'action est appelable directement, un rôle
+    // hors liste (SUPER_ADMIN notamment) donnait l'accès super-administrateur à la plateforme.
+    if (!ROLES_INVITATION_CONTACT.includes(role as RoleInvitationContact)) {
+      return { success: false, error: "Rôle non autorisé pour une invitation" };
+    }
+    const roleInvite = role as RoleInvitationContact;
 
     // Récupérer le contact
     const contact = await prisma.contact.findFirst({
@@ -168,7 +178,7 @@ export async function inviteContactAsUser(
       }
       // L'associer à la société
       await prisma.userSociety.create({
-        data: { userId: existing.id, societyId, role: role as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE" },
+        data: { userId: existing.id, societyId, role: roleInvite },
       });
       await createAuditLog({
         societyId,
@@ -197,7 +207,7 @@ export async function inviteContactAsUser(
 
     // L'associer à la société
     await prisma.userSociety.create({
-      data: { userId: user.id, societyId, role: role as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE" },
+      data: { userId: user.id, societyId, role: roleInvite },
     });
 
     // Envoyer l'email d'invitation

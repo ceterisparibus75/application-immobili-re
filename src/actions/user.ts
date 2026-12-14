@@ -190,6 +190,24 @@ export async function resendInvitation(
   }
 }
 
+/**
+ * Cloisonnement entre clients (14/12/2026) : hors super-administrateur, un administrateur ne voit
+ * et ne rattache que des utilisateurs déjà membres d'une société qu'il administre. Auparavant la
+ * liste exposait les noms et courriels de tous les utilisateurs actifs de la plateforme.
+ */
+async function utilisateursVisiblesPourAdmin(adminUserId: string): Promise<Set<string> | "tous"> {
+  const adminships = await prisma.userSociety.findMany({
+    where: { userId: adminUserId, role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] } },
+    select: { societyId: true, role: true },
+  });
+  if (adminships.some((m) => m.role === "SUPER_ADMIN")) return "tous";
+  const membres = await prisma.userSociety.findMany({
+    where: { societyId: { in: adminships.map((m) => m.societyId) } },
+    select: { userId: true },
+  });
+  return new Set(membres.map((m) => m.userId));
+}
+
 export async function assignUserToSociety(
   input: AssignUserToSocietyInput
 ): Promise<ActionResult> {
@@ -218,6 +236,12 @@ export async function assignUserToSociety(
       await requireSuperAdmin(context.userId);
     }
 
+    // Seuls des utilisateurs déjà membres d'une société administrée par l'appelant (hors super-admin)
+    const visibles = await utilisateursVisiblesPourAdmin(context.userId);
+    if (visibles !== "tous" && !visibles.has(userId)) {
+      return { success: false, error: "Utilisateur introuvable" };
+    }
+
     const [existingMembership, targetUser] = await Promise.all([
       prisma.userSociety.findUnique({
         where: {
@@ -230,6 +254,11 @@ export async function assignUserToSociety(
         select: { email: true, name: true, firstName: true },
       }),
     ]);
+
+    // Le rôle d'un super-administrateur ne se modifie que par un super-administrateur
+    if (existingMembership?.role === "SUPER_ADMIN") {
+      await requireSuperAdmin(context.userId);
+    }
 
     await prisma.userSociety.upsert({
       where: {
@@ -279,6 +308,16 @@ export async function removeUserFromSociety(
     // Empêcher de se retirer soi-même
     if (userId === context.userId) {
       return { success: false, error: "Vous ne pouvez pas vous retirer vous-même" };
+    }
+
+    // Un super-administrateur ne se retire que par un super-administrateur
+    const cible = await prisma.userSociety.findUnique({
+      where: { userId_societyId: { userId, societyId } },
+      select: { role: true },
+    });
+    if (!cible) return { success: false, error: "Utilisateur non membre de cette société" };
+    if (cible.role === "SUPER_ADMIN") {
+      await requireSuperAdmin(context.userId);
     }
 
     await prisma.userSociety.delete({
@@ -404,7 +443,9 @@ export async function changePassword(
 }
 
 export async function getUsersNotInSociety(societyId: string) {
-  if (!(await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE"))) return [];
+  const context = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  if (!context) return [];
+  const visibles = await utilisateursVisiblesPourAdmin(context.userId);
 
   // Récupérer tous les userId déjà dans la société
   const existing = await prisma.userSociety.findMany({
@@ -416,7 +457,7 @@ export async function getUsersNotInSociety(societyId: string) {
   return prisma.user.findMany({
     where: {
       isActive: true,
-      id: { notIn: existingIds },
+      id: visibles === "tous" ? { notIn: existingIds } : { notIn: existingIds, in: [...visibles] },
     },
     select: {
       id: true,
