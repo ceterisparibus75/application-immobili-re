@@ -46,7 +46,8 @@ vi.mock("@/lib/chorus-pro-client", () => ({
 vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(),
 }));
-vi.mock("@/lib/einvoice-generator", () => ({
+vi.mock("@/lib/einvoice-generator", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/einvoice-generator")>()),
   generateFacturXml,
 }));
 vi.mock("@/lib/pa-oauth", () => ({
@@ -164,8 +165,8 @@ describe("einvoicing actions", () => {
       periodStart: null,
       periodEnd: null,
       totalHT: 1000,
-      totalVAT: 0,
-      totalTTC: 1000,
+      totalVAT: 200,
+      totalTTC: 1200,
       society: {
         name: "SCI Atlas",
         addressLine1: "1 rue de Lyon",
@@ -189,11 +190,12 @@ describe("einvoicing actions", () => {
         {
           label: "Loyer avril",
           totalHT: 1000,
-          vatRate: 0,
-          totalTTC: 1000,
+          vatRate: 20,
+          totalTTC: 1200,
         },
       ],
-      lease: null,
+      lease: { leaseType: "COMMERCIAL_369" },
+      creditNoteFor: null,
     } as never);
 
     const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
@@ -202,6 +204,14 @@ describe("einvoicing actions", () => {
       success: true,
       data: { flowId: "flow-456" },
     });
+    // Données réglementaires transmises au générateur (SIREN acheteur, type de bail)
+    expect(generateFacturXml).toHaveBeenCalledWith(
+      expect.objectContaining({
+        buyer: expect.objectContaining({ siren: "987654321" }),
+        leaseType: "COMMERCIAL_369",
+        vatOnDebits: false,
+      })
+    );
     expect(generateFacturXml).toHaveBeenCalled();
     expect(paClient.submitInvoice).toHaveBeenCalledWith(
       expect.any(Buffer),
@@ -963,7 +973,7 @@ describe("einvoicing actions", () => {
         companyName: "Buyer Corp", firstName: null, lastName: null,
         companyAddress: "10 av", personalAddress: null,
       },
-      lines: [{ label: "Loyer", totalHT: 1000, vatRate: 0, totalTTC: 1000 }],
+      lines: [{ label: "Loyer", totalHT: 1000, vatRate: 20, totalTTC: 1200 }],
       lease: null,
     } as never);
     getPAClient.mockReturnValue({
@@ -1267,20 +1277,18 @@ describe("einvoicing actions", () => {
 
   // --- submitInvoice — PERSONNE_PHYSIQUE (B37-B44, B50-B51) ---
 
-  it("submitInvoice construit le nom via firstName/lastName pour PERSONNE_PHYSIQUE avec noms null (B37/B39-B43/B44/B50/B51 arm1)", async () => {
+  it("submitInvoice refuse un locataire particulier sans SIREN (plus de SIREN fictif 000000000)", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
-    const paClient = {
-      submitInvoice: vi.fn().mockResolvedValue({ flowId: "flow-physique-null" }),
-    };
+    const paClient = { submitInvoice: vi.fn() };
     getPAClient.mockReturnValue(paClient);
     prismaMock.invoice.findFirst.mockResolvedValue({
       id: INVOICE_ID,
       invoiceNumber: "F-2026-phys",
-      invoiceType: "LOYER",
+      invoiceType: "APPEL_LOYER",
       issueDate: new Date("2026-04-01"),
       dueDate: new Date("2026-04-10"),
       periodStart: null, periodEnd: null,
-      totalHT: 900, totalVAT: 0, totalTTC: 900,
+      totalHT: 900, totalVAT: 180, totalTTC: 1080,
       society: {
         name: "SCI Atlas", addressLine1: "1 rue", postalCode: "75001",
         city: "Paris", country: "FR", vatNumber: null,
@@ -1288,25 +1296,21 @@ describe("einvoicing actions", () => {
       },
       tenant: {
         entityType: "PERSONNE_PHYSIQUE",
-        siret: null, companyName: null,
+        siret: null, companyName: null, autoEntrepreneurSiret: null,
         firstName: null, lastName: null,
         companyAddress: null, personalAddress: null,
       },
-      lines: [{ label: "Loyer", totalHT: 900, vatRate: 0, totalTTC: 900 }],
+      lines: [{ label: "Loyer", totalHT: 900, vatRate: 20, totalTTC: 1080 }],
       lease: null,
     } as never);
 
     const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
-    expect(result.success).toBe(true);
-    // tenantName = "---" (both null), tenantSiret = undefined → buyer.siren = "000000000"
-    expect(paClient.submitInvoice).toHaveBeenCalledWith(
-      expect.any(Buffer),
-      expect.objectContaining({ buyer: expect.objectContaining({ siren: "000000000" }) }),
-      undefined
-    );
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("SIREN");
+    expect(paClient.submitInvoice).not.toHaveBeenCalled();
   });
 
-  it("submitInvoice construit le nom via firstName/lastName pour PERSONNE_PHYSIQUE avec vrais noms (B41/B42/B43 arm0)", async () => {
+  it("submitInvoice construit le nom via firstName/lastName pour PERSONNE_PHYSIQUE entrepreneur individuel : SIREN tiré du SIRET d'auto-entrepreneur", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
     const paClient = {
       submitInvoice: vi.fn().mockResolvedValue({ flowId: "flow-physique-name" }),
@@ -1319,7 +1323,7 @@ describe("einvoicing actions", () => {
       issueDate: new Date("2026-04-01"),
       dueDate: new Date("2026-04-10"),
       periodStart: null, periodEnd: null,
-      totalHT: 800, totalVAT: 0, totalTTC: 800,
+      totalHT: 800, totalVAT: 160, totalTTC: 960,
       society: {
         name: "SCI Atlas", addressLine1: "1 rue", postalCode: "75001",
         city: "Paris", country: "FR", vatNumber: null,
@@ -1327,32 +1331,37 @@ describe("einvoicing actions", () => {
       },
       tenant: {
         entityType: "PERSONNE_PHYSIQUE",
-        siret: null, companyName: null,
+        siret: null, companyName: null, autoEntrepreneurSiret: "55512345600019",
         firstName: "Jean", lastName: "Dupont",
         companyAddress: null, personalAddress: "5 rue du Parc",
       },
-      lines: [{ label: "Loyer", totalHT: 800, vatRate: 0, totalTTC: 800 }],
+      lines: [{ label: "Loyer", totalHT: 800, vatRate: 20, totalTTC: 960 }],
       lease: null,
     } as never);
 
     const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
     expect(result.success).toBe(true);
+    expect(paClient.submitInvoice).toHaveBeenCalledWith(
+      expect.any(Buffer),
+      expect.objectContaining({
+        buyer: expect.objectContaining({ siren: "555123456", siret: "55512345600019", name: "Jean Dupont" }),
+      }),
+      undefined
+    );
   });
 
-  it("submitInvoice utilise '---' si companyName est null pour PERSONNE_MORALE (B38/B40 arm1)", async () => {
+  it("submitInvoice refuse une société locataire dont le SIRET n'est pas renseigné", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
-    const paClient = {
-      submitInvoice: vi.fn().mockResolvedValue({ flowId: "flow-morale-null" }),
-    };
+    const paClient = { submitInvoice: vi.fn() };
     getPAClient.mockReturnValue(paClient);
     prismaMock.invoice.findFirst.mockResolvedValue({
       id: INVOICE_ID,
       invoiceNumber: "F-2026-morale-null",
-      invoiceType: "LOYER",
+      invoiceType: "APPEL_LOYER",
       issueDate: new Date("2026-04-01"),
       dueDate: new Date("2026-04-10"),
       periodStart: null, periodEnd: null,
-      totalHT: 700, totalVAT: 0, totalTTC: 700,
+      totalHT: 700, totalVAT: 140, totalTTC: 840,
       society: {
         name: "SCI Atlas", addressLine1: "1 rue", postalCode: "75001",
         city: "Paris", country: "FR", vatNumber: null,
@@ -1360,22 +1369,100 @@ describe("einvoicing actions", () => {
       },
       tenant: {
         entityType: "PERSONNE_MORALE",
-        siret: null, companyName: null, // siret null → tenantSiret=undefined (B38 arm1)
+        siret: null, siren: null, companyName: null,
         firstName: null, lastName: null,
         companyAddress: null, personalAddress: null,
       },
-      lines: [{ label: "Loyer", totalHT: 700, vatRate: 0, totalTTC: 700 }],
+      lines: [{ label: "Loyer", totalHT: 700, vatRate: 20, totalTTC: 840 }],
       lease: null,
     } as never);
 
     const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("SIREN");
+    expect(paClient.submitInvoice).not.toHaveBeenCalled();
+  });
+
+  it("submitInvoice refuse une facture entièrement exonérée (hors champ, art. 261 D du CGI)", async () => {
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
+    const paClient = { submitInvoice: vi.fn() };
+    getPAClient.mockReturnValue(paClient);
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID, invoiceNumber: "F-2026-exo", invoiceType: "APPEL_LOYER",
+      issueDate: new Date("2026-04-01"), dueDate: new Date("2026-04-10"),
+      periodStart: null, periodEnd: null, totalHT: 700, totalVAT: 0, totalTTC: 700,
+      society: { name: "SCI", siret: "12345678901234", vatRegime: "TVA" },
+      tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011", companyName: "Corp" },
+      lines: [{ label: "Loyer", totalHT: 700, vatRate: 0, totalTTC: 700 }],
+      lease: { leaseType: "HABITATION" },
+    } as never);
+
+    const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("261 D");
+    expect(paClient.submitInvoice).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["QUITTANCE", "quittance"],
+    ["DEPOT_DE_GARANTIE", "dépôt de garantie"],
+  ])("submitInvoice refuse un document %s", async (invoiceType, wording) => {
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
+    const paClient = { submitInvoice: vi.fn() };
+    getPAClient.mockReturnValue(paClient);
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID, invoiceNumber: "Q-1", invoiceType,
+      society: { name: "SCI", siret: "12345678901234" },
+      tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011" },
+      lines: [{ label: "x", totalHT: 100, vatRate: 20, totalTTC: 120 }],
+    } as never);
+
+    const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.error?.toLowerCase()).toContain(wording);
+    expect(paClient.submitInvoice).not.toHaveBeenCalled();
+  });
+
+  it("submitInvoice transmet la facture d'origine d'un avoir (BT-25 / BT-26)", async () => {
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
+    const paClient = { submitInvoice: vi.fn().mockResolvedValue({ flowId: "flow-avoir" }) };
+    getPAClient.mockReturnValue(paClient);
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID, invoiceNumber: "SCIAV-2026-0001", invoiceType: "AVOIR",
+      issueDate: new Date("2026-05-02"), dueDate: new Date("2026-05-02"),
+      periodStart: null, periodEnd: null, totalHT: -1000, totalVAT: -200, totalTTC: -1200,
+      society: { name: "SCI", siret: "12345678901234", vatRegime: "TVA" },
+      tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011", companyName: "Corp" },
+      lines: [{ label: "Annulation", totalHT: -1000, vatRate: 20, totalTTC: -1200 }],
+      lease: { leaseType: "COMMERCIAL_369" },
+      creditNoteFor: { invoiceNumber: "SCI-2026-0010", issueDate: new Date("2026-04-01T00:00:00.000Z") },
+    } as never);
+
+    const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
     expect(result.success).toBe(true);
-    // tenantName = "---" (companyName null), tenantSiret = undefined → siren = "000000000"
-    expect(paClient.submitInvoice).toHaveBeenCalledWith(
-      expect.any(Buffer),
-      expect.objectContaining({ buyer: expect.objectContaining({ siren: "000000000", siret: undefined }) }),
-      undefined
+    expect(generateFacturXml).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isAvoir: true,
+        precedingInvoice: { number: "SCI-2026-0010", issueDate: "2026-04-01T00:00:00.000Z" },
+      })
     );
+  });
+
+  it("submitInvoice refuse un avoir sans facture d'origine ni période", async () => {
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
+    getPAClient.mockReturnValue({ submitInvoice: vi.fn() });
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID, invoiceNumber: "SCIAV-2026-0002", invoiceType: "AVOIR",
+      periodStart: null, periodEnd: null,
+      society: { name: "SCI", siret: "12345678901234", vatRegime: "TVA" },
+      tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011" },
+      lines: [{ label: "Annulation", totalHT: -100, vatRate: 20, totalTTC: -120 }],
+      creditNoteFor: null,
+    } as never);
+
+    const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("facture qu'il annule");
   });
 
   it("submitInvoice gère un email de société null (B48 arm1)", async () => {
@@ -1391,7 +1478,7 @@ describe("einvoicing actions", () => {
       issueDate: new Date("2026-04-01"),
       dueDate: new Date("2026-04-10"),
       periodStart: null, periodEnd: null,
-      totalHT: 600, totalVAT: 0, totalTTC: 600,
+      totalHT: 600, totalVAT: 120, totalTTC: 720,
       society: {
         name: "SCI B", addressLine1: "2 rue", postalCode: "75002",
         city: "Paris", country: "FR", vatNumber: null,
@@ -1403,7 +1490,7 @@ describe("einvoicing actions", () => {
         companyName: "Buyer", firstName: null, lastName: null,
         companyAddress: "10 av", personalAddress: null,
       },
-      lines: [{ label: "Loyer", totalHT: 600, vatRate: 0, totalTTC: 600 }],
+      lines: [{ label: "Loyer", totalHT: 600, vatRate: 20, totalTTC: 720 }],
       lease: null,
     } as never);
 

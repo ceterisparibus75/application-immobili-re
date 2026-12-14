@@ -10,7 +10,7 @@ const mockEnv = vi.hoisted(() => ({
 
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
-import { isEInvoicingConfigured } from "./pa-client";
+import { isEInvoicingConfigured, mapStatusToSuperPdp } from "./pa-client";
 
 describe("isEInvoicingConfigured", () => {
   beforeEach(() => {
@@ -56,5 +56,32 @@ describe("isEInvoicingConfigured", () => {
     mockEnv.PA_API_BASE_URL = "https://api.pa.example.com";
     mockEnv.PA_OAUTH_AUTHORIZE_URL = "https://auth.pa.example.com/authorize";
     expect(isEInvoicingConfigured()).toBe(true);
+  });
+});
+
+describe("mapStatusToSuperPdp — codes du cycle de vie (XP Z12-012)", () => {
+  it("accuser réception d'une facture reçue n'émet pas « Encaissée » (212) mais « Prise en charge » (204)", () => {
+    expect(mapStatusToSuperPdp("RECUE")).toBe("fr:204");
+  });
+
+  it.each([
+    ["DEPOSEE", "fr:200"],
+    ["VALIDEE", "fr:205"],
+    ["REFUSEE", "fr:210"],
+    ["EN_COURS_DE_PAIEMENT", "fr:211"],
+    ["PAYEE", "fr:212"],
+    ["REJETEE", "fr:213"],
+  ] as const)("%s → %s", (status, code) => {
+    expect(mapStatusToSuperPdp(status)).toBe(code);
+  });
+
+  it("n'utilise que des codes de la norme (200 à 213)", () => {
+    const statuses = [
+      "DEPOSEE", "EN_COURS_TRAITEMENT", "VALIDEE", "REJETEE", "TRANSMISE", "MISE_A_DISPOSITION",
+      "RECUE", "REFUSEE", "EN_COURS_DE_PAIEMENT", "PAYEE", "ABANDONNER",
+    ] as const;
+    for (const status of statuses) {
+      expect(mapStatusToSuperPdp(status)).toMatch(/^fr:2(0\d|1[0-3])$/);
+    }
   });
 });
