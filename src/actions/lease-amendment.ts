@@ -4,12 +4,43 @@ import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import type { ActionResult } from "@/actions/society";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { assertLotsInSociety } from "@/lib/society-ownership";
+
+const idSchema = z.string().trim().min(1, "Identifiant invalide").max(64, "Identifiant invalide");
+
+const createLeaseAmendmentSchema = z.object({
+  leaseId: idSchema,
+  effectiveDate: z
+    .string()
+    .min(1, "Date d'effet obligatoire")
+    .refine((v) => !Number.isNaN(new Date(v).getTime()), "Date d'effet invalide"),
+  description: z.string().trim().min(1, "Description obligatoire").max(5000, "Description trop longue"),
+  amendmentType: z.enum([
+    "RENOUVELLEMENT",
+    "AVENANT_LOYER",
+    "AVENANT_DUREE",
+    "AVENANT_DIVERS",
+    "AVENANT_LOT",
+    "RESILIATION",
+  ], { errorMap: () => ({ message: "Type d'avenant invalide" }) }),
+  newRentHT: z.number().finite().positive("Le loyer doit être positif").optional(),
+  newEndDate: z
+    .string()
+    .refine((v) => !Number.isNaN(new Date(v).getTime()), "Date de fin invalide")
+    .optional(),
+  otherChanges: z.record(z.unknown()).optional(),
+  documentId: idSchema.optional(),
+  lotsToAdd: z.array(idSchema).max(200, "Trop de lots").optional(),
+  lotsToRemove: z.array(idSchema).max(200, "Trop de lots").optional(),
+  newPrimaryLotId: idSchema.optional(),
+});
 
 /**
  * Cree un avenant pour un bail existant.
@@ -33,6 +64,12 @@ export async function createLeaseAmendment(
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
+    const parsed = createLeaseAmendmentSchema.safeParse(input);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+    }
+    input = parsed.data;
+
     const lease = await prisma.lease.findFirst({
       where: { id: input.leaseId, societyId },
       include: {
@@ -41,6 +78,22 @@ export async function createLeaseAmendment(
       },
     });
     if (!lease) return { success: false, error: "Bail introuvable" };
+
+    // Anti-IDOR : tout lot cité doit appartenir à la société (lot → immeuble → société).
+    await assertLotsInSociety(societyId, [
+      ...(input.lotsToAdd ?? []),
+      ...(input.lotsToRemove ?? []),
+      input.newPrimaryLotId,
+    ]);
+
+    const leaseLotIds = new Set((lease.leaseLots ?? []).map((l) => l.lotId));
+    if (
+      input.newPrimaryLotId &&
+      !leaseLotIds.has(input.newPrimaryLotId) &&
+      !(input.lotsToAdd ?? []).includes(input.newPrimaryLotId)
+    ) {
+      return { success: false, error: "Le nouveau lot principal doit être rattaché au bail" };
+    }
 
     if (input.documentId) {
       const doc = await prisma.document.findFirst({
@@ -89,7 +142,8 @@ export async function createLeaseAmendment(
       if (input.lotsToRemove && input.lotsToRemove.length > 0) {
         for (const lotId of input.lotsToRemove) {
           const ll = lease.leaseLots.find((l) => l.lotId === lotId);
-          if (ll?.isPrimary) continue; // securite : ne pas retirer le lot principal
+          if (!ll) continue; // lot non rattaché à ce bail : rien à retirer
+          if (ll.isPrimary) continue; // securite : ne pas retirer le lot principal
           await tx.leaseLot.deleteMany({
             where: { leaseId: input.leaseId, lotId },
           });

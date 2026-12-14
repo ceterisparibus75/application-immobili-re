@@ -16,6 +16,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/email";
+import { assertUserMemberOfSociety } from "@/lib/society-ownership";
 
 export type WorkflowContext = {
   societyId: string;
@@ -71,6 +72,12 @@ async function handleSendNotification(
   const targetUserId = config.targetUserId
     ? String(config.targetUserId)
     : null;
+
+  // Anti-IDOR : un destinataire explicite doit être membre de la société du
+  // workflow (sinon un workflow pourrait écrire dans la boîte d'un autre client).
+  if (targetUserId) {
+    await assertUserMemberOfSociety(ctx.societyId, targetUserId);
+  }
 
   const targets = targetUserId
     ? [{ userId: targetUserId }]

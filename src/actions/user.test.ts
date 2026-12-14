@@ -1294,3 +1294,69 @@ describe("rôles : cloisonnement et protection des super-administrateurs", () =>
     );
   });
 });
+
+// ── Cloisonnement toggleEmailCopy / resetModulePermissions ──────────
+
+describe("toggleEmailCopy — cible hors société ou SUPER_ADMIN", () => {
+  it("refuse de modifier un utilisateur qui n'est pas membre de la société", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.userSociety.findUnique
+      .mockResolvedValueOnce({ userId: "user-1", societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" } as never)
+      .mockResolvedValueOnce(null as never);
+
+    const result = await toggleEmailCopy(USER_ID, SOCIETY_ID, true);
+
+    expect(result).toEqual({ success: false, error: "Utilisateur non membre de cette société" });
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse qu'un ADMIN_SOCIETE modifie un SUPER_ADMIN", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.userSociety.findUnique
+      .mockResolvedValueOnce({ userId: "user-1", societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" } as never)
+      .mockResolvedValueOnce({ role: "SUPER_ADMIN" } as never);
+
+    const result = await toggleEmailCopy(USER_ID, SOCIETY_ID, true);
+
+    expect(result).toEqual({ success: false, error: "Accès refusé" });
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("permet à un admin de modifier un membre de sa société", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.userSociety.findUnique
+      .mockResolvedValueOnce({ userId: "user-1", societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" } as never)
+      .mockResolvedValueOnce({ role: "GESTIONNAIRE" } as never);
+
+    const result = await toggleEmailCopy(USER_ID, SOCIETY_ID, false);
+
+    expect(result).toEqual({ success: true });
+    expect(prismaMock.userSociety.findUnique).toHaveBeenLastCalledWith({
+      where: { userId_societyId: { userId: USER_ID, societyId: SOCIETY_ID } },
+      select: { role: true },
+    });
+  });
+});
+
+describe("resetModulePermissions — garde-fous", () => {
+  it("refuse la réinitialisation de ses propres permissions", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    const r = await resetModulePermissions("user-1", SOCIETY_ID);
+    expect(r).toEqual({ success: false, error: "Vous ne pouvez pas réinitialiser vos propres permissions" });
+    expect(prismaMock.userSociety.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse qu'un ADMIN_SOCIETE réinitialise les permissions d'un SUPER_ADMIN", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.userSociety.findUnique
+      .mockResolvedValueOnce({ userId: "user-1", societyId: SOCIETY_ID, role: "ADMIN_SOCIETE", modulePermissions: null } as never)
+      .mockResolvedValueOnce({ userId: USER_ID, societyId: SOCIETY_ID, role: "SUPER_ADMIN", modulePermissions: null } as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ role: "ADMIN_SOCIETE" }] as never);
+
+    const r = await resetModulePermissions(USER_ID, SOCIETY_ID);
+
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/super administrateurs/);
+    expect(prismaMock.userSociety.update).not.toHaveBeenCalled();
+  });
+});

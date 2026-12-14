@@ -1,4 +1,4 @@
-import { getPortalSession } from "@/lib/portal-auth";
+import { getPortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import Link from "next/link";
 import {
@@ -107,9 +107,10 @@ export default async function PortalLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await getPortalSession();
+  // Session valide ET accès portail actif (une session révoquée n'affiche plus l'espace).
+  const portal = await getPortalTenant();
 
-  if (!session) {
+  if (!portal) {
     return (
       <html lang="fr" suppressHydrationWarning>
         <body className="min-h-screen bg-background font-sans antialiased">
@@ -131,7 +132,7 @@ export default async function PortalLayout({
   }
 
   const tenant = await prisma.tenant.findFirst({
-    where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
+    where: { id: portal.tenantId, societyId: portal.societyId },
     select: {
       entityType: true,
       companyName: true,

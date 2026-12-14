@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
+import { assertBuildingInSociety } from "@/lib/society-ownership";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -19,6 +20,22 @@ import {
   type AmortizationInput,
 } from "@/actions/loan-shared";
 
+/** Retourne un message d'erreur si l'immeuble n'appartient pas à la société. */
+async function checkLoanBuilding(societyId: string, buildingId: string | null | undefined): Promise<string | null> {
+  try {
+    await assertBuildingInSociety(societyId, buildingId);
+    return null;
+  } catch (error) {
+    if (error instanceof ForbiddenError) return error.message;
+    throw error;
+  }
+}
+
+/** Le PDF doit avoir été déposé via /api/storage/signed-upload pour cette société. */
+function isSocietyDocumentPath(societyId: string, storagePath: string): boolean {
+  return storagePath.startsWith(`documents/${societyId}/`) && !storagePath.includes("..");
+}
+
 export async function createLoanFromPdf(
   societyId: string,
   data: unknown,
@@ -33,6 +50,14 @@ export async function createLoanFromPdf(
     }
 
     const d = parsed.data;
+
+    // Anti-IDOR : immeuble de la société, PDF déposé dans l'espace de stockage de la société.
+    const ownershipError = await checkLoanBuilding(societyId, d.buildingId);
+    if (ownershipError) return { error: ownershipError };
+    if (pdfDoc && !isSocietyDocumentPath(societyId, pdfDoc.storagePath)) {
+      return { error: "Fichier PDF invalide" };
+    }
+
     const startDate = new Date(d.startDate);
     const endDate = new Date(startDate);
     endDate.setMonth(endDate.getMonth() + d.durationMonths);
@@ -118,6 +143,10 @@ export async function createLoan(societyId: string, data: unknown) {
     }
 
     const d = parsed.data;
+
+    // Anti-IDOR : l'immeuble rattaché doit appartenir à la société.
+    const ownershipError = await checkLoanBuilding(societyId, d.buildingId);
+    if (ownershipError) return { error: ownershipError };
     const startDate = new Date(d.startDate);
     const endDate = new Date(startDate);
     endDate.setMonth(endDate.getMonth() + d.durationMonths);

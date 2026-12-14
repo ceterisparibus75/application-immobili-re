@@ -38,7 +38,7 @@ describe("GET /api/portal/quittances/archive", () => {
 
   it("retourne 503 si Supabase n'est pas configure", async () => {
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
-    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([]);
 
     const response = await GET(getRequest());
@@ -47,7 +47,7 @@ describe("GET /api/portal/quittances/archive", () => {
   });
 
   it("retourne un zip vide si le locataire n'a aucune quittance avec fichier", async () => {
-    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([]);
 
     const response = await GET(getRequest());
@@ -59,7 +59,7 @@ describe("GET /api/portal/quittances/archive", () => {
   });
 
   it("retourne un zip avec les PDFs des quittances ayant un fileUrl", async () => {
-    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: "invoices/2024/QUI-001.pdf", issueDate: new Date("2024-01-01") },
       { id: "inv-2", invoiceNumber: "QUI-2024-002", fileUrl: "invoices/2024/QUI-002.pdf", issueDate: new Date("2024-02-01") },
@@ -78,7 +78,7 @@ describe("GET /api/portal/quittances/archive", () => {
   });
 
   it("ignore les quittances dont le telechargement Supabase echoue", async () => {
-    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: "invoices/2024/QUI-001.pdf", issueDate: new Date("2024-01-01") },
     ] as never);
@@ -99,7 +99,7 @@ describe("GET /api/portal/quittances/archive", () => {
   });
 
   it("n'appelle pas Supabase pour les quittances sans fileUrl", async () => {
-    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: null, issueDate: new Date("2024-01-01") },
     ] as never);
@@ -108,5 +108,32 @@ describe("GET /api/portal/quittances/archive", () => {
 
     expect(response.status).toBe(200);
     expect(mockDownload).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/portal/quittances/archive — cloisonnement", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+  });
+
+  it("retourne 404 si l'accès portail est révoqué", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(null);
+    const response = await GET(getRequest());
+    expect(response.status).toBe(404);
+    expect(prismaMock.invoice.findMany).not.toHaveBeenCalled();
+  });
+
+  it("restreint les quittances au locataire ET à la société de la session", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
+    prismaMock.invoice.findMany.mockResolvedValue([]);
+    await GET(getRequest());
+    expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ tenantId: "tenant-1", societyId: "society-1" }),
+      })
+    );
   });
 });

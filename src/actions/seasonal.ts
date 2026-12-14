@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
+import { assertLotInSociety } from "@/lib/society-ownership";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import {
@@ -81,6 +82,9 @@ export async function createSeasonalProperty(
     const parsed = createSeasonalPropertySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
+    // Anti-IDOR : le lot éventuellement lié doit appartenir à la société.
+    await assertLotInSociety(societyId, parsed.data.lotId);
+
     const property = await prisma.seasonalProperty.create({
       data: { societyId, ...parsed.data },
     });
@@ -114,6 +118,8 @@ export async function updateSeasonalProperty(
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
     const { id, ...data } = parsed.data;
+    // Anti-IDOR : le lot éventuellement lié doit appartenir à la société.
+    await assertLotInSociety(societyId, data.lotId);
     await prisma.seasonalProperty.update({ where: { id, societyId }, data });
 
     await createAuditLog({

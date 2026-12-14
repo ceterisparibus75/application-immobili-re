@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPortalSession } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import type { TimelineEvent } from "@/components/portal/lease-timeline";
 
@@ -9,28 +10,25 @@ export async function GET() {
     return NextResponse.json({ error: { code: "UNAUTHORIZED", message: "Non authentifié" } }, { status: 401 });
   }
 
-  const tenants = await prisma.tenant.findMany({
-    where: { email: { equals: session.email, mode: "insensitive" }, isActive: true },
-    select: { id: true },
-  });
-
-  if (tenants.length === 0) {
-    return NextResponse.json({ data: [] });
+  // Locataire de la session (tenantId du JWT, accès portail actif) — jamais
+  // de recherche par email, qui traverserait les sociétés.
+  const portal = await resolvePortalTenant(session);
+  if (!portal) {
+    return NextResponse.json({ error: { code: "UNAUTHORIZED", message: "Accès portail révoqué ou invalide" } }, { status: 401 });
   }
-
-  const tenantIds = tenants.map((t: { id: string }) => t.id);
+  const tenantScope = { tenantId: portal.tenantId, societyId: portal.societyId };
 
   // Collect events from multiple sources in parallel
   const [leases, invoices, tickets] = await Promise.all([
     // Active leases
     prisma.lease.findMany({
-      where: { tenantId: { in: tenantIds }, status: "EN_COURS" },
+      where: { ...tenantScope, status: "EN_COURS", deletedAt: null },
       select: { id: true, startDate: true, endDate: true, lot: { select: { number: true, building: { select: { name: true } } } } },
     }),
     // Recent invoices (last 6 months)
     prisma.invoice.findMany({
       where: {
-        tenantId: { in: tenantIds },
+        ...tenantScope,
         issueDate: { gte: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) },
       },
       select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, status: true, issueDate: true, dueDate: true },
@@ -39,7 +37,7 @@ export async function GET() {
     }),
     // Recent tickets
     prisma.ticket.findMany({
-      where: { tenantId: { in: tenantIds } },
+      where: tenantScope,
       select: { id: true, subject: true, status: true, createdAt: true },
       orderBy: { createdAt: "desc" },
       take: 10,

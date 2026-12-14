@@ -1,15 +1,13 @@
-import { requirePortalAuth } from "@/lib/portal-auth";
+import { getPortalTenant } from "@/lib/portal-tenant";
 import { redirect } from "next/navigation";
 import { DocumentUpload } from "@/components/portal/document-upload";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Shield, FileText } from "lucide-react";
 
 export default async function PortalUploadPage() {
-  try {
-    await requirePortalAuth();
-  } catch {
-    redirect("/portal/login");
-  }
+  // Session valide ET accès portail actif (sinon déconnexion).
+  const portal = await getPortalTenant();
+  if (!portal) redirect("/api/portal/logout");
 
   return (
     <div className="space-y-6">

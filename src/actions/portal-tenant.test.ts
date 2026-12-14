@@ -15,6 +15,9 @@ import { createAuditLog } from "@/lib/audit";
 const baseTenantData = {
   id: "tenant-1",
   societyId: "soc-1",
+  email: "tenant@test.fr",
+  billingEmail: null,
+  mandataires: [],
   entityType: "PERSONNE_PHYSIQUE",
   phone: "0100000000",
   mobile: "0600000000",
@@ -149,5 +152,24 @@ describe("updatePortalTenantContact", () => {
         }),
       })
     );
+  });
+});
+
+describe("updatePortalTenantContact — accès portail révoqué", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+  });
+
+  it("refuse la mise à jour si l'accès portail est révoqué (locataire non résolu)", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(null);
+    const r = await updatePortalTenantContact({ phone: "0700000000" });
+    expect(r).toEqual({ success: false, error: "Locataire introuvable" });
+    expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "tenant-1", deletedAt: null, portalAccess: { is: { isActive: true } } }),
+      })
+    );
+    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
   });
 });

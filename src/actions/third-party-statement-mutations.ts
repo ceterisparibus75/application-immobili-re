@@ -4,6 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import {
+  assertBuildingInSociety,
+  assertChargeCategoriesInSociety,
+  assertContactInSociety,
+  assertLeasesInSociety,
+} from "@/lib/society-ownership";
+import {
   createStatementSchema,
   updateStatementSchema,
   recordStatementPaymentSchema,
@@ -71,13 +77,17 @@ export async function createStatement(
       }
     }
 
-    // Vérifier le contact si renseigné
+    // Vérifier le contact si renseigné (anti-IDOR : contact de la société uniquement)
     if (data.contactId) {
       const contact = await prisma.contact.findFirst({
-        where: { id: data.contactId },
+        where: { id: data.contactId, societyId },
       });
       if (!contact) return { success: false, error: "Contact introuvable" };
     }
+
+    // Anti-IDOR : baux et catégories cités dans les lignes
+    await assertLeasesInSociety(societyId, data.lines.map((line) => line.leaseId));
+    await assertChargeCategoriesInSociety(societyId, data.lines.map((line) => line.categoryId));
 
     // Transaction : créer le relevé + lignes + liaisons baux + éventuellement des charges
     const result = await prisma.$transaction(async (tx) => {
@@ -223,6 +233,16 @@ export async function updateStatement(
     if (existing.status !== "BROUILLON") {
       return { success: false, error: "Seuls les brouillons peuvent être modifiés" };
     }
+
+    // Anti-IDOR : chaque rattachement modifié doit appartenir à la société.
+    await assertBuildingInSociety(societyId, data.buildingId);
+    await assertContactInSociety(societyId, data.contactId);
+    await assertLeasesInSociety(societyId, [
+      data.leaseId,
+      ...(leaseIds ?? []),
+      ...(lines ?? []).map((line) => line.leaseId),
+    ]);
+    await assertChargeCategoriesInSociety(societyId, (lines ?? []).map((line) => line.categoryId));
 
     await prisma.$transaction(async (tx) => {
       // Mettre à jour les champs scalaires
