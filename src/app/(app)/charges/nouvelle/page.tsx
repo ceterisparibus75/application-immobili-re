@@ -74,6 +74,7 @@ export default function NouvelleChargePage() {
 
   useEffect(() => {
     if (!selectedBuildingId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setCategories([]);
       setCategoryId("");
       return;

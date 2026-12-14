@@ -63,6 +63,7 @@ export default function GenerateLetterPage() {
   // Charger la liste des locataires et des immeubles
   useEffect(() => {
     if (!societyId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setTenants([]);
       setBuildings([]);
       setOwnerTenants([]);

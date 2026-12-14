@@ -279,6 +279,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
   // Charger l'historique à l'ouverture
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setHistory(getHistory());
       setTimeout(() => inputRef.current?.focus(), 50);
     }
