@@ -1123,6 +1123,13 @@ export async function createCreditNote(
     if (!original) return { success: false, error: "Facture originale introuvable" };
     if (original.invoiceType === "AVOIR")
       return { success: false, error: "Impossible d'émettre un avoir sur un avoir" };
+    // Un brouillon n'est ni numéroté ni comptabilisé : il se supprime, il ne
+    // s'annule pas par avoir ; une facture annulée n'a plus rien à neutraliser
+    // (mêmes règles que l'avoir par lot — anomalie B14).
+    if (original.status === "BROUILLON")
+      return { success: false, error: "Facture en brouillon : à supprimer plutôt qu'à annuler par avoir" };
+    if (original.status === "ANNULEE")
+      return { success: false, error: "Facture déjà annulée : aucun avoir à émettre" };
 
     const existingCreditNote = await prisma.invoice.findFirst({
       where: { creditNoteForId: original.id },

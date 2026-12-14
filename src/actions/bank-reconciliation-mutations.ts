@@ -15,11 +15,14 @@ import type { InvoiceStatus } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { runAfterResponse } from "@/lib/after-response";
 import {
+  BankEntryConflictError,
   buildBankAccountFallback,
   buildSupplierAccountFallback,
   createBankJournalEntryForTransaction,
   createReconciliationRecord,
   findLoanComponentMatch,
+  findOwnPaymentJournalEntry,
+  resolvePaymentReconciliationJournalEntry,
   isLoanLineFullyPaidAfterMatch,
   roundCents,
   tenantDisplayName,
@@ -44,6 +47,19 @@ function nonReconcilableInvoiceError(invoice: {
     return "Un avoir ou une quittance ne peut pas être rapproché d'un encaissement";
   }
   return null;
+}
+
+// Rapprochement automatique : un conflit d'écriture de banque (écriture de
+// transaction validée + écriture propre du paiement) écarte la paire sans
+// arrêter le lot ; elle reste à traiter à la main.
+async function reconcileOrSkipConflict(run: () => Promise<void>): Promise<boolean> {
+  try {
+    await run();
+    return true;
+  } catch (error) {
+    if (error instanceof BankEntryConflictError) return false;
+    throw error;
+  }
 }
 
 // ─── Rapprochement automatique ────────────────────────────────────────────────
@@ -100,11 +116,11 @@ export async function autoReconcile(
       );
 
       if (exactMatch) {
-        await createReconciliationRecord(tx.id, exactMatch.id, exactMatch.amount, true, undefined, context.userId, {
+        if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, exactMatch.id, exactMatch.amount, true, undefined, context.userId, {
           societyId,
           transaction: tx,
           payment: exactMatch,
-        });
+        })))) continue;
         usedPaymentIds.add(exactMatch.id);
         usedTransactionIds.add(tx.id);
         matched++;
@@ -123,11 +139,11 @@ export async function autoReconcile(
       });
 
       if (approxMatch) {
-        await createReconciliationRecord(tx.id, approxMatch.id, approxMatch.amount, true, undefined, context.userId, {
+        if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, approxMatch.id, approxMatch.amount, true, undefined, context.userId, {
           societyId,
           transaction: tx,
           payment: approxMatch,
-        });
+        })))) continue;
         usedPaymentIds.add(approxMatch.id);
         usedTransactionIds.add(tx.id);
         matched++;
@@ -142,11 +158,11 @@ export async function autoReconcile(
       });
 
       if (netMatch) {
-        await createReconciliationRecord(tx.id, netMatch.id, netMatch.amount, true, undefined, context.userId, {
+        if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, netMatch.id, netMatch.amount, true, undefined, context.userId, {
           societyId,
           transaction: tx,
           payment: netMatch,
-        });
+        })))) continue;
         usedPaymentIds.add(netMatch.id);
         usedTransactionIds.add(tx.id);
         matched++;
@@ -164,11 +180,11 @@ export async function autoReconcile(
       });
       if (sameAmountMatches.length === 1) {
         const uniqueMatch = sameAmountMatches[0];
-        await createReconciliationRecord(tx.id, uniqueMatch.id, uniqueMatch.amount, true, undefined, context.userId, {
+        if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, uniqueMatch.id, uniqueMatch.amount, true, undefined, context.userId, {
           societyId,
           transaction: tx,
           payment: uniqueMatch,
-        });
+        })))) continue;
         usedPaymentIds.add(uniqueMatch.id);
         usedTransactionIds.add(tx.id);
         matched++;
@@ -269,17 +285,12 @@ export async function manualReconcile(
           notes: parsed.data.notes ?? null,
         },
       });
-      const journalEntryId = transaction.journalEntryId
-        ? transaction.journalEntryId
-        : await createBankJournalEntryForTransaction(
-            tx,
-            societyId,
-            {
-              ...transaction,
-              reconciliations: [{ payment: { invoice: payment.invoice } }],
-            },
-            { linkTransaction: false }
-          );
+      const journalEntryId = await resolvePaymentReconciliationJournalEntry(
+        tx,
+        societyId,
+        transaction,
+        { id: payment.id, invoice: payment.invoice }
+      );
       await tx.bankTransaction.update({
         where: { id: parsed.data.transactionId },
         data: { isReconciled: true, journalEntryId },
@@ -320,6 +331,7 @@ export async function manualReconcile(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof BankEntryConflictError) return { success: false, error: error.message };
     console.error("[manualReconcile]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
   }
@@ -389,7 +401,12 @@ export async function unreconcile(
       !ownPaymentEntry && createdWithReconciliation && payment.reconciliations.length <= 1;
 
     const linkedJournalEntry = reconciliation.transaction.journalEntry;
-    if (linkedJournalEntry) {
+    // Écriture propre du paiement rattachée à la transaction (paiement saisi à
+    // la main puis rapproché) : elle constate l'encaissement et survit à
+    // l'annulation du rapprochement — on la détache sans la supprimer.
+    const linkedIsOwnPaymentEntry =
+      Boolean(ownPaymentEntry) && linkedJournalEntry?.id === ownPaymentEntry?.id;
+    if (linkedJournalEntry && !linkedIsOwnPaymentEntry) {
       if (
         linkedJournalEntry.isValidated ||
         linkedJournalEntry.status === "VALIDEE" ||
@@ -445,7 +462,7 @@ export async function unreconcile(
           where: { id: reconciliation.transactionId },
           data: { isReconciled: false, journalEntryId: null },
         });
-        if (reconciliation.transaction.journalEntryId) {
+        if (reconciliation.transaction.journalEntryId && !linkedIsOwnPaymentEntry) {
           await tx.journalEntry.delete({ where: { id: reconciliation.transaction.journalEntryId } });
         }
         // Si la suppression annule un trop-perçu, ré-ouvrir l'éventuel ajustement
@@ -490,6 +507,38 @@ export async function unreconcile(
 
 // ─── Générer une écriture comptable ──────────────────────────────────────────
 
+type TransactionForJournalGeneration = Omit<
+  Parameters<typeof createBankJournalEntryForTransaction>[2],
+  "reconciliations"
+> & {
+  reconciliations: Array<{ payment: { id: string; invoice: { isThirdPartyManaged: boolean; managementFeeTTC?: number | null } | null } | null }>;
+};
+
+/**
+ * Écriture BQUE d'une transaction sans écriture : si elle est rapprochée d'un
+ * seul paiement qui a déjà son écriture d'encaissement (saisie manuelle), cette
+ * écriture est rattachée au lieu d'en créer une seconde (anomalie B2).
+ */
+async function linkOrCreateBankJournalEntry(
+  societyId: string,
+  transaction: TransactionForJournalGeneration
+): Promise<string> {
+  const payments = transaction.reconciliations
+    .map((r) => r.payment)
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  if (payments.length === 1) {
+    const ownEntry = await findOwnPaymentJournalEntry(prisma, societyId, payments[0].id);
+    if (ownEntry) {
+      return prisma.$transaction(async (tx) => {
+        const entryId = await resolvePaymentReconciliationJournalEntry(tx, societyId, transaction, payments[0]);
+        await tx.bankTransaction.update({ where: { id: transaction.id }, data: { journalEntryId: entryId } });
+        return entryId;
+      });
+    }
+  }
+  return createBankJournalEntryForTransaction(prisma, societyId, transaction);
+}
+
 export async function generateJournalEntry(
   societyId: string,
   transactionId: string
@@ -518,7 +567,7 @@ export async function generateJournalEntry(
 
     const amount = Math.abs(transaction.amount);
     const isIncome = transaction.amount > 0;
-    const entryId = await createBankJournalEntryForTransaction(prisma, societyId, transaction);
+    const entryId = await linkOrCreateBankJournalEntry(societyId, transaction);
 
     await createAuditLog({
       societyId,
@@ -577,7 +626,13 @@ export async function generateMissingBankJournalEntries(
         continue;
       }
 
-      await createBankJournalEntryForTransaction(prisma, societyId, transaction);
+      try {
+        await linkOrCreateBankJournalEntry(societyId, transaction);
+      } catch (error) {
+        if (!(error instanceof BankEntryConflictError)) throw error;
+        skipped += 1;
+        continue;
+      }
       generated += 1;
     }
 
