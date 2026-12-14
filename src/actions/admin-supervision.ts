@@ -48,8 +48,8 @@ async function buildAdminSupervision() {
     activeSocieties,
     societiesCreated30d,
     totalMemberships,
-    subscriptionGroups,
-    roleGroups,
+    subscriptionRows,
+    roleRows,
     recentUsers,
     recentProfiles,
     recentAuditLogins,
@@ -66,13 +66,29 @@ async function buildAdminSupervision() {
     prisma.society.count({ where: { isActive: true } }),
     prisma.society.count({ where: { createdAt: { gte: last30Days } } }),
     prisma.userSociety.count(),
-    prisma.subscription.groupBy({
-      by: ["status"],
-      _count: { _all: true },
+    prisma.subscription.findMany({
+      orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+      take: 500,
+      select: {
+        id: true,
+        status: true,
+        planId: true,
+        trialEnd: true,
+        currentPeriodEnd: true,
+        cancelAt: true,
+        canceledAt: true,
+        createdAt: true,
+        society: { select: { id: true, name: true } },
+      },
     }),
-    prisma.userSociety.groupBy({
-      by: ["role"],
-      _count: { _all: true },
+    prisma.userSociety.findMany({
+      take: 2000,
+      select: {
+        id: true,
+        role: true,
+        user: { select: { id: true, email: true, firstName: true, name: true, isActive: true } },
+        society: { select: { id: true, name: true } },
+      },
     }),
     prisma.user.findMany({
       orderBy: { createdAt: "desc" },
@@ -179,13 +195,27 @@ async function buildAdminSupervision() {
       societiesCreated30d,
       totalMemberships,
     },
-    subscriptionStatus: subscriptionGroups.map((group) => ({
-      status: group.status,
-      count: group._count._all,
-    })),
-    roles: roleGroups.map((group) => ({
-      role: group.role,
-      count: group._count._all,
+    // Détail par statut (10/12/2026) : chaque statut se déplie sur les sociétés concernées.
+    subscriptionStatus: Object.entries(
+      subscriptionRows.reduce<Record<string, typeof subscriptionRows>>((acc, row) => {
+        (acc[row.status] ??= []).push(row);
+        return acc;
+      }, {})
+    )
+      .map(([status, rows]) => ({ status, count: rows.length, rows }))
+      .sort((a, b) => b.count - a.count),
+    // Détail par rôle (10/12/2026) : chaque rôle se déplie sur les personnes et leurs sociétés.
+    roles: Object.entries(
+      roleRows.reduce<Record<string, typeof roleRows>>((acc, row) => {
+        (acc[row.role] ??= []).push(row);
+        return acc;
+      }, {})
+    ).map(([role, rows]) => ({
+      role,
+      count: rows.length,
+      rows: [...rows].sort((a, b) =>
+        (a.user.email ?? "").localeCompare(b.user.email ?? "") || a.society.name.localeCompare(b.society.name)
+      ),
     })),
     recentUsers,
     recentProfiles: recentProfiles.map((profile) => ({
