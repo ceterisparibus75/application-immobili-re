@@ -402,7 +402,7 @@ Pour les entités publiques (État, collectivités, hôpitaux…). Via PISTE OAu
 
 #### ② Plateforme Agréée B2B (réforme sept. 2026)
 
-Pour les entreprises privées. Via contrat direct avec une PA certifiée DGFiP (ex. SUPER PDP).
+Pour les entreprises privées. Via contrat direct avec une plateforme agréée (PA, immatriculée par la DGFiP — ex. SUPER PDP).
 
 - Client : `src/lib/pa-client.ts` (`PAClient`) — conforme norme AFNOR XP Z12-013, PA-agnostique
 - Actions : `submitInvoice()`, `getEInvoiceStatus()`, `syncReceivedInvoices()`, `registerSocietyInPPF()` dans `src/actions/einvoicing.ts`
@@ -413,7 +413,7 @@ Pour les entreprises privées. Via contrat direct avec une PA certifiée DGFiP (
 
 **Mode mandataire (Model B — Solution Compatible SC) :**
 
-MyGestia est une **Solution Compatible (SC) certifiée DGFiP** — elle détient UN contrat PA couvrant toutes ses sociétés clientes.
+MyGestia est une **Solution Compatible (SC)** — elle détient UN contrat PA couvrant toutes ses sociétés clientes. **Aucune certification DGFiP n'existe pour une SC** (seules les PA sont immatriculées) : ne jamais écrire « SC certifiée DGFiP » dans l'interface ni le site.
 
 - Activé par `PA_MANDATAIRE_SIRET` = SIRET MTG Holding enregistré auprès de la PA
 - À chaque soumission, le client PA envoie :
@@ -478,6 +478,11 @@ Trois intégrations bancaires parallèles, toutes optionnelles :
 - **Résumé des journaux** (`src/actions/accounting-journals.ts`) : `getJournalSummary(societyId, filters)` retourne `JournalSummaryRow[]` (nb écritures, totaux débit/crédit, équilibre, plage de dates) filtrable par `fiscalYearId` ou plage de dates. Rôle minimum : `COMPTABLE`.
 - **Export FEC** (`src/lib/fec-export.ts`) : génère le Fichier des Écritures Comptables au format DGFiP (Article A.47 A-1). Séparateur tabulation, UTF-8, CRLF. Filtre via `fiscalYearId` (prioritaire) ou `year`. Les anomalies de sévérité `"error"` bloquent l'export (`GET /api/comptabilite/fec` retourne HTTP 422 avec la liste) ; `POST` valide sans télécharger.
 - **Quittance = reçu, aucune écriture comptable** (14/12/2026) : le produit est constaté à la validation de l'appel de loyer (411/706), l'encaissement par l'écriture de paiement. `createCustomerInvoiceJournalEntry` refuse le type `QUITTANCE` ; le rattrapage « Quittances » est supprimé. Les 32 écritures passées en double avant cette date se suppriment par `scripts/20261214_suppression_ecritures_quittances.sql`.
+- **Comptabilité (audit fonctionnel du 14/12/2026)** : un paiement rapproché n'a qu'une écriture (`resolvePaymentReconciliationJournalEntry`, `bank-reconciliation-shared.ts`) ; produits par nature (706100 loyers, 706200/706300/706400, 708100 refacturations) ; FEC `ValidDate` = `validatedAt`, `CompAuxNum` = `LOC<ID>` ; pas de renumérotation d'une facture émise ; avoir refusé sur facture BROUILLON/ANNULEE ; seule une facture BROUILLON s'annule, et les avoirs d'une facture annulée sortent des soldes.
+- **Appels de loyer (14/12/2026)** : toutes les générations (unitaire, par lot, rafraîchissement de brouillon, cron `generate-drafts`, aperçu) passent par `buildRentCallLines` (`invoice-shared.ts`) ; loyer et provisions proratisés aux jours réellement occupés à l'entrée et à la sortie (`computeProratedPeriodRent`, `proratedProvisionHT`, `rent-period.ts`).
+- **Régularisation des charges (14/12/2026)** : `computeBuildingRegularization` / `runBuildingRegularization` (`charge-shared.ts`) ; TVA du bail appliquée au solde ; trop-perçu → AVOIR en BROUILLON ; taxe foncière jamais récupérée sur un bail d'habitation. Bouton « Facturer » / « Créer l'avoir » dès que le solde n'est pas nul.
+- **Baux (14/12/2026)** : pénalités L.441-10 et indemnité de 40 € jamais imprimées sur un bail d'habitation (`late-payment-mentions.ts`, `leaseType` transmis au PDF et à l'aperçu) ; contrôles légaux à la saisie (`validations/lease-legal.ts`) ; reconduction / tacite prolongation des baux échus (`lease-term.ts`) ; sortie du locataire = congé, prorata final, restitution du dépôt de garantie (`DepositMovement`) et solde de tout compte (`lease-exit.ts`).
+- **Factur-X (14/12/2026)** : SIREN vendeur (BT-30) et acheteur (BT-47) au schéma 0002, adresses électroniques 0225 + SIREN (contournement node-zugferd pour le SIREN acheteur dans `einvoice-generator.ts`) ; loyers à 0 % en catégorie E avec BT-120 + BT-121 selon le bail (261 D 1°, 1° bis, 2°, 4°), franchise → VATEX-FR-FRANCHISE, dépôt de garantie → O ; avoir = code 381, montants positifs, BT-25/26 de la facture d'origine. Transmission PA refusée (`einvoicing-data.ts`) : quittance, dépôt de garantie, locataire sans SIREN, facture entièrement exonérée (G2.32), avoir sans facture d'origine. Statuts : 204 prise en charge, 210 refusée, 211 paiement transmis, 212 encaissée (vendeur seulement). E-reporting des encaissements non implémenté.
 - **Lettrage** (`src/actions/lettering.ts`) : rapprochement des écritures comptables. `letterEntries()` / `unletterEntries()` posent/lèvent un code de lettrage. `getNextLetteringCode()` génère le prochain code disponible en séquence AA–ZZ. `getLetteringSuggestions()` retourne des `LetteringSuggestion[]` (groupes de lignes à équilibre nul ou quasi-nul) pour le lettrage assisté.
 - **Export RGPD** (`src/lib/rgpd-export.ts`) : export de toutes les données personnelles d'un locataire au format JSON/CSV.
 
