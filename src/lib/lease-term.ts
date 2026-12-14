@@ -1,0 +1,162 @@
+/**
+ * Terme d'un bail et reconduction tacite (B11).
+ *
+ * Un bail arrivé à sa date de fin contractuelle sans congé ni résiliation
+ * continue de produire ses effets :
+ * - habitation vide (art. 10 loi n° 89-462) : reconduit tacitement pour 3 ans
+ *   (bailleur personne physique) ou 6 ans (personne morale) — on reprend la
+ *   durée initiale du bail, au moins 3 ans ;
+ * - meublé (art. 25-7) : reconduit pour un an ;
+ * - bail professionnel (art. 57 A loi n° 86-1290) : reconduit pour sa durée ;
+ * - bail commercial (art. L145-9 C. com.) : tacite prolongation pour une durée
+ *   indéterminée (congé six mois à l'avance, pour le dernier jour d'un
+ *   trimestre civil) ;
+ * - bail dérogatoire (art. L145-5) : locataire laissé en possession plus d'un
+ *   mois après le terme → nouveau bail soumis au statut des baux commerciaux ;
+ * - bail étudiant, mobilité, saisonnier, convention précaire, baux longs :
+ *   pas de reconduction — le bail est échu.
+ *
+ * Fonctions pures ; `now` injectable pour les tests.
+ */
+
+export type LeaseTermRegime =
+  | "EN_COURS" // terme contractuel non atteint
+  | "RECONDUCTION" // reconduction tacite pour une nouvelle période
+  | "PROLONGATION" // tacite prolongation à durée indéterminée
+  | "REQUALIFICATION" // dérogatoire devenu bail commercial
+  | "ECHU" // terme atteint, pas de reconduction légale
+  | "TERMINE"; // bail résilié / locataire sorti
+
+export type LeaseTermInput = {
+  leaseType: string;
+  status: string;
+  startDate: Date | string;
+  endDate: Date | string | null;
+  durationMonths?: number | null;
+  exitDate?: Date | string | null;
+};
+
+export type LeaseTermStatus = {
+  regime: LeaseTermRegime;
+  /** Le bail continue de courir (facturation, listes, alertes). */
+  isRunning: boolean;
+  /** Fin de la période en cours (après reconductions) ; null = durée indéterminée. */
+  currentTermEnd: Date | null;
+  /** Nombre de reconductions tacites intervenues. */
+  renewals: number;
+  /** Libellé court (badge) ; null si rien à signaler. */
+  shortLabel: string | null;
+  /** Explication complète (infobulle, fiche du bail). */
+  detail: string | null;
+};
+
+const RENEWAL_MONTHS_BY_TYPE: Record<string, (durationMonths: number) => number> = {
+  HABITATION: (d) => Math.max(36, d),
+  ANAH: (d) => Math.max(36, d),
+  MIXTE: (d) => Math.max(36, d),
+  GLISSANT: (d) => Math.max(36, d),
+  COLOCATION: (d) => Math.max(12, d),
+  SOUS_LOCATION: (d) => Math.max(12, d),
+  MEUBLE: () => 12,
+  BAIL_PROFESSIONNEL: (d) => Math.max(72, d),
+  RURAL: (d) => Math.max(108, d),
+};
+
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? new Date(value.getTime()) : new Date(value);
+}
+
+function addMonths(date: Date, months: number): Date {
+  const result = new Date(date.getTime());
+  const day = result.getDate();
+  result.setDate(1);
+  result.setMonth(result.getMonth() + months);
+  const lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+  result.setDate(Math.min(day, lastDay));
+  return result;
+}
+
+function fmt(date: Date): string {
+  return date.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
+}
+
+export function getLeaseTermStatus(lease: LeaseTermInput, now: Date = new Date()): LeaseTermStatus {
+  if (lease.status === "RESILIE" || lease.exitDate) {
+    return {
+      regime: "TERMINE",
+      isRunning: false,
+      currentTermEnd: lease.endDate ? toDate(lease.endDate) : null,
+      renewals: 0,
+      shortLabel: null,
+      detail: null,
+    };
+  }
+  const endDate = lease.endDate ? toDate(lease.endDate) : null;
+  if (!endDate || endDate.getTime() >= now.getTime()) {
+    return { regime: "EN_COURS", isRunning: true, currentTermEnd: endDate, renewals: 0, shortLabel: null, detail: null };
+  }
+
+  const renewalRule = RENEWAL_MONTHS_BY_TYPE[lease.leaseType];
+  if (renewalRule) {
+    const period = renewalRule(lease.durationMonths ?? 0);
+    let termEnd = endDate;
+    let renewals = 0;
+    while (termEnd.getTime() < now.getTime() && renewals < 100) {
+      termEnd = addMonths(termEnd, period);
+      renewals += 1;
+    }
+    const years = period % 12 === 0 ? `${period / 12} an${period > 12 ? "s" : ""}` : `${period} mois`;
+    return {
+      regime: "RECONDUCTION",
+      isRunning: true,
+      currentTermEnd: termEnd,
+      renewals,
+      shortLabel: "Reconduit tacitement",
+      detail: `Terme initial du ${fmt(endDate)} dépassé sans congé : bail reconduit tacitement pour ${years}${
+        renewals > 1 ? ` (${renewals} reconductions)` : ""
+      }, jusqu'au ${fmt(termEnd)}.`,
+    };
+  }
+
+  if (lease.leaseType === "COMMERCIAL_369") {
+    return {
+      regime: "PROLONGATION",
+      isRunning: true,
+      currentTermEnd: null,
+      renewals: 0,
+      shortLabel: "Tacite prolongation",
+      detail: `Terme du ${fmt(endDate)} dépassé sans congé ni demande de renouvellement : le bail se prolonge tacitement pour une durée indéterminée (art. L145-9 du code de commerce). Congé à délivrer six mois à l'avance, pour le dernier jour d'un trimestre civil.`,
+    };
+  }
+
+  if (lease.leaseType === "DEROGATOIRE") {
+    const oneMonthAfter = addMonths(endDate, 1);
+    if (now.getTime() > oneMonthAfter.getTime()) {
+      return {
+        regime: "REQUALIFICATION",
+        isRunning: true,
+        currentTermEnd: null,
+        renewals: 0,
+        shortLabel: "Devenu bail commercial",
+        detail: `Locataire resté en place plus d'un mois après le terme du ${fmt(endDate)} : un nouveau bail soumis au statut des baux commerciaux s'est formé (art. L145-5 du code de commerce). Créez un bail commercial 3/6/9 pour en tenir compte.`,
+      };
+    }
+    return {
+      regime: "ECHU",
+      isRunning: true,
+      currentTermEnd: endDate,
+      renewals: 0,
+      shortLabel: "Terme atteint",
+      detail: `Bail dérogatoire arrivé à son terme le ${fmt(endDate)}. Si le locataire reste en place plus d'un mois sans opposition, un bail commercial se forme (art. L145-5).`,
+    };
+  }
+
+  return {
+    regime: "ECHU",
+    isRunning: true,
+    currentTermEnd: endDate,
+    renewals: 0,
+    shortLabel: "Échu",
+    detail: `Bail arrivé à son terme le ${fmt(endDate)}, non reconductible tacitement : enregistrez la sortie du locataire ou un nouveau bail.`,
+  };
+}

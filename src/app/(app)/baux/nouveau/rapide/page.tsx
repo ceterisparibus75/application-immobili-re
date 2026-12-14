@@ -22,6 +22,7 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useSociety } from "@/providers/society-provider";
+import { getDefaultDepositAmount, getLeaseLegalIssues } from "@/validations/lease-legal";
 import {
   getDefaultDuration,
   getDefaultIndexType,
@@ -260,6 +261,19 @@ export default function BailRapidePage() {
     void fetchAgencies();
   }, [isThirdPartyManaged]);
 
+  // Contrôles légaux bloquants (B10), affichés en direct ; les avertissements
+  // (forme du bailleur, colocation…) sont renvoyés par le serveur à la création.
+  const legalErrors = getLeaseLegalIssues({
+    leaseType,
+    baseRentHT: parseFloat(baseRentHT) || 0,
+    depositAmount: parseFloat(depositAmount) || 0,
+    durationMonths,
+    paymentFrequency: frequency,
+    billingTerm: "A_ECHOIR",
+    vatApplicable,
+    landlordLegalForm: "PERSONNE_PHYSIQUE",
+  }).errors;
+
   function handleLeaseTypeChange(type: LeaseType) {
     setLeaseType(type);
     setSelectedTemplateId("");
@@ -268,6 +282,11 @@ export default function BailRapidePage() {
     setVatApplicable(vat.applicable);
     const idx = getDefaultIndexType(type);
     setIndexType(idx ?? "");
+    // Dépôt de garantie par défaut : plafond légal / usage du type de bail.
+    const rent = parseFloat(baseRentHT);
+    if (Number.isFinite(rent) && rent > 0) {
+      setDepositAmount(String(getDefaultDepositAmount(type, rent, frequency)));
+    }
     if (activeSociety) {
       fetch(`/api/lease-templates?leaseType=${type}`)
         .then((r) => (r.ok ? r.json() : { data: [] }))
@@ -350,6 +369,8 @@ export default function BailRapidePage() {
 
     if (result.success && result.data) {
       toast.success("Bail créé avec succès");
+      // Avertissements légaux (B10) : bail créé, points à vérifier.
+      for (const warning of result.data.warnings ?? []) toast.warning(warning, { duration: 10000 });
       router.push(`/baux/${result.data.id}`);
     } else {
       setIsLoading(false);
@@ -536,8 +557,20 @@ export default function BailRapidePage() {
               <div className="space-y-2">
                 <Label htmlFor="depositAmount">Dépôt de garantie (€)</Label>
                 <Input id="depositAmount" type="number" min={0} step={0.01} placeholder="0.00" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} />
+                {parseFloat(baseRentHT) > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Montant usuel pour ce type de bail : {getDefaultDepositAmount(leaseType, parseFloat(baseRentHT), frequency).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                  </p>
+                )}
               </div>
             </div>
+            {legalErrors.length > 0 && (
+              <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive space-y-1">
+                {legalErrors.map((message) => (
+                  <p key={message}>{message}</p>
+                ))}
+              </div>
+            )}
             <div className="flex items-center gap-3">
               <input type="checkbox" id="vatApplicable" checked={vatApplicable} className="h-4 w-4 rounded border-input" onChange={(e) => setVatApplicable(e.target.checked)} />
               <Label htmlFor="vatApplicable">TVA applicable</Label>
