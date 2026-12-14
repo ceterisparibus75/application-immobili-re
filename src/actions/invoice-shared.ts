@@ -9,8 +9,13 @@ import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
 import {
   computeRentForPeriod,
   buildRevisionProrataLines,
-  resolveRentFromRevisions,
+  computeRevisionProrata,
+  computeProratedPeriodRent,
+  proratedProvisionHT,
   validatedRevisionsSelect,
+  type ProratedPeriodRent,
+  type RevisionProrataResult,
+  type ValidatedRevisionLike,
 } from "@/lib/rent-period";
 import type { PaymentFrequency, BillingTerm, Prisma } from "@/generated/prisma/client";
 
@@ -319,6 +324,130 @@ export function computeManagementFee(
   return { feeHT, feeVAT, feeTTC: Math.round((feeHT + feeVAT) * 100) / 100 };
 }
 
+/**
+ * Lignes de loyer ventilées avant / après une révision validée prenant effet
+ * dans la période. Période entièrement payée : lecture en base (comportement
+ * historique) ou révisions déjà chargées (`revisionsFromLease`, cron).
+ * Période partiellement occupée ou en franchise : ventilation sur les seuls
+ * jours payants, rapportés à la période entière.
+ */
+async function revisionProrataForPeriod(
+  lease: { id: string; rentRevisions?: ValidatedRevisionLike[] | null },
+  prorated: ProratedPeriodRent,
+  periodStart: Date,
+  periodEnd: Date,
+  vatRate: number,
+  lotLabel: string,
+  periodLabel: string,
+  separator: string,
+  revisionsFromLease: boolean,
+): Promise<RevisionProrataResult | null> {
+  if (prorated.paidDays === 0 || !prorated.paidStart || !prorated.occupancy.occupiedEnd) return null;
+  if (prorated.paidDays === prorated.occupancy.totalDays) {
+    return revisionsFromLease
+      ? computeRevisionProrata(lease.rentRevisions, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator)
+      : buildRevisionProrataLines(lease.id, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator);
+  }
+  return computeRevisionProrata(
+    lease.rentRevisions, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator,
+    { start: prorated.paidStart, end: prorated.occupancy.occupiedEnd },
+  );
+}
+
+const FREQUENCY_MONTHS: Record<string, number> = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 };
+
+/** Nombre de mois couverts par une période de la périodicité donnée. */
+export function monthsPerPeriod(frequency: string): number {
+  return FREQUENCY_MONTHS[frequency] ?? 1;
+}
+
+export type RentCallLease = {
+  id: string;
+  paymentFrequency: string;
+  vatApplicable: boolean;
+  vatRate: number | null;
+  rentRevisions?: ValidatedRevisionLike[] | null;
+  chargeProvisions: Array<{ monthlyAmount: number; vatRate: number; label: string }>;
+};
+
+/**
+ * Période affichée sur l'appel : cycle annuel ancré dont la 1ʳᵉ échéance
+ * commence après le début du cycle → la période réellement louée.
+ */
+export function rentCallDisplayStart(
+  prorated: ProratedPeriodRent,
+  periodStart: Date,
+  frequency: string,
+  anchored: boolean,
+): Date {
+  if (frequency === "ANNUEL" && anchored && prorated.occupancy.occupiedStart && prorated.occupancy.occupiedStart > periodStart) {
+    return prorated.occupancy.occupiedStart;
+  }
+  return periodStart;
+}
+
+/**
+ * Lignes d'un appel de loyer — implémentation unique pour l'aperçu, la
+ * génération unitaire et en masse, l'actualisation des brouillons et le cron.
+ * Loyer ET provisions sont proratisés aux jours réellement occupés
+ * (`computeProratedPeriodRent`, `proratedProvisionHT`).
+ */
+export async function buildRentCallLines(input: {
+  lease: RentCallLease;
+  prorated: ProratedPeriodRent;
+  periodStart: Date;
+  periodEnd: Date;
+  lotLabel: string;
+  periodLabel: string;
+  separator?: string;
+  revisionsFromLease?: boolean;
+}): Promise<{ rentHT: number; chargesHT: number; lines: InvoicePreviewLine[] }> {
+  const { lease, prorated, periodStart, periodEnd, lotLabel, periodLabel } = input;
+  const separator = input.separator ?? "—";
+  const vatRate = lease.vatApplicable ? (lease.vatRate ?? 20) : 0;
+  const mult = monthsPerPeriod(lease.paymentFrequency);
+
+  const revisionProrata = await revisionProrataForPeriod(
+    lease, prorated, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator, input.revisionsFromLease ?? false,
+  );
+
+  const lines: InvoicePreviewLine[] = [];
+  let rentHT = prorated.rentHT;
+  if (revisionProrata) {
+    lines.push(...revisionProrata.lines);
+    rentHT = revisionProrata.rentHT;
+  } else {
+    const rentVAT = rentHT * (vatRate / 100);
+    lines.push({
+      label: `Loyer ${lotLabel} ${separator} ${periodLabel}${prorated.prorataLabel}`,
+      quantity: 1,
+      unitPrice: rentHT,
+      vatRate,
+      totalHT: rentHT,
+      totalVAT: rentVAT,
+      totalTTC: rentHT + rentVAT,
+    });
+  }
+
+  let chargesHT = 0;
+  for (const cp of lease.chargeProvisions) {
+    const ht = proratedProvisionHT(cp.monthlyAmount, mult, prorated.occupancy);
+    chargesHT += ht;
+    const vat = ht * (cp.vatRate / 100);
+    lines.push({
+      label: `${cp.label} ${separator} ${periodLabel}`,
+      quantity: 1,
+      unitPrice: ht,
+      vatRate: cp.vatRate,
+      totalHT: ht,
+      totalVAT: vat,
+      totalTTC: ht + vat,
+    });
+  }
+
+  return { rentHT, chargesHT, lines };
+}
+
 /** Calcule les lignes d'une facture sans la créer. */
 export async function computeInvoicePreview(
   societyId: string,
@@ -332,6 +461,9 @@ export async function computeInvoicePreview(
       tenantId: true,
       startDate: true,
       entryDate: true,
+      endDate: true,
+      exitDate: true,
+      status: true,
       paymentFrequency: true,
       billingTerm: true,
       billingAnchorMonth: true,
@@ -442,78 +574,12 @@ export async function computeInvoicePreview(
   // eslint-disable-next-line prefer-const
   let { periodStart, periodEnd } = computePeriodDates(periodMonth, lease.paymentFrequency, billingAnchor);
   const { issueDate, dueDate } = computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
-  const effectiveStart = lease.entryDate ?? lease.startDate;
 
-  let rentHT = computeRentForPeriod(
-    lease.startDate,
-    lease.currentRentHT,
-    lease.progressiveRent,
-    lease.rentFreeMonths ?? 0,
-    lease.rentSteps,
-    lease.entryDate,
-    periodStart,
-    lease.rentRevisions
-  );
-
-  const rfm = lease.rentFreeMonths ?? 0;
-  const rfmFloor = Math.floor(rfm);
-  const rfmFrac = rfm - rfmFloor;
-  const effectiveFirstPaidDate = new Date(effectiveStart);
-  effectiveFirstPaidDate.setMonth(effectiveFirstPaidDate.getMonth() + rfmFloor);
-
-  let prorataLabel = "";
-  const leaseStartDay = effectiveFirstPaidDate.getDate();
-  const isFirstPeriod =
-    periodStart.getFullYear() === effectiveFirstPaidDate.getFullYear() &&
-    periodStart.getMonth() === effectiveFirstPaidDate.getMonth();
-  if (isFirstPeriod && rentHT > 0 && leaseStartDay > 1 && rfmFrac === 0) {
-    const y = effectiveFirstPaidDate.getFullYear();
-    const m = effectiveFirstPaidDate.getMonth();
-    const daysInMonth = new Date(y, m + 1, 0).getDate();
-    const daysRemaining = daysInMonth - leaseStartDay + 1;
-    rentHT = Math.round((rentHT * daysRemaining / daysInMonth) * 100) / 100;
-    prorataLabel = ` (prorata ${daysRemaining}/${daysInMonth} j.)`;
-  }
-
-  if (rfmFrac > 0 && rentHT > 0) {
-    const leaseStartNorm = new Date(effectiveStart);
-    leaseStartNorm.setDate(1);
-    const monthsSinceLease =
-      (periodStart.getFullYear() - leaseStartNorm.getFullYear()) * 12 +
-      (periodStart.getMonth() - leaseStartNorm.getMonth());
-    if (monthsSinceLease === rfmFloor) {
-      const daysInMonth = new Date(periodStart.getFullYear(), periodStart.getMonth() + 1, 0).getDate();
-      const freeDays = Math.round(rfmFrac * daysInMonth);
-      const paidDays = daysInMonth - freeDays;
-      rentHT = Math.round((rentHT * paidDays / daysInMonth) * 100) / 100;
-      prorataLabel = prorataLabel + " (franchise " + freeDays + "/" + daysInMonth + " j.)";
-    }
-  }
-
-  // Prorata annuel custom : si la période ANNUEL avec anchor démarre avant
-  // l'entrée effective dans les lieux (fallback startDate si entryDate vide),
-  // la 1ère facture ne couvre que la fraction réellement louée. On recale
-  // periodStart sur la date d'entrée pour que la facture affiche la période
-  // réellement facturée (et non le cycle complet).
-  if (
-    lease.paymentFrequency === "ANNUEL" &&
-    billingAnchor &&
-    lease.currentRentHT > 0
-  ) {
-    const entry = new Date(lease.entryDate ?? lease.startDate);
-    if (entry > periodStart && entry <= periodEnd) {
-      const dayMs = 86400000;
-      const daysTotal = Math.round((periodEnd.getTime() - periodStart.getTime()) / dayMs) + 1;
-      const daysEffective = Math.round((periodEnd.getTime() - entry.getTime()) / dayMs) + 1;
-      rentHT = Math.round((resolveRentFromRevisions(lease.currentRentHT, lease.rentRevisions, periodStart) * daysEffective / daysTotal) * 100) / 100;
-      prorataLabel = prorataLabel + ` (prorata ${daysEffective}/${daysTotal} j.)`;
-      periodStart = entry;
-    }
-  }
-
-  const vatRate = lease.vatApplicable ? lease.vatRate : 0;
-  const freqMultiplier: Record<string, number> = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 };
-  const mult = freqMultiplier[lease.paymentFrequency] ?? 1;
+  // Loyer et provisions proratisés aux jours réellement occupés (entrée /
+  // sortie en cours de période, toute périodicité) — src/lib/rent-period.ts.
+  const prorated = computeProratedPeriodRent({ periodStart, periodEnd, lease });
+  const nominalPeriodStart = periodStart;
+  periodStart = rentCallDisplayStart(prorated, periodStart, lease.paymentFrequency, !!billingAnchor);
 
   const lotLabel = lease.lot
     ? `${lease.lot.number} — ${[lease.lot.building.addressLine1, lease.lot.building.postalCode, lease.lot.building.city].filter(Boolean).join(" ")}`
@@ -525,40 +591,9 @@ export async function computeInvoicePreview(
       ? (lease.tenant.companyName ?? "—")
       : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim() || "—";
 
-  const revisionProrata = await buildRevisionProrataLines(
-    lease.id, periodStart, periodEnd, vatRate, lotLabel, periodLabel,
-  );
-
-  const lines: InvoicePreviewLine[] = [];
-  if (revisionProrata) {
-    lines.push(...revisionProrata.lines);
-  } else {
-    const rentVAT = rentHT * (vatRate / 100);
-    // Format identique à generateBatchInvoices : "Loyer <lot> — <période>(prorata...)"
-    lines.push({
-      label: `Loyer ${lotLabel} — ${periodLabel}${prorataLabel}`,
-      quantity: 1,
-      unitPrice: rentHT,
-      vatRate,
-      totalHT: rentHT,
-      totalVAT: rentVAT,
-      totalTTC: rentHT + rentVAT,
-    });
-  }
-  for (const cp of lease.chargeProvisions) {
-    const ht = cp.monthlyAmount * mult;
-    const cpVatRate = cp.vatRate;
-    const vat = ht * (cpVatRate / 100);
-    lines.push({
-      label: `${cp.label} — ${periodLabel}`,
-      quantity: 1,
-      unitPrice: ht,
-      vatRate: cpVatRate,
-      totalHT: ht,
-      totalVAT: vat,
-      totalTTC: ht + vat,
-    });
-  }
+  const { lines } = await buildRentCallLines({
+    lease, prorated, periodStart: nominalPeriodStart, periodEnd, lotLabel, periodLabel,
+  });
 
   const totalHT = lines.reduce((s, l) => s + l.totalHT, 0);
   const totalVAT = lines.reduce((s, l) => s + l.totalVAT, 0);
@@ -740,6 +775,9 @@ export async function computeRentInvoiceDraft(
       tenant: { select: { defaultInvoiceNote: true } },
       startDate: true,
       entryDate: true,
+      endDate: true,
+      exitDate: true,
+      status: true,
       paymentFrequency: true,
       billingTerm: true,
       currentRentHT: true,
@@ -771,95 +809,28 @@ export async function computeRentInvoiceDraft(
     },
   });
   if (!lease) return null;
-  const periodEnd = periodEndOverride ?? computePeriodDates(
+  const nominal = computePeriodDates(
     `${periodStart.getFullYear()}-${String(periodStart.getMonth() + 1).padStart(2, "0")}`,
     lease.paymentFrequency,
-  ).periodEnd;
-
-  const effectiveStart = lease.entryDate ?? lease.startDate;
-
-  let rentHT = computeRentForPeriod(
-    lease.startDate,
-    lease.currentRentHT,
-    lease.progressiveRent,
-    lease.rentFreeMonths ?? 0,
-    lease.rentSteps,
-    lease.entryDate,
-    periodStart,
-    lease.rentRevisions
   );
+  const periodEnd = periodEndOverride ?? nominal.periodEnd;
+  // Période nominale (calendaire) servant de base au prorata : un brouillon
+  // dont la période affichée commence à l'entrée dans les lieux reste
+  // proratisé sur la période entière.
+  const nominalPeriodStart =
+    nominal.periodStart < periodStart && nominal.periodEnd.getTime() === periodEnd.getTime()
+      ? nominal.periodStart
+      : periodStart;
 
-  const rfm = lease.rentFreeMonths ?? 0;
-  const rfmFloor = Math.floor(rfm);
-  const rfmFrac = rfm - rfmFloor;
-  const effectiveFirstPaidDate = new Date(effectiveStart);
-  effectiveFirstPaidDate.setMonth(effectiveFirstPaidDate.getMonth() + rfmFloor);
+  const prorated = computeProratedPeriodRent({ periodStart: nominalPeriodStart, periodEnd, lease });
 
-  let prorataLabel = "";
-  const leaseStartDay = effectiveFirstPaidDate.getDate();
-  const isFirstPeriod =
-    periodStart.getFullYear() === effectiveFirstPaidDate.getFullYear() &&
-    periodStart.getMonth() === effectiveFirstPaidDate.getMonth();
-  if (isFirstPeriod && rentHT > 0 && leaseStartDay > 1 && rfmFrac === 0) {
-    const y = effectiveFirstPaidDate.getFullYear();
-    const m = effectiveFirstPaidDate.getMonth();
-    const daysInMonth = new Date(y, m + 1, 0).getDate();
-    const daysRemaining = daysInMonth - leaseStartDay + 1;
-    rentHT = Math.round((rentHT * daysRemaining / daysInMonth) * 100) / 100;
-    prorataLabel = ` (prorata ${daysRemaining}/${daysInMonth} j.)`;
-  }
-
-  if (rfmFrac > 0 && rentHT > 0) {
-    const leaseStartNorm = new Date(effectiveStart);
-    leaseStartNorm.setDate(1);
-    const monthsSinceLease =
-      (periodStart.getFullYear() - leaseStartNorm.getFullYear()) * 12 +
-      (periodStart.getMonth() - leaseStartNorm.getMonth());
-    if (monthsSinceLease === rfmFloor) {
-      const daysInMonth = new Date(periodStart.getFullYear(), periodStart.getMonth() + 1, 0).getDate();
-      const freeDays = Math.round(rfmFrac * daysInMonth);
-      const paidDays = daysInMonth - freeDays;
-      rentHT = Math.round((rentHT * paidDays / daysInMonth) * 100) / 100;
-      prorataLabel = prorataLabel + " (franchise " + freeDays + "/" + daysInMonth + " j.)";
-    }
-  }
-
-  const vatRate = lease.vatApplicable ? lease.vatRate : 0;
   const { issueDate, dueDate } = computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
   const lotLabel = lease.lot ? `${lease.lot.building.name} – Lot ${lease.lot.number}` : "Lot non précisé";
   const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-  const freqMultiplier: Record<string, number> = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 };
-  const mult = freqMultiplier[lease.paymentFrequency] ?? 1;
 
-  const revisionProrata = await buildRevisionProrataLines(lease.id, periodStart, periodEnd, vatRate, lotLabel, periodLabel);
-
-  const invoiceLines: Array<{
-    label: string; quantity: number; unitPrice: number;
-    vatRate: number; totalHT: number; totalVAT: number; totalTTC: number;
-  }> = [];
-
-  if (revisionProrata) {
-    invoiceLines.push(...revisionProrata.lines);
-    rentHT = revisionProrata.rentHT;
-  } else {
-    const rentVAT = rentHT * (vatRate / 100);
-    invoiceLines.push({
-      label: `Loyer ${lotLabel} — ${periodLabel}${prorataLabel}`,
-      quantity: 1, unitPrice: rentHT, vatRate,
-      totalHT: rentHT, totalVAT: rentVAT, totalTTC: rentHT + rentVAT,
-    });
-  }
-
-  for (const cp of lease.chargeProvisions) {
-    const ht = cp.monthlyAmount * mult;
-    const cpVatRate = cp.vatRate;
-    const vat = ht * (cpVatRate / 100);
-    invoiceLines.push({
-      label: `${cp.label} — ${periodLabel}`,
-      quantity: 1, unitPrice: ht, vatRate: cpVatRate,
-      totalHT: ht, totalVAT: vat, totalTTC: ht + vat,
-    });
-  }
+  const { rentHT, chargesHT, lines: invoiceLines } = await buildRentCallLines({
+    lease, prorated, periodStart: nominalPeriodStart, periodEnd, lotLabel, periodLabel,
+  });
 
   const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
   const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
@@ -874,7 +845,6 @@ export async function computeRentInvoiceDraft(
   } = { isThirdPartyManaged: false };
 
   if (lease.isThirdPartyManaged) {
-    const chargesHT = lease.chargeProvisions.reduce((s, cp) => s + cp.monthlyAmount * mult, 0);
     const fee = computeManagementFee(lease, rentHT, chargesHT, totalTTC);
     if (fee.feeTTC > 0) {
       managementFeeData = {

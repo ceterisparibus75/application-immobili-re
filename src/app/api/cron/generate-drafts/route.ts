@@ -1,12 +1,8 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import {
-  computeRentForPeriod,
-  computeRevisionProrata,
-  resolveRentFromRevisions,
-  validatedRevisionsSelect,
-} from "@/lib/rent-period";
+import { computeProratedPeriodRent, validatedRevisionsSelect } from "@/lib/rent-period";
+import { buildRentCallLines, rentCallDisplayStart } from "@/actions/invoice-shared";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -53,6 +49,8 @@ async function generateDraftInvoices() {
       startDate: true,
       entryDate: true,
       endDate: true,
+      exitDate: true,
+      status: true,
       paymentFrequency: true,
       billingTerm: true,
       billingAnchorMonth: true,
@@ -130,77 +128,12 @@ async function generateDraftInvoices() {
         continue;
       }
 
-      // Calculer le loyer
-      const cronEffectiveStart = lease.entryDate ?? lease.startDate;
-      let rentHT = computeRentForPeriod(
-        lease.startDate,
-        lease.currentRentHT,
-        lease.progressiveRent,
-        lease.rentFreeMonths ?? 0,
-        lease.rentSteps,
-        lease.entryDate,
-        periodStart,
-        lease.rentRevisions
-      );
-      const vatRate = lease.vatApplicable ? (lease.vatRate ?? 20) : 0;
-
-      const cronRfm = lease.rentFreeMonths ?? 0;
-      const cronRfmFloor = Math.floor(cronRfm);
-      const cronRfmFrac = cronRfm - cronRfmFloor;
-      const cronEffectiveFirstPaidDate = new Date(cronEffectiveStart);
-      cronEffectiveFirstPaidDate.setMonth(cronEffectiveFirstPaidDate.getMonth() + cronRfmFloor);
-
-      let cronProrataLabel = "";
-      const cronLeaseStartDay = cronEffectiveFirstPaidDate.getDate();
-      const cronIsFirstPeriod =
-        periodStart.getFullYear() === cronEffectiveFirstPaidDate.getFullYear() &&
-        periodStart.getMonth() === cronEffectiveFirstPaidDate.getMonth();
-      if (cronIsFirstPeriod && rentHT > 0 && cronLeaseStartDay > 1 && cronRfmFrac === 0) {
-        const y = cronEffectiveFirstPaidDate.getFullYear();
-        const m = cronEffectiveFirstPaidDate.getMonth();
-        const daysInMonth = new Date(y, m + 1, 0).getDate();
-        const daysRemaining = daysInMonth - cronLeaseStartDay + 1;
-        rentHT = Math.round((rentHT * daysRemaining / daysInMonth) * 100) / 100;
-        cronProrataLabel = " (prorata " + daysRemaining + "/" + daysInMonth + " j.)";
-      }
-      if (cronRfmFrac > 0 && rentHT > 0) {
-        const cronLeaseStartNorm = new Date(cronEffectiveStart);
-        cronLeaseStartNorm.setDate(1);
-        const cronMonthsSince =
-          (periodStart.getFullYear() - cronLeaseStartNorm.getFullYear()) * 12 +
-          (periodStart.getMonth() - cronLeaseStartNorm.getMonth());
-        if (cronMonthsSince === cronRfmFloor) {
-          const daysInMonth = new Date(periodStart.getFullYear(), periodStart.getMonth() + 1, 0).getDate();
-          const freeDays = Math.round(cronRfmFrac * daysInMonth);
-          const paidDays = daysInMonth - freeDays;
-          rentHT = Math.round((rentHT * paidDays / daysInMonth) * 100) / 100;
-          cronProrataLabel = cronProrataLabel + " (franchise " + freeDays + "/" + daysInMonth + " j.)";
-        }
-      }
-
-      // Prorata annuel custom : si la période ANNUEL avec anchor démarre avant
-      // l'entrée effective dans les lieux, la 1ère facture ne couvre que la
-      // fraction réellement louée (ex: bail entré le 3 mars, anchor 1er juillet
-      // → 1ère facture = 3 mars → 30 juin sur la période 1er juillet année
-      // précédente → 30 juin année courante).
-      if (
-        lease.paymentFrequency === "ANNUEL" &&
-        billingAnchor &&
-        lease.currentRentHT > 0
-      ) {
-        // Fallback startDate si entryDate n'est pas saisie.
-        const entry = new Date(lease.entryDate ?? lease.startDate);
-        if (entry > periodStart && entry <= periodEnd) {
-          const dayMs = 86400000;
-          const daysTotal = Math.round((periodEnd.getTime() - periodStart.getTime()) / dayMs) + 1;
-          const daysEffective = Math.round((periodEnd.getTime() - entry.getTime()) / dayMs) + 1;
-          rentHT = Math.round((resolveRentFromRevisions(lease.currentRentHT, lease.rentRevisions, periodStart) * daysEffective / daysTotal) * 100) / 100;
-          cronProrataLabel = cronProrataLabel + ` (prorata ${daysEffective}/${daysTotal} j.)`;
-          // La facture porte la période réellement facturée (entry → anchor - 1j)
-          // et non le cycle complet.
-          periodStart = entry;
-        }
-      }
+      // Loyer et provisions proratisés aux jours réellement occupés (entrée /
+      // sortie en cours de période, toute périodicité) : mêmes lignes que
+      // l'aperçu et la génération manuelle (buildRentCallLines).
+      const cyclePeriodStart = periodStart;
+      const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease });
+      periodStart = rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, !!billingAnchor);
 
       const lotLabel = lease.lot
         ? `${lease.lot.building.name} - Lot ${lease.lot.number}`
@@ -208,57 +141,16 @@ async function generateDraftInvoices() {
 
       const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
 
-      const freqMultiplier: Record<string, number> = {
-        MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12,
-      };
-      const mult = freqMultiplier[lease.paymentFrequency] ?? 1;
-
-      // Prorata révision : si une révision validée prend effet dans la période
-      const revisionProrata = computeRevisionProrata(
-        lease.rentRevisions,
-        periodStart,
+      const { lines: invoiceLines } = await buildRentCallLines({
+        lease,
+        prorated,
+        periodStart: cyclePeriodStart,
         periodEnd,
-        vatRate,
         lotLabel,
         periodLabel,
-        "-",
-      );
-
-      const invoiceLines: Array<{
-        label: string; quantity: number; unitPrice: number;
-        vatRate: number; totalHT: number; totalVAT: number; totalTTC: number;
-      }> = [];
-
-      if (revisionProrata) {
-        invoiceLines.push(...revisionProrata.lines);
-      }
-
-      if (invoiceLines.length === 0) {
-        const rentVAT = rentHT * (vatRate / 100);
-        invoiceLines.push({
-          label: `Loyer ${lotLabel} - ${periodLabel}${cronProrataLabel}`,
-          quantity: 1,
-          unitPrice: rentHT,
-          vatRate,
-          totalHT: rentHT,
-          totalVAT: rentVAT,
-          totalTTC: rentHT + rentVAT,
-        });
-      }
-
-      for (const cp of lease.chargeProvisions) {
-        const ht = cp.monthlyAmount * mult;
-        const cpVat = ht * (cp.vatRate / 100);
-        invoiceLines.push({
-          label: `${cp.label} - ${periodLabel}`,
-          quantity: 1,
-          unitPrice: ht,
-          vatRate: cp.vatRate,
-          totalHT: ht,
-          totalVAT: cpVat,
-          totalTTC: ht + cpVat,
-        });
-      }
+        separator: "-",
+        revisionsFromLease: true,
+      });
 
       const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
       const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);

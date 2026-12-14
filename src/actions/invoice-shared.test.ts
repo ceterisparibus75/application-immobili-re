@@ -26,6 +26,7 @@ import {
   getNextInvoiceNumber,
   buildRevisionProrataLines,
   computeInvoicePreview,
+  computeRentInvoiceDraft,
 } from "./invoice-shared";
 
 // ── computeLines ───────────────────────────────────────────────
@@ -758,5 +759,93 @@ describe("computeInvoicePreview — branches non couvertes", () => {
     const result = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2025-03");
     expect(result).not.toBeNull();
     expect(result?.previousBalance).toBe(0);
+  });
+});
+
+// ── B6 : prorata d'entrée / de sortie (loyer ET provisions) ────────────────────
+
+describe("computeInvoicePreview — prorata d'occupation toutes périodicités", () => {
+  function mockCommon() {
+    prismaMock.society.findUnique.mockResolvedValue(makeSociety() as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+  }
+
+  it("trimestriel 3 000 € entré le 15/02/2026 : T1 = 1 500 € de loyer et 150 € de provisions", async () => {
+    // T1 = 90 j., occupé 45 j. : 3 000 × 45/90 = 1 500 ; provision 100 × 3 × 45/90 = 150
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease({
+      startDate: new Date(2026, 1, 15),
+      endDate: new Date(2035, 1, 14),
+      paymentFrequency: "TRIMESTRIEL",
+      currentRentHT: 3000,
+      chargeProvisions: [{ monthlyAmount: 100, vatRate: 0, label: "Provision sur charges" }],
+    }) as never);
+    mockCommon();
+
+    const result = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2026-01");
+    expect(result?.lines[0]?.totalHT).toBe(1500);
+    expect(result?.lines[0]?.label).toContain("(prorata 45/90 j.)");
+    expect(result?.lines[1]?.totalHT).toBe(150);
+    expect(result?.totalHT).toBe(1650);
+  });
+
+  it("mensuel entré le 15/03/2025 : loyer et provision au prorata 17/31", async () => {
+    // 800 × 17/31 = 438,71 ; 100 × 17/31 = 54,84
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease({
+      startDate: new Date(2025, 2, 15),
+      chargeProvisions: [{ monthlyAmount: 100, vatRate: 0, label: "Charges locatives" }],
+    }) as never);
+    mockCommon();
+
+    const result = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2025-03");
+    expect(result?.lines[0]?.totalHT).toBe(438.71);
+    expect(result?.lines[1]?.totalHT).toBe(54.84);
+  });
+
+  it("annuel 12 000 € entré le 01/07/2026 : 184/365 j.", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease({
+      startDate: new Date(2026, 6, 1),
+      paymentFrequency: "ANNUEL",
+      currentRentHT: 12000,
+      chargeProvisions: [{ monthlyAmount: 50, vatRate: 0, label: "Provision sur charges" }],
+    }) as never);
+    mockCommon();
+
+    const result = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2026-01");
+    expect(result?.lines[0]?.totalHT).toBe(6049.32);
+    expect(result?.lines[1]?.totalHT).toBe(302.47);
+  });
+
+  it("sortie effective en cours de trimestre : loyer et provisions arrêtés à la sortie", async () => {
+    // T2 2026 = 91 j., sortie le 15/05 → 45 j. : 3 000 × 45/91 = 1 483,52 ; 300 × 45/91 = 148,35
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease({
+      paymentFrequency: "TRIMESTRIEL",
+      currentRentHT: 3000,
+      exitDate: new Date(2026, 4, 15),
+      chargeProvisions: [{ monthlyAmount: 100, vatRate: 0, label: "Provision sur charges" }],
+    }) as never);
+    mockCommon();
+
+    const result = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2026-04");
+    expect(result?.lines[0]?.totalHT).toBe(1483.52);
+    expect(result?.lines[1]?.totalHT).toBe(148.35);
+  });
+});
+
+describe("computeRentInvoiceDraft — prorata d'occupation", () => {
+  it("brouillon mensuel d'avril avec sortie le 10/04 : 10/30 j. sur loyer et provisions", async () => {
+    // 800 × 10/30 = 266,67 ; 90 × 10/30 = 30
+    prismaMock.lease.findFirst.mockResolvedValue({
+      ...makeLease({ exitDate: new Date(2026, 3, 10) }),
+      chargeProvisions: [{ monthlyAmount: 90, vatRate: 0, label: "Provision sur charges" }],
+      isThirdPartyManaged: false,
+    } as never);
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null);
+
+    const draft = await computeRentInvoiceDraft(SOCIETY_ID, PREVIEW_LEASE_ID, new Date(2026, 3, 1));
+    expect(draft?.invoiceLines[0]?.totalHT).toBe(266.67);
+    expect(draft?.invoiceLines[1]?.totalHT).toBe(30);
+    expect(draft?.totalHT).toBe(296.67);
   });
 });
