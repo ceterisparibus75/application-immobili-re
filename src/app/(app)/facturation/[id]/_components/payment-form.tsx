@@ -10,12 +10,20 @@ import { useRouter } from "next/navigation";
 
 const PAYMENT_METHODS = ["Virement", "Chèque", "Prélèvement", "Espèces", "Autre"];
 
+/** Date du jour au format AAAA-MM-JJ, à l'heure de Paris. */
+function todayInParis(): string {
+  return new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+}
+
 export default function PaymentForm({
   invoiceId,
   societyId,
+  remaining,
 }: {
   invoiceId: string;
   societyId: string;
+  /** Reste à payer sur la facture, proposé par défaut comme montant. */
+  remaining?: number;
 }) {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
@@ -74,12 +82,13 @@ export default function PaymentForm({
             min={0.01}
             step={0.01}
             placeholder="0.00"
+            defaultValue={remaining && remaining > 0 ? remaining.toFixed(2) : undefined}
             required
           />
         </div>
         <div className="space-y-1">
           <Label htmlFor="paidAt" className="text-xs">Date de paiement *</Label>
-          <Input id="paidAt" name="paidAt" type="date" required />
+          <Input id="paidAt" name="paidAt" type="date" defaultValue={todayInParis()} required />
         </div>
         <div className="space-y-1">
           <Label htmlFor="method" className="text-xs">Mode de paiement</Label>

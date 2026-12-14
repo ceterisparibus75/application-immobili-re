@@ -6,12 +6,10 @@ import { getInvoices } from "@/actions/invoice";
 import { Button } from "@/components/ui/button";
 import {
   AlertTriangle,
-  ChevronDown,
   Clock,
   Euro,
   FilePlus2,
   Mail,
-  Plus,
   Zap,
 } from "lucide-react";
 import Link from "next/link";
@@ -28,14 +26,6 @@ import {
   isIssuedInvoiceForBillingKpi,
   sumInvoiceTotalTTC,
 } from "@/lib/invoice-kpis";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 
 export const metadata = { title: "Facturation" };
 
@@ -100,11 +90,15 @@ export default async function FacturationPage({ searchParams }: PageProps) {
 
   await requireSocietyAccess(session.user.id, societyId);
 
-  const [invoices, overdueInvoices, failedDeliveries] = await Promise.all([
+  const [invoices, overdueInvoices, failedDeliveries, invoiceCount] = await Promise.all([
     getInvoices(societyId),
     getOverdueInvoices(societyId),
     getInvoicesWithFailedDelivery(societyId),
+    prisma.invoice.count({ where: { societyId } }),
   ]);
+  // getInvoices est plafonné (500 factures les plus récentes par échéance) :
+  // au-delà, la liste et les totaux ne portent que sur ces factures.
+  const hiddenInvoiceCount = Math.max(0, invoiceCount - invoices.length);
 
   const issuedInvoices = invoices.filter(isIssuedInvoiceForBillingKpi);
   const totalTTC = sumInvoiceTotalTTC(issuedInvoices);
@@ -135,7 +129,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Facturation</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {invoices.length} facture{invoices.length !== 1 ? "s" : ""}{" · "}Suivi complet
+            {invoiceCount} facture{invoiceCount !== 1 ? "s" : ""}{" · "}Suivi complet
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -156,31 +150,18 @@ export default async function FacturationPage({ searchParams }: PageProps) {
               totalTTC: inv.totalTTC,
             };
           })} />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline">
-                <Plus className="h-4 w-4" />
-                Créer
-                <ChevronDown className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel>Création de factures</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link href="/facturation/generer">
-                  <Zap className="h-4 w-4" />
-                  Générer les appels de loyers
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href="/facturation/nouvelle">
-                  <FilePlus2 className="h-4 w-4" />
-                  Facture ponctuelle
-                </Link>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Button asChild>
+            <Link href="/facturation/generer">
+              <Zap className="h-4 w-4" />
+              Générer les appels de loyers
+            </Link>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href="/facturation/nouvelle">
+              <FilePlus2 className="h-4 w-4" />
+              Facture ponctuelle
+            </Link>
+          </Button>
         </div>
       </div>
 
@@ -246,6 +227,21 @@ export default async function FacturationPage({ searchParams }: PageProps) {
           </div>
         </Link>
       </div>
+
+      {hiddenInvoiceCount > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <p>
+            {hiddenInvoiceCount} facture{hiddenInvoiceCount > 1 ? "s" : ""} non affichée
+            {hiddenInvoiceCount > 1 ? "s" : ""} : seules les {invoices.length} dernières (par
+            échéance) sont listées et comptées dans les indicateurs. Pour une facture
+            plus ancienne, passez par la fiche du locataire concerné.
+          </p>
+        </div>
+      )}
 
       {/* Tabs: À traiter | Brouillons | Factures | Relances | Quittances */}
       <Suspense fallback={<div className="h-96 animate-pulse rounded-lg bg-muted" />}>

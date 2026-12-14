@@ -402,7 +402,7 @@ export default async function FactureDetailPage({
                       €
                     </span>
                   </div>
-                  <PaymentForm invoiceId={invoice.id} societyId={societyId} />
+                  <PaymentForm invoiceId={invoice.id} societyId={societyId} remaining={remaining} />
                   {invoice.tenant.sepaMandates?.[0] && (
                     <div className="pt-2">
                       <SepaButton
