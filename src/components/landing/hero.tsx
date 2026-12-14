@@ -120,11 +120,13 @@ export function Hero() {
             Pour SCI, holdings patrimoniales, family offices et foncières privées
           </div>
 
-          <h1 className="text-5xl sm:text-6xl lg:text-7xl font-bold tracking-tight leading-[1.05] mb-6 text-[var(--color-brand-deep)]">
-            Pilotez votre patrimoine immobilier
-            <br />
-            <span className="text-brand-gradient">comme un portefeuille.</span>
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.08] mb-5 text-[var(--color-brand-deep)]">
+            Logiciel de gestion locative pour SCI et foncières{" "}
+            <span className="text-brand-gradient">multi-sociétés</span>
           </h1>
+          <p className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--color-brand-deep)] mb-6">
+            Pilotez votre patrimoine immobilier comme un portefeuille.
+          </p>
 
           <p className="text-lg sm:text-xl text-muted-foreground mb-10 max-w-2xl mx-auto leading-relaxed">
             MyGestia unifie gestion locative, banque, comptabilité, documents et reporting pour les patrimoines immobiliers multi-sociétés qui dépassent les limites des tableurs et des outils par bien.

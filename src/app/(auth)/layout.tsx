@@ -1,5 +1,14 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
+import { NOINDEX_METADATA } from "@/lib/seo";
+
+/** Connexion, inscription, mot de passe oublié : pages techniques, jamais indexées. */
+export const metadata: Metadata = {
+  title: "Connexion",
+  description: "Connectez-vous à votre espace MyGestia de gestion locative et de pilotage immobilier.",
+  ...NOINDEX_METADATA,
+};
 
 const features = [
   "Baux, révisions de loyer et quittances automatisées",

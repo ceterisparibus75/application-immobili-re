@@ -19,16 +19,32 @@ const rows: CompRow[] = [
   { feature: "Reporting propriétaire multi-entités", mygestia: "yes", excel: "partial", landlordTool: "no", proSuite: "partial" },
   { feature: "Révisions IRL/ILC/ILAT automatiques (INSEE)", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "yes" },
   { feature: "Portail locataire, documents et tickets", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "yes" },
-  { feature: "Facturation électronique B2B 2026", mygestia: "yes", excel: "no", landlordTool: "no", proSuite: "partial" },
+  { feature: "Facturation électronique B2B 2026 (intégration en cours)", mygestia: "partial", excel: "no", landlordTool: "no", proSuite: "partial" },
   { feature: "Assistant IA contextualisé au portefeuille", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "partial" },
   { feature: "Audit logs, RBAC et 2FA", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "yes" },
   { feature: "Import guidé et compte démo exploitable", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "partial" },
 ];
 
+const STATUS_LABEL: Record<Status, string> = {
+  yes: "Inclus",
+  partial: "Partiel",
+  no: "Non disponible",
+};
+
+/** Icône + libellé textuel (lu par les lecteurs d'écran et les moteurs : le tableau n'est pas vide). */
 function StatusIcon({ status }: { status: Status }) {
+  return (
+    <>
+      <StatusGlyph status={status} />
+      <span className="sr-only">{STATUS_LABEL[status]}</span>
+    </>
+  );
+}
+
+function StatusGlyph({ status }: { status: Status }) {
   if (status === "yes")
     return (
-      <div className="flex justify-center">
+      <div className="flex justify-center" aria-hidden="true">
         <div className="h-6 w-6 rounded-full bg-[var(--color-status-positive-bg)] flex items-center justify-center">
           <Check className="h-3.5 w-3.5 text-[var(--color-status-positive)] stroke-[2.5]" />
         </div>
@@ -36,14 +52,14 @@ function StatusIcon({ status }: { status: Status }) {
     );
   if (status === "partial")
     return (
-      <div className="flex justify-center">
+      <div className="flex justify-center" aria-hidden="true">
         <div className="h-6 w-6 rounded-full bg-[var(--color-status-caution-bg)] flex items-center justify-center">
           <Minus className="h-3.5 w-3.5 text-[var(--color-status-caution)] stroke-[2.5]" />
         </div>
       </div>
     );
   return (
-    <div className="flex justify-center">
+    <div className="flex justify-center" aria-hidden="true">
       <div className="h-6 w-6 rounded-full bg-[#FEF2F2] flex items-center justify-center">
         <X className="h-3.5 w-3.5 text-[#EF4444] stroke-[2.5]" />
       </div>
@@ -67,6 +83,9 @@ export function Comparison() {
 
         <div className="overflow-x-auto rounded-xl border border-border/60 bg-white shadow-brand">
           <table className="w-full text-sm">
+            <caption className="sr-only">
+              Comparaison des fonctionnalités de MyGestia avec un tableur, un outil bailleur et une suite professionnelle historique
+            </caption>
             <thead>
               <tr className="border-b border-border/60">
                 <th className="text-left px-6 py-4 text-[var(--color-brand-deep)] font-semibold w-[38%]">

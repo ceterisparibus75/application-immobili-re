@@ -17,42 +17,20 @@ import {
   Footer,
   CookieBanner,
 } from "@/components/landing";
+import { publicPageMetadata } from "@/lib/seo";
 import {
-  APP_NAME,
   jsonLdOrganization,
   jsonLdSoftware,
   jsonLdFaq,
 } from "@/components/landing/data";
 
-export const metadata: Metadata = {
-  title: `${APP_NAME} — Pilotage immobilier multi-sociétés pour SCI et foncières`,
+export const metadata: Metadata = publicPageMetadata({
+  title: "Logiciel de gestion locative pour SCI et foncières | MyGestia",
+  absoluteTitle: true,
   description:
-    "Unifiez gestion locative, banque, comptabilité FEC, documents et reporting propriétaire pour vos SCI, holdings patrimoniales et foncières privées.",
-  alternates: {
-    canonical: "https://mygestia.immo",
-  },
-  openGraph: {
-    title: `${APP_NAME} — Pilotage immobilier multi-sociétés pour SCI et foncières`,
-    description:
-      "Plateforme sécurisée pour patrimoines immobiliers multi-sociétés : location, comptabilité, banque, conformité et reporting consolidé.",
-    type: "website",
-    images: [
-      {
-        url: "/og-image.png",
-        width: 1200,
-        height: 630,
-        alt: `${APP_NAME} — Pilotage immobilier multi-sociétés`,
-      },
-    ],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: `${APP_NAME} — Pilotage immobilier multi-sociétés pour SCI et foncières`,
-    description:
-      "Plateforme sécurisée pour patrimoines immobiliers multi-sociétés : location, comptabilité, banque, conformité et reporting consolidé.",
-    images: ["/og-image.png"],
-  },
-};
+    "MyGestia, logiciel de gestion locative pour SCI, holdings et foncières : baux, quittances, révisions IRL/ILC, rapprochement bancaire, comptabilité FEC et reporting consolidé multi-sociétés.",
+  path: "/",
+});
 
 export default function HomePage() {
   return (

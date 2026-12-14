@@ -15,9 +15,11 @@ import {
   UserSearch,
 } from "lucide-react";
 import type { ElementType } from "react";
+import { PUBLIC_SITE_URL } from "@/lib/seo";
 
 export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://app.mygestia.immo";
+/** URL canonique du site public (www), utilisée par les données structurées. */
+export const SITE_URL = PUBLIC_SITE_URL;
 
 /* ─── Types ─────────────────────────────────────────────────────────── */
 
@@ -44,13 +46,13 @@ export interface Step {
   description: string;
 }
 
-export interface CaseStudy {
+/** Cas d'usage type : scénario illustratif, sans client ni chiffre présentés comme réels. */
+export interface UseCase {
   title: string;
-  sector: string;
+  profile: string;
   challenge: string;
   solution: string;
-  result: string;
-  author: string;
+  outcome: string;
 }
 
 export interface Plan {
@@ -73,7 +75,7 @@ export interface Faq {
 export const stats: Stat[] = [
   { value: "20-300 lots", label: "cible portefeuille idéale" },
   { value: "Multi-sociétés", label: "SCI, holdings et entités dédiées" },
-  { value: "FEC + PA 2026", label: "comptabilité et e-facturation" },
+  { value: "Export FEC", label: "comptabilité prête pour l\u2019expert-comptable" },
   { value: "Banque", label: "rapprochement et trésorerie" },
 ];
 
@@ -142,7 +144,7 @@ export const features: Feature[] = [
     icon: Shield,
     title: "Environnement sécurisé et conforme",
     description:
-      "Chiffrement AES-256-GCM, authentification multifactorielle, logs d\u2019audit exhaustifs, conformité RGPD native, infrastructure hébergée en Europe.",
+      "Chiffrement AES-256-GCM, authentification multifactorielle, logs d\u2019audit exhaustifs, conformité RGPD native, données hébergées dans l\u2019Union européenne.",
   },
 ];
 
@@ -182,36 +184,33 @@ export const steps: Step[] = [
   },
 ];
 
-export const caseStudies: CaseStudy[] = [
+export const useCases: UseCase[] = [
   {
-    title: "Optimisation d'un parc de 45 lots en gestion déléguée",
-    sector: "Cabinet de gestion",
-    challenge: "Processus de facturation manuel chronophage, taux d'impayés élevé faute de relances structurées.",
-    solution: "Déploiement de la facturation automatique et du module de relances progressives à trois niveaux.",
-    result: "Réduction de 40% des impayés et gain de 2 heures hebdomadaires sur le traitement administratif.",
-    author: "Sophie L., Gestionnaire",
+    title: "Structurer la facturation et les relances d'un parc en gestion déléguée",
+    profile: "Cabinet de gestion",
+    challenge: "Facturation préparée à la main chaque mois et relances des impayés sans suivi structuré.",
+    solution: "Facturation automatique des loyers et relances progressives à trois niveaux, avec historique par locataire.",
+    outcome: "Les appels de loyer et les relances suivent un calendrier unique, consultable par toute l'équipe.",
   },
   {
-    title: "Pilotage consolidé d'une SCI familiale de 12 lots",
-    sector: "SCI familiale",
-    challenge: "Absence de vision consolidée sur la trésorerie et les encaissements, rapprochements manuels.",
-    solution: "Connexion bancaire automatique et rapprochement intelligent des paiements par société.",
-    result: "Visibilité en temps réel sur la trésorerie, suppression des erreurs de lettrage.",
-    author: "Thomas R., Gérant",
+    title: "Suivre la trésorerie d'une SCI familiale",
+    profile: "SCI familiale",
+    challenge: "Pas de vision d'ensemble des encaissements et rapprochements bancaires faits à la main.",
+    solution: "Connexion bancaire et rapprochement des paiements avec les factures, société par société.",
+    outcome: "Les encaissements sont rapprochés dans l'application et la trésorerie se lit sans tableur parallèle.",
   },
   {
-    title: "Remplacement de 3 outils pour un portefeuille de 200+ lots",
-    sector: "Foncière privée",
-    challenge: "Fragmentation des données entre tableur, logiciel comptable et outil de quittancement.",
-    solution: "Migration vers MyGestia : patrimoine, comptabilité FEC et relation locataire unifiés.",
-    result: "Un seul référentiel de données, export FEC conforme et reporting consolidé multi-sociétés.",
-    author: "Marie D., Directrice de gestion",
+    title: "Réunir patrimoine, comptabilité et quittancement dans un seul outil",
+    profile: "Foncière privée",
+    challenge: "Données réparties entre un tableur, un logiciel comptable et un outil de quittancement.",
+    solution: "Patrimoine, baux, comptabilité avec export FEC et relation locataire dans un même référentiel.",
+    outcome: "Un seul référentiel par société et un reporting consolidé au niveau du propriétaire.",
   },
 ];
 
 export const plans: Plan[] = [
   {
-    name: "Essentiel",
+    name: "Starter",
     description: "SCI et patrimoine en gestion directe",
     price: 19,
     priceYearly: 190,
@@ -229,13 +228,13 @@ export const plans: Plan[] = [
     highlighted: false,
   },
   {
-    name: "Professionnel",
+    name: "Pro",
     description: "Multi-sociétés et portefeuilles structurés",
     price: 79,
     priceYearly: 790,
     limits: "50 lots · 3 sociétés · 5 utilisateurs",
     features: [
-      "Tout Essentiel +",
+      "Tout Starter +",
       "Comptabilité intégrée & export FEC",
       "Rapprochement bancaire automatique",
       "Recouvrement par relances progressives",
@@ -246,20 +245,20 @@ export const plans: Plan[] = [
     highlighted: true,
   },
   {
-    name: "Institutionnel",
+    name: "Enterprise",
     description: "Foncières, family offices et grands portefeuilles",
     price: 199,
     priceYearly: 1990,
     limits: "Lots et sociétés illimités",
     features: [
-      "Tout Professionnel +",
+      "Tout Pro +",
       "Lots et sociétés illimités",
       "Assistant IA (chatbot, courriers, prédiction)",
       "Signature électronique",
       "Import documentaire assisté par IA",
-      "Facturation électronique B2B 2026",
+      "Facturation électronique B2B 2026 (intégration en cours)",
       "Accès API & intégrations",
-      "Support dédié & SLA 99,9%",
+      "Support dédié",
     ],
     highlighted: false,
   },
@@ -276,7 +275,7 @@ export const faqs: Faq[] = [
   },
   {
     q: "Quelle est la politique de sécurité des données ?",
-    a: "Chiffrement AES-256-GCM pour les données bancaires, authentification multifacteur, audit logs exhaustifs, hébergement européen (Frankfurt) et conformité RGPD native. Consultez notre page Sécurité & Conformité pour le détail.",
+    a: "Chiffrement AES-256-GCM pour les données bancaires, authentification multifacteur, audit logs exhaustifs, données hébergées dans l'Union européenne et conformité RGPD native. Consultez notre page Sécurité & Conformité pour le détail.",
   },
   {
     q: "L'export FEC est-il conforme aux exigences fiscales ?",
@@ -284,15 +283,15 @@ export const faqs: Faq[] = [
   },
   {
     q: "Proposez-vous un accompagnement au déploiement ?",
-    a: "Les clients Institutionnel bénéficient d'un onboarding personnalisé avec un interlocuteur dédié. Les autres plans disposent d'une documentation complète et d'un support par email.",
+    a: "Les clients Enterprise bénéficient d'un onboarding personnalisé avec un interlocuteur dédié. Les autres plans disposent d'une documentation complète et d'un support par email.",
   },
   {
     q: "Puis-je gérer plusieurs sociétés et structures juridiques ?",
     a: "Oui. MyGestia est conçu pour le multi-sociétés. Chaque structure (SCI, SARL, SAS) dispose de sa propre comptabilité, avec consolidation au niveau propriétaire.",
   },
   {
-    q: "Quelles fonctionnalités sont réservées au plan Institutionnel ?",
-    a: "Le plan Institutionnel inclut : lots et sociétés illimités, assistant IA (chatbot, génération de courriers, prédiction des impayés), signature électronique, import documentaire assisté par IA, accès API et support dédié avec SLA 99,9%.",
+    q: "Quelles fonctionnalités sont réservées au plan Enterprise ?",
+    a: "Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot, génération de courriers, prédiction des impayés), signature électronique, import documentaire assisté par IA, accès API et support dédié. La facturation électronique B2B 2026 y est en cours d'intégration.",
   },
   {
     q: "À partir de quand MyGestia est-il pertinent ?",
@@ -319,18 +318,15 @@ export const jsonLdSoftware = {
   name: APP_NAME,
   applicationCategory: "BusinessApplication",
   operatingSystem: "Web",
+  url: SITE_URL,
   offers: plans.map((p) => ({
     "@type": "Offer",
     name: p.name,
     price: p.price,
     priceCurrency: "EUR",
     description: p.description,
+    url: `${SITE_URL}/pricing`,
   })),
-  aggregateRating: {
-    "@type": "AggregateRating",
-    ratingValue: "4.8",
-    reviewCount: "47",
-  },
 };
 
 export const jsonLdFaq = {

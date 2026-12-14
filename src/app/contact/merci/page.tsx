@@ -1,12 +1,16 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { NOINDEX_METADATA } from "@/lib/seo";
 import { CheckCircle2, ArrowLeft, Calendar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
 
-export const metadata = {
-  title: "Message envoyé — MyGestia",
+export const metadata: Metadata = {
+  title: "Message envoyé",
   description: "Votre message a bien été reçu. Notre équipe vous répondra sous 24h ouvrées.",
+  alternates: { canonical: "/contact/merci" },
+  ...NOINDEX_METADATA,
 };
 
 export default function ContactMerciPage() {

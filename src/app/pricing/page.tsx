@@ -3,11 +3,14 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 
 import { APP_NAME } from "@/lib/constants";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: `Tarifs | ${APP_NAME}`,
-  description: "Offres MyGestia pour SCI, holdings patrimoniales, foncières privées et portefeuilles immobiliers multi-sociétés.",
-};
+export const metadata = publicPageMetadata({
+  title: "Tarifs du logiciel de gestion locative",
+  description:
+    "Tarifs MyGestia : Starter à 19 € HT/mois, Pro à 79 € HT/mois, Enterprise à 199 € HT/mois. Gestion locative, comptabilité FEC et banque pour SCI et foncières, 14 jours d'essai sans carte bancaire.",
+  path: "/pricing",
+});
 
 const plans = [
   {
@@ -58,7 +61,7 @@ const plans = [
       "Import IA de documents",
       "Facturation électronique B2B 2026 (intégration en cours)",
       "Accès API & intégrations",
-      "Support dédié & SLA 99,9%",
+      "Support dédié",
     ],
     cta: "Contacter l\u2019équipe commerciale",
     highlighted: false,
@@ -129,7 +132,7 @@ export default function PricingPage() {
             >
               {plan.highlighted && (
                 <div className="absolute -top-4 left-1/2 -translate-x-1/2 bg-primary text-white text-xs font-bold px-5 py-1.5 rounded-full shadow-lg">
-                  Le plus populaire
+                  Recommandé
                 </div>
               )}
 
@@ -190,7 +193,7 @@ export default function PricingPage() {
             </div>
             <div className="border-b pb-5">
               <p className="font-bold text-base">Mes données sont-elles en sécurité ?</p>
-              <p className="text-muted-foreground mt-2">Absolument. Chiffrement AES-256 pour les données sensibles, hébergement en Europe (Frankfurt), audit logs complets et conformité RGPD.</p>
+              <p className="text-muted-foreground mt-2">Absolument. Chiffrement AES-256 pour les données sensibles, données hébergées dans l&apos;Union européenne, audit logs complets et conformité RGPD.</p>
             </div>
             <div className="border-b pb-5">
               <p className="font-bold text-base">Que se passe-t-il si je dépasse les limites de mon plan ?</p>
@@ -202,7 +205,7 @@ export default function PricingPage() {
             </div>
             <div className="border-b pb-5">
               <p className="font-bold text-base">Quelles fonctionnalités sont réservées au plan Enterprise ?</p>
-              <p className="text-muted-foreground mt-2">Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot conversationnel, génération de courriers, prédiction des impayés), signature électronique, import documentaire assisté par IA, accès API et intégrations, et un support dédié avec SLA 99,9%.</p>
+              <p className="text-muted-foreground mt-2">Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot conversationnel, génération de courriers, prédiction des impayés), signature électronique, import documentaire assisté par IA, accès API et intégrations, et un support dédié. La facturation électronique B2B 2026 est en cours d&apos;intégration.</p>
             </div>
             <div className="border-b pb-5">
               <p className="font-bold text-base">Puis-je importer mes données existantes ?</p>

@@ -4,7 +4,8 @@ import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/h
 import { APP_NAME } from "@/lib/constants";
 
 export const metadata = {
-  title: `Facturation et paiements | Centre d'aide | ${APP_NAME}`,
+  title: "Facturation et paiements | Centre d'aide",
+  alternates: { canonical: "/aide/facturation" },
 };
 
 export default function FacturationPage() {

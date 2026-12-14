@@ -100,9 +100,9 @@ export default function ContactPage() {
               className="flex h-11 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <option value="" disabled>Sélectionnez...</option>
-              <option value="essentiel">Essentiel — 19€/mois</option>
-              <option value="professionnel">Professionnel — 79€/mois</option>
-              <option value="institutionnel">Institutionnel — 199€/mois</option>
+              <option value="starter">Starter — 19 € HT/mois</option>
+              <option value="pro">Pro — 79 € HT/mois</option>
+              <option value="enterprise">Enterprise — 199 € HT/mois</option>
               <option value="unknown">Je ne sais pas encore</option>
             </select>
           </div>

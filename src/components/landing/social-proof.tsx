@@ -1,4 +1,4 @@
-import { BadgeCheck, Lock, Globe, FileText, Clock } from "lucide-react";
+import { BadgeCheck, Lock, Globe, FileText, ShieldCheck } from "lucide-react";
 
 export function SocialProof() {
   return (
@@ -12,13 +12,13 @@ export function SocialProof() {
             <Lock className="h-4 w-4 text-[var(--color-brand-blue)]" /> Chiffrement AES-256-GCM
           </span>
           <span className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-[var(--color-brand-cyan)]" /> Hébergement souverain UE
+            <Globe className="h-4 w-4 text-[var(--color-brand-cyan)]" /> Données hébergées dans l&apos;UE
           </span>
           <span className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-[var(--color-brand-blue)]" /> Export FEC conforme
           </span>
           <span className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-[var(--color-brand-cyan)]" /> SLA 99,9%
+            <ShieldCheck className="h-4 w-4 text-[var(--color-brand-cyan)]" /> Double authentification
           </span>
         </div>
       </div>

@@ -109,7 +109,7 @@ export function Pricing() {
 
                 <Link
                   href={
-                    plan.name === "Institutionnel"
+                    plan.name === "Enterprise"
                       ? "/contact"
                       : `/signup?plan=${plan.name.toLowerCase()}&billing=${isYearly ? "yearly" : "monthly"}`
                   }
@@ -123,7 +123,7 @@ export function Pricing() {
                     }`}
                     variant={plan.highlighted ? "default" : "outline"}
                   >
-                    {plan.name === "Institutionnel"
+                    {plan.name === "Enterprise"
                       ? "Contacter l\u2019équipe commerciale"
                       : "Démarrer l\u2019évaluation"}
                     <ChevronRight className="h-4 w-4 ml-1" />
