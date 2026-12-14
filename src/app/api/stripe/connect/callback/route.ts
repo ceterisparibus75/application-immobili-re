@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { exchangeConnectOAuthCode, retrieveConnectAccount } from "@/lib/stripe-connect";
@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
   }
 
   // Vérifier que la session utilisateur correspond au state
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id || session.user.id !== expectedUserId) {
     return redirectWithFlash("erreur", "Session incohérente — reconnectez-vous et réessayez");
   }

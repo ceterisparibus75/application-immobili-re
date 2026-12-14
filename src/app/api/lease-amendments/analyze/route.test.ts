@@ -45,4 +45,21 @@ describe("POST /api/lease-amendments/analyze", () => {
     expect(createClient).not.toHaveBeenCalled();
     expect(Anthropic).not.toHaveBeenCalled();
   });
+
+  it.each([
+    "temp/user-1/../soc-2/import/avenant.pdf",
+    "temp/user-1/%2e%2e/soc-2/import/avenant.pdf",
+    "temp/user-1/%252e%252e/soc-2/import/avenant.pdf",
+    "temp/soc-1/import/..%2f..%2fsoc-2/avenant.pdf",
+  ])("refuse la traversée %s", async (storagePath) => {
+    const response = await POST(
+      new Request("http://localhost/api/lease-amendments/analyze", {
+        method: "POST",
+        body: JSON.stringify({ storagePath, leaseId: "lease-1" }),
+      }) as never
+    );
+    expect(response.status).toBe(403);
+    expect(findFirst).not.toHaveBeenCalled();
+    expect(createClient).not.toHaveBeenCalled();
+  });
 });

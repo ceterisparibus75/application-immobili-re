@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { getAllManagedUsers } from "@/actions/user";
 import { redirect } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
@@ -7,7 +7,7 @@ import { UserManagementClient } from "./_components/user-management-client";
 export const metadata = { title: "Utilisateurs" };
 
 export default async function CompteUtilisateursPage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const result = await getAllManagedUsers();

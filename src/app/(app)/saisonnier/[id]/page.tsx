@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect, notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
@@ -37,7 +37,7 @@ const STATUS_VARIANTS: Record<string, "default" | "success" | "destructive" | "o
 
 export default async function SeasonalPropertyDetailPage({ params }: PageProps) {
   const { id } = await params;
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user) redirect("/login");
 
   const cookieStore = await cookies();

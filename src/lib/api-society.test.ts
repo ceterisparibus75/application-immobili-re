@@ -100,3 +100,14 @@ describe("requireActiveSocietyRouteContext", () => {
     await expect(requireActiveSocietyRouteContext()).rejects.toThrow("DB error");
   });
 });
+
+describe("requireActiveSocietyRouteContext — session à moitié ouverte", () => {
+  it("renvoie 401 sans vérifier la société", async () => {
+    authMock.mockResolvedValue({ user: { id: "user-123" }, requires2FA: true, twoFactorVerified: false });
+    cookiesMock.mockResolvedValue(makeCookieStore(SOCIETY_ID));
+    requireSocietyAccessMock.mockClear();
+    const result = await requireActiveSocietyRouteContext();
+    expect((result as Response).status).toBe(401);
+    expect(requireSocietyAccessMock).not.toHaveBeenCalled();
+  });
+});

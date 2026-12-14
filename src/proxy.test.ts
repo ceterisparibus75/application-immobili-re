@@ -78,3 +78,42 @@ describe("proxy — limitation avant les routes publiques", () => {
     expect(res.headers.get("location")).toContain("/login/two-factor");
   });
 });
+
+describe("proxy — routes publiques et session à moitié ouverte", () => {
+  const HALF = { user: { id: "u" }, requires2FA: true, twoFactorVerified: false };
+
+  beforeEach(() => {
+    mocks.limit.mockReset();
+    mocks.limit.mockResolvedValue({ success: true, reset: Date.now() + 10_000 });
+  });
+
+  it.each(["/dataroom", "/dataroom/dr-1", "/dataroom/shareholders"])(
+    "%s (page de l'espace) n'est pas publique : sans session → connexion",
+    async (path) => {
+      const res = await (proxy as unknown as Handler)(req(path, "GET"));
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toContain("/login");
+    }
+  );
+
+  it.each(["/dataroom", "/dataroom/dr-1"])(
+    "%s : session à moitié ouverte → saisie du second facteur",
+    async (path) => {
+      const res = await (proxy as unknown as Handler)(req(path, "GET", HALF));
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toContain("/login/two-factor");
+    }
+  );
+
+  it("la page de partage public reste accessible sans session", async () => {
+    const res = await (proxy as unknown as Handler)(req("/dataroom/share/tok-1", "GET"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("API : session à moitié ouverte → 401", async () => {
+    const res = await (proxy as unknown as Handler)(req("/api/leases", "GET", HALF));
+    expect(res.status).toBe(401);
+  });
+});
+

@@ -97,3 +97,17 @@ describe("getOptionalSocietyActionContext", () => {
     expect(ctx).toBeNull();
   });
 });
+
+describe("session à moitié ouverte (second facteur en attente)", () => {
+  it("requireSocietyActionContext la refuse", async () => {
+    authMock.mockResolvedValue({ user: { id: "user-123" }, requires2FA: true, twoFactorVerified: false });
+    requireSocietyAccessMock.mockClear();
+    await expect(requireSocietyActionContext(SOCIETY_ID)).rejects.toBeInstanceOf(UnauthenticatedActionError);
+    expect(requireSocietyAccessMock).not.toHaveBeenCalled();
+  });
+
+  it("getOptionalSocietyActionContext renvoie null", async () => {
+    authMock.mockResolvedValue({ user: { id: "user-123" }, requires2FA: true, twoFactorVerified: false });
+    expect(await getOptionalSocietyActionContext(SOCIETY_ID)).toBeNull();
+  });
+});

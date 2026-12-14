@@ -12,7 +12,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { requireSocietyAccess } from "@/lib/permissions";
@@ -26,7 +26,7 @@ export const metadata = { title: "Location" };
 export default async function LocationPage() {
   const h = await headers();
   const societyId = h.get("x-society-id");
-  const session = await auth();
+  const session = await getFullSession();
 
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) redirect("/login");

@@ -1,11 +1,11 @@
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { TwoFactorSection } from "./_components/two-factor-section";
 import { prisma } from "@/lib/prisma";
 import { requiresTwoFactor } from "@/lib/plan-limits";
 
 export default async function SecuritySettingsPage() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
   const [user, twoFactorRequired] = await Promise.all([

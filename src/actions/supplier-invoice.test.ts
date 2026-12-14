@@ -53,8 +53,8 @@ function makeInvoice(overrides = {}) {
 
 const validUploadInput = {
   fileName: "facture.pdf",
-  storagePath: "uploads/society/facture.pdf",
-  fileUrl: "https://cdn.example.com/facture.pdf",
+  storagePath: `documents/${SOCIETY_ID}/supplier-invoices/1700000000000_facture.pdf`,
+  fileUrl: `documents/${SOCIETY_ID}/supplier-invoices/1700000000000_facture.pdf`,
   fileSize: 12345,
 };
 
@@ -97,6 +97,17 @@ describe("uploadSupplierInvoice", () => {
     prismaMock.userSociety.findUnique.mockResolvedValue(null as never);
     const result = await uploadSupplierInvoice(SOCIETY_ID, validUploadInput);
     expect(result.success).toBe(false);
+  });
+
+  it.each([
+    ["d'une autre société", "documents/autre-societe/supplier-invoices/1_facture.pdf"],
+    ["hors dossier des factures", `documents/${SOCIETY_ID}/general/1_facture.pdf`],
+    ["avec traversée encodée", `documents/${SOCIETY_ID}/supplier-invoices/%2e%2e/%2e%2e/autre/x.pdf`],
+  ])("refuse un chemin de fichier %s sans rien créer", async (_label, storagePath) => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    const result = await uploadSupplierInvoice(SOCIETY_ID, { ...validUploadInput, storagePath });
+    expect(result).toEqual({ success: false, error: "Fichier de facture invalide" });
+    expect(prismaMock.supplierInvoice.create).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur generique si la BDD echoue (ligne 74)", async () => {

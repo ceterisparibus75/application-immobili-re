@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isAllowedTemporaryPath, isSafeStoragePath, isSocietyDocumentPath } from "./storage-paths";
+import {
+  isAllowedTemporaryPath,
+  isSafeStoragePath,
+  isSocietyDocumentPath,
+  normalizeRequestedStoragePath,
+} from "./storage-paths";
 
 const ctx = { societyId: "soc-1", userId: "user-1" };
 
@@ -33,3 +38,39 @@ describe("storage-paths", () => {
     expect(isSafeStoragePath("")).toBe(false);
   });
 });
+
+const ENCODED_TRAVERSALS = [
+  ["simple", "temp/user-1/%2e%2e/user-2/acte.pdf"],
+  ["majuscules", "temp/user-1/%2E%2E/user-2/acte.pdf"],
+  ["mixte", "temp/user-1/.%2E/user-2/acte.pdf"],
+  ["double", "temp/user-1/%252e%252e/user-2/acte.pdf"],
+  ["triple", "temp/user-1/%25252e%25252e/user-2/acte.pdf"],
+  ["quadruple", "temp/user-1/%2525252e%2525252e/user-2/acte.pdf"],
+  ["barre encodée", "temp/user-1/..%2fuser-2/acte.pdf"],
+];
+
+describe("storage-paths — traversée encodée", () => {
+  it.each(ENCODED_TRAVERSALS)("isSafeStoragePath refuse l'encodage %s", (_label, path) => {
+    expect(isSafeStoragePath(path)).toBe(false);
+    expect(isAllowedTemporaryPath(path, ctx)).toBe(false);
+  });
+
+  it.each(ENCODED_TRAVERSALS)("normalizeRequestedStoragePath refuse l'encodage %s", (_label, path) => {
+    expect(normalizeRequestedStoragePath(path)).toBeNull();
+  });
+
+  it("refuse « ? », « # » et les caractères de contrôle", () => {
+    expect(isSafeStoragePath("temp/user-1/a.pdf?x=1")).toBe(false);
+    expect(isSafeStoragePath("temp/user-1/a.pdf#x")).toBe(false);
+    expect(isSafeStoragePath("temp/user-1/a\n.pdf")).toBe(false);
+  });
+
+  it("normalizeRequestedStoragePath accepte un chemin propre, même doublement encodé", () => {
+    expect(normalizeRequestedStoragePath("documents/soc-1/a b.pdf")).toBe("documents/soc-1/a b.pdf");
+    expect(normalizeRequestedStoragePath("documents%2Fsoc-1%2Fa.pdf")).toBe("documents/soc-1/a.pdf");
+    expect(normalizeRequestedStoragePath("documents%252Fsoc-1%252Fa.pdf")).toBe("documents/soc-1/a.pdf");
+    expect(normalizeRequestedStoragePath("documents/soc-1/%zz.pdf")).toBeNull();
+    expect(normalizeRequestedStoragePath(undefined)).toBeNull();
+  });
+});
+
