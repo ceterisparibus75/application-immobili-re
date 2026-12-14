@@ -386,6 +386,59 @@ describe("validateInvoice", () => {
     );
   });
 
+  it("lettre l'avoir validé sur sa facture d'origine : facture et avoir soldés", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    // Écriture comptable déjà présente : elle ne consomme pas les mocks invoice.findFirst.
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-je" } as never);
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      .mockResolvedValueOnce({ id: "orig-1", status: "EN_RETARD", totalTTC: 800, payments: [] } as never);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
+    prismaMock.$queryRaw.mockResolvedValue([{ nextCreditNoteNumber: 3, invoicePrefix: "FAC" }] as never);
+    prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0003" } as never);
+
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(true);
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: "orig-1" }, data: { status: "PAYE" } });
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: INVOICE_ID }, data: { status: "PAYE" } });
+  });
+
+  it("avoir supérieur au reste dû (facture réglée en partie) : facture soldée, avoir laissé validé", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    // Écriture comptable déjà présente : elle ne consomme pas les mocks invoice.findFirst.
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-je" } as never);
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      .mockResolvedValueOnce({ id: "orig-1", status: "PARTIELLEMENT_PAYE", totalTTC: 800, payments: [{ amount: 300 }] } as never);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
+    prismaMock.$queryRaw.mockResolvedValue([{ nextCreditNoteNumber: 4, invoicePrefix: "FAC" }] as never);
+    prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0004" } as never);
+
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(true);
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: "orig-1" }, data: { status: "PAYE" } });
+    expect(prismaMock.invoice.update).not.toHaveBeenCalledWith({ where: { id: INVOICE_ID }, data: { status: "PAYE" } });
+  });
+
+  it("ne lettre rien quand la facture d'origine est déjà payée", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    // Écriture comptable déjà présente : elle ne consomme pas les mocks invoice.findFirst.
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-je" } as never);
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      .mockResolvedValueOnce({ id: "orig-1", status: "PAYE", totalTTC: 800, payments: [{ amount: 800 }] } as never);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
+    prismaMock.$queryRaw.mockResolvedValue([{ nextCreditNoteNumber: 5, invoicePrefix: "FAC" }] as never);
+    prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0005" } as never);
+
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(true);
+    expect(prismaMock.invoice.update).toHaveBeenCalledTimes(1);
+  });
+
   it("retourne une erreur si rôle insuffisant pour validateInvoice (lignes 463-464)", async () => {
     mockAuthSession("LECTURE", SOCIETY_ID);
     const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
