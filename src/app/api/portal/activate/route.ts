@@ -3,6 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { compare } from "bcryptjs";
 import { createPortalSession } from "@/lib/portal-auth";
 import { portalActivateSchema } from "@/validations/portal";
+import { getPortalActivateAttemptRatelimit } from "@/lib/rate-limit";
+
+const INVALID_CODE = "Code invalide ou expiré. Demandez un nouveau code à votre gestionnaire.";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,6 +19,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { email, code } = parsed.data;
+    const attemptKey = `email:${email.toLowerCase().trim()}`;
+    const { success: allowed } = await getPortalActivateAttemptRatelimit().limit(attemptKey);
 
     // Trouver tous les locataires avec cet email (multi-société)
     const tenants = await prisma.tenant.findMany({
@@ -30,32 +35,39 @@ export async function POST(req: NextRequest) {
       tenants.find((t) => t.portalAccess?.activationCode) ??
       tenants.find((t) => t.portalAccess);
 
-    if (!tenant || !tenant.portalAccess) {
+    // 5 essais par courriel et par 15 minutes : au-delà, les codes en attente sont
+    // invalidés et le gestionnaire doit en envoyer un nouveau.
+    if (!allowed) {
+      const pendingIds = tenants
+        .map((t) => t.portalAccess)
+        .filter((p): p is NonNullable<typeof p> => !!p?.activationCode)
+        .map((p) => p.id);
+      if (pendingIds.length > 0) {
+        await prisma.tenantPortalAccess.updateMany({
+          where: { id: { in: pendingIds } },
+          data: { activationCode: null, activationCodeExpiresAt: null },
+        });
+      }
       return NextResponse.json(
-        { error: "Aucun compte portail trouvé pour cet email" },
-        { status: 404 }
+        { error: "Trop de tentatives. Demandez un nouveau code à votre gestionnaire." },
+        { status: 429 }
       );
+    }
+
+    // Réponse unique : ne révèle pas si un compte portail existe pour ce courriel.
+    if (!tenant || !tenant.portalAccess) {
+      return NextResponse.json({ error: INVALID_CODE }, { status: 400 });
     }
 
     const portal = tenant.portalAccess;
 
-    if (!portal.activationCode || !portal.activationCodeExpiresAt) {
-      return NextResponse.json(
-        { error: "Aucun code d'activation en attente. Demandez un nouveau code à votre gestionnaire." },
-        { status: 400 }
-      );
-    }
-
-    if (new Date() > portal.activationCodeExpiresAt) {
-      return NextResponse.json(
-        { error: "Ce code a expiré. Demandez un nouveau code à votre gestionnaire." },
-        { status: 400 }
-      );
+    if (!portal.activationCode || !portal.activationCodeExpiresAt || new Date() > portal.activationCodeExpiresAt) {
+      return NextResponse.json({ error: INVALID_CODE }, { status: 400 });
     }
 
     const isValid = await compare(code, portal.activationCode);
     if (!isValid) {
-      return NextResponse.json({ error: "Code invalide" }, { status: 400 });
+      return NextResponse.json({ error: INVALID_CODE }, { status: 400 });
     }
 
     // Activer le portail

@@ -1,8 +1,16 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("bcryptjs", () => ({ hash: vi.fn().mockResolvedValue("hashed-password") }));
 vi.mock("@/lib/email", () => ({
   sendSignupCodeEmail: vi.fn().mockResolvedValue(undefined),
+}));
+
+const rateLimit = vi.hoisted(() => ({
+  limit: vi.fn(),
+  resetUsedTokens: vi.fn(),
+}));
+vi.mock("@/lib/rate-limit", () => ({
+  getSignupConfirmAttemptRatelimit: () => rateLimit,
 }));
 
 import { prismaMock } from "@/test/mocks/prisma";
@@ -22,6 +30,12 @@ function makeUser(overrides = {}) {
     ...overrides,
   };
 }
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  rateLimit.limit.mockResolvedValue({ success: true, reset: 0 });
+  rateLimit.resetUsedTokens.mockResolvedValue(undefined);
+});
 
 const validInput = {
   email: "jean@example.com",
@@ -46,18 +60,47 @@ describe("confirmSignup", () => {
     expect(result.success).toBe(false);
   });
 
-  it("retourne une erreur si utilisateur introuvable", async () => {
+  it("utilisateur introuvable : même message qu'un code invalide (pas d'énumération)", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     const result = await confirmSignup(validInput);
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/Aucun compte/);
+    expect(result.error).toMatch(/Code de confirmation invalide ou expiré/);
   });
 
-  it("retourne une erreur si le compte est déjà activé", async () => {
+  it("compte déjà activé : même message qu'un code invalide, rien n'est modifié", async () => {
     prismaMock.user.findUnique.mockResolvedValue(makeUser({ isActive: true }) as never);
     const result = await confirmSignup(validInput);
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/déjà activé/);
+    expect(result.error).toMatch(/Code de confirmation invalide ou expiré/);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("compte désactivé (déjà vérifié) : ne peut pas être réactivé par un code", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(
+      makeUser({ emailVerified: new Date("2025-01-01"), lastLoginAt: new Date("2025-02-01") }) as never
+    );
+    const result = await confirmSignup(validInput);
+    expect(result.success).toBe(false);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it("après 5 essais : invalide le code en cours et exige un nouveau code", async () => {
+    rateLimit.limit.mockResolvedValue({ success: false, reset: Date.now() + 60_000 });
+    prismaMock.user.findUnique.mockResolvedValue(makeUser() as never);
+    prismaMock.user.update.mockResolvedValue(makeUser() as never);
+
+    const result = await confirmSignup(validInput);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Trop de tentatives/);
+    expect(rateLimit.limit).toHaveBeenCalledWith("email:jean@example.com");
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { resetToken: null, resetTokenExpiresAt: null },
+    });
+    // Le bon code ne suffit plus : aucune activation
+    expect(prismaMock.user.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ isActive: true }) })
+    );
   });
 
   it("retourne une erreur si le code de confirmation est invalide", async () => {
@@ -74,6 +117,7 @@ describe("confirmSignup", () => {
     const result = await confirmSignup(validInput);
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/expiré/);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 
   it("active le compte avec succès", async () => {
@@ -88,6 +132,7 @@ describe("confirmSignup", () => {
         data: expect.objectContaining({ isActive: true, resetToken: null }),
       })
     );
+    expect(rateLimit.resetUsedTokens).toHaveBeenCalledWith("email:jean@example.com");
   });
 
   it("normalise l'email en minuscules", async () => {
@@ -108,17 +153,26 @@ describe("confirmSignup", () => {
 });
 
 describe("resendConfirmationCode", () => {
-  it("retourne une erreur si aucun compte en attente", async () => {
+  it("aucun compte en attente : même réponse, aucun envoi (pas d'énumération)", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     const result = await resendConfirmationCode("jean@example.com");
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/attente/);
+    expect(result).toEqual({ success: true, data: { email: "jean@example.com" } });
+    expect(sendSignupCodeEmail).not.toHaveBeenCalled();
   });
 
-  it("retourne une erreur si le compte est déjà activé", async () => {
+  it("compte déjà activé : même réponse, aucun code généré", async () => {
     prismaMock.user.findUnique.mockResolvedValue(makeUser({ isActive: true }) as never);
     const result = await resendConfirmationCode("jean@example.com");
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(sendSignupCodeEmail).not.toHaveBeenCalled();
+  });
+
+  it("nouveau code : le compteur d'essais repart à zéro", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(makeUser() as never);
+    prismaMock.user.update.mockResolvedValue(makeUser() as never);
+    await resendConfirmationCode("jean@example.com");
+    expect(rateLimit.resetUsedTokens).toHaveBeenCalledWith("email:jean@example.com");
   });
 
   it("génère un nouveau code et met à jour l'utilisateur", async () => {

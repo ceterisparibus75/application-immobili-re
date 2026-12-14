@@ -18,7 +18,18 @@ vi.mock("@upstash/ratelimit", () => ({
   ),
 }));
 
-import { getLoginRatelimit, getApiRatelimit, get2FARatelimit, getPortalRatelimit, getAIRatelimit } from "./rate-limit";
+import {
+  getLoginRatelimit,
+  getApiRatelimit,
+  get2FARatelimit,
+  getPortalRatelimit,
+  getAIRatelimit,
+  getTotpAttemptRatelimit,
+  getSignupConfirmAttemptRatelimit,
+  getPortalActivateAttemptRatelimit,
+  getPortalLoginAttemptRatelimit,
+  getSignupRatelimit,
+} from "./rate-limit";
 
 // Redis n'est pas configuré en test → tous les limiters sont InMemoryRateLimiter
 
@@ -169,6 +180,16 @@ describe("rate-limit — branche Redis (credentials configurés)", () => {
     expect(faLimiter).toBeDefined();
     expect(aiLimiter).toBeDefined();
     expect(portalLimiter).toBeDefined();
+    for (const getter of [
+      mod.getTotpAttemptRatelimit,
+      mod.getSignupConfirmAttemptRatelimit,
+      mod.getPortalActivateAttemptRatelimit,
+      mod.getPortalLoginAttemptRatelimit,
+      mod.getSignupRatelimit,
+    ]) {
+      expect(getter()).toBeDefined();
+    }
+    expect(mocks.slidingWindow).toHaveBeenCalledWith(5, "15 m");
   });
 
   it("retourne le Redis en cache lors du second appel (ligne 15)", async () => {
@@ -183,5 +204,46 @@ describe("rate-limit — branche Redis (credentials configurés)", () => {
     mod.getApiRatelimit();   // réutilise _redis (ligne 15)
 
     expect(mocks.RedisCtor).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("limites par compte — 5 essais / 15 min", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["TOTP", getTotpAttemptRatelimit],
+    ["confirmation d'inscription", getSignupConfirmAttemptRatelimit],
+    ["activation portail", getPortalActivateAttemptRatelimit],
+    ["connexion portail", getPortalLoginAttemptRatelimit],
+  ])("%s : bloque le 6e essai, libère après 15 min", async (_label, getter) => {
+    const limiter = getter();
+    const key = `acct-${_label}-${Date.now()}`;
+    for (let i = 0; i < 5; i++) expect((await limiter.limit(key)).success).toBe(true);
+    expect((await limiter.limit(key)).success).toBe(false);
+    vi.advanceTimersByTime(14 * 60_000);
+    expect((await limiter.limit(key)).success).toBe(false);
+    vi.advanceTimersByTime(60_001);
+    expect((await limiter.limit(key)).success).toBe(true);
+  });
+
+  it("resetUsedTokens remet le compteur à zéro", async () => {
+    const limiter = getSignupConfirmAttemptRatelimit();
+    const key = `acct-reset-${Date.now()}`;
+    for (let i = 0; i < 6; i++) await limiter.limit(key);
+    expect((await limiter.limit(key)).success).toBe(false);
+    await limiter.resetUsedTokens?.(key);
+    expect((await limiter.limit(key)).success).toBe(true);
+  });
+
+  it("inscription : 10 requêtes par minute par IP", async () => {
+    const limiter = getSignupRatelimit();
+    const key = `signup-${Date.now()}`;
+    for (let i = 0; i < 10; i++) expect((await limiter.limit(key)).success).toBe(true);
+    expect((await limiter.limit(key)).success).toBe(false);
   });
 });

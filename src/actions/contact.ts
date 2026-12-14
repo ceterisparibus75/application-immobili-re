@@ -12,6 +12,7 @@ import {
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { hash } from "bcryptjs";
+import { randomBytes } from "crypto";
 import { sendNewUserEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import {
@@ -194,7 +195,8 @@ export async function inviteContactAsUser(
     }
 
     // Créer un nouvel utilisateur avec un mot de passe temporaire
-    const tempPassword = Math.random().toString(36).slice(-10) + "A1!";
+    // Aléa cryptographique (Math.random est prévisible)
+    const tempPassword = randomBytes(12).toString("base64url") + "A1!";
     const passwordHash = await hash(tempPassword, 12);
 
     const user = await prisma.user.create({

@@ -67,6 +67,10 @@ class InMemoryRateLimiter {
     }
     return { success: true, reset: entry.resetAt };
   }
+
+  async resetUsedTokens(key: string): Promise<void> {
+    this.store.delete(key);
+  }
 }
 
 // Fallback in-memory limiters (pour dev/staging sans Redis)
@@ -75,7 +79,11 @@ const inMemoryApiLimiter = new InMemoryRateLimiter(10, 10_000);
 const inMemory2FALimiter = new InMemoryRateLimiter(5, 60_000);
 const inMemoryPortalLimiter = new InMemoryRateLimiter(5, 300_000);
 
-type RateLimiterLike = { limit: (key: string) => Promise<{ success: boolean; reset: number }> };
+export type RateLimiterLike = {
+  limit: (key: string) => Promise<{ success: boolean; reset: number }>;
+  /** Remet le compteur à zéro (ex. : nouveau code envoyé). */
+  resetUsedTokens?: (key: string) => Promise<void>;
+};
 
 /** Login : 3 tentatives par 10 secondes par IP */
 export function getLoginRatelimit(): RateLimiterLike {
@@ -146,4 +154,60 @@ export function getPortalRatelimit(): RateLimiterLike {
     });
   }
   return inMemoryPortalLimiter;
+}
+
+// ─── Limites par compte (clé = identifiant utilisateur ou courriel) ────────────
+
+const ACCOUNT_WINDOW_MS = 15 * 60_000;
+const inMemoryTotpAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
+const inMemorySignupConfirmAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
+const inMemoryPortalActivateAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
+const inMemoryPortalLoginAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
+const inMemorySignupLimiter = new InMemoryRateLimiter(10, 60_000);
+
+function accountLimiter(prefix: string, fallback: InMemoryRateLimiter): RateLimiterLike {
+  const redis = getRedis();
+  if (redis) {
+    return new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(5, "15 m"),
+      analytics: false,
+      prefix,
+    });
+  }
+  return fallback;
+}
+
+/** Second facteur (TOTP / code de secours) : 5 essais par 15 minutes par compte */
+export function getTotpAttemptRatelimit(): RateLimiterLike {
+  return accountLimiter("rl:acct:totp", inMemoryTotpAttemptLimiter);
+}
+
+/** Code de confirmation d'inscription : 5 essais par 15 minutes par courriel */
+export function getSignupConfirmAttemptRatelimit(): RateLimiterLike {
+  return accountLimiter("rl:acct:signup-confirm", inMemorySignupConfirmAttemptLimiter);
+}
+
+/** Activation du portail locataire : 5 essais par 15 minutes par courriel */
+export function getPortalActivateAttemptRatelimit(): RateLimiterLike {
+  return accountLimiter("rl:acct:portal-activate", inMemoryPortalActivateAttemptLimiter);
+}
+
+/** Connexion au portail (étape 2, code) : 5 essais par 15 minutes par courriel */
+export function getPortalLoginAttemptRatelimit(): RateLimiterLike {
+  return accountLimiter("rl:acct:portal-login", inMemoryPortalLoginAttemptLimiter);
+}
+
+/** Inscription (pages /signup*, envois POST) : 10 requêtes par minute par IP */
+export function getSignupRatelimit(): RateLimiterLike {
+  const redis = getRedis();
+  if (redis) {
+    return new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(10, "60 s"),
+      analytics: false,
+      prefix: "rl:signup",
+    });
+  }
+  return inMemorySignupLimiter;
 }

@@ -8,11 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2 } from "lucide-react";
+import { safeCallbackUrl } from "./safe-callback-url";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") || "/proprietaire";
+  const callbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
   const reason = searchParams.get("reason");
 
   const [email, setEmail] = useState("");

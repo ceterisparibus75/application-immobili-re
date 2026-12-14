@@ -1,11 +1,14 @@
 import { auth } from "@/lib/auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
+import { isHalfLoggedSession } from "@/lib/auth-jwt";
 
 type AuthSession = {
   user: {
     id: string;
   };
   requires2FA?: boolean;
+  twoFactorVerified?: boolean;
+  twoFactorNonce?: string;
 };
 
 export type AuthenticatedActionContext = {
@@ -13,9 +16,13 @@ export type AuthenticatedActionContext = {
   session: AuthSession;
 };
 
+/**
+ * Session complète uniquement : une session « à moitié ouverte » (mot de passe vérifié,
+ * second facteur en attente) est traitée comme non authentifiée.
+ */
 export async function requireAuthenticatedActionContext(): Promise<AuthenticatedActionContext> {
   const session = await auth();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || isHalfLoggedSession(session)) {
     throw new UnauthenticatedActionError();
   }
 
@@ -27,12 +34,31 @@ export async function requireAuthenticatedActionContext(): Promise<Authenticated
 
 export async function getOptionalAuthenticatedActionContext(): Promise<AuthenticatedActionContext | null> {
   const session = await auth();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || isHalfLoggedSession(session)) {
     return null;
   }
 
   return {
     userId: session.user.id,
     session,
+  };
+}
+
+/**
+ * Réservé à l'action qui vérifie le second facteur (completeTwoFactorLogin) :
+ * exige une session à moitié ouverte, et rien d'autre.
+ */
+export async function requirePendingTwoFactorActionContext(): Promise<
+  AuthenticatedActionContext & { twoFactorNonce: string }
+> {
+  const session = await auth();
+  if (!session?.user?.id || !isHalfLoggedSession(session) || !session.twoFactorNonce) {
+    throw new UnauthenticatedActionError();
+  }
+
+  return {
+    userId: session.user.id,
+    session,
+    twoFactorNonce: session.twoFactorNonce,
   };
 }

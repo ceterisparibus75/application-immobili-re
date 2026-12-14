@@ -5,7 +5,7 @@ import { randomInt } from "crypto";
 import { createPortalSession } from "@/lib/portal-auth";
 import { portalLoginRequestSchema, portalLoginVerifySchema } from "@/validations/portal";
 import { sendPortalLoginCodeEmail } from "@/lib/email";
-import { getPortalRatelimit } from "@/lib/rate-limit";
+import { getPortalLoginAttemptRatelimit, getPortalRatelimit } from "@/lib/rate-limit";
 
 /**
  * Résout un email portail vers un tenant + éventuel mandataire.
@@ -88,10 +88,26 @@ export async function POST(req: NextRequest) {
       }
 
       const { email, code } = parsed.data;
+      const attemptKey = `email:${email.toLowerCase().trim()}`;
+      const { success: allowed } = await getPortalLoginAttemptRatelimit().limit(attemptKey);
       const identity = await resolvePortalIdentity(email);
 
+      // 5 essais par courriel et par 15 minutes : au-delà, le code est invalidé.
+      if (!allowed) {
+        if (identity?.tenant.portalAccess?.activationCode) {
+          await prisma.tenantPortalAccess.update({
+            where: { id: identity.tenant.portalAccess.id },
+            data: { activationCode: null, activationCodeExpiresAt: null },
+          });
+        }
+        return NextResponse.json(
+          { error: "Trop de tentatives. Redemandez un code dans 15 minutes." },
+          { status: 429 }
+        );
+      }
+
       if (!identity?.tenant.portalAccess?.isActive) {
-        return NextResponse.json({ error: "Compte portail introuvable ou inactif" }, { status: 404 });
+        return NextResponse.json({ error: "Code invalide" }, { status: 400 });
       }
 
       const portal = identity.tenant.portalAccess;
@@ -108,6 +124,8 @@ export async function POST(req: NextRequest) {
       if (!portal.activationCode || !isValid) {
         return NextResponse.json({ error: "Code invalide" }, { status: 400 });
       }
+
+      await getPortalLoginAttemptRatelimit().resetUsedTokens?.(attemptKey);
 
       // Code valide → nettoyer + tracer login
       await prisma.tenantPortalAccess.update({

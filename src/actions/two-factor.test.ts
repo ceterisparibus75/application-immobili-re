@@ -112,6 +112,25 @@ describe("confirmSetupTwoFactor", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/attente/);
   });
+
+  it("bloque après 5 codes par compte (limite par utilisateur)", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(auth as any).mockResolvedValue({
+      user: { id: "user-setup-cap", email: "cap@example.com" },
+      expires: new Date(Date.now() + 86400000).toISOString(),
+    });
+    prismaMock.user.findUnique.mockResolvedValue({ pendingTwoFactorSecret: "enc" } as never);
+    mockTotpValidate.mockReturnValue(null);
+
+    for (let i = 0; i < 5; i++) {
+      const r = await confirmSetupTwoFactor("000000");
+      expect(r.error).toMatch(/invalide/);
+    }
+    const blocked = await confirmSetupTwoFactor("000000");
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toMatch(/Trop de tentatives/);
+    mockTotpValidate.mockReturnValue(1);
+  });
 });
 
 describe("disableTwoFactor", () => {
