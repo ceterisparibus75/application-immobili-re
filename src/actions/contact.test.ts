@@ -195,6 +195,70 @@ describe("inviteContactAsUser", () => {
     expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
+  it.each(["SUPER_ADMIN", "super_admin", "SUPER_ADMIN ", "", "PROPRIETAIRE", "__proto__", "toString"])(
+    "refuse le rôle hors liste %j sans rien lire ni créer",
+    async (role) => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, role);
+      expect(result).toEqual({ success: false, error: "Rôle non autorisé pour une invitation" });
+      expect(prismaMock.contact.findFirst).not.toHaveBeenCalled();
+      expect(prismaMock.user.create).not.toHaveBeenCalled();
+      expect(prismaMock.userSociety.create).not.toHaveBeenCalled();
+    }
+  );
+
+  it("refuse SUPER_ADMIN même pour un utilisateur déjà inscrit (pas de rattachement)", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
+    prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id" } as never);
+    prismaMock.userSociety.findUnique.mockResolvedValue(null);
+
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "SUPER_ADMIN");
+    expect(result.success).toBe(false);
+    expect(prismaMock.userSociety.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["ADMIN_SOCIETE", "GESTIONNAIRE", "COMPTABLE", "LECTURE"])(
+    "accepte le rôle %s et l'enregistre tel quel (nouvel utilisateur)",
+    async (role) => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
+      prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+      prismaMock.user.findUnique.mockResolvedValue(null);
+      prismaMock.user.create.mockResolvedValue({ id: "new-user-id" } as never);
+      prismaMock.userSociety.create.mockResolvedValue({} as never);
+
+      const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, role);
+      expect(result.success).toBe(true);
+      expect(prismaMock.userSociety.create).toHaveBeenCalledWith({
+        data: { userId: "new-user-id", societyId: SOCIETY_ID, role },
+      });
+    }
+  );
+
+  it("accepte le rôle LECTURE pour un utilisateur déjà inscrit et l'enregistre tel quel", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
+    prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id" } as never);
+    prismaMock.userSociety.findUnique.mockResolvedValue(null);
+    prismaMock.userSociety.create.mockResolvedValue({} as never);
+
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
+    expect(result.success).toBe(true);
+    expect(prismaMock.userSociety.create).toHaveBeenCalledWith({
+      data: { userId: "existing-user-id", societyId: SOCIETY_ID, role: "LECTURE" },
+    });
+  });
+
+  it("le contrôle d'accès passe avant le contrôle du rôle (GESTIONNAIRE + SUPER_ADMIN)", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "SUPER_ADMIN");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/insuffisantes|refus/i);
+  });
+
   it("retourne une erreur si contact introuvable", async () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.contact.findFirst.mockResolvedValue(null);

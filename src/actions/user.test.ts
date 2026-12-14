@@ -1089,3 +1089,208 @@ describe("createUser + resendInvitation — AUTH_URL absent → localhost fallba
     );
   });
 });
+
+// ── Cohérence des rôles et cloisonnement entre clients (audit du 14/12/2026) ──
+
+describe("rôles : cloisonnement et protection des super-administrateurs", () => {
+  const AUTRE_SOCIETE = "cm8m6m6m6000008l2a1zzzzzz";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    checkSubscriptionActive.mockResolvedValue({ active: true });
+    checkUserLimit.mockResolvedValue({ allowed: true });
+  });
+
+  describe("assignUserToSociety", () => {
+    it("interroge les seules sociétés où l'appelant est administrateur, puis leurs membres", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany
+        .mockResolvedValueOnce([
+          { societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" },
+          { societyId: AUTRE_SOCIETE, role: "ADMIN_SOCIETE" },
+        ] as never)
+        .mockResolvedValueOnce([{ userId: USER_ID }] as never);
+
+      await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "LECTURE" });
+
+      expect(prismaMock.userSociety.findMany).toHaveBeenNthCalledWith(1, {
+        where: { userId: "user-1", role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] } },
+        select: { societyId: true, role: true },
+      });
+      expect(prismaMock.userSociety.findMany).toHaveBeenNthCalledWith(2, {
+        where: { societyId: { in: [SOCIETY_ID, AUTRE_SOCIETE] } },
+        select: { userId: true },
+      });
+    });
+
+    it("autorise à rattacher un membre d'une autre société que l'appelant administre", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany
+        .mockResolvedValueOnce([
+          { societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" },
+          { societyId: AUTRE_SOCIETE, role: "ADMIN_SOCIETE" },
+        ] as never)
+        .mockResolvedValueOnce([{ userId: "user-1" }, { userId: USER_ID }] as never);
+
+      const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "COMPTABLE" });
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.userSociety.upsert).toHaveBeenCalled();
+    });
+
+    it("refuse tout rattachement si l'appelant n'administre aucune société listée", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany.mockResolvedValueOnce([] as never).mockResolvedValueOnce([] as never);
+
+      const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "LECTURE" });
+      expect(result).toEqual({ success: false, error: "Utilisateur introuvable" });
+      expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+    });
+
+    it("le refus de cloisonnement ne révèle pas l'existence du compte (même message qu'un identifiant inconnu)", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany
+        .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }] as never)
+        .mockResolvedValueOnce([{ userId: "user-1" }] as never);
+
+      const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "LECTURE" });
+      expect(result.error).toBe("Utilisateur introuvable");
+      expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("un super-administrateur peut rattacher n'importe quel utilisateur (sans lecture des membres)", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany.mockResolvedValue([
+        { societyId: AUTRE_SOCIETE, role: "SUPER_ADMIN" },
+      ] as never);
+
+      const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "GESTIONNAIRE" });
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.userSociety.findMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.userSociety.upsert).toHaveBeenCalled();
+    });
+
+    it("refuse à un administrateur de société d'attribuer le rôle SUPER_ADMIN", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany.mockResolvedValue([
+        { userId: "user-1", societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" },
+      ] as never);
+
+      const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "SUPER_ADMIN" });
+      expect(result.success).toBe(false);
+      expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+    });
+
+    it("refuse à un administrateur de société de rétrograder un super-administrateur", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findUnique
+        .mockResolvedValueOnce({ role: "ADMIN_SOCIETE", societyId: SOCIETY_ID, userId: "user-1" } as never) // appelant
+        .mockResolvedValueOnce({ role: "SUPER_ADMIN" } as never); // rattachement existant de la cible
+      prismaMock.userSociety.findMany
+        .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }] as never)
+        .mockResolvedValueOnce([{ userId: USER_ID }] as never)
+        .mockResolvedValue([{ role: "ADMIN_SOCIETE" }] as never); // requireSuperAdmin
+
+      const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "LECTURE" });
+      expect(result.success).toBe(false);
+      expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+    });
+
+    it("un super-administrateur peut modifier le rattachement d'un autre super-administrateur", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findUnique
+        .mockResolvedValueOnce({ role: "ADMIN_SOCIETE", societyId: SOCIETY_ID, userId: "user-1" } as never)
+        .mockResolvedValueOnce({ role: "SUPER_ADMIN" } as never);
+      prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: AUTRE_SOCIETE, role: "SUPER_ADMIN" }] as never);
+
+      const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" });
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.userSociety.upsert).toHaveBeenCalled();
+    });
+
+    it.each([UserRole.GESTIONNAIRE, UserRole.COMPTABLE, UserRole.LECTURE])(
+      "refuse à un %s de rattacher qui que ce soit",
+      async (role) => {
+        mockAuthSession(role, SOCIETY_ID);
+        const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "LECTURE" });
+        expect(result.success).toBe(false);
+        expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe("removeUserFromSociety", () => {
+    it("refuse de retirer quelqu'un qui n'est pas membre de la société", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findUnique
+        .mockResolvedValueOnce({ role: "ADMIN_SOCIETE", societyId: SOCIETY_ID, userId: "user-1" } as never)
+        .mockResolvedValueOnce(null);
+
+      const result = await removeUserFromSociety(USER_ID, SOCIETY_ID);
+      expect(result).toEqual({ success: false, error: "Utilisateur non membre de cette société" });
+      expect(prismaMock.userSociety.delete).not.toHaveBeenCalled();
+    });
+
+    it("retire un gestionnaire sans exiger le rôle super-administrateur", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findUnique
+        .mockResolvedValueOnce({ role: "ADMIN_SOCIETE", societyId: SOCIETY_ID, userId: "user-1" } as never)
+        .mockResolvedValueOnce({ role: "GESTIONNAIRE" } as never);
+
+      const result = await removeUserFromSociety(USER_ID, SOCIETY_ID);
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.userSociety.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.userSociety.delete).toHaveBeenCalled();
+    });
+
+    it("un super-administrateur peut retirer un autre super-administrateur", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findUnique
+        .mockResolvedValueOnce({ role: "ADMIN_SOCIETE", societyId: SOCIETY_ID, userId: "user-1" } as never)
+        .mockResolvedValueOnce({ role: "SUPER_ADMIN" } as never);
+      prismaMock.userSociety.findMany.mockResolvedValue([{ role: "SUPER_ADMIN" }] as never);
+
+      const result = await removeUserFromSociety(USER_ID, SOCIETY_ID);
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.userSociety.delete).toHaveBeenCalled();
+    });
+  });
+
+  describe("getUsersNotInSociety", () => {
+    it("un super-administrateur voit tous les utilisateurs actifs hors société", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany
+        .mockResolvedValueOnce([{ societyId: AUTRE_SOCIETE, role: "SUPER_ADMIN" }] as never)
+        .mockResolvedValueOnce([{ userId: "user-1" }] as never); // déjà dans la société
+      prismaMock.user.findMany.mockResolvedValue([] as never);
+
+      await getUsersNotInSociety(SOCIETY_ID);
+      expect(prismaMock.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { isActive: true, id: { notIn: ["user-1"] } } })
+      );
+    });
+
+    it("un administrateur sans autre société ne voit personne d'extérieur (liste fermée)", async () => {
+      mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+      prismaMock.userSociety.findMany
+        .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }] as never)
+        .mockResolvedValueOnce([{ userId: "user-1" }] as never)
+        .mockResolvedValueOnce([{ userId: "user-1" }] as never);
+      prismaMock.user.findMany.mockResolvedValue([] as never);
+
+      await getUsersNotInSociety(SOCIETY_ID);
+      expect(prismaMock.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { isActive: true, id: { notIn: ["user-1"], in: ["user-1"] } } })
+      );
+    });
+
+    it.each([UserRole.GESTIONNAIRE, UserRole.COMPTABLE, UserRole.LECTURE])(
+      "un %s n'obtient aucune liste",
+      async (role) => {
+        mockAuthSession(role, SOCIETY_ID);
+        const result = await getUsersNotInSociety(SOCIETY_ID);
+        expect(result).toEqual([]);
+        expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+      }
+    );
+  });
+});
