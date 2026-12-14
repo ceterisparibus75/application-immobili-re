@@ -19,11 +19,9 @@ import {
   archiveDataroom,
   addDocumentToDataroom,
   removeDocumentFromDataroom,
-  verifyDataroomPassword,
   reorderDocument,
   getDatarooms,
   getDataroom,
-  getDataroomByToken,
   getDataroomsForDocument,
   getDataroomMeta,
 } from "./dataroom";
@@ -129,6 +127,24 @@ describe("updateDataroom", () => {
   beforeEach(() => {
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
     prismaMock.dataroom.update.mockResolvedValue(buildDataroom() as never);
+  });
+
+  it("n'écrit jamais le mot de passe en clair dans le journal d'audit", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    vi.mocked(createAuditLog).mockClear();
+    const r = await updateDataroom(SOCIETY_ID, DATAROOM_ID, { name: "Nom", password: "MotDePasseSecret!" });
+    expect(r.success).toBe(true);
+    const details = vi.mocked(createAuditLog).mock.calls[0][0].details;
+    expect(JSON.stringify(details)).not.toContain("MotDePasseSecret!");
+    expect(details).toEqual({ name: "Nom", passwordChange: "défini" });
+  });
+
+  it("journalise le retrait du mot de passe sans valeur", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    vi.mocked(createAuditLog).mockClear();
+    await updateDataroom(SOCIETY_ID, DATAROOM_ID, { password: "" });
+    const details = vi.mocked(createAuditLog).mock.calls[0][0].details;
+    expect(details).toEqual({ passwordChange: "retiré" });
   });
 
   it("erreur si non authentifié", async () => {
@@ -346,80 +362,6 @@ describe("removeDocumentFromDataroom", () => {
   });
 });
 
-// ─── verifyDataroomPassword ───────────────────────────────────────────────────
-
-describe("verifyDataroomPassword", () => {
-  it("retourne succès si la dataroom n'a pas de mot de passe", async () => {
-    prismaMock.dataroom.findUnique.mockResolvedValue({
-      id: DATAROOM_ID,
-      status: "ACTIF",
-      expiresAt: null,
-      password: null,
-    } as never);
-
-    const r = await verifyDataroomPassword(SHARE_TOKEN, "n'importe quoi");
-    expect(r.success).toBe(true);
-  });
-
-  it("erreur si dataroom inactive ou inexistante", async () => {
-    prismaMock.dataroom.findUnique.mockResolvedValue(null);
-    const r = await verifyDataroomPassword(SHARE_TOKEN, "secret");
-    expect(r.success).toBe(false);
-    expect(r.error).toContain("introuvable");
-  });
-
-  it("erreur si la dataroom est expirée", async () => {
-    prismaMock.dataroom.findUnique.mockResolvedValue({
-      id: DATAROOM_ID,
-      status: "ACTIF",
-      expiresAt: new Date("2000-01-01"),
-      password: null,
-    } as never);
-
-    const r = await verifyDataroomPassword(SHARE_TOKEN, "secret");
-    expect(r.success).toBe(false);
-    expect(r.error).toContain("expiré");
-  });
-
-  it("erreur si mot de passe incorrect", async () => {
-    // Simuler un hash bcrypt d'un mot de passe différent
-    const bcrypt = await import("bcryptjs");
-    const correctHash = await bcrypt.hash("correct", 10);
-
-    prismaMock.dataroom.findUnique.mockResolvedValue({
-      id: DATAROOM_ID,
-      status: "ACTIF",
-      expiresAt: null,
-      password: correctHash,
-    } as never);
-
-    const r = await verifyDataroomPassword(SHARE_TOKEN, "mauvais");
-    expect(r.success).toBe(false);
-    expect(r.error).toBe("Mot de passe incorrect");
-  });
-
-  it("retourne succès si mot de passe correct", async () => {
-    const bcrypt = await import("bcryptjs");
-    const hash = await bcrypt.hash("secret123", 10);
-
-    prismaMock.dataroom.findUnique.mockResolvedValue({
-      id: DATAROOM_ID,
-      status: "ACTIF",
-      expiresAt: null,
-      password: hash,
-    } as never);
-
-    const r = await verifyDataroomPassword(SHARE_TOKEN, "secret123");
-    expect(r.success).toBe(true);
-  });
-
-  it("retourne une erreur générique si la BDD échoue (lignes 288-289)", async () => {
-    prismaMock.dataroom.findUnique.mockRejectedValue(new Error("DB connection lost"));
-    const r = await verifyDataroomPassword(SHARE_TOKEN, "secret");
-    expect(r).toEqual({ success: false, error: "Erreur lors de la vérification" });
-  });
-});
-
 // ─── reorderDocument ─────────────────────────────────────────────────────────
 
 describe("reorderDocument", () => {
@@ -510,39 +452,6 @@ describe("getDataroom", () => {
     const r = await getDataroom(SOCIETY_ID, DATAROOM_ID);
     expect(r).not.toBeNull();
     expect(r?.id).toBe(DATAROOM_ID);
-  });
-});
-
-// ─── getDataroomByToken ───────────────────────────────────────────────────────
-
-describe("getDataroomByToken", () => {
-  it("retourne null si la dataroom est introuvable", async () => {
-    prismaMock.dataroom.findUnique.mockResolvedValue(null);
-    const r = await getDataroomByToken(SHARE_TOKEN);
-    expect(r).toBeNull();
-  });
-
-  it("retourne null si la dataroom n'est pas active", async () => {
-    prismaMock.dataroom.findUnique.mockResolvedValue(
-      buildDataroom({ status: "ARCHIVE" }) as never
-    );
-    const r = await getDataroomByToken(SHARE_TOKEN);
-    expect(r).toBeNull();
-  });
-
-  it("retourne la dataroom et incrémente le compteur d'accès", async () => {
-    prismaMock.dataroom.findUnique.mockResolvedValue(
-      buildDataroom({ status: "ACTIF" }) as never
-    );
-    prismaMock.dataroom.update.mockResolvedValue(buildDataroom() as never);
-    prismaMock.dataroomAccess.create.mockResolvedValue({} as never);
-
-    const r = await getDataroomByToken(SHARE_TOKEN);
-    expect(r).not.toBeNull();
-    expect(prismaMock.dataroom.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { accessCount: { increment: 1 } } })
-    );
-    expect(prismaMock.dataroomAccess.create).toHaveBeenCalled();
   });
 });
 
@@ -717,21 +626,6 @@ describe("addDocumentToDataroom — branches manquantes", () => {
     const r = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
     expect(r.success).toBe(false);
     expect(r.error).toBe("Erreur lors de l'ajout");
-  });
-});
-
-// ─── getDataroomByToken — expirée (ligne 345) ─────────────────────────────────
-
-describe("getDataroomByToken — expirée", () => {
-  it("retourne null si la dataroom est expirée (ligne 345)", async () => {
-    prismaMock.dataroom.findUnique.mockResolvedValue({
-      id: DATAROOM_ID, status: "ACTIF",
-      expiresAt: new Date("2000-01-01"),
-      documents: [],
-      society: { name: "Soc", logoUrl: null },
-    } as never);
-    const r = await getDataroomByToken(SHARE_TOKEN);
-    expect(r).toBeNull();
   });
 });
 

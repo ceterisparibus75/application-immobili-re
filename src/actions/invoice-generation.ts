@@ -70,6 +70,15 @@ export async function createInvoice(
     });
     if (!tenant) return { success: false, error: "Locataire introuvable" };
 
+    // Le bail éventuel doit appartenir à la société et au locataire facturé.
+    if (parsed.data.leaseId) {
+      const lease = await prisma.lease.findFirst({
+        where: { id: parsed.data.leaseId, societyId, tenantId: tenant.id },
+        select: { id: true },
+      });
+      if (!lease) return { success: false, error: "Bail introuvable" };
+    }
+
     // Garde-fou : la date d'échéance ne peut pas être antérieure à la date
     // d'émission (= aujourd'hui pour les factures manuelles). Comparaison
     // au jour près — on tolère une échéance = jour d'émission.

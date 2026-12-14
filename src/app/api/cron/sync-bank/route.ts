@@ -4,7 +4,7 @@ import { decrypt } from "@/lib/encryption";
 import {
   syncAccountTransactionsInternal,
   syncQontoTransactionsInternal,
-} from "@/actions/bank-connection";
+} from "@/lib/bank-sync";
 import { getPowensConnectionsStatus } from "@/lib/powens";
 import { verifyCronSecret } from "@/lib/cron-auth";
 

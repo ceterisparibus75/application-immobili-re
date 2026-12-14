@@ -45,6 +45,19 @@ export async function setAllocationKey(
       return { success: false, error: `La somme des pourcentages doit etre egale a 100 % (actuellement ${total.toFixed(1)} %)` };
     }
 
+    // Chaque lot doit appartenir à l'immeuble de la catégorie (donc à la société).
+    const lotIds = [...new Set(input.entries.map((e) => e.lotId))];
+    if (lotIds.length !== input.entries.length) {
+      return { success: false, error: "Un lot figure plusieurs fois dans la clé de répartition" };
+    }
+    const lots = await prisma.lot.findMany({
+      where: { id: { in: lotIds }, buildingId: category.buildingId },
+      select: { id: true },
+    });
+    if (lots.length !== lotIds.length) {
+      return { success: false, error: "Lot introuvable dans l'immeuble de la catégorie" };
+    }
+
     const key = await prisma.$transaction(async (tx) => {
       const existingKey = await tx.allocationKey.findFirst({
         where: { categoryId: input.categoryId },
@@ -104,8 +117,14 @@ export async function getOrCreateAllocationKey(
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
+    const category = await prisma.chargeCategory.findFirst({
+      where: { id: categoryId, societyId },
+      select: { buildingId: true },
+    });
+    if (!category) return { success: false, error: "Categorie introuvable" };
+
     const key = await prisma.allocationKey.findFirst({
-      where: { categoryId },
+      where: { categoryId, category: { societyId } },
       include: {
         entries: {
           include: { lot: { select: { id: true, number: true, area: true } } },
@@ -131,13 +150,8 @@ export async function getOrCreateAllocationKey(
     }
 
     // No key yet — return empty entries from building lots
-    const category = await prisma.chargeCategory.findFirst({
-      where: { id: categoryId, societyId },
-      select: { buildingId: true },
-    });
-
     const lots = await prisma.lot.findMany({
-      where: { buildingId: category?.buildingId ?? "" },
+      where: { buildingId: category.buildingId },
       select: { id: true, number: true, area: true },
       orderBy: { number: "asc" },
     });
@@ -170,9 +184,15 @@ export async function deleteAllocationKey(
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    await prisma.chargeCategory.findFirst({ where: { id: categoryId, societyId } });
+    const category = await prisma.chargeCategory.findFirst({
+      where: { id: categoryId, societyId },
+      select: { id: true },
+    });
+    if (!category) return { success: false, error: "Categorie introuvable" };
 
-    await prisma.allocationKey.deleteMany({ where: { categoryId } });
+    await prisma.allocationKey.deleteMany({
+      where: { categoryId: category.id, category: { societyId } },
+    });
 
     await createAuditLog({
       societyId,

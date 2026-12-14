@@ -122,6 +122,38 @@ export async function deleteCopropriete(
   }
 }
 
+/* ─── Cloisonnement par société ─────────────────────────────────────── */
+
+// Chaque identifiant reçu par une action doit être rattaché, via sa
+// copropriété, à la société contrôlée par requireSocietyActionContext.
+async function findCoproprieteInSociety(coproprieteId: string, societyId: string) {
+  return prisma.copropriete.findFirst({
+    where: { id: coproprieteId, societyId },
+    select: { id: true },
+  });
+}
+
+async function findCoproLotInSociety(lotId: string, societyId: string) {
+  return prisma.coproLot.findFirst({
+    where: { id: lotId, copropriete: { societyId } },
+    select: { id: true, coproprieteId: true },
+  });
+}
+
+async function findCoproBudgetInSociety(budgetId: string, societyId: string) {
+  return prisma.coproBudget.findFirst({
+    where: { id: budgetId, copropriete: { societyId } },
+    select: { id: true, coproprieteId: true },
+  });
+}
+
+async function findAssemblyInSociety(assemblyId: string, societyId: string) {
+  return prisma.coproAssembly.findFirst({
+    where: { id: assemblyId, copropriete: { societyId } },
+    select: { id: true, coproprieteId: true },
+  });
+}
+
 /* ─── Lots de copropriété ───────────────────────────────────────────── */
 
 export async function createCoproLot(
@@ -133,6 +165,10 @@ export async function createCoproLot(
 
     const parsed = createCoproLotSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+
+    if (!(await findCoproprieteInSociety(parsed.data.coproprieteId, societyId))) {
+      return { success: false, error: "Copropriété introuvable" };
+    }
 
     const lot = await prisma.coproLot.create({ data: parsed.data });
 
@@ -165,7 +201,13 @@ export async function updateCoproLot(
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
     const { id, ...data } = parsed.data;
-    await prisma.coproLot.update({ where: { id }, data });
+    const existing = await findCoproLotInSociety(id, societyId);
+    if (!existing) return { success: false, error: "Lot introuvable" };
+    if (data.coproprieteId && data.coproprieteId !== existing.coproprieteId) {
+      return { success: false, error: "Le lot ne peut pas changer de copropriété" };
+    }
+
+    await prisma.coproLot.update({ where: { id: existing.id }, data });
 
     await createAuditLog({
       societyId,
@@ -192,7 +234,10 @@ export async function deleteCoproLot(
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    await prisma.coproLot.delete({ where: { id: lotId } });
+    const { count } = await prisma.coproLot.deleteMany({
+      where: { id: lotId, copropriete: { societyId } },
+    });
+    if (count === 0) return { success: false, error: "Lot introuvable" };
 
     await createAuditLog({
       societyId,
@@ -224,6 +269,10 @@ export async function createCoproBudget(
     const parsed = createCoproBudgetSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
+    if (!(await findCoproprieteInSociety(parsed.data.coproprieteId, societyId))) {
+      return { success: false, error: "Copropriété introuvable" };
+    }
+
     const budget = await prisma.coproBudget.create({ data: parsed.data });
 
     await createAuditLog({
@@ -252,8 +301,18 @@ export async function approveBudget(
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
+    const budget = await findCoproBudgetInSociety(budgetId, societyId);
+    if (!budget) return { success: false, error: "Budget introuvable" };
+
+    if (assemblyId) {
+      const assembly = await findAssemblyInSociety(assemblyId, societyId);
+      if (!assembly || assembly.coproprieteId !== budget.coproprieteId) {
+        return { success: false, error: "Assemblée générale introuvable" };
+      }
+    }
+
     await prisma.coproBudget.update({
-      where: { id: budgetId },
+      where: { id: budget.id },
       data: {
         status: "APPROVED",
         approvedAt: new Date(),
@@ -291,6 +350,10 @@ export async function createAssembly(
     const parsed = createAssemblySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
+    if (!(await findCoproprieteInSociety(parsed.data.coproprieteId, societyId))) {
+      return { success: false, error: "Copropriété introuvable" };
+    }
+
     const assembly = await prisma.coproAssembly.create({
       data: { ...parsed.data, date: new Date(parsed.data.date) },
     });
@@ -324,8 +387,14 @@ export async function updateAssembly(
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
     const { id, ...data } = parsed.data;
+    const existing = await findAssemblyInSociety(id, societyId);
+    if (!existing) return { success: false, error: "Assemblée générale introuvable" };
+    if (data.coproprieteId && data.coproprieteId !== existing.coproprieteId) {
+      return { success: false, error: "L'assemblée générale ne peut pas changer de copropriété" };
+    }
+
     const updateData = data.date ? { ...data, date: new Date(data.date) } : data;
-    await prisma.coproAssembly.update({ where: { id }, data: updateData });
+    await prisma.coproAssembly.update({ where: { id: existing.id }, data: updateData });
 
     await createAuditLog({
       societyId,
@@ -357,6 +426,10 @@ export async function createResolution(
     const parsed = createResolutionSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
+    if (!(await findAssemblyInSociety(parsed.data.assemblyId, societyId))) {
+      return { success: false, error: "Assemblée générale introuvable" };
+    }
+
     const resolution = await prisma.coproResolution.create({ data: parsed.data });
 
     await createAuditLog({
@@ -386,6 +459,23 @@ export async function recordVote(
 
     const parsed = recordVoteSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+
+    // La résolution et le lot doivent appartenir à la société et à la même
+    // copropriété (un lot ne vote que dans les AG de sa copropriété).
+    const [resolution, lot] = await Promise.all([
+      prisma.coproResolution.findFirst({
+        where: {
+          id: parsed.data.resolutionId,
+          assembly: { copropriete: { societyId } },
+        },
+        select: { id: true, assembly: { select: { coproprieteId: true } } },
+      }),
+      findCoproLotInSociety(parsed.data.lotId, societyId),
+    ]);
+    if (!resolution) return { success: false, error: "Résolution introuvable" };
+    if (!lot || lot.coproprieteId !== resolution.assembly.coproprieteId) {
+      return { success: false, error: "Lot introuvable" };
+    }
 
     // Upsert: if vote already exists for this lot+resolution, update it
     const vote = await prisma.coproVote.upsert({
@@ -440,8 +530,8 @@ export async function closeResolution(
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    const resolution = await prisma.coproResolution.findUnique({
-      where: { id: resolutionId },
+    const resolution = await prisma.coproResolution.findFirst({
+      where: { id: resolutionId, assembly: { copropriete: { societyId } } },
       include: {
         assembly: {
           include: { copropriete: { select: { totalTantiemes: true } } },
@@ -473,7 +563,7 @@ export async function closeResolution(
 
     const status = adopted ? "ADOPTED" : "REJECTED";
     await prisma.coproResolution.update({
-      where: { id: resolutionId },
+      where: { id: resolution.id },
       data: { status },
     });
 

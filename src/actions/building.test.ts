@@ -209,6 +209,10 @@ describe("updateBuilding", () => {
 })
 
 describe("deleteBuilding", () => {
+  beforeEach(() => {
+    prismaMock.building.findFirst.mockResolvedValue({ id: VALID_CUID } as never)
+  })
+
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated()
     const result = await deleteBuilding("society-1", VALID_CUID)
@@ -234,10 +238,35 @@ describe("deleteBuilding", () => {
   it("supprime l'immeuble avec succès", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE)
     prismaMock.lot.count.mockResolvedValue(0 as never)
-    prismaMock.building.delete.mockResolvedValue(buildBuilding() as never)
+    prismaMock.building.deleteMany.mockResolvedValue({ count: 1 } as never)
     const result = await deleteBuilding("society-1", VALID_CUID)
     expect(result.success).toBe(true)
-    expect(prismaMock.building.delete).toHaveBeenCalledWith({ where: { id: VALID_CUID } })
+    expect(prismaMock.building.deleteMany).toHaveBeenCalledWith({
+      where: { id: VALID_CUID, societyId: "society-1" },
+    })
+  })
+
+  it("refuse la suppression d'un immeuble d'une autre société", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.building.findFirst.mockResolvedValue(null)
+    const result = await deleteBuilding("society-1", VALID_CUID)
+    expect(result).toEqual({ success: false, error: "Immeuble introuvable" })
+    expect(prismaMock.building.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: VALID_CUID, societyId: "society-1" } })
+    )
+    expect(prismaMock.lot.count).not.toHaveBeenCalled()
+    expect(prismaMock.building.deleteMany).not.toHaveBeenCalled()
+    expect(prismaMock.building.delete).not.toHaveBeenCalled()
+  })
+
+  it("compte les lots uniquement dans la société", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.lot.count.mockResolvedValue(0 as never)
+    prismaMock.building.deleteMany.mockResolvedValue({ count: 1 } as never)
+    await deleteBuilding("society-1", VALID_CUID)
+    expect(prismaMock.lot.count).toHaveBeenCalledWith({
+      where: { buildingId: VALID_CUID, building: { societyId: "society-1" } },
+    })
   })
 
   it("retourne une erreur générique si la BDD échoue dans deleteBuilding", async () => {

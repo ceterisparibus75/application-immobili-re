@@ -6,19 +6,19 @@ vi.mock("@/lib/env", () => ({ env: { CRON_SECRET: "cron-secret" } }));
 const { isEInvoicingConfigured } = vi.hoisted(() => ({
   isEInvoicingConfigured: vi.fn().mockReturnValue(true),
 }));
-const { _syncForSociety } = vi.hoisted(() => ({
-  _syncForSociety: vi.fn(),
+const { syncReceivedInvoicesForSociety } = vi.hoisted(() => ({
+  syncReceivedInvoicesForSociety: vi.fn(),
 }));
 
 vi.mock("@/lib/pa-client", () => ({ isEInvoicingConfigured }));
-vi.mock("@/actions/einvoicing", () => ({ _syncForSociety }));
+vi.mock("@/lib/einvoicing-sync", () => ({ syncReceivedInvoicesForSociety }));
 
 import { GET } from "./route";
 
 beforeEach(() => {
   vi.clearAllMocks();
   isEInvoicingConfigured.mockReturnValue(true);
-  _syncForSociety.mockResolvedValue({ success: true, data: { created: 0, updated: 0 } });
+  syncReceivedInvoicesForSociety.mockResolvedValue({ success: true, data: { created: 0, updated: 0 } });
   prismaMock.society.findMany.mockResolvedValue([]);
 });
 
@@ -65,7 +65,7 @@ describe("GET /api/cron/sync-einvoices", () => {
       { id: "soc-1", name: "SCI Dupont", siret: "12345678901234" },
       { id: "soc-2", name: "SARL Martin", siret: "98765432109876" },
     ] as never);
-    _syncForSociety
+    syncReceivedInvoicesForSociety
       .mockResolvedValueOnce({ success: true, data: { created: 3, updated: 1 } })
       .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 2 } });
 
@@ -80,15 +80,15 @@ describe("GET /api/cron/sync-einvoices", () => {
     expect(body.created).toBe(3);
     expect(body.updated).toBe(3);
     expect(body.errors).toBe(0);
-    expect(_syncForSociety).toHaveBeenCalledWith("soc-1", "12345678901234");
-    expect(_syncForSociety).toHaveBeenCalledWith("soc-2", "98765432109876");
+    expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-1", "12345678901234");
+    expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-2", "98765432109876");
   });
 
-  it("enregistre une erreur dans le résumé si _syncForSociety échoue pour une société", async () => {
+  it("enregistre une erreur dans le résumé si syncReceivedInvoicesForSociety échoue pour une société", async () => {
     prismaMock.society.findMany.mockResolvedValue([
       { id: "soc-err", name: "SCI Erreur", siret: "11111111111111" },
     ] as never);
-    _syncForSociety.mockResolvedValue({ success: false, error: "PA timeout" });
+    syncReceivedInvoicesForSociety.mockResolvedValue({ success: false, error: "PA timeout" });
 
     const response = await GET(
       new Request("http://localhost/api/cron/sync-einvoices", {
@@ -104,7 +104,7 @@ describe("GET /api/cron/sync-einvoices", () => {
     prismaMock.society.findMany.mockResolvedValue([
       { id: "soc-ex", name: "SCI Exception", siret: "22222222222222" },
     ] as never);
-    _syncForSociety.mockRejectedValue(new Error("Network error"));
+    syncReceivedInvoicesForSociety.mockRejectedValue(new Error("Network error"));
 
     const response = await GET(
       new Request("http://localhost/api/cron/sync-einvoices", {
