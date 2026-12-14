@@ -97,12 +97,30 @@ export async function triggerSepaPayment(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: parsed.data.invoiceId, societyId },
+      include: { payments: { select: { amount: true } } },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
 
+    // Le mandat doit être celui du locataire facturé : on ne prélève jamais
+    // le compte d'un autre locataire pour régler cette facture.
+    if (mandate.tenantId !== invoice.tenantId) {
+      return { success: false, error: "Le mandat n'appartient pas au locataire de la facture" };
+    }
+
+    // Le montant prélevé ne peut pas dépasser le reste dû.
+    const alreadyPaid = (invoice.payments ?? []).reduce((sum, p) => sum + p.amount, 0);
+    const remainingDue = Math.round((invoice.totalTTC - alreadyPaid) * 100) / 100;
+    if (remainingDue <= 0) {
+      return { success: false, error: "Cette facture est déjà réglée" };
+    }
+    const amountEuros = parsed.data.amount ?? remainingDue;
+    if (amountEuros > remainingDue + 0.005) {
+      return { success: false, error: "Le montant dépasse le reste dû sur la facture" };
+    }
+
     const payment = await createPayment({
       mandateId: mandate.gocardlessId,
-      amountEuros: parsed.data.amount ?? invoice.totalTTC,
+      amountEuros,
       description: parsed.data.description ?? `Facture ${invoice.invoiceNumber}`,
       chargeDate: parsed.data.chargeDate,
     });

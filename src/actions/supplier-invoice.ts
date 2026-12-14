@@ -2,6 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import {
+  assertAccountingAccountInSociety,
+  assertBuildingInSociety,
+  assertChargeCategoryInSociety,
+  assertLeaseInSociety,
+  assertTenantInSociety,
+} from "@/lib/society-ownership";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -361,6 +368,13 @@ export async function updateSupplierInvoiceData(
       where: { id: parsed.data.id, societyId },
     });
     if (!existing) return { success: false, error: "Facture introuvable" };
+
+    // Anti-IDOR : chaque rattachement doit appartenir à la société.
+    await assertBuildingInSociety(societyId, parsed.data.buildingId);
+    await assertLeaseInSociety(societyId, parsed.data.leaseId);
+    await assertTenantInSociety(societyId, parsed.data.tenantId);
+    await assertChargeCategoryInSociety(societyId, parsed.data.categoryId);
+    await assertAccountingAccountInSociety(societyId, parsed.data.accountingAccountId);
 
     // Extraire supplierIban pour chiffrement, ne pas le stocker en clair
     const { id, supplierIban, invoiceDate, dueDate, periodStart, periodEnd, ...rest } =

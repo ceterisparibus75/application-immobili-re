@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
@@ -9,10 +10,10 @@ export async function GET(_req: NextRequest) {
   try {
     const session = await requirePortalAuth();
 
-    const tenant = await prisma.tenant.findFirst({
-      where: { id: session.tenantId, email: { equals: session.email, mode: "insensitive" }, isActive: true },
-      select: { id: true },
-    });
+    // Locataire de la session (tenantId du JWT) : actif, non supprimé, accès portail
+    // non révoqué et email de session toujours habilité — jamais de recherche par email.
+    const portal = await resolvePortalTenant(session);
+    const tenant = portal ? { id: portal.tenantId, societyId: portal.societyId } : null;
     if (!tenant) return new NextResponse(null, { status: 404 });
 
     const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
@@ -20,7 +21,7 @@ export async function GET(_req: NextRequest) {
     if (!supabaseUrl || !supabaseKey) return new NextResponse(null, { status: 503 });
 
     const quittances = await prisma.invoice.findMany({
-      where: { tenantId: tenant.id, invoiceType: "QUITTANCE", fileUrl: { not: null } },
+      where: { tenantId: tenant.id, societyId: tenant.societyId, invoiceType: "QUITTANCE", fileUrl: { not: null } },
       select: { invoiceNumber: true, fileUrl: true, issueDate: true },
       orderBy: { issueDate: "desc" },
       take: 60,

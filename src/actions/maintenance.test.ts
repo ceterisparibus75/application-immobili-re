@@ -246,3 +246,68 @@ describe("maintenance actions", () => {
     });
   });
 });
+
+describe("maintenance — cloisonnement immeuble / lot (anti-IDOR)", () => {
+  const FOREIGN_LOT = "cm8m6m6m6000008l2a1bcdefx";
+  const FOREIGN_BUILDING = "cm8m6m6m6000008l2a1bcdefy";
+
+  it("createMaintenance refuse un lot d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.lot.count.mockResolvedValue(0 as never);
+
+    const result = await createMaintenance(SOCIETY_ID, {
+      buildingId: BUILDING_ID,
+      lotId: FOREIGN_LOT,
+      title: "Fuite",
+      isPaid: false,
+    });
+
+    expect(result).toEqual({ success: false, error: "Lot introuvable dans cette société" });
+    expect(prismaMock.maintenance.create).not.toHaveBeenCalled();
+  });
+
+  it("createMaintenance accepte un lot de la société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.lot.count.mockResolvedValue(1 as never);
+    prismaMock.maintenance.create.mockResolvedValue({ id: MAINTENANCE_ID, title: "Fuite", buildingId: BUILDING_ID } as never);
+
+    const result = await createMaintenance(SOCIETY_ID, {
+      buildingId: BUILDING_ID,
+      lotId: FOREIGN_LOT,
+      title: "Fuite",
+      isPaid: false,
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("updateMaintenance refuse un immeuble d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.maintenance.findFirst.mockResolvedValue({ id: MAINTENANCE_ID, buildingId: BUILDING_ID } as never);
+    prismaMock.building.count.mockResolvedValue(0 as never);
+
+    const result = await updateMaintenance(SOCIETY_ID, {
+      id: MAINTENANCE_ID,
+      buildingId: FOREIGN_BUILDING,
+    } as never);
+
+    expect(result).toEqual({ success: false, error: "Immeuble introuvable dans cette société" });
+    expect(prismaMock.maintenance.update).not.toHaveBeenCalled();
+  });
+
+  it("updateMaintenance refuse un lot d'une autre société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.maintenance.findFirst.mockResolvedValue({ id: MAINTENANCE_ID, buildingId: BUILDING_ID } as never);
+    prismaMock.lot.count.mockResolvedValue(0 as never);
+
+    const result = await updateMaintenance(SOCIETY_ID, {
+      id: MAINTENANCE_ID,
+      lotId: FOREIGN_LOT,
+    } as never);
+
+    expect(result).toEqual({ success: false, error: "Lot introuvable dans cette société" });
+    expect(prismaMock.maintenance.update).not.toHaveBeenCalled();
+  });
+});

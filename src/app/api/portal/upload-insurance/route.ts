@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePortalAuth } from "@/lib/portal-auth";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import {
@@ -41,11 +42,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Le contenu du fichier ne correspond pas au type PDF" }, { status: 400 });
     }
 
-    // Use the specific tenantId from the JWT session — never update across all societies
-    const tenant = await prisma.tenant.findFirst({
-      where: { id: session.tenantId, email: { equals: session.email, mode: "insensitive" }, isActive: true },
-      select: { id: true },
-    });
+    // Locataire de la session (tenantId du JWT) : actif, non supprimé, accès portail
+    // non révoqué et email de session toujours habilité — jamais de recherche par email.
+    const portal = await resolvePortalTenant(session);
+    const tenant = portal ? { id: portal.tenantId, societyId: portal.societyId } : null;
     if (!tenant) {
       return NextResponse.json({ error: "Locataire introuvable" }, { status: 404 });
     }
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     const fileBuffer = Buffer.from(await file.arrayBuffer());
     const timestamp = Date.now();
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const storagePath = `insurance/${session.tenantId}/${timestamp}_${safeName}`;
+    const storagePath = `insurance/${tenant.id}/${timestamp}_${safeName}`;
 
     const { error: uploadError } = await supabase.storage
       .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")

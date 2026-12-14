@@ -293,3 +293,27 @@ describe("getLotById", () => {
     )
   })
 })
+
+describe("updateLot — cloisonnement de l'immeuble (anti-IDOR)", () => {
+  const FOREIGN_BUILDING = "clh3x2z4k0000qh8g7z1y2v9z"
+
+  it("refuse de rattacher le lot à un immeuble d'une autre société", async () => {
+    mockAuthSession()
+    prismaMock.lot.findFirst.mockResolvedValue(buildLot() as never)
+    prismaMock.building.count.mockResolvedValue(0 as never)
+    const result = await updateLot("society-1", { id: VALID_CUID, buildingId: FOREIGN_BUILDING })
+    expect(result).toEqual({ success: false, error: "Immeuble introuvable dans cette société" })
+    expect(prismaMock.building.count).toHaveBeenCalledWith({ where: { id: FOREIGN_BUILDING, societyId: "society-1" } })
+    expect(prismaMock.lot.update).not.toHaveBeenCalled()
+  })
+
+  it("accepte un immeuble de la même société", async () => {
+    mockAuthSession()
+    prismaMock.lot.findFirst.mockResolvedValue(buildLot() as never)
+    prismaMock.building.count.mockResolvedValue(1 as never)
+    prismaMock.lot.update.mockResolvedValue(buildLot() as never)
+    const result = await updateLot("society-1", { id: VALID_CUID, buildingId: BUILDING_CUID })
+    expect(result.success).toBe(true)
+    expect(prismaMock.lot.update).toHaveBeenCalledOnce()
+  })
+})

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
@@ -1126,5 +1126,46 @@ describe("initiateQontoPayment — branches restantes", () => {
     const result = await initiateQontoPayment(SOCIETY_ID, INVOICE_ID, BANK_ACCOUNT_ID);
     expect(result.success).toBe(true);
     expect(result.data?.qontoTransferId).toBe("qonto-1");
+  });
+});
+
+describe("updateSupplierInvoiceData — cloisonnement des rattachements (anti-IDOR)", () => {
+  const FOREIGN_ID = "clh3x2z4k0009qh8g7z1y2v9z";
+
+  beforeEach(() => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
+    prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice() as never);
+    prismaMock.building.count.mockResolvedValue(1 as never);
+    prismaMock.lease.count.mockResolvedValue(1 as never);
+    prismaMock.tenant.count.mockResolvedValue(1 as never);
+    prismaMock.chargeCategory.count.mockResolvedValue(1 as never);
+    prismaMock.accountingAccount.count.mockResolvedValue(1 as never);
+  });
+
+  it.each([
+    ["buildingId", "building", "Immeuble introuvable dans cette société"],
+    ["leaseId", "lease", "Bail introuvable dans cette société"],
+    ["tenantId", "tenant", "Locataire introuvable dans cette société"],
+    ["categoryId", "chargeCategory", "Catégorie de charge introuvable dans cette société"],
+    ["accountingAccountId", "accountingAccount", "Compte comptable introuvable dans cette société"],
+  ] as const)("refuse un %s d'une autre société", async (field, model, message) => {
+    (prismaMock[model].count as unknown as { mockResolvedValue: (v: number) => void }).mockResolvedValue(0);
+    const result = await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, [field]: FOREIGN_ID });
+    expect(result).toEqual({ success: false, error: message });
+    expect(prismaMock.supplierInvoice.update).not.toHaveBeenCalled();
+  });
+
+  it("accepte des rattachements de la société", async () => {
+    const result = await updateSupplierInvoiceData(SOCIETY_ID, {
+      id: INVOICE_ID,
+      buildingId: FOREIGN_ID,
+      leaseId: FOREIGN_ID,
+      tenantId: FOREIGN_ID,
+      categoryId: FOREIGN_ID,
+      accountingAccountId: FOREIGN_ID,
+    });
+    expect(result.success).toBe(true);
+    expect(prismaMock.accountingAccount.count).toHaveBeenCalledWith({ where: { id: FOREIGN_ID, societyId: SOCIETY_ID } });
   });
 });

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPortalSession } from "@/lib/portal-auth";
-import { prisma } from "@/lib/prisma";
+import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { env } from "@/lib/env";
 import {
   validateDocumentUploadMetadata,
@@ -60,11 +60,10 @@ export async function POST(request: NextRequest) {
 
   const fileBuffer = Buffer.from(await file.arrayBuffer());
 
-  // Use the specific tenantId from the JWT session — never search across all societies
-  const tenant = await prisma.tenant.findFirst({
-    where: { id: session.tenantId, email: { equals: session.email, mode: "insensitive" }, isActive: true },
-    select: { id: true, societyId: true },
-  });
+  // Locataire de la session (tenantId du JWT) : actif, non supprimé, accès portail
+  // non révoqué et email de session toujours habilité — jamais de recherche par email.
+  const portal = await resolvePortalTenant(session);
+  const tenant = portal ? { id: portal.tenantId, societyId: portal.societyId } : null;
 
   if (!tenant) {
     return NextResponse.json(

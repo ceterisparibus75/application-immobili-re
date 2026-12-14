@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
+import { assertContactInSociety, assertLeaseTemplateInSociety } from "@/lib/society-ownership";
 import {
   createLeaseSchema,
   updateLeaseSchema,
@@ -102,6 +103,10 @@ export async function createLease(
       where: { id: data.tenantId, societyId, isActive: true, deletedAt: null },
     });
     if (!tenant) return { success: false, error: "Locataire introuvable ou inactif" };
+
+    // Anti-IDOR : contact gestionnaire et modèle de bail doivent appartenir à la société.
+    await assertContactInSociety(societyId, data.managingContactId);
+    await assertLeaseTemplateInSociety(societyId, data.leaseTemplateId);
 
     // Vérifier qu'aucun lot n'a déjà un bail actif
     const existingActiveLeases = await prisma.leaseLot.findMany({
@@ -258,6 +263,9 @@ export async function updateLease(
       where: { id, societyId, deletedAt: null },
     });
     if (!existing) return { success: false, error: "Bail introuvable" };
+
+    // Anti-IDOR : contact gestionnaire de la société uniquement.
+    await assertContactInSociety(societyId, data.managingContactId);
 
     // M11 : contrôles croisés de la clause sur les valeurs fusionnées.
     const clauseIssues = getIndexationClauseIssues({
