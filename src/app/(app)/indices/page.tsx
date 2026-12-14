@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, Calendar, DatabaseZap, TrendingUp } from "lucide-react";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { hasMinRole, requireSocietyAccess, requireSuperAdmin } from "@/lib/permissions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -53,7 +53,7 @@ export default async function IndicesPage({
   const societyId = headersList.get("x-society-id");
   if (!societyId) redirect("/societes");
 
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
   const access = await requireSocietyAccess(session.user.id, societyId);
   const canEdit = hasMinRole(access.role, "GESTIONNAIRE");

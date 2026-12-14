@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { getFullSession } from "@/lib/auth-session";
 import { requireSuperAdmin, ForbiddenError } from "@/lib/permissions";
 import { env } from "@/lib/env";
 
@@ -14,7 +14,7 @@ import { env } from "@/lib/env";
  *   - AUTH_URL complet (pas un secret)
  */
 export async function GET() {
-  const session = await auth();
+  const session = await getFullSession();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
   }

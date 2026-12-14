@@ -2,6 +2,7 @@ import { UserRole } from "@/generated/prisma/client";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { isHalfLoggedSession } from "@/lib/auth-jwt";
 import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
 
 /**
@@ -52,6 +53,10 @@ export async function requirePageSocietyAccess(
   }
 
   const session = await auth();
+  // Session à moitié ouverte : le second facteur doit d'abord être vérifié.
+  if (isHalfLoggedSession(session)) {
+    redirect("/login/two-factor");
+  }
   const userId = session?.user?.id;
   if (!userId) {
     redirect("/login");

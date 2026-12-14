@@ -3,37 +3,8 @@ import { requireAuthenticatedRouteContext } from "@/lib/api-auth";
 import { createClient } from "@supabase/supabase-js";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { env } from "@/lib/env";
-import * as nodePath from "path";
+import { normalizeRequestedStoragePath } from "@/lib/storage-paths";
 import { resolveServedContent } from "@/lib/storage-content-type";
-
-/**
- * Sanitize a storage path to prevent path traversal attacks.
- * Decodes URL-encoded characters, resolves traversals, and validates the result.
- */
-function sanitizePath(raw: string): string | null {
-  // Decode any URL-encoded sequences (handles %2f, %2e, double-encoding, etc.)
-  let decoded = raw;
-  try {
-    decoded = decodeURIComponent(decoded);
-    // Double-decode to catch %252f → %2f → /
-    decoded = decodeURIComponent(decoded);
-  } catch {
-    // If decoding fails, use the raw value
-  }
-
-  // Remove null bytes
-  decoded = decoded.replace(/\0/g, "");
-
-  // Resolve to prevent directory traversal
-  const resolved = nodePath.posix.normalize(decoded).replace(/^\/+/, "");
-
-  // Reject if still contains traversal patterns or absolute paths
-  if (resolved.startsWith("..") || resolved.includes("/../") || resolved.startsWith("/")) {
-    return null;
-  }
-
-  return resolved;
-}
 
 async function hasAccessToStoragePath(userId: string, cleanPath: string): Promise<boolean> {
   const pathSegments = cleanPath.split("/");
@@ -92,7 +63,9 @@ export async function GET(req: NextRequest) {
     return new NextResponse(null, { status: 503 });
   }
 
-  const cleanPath = sanitizePath(path);
+  // Chemin final, contrôlé (propriété) puis transmis tel quel au stockage :
+  // tout « % » résiduel, « .. », antislash… est refusé (storage-js ne l'encode pas).
+  const cleanPath = normalizeRequestedStoragePath(path);
   if (!cleanPath) {
     return new NextResponse(null, { status: 400 });
   }
