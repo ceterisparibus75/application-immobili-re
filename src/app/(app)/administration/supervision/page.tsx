@@ -2,9 +2,11 @@ import { getAdminSupervision } from "@/actions/admin-supervision";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/utils";
+import { USER_ROLES } from "@/lib/constants";
 import {
   Activity,
   AlertTriangle,
+  ChevronRight,
   Building2,
   Lock,
   ShieldCheck,
@@ -34,6 +36,34 @@ const ACTION_LABELS: Record<string, string> = {
   SEND_EMAIL: "Email",
   GENERATE_PDF: "PDF",
 };
+
+const SUBSCRIPTION_LABELS: Record<string, string> = {
+  ACTIVE: "Actif",
+  TRIALING: "Essai",
+  CANCELED: "Résilié",
+  PAST_DUE: "Paiement en retard",
+  UNPAID: "Impayé",
+  INCOMPLETE: "Incomplet",
+};
+
+const ROLE_LABELS: Record<string, string> = Object.fromEntries(USER_ROLES.map((r) => [r.value, r.label]));
+
+function subscriptionDates(row: {
+  status: string;
+  createdAt: Date;
+  trialEnd: Date | null;
+  currentPeriodEnd: Date | null;
+  cancelAt: Date | null;
+  canceledAt: Date | null;
+}): string {
+  const d = (x: Date) => x.toLocaleDateString("fr-FR");
+  const parts = [`créé le ${d(row.createdAt)}`];
+  if (row.status === "TRIALING" && row.trialEnd) parts.push(`fin d'essai le ${d(row.trialEnd)}`);
+  if (row.canceledAt) parts.push(`résilié le ${d(row.canceledAt)}`);
+  else if (row.cancelAt) parts.push(`résiliation prévue le ${d(row.cancelAt)}`);
+  else if (row.currentPeriodEnd) parts.push(`période jusqu'au ${d(row.currentPeriodEnd)}`);
+  return parts.join(" · ");
+}
 
 function displayName(user: { firstName?: string | null; name?: string | null; email: string }) {
   return [user.firstName, user.name].filter(Boolean).join(" ") || user.email;
@@ -172,10 +202,26 @@ export default async function AdminSupervisionPage() {
               <EmptyState label="Aucun abonnement." />
             ) : (
               data.subscriptionStatus.map((item) => (
-                <div key={item.status} className="flex items-center justify-between text-sm">
-                  <Badge variant="outline">{item.status}</Badge>
-                  <span className="font-semibold tabular-nums">{item.count}</span>
-                </div>
+                <details key={item.status} className="group text-sm">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-muted/60">
+                    <span className="flex items-center gap-2">
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
+                      <Badge variant="outline">{SUBSCRIPTION_LABELS[item.status] ?? item.status}</Badge>
+                    </span>
+                    <span className="font-semibold tabular-nums">{item.count}</span>
+                  </summary>
+                  <ul className="mt-1 mb-2 space-y-1.5 border-l pl-3 ml-2.5">
+                    {item.rows.map((row) => (
+                      <li key={row.id} className="text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium truncate">{row.society.name}</span>
+                          <span className="text-muted-foreground shrink-0">{row.planId}</span>
+                        </div>
+                        <p className="text-muted-foreground">{subscriptionDates(row)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               ))
             )}
           </CardContent>
@@ -187,10 +233,28 @@ export default async function AdminSupervisionPage() {
           </CardHeader>
           <CardContent className="space-y-2">
             {data.roles.map((item) => (
-              <div key={item.role} className="flex items-center justify-between text-sm">
-                <Badge variant={item.role === "SUPER_ADMIN" ? "default" : "outline"}>{item.role}</Badge>
-                <span className="font-semibold tabular-nums">{item.count}</span>
-              </div>
+              <details key={item.role} className="group text-sm">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-muted/60">
+                  <span className="flex items-center gap-2">
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
+                    <Badge variant={item.role === "SUPER_ADMIN" ? "default" : "outline"}>{ROLE_LABELS[item.role] ?? item.role}</Badge>
+                  </span>
+                  <span className="font-semibold tabular-nums">{item.count}</span>
+                </summary>
+                <ul className="mt-1 mb-2 space-y-1.5 border-l pl-3 ml-2.5">
+                  {item.rows.map((row) => (
+                    <li key={row.id} className="text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium truncate">{displayName(row.user)}</span>
+                        {!row.user.isActive && <span className="text-destructive shrink-0">désactivé</span>}
+                      </div>
+                      <p className="text-muted-foreground truncate">
+                        {row.user.email !== displayName(row.user) ? `${row.user.email} · ` : ""}{row.society.name}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             ))}
           </CardContent>
         </Card>
