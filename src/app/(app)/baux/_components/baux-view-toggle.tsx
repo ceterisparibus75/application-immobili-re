@@ -38,6 +38,11 @@ export type LeaseSummary = {
   paymentFrequency: string;
   startDate: string;
   endDate: string;
+  /** B11 : reconduction / prolongation tacite (null si terme non atteint). */
+  termLabel?: string | null;
+  termDetail?: string | null;
+  /** Tacite prolongation : durée indéterminée, pas de date de fin. */
+  termIndefinite?: boolean;
   status: string;
   statusLabel: string;
   statusVariant: "success" | "secondary" | "warning" | "destructive" | "default";
@@ -159,8 +164,8 @@ function IndexationIndicator({ lease }: { lease: LeaseSummary }) {
 function LeaseCard({ lease }: { lease: LeaseSummary }) {
   const pct = progressPercent(lease.startDate, lease.endDate);
   const remaining = daysUntil(lease.endDate);
-  const isExpiringSoon = remaining >= 0 && remaining <= 90;
-  const isExpired = remaining < 0;
+  const isExpiringSoon = !lease.termIndefinite && remaining >= 0 && remaining <= 90;
+  const isExpired = !lease.termIndefinite && remaining < 0;
 
   return (
     <Link href={`/baux/${lease.id}`} className="block group">
@@ -220,6 +225,11 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px] text-muted-foreground">
             <span>{new Date(lease.startDate).toLocaleDateString("fr-FR")}</span>
+            {lease.termLabel && (
+              <span className="text-sky-700 font-medium" title={lease.termDetail ?? undefined}>
+                {lease.termLabel}
+              </span>
+            )}
             <span
               className={
                 isExpired
@@ -229,11 +239,13 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
                     : ""
               }
             >
-              {isExpired
-                ? "Expiré"
-                : isExpiringSoon
-                  ? `${remaining}j restants`
-                  : new Date(lease.endDate).toLocaleDateString("fr-FR")}
+              {lease.termIndefinite
+                ? "Durée indéterminée"
+                : isExpired
+                  ? "Expiré"
+                  : isExpiringSoon
+                    ? `${remaining}j restants`
+                    : new Date(lease.endDate).toLocaleDateString("fr-FR")}
             </span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-gray-100 overflow-hidden">
@@ -512,8 +524,13 @@ function BauxTableGroup({
                   </td>
                   <td className="py-3 px-5 text-center hidden sm:table-cell">
                     <span className="text-xs tabular-nums text-muted-foreground">
-                      {new Date(lease.endDate).toLocaleDateString("fr-FR")}
+                      {lease.termIndefinite ? "Indéterminée" : new Date(lease.endDate).toLocaleDateString("fr-FR")}
                     </span>
+                    {lease.termLabel && (
+                      <span className="block text-[10px] text-sky-700" title={lease.termDetail ?? undefined}>
+                        {lease.termLabel}
+                      </span>
+                    )}
                   </td>
                   <td className="py-3 px-5 text-center hidden md:table-cell">
                     <Badge variant="outline" className="text-[11px] font-normal">
