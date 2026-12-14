@@ -7,6 +7,8 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { getSupplierInvoiceById } from "@/actions/supplier-invoice";
 import { prisma } from "@/lib/prisma";
 import { SupplierInvoiceForm } from "./_components/supplier-invoice-form";
+import { IbanMismatchAlert } from "./_components/iban-mismatch-alert";
+import { checkSupplierInvoiceIban } from "@/lib/supplier-iban-check";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 interface PageProps {
@@ -74,6 +76,9 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
     where: { id, societyId },
     select: { supplierIbanEncrypted: true },
   }))?.supplierIbanEncrypted;
+
+  // Contrôle « changement de RIB » (IBAN masqué seulement)
+  const ibanCheck = hasIban ? await checkSupplierInvoiceIban(societyId, id) : null;
 
   // Construire l'objet sûr à passer au client (sans IBAN chiffré)
   const safeInvoice = {
@@ -167,6 +172,16 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
           </a>
         )}
       </div>
+
+      {ibanCheck?.status === "MISMATCH" && ibanCheck.currentMasked && (
+        <IbanMismatchAlert
+          societyId={societyId}
+          invoiceId={invoice.id}
+          currentMasked={ibanCheck.currentMasked}
+          knownMasked={ibanCheck.knownMasked}
+          acknowledged={ibanCheck.acknowledged}
+        />
+      )}
 
       {/* Grille 2 colonnes — hauteur fixe, formulaire défilant à droite */}
       <div
