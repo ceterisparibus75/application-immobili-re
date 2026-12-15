@@ -139,6 +139,13 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
       if (result.success) {
         const count = result.data?.validated ?? selectedIds.length;
         toast.success(`${count} brouillon${count > 1 ? "s" : ""} validé${count > 1 ? "s" : ""}`);
+        const ecartes = result.data?.ecartes ?? [];
+        if (ecartes.length > 0) {
+          toast.warning(
+            `${ecartes.length} avoir${ecartes.length > 1 ? "s" : ""} non validé${ecartes.length > 1 ? "s" : ""}`,
+            { description: ecartes.map((e) => e.motif).join(" "), duration: 15000 },
+          );
+        }
         setSelected(new Set());
         router.refresh();
       } else {

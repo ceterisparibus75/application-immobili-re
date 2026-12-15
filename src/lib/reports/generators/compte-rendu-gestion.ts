@@ -1,3 +1,4 @@
+import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
 import { CW } from "../constants";
@@ -36,6 +37,8 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
         tenant: true,
         lease: { include: { lot: { select: { buildingId: true, number: true } } } },
         payments: { select: { amount: true, paidAt: true } },
+        // Avoirs émis rattachés : déduits du reste dû (règle unique, src/lib/invoice-unpaid.ts).
+        creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
     }),
     prisma.payment.findMany({

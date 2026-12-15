@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
+import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -61,11 +63,17 @@ export async function GET(req: NextRequest) {
       include: {
         tenant: { select: { id: true, email: true } },
         lease: { select: { id: true, societyId: true } },
+        payments: { select: { amount: true } },
+        creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
     });
 
     for (const invoice of overdueInvoices) {
       if (!invoice.lease) continue;
+      // Règle unique des impayés (src/lib/invoice-unpaid.ts) : une facture déjà couverte par
+      // ses paiements et ses avoirs émis (avoir non lettré, par ex.) n'est jamais relancée.
+      const remaining = invoiceOutstanding(invoice, { basis: "locataire" });
+      if (remaining <= UNPAID_EPSILON) continue;
 
       const societyId = invoice.societyId;
       const leaseId = invoice.lease.id;
@@ -103,7 +111,7 @@ export async function GET(req: NextRequest) {
               tenantId: invoice.tenantId,
               level: step.level,
               invoiceIds: [invoice.id],
-              totalAmount: invoice.totalTTC ?? invoice.totalHT,
+              totalAmount: remaining,
               channel: step.channel,
               subject: step.subject,
               body: step.bodyTemplate,

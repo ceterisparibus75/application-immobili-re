@@ -1,5 +1,6 @@
 "use server";
 
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isInvoiceUnpaid } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -69,10 +70,16 @@ export async function sendManualReminder(
           },
         },
         payments: { select: { amount: true } },
+        creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
     });
 
     if (!invoice) return { success: false, error: "Facture introuvable" };
+    // Règle unique des impayés (src/lib/invoice-unpaid.ts) : on ne relance ni un avoir, ni une
+    // quittance, ni une facture soldée (paiements + avoirs émis), annulée ou en brouillon.
+    if (!isInvoiceUnpaid(invoice, { basis: "locataire" })) {
+      return { success: false, error: "Cette facture n'est pas impayée : rien à relancer (avoir, quittance, facture soldée par paiement ou avoir, brouillon ou annulée)" };
+    }
     if (!invoice.leaseId) return { success: false, error: "Facture non liée à un bail" };
     if (!invoice.lease?.tenant) return { success: false, error: "Locataire non trouvé" };
 
@@ -80,8 +87,8 @@ export async function sendManualReminder(
     const tenantEmail = tenant.billingEmail || tenant.email;
     if (!tenantEmail) return { success: false, error: "Le locataire n'a pas d'email" };
 
-    const paid = invoice.payments.reduce((s, p) => s + p.amount, 0);
-    const remaining = (invoice.totalTTC ?? invoice.totalHT) - paid;
+    // Reste dû par le locataire : TTC − paiements − avoirs émis rattachés.
+    const remaining = invoiceRemainingDue(invoice, { basis: "locataire" });
 
     const tenantName =
       tenant.entityType === "PERSONNE_MORALE"

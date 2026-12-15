@@ -1,3 +1,4 @@
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -112,17 +113,10 @@ async function buildSocietyBlock(
     prisma.invoice.count({
       where: { societyId, status: "BROUILLON" },
     }),
+    // Impayés échus : règle unique (src/lib/invoice-unpaid.ts).
     prisma.invoice.findMany({
-      where: {
-        societyId,
-        status: { in: ["EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"] },
-        invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-        dueDate: { lt: now },
-      },
-      select: {
-        totalTTC: true,
-        payments: { select: { amount: true } },
-      },
+      where: unpaidInvoiceWhere({ societyId, overdueAt: now }),
+      select: { ...INVOICE_REMAINING_DUE_SELECT, invoiceType: true, status: true },
     }),
     prisma.rentRevision.count({
       where: {
@@ -164,11 +158,9 @@ async function buildSocietyBlock(
   const indexationSnapshot = buildIndexationCheckSnapshot(checkedLeases);
   const reference = previousSnapshot ?? { blocked: {}, integrity: {} };
 
-  const overdueCount = overdue.length;
-  const overdueRemaining = overdue.reduce((sum, inv) => {
-    const paid = inv.payments.reduce((s, p) => s + p.amount, 0);
-    return sum + Math.max(0, inv.totalTTC - paid);
-  }, 0);
+  const overdueDue = overdue.map((inv) => invoiceRemainingDue(inv)).filter((due) => due > UNPAID_EPSILON);
+  const overdueCount = overdueDue.length;
+  const overdueRemaining = overdueDue.reduce((sum, due) => sum + due, 0);
 
   return {
     societyId,

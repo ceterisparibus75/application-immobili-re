@@ -1,3 +1,4 @@
+import { INVOICE_REMAINING_DUE_SELECT, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
 import { CW, CORAL, CHART_COLORS } from "../constants";
@@ -12,7 +13,6 @@ import {
 import { drawPieChart } from "../pdf-charts";
 import {
   getOutstandingAmount,
-  REPORT_OUTSTANDING_INVOICE_STATUSES,
   REPORT_REVENUE_INVOICE_TYPES,
 } from "../invoice-metrics";
 
@@ -33,17 +33,14 @@ export async function generateBalanceAgee(opts: ReportOptions): Promise<ReportRe
 
   const [rawInvoices, balanceAdjustments] = await Promise.all([
     prisma.invoice.findMany({
-      where: {
-        societyId,
-        invoiceType: { in: [...REPORT_REVENUE_INVOICE_TYPES] },
-        dueDate: { lt: today },
-        status: { in: [...REPORT_OUTSTANDING_INVOICE_STATUSES] },
-      },
+      // Règle unique des impayés (src/lib/invoice-unpaid.ts), limitée aux types de revenus.
+      where: unpaidInvoiceWhere({ societyId, overdueAt: today, invoiceTypes: REPORT_REVENUE_INVOICE_TYPES }),
       include: {
         tenant: true,
         building: { select: { name: true } },
         lease: { include: { lot: { include: { building: { select: { name: true } } } } } },
         payments: { select: { amount: true } },
+        creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
       orderBy: { dueDate: "asc" },
     }),

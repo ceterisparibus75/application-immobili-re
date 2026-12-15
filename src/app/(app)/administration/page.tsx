@@ -1,5 +1,5 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Activity, Shield, ScrollText, Merge, Upload, Stethoscope, Wrench, HeartPulse, Eraser } from "lucide-react";
+import { Activity, Shield, ScrollText, Merge, Upload, Stethoscope, Wrench, HeartPulse, Eraser, Scale } from "lucide-react";
 import Link from "next/link";
 
 export const metadata = { title: "Administration" };
@@ -28,6 +28,12 @@ const modules = [
     description: "Vérifier qu'un appel de loyer a bien été émis et envoyé pour chaque bail",
     href: "/administration/diagnostic-facturation",
     icon: Stethoscope,
+  },
+  {
+    title: "Cohérence de la facturation",
+    description: "Avoirs non lettrés ou positifs, factures payées non couvertes ou couvertes encore impayées, quittances sans paiement",
+    href: "/administration/coherence-facturation",
+    icon: Scale,
   },
   {
     title: "Réparation paiements",

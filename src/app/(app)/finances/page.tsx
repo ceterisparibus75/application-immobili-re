@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
+import { countUnpaidInvoices } from "@/lib/invoice-unpaid-queries";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { getFinancesGuidance } from "@/lib/module-guidance";
 import { formatCurrency } from "@/lib/utils";
@@ -35,7 +36,8 @@ export default async function FinancesPage() {
     prisma.bankAccount.count({ where: { societyId, isActive: true } }),
     prisma.loan.count({ where: { societyId, status: "EN_COURS" } }),
     prisma.journalEntry.count({ where: { societyId, status: "BROUILLON" } }),
-    prisma.invoice.count({ where: { societyId, status: { in: ["EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"] }, invoiceType: { notIn: ["AVOIR", "QUITTANCE"] } } }),
+    // Impayés échus : règle unique (src/lib/invoice-unpaid.ts).
+    countUnpaidInvoices({ societyId, overdueAt: new Date() }),
     prisma.bankAccount.aggregate({
       where: { societyId, isActive: true },
       _sum: { currentBalance: true },
