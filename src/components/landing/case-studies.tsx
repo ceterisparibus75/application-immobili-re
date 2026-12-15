@@ -22,7 +22,7 @@ export function CaseStudies() {
           {useCases.map((uc) => (
             <div
               key={uc.title}
-              className="rounded-xl border border-border/60 bg-[#F9FAFB] p-8 shadow-brand hover:shadow-brand-lg transition-shadow flex flex-col"
+              className="rounded-xl border border-border/60 bg-muted p-8 shadow-brand hover:shadow-brand-lg transition-shadow flex flex-col"
             >
               <div className="inline-flex text-[10px] font-semibold px-2.5 py-1 rounded-full bg-[var(--color-brand-light)] text-[var(--color-brand-blue)] mb-4 self-start">
                 {uc.profile} · exemple

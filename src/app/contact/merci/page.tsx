@@ -5,6 +5,7 @@ import { CheckCircle2, ArrowLeft, Calendar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export const metadata: Metadata = {
   title: "Message envoyé",
@@ -15,7 +16,7 @@ export const metadata: Metadata = {
 
 export default function ContactMerciPage() {
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <Navbar />
 
       <main className="max-w-lg mx-auto px-4 sm:px-6 py-24 text-center">
@@ -51,6 +52,6 @@ export default function ContactMerciPage() {
       </main>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

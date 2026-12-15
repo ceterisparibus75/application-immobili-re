@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Shield, ArrowRight, TrendingUp, CheckCircle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { assets } from "./data";
+import { PhotoArchitecture } from "./photo-architecture";
 
 function DashboardMockup() {
   return (
@@ -109,43 +110,45 @@ function DashboardMockup() {
 
 export function Hero() {
   return (
-    <section className="relative overflow-hidden bg-white">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(27,79,138,0.08),transparent)]" />
-      <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-[var(--color-brand-cyan)]/[0.04] rounded-full blur-3xl" />
+    <section className="relative overflow-hidden bg-[var(--vitrine-nuit)] text-white">
+      {/* Emplacement photo « accueil-hero » (src/components/landing/photo-architecture.tsx) */}
+      <PhotoArchitecture emplacement="accueil-hero" priority />
 
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-20 pb-24 sm:pt-28 sm:pb-32">
         <div className="max-w-4xl mx-auto text-center">
-          <div className="inline-flex items-center gap-2 bg-[var(--color-brand-light)] text-[var(--color-brand-blue)] text-sm font-semibold px-5 py-2 rounded-full mb-8 ring-1 ring-[var(--color-brand-cyan)]/20">
-            <Shield className="h-4 w-4" />
+          <div className="inline-flex items-center gap-2 bg-white/5 text-[var(--vitrine-cuivre-pale)] text-sm font-semibold px-5 py-2 rounded-full mb-8 border border-[var(--vitrine-cuivre)]/60">
+            <Shield className="h-4 w-4 text-[var(--vitrine-cuivre-clair)]" />
             Pour SCI, holdings patrimoniales, family offices et foncières privées
           </div>
 
-          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.08] mb-5 text-[var(--color-brand-deep)]">
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.08] mb-5 text-white">
             Logiciel de gestion immobilière et locative pour SCI et foncières{" "}
-            <span className="text-brand-gradient">multi-sociétés</span>
+            <span className="text-[var(--vitrine-cuivre-clair)]">multi-sociétés</span>
           </h1>
-          <p className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--color-brand-deep)] mb-6">
+          <p className="text-2xl sm:text-3xl font-semibold tracking-tight text-white mb-6">
             Pilotez votre patrimoine immobilier comme un portefeuille.
           </p>
 
-          <p className="text-lg sm:text-xl text-muted-foreground mb-10 max-w-2xl mx-auto leading-relaxed">
+          <div aria-hidden="true" className="vitrine-filet-cuivre max-w-xs mx-auto mb-6" />
+
+          <p className="text-lg sm:text-xl text-[var(--vitrine-sur-nuit)] mb-10 max-w-2xl mx-auto leading-relaxed">
             MyGestia unifie gestion locative, banque, comptabilité, documents et reporting pour les patrimoines immobiliers multi-sociétés qui dépassent les limites des tableurs et des outils par bien.
           </p>
 
           <div className="flex flex-col sm:flex-row justify-center gap-4 mb-4">
             <Link href="/contact">
-              <Button size="lg" className="w-full sm:w-auto text-base px-8 h-13 gap-2 bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg shadow-brand-lg">
+              <Button size="lg" className="vitrine-bouton-cuivre w-full sm:w-auto text-base px-8 h-13 gap-2 rounded-lg shadow-brand-lg font-semibold">
                 Demander une démonstration
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </Link>
             <Link href="#fonctionnalites">
-              <Button size="lg" variant="outline" className="w-full sm:w-auto text-base px-8 h-13 rounded-lg border-[var(--color-brand-blue)]/20 text-[var(--color-brand-deep)] hover:bg-[var(--color-brand-light)]">
+              <Button size="lg" variant="outline" className="w-full sm:w-auto text-base px-8 h-13 rounded-lg bg-transparent border-white/40 text-white hover:bg-white/10 hover:text-white">
                 Découvrir la plateforme
               </Button>
             </Link>
           </div>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-[var(--vitrine-sur-nuit)]">
             Démo réaliste, import guidé et déploiement accompagné pour les portefeuilles structurés
           </p>
         </div>

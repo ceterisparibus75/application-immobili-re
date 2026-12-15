@@ -16,7 +16,7 @@ export function ProblemSection() {
 
 export function SolutionSection() {
   return (
-    <section className="py-24 sm:py-32 bg-[#F9FAFB] border-y border-border/60">
+    <section className="py-24 sm:py-32 bg-muted border-y border-border/60">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
         <p className="text-[var(--color-brand-cyan)] font-semibold text-sm tracking-wide uppercase mb-3">Notre approche</p>
         <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-[var(--color-brand-deep)] mb-5">

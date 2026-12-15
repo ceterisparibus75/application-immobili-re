@@ -24,6 +24,7 @@ describe("/llms.txt", () => {
       ...SEO_LANDING_SLUGS.map((s) => `/${s}`),
       ...articles.map((a) => `/blog/${a.slug}`),
       "/contact",
+      "/a-propos",
       "/mentions-legales",
     ];
     for (const path of paths) {
@@ -38,6 +39,8 @@ describe("/llms.txt", () => {
     expect(txt).toContain("MTG HOLDING");
     expect(txt).toContain("41 rue de Paris");
     expect(txt).toContain("97400 Saint-Denis");
+    expect(txt).toContain("SAS au capital de 750 000 euros, RCS Saint-Denis 913 038 717");
+    expect(txt).toContain("directeur de la publication Tra Giang Bui Duc");
     for (const p of plans) {
       expect(txt).toContain(`${p.name} : ${p.price} € HT par mois ou ${p.priceYearly} € HT par an`);
     }
@@ -57,6 +60,8 @@ describe("/llms-full.txt", () => {
     expect(full.startsWith(buildLlmsTxt().trimEnd())).toBe(true);
     expect(full).toContain("## Contenu des pages");
     expect(full).toContain("Questions fréquentes — Tarifs");
+    expect(full).toContain("### À propos de MyGestia");
+    expect(full).toContain("foncière familiale qui n'a pas trouvé les outils nécessaires et adaptés");
     expect(full.length).toBeGreaterThan(buildLlmsTxt().length * 3);
   });
 });

@@ -7,6 +7,7 @@ import { APP_NAME } from "@/lib/constants";
 import { publicPageMetadata } from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Blog — gestion locative, réglementation et fiscalité immobilière",
@@ -25,16 +26,16 @@ function formatDateFr(dateStr: string): string {
 
 export default function BlogPage() {
   return (
-    <div className="min-h-screen bg-white">
+    <SiteVitrine>
       <Navbar />
 
       {/* Hero */}
-      <section className="bg-gradient-to-b from-slate-50 to-white py-16 sm:py-24">
+      <section className="bg-gradient-to-b from-muted to-background py-16 sm:py-24">
         <div className="mx-auto max-w-4xl px-6 text-center">
-          <h1 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl lg:text-5xl">
+          <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
             Ressources pour la gestion immobilière professionnelle
           </h1>
-          <p className="mx-auto mt-6 max-w-2xl text-lg text-gray-600">
+          <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">
             Guides pratiques, analyses réglementaires et retours d&apos;expérience
             pour structurer et optimiser la gestion de votre patrimoine
             immobilier.
@@ -49,7 +50,7 @@ export default function BlogPage() {
             <Link
               key={article.slug}
               href={`/blog/${article.slug}`}
-              className="group flex flex-col rounded-xl border border-gray-200 bg-white p-6 transition-all hover:border-blue-200 hover:shadow-md"
+              className="group flex flex-col rounded-xl border border-border bg-white p-6 transition-all hover:border-[var(--vitrine-cuivre)]/50 hover:shadow-md"
             >
               <div className="mb-4 flex items-center gap-3">
                 <span
@@ -59,16 +60,16 @@ export default function BlogPage() {
                 </span>
               </div>
 
-              <h2 className="mb-3 text-lg font-semibold text-gray-900 transition-colors group-hover:text-blue-700">
+              <h2 className="mb-3 text-lg font-semibold text-foreground transition-colors group-hover:text-[var(--color-brand-cyan)]">
                 {article.title}
               </h2>
 
-              <p className="mb-6 flex-1 text-sm leading-relaxed text-gray-600">
+              <p className="mb-6 flex-1 text-sm leading-relaxed text-muted-foreground">
                 {article.description}
               </p>
 
-              <div className="flex items-center justify-between border-t border-gray-100 pt-4">
-                <div className="flex items-center gap-4 text-xs text-gray-500">
+              <div className="flex items-center justify-between border-t border-border pt-4">
+                <div className="flex items-center gap-4 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1">
                     <Calendar className="h-3.5 w-3.5" />
                     {formatDateFr(article.date)}
@@ -78,7 +79,7 @@ export default function BlogPage() {
                     {article.readTime}
                   </span>
                 </div>
-                <ArrowRight className="h-4 w-4 text-gray-400 transition-transform group-hover:translate-x-1 group-hover:text-blue-600" />
+                <ArrowRight className="h-4 w-4 text-gray-400 transition-transform group-hover:translate-x-1 group-hover:text-[var(--color-brand-cyan)]" />
               </div>
             </Link>
           ))}
@@ -86,12 +87,12 @@ export default function BlogPage() {
       </section>
 
       {/* CTA */}
-      <section className="border-t border-gray-100 bg-slate-50 py-16">
+      <section className="border-t border-border bg-muted py-16">
         <div className="mx-auto max-w-3xl px-6 text-center">
-          <h2 className="text-2xl font-bold text-gray-900">
+          <h2 className="text-2xl font-bold text-foreground">
             Passez de la lecture à l&apos;action
           </h2>
-          <p className="mt-4 text-gray-600">
+          <p className="mt-4 text-muted-foreground">
             {APP_NAME} centralise la gestion de votre patrimoine immobilier :
             baux, facturation, comptabilité FEC, rapprochement bancaire et
             reporting consolidé.
@@ -99,14 +100,14 @@ export default function BlogPage() {
           <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
               href="/signup"
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+              className="inline-flex items-center gap-2 rounded-lg bg-brand-gradient-soft px-6 py-3 text-sm font-medium text-white transition-colors hover:opacity-90"
             >
               Démarrer l&apos;essai gratuit
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
               href="/contact"
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-6 py-3 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
+              className="inline-flex items-center gap-2 rounded-lg border border-input bg-white px-6 py-3 text-sm font-medium text-gray-700 transition-colors hover:bg-muted"
             >
               Demander une démonstration
             </Link>
@@ -115,6 +116,6 @@ export default function BlogPage() {
       </section>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

@@ -3,6 +3,7 @@ import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
 import { PricingPlans } from "@/components/landing/pricing";
 import { jsonLdPricingFaq, jsonLdSoftware, pricingFaqs } from "@/components/landing/data";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 const jsonLdBreadcrumb = breadcrumbJsonLd([
   { name: "Accueil", path: "/" },
@@ -18,7 +19,7 @@ export const metadata = publicPageMetadata({
 
 export default function PricingPage() {
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       {/* Logiciel et ses offres (prix HT mensuels et annuels lus dans plans), questions de la page, fil d'Ariane */}
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdSoftware) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPricingFaq) }} />
@@ -52,6 +53,6 @@ export default function PricingPage() {
       </main>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

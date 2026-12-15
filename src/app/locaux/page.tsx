@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { isSocietyBillingExempt } from "@/lib/plan-limits";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 const LOT_TYPE_LABELS: Record<string, string> = {
   LOCAL_COMMERCIAL: "Local commercial",
@@ -73,7 +74,7 @@ export default async function LocauxPage() {
   const lots = await getVacantLots();
 
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <Navbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -130,6 +131,6 @@ export default async function LocauxPage() {
       </main>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }
