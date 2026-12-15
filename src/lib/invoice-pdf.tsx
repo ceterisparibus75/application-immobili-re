@@ -235,7 +235,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
               {situation.label}
               {situation.showDueDate ? " " + fmtDate(data.dueDate) : ""}
             </Text>
-            <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(situation.balance)}</Text>
+            <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(situation.displayAmount)}</Text>
           </View>
         </View>
 
