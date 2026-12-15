@@ -10,6 +10,7 @@ import {
   requireOpenFiscalYearIdForDate,
 } from "@/lib/accounting-period";
 import { revalidatePath } from "next/cache";
+import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { ActionResult } from "@/actions/society";
 import type { InvoiceStatus } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
@@ -470,6 +471,8 @@ export async function unreconcile(
           data: { isReconciled: false, journalEntryId: null },
         });
         if (reconciliation.transaction.journalEntryId && !linkedIsOwnPaymentEntry) {
+          // Filet A118 : une dotation d'amortissement liée ne reste jamais « POSTED » sans écriture.
+          await releaseDepreciationLinesForEntries(tx, [reconciliation.transaction.journalEntryId]);
           await tx.journalEntry.delete({ where: { id: reconciliation.transaction.journalEntryId } });
         }
         // Si la suppression annule un trop-perçu, ré-ouvrir l'éventuel ajustement

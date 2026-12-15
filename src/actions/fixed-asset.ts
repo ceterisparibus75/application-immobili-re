@@ -10,7 +10,9 @@ import {
 } from "@/lib/accounting-period";
 import {
   buildLinearDepreciationSchedule,
+  depreciationEntryDate,
 } from "@/lib/fixed-assets";
+import { DEPRECIATION_LINE_TO_POST_WHERE } from "@/lib/fixed-asset-depreciation";
 import { ForbiddenError } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import {
@@ -28,6 +30,14 @@ const REVALIDATE_PATH = "/comptabilite/immobilisations";
 
 function roundCents(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/** Dotation déjà comptabilisée par une autre demande simultanée (A119). */
+class DepreciationAlreadyPostedError extends Error {
+  constructor() {
+    super("Cette dotation vient d'être comptabilisée par ailleurs : actualisez la page");
+    this.name = "DepreciationAlreadyPostedError";
+  }
 }
 
 async function validateFixedAssetAccounts(
@@ -193,8 +203,10 @@ export async function postFixedAssetDepreciation(
       include: {
         depreciationAccount: { select: { id: true, code: true, label: true } },
         expenseAccount: { select: { id: true, code: true, label: true } },
+        // Dotations prévues, et dotations « POSTED » dont l'écriture a été
+        // supprimée avant le correctif A118 : elles se régénèrent.
         depreciationLines: {
-          where: { fiscalYear: parsed.data.fiscalYear, status: "PLANNED" },
+          where: { fiscalYear: parsed.data.fiscalYear, ...DEPRECIATION_LINE_TO_POST_WHERE },
           orderBy: { periodEnd: "asc" },
         },
       },
@@ -207,16 +219,31 @@ export async function postFixedAssetDepreciation(
     const journalEntryIds = await prisma.$transaction(async (tx) => {
       const createdIds: string[] = [];
       for (const line of asset.depreciationLines) {
+        // Réservation conditionnelle de la dotation AVANT de créer l'écriture
+        // (A119) : deux comptabilisations simultanées ne créent plus deux
+        // écritures. La seconde attend le verrou de ligne posé par la première,
+        // puis ne trouve plus de dotation à comptabiliser (count = 0) et
+        // annule toute sa transaction.
+        const claimed = await tx.fixedAssetDepreciationLine.updateMany({
+          where: { id: line.id, ...DEPRECIATION_LINE_TO_POST_WHERE },
+          data: { status: "POSTED" },
+        });
+        if (claimed.count !== 1) throw new DepreciationAlreadyPostedError();
+
+        // Jour civil de fin de période (A117) : la dotation du 31/12 reste
+        // datée du 31/12 quel que soit le fuseau, et l'exercice qui se clôt
+        // ce jour-là la couvre (fiscalYearCoversDateWhere).
+        const entryDate = depreciationEntryDate(line.periodEnd);
         // Variante stricte : throw NoOpenFiscalYearError si aucun exercice
         // n'est ouvert à la date de la dotation. Catché en bas pour renvoyer
         // un ActionResult explicite.
-        const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, line.periodEnd);
+        const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, entryDate);
         const entry = await tx.journalEntry.create({
           data: {
             societyId,
             fiscalYearId,
             journalType: "OD",
-            entryDate: line.periodEnd,
+            entryDate,
             piece: `AMORT-${asset.name}-${line.fiscalYear}`,
             label: `Dotation amortissement - ${asset.name}`,
             reference: asset.id,
@@ -249,7 +276,7 @@ export async function postFixedAssetDepreciation(
       }
 
       const remaining = await tx.fixedAssetDepreciationLine.count({
-        where: { fixedAssetId: asset.id, status: "PLANNED" },
+        where: { fixedAssetId: asset.id, ...DEPRECIATION_LINE_TO_POST_WHERE },
       });
       if (remaining === 0) {
         await tx.fixedAsset.update({
@@ -282,6 +309,7 @@ export async function postFixedAssetDepreciation(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof DepreciationAlreadyPostedError) return { success: false, error: error.message };
     console.error("[postFixedAssetDepreciation]", error);
     return { success: false, error: "Erreur lors de la génération des dotations" };
   }
