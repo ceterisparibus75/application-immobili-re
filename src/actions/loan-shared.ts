@@ -342,3 +342,6 @@ export const addMovementSchema = z.object({
   amount: z.number().positive("Le montant doit être positif"),
   description: z.string().optional().nullable(),
 });
+
+/** Modification d'un mouvement de compte courant (le compte ne change pas). */
+export const updateMovementSchema = addMovementSchema.omit({ loanId: true });

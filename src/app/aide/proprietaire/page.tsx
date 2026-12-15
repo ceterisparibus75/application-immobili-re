@@ -169,6 +169,10 @@ export default function ProprietairePage() {
             <p>Oui, les indicateurs (revenus, taux d'occupation, impayés, trésorerie) sont agrégés sur toutes les sociétés rattachées au propriétaire sélectionné.</p>
           </div>
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Quelle valeur vénale et quel encours sont affichés dans les tableaux consolidés ?</p>
+            <p>La valeur vénale d'un immeuble est la dernière évaluation IA terminée ; à défaut, la valeur de marché saisie sur la fiche ; à défaut, le prix d'acquisition, comme sur le tableau de bord. Pour un compte courant d'associé, le capital restant dû est le solde actuel du compte, pas l'apport initial. Les baux supprimés ne sont pas comptés.</p>
+          </div>
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment envoyer un rapport consolidé au propriétaire ?</p>
             <p>Depuis Rapports &gt; Planification, créez un rapport consolidé. Il regroupera automatiquement les données de toutes les sociétés du propriétaire et sera envoyé par email.</p>
           </div>

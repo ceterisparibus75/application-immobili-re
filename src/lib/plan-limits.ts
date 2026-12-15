@@ -100,24 +100,43 @@ async function getEffectivePlan(societyId: string): Promise<PlanId> {
   return bestPlanId ?? ownPlan;
 }
 
+/** Places de lots restantes d'une société selon son plan effectif. */
+export type LotQuota =
+  | { limited: false }
+  | { limited: true; maxLots: number; planName: string; used: number; remaining: number };
+
+/**
+ * Plafond de lots de la société (plan effectif, couverture de groupe comprise),
+ * lots existants et places restantes. Société exemptée ou plan illimité :
+ * `{ limited: false }`.
+ */
+export async function getLotQuota(societyId: string): Promise<LotQuota> {
+  if (await isSocietyBillingExempt(societyId)) return { limited: false };
+  const plan = await getEffectivePlan(societyId);
+  const limits = PLANS[plan];
+  if (limits.maxLots === -1) return { limited: false };
+
+  const used = await prisma.lot.count({ where: { building: { societyId } } });
+  return {
+    limited: true,
+    maxLots: limits.maxLots,
+    planName: limits.name,
+    used,
+    remaining: Math.max(0, limits.maxLots - used),
+  };
+}
+
 /**
  * Verifie si une societe a atteint la limite de lots de son plan.
  * Retourne { allowed: true } ou { allowed: false, message: string }.
  */
 export async function checkLotLimit(societyId: string): Promise<{ allowed: boolean; message?: string }> {
-  if (await isSocietyBillingExempt(societyId)) return { allowed: true };
-  const plan = await getEffectivePlan(societyId);
-  const limits = PLANS[plan];
-
-  if (limits.maxLots === -1) return { allowed: true };
-
-  const count = await prisma.lot.count({
-    where: { building: { societyId } },
-  });
-  if (count >= limits.maxLots) {
+  const quota = await getLotQuota(societyId);
+  if (!quota.limited) return { allowed: true };
+  if (quota.remaining <= 0) {
     return {
       allowed: false,
-      message: `Limite de ${limits.maxLots} lots atteinte pour le plan ${limits.name}. Passez au plan supérieur.`,
+      message: `Limite de ${quota.maxLots} lots atteinte pour le plan ${quota.planName}. Passez au plan supérieur.`,
     };
   }
   return { allowed: true };
@@ -247,11 +266,20 @@ export async function checkSubscriptionActive(societyId: string): Promise<{
   // Essai en cours : vérifier si la date d'expiration est dépassée
   if (subscription.status === "TRIALING") {
     if (subscription.trialEnd && new Date() > subscription.trialEnd) {
-      // Trial expiré — basculer en CANCELED automatiquement
+      // Essai expiré : la couverture par l'abonnement d'une autre société du
+      // groupe ou de l'administrateur se vérifie AVANT de conclure (A87). Le
+      // statut de l'essai ne bascule en CANCELED que sans couverture.
+      const expiredTrialCoverage = await checkCoveredByOwnerSubscription(societyId);
+      if (expiredTrialCoverage.covered) {
+        return { active: true, status: "ACTIVE" };
+      }
       await prisma.subscription.update({
         where: { id: subscription.id },
         data: { status: "CANCELED" },
       });
+      if (expiredTrialCoverage.overLimit) {
+        return overLimitResult(expiredTrialCoverage);
+      }
       return {
         active: false,
         status: "TRIAL_EXPIRED",
@@ -284,11 +312,7 @@ export async function checkSubscriptionActive(societyId: string): Promise<{
     return { active: true, status: "ACTIVE" };
   }
   if (ownerCoverage.overLimit) {
-    return {
-      active: false,
-      status: "OVER_LIMIT",
-      message: `Votre plan ${ownerCoverage.planName ?? ""} est limité à ${ownerCoverage.maxSocieties} société${ownerCoverage.maxSocieties && ownerCoverage.maxSocieties > 1 ? "s" : ""}. Passez au plan supérieur pour activer cette société.`,
-    };
+    return overLimitResult(ownerCoverage);
   }
 
   return {
@@ -297,6 +321,14 @@ export async function checkSubscriptionActive(societyId: string): Promise<{
     message: subscription.status === "PAST_DUE"
       ? "Votre paiement a échoué. Veuillez mettre à jour votre moyen de paiement."
       : "Votre abonnement n'est plus actif. Souscrivez un plan pour continuer.",
+  };
+}
+
+function overLimitResult(coverage: { planName?: string; maxSocieties?: number }) {
+  return {
+    active: false,
+    status: "OVER_LIMIT",
+    message: `Votre plan ${coverage.planName ?? ""} est limité à ${coverage.maxSocieties} société${coverage.maxSocieties && coverage.maxSocieties > 1 ? "s" : ""}. Passez au plan supérieur pour activer cette société.`,
   };
 }
 

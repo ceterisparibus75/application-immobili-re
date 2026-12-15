@@ -8,6 +8,7 @@ import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
+import { buildingMarketValue } from "@/lib/building-market-value";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueDate, invoiceRevenueWhere, sumInvoiceRevenue } from "@/lib/invoice-revenue-scope";
 import {
@@ -396,8 +397,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   // 12 derniers mois selon le périmètre revenu (ni brouillon, ni annulée, nets des avoirs)
   const annualRevenue = monthlyRevenue.reduce((s, m) => s + m.revenue, 0);
   const totalPatrimony = buildingsForPatrimony.reduce((s, b) => {
-    const aiValue = valuationMap.get(b.id);
-    return s + (aiValue ?? b.marketValue ?? b.acquisitionPrice ?? 0);
+    return s + (buildingMarketValue({ aiValue: valuationMap.get(b.id), marketValue: b.marketValue, acquisitionPrice: b.acquisitionPrice }) ?? 0);
   }, 0);
   const grossYield = totalPatrimony > 0 ? Math.round((annualRevenue / totalPatrimony) * 1000) / 10 : null;
 
