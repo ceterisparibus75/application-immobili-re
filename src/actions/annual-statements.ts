@@ -7,6 +7,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 export type AnnualStatementLine = {
   accountId: string;
@@ -65,10 +66,8 @@ export async function getAnnualStatements(
       where: {
         account: { societyId },
         journalEntry: {
-          entryDate: {
-            gte: fiscalYear.startDate,
-            lte: fiscalYear.endDate,
-          },
+          // Journée de clôture incluse en entier (A17, audit du 17/12/2026).
+          entryDate: fiscalYearDateRange(fiscalYear),
         },
       },
       select: {

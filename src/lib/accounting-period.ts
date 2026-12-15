@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
 
 type FiscalYearClient = Pick<Prisma.TransactionClient, "fiscalYear">;
 
@@ -35,8 +36,8 @@ export async function resolveOpenFiscalYearIdForDate(
   const fiscalYear = await client.fiscalYear.findFirst({
     where: {
       societyId,
-      startDate: { lte: entryDate },
-      endDate: { gte: entryDate },
+      // Jour de clôture inclus en entier (A17, audit du 17/12/2026).
+      ...fiscalYearCoversDateWhere(entryDate),
     },
     select: { id: true, isClosed: true },
   });
