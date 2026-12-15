@@ -12,7 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { ArrowLeft, Building2, CreditCard, User, ReceiptText, Eye, Download, FileCode2 } from "lucide-react";
+import { ArrowLeft, Building2, CreditCard, User, Eye, Download } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
@@ -23,20 +23,15 @@ import { getLogoProxyUrl } from "@/lib/utils";
 import { LogoImage } from "./_components/logo-image";
 import PaymentForm from "./_components/payment-form";
 import { SendInvoiceButton } from "./_components/send-invoice-button";
-import { GeneratePaymentLinkButton } from "./_components/generate-payment-link-button";
-import { RefreshDraftButton } from "./_components/refresh-draft-button";
 import { SepaButton } from "./_components/sepa-button";
-import { SubmitEInvoiceButton } from "./_components/submit-einvoice-button";
 import { PaStatusCard } from "./_components/pa-status-card";
-import { LinkBuildingButton } from "./_components/link-building-button";
 import { SettleAvoirButton } from "./_components/settle-avoir-button";
 import { GenerateQuittanceButton } from "./_components/generate-quittance-button";
 import { NoteEditor } from "./_components/note-editor";
 import { ValidateInvoiceButton } from "./_components/validate-invoice-button";
 import { DatesEditor } from "./_components/dates-editor";
 import { LinesEditor } from "./_components/lines-editor";
-import { DuplicateInvoiceButton } from "./_components/duplicate-invoice-button";
-import { DeleteDraftButton } from "./_components/delete-draft-button";
+import { InvoiceMoreActionsMenu } from "./_components/invoice-more-actions-menu";
 import { EmailDeliveryProofsCard } from "./_components/email-delivery-proofs-card";
 import { isEInvoicingConfigured } from "@/lib/pa-client";
 import { resolveActiveOwnership } from "@/lib/lot-ownership-resolver";
@@ -101,6 +96,10 @@ export default async function FactureDetailPage({
   const totalPaid = invoice.payments.reduce((s, p) => s + p.amount, 0);
   const remaining = invoice.totalTTC - totalPaid;
   const isPaid = invoice.status === "PAYE";
+  const isDraft = invoice.status === "BROUILLON";
+  // Identifiant de flux PA (les chemins « invoices/… » sont des XML stockés, pas des flux transmis).
+  const einvoiceFlowId =
+    invoice.einvoiceXmlUrl && !invoice.einvoiceXmlUrl.startsWith("invoices/") ? invoice.einvoiceXmlUrl : null;
 
   // Immeubles disponibles pour rattachement (seulement si la facture n'est pas déjà liée via un bail)
   const buildingsForLink = !invoice.leaseId
@@ -190,8 +189,9 @@ export default async function FactureDetailPage({
             </p>
           </div>
         </div>
-        {/* Barre d'actions : passe à la ligne au lieu de déborder ; l'action
-            principale du statut est en variante pleine (Valider / Envoyer). */}
+        {/* Barre d'actions : action principale du statut en variante pleine
+            (Valider / Envoyer), 1-2 actions fréquentes visibles, le reste dans
+            le menu « Plus » (mêmes conditions d'affichage qu'auparavant). */}
         <div className="flex flex-wrap items-center gap-2 lg:justify-end">
           {/* Consultation — toujours visible */}
           <Button variant="outline" size="sm" asChild>
@@ -201,8 +201,8 @@ export default async function FactureDetailPage({
             </Link>
           </Button>
 
-          {/* Export PDF/Factur-X — uniquement sur les factures finalisées */}
-          {invoice.status !== "BROUILLON" && (
+          {/* Export PDF — uniquement sur les factures finalisées */}
+          {!isDraft && (
             <Button variant="outline" size="sm" asChild>
               <a href={`/api/invoices/${invoice.id}/pdf`} target="_blank" rel="noreferrer">
                 <Download className="h-4 w-4" />
@@ -210,87 +210,63 @@ export default async function FactureDetailPage({
               </a>
             </Button>
           )}
-          {invoice.status !== "BROUILLON" && (
-            <Button variant="outline" size="sm" title="Télécharger au format Factur-X (PDF/A-3b + XML CII, conforme facturation électronique B2B)" asChild>
-              <a href={`/api/invoices/${invoice.id}/facturx`} download>
-                <FileCode2 className="h-4 w-4" />
-                Factur-X
-              </a>
-            </Button>
+
+          {/* Actions liées à l'état, visibles car elles sont « à faire » */}
+          {invoice.invoiceType === "AVOIR" && ["VALIDEE", "EN_ATTENTE", "ENVOYEE"].includes(invoice.status) && (
+            <SettleAvoirButton invoiceId={invoice.id} societyId={societyId} />
+          )}
+          {isMissingQuittance && (
+            <GenerateQuittanceButton invoiceId={invoice.id} societyId={societyId} />
           )}
 
-          {/* Actions BROUILLON */}
-          {invoice.status === "BROUILLON" && (
-            <DeleteDraftButton invoiceId={invoice.id} societyId={societyId} />
-          )}
-          {invoice.status === "BROUILLON" && invoice.leaseId && invoice.invoiceType === "APPEL_LOYER" && (
-            <RefreshDraftButton invoiceId={invoice.id} societyId={societyId} />
-          )}
-          {invoice.status === "BROUILLON" && (
+          <InvoiceMoreActionsMenu
+            invoiceId={invoice.id}
+            societyId={societyId}
+            showFacturX={!isDraft}
+            einvoice={
+              isEInvoicingConfigured() && !isDraft
+                ? {
+                    alreadySubmitted: !!einvoiceFlowId,
+                    flowId: einvoiceFlowId,
+                    missingSiret: !invoice.society?.siret,
+                    missingEmail: !invoice.society?.email,
+                  }
+                : null
+            }
+            linkBuilding={
+              !invoice.leaseId && buildingsForLink.length > 0
+                ? { buildings: buildingsForLink, currentBuildingId: invoice.building?.id ?? null }
+                : null
+            }
+            paymentLink={
+              invoice.society.stripeConnectId &&
+              invoice.society.stripeConnectStatus === "active" &&
+              !["BROUILLON", "ANNULEE", "PAYE"].includes(invoice.status) &&
+              invoice.invoiceType !== "AVOIR"
+                ? { initialUrl: invoice.stripePaymentUrl ?? null }
+                : null
+            }
+            showDuplicate={invoice.invoiceType !== "AVOIR" && !["BROUILLON", "ANNULEE"].includes(invoice.status)}
+            showCreditNote={
+              invoice.invoiceType !== "AVOIR" &&
+              invoice.creditNotes.length === 0 &&
+              !["BROUILLON", "ANNULEE"].includes(invoice.status)
+            }
+            showRefreshDraft={isDraft && !!invoice.leaseId && invoice.invoiceType === "APPEL_LOYER"}
+            showDeleteDraft={isDraft}
+          />
+
+          {/* Action principale du statut, en dernier (à droite sur ordinateur) */}
+          {isDraft && (
             <ValidateInvoiceButton invoiceId={invoice.id} societyId={societyId} />
           )}
-
-          {/* Actions factures finalisées */}
-          {isEInvoicingConfigured() && invoice.status !== "BROUILLON" && (
-            <SubmitEInvoiceButton
-              invoiceId={invoice.id}
-              societyId={societyId}
-              alreadySubmitted={
-                !!invoice.einvoiceXmlUrl && !invoice.einvoiceXmlUrl.startsWith("invoices/")
-              }
-              flowId={
-                invoice.einvoiceXmlUrl && !invoice.einvoiceXmlUrl.startsWith("invoices/")
-                  ? invoice.einvoiceXmlUrl
-                  : null
-              }
-              missingSiret={!invoice.society?.siret}
-              missingEmail={!invoice.society?.email}
-            />
-          )}
-          {!invoice.leaseId && buildingsForLink.length > 0 && (
-            <LinkBuildingButton
-              invoiceId={invoice.id}
-              societyId={societyId}
-              buildings={buildingsForLink}
-              currentBuildingId={invoice.building?.id ?? null}
-            />
-          )}
-          {invoice.status !== "BROUILLON" && (
+          {!isDraft && (
             <SendInvoiceButton
               invoiceId={invoice.id}
               societyId={societyId}
               alreadySent={!!invoice.sentAt}
               primary={invoice.status === "VALIDEE" && !invoice.sentAt}
             />
-          )}
-          {/* Lien de paiement Stripe (locataire) — visible seulement si :
-              société connectée + facture émise + non payée + type "à encaisser" */}
-          {invoice.society.stripeConnectId &&
-            invoice.society.stripeConnectStatus === "active" &&
-            !["BROUILLON", "ANNULEE", "PAYE"].includes(invoice.status) &&
-            invoice.invoiceType !== "AVOIR" && (
-              <GeneratePaymentLinkButton
-                invoiceId={invoice.id}
-                societyId={societyId}
-                initialUrl={invoice.stripePaymentUrl ?? null}
-              />
-            )}
-          {invoice.invoiceType !== "AVOIR" && !["BROUILLON", "ANNULEE"].includes(invoice.status) && (
-            <DuplicateInvoiceButton invoiceId={invoice.id} societyId={societyId} />
-          )}
-          {invoice.invoiceType !== "AVOIR" && invoice.creditNotes.length === 0 && !["BROUILLON", "ANNULEE"].includes(invoice.status) && (
-            <Button variant="outline" size="sm" asChild>
-              <Link href={`/facturation/${invoice.id}/avoir`}>
-                <ReceiptText className="h-4 w-4" />
-                Émettre un avoir
-              </Link>
-            </Button>
-          )}
-          {invoice.invoiceType === "AVOIR" && ["VALIDEE", "EN_ATTENTE", "ENVOYEE"].includes(invoice.status) && (
-            <SettleAvoirButton invoiceId={invoice.id} societyId={societyId} />
-          )}
-          {isMissingQuittance && (
-            <GenerateQuittanceButton invoiceId={invoice.id} societyId={societyId} />
           )}
         </div>
       </div>
