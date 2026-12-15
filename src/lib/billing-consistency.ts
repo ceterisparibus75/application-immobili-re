@@ -122,7 +122,7 @@ export function facturesPayeesWhere(societyId: string): Prisma.InvoiceWhereInput
 }
 
 export function facturesNonSoldeesWhere(societyId: string): Prisma.InvoiceWhereInput {
-  return unpaidInvoiceWhere({ societyId: requireSociety(societyId) });
+  return unpaidInvoiceWhere({ societyId: requireSociety(societyId), deposits: "include" });
 }
 
 export const FACTURE_COUVERTURE_SELECT = {

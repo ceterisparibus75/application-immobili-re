@@ -87,10 +87,10 @@ describe("règle unique des impayés — échéance", () => {
 });
 
 describe("unpaidInvoiceWhere", () => {
-  it("filtre société, types et statuts", () => {
+  it("filtre société, types et statuts (dépôts de garantie exclus par défaut)", () => {
     expect(unpaidInvoiceWhere({ societyId: "soc-1" })).toEqual({
       societyId: "soc-1",
-      invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
+      invoiceType: { notIn: ["AVOIR", "QUITTANCE", "DEPOT_DE_GARANTIE"] },
       status: { in: [...UNPAID_INVOICE_STATUSES] },
     });
   });
@@ -108,6 +108,19 @@ describe("unpaidInvoiceWhere", () => {
   it("restreint les types sans jamais réintroduire AVOIR ni QUITTANCE", () => {
     const where = unpaidInvoiceWhere({ societyId: "s", invoiceTypes: ["APPEL_LOYER", "AVOIR", "REFACTURATION"] });
     expect(where.invoiceType).toEqual({ in: ["APPEL_LOYER", "REFACTURATION"] });
+  });
+  it("dépôts de garantie : inclus pour les relances et le rapprochement", () => {
+    expect(unpaidInvoiceWhere({ societyId: "s", deposits: "include" }).invoiceType).toEqual({ notIn: ["AVOIR", "QUITTANCE"] });
+  });
+  it("dépôts de garantie : suivi à part (seuls)", () => {
+    expect(unpaidInvoiceWhere({ societyId: "s", deposits: "only" }).invoiceType).toEqual({ in: ["DEPOT_DE_GARANTIE"] });
+    expect(unpaidInvoiceWhere({ societyId: "s", deposits: "only", invoiceTypes: ["APPEL_LOYER"] }).invoiceType).toEqual({ in: [] });
+  });
+  it("une liste de types n'y réintroduit pas le dépôt de garantie, sauf s'il est inclus", () => {
+    expect(unpaidInvoiceWhere({ societyId: "s", invoiceTypes: ["APPEL_LOYER", "DEPOT_DE_GARANTIE"] }).invoiceType).toEqual({ in: ["APPEL_LOYER"] });
+    expect(unpaidInvoiceWhere({ societyId: "s", deposits: "include", invoiceTypes: ["APPEL_LOYER", "DEPOT_DE_GARANTIE"] }).invoiceType).toEqual({
+      in: ["APPEL_LOYER", "DEPOT_DE_GARANTIE"],
+    });
   });
   it("écarte un statut par choix d'écran (relances sans LITIGIEUX)", () => {
     const where = unpaidInvoiceWhere({ societyId: "s", excludeStatuses: ["LITIGIEUX"] });

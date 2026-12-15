@@ -167,6 +167,10 @@ async function generateDashboardPdf(
   y = kpiRow(p, y, "Taux d'occupation", `${kpis.occupancyRate}%`);
   y = kpiRow(p, y, "Impayes", pdfCur(kpis.totalOverdueAmount), kpis.totalOverdueAmount > 0 ? RED : BLACK);
   y = kpiRow(p, y, "Factures impayees", `${kpis.unpaidInvoiceCount}`);
+  if (kpis.unpaidDepositCount > 0) {
+    // Suivis à part, jamais dans les impayés (décision du 15/12/2026).
+    y = kpiRow(p, y, `Dépôts de garantie non versés (${kpis.unpaidDepositCount})`, pdfCur(kpis.unpaidDepositAmount));
+  }
   if (kpis.grossYield !== null) {
     y = kpiRow(p, y, "Rendement brut", `${kpis.grossYield.toFixed(1)}%`);
   }
