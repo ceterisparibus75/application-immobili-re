@@ -18,6 +18,9 @@ import {
   storageViewUrl,
 } from "@/lib/society-storage";
 import { consumeAiQuota } from "@/lib/ai-quota";
+// Numérotation partagée (table de compteurs) : l'ancienne copie locale
+// « lecture puis mise à jour » n'était pas atomique (doublons possibles).
+import { getNextInvoiceNumber } from "@/actions/invoice-shared";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -27,32 +30,6 @@ function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) =>
     d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   return `${fmt(start)} - ${fmt(end)}`;
-}
-
-/** Atomic invoice numbering inside a transaction (same logic as invoice.ts). */
-async function getNextInvoiceNumber(
-  societyId: string,
-  tx: Prisma.TransactionClient
-): Promise<string> {
-  const currentYear = new Date().getFullYear();
-
-  const current = await tx.society.findUnique({
-    where: { id: societyId },
-    select: { invoiceNumberYear: true, nextInvoiceNumber: true, invoicePrefix: true },
-  });
-
-  const yearChanged = !current || current.invoiceNumberYear !== currentYear;
-
-  const society = await tx.society.update({
-    where: { id: societyId },
-    data: yearChanged
-      ? { invoiceNumberYear: currentYear, nextInvoiceNumber: 1 }
-      : { nextInvoiceNumber: { increment: 1 } },
-    select: { nextInvoiceNumber: true, invoicePrefix: true },
-  });
-
-  const prefix = current?.invoicePrefix?.toUpperCase() || "FAC";
-  return `${prefix}-${currentYear}-${String(society.nextInvoiceNumber).padStart(4, "0")}`;
 }
 
 // ---------------------------------------------------------------------------

@@ -581,6 +581,9 @@ model Society {
   logoUrl              String?
   legalMentions        String? @db.Text // Mentions légales personnalisées
   invoicePrefix        String? // Préfixe numérotation (ex: "SCI1")
+  // Anciens compteurs de numérotation : remplacés le 14/12/2026 par la table
+  // InvoiceNumberSequence. Plus incrémentés ; lus seulement comme plancher
+  // (fenêtre de déploiement). Ne pas les réutiliser.
   nextInvoiceNumber    Int     @default(0)
   invoiceNumberYear    Int     @default(0) // Année du compteur — réinitialise nextInvoiceNumber chaque année
   nextCreditNoteNumber Int     @default(0) // Compteur séparé pour les avoirs
@@ -636,6 +639,7 @@ model Society {
   leases                   Lease[]
   leaseTenantHistories     LeaseTenantHistory[]
   invoices                 Invoice[]
+  invoiceNumberSequences   InvoiceNumberSequence[]
   invoiceGenerationExclusions InvoiceGenerationExclusion[]
   tenantBalanceAdjustments TenantBalanceAdjustment[]
   bankAccounts             BankAccount[]
@@ -2224,6 +2228,25 @@ model TenantBalanceAdjustment {
 // ============================================================
 // PHASE 6 — FACTURATION ET PAIEMENTS
 // ============================================================
+
+/// Compteur de numérotation des factures (14/12/2026) — une ligne par société,
+/// série et année. Incrémenté atomiquement à l'émission par
+/// INSERT … ON CONFLICT DO UPDATE … RETURNING (src/lib/invoice-numbering.ts),
+/// dans la transaction qui valide la facture : numérotation continue, sans
+/// trou ni doublon. Créée par scripts/20261214_compteurs_numerotation_factures.sql.
+model InvoiceNumberSequence {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  societyId String
+  series    String // FACTURE | AVOIR | QUITTANCE
+  year      Int
+  lastValue Int      @default(0) // Dernier numéro attribué
+
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+
+  @@unique([societyId, series, year])
+}
 
 /// Facture (appel de loyer, quittance, régularisation, avoir)
 model Invoice {
