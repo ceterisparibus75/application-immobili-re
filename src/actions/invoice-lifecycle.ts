@@ -7,6 +7,8 @@ import {
   hasCreditNoteSurplus,
   type CreditNoteSurplus,
 } from "@/lib/credit-note-guards";
+import { invoiceOutstanding } from "@/lib/invoice-outstanding";
+import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -58,7 +60,7 @@ export async function recordPayment(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: parsed.data.invoiceId, societyId },
-      include: { payments: true },
+      include: { payments: true, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (["BROUILLON", "ANNULEE"].includes(invoice.status)) {
@@ -81,21 +83,11 @@ export async function recordPayment(
     });
     await createCustomerPaymentJournalEntry(prisma, societyId, payment.id);
 
-    const totalPaid =
-      invoice.payments.reduce((s, p) => s + p.amount, 0) + parsed.data.amount;
-    // En gestion tiers, le locataire ne nous verse que le net (loyer - honoraires).
-    // On compare donc totalPaid à expectedNetAmount plutôt qu'à totalTTC, sinon
-    // une facture entièrement payée resterait à PARTIELLEMENT_PAYE.
-    const targetAmount = invoice.isThirdPartyManaged && invoice.expectedNetAmount
-      ? invoice.expectedNetAmount
-      : invoice.totalTTC;
-    let newStatus: InvoiceStatus = invoice.status;
-    // Tolérance 0.01 € pour absorber les arrondis flottants (ex. 1499,99 vs 1500).
-    if (totalPaid >= targetAmount - 0.01) {
-      newStatus = "PAYE";
-    } else if (totalPaid > 0) {
-      newStatus = "PARTIELLEMENT_PAYE";
-    }
+    const remaining = invoiceOutstanding({
+      ...invoice,
+      payments: [...invoice.payments, { amount: parsed.data.amount }],
+    });
+    const newStatus: InvoiceStatus = remaining <= UNPAID_EPSILON ? "PAYE" : "PARTIELLEMENT_PAYE";
 
     await prisma.invoice.update({
       where: { id: parsed.data.invoiceId },
@@ -349,16 +341,15 @@ export async function sendInvoiceToTenant(
   }
 }
 
-/**
- * Valide un brouillon de facture. Passage BROUILLON → VALIDEE.
- */
-/**
- * Lettrage d'un avoir sur sa facture d'origine, à la validation de l'avoir (10/12/2026).
- * Même règle que settleAvoir : l'avoir (négatif) réduit le reste dû de la facture d'origine,
- * qui passe PAYE si elle est soldée (elle sort alors des loyers à rapprocher). L'avoir passe
- * PAYE s'il est entièrement absorbé ; s'il excède le reste dû (facture déjà réglée en partie),
- * il reste VALIDEE : le surplus est un crédit à rembourser ou à imputer.
- */
+function originBeforeCredit(creditId: string) {
+  // L’avoir courant vient d’être émis. Le compter une seconde fois fausserait le surplus.
+  const credits = INVOICE_REMAINING_DUE_SELECT.creditNotes;
+  return {
+    id: true, status: true, ...INVOICE_REMAINING_DUE_SELECT,
+    creditNotes: { ...credits, where: { ...credits.where, id: { not: creditId } } },
+  } satisfies Prisma.InvoiceSelect;
+}
+
 async function lettrerAvoirSurOrigine(
   tx: Prisma.TransactionClient,
   societyId: string,
@@ -367,11 +358,10 @@ async function lettrerAvoirSurOrigine(
   if (avoir.invoiceType !== "AVOIR" || !avoir.creditNoteForId) return null;
   const original = await tx.invoice.findFirst({
     where: { id: avoir.creditNoteForId, societyId },
-    select: { id: true, status: true, totalTTC: true, payments: { select: { amount: true } } },
+    select: originBeforeCredit(avoir.id),
   });
   if (!original || ["ANNULEE", "PAYE", "BROUILLON"].includes(original.status)) return null;
-  const paid = original.payments.reduce((s, p) => s + p.amount, 0);
-  const remaining = original.totalTTC - paid;
+  const remaining = invoiceOutstanding(original, { basis: "locataire" });
   if (remaining <= 0.01) return null;
   const credit = -avoir.totalTTC;
   if (credit <= 0.01) return null;
@@ -704,11 +694,10 @@ export async function settleAvoir(
     if (invoice.creditNoteForId) {
       const original = await prisma.invoice.findFirst({
         where: { id: invoice.creditNoteForId, societyId },
-        select: { id: true, status: true, totalTTC: true, payments: { select: { amount: true } } },
+        select: originBeforeCredit(invoice.id),
       });
       if (original && !["ANNULEE", "PAYE", "BROUILLON"].includes(original.status)) {
-        const paid = original.payments.reduce((s, p) => s + p.amount, 0);
-        const remaining = original.totalTTC - paid;
+        const remaining = invoiceOutstanding(original, { basis: "locataire" });
         // avoir.totalTTC est négatif, il réduit le solde restant
         const afterAvoir = remaining + invoice.totalTTC;
         let newStatus: InvoiceStatus | null = null;

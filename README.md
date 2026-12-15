@@ -149,6 +149,10 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 ## Repères fonctionnels récents
 
+- Les paiements, avoirs émis et ventilations bancaires utilisent le solde net de la facture. La génération d’un lien Stripe vérifie la session sur le compte connecté et remplace les liens ouverts au mauvais montant.
+- Le recalcul annuel conserve les décomptes de charges finalisés et les signale dans les avertissements.
+- La transmission automatique du statut « Encaissée » sans détail exige des paiements enregistrés couvrant le TTC. Contrôler séparément les règlements mixtes (avoir et versement) et les encaissements nets des mandataires.
+
 - **Vie du bail** : la fiche bail regroupe désormais les actions de statut, les événements juridiques, les états des lieux et l'historique des titulaires successifs.
 - **Changement de locataire en cours de bail** : une cession de fonds, cession du droit au bail, substitution ou fusion peut changer le titulaire sans recréer le bail ni consommer un nouveau numéro.
 - **Facturation de masse clarifiée** : le module Facturation est organisé en onglets `À traiter`, `Brouillons`, `Factures`, `Relances` et `Quittances`. `À traiter` porte les actions de masse ; `Factures` et `Quittances` sont des registres de consultation.

@@ -290,7 +290,7 @@ export async function getInvoiceById(societyId: string, invoiceId: string) {
       lines: true,
       payments: { orderBy: { paidAt: "desc" } },
       creditNoteFor: { select: { id: true, invoiceNumber: true } },
-      creditNotes: { select: { id: true, invoiceNumber: true } },
+      creditNotes: { select: { id: true, invoiceNumber: true, totalTTC: true, status: true, invoiceType: true } },
     },
   });
 }

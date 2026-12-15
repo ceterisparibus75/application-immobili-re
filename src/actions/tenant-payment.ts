@@ -1,5 +1,6 @@
 "use server";
 
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -13,6 +14,7 @@ import {
 import {
   buildConnectOAuthUrl,
   createInvoiceCheckoutSession,
+  reuseInvoiceCheckout,
   deauthorizeConnectAccount,
   isStripeConnectConfigured,
   retrieveConnectAccount,
@@ -214,12 +216,12 @@ export async function createInvoicePaymentLink(
         select: {
           id: true,
           invoiceNumber: true,
-          totalTTC: true,
+          ...INVOICE_REMAINING_DUE_SELECT,
+          invoiceType: true,
           status: true,
-          stripePaymentUrl: true,
+          stripeCheckoutSessionId: true,
           stripePaymentPaidAt: true,
           tenant: { select: { email: true } },
-          payments: { select: { amount: true } },
         },
       }),
       prisma.society.findUnique({
@@ -243,20 +245,14 @@ export async function createInvoicePaymentLink(
       return { success: false, error: "Cette facture ne peut plus être payée." };
     }
 
-    // Réutiliser le lien existant s'il est encore ouvert (idempotent), sinon recréer
-    if (invoice.stripePaymentUrl) {
-      return {
-        success: true,
-        data: { url: invoice.stripePaymentUrl, sessionId: "" },
-      };
+    const remaining = invoiceRemainingDue(invoice, { basis: "locataire" });
+    const amountCents = remaining > UNPAID_EPSILON ? Math.round(remaining * 100) : 0;
+    if (invoice.stripeCheckoutSessionId) {
+      const sessionId = invoice.stripeCheckoutSessionId;
+      const url = await reuseInvoiceCheckout(society.stripeConnectId, sessionId, invoice.id, amountCents);
+      if (url) return { success: true, data: { url, sessionId } };
     }
-
-    // Montant restant dû
-    const paid = invoice.payments.reduce((s, p) => s + p.amount, 0);
-    const remaining = Math.max(0, invoice.totalTTC - paid);
-    if (remaining <= 0) {
-      return { success: false, error: "Aucun montant à payer." };
-    }
+    if (!amountCents) return { success: false, error: "Aucun montant à payer." };
 
     const appUrl = env.AUTH_URL ?? "https://app.mygestia.immo";
     const description = `Facture ${invoice.invoiceNumber ?? invoice.id} — ${society.name}`;
@@ -266,7 +262,7 @@ export async function createInvoicePaymentLink(
       invoiceId: invoice.id,
       invoiceNumber: invoice.invoiceNumber,
       tenantEmail: invoice.tenant?.email ?? null,
-      amountCents: Math.round(remaining * 100),
+      amountCents,
       currency: "eur",
       description,
       successUrl: `${appUrl}/portal/paiement-success?invoice=${invoice.id}`,

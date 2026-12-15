@@ -120,6 +120,9 @@ export default function FacturationPage() {
         <p>
           Lorsqu'un locataire paie son loyer, vous enregistrez le paiement dans {APP_NAME}. L'application gère les paiements totaux, partiels et multi-factures.
         </p>
+        <p>
+          Le reste à payer tient compte des avoirs émis sur la facture. Avant de renvoyer un lien de paiement, générez-le depuis la fiche pour vérifier son montant. Si le solde a changé, le lien ouvert est remplacé.
+        </p>
         <HelpStep number={1} title="Paiement total">
           <p>Depuis la fiche facture, cliquez sur <strong>Enregistrer un paiement</strong>. Sélectionnez le mode de paiement (virement, chèque, espèces, prélèvement) et la date. Le montant est pré-rempli avec le solde dû.</p>
         </HelpStep>
