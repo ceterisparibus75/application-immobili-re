@@ -6,7 +6,7 @@ import {
 } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
-import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
@@ -220,7 +220,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       // Loyers en vigueur (une révision validée en avance ne compte qu'à sa date d'effet).
       prisma.lease.findMany({
         where: { societyId: { in: ids }, status: "EN_COURS" },
-        select: { societyId: true, currentRentHT: true, rentRevisions: rentRevisionsInForceSelect },
+        select: { societyId: true, currentRentHT: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
       }),
       prisma.charge.findMany({
         where: {
@@ -657,7 +657,7 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
             area: true,
             leases: {
               where: { status: "EN_COURS" },
-              select: { currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect },
+              select: { currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
               take: 1,
             },
           },

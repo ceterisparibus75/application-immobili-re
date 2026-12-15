@@ -33,7 +33,7 @@ import {
   computeRentInvoiceDraft,
   type InvoicePreview,
 } from "./invoice-shared";
-import { computeProratedPeriodRent, validatedRevisionsSelect } from "@/lib/rent-period";
+import { computeProratedPeriodRent, rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const invoiceGenerationExclusionSchema = z.object({
@@ -242,6 +242,7 @@ export async function generateInvoiceFromLease(
           select: { startDate: true, endDate: true, rentHT: true },
         },
         rentRevisions: validatedRevisionsSelect,
+        amendments: rentAmendmentsSelect,
         isThirdPartyManaged: true,
         managementFeeType: true,
         managementFeeValue: true,
@@ -438,6 +439,7 @@ export async function generateBatchInvoices(
           select: { startDate: true, endDate: true, rentHT: true },
         },
         rentRevisions: validatedRevisionsSelect,
+        amendments: rentAmendmentsSelect,
         chargeProvisions: {
           where: { isActive: true },
           select: { monthlyAmount: true, vatRate: true, label: true },
