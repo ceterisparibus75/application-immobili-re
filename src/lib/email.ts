@@ -1380,6 +1380,8 @@ interface ConsolidatedReportEmailParams {
   scheduleName: string;
   frequencyLabel: string;
   reportLabels: string[];
+  /** Sections dont la génération a échoué : signalées explicitement (A71, 17/12/2026). */
+  failedReportLabels?: string[];
   societyName: string;
   attachment: { filename: string; content: Buffer };
 }
@@ -1395,6 +1397,9 @@ export async function sendConsolidatedReportEmail(params: ConsolidatedReportEmai
     <ul style="margin:0 0 16px;padding-left:24px;font-size:14px;">
       ${reportList}
     </ul>
+    ${(params.failedReportLabels ?? []).length > 0
+      ? infoBox((params.failedReportLabels ?? []).map((label) => `La section <strong>${esc(label)}</strong> n'a pas pu être générée et ne figure pas dans le rapport.`).join("<br />"), "warning")
+      : ""}
     ${infoBox("Ce rapport a été généré automatiquement selon votre planification. Vous pouvez modifier ou désactiver cet envoi depuis l'onglet <strong>Rapports > Planification</strong> de votre espace.", "info")}
     ${signature(params.societyName)}
   `;

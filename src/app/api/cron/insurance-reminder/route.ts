@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { sendInsuranceReminderEmail, sendInsuranceExpiryEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { deliverEmail } from "@/lib/email-delivery";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
     const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
     const sixtyDaysFromNow = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
     let sent = 0;
+    let failed = 0;
 
     // --- Cas 1 : assurance manquante (comportement existant) ---
     const tenantsMissing = await prisma.tenant.findMany({
@@ -41,12 +43,23 @@ export async function GET(req: NextRequest) {
           ? (tenant.companyName ?? "")
           : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
 
-      await sendInsuranceReminderEmail({
-        to: tenant.email,
-        tenantName,
-        societyName: tenant.society.name,
-        portalUrl,
-      });
+      // A68 (17/12/2026) : date de dernière relance et compteur seulement après un envoi réussi,
+      // sinon le locataire est retenté au prochain passage (pas d'attente de 30 jours).
+      const outcome = await deliverEmail(
+        "cron/insurance-reminder.missing",
+        () =>
+          sendInsuranceReminderEmail({
+            to: tenant.email,
+            tenantName,
+            societyName: tenant.society.name,
+            portalUrl,
+          }),
+        { tenantId: tenant.id }
+      );
+      if (!outcome.ok) {
+        failed++;
+        continue;
+      }
 
       await prisma.tenant.update({
         where: { id: tenant.id },
@@ -83,14 +96,24 @@ export async function GET(req: NextRequest) {
           ? (tenant.companyName ?? "")
           : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
 
-      await sendInsuranceExpiryEmail({
-        to: tenant.email,
-        tenantName,
-        societyName: tenant.society.name,
-        expiresAt: tenant.insuranceExpiresAt,
-        portalUrl,
-        daysLeft,
-      });
+      const expiresAt = tenant.insuranceExpiresAt;
+      const outcome = await deliverEmail(
+        "cron/insurance-reminder.expiry",
+        () =>
+          sendInsuranceExpiryEmail({
+            to: tenant.email,
+            tenantName,
+            societyName: tenant.society.name,
+            expiresAt,
+            portalUrl,
+            daysLeft,
+          }),
+        { tenantId: tenant.id }
+      );
+      if (!outcome.ok) {
+        failed++;
+        continue;
+      }
 
       await prisma.tenant.update({
         where: { id: tenant.id },
@@ -100,7 +123,7 @@ export async function GET(req: NextRequest) {
       sent++;
     }
 
-    return NextResponse.json({ success: true, sent });
+    return NextResponse.json({ success: true, sent, failed });
   } catch (error) {
     console.error("[cron/insurance-reminder]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
