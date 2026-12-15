@@ -100,6 +100,7 @@ export const TENANT_MERGE_RELATIONS: MergeRelationMap = {
   "Ticket.tenantId": { action: "transfert", libelle: "demandes du portail" },
   "SupplierInvoice.tenantId": { action: "transfert", libelle: "factures fournisseurs refacturables" },
   "Message.linkedTenantId": { action: "transfert", libelle: "messages rattachés" },
+  "Candidate.convertedTenantId": { action: "transfert", libelle: "candidatures converties" },
   "TenantMandataire.tenantId": {
     action: "fusion",
     libelle: "mandataires",
