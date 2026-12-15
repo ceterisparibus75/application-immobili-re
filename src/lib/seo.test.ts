@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { publicPageMetadata, requestHost, robotsForHost, PUBLIC_SITE_URL } from "./seo";
+import { AI_CRAWLERS, publicPageMetadata, requestHost, robotsForHost, PUBLIC_SITE_URL } from "./seo";
 import sitemap from "@/app/sitemap";
 import { articles } from "@/app/blog/_data/articles";
 
@@ -21,6 +21,16 @@ describe("robots.txt selon l'hôte", () => {
     const rules = Array.isArray(robots.rules) ? robots.rules[0] : robots.rules;
     expect(rules.allow).toBe("/");
     expect(rules.disallow).toContain("/dashboard");
+  });
+
+  it("autorise explicitement les robots d'IA, Mistral compris, sans ouvrir les espaces privés", () => {
+    const robots = robotsForHost("www.mygestia.immo");
+    const rules = Array.isArray(robots.rules) ? robots.rules : [robots.rules];
+    const ai = rules.find((r) => Array.isArray(r.userAgent));
+    expect(ai?.userAgent).toEqual(expect.arrayContaining(["GPTBot", "ClaudeBot", "PerplexityBot", "MistralAI-User", "Google-Extended"]));
+    expect(ai?.allow).toBe("/");
+    expect(ai?.disallow).toContain("/dashboard");
+    expect(AI_CRAWLERS).toContain("MistralAI-Training");
   });
 
   it("lit l'hôte transmis par le proxy, sans port ni casse", () => {

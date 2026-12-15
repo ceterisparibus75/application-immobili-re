@@ -73,6 +73,8 @@ function sections(): string[] {
       `éditeur ${PUBLISHER.legalName}, ${PUBLISHER.streetAddress}, ${PUBLISHER.postalCode} ${PUBLISHER.locality}, ${PUBLISHER.region} ; courriel ${PUBLISHER.email}`,
     ),
     `- [Chaîne YouTube de ${SITE_NAME}](https://www.youtube.com/@mygestia): chaîne officielle`,
+    `- [Tra Giang Bui Duc sur LinkedIn](https://www.linkedin.com/in/tra-giang-bui-duc-085a35406/): profil du dirigeant de ${SITE_NAME}`,
+    `- [Fiche Google de ${SITE_NAME}](https://www.google.com/maps/search/?api=1&query=Mygestia.immo): fiche Google Business « Mygestia.immo »`,
   ];
 }
 

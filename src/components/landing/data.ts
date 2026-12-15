@@ -22,6 +22,18 @@ import {
   planOffersJsonLd,
 } from "@/lib/seo";
 
+/**
+ * Présence en ligne officielle (pied de page du site, JSON-LD, llms.txt).
+ * Google : fiche Google Business « Mygestia.immo » — remplacer l'URL de recherche
+ * Maps par le lien « Partager le profil » dès qu'il est communiqué.
+ * LinkedIn : profil du dirigeant tant que la page entreprise n'existe pas.
+ */
+export const SOCIAL_LINKS = {
+  linkedin: { label: "LinkedIn", title: "Tra Giang Bui Duc, dirigeant de MyGestia, sur LinkedIn", url: "https://www.linkedin.com/in/tra-giang-bui-duc-085a35406/" },
+  youtube: { label: "YouTube", title: "Chaîne YouTube de MyGestia", url: "https://www.youtube.com/@mygestia" },
+  google: { label: "Google", title: "Fiche Google de MyGestia", url: "https://www.google.com/maps/search/?api=1&query=Mygestia.immo" },
+} as const;
+
 export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
 /** URL canonique du site public (www), utilisée par les données structurées. */
 export const SITE_URL = PUBLIC_SITE_URL;
