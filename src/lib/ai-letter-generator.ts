@@ -90,7 +90,7 @@ export async function generateLetter(input: LetterGenerationInput): Promise<Gene
     throw new Error("ANTHROPIC_API_KEY non configurée. La génération de courriers IA n'est pas disponible.");
   }
 
-  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 
   const start = Date.now();
   const response = await withRetry(() =>
