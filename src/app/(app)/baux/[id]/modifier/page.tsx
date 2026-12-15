@@ -19,6 +19,9 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { toast } from "sonner";
+import { BILLING_TERM_LABEL } from "@/lib/labels/lease-status";
+import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
 import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
 
@@ -204,6 +207,9 @@ export default function ModifierBailPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(true);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [lease, setLease] = useState<LeaseData | null>(null);
   const [destination, setDestination] = useState("");
   const [vatApplicable, setVatApplicable] = useState(false);
@@ -217,9 +223,9 @@ export default function ModifierBailPage() {
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
   const [managingContactId, setManagingContactId] = useState("");
   const [managementFeeType, setManagementFeeType] = useState<"POURCENTAGE" | "FORFAIT">("POURCENTAGE");
-  const [managementFeeValue, setManagementFeeValue] = useState(0);
+  const [managementFeeValue, setManagementFeeValue] = useState("0");
   const [managementFeeBasis, setManagementFeeBasis] = useState<"LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC">("LOYER_HT");
-  const [managementFeeVatRate, setManagementFeeVatRate] = useState(20);
+  const [managementFeeVatRate, setManagementFeeVatRate] = useState("20");
 
   useEffect(() => {
     async function fetchLease() {
@@ -239,9 +245,9 @@ export default function ModifierBailPage() {
           setIsThirdPartyManaged(json.data.isThirdPartyManaged ?? false);
           setManagingContactId(json.data.managingContactId ?? "");
           setManagementFeeType((json.data.managementFeeType as "POURCENTAGE" | "FORFAIT") ?? "POURCENTAGE");
-          setManagementFeeValue(json.data.managementFeeValue ?? 0);
+          setManagementFeeValue(String(json.data.managementFeeValue ?? 0));
           setManagementFeeBasis((json.data.managementFeeBasis as "LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC") ?? "LOYER_HT");
-          setManagementFeeVatRate(json.data.managementFeeVatRate ?? 20);
+          setManagementFeeVatRate(String(json.data.managementFeeVatRate ?? 20));
         }
       } finally {
         setIsFetching(false);
@@ -268,11 +274,40 @@ export default function ModifierBailPage() {
     e.preventDefault();
     if (!activeSociety || !lease) return;
 
-    setError("");
-    setIsLoading(true);
-
     const formData = new FormData(e.currentTarget);
     const d = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Saisies numériques (virgule acceptée) : contrôlées et converties à l'envoi.
+    const numberError = checkNumberFields([
+      { id: "durationMonths", label: "Durée (mois)", value: d.durationMonths ?? "", integer: true, min: 1 },
+      { id: "baseRentHT", label: "Loyer de base HT", value: d.baseRentHT ?? "", min: 0 },
+      { id: "currentRentHT", label: "Loyer actuel HT", value: d.currentRentHT ?? "", required: true, min: 0 },
+      { id: "depositAmount", label: "Dépôt de garantie", value: d.depositAmount ?? "", min: 0 },
+      { id: "rentFreeMonths", label: "Franchise de loyer", value: d.rentFreeMonths ?? "", min: 0 },
+      { id: "entryFee", label: "Pas-de-porte", value: d.entryFee ?? "", min: 0 },
+      { id: "billingAnchorDay", label: "Jour d'échéance annuelle", value: d.billingAnchorDay ?? "", integer: true, min: 1, max: 31 },
+      { id: "billingAnchorMonth", label: "Mois d'échéance annuelle", value: d.billingAnchorMonth ?? "", integer: true, min: 1, max: 12 },
+      { id: "vatRate", label: "Taux de TVA", value: d.vatRate ?? "", min: 0, max: 100 },
+      { id: "fixedAnnualIndexationRate", label: "Taux annuel d'indexation", value: d.fixedAnnualIndexationRate ?? "", min: -50, max: 50 },
+      { id: "baseIndexValue", label: "Valeur de l'indice de base", value: d.baseIndexValue ?? "", min: 0 },
+      { id: "revisionFrequency", label: "Fréquence de révision", value: d.revisionFrequency ?? "", integer: true, min: 1 },
+      { id: "revisionCustomDay", label: "Jour de révision", value: d.revisionCustomDay ?? "", integer: true, min: 1, max: 31 },
+      ...(isThirdPartyManaged
+        ? [
+            { id: "managementFeeValue", label: "Honoraires de gestion", value: managementFeeValue, min: 0 },
+            { id: "managementFeeVatRate", label: "Taux de TVA sur honoraires", value: managementFeeVatRate, min: 0, max: 100 },
+          ]
+        : []),
+    ]);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
+
+    setError("");
+    setErrorField(null);
+    setIsLoading(true);
 
     const result = await updateLease(activeSociety.id, {
       id: params.id,
@@ -285,35 +320,31 @@ export default function ModifierBailPage() {
       status: d.status as "EN_COURS" | "RESILIE" | "RENOUVELE",
       startDate: d.startDate || null,
       endDate: d.endDate || null,
-      durationMonths: parseInt(d.durationMonths) || undefined,
-      baseRentHT: parseFloat(d.baseRentHT) || undefined,
-      currentRentHT: parseFloat(d.currentRentHT),
-      depositAmount: parseFloat(d.depositAmount) || 0,
+      durationMonths: numberOrNull(d.durationMonths ?? "") ?? undefined,
+      baseRentHT: numberOrNull(d.baseRentHT ?? "") ?? undefined,
+      currentRentHT: numberOr(d.currentRentHT ?? "", 0),
+      depositAmount: numberOr(d.depositAmount ?? "", 0),
       vatApplicable: d.vatApplicable === "on",
-      vatRate: parseFloat(d.vatRate) || 20,
+      vatRate: numberOr(d.vatRate ?? "", 20),
       indexType:
         (d.indexType as "IRL" | "ILC" | "ILAT" | "ICC" | "POURCENTAGE_FIXE") || null,
-      baseIndexValue: d.baseIndexValue
-        ? parseFloat(d.baseIndexValue)
-        : null,
+      baseIndexValue: numberOrNull(d.baseIndexValue ?? ""),
       baseIndexQuarter: d.baseIndexQuarter || null,
-      fixedAnnualIndexationRate: d.fixedAnnualIndexationRate
-        ? parseFloat(d.fixedAnnualIndexationRate)
-        : null,
-      billingAnchorMonth: d.billingAnchorMonth ? parseInt(d.billingAnchorMonth) : null,
-      billingAnchorDay: d.billingAnchorDay ? parseInt(d.billingAnchorDay) : null,
-      revisionFrequency: parseInt(d.revisionFrequency) || 12,
+      fixedAnnualIndexationRate: numberOrNull(d.fixedAnnualIndexationRate ?? ""),
+      billingAnchorMonth: numberOrNull(d.billingAnchorMonth ?? ""),
+      billingAnchorDay: numberOrNull(d.billingAnchorDay ?? ""),
+      revisionFrequency: numberOr(d.revisionFrequency ?? "", 12),
       revisionDateBasis: (d.revisionDateBasis as "DATE_SIGNATURE" | "DATE_ENTREE" | "PREMIER_JANVIER" | "DATE_PERSONNALISEE") || "DATE_SIGNATURE",
-      revisionCustomMonth: d.revisionCustomMonth ? parseInt(d.revisionCustomMonth) : null,
-      revisionCustomDay: d.revisionCustomDay ? parseInt(d.revisionCustomDay) : null,
+      revisionCustomMonth: numberOrNull(d.revisionCustomMonth ?? ""),
+      revisionCustomDay: numberOrNull(d.revisionCustomDay ?? ""),
       indexationRegime:
         (d.indexationRegime as "LOI_1989" | "ECHELLE_MOBILE" | "REVISION_TRIENNALE" | "CONTRACTUEL") || null,
       tenantIsSme: d.tenantIsSme === "on",
       comparisonIndexMode:
         (d.comparisonIndexMode as "PUBLIE_A_ECHEANCE" | "MEME_TRIMESTRE_A_PARUTION") || null,
       indexationUpOnly,
-      indexationFloorPct: indexationFloorPct.trim() !== "" ? parseFloat(indexationFloorPct) : null,
-      indexationCapPct: indexationCapPct.trim() !== "" ? parseFloat(indexationCapPct) : null,
+      indexationFloorPct: numberOrNull(indexationFloorPct),
+      indexationCapPct: numberOrNull(indexationCapPct),
       billingTerm:
         (d.billingTerm as "ECHU" | "A_ECHOIR") || undefined,
       paymentFrequency:
@@ -327,20 +358,20 @@ export default function ModifierBailPage() {
       exitDate: d.exitDate || null,
       rentFreeMonths:
         d.rentFreeMonths !== undefined
-          ? parseFloat(d.rentFreeMonths) || 0
+          ? numberOr(d.rentFreeMonths, 0)
           : undefined,
       entryFee:
         d.entryFee !== undefined
-          ? parseFloat(d.entryFee) || 0
+          ? numberOr(d.entryFee, 0)
           : undefined,
       isThirdPartyManaged,
       ...(isThirdPartyManaged
         ? {
             managingContactId: managingContactId || undefined,
             managementFeeType,
-            managementFeeValue,
+            managementFeeValue: numberOr(managementFeeValue, 0),
             managementFeeBasis: managementFeeType === "POURCENTAGE" ? managementFeeBasis : undefined,
-            managementFeeVatRate,
+            managementFeeVatRate: numberOr(managementFeeVatRate, 20),
           }
         : {
             managingContactId: null,
@@ -354,11 +385,13 @@ export default function ModifierBailPage() {
     setIsLoading(false);
 
     if (result.success) {
+      toast.success("Bail modifié");
       // Avertissements légaux (B10) : l'enregistrement est fait, à vérifier.
       for (const warning of result.data?.warnings ?? []) toast.warning(warning, { duration: 10000 });
       router.push(`/baux/${params.id}`);
     } else {
       setError(result.error ?? "Erreur inconnue");
+      setErrorField(null);
     }
   }
 
@@ -381,11 +414,11 @@ export default function ModifierBailPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href={`/baux/${params.id}`}>
-          <Button variant="ghost" size="icon">
+        <Button variant="ghost" size="icon" asChild>
+          <Link href={`/baux/${params.id}`} aria-label="Retour au bail">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Modifier le bail
@@ -397,7 +430,7 @@ export default function ModifierBailPage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -500,8 +533,9 @@ export default function ModifierBailPage() {
                 <Input
                   id="durationMonths"
                   name="durationMonths"
-                  type="number"
-                  min={1}
+                  type="text"
+                  inputMode="numeric"
+                  aria-invalid={errorField === "durationMonths" || undefined}
                   defaultValue={lease.durationMonths}
                 />
               </div>
@@ -546,9 +580,9 @@ export default function ModifierBailPage() {
                 <Input
                   id="baseRentHT"
                   name="baseRentHT"
-                  type="number"
-                  min={0}
-                  step={0.01}
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "baseRentHT" || undefined}
                   defaultValue={lease.baseRentHT}
                 />
               </div>
@@ -560,9 +594,9 @@ export default function ModifierBailPage() {
                 <Input
                   id="currentRentHT"
                   name="currentRentHT"
-                  type="number"
-                  min={0}
-                  step={0.01}
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "currentRentHT" || undefined}
                   defaultValue={lease.currentRentHT}
                   required
                 />
@@ -577,9 +611,9 @@ export default function ModifierBailPage() {
                 <Input
                   id="depositAmount"
                   name="depositAmount"
-                  type="number"
-                  min={0}
-                  step={0.01}
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "depositAmount" || undefined}
                   defaultValue={lease.depositAmount}
                 />
               </div>
@@ -590,9 +624,9 @@ export default function ModifierBailPage() {
                 <Input
                   id="rentFreeMonths"
                   name="rentFreeMonths"
-                  type="number"
-                  min={0}
-                  step={0.5}
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "rentFreeMonths" || undefined}
                   defaultValue={lease.rentFreeMonths ?? 0}
                 />
               </div>
@@ -603,9 +637,9 @@ export default function ModifierBailPage() {
                 <Input
                   id="entryFee"
                   name="entryFee"
-                  type="number"
-                  min={0}
-                  step={0.01}
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "entryFee" || undefined}
                   defaultValue={lease.entryFee ?? 0}
                 />
               </div>
@@ -626,7 +660,7 @@ export default function ModifierBailPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="billingTerm">Terme des loyers *</Label>
+                <Label htmlFor="billingTerm">{BILLING_TERM_LABEL} *</Label>
                 <NativeSelect
                   id="billingTerm"
                   name="billingTerm"
@@ -655,9 +689,9 @@ export default function ModifierBailPage() {
                     <Input
                       id="billingAnchorDay"
                       name="billingAnchorDay"
-                      type="number"
-                      min={1}
-                      max={31}
+                      type="text"
+                  inputMode="numeric"
+                  aria-invalid={errorField === "billingAnchorDay" || undefined}
                       defaultValue={lease.billingAnchorDay ?? ""}
                       placeholder="1"
                     />
@@ -667,9 +701,9 @@ export default function ModifierBailPage() {
                     <Input
                       id="billingAnchorMonth"
                       name="billingAnchorMonth"
-                      type="number"
-                      min={1}
-                      max={12}
+                      type="text"
+                  inputMode="numeric"
+                  aria-invalid={errorField === "billingAnchorMonth" || undefined}
                       defaultValue={lease.billingAnchorMonth ?? ""}
                       placeholder="7 (juillet)"
                     />
@@ -694,10 +728,9 @@ export default function ModifierBailPage() {
                   <Input
                     id="vatRate"
                     name="vatRate"
-                    type="number"
-                    min={0}
-                    max={100}
-                    step={0.1}
+                    type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "vatRate" || undefined}
                     defaultValue={lease.vatRate}
                     className="w-20"
                   />
@@ -737,10 +770,9 @@ export default function ModifierBailPage() {
                   <Input
                     id="fixedAnnualIndexationRate"
                     name="fixedAnnualIndexationRate"
-                    type="number"
-                    step={0.01}
-                    min={-50}
-                    max={50}
+                    type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "fixedAnnualIndexationRate" || undefined}
                     defaultValue={lease.fixedAnnualIndexationRate ?? ""}
                     placeholder="Ex: 2 pour +2%/an"
                   />
@@ -757,8 +789,9 @@ export default function ModifierBailPage() {
                     <Input
                       id="baseIndexValue"
                       name="baseIndexValue"
-                      type="number"
-                      step={0.01}
+                      type="text"
+                  inputMode="decimal"
+                  aria-invalid={errorField === "baseIndexValue" || undefined}
                       defaultValue={lease.baseIndexValue ?? ""}
                       placeholder="Ex: 132.45"
                     />
@@ -838,8 +871,9 @@ export default function ModifierBailPage() {
                 <Input
                   id="revisionFrequency"
                   name="revisionFrequency"
-                  type="number"
-                  min={1}
+                  type="text"
+                  inputMode="numeric"
+                  aria-invalid={errorField === "revisionFrequency" || undefined}
                   defaultValue={lease.revisionFrequency}
                   className="w-32"
                 />
@@ -865,9 +899,9 @@ export default function ModifierBailPage() {
                   <Input
                     id="revisionCustomDay"
                     name="revisionCustomDay"
-                    type="number"
-                    min={1}
-                    max={31}
+                    type="text"
+                  inputMode="numeric"
+                  aria-invalid={errorField === "revisionCustomDay" || undefined}
                     defaultValue={lease.revisionCustomDay ?? 1}
                     className="w-24"
                   />
@@ -961,8 +995,8 @@ export default function ModifierBailPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Type d&apos;honoraires</Label>
-                  <div className="flex items-center gap-6">
+                  <Label id="managementFeeType-label">Type d&apos;honoraires</Label>
+                  <div role="radiogroup" aria-labelledby="managementFeeType-label" className="flex items-center gap-6">
                     <label className="flex items-center gap-2 text-sm cursor-pointer">
                       <input
                         type="radio"
@@ -997,13 +1031,11 @@ export default function ModifierBailPage() {
                     </Label>
                     <Input
                       id="managementFeeValue"
-                      type="number"
-                      min={0}
-                      step={managementFeeType === "POURCENTAGE" ? 0.1 : 0.01}
+                      type="text"
+                      inputMode="decimal"
+                      aria-invalid={errorField === "managementFeeValue" || undefined}
                       value={managementFeeValue}
-                      onChange={(e) =>
-                        setManagementFeeValue(parseFloat(e.target.value) || 0)
-                      }
+                      onChange={(e) => setManagementFeeValue(e.target.value)}
                     />
                   </div>
 
@@ -1028,14 +1060,11 @@ export default function ModifierBailPage() {
                   </Label>
                   <Input
                     id="managementFeeVatRate"
-                    type="number"
-                    min={0}
-                    max={100}
-                    step={0.1}
+                    type="text"
+                    inputMode="decimal"
+                    aria-invalid={errorField === "managementFeeVatRate" || undefined}
                     value={managementFeeVatRate}
-                    onChange={(e) =>
-                      setManagementFeeVatRate(parseFloat(e.target.value) || 0)
-                    }
+                    onChange={(e) => setManagementFeeVatRate(e.target.value)}
                     className="w-32"
                   />
                 </div>
@@ -1045,11 +1074,9 @@ export default function ModifierBailPage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href={`/baux/${params.id}`}>
-            <Button variant="outline" type="button">
-              Annuler
-            </Button>
-          </Link>
+          <Button variant="outline" asChild>
+            <Link href={`/baux/${params.id}`}>Annuler</Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

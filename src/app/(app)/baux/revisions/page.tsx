@@ -55,13 +55,13 @@ export default async function RevisionsPage({
             </p>
           </div>
         </div>
-        <Link href="/indices">
-          <Button variant="outline" size="sm" className="gap-1.5">
+        <Button variant="outline" size="sm" className="gap-1.5" asChild>
+          <Link href="/indices">
             <BarChart className="h-3.5 w-3.5" />
             Indices INSEE
             <ArrowRight className="h-3.5 w-3.5" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       <nav aria-label="Filtrer par statut" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">

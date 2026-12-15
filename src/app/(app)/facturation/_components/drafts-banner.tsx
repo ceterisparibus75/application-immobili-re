@@ -260,7 +260,7 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
                   </Button>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button
+                      <Button aria-label="Supprimer ce brouillon"
                         size="sm"
                         variant="ghost"
                         className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0 px-2"

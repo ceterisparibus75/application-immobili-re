@@ -155,11 +155,11 @@ export default async function RelevesGestionPage({
       {/* Header */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-4">
-          <Link href={`/baux/${id}`}>
-            <Button variant="ghost" size="icon">
+          <Button aria-label="Retour au bail" variant="ghost" size="icon" asChild>
+            <Link href={`/baux/${id}`}>
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">
               Décomptes de gestion
@@ -170,12 +170,12 @@ export default async function RelevesGestionPage({
             </p>
           </div>
         </div>
-        <Link href={`/baux/${id}/releves-gestion/nouveau`}>
-          <Button>
+        <Button asChild>
+          <Link href={`/baux/${id}/releves-gestion/nouveau`}>
             <Plus className="h-4 w-4" />
             Nouveau décompte
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* Info card : agence + parametrage honoraires */}
@@ -247,12 +247,12 @@ export default async function RelevesGestionPage({
                 Saisissez le premier décompte transmis par l&apos;agence pour
                 commencer le suivi et la vérification automatique.
               </p>
-              <Link href={`/baux/${id}/releves-gestion/nouveau`}>
-                <Button>
+              <Button asChild>
+                <Link href={`/baux/${id}/releves-gestion/nouveau`}>
                   <Plus className="h-4 w-4" />
                   Créer un décompte
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           ) : (
             <Table>

@@ -143,7 +143,7 @@ export function AdditionalAcquisitionsClient({
                   </p>
                   <p className="text-xs font-semibold">Total : {fmt(total)}</p>
                 </div>
-                <Button
+                <Button aria-label="Supprimer cette acquisition"
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 shrink-0 text-destructive hover:text-destructive"

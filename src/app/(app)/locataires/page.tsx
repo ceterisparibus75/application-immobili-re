@@ -228,18 +228,18 @@ export default async function LocatairesPage({ searchParams }: PageProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ExportLocataires data={serialized} />
-          <Link href="/import/en-masse?type=tenants">
-            <Button variant="outline">
+          <Button variant="outline" asChild>
+            <Link href="/import/en-masse?type=tenants">
               <Upload className="h-4 w-4" />
               Import CSV
-            </Button>
-          </Link>
-          <Link href="/locataires/nouveau">
-            <Button>
+            </Link>
+          </Button>
+          <Button asChild>
+            <Link href="/locataires/nouveau">
               <Plus className="h-4 w-4" />
               Nouveau locataire
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 

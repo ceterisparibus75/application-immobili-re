@@ -203,11 +203,11 @@ export default function NouvelleInspectionPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href={`/baux/${params.id}`}>
-          <Button variant="ghost" size="icon">
+        <Button aria-label="Retour au bail" variant="ghost" size="icon" asChild>
+          <Link href={`/baux/${params.id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Nouvel état des lieux
@@ -294,7 +294,7 @@ export default function NouvelleInspectionPage() {
                 key={index}
                 className="border rounded-md p-4 space-y-3 relative"
               >
-                <Button
+                <Button aria-label="Retirer la pièce"
                   type="button"
                   variant="ghost"
                   size="icon"
@@ -349,11 +349,11 @@ export default function NouvelleInspectionPage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href={`/baux/${params.id}`}>
-            <Button variant="outline" type="button">
+          <Button variant="outline" asChild>
+            <Link href={`/baux/${params.id}`}>
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

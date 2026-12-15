@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   Card,
   CardContent,
@@ -58,6 +59,7 @@ const STATUS_META: Record<
 export function StripeConnectCard({ societyId, initial }: Props) {
   const [overview, setOverview] = useState(initial);
   const [isPending, startTransition] = useTransition();
+  const confirm = useConfirm();
   const meta = STATUS_META[overview.status];
   const isActive = overview.status === "active";
   const isConnected = Boolean(overview.accountId);
@@ -73,11 +75,14 @@ export function StripeConnectCard({ societyId, initial }: Props) {
     });
   }
 
-  function handleDisconnect() {
+  async function handleDisconnect() {
     if (
-      !confirm(
-        "Déconnecter Stripe ? Vos locataires ne pourront plus payer en ligne tant qu'un compte n'est pas reconnecté."
-      )
+      !(await confirm({
+        title: "Déconnecter Stripe ?",
+        description: "Vos locataires ne pourront plus payer en ligne tant qu'un compte n'est pas reconnecté.",
+        confirmLabel: "Déconnecter",
+        destructive: true,
+      }))
     )
       return;
     startTransition(async () => {

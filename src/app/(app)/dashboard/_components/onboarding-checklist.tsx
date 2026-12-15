@@ -149,12 +149,12 @@ function OnboardingRow({ step }: { step: OnboardingStep }) {
         </div>
       </div>
       {!step.done && (
-        <Link href={step.href} className="shrink-0">
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs">
+        <Button variant="outline" size="sm" className="gap-1.5 text-xs" asChild>
+          <Link href={step.href} className="shrink-0">
             {step.ctaLabel}
             <ArrowRight className="h-3 w-3" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       )}
     </li>
   );

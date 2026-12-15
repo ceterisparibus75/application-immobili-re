@@ -788,6 +788,17 @@ describe("importFromPdf", () => {
     );
   });
 
+  it("crée à terme échu un bail saisi « Terme échu » (formulaire bail complet)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const input = buildImportInput();
+    input.lease = { ...input.lease, billingTerm: "ECHU" };
+    const r = await importFromPdf(SOCIETY_ID, input);
+    expect(r.success).toBe(true);
+    expect(prismaMock.lease.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ billingTerm: "ECHU" }) })
+    );
+  });
+
   it("importe le bail complet dans une transaction et crée un audit log", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await importFromPdf(SOCIETY_ID, buildImportInput());

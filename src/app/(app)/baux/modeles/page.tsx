@@ -158,11 +158,11 @@ export default function ModelesPage() {
     <div className="space-y-6 max-w-4xl">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Link href="/baux">
-            <Button variant="ghost" size="icon">
+          <Button aria-label="Retour aux baux" variant="ghost" size="icon" asChild>
+            <Link href="/baux">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Modèles de bail</h1>
             <p className="text-muted-foreground">
@@ -335,7 +335,7 @@ export default function ModelesPage() {
                     >
                       Modifier
                     </Button>
-                    <Button
+                    <Button aria-label="Supprimer le modèle"
                       variant="ghost"
                       size="icon"
                       className="text-destructive hover:text-destructive"

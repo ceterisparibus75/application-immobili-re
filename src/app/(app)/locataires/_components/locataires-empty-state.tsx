@@ -33,12 +33,12 @@ export function LocatairesEmptyState() {
           <p className="mb-5 max-w-lg text-sm text-muted-foreground">
             Démarrez avec un dossier locataire, reprenez une candidature ou créez le bail complet si le logement n'est pas encore structuré.
           </p>
-          <Link href="/locataires/nouveau">
-            <Button>
+          <Button asChild>
+            <Link href="/locataires/nouveau">
               <Plus className="h-4 w-4" />
               Créer un locataire
-            </Button>
-          </Link>
+            </Link>
+          </Button>
 
           <div className="mt-8 grid w-full gap-3 text-left sm:grid-cols-3">
             {NEXT_ACTIONS.map((action) => (

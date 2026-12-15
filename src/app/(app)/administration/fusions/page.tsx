@@ -14,6 +14,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Building2, Layers, Users, Loader2, ArrowRight, Search, Merge, AlertTriangle } from "lucide-react";
 import { useSociety } from "@/providers/society-provider";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { searchDuplicates, mergeBuildings, mergeLots, mergeTenants } from "@/actions/merge";
 
 type EntityType = "building" | "lot" | "tenant";
@@ -50,6 +51,7 @@ function displayName(type: EntityType, item: SearchResult): string {
 function MergeSection({ type }: { type: EntityType }) {
   const { activeSociety } = useSociety();
   const [isPending, startTransition] = useTransition();
+  const confirm = useConfirm();
 
   const [sourceQuery, setSourceQuery] = useState("");
   const [targetQuery, setTargetQuery] = useState("");
@@ -71,11 +73,15 @@ function MergeSection({ type }: { type: EntityType }) {
     else setTargetResults(results as SearchResult[]);
   }
 
-  function handleMerge() {
+  async function handleMerge() {
     if (!activeSociety || !selectedSource || !selectedTarget) return;
-    if (!confirm(
-      `Fusionner "${displayName(type, selectedSource)}" dans "${displayName(type, selectedTarget)}" ?\n\nToutes les données liées seront transférées. L'entité source sera supprimée. Cette action est irréversible.`
-    )) return;
+    const ok = await confirm({
+      title: `Fusionner « ${displayName(type, selectedSource)} » dans « ${displayName(type, selectedTarget)} » ?`,
+      description: "Toutes les données liées seront transférées. L'entité source sera supprimée. Cette action est irréversible.",
+      confirmLabel: "Fusionner",
+      destructive: true,
+    });
+    if (!ok) return;
 
     setMessage(null);
     startTransition(async () => {

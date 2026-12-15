@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { CreditCard, ExternalLink, AlertTriangle, Check, Crown, Building2, Users, Layers, ChevronRight, ChevronDown, Star, ShieldCheck, RefreshCw, Loader2, ArrowRight } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const PLAN_LABELS: Record<string, string> = {
   STARTER: "Starter",
@@ -98,6 +99,7 @@ export default function AbonnementPage() {
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("monthly");
   const [confirmPlan, setConfirmPlan] = useState<{ id: "STARTER" | "PRO" | "ENTERPRISE"; isUpgrade: boolean } | null>(null);
   const router = useRouter();
+  const confirm = useConfirm();
 
   useEffect(() => {
     if (!activeSociety?.id) return;
@@ -197,7 +199,13 @@ export default function AbonnementPage() {
 
   async function handleCancel() {
     if (!activeSociety?.id) return;
-    if (!confirm("Êtes-vous sûr de vouloir annuler votre abonnement ? Vous conserverez l'accès jusqu'à la fin de la période en cours.")) return;
+    const ok = await confirm({
+      title: "Annuler votre abonnement ?",
+      description: "Vous conserverez l'accès jusqu'à la fin de la période en cours.",
+      confirmLabel: "Annuler l'abonnement",
+      destructive: true,
+    });
+    if (!ok) return;
     setActionLoading(true);
     const result = await cancelCurrentSubscription(activeSociety.id);
     if (result.success) {

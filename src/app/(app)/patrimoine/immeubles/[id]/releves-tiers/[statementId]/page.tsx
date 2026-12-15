@@ -6,7 +6,6 @@ import { requireSocietyAccess } from "@/lib/permissions";
 import Link from "next/link";
 import {
   ArrowLeft,
-  ChevronRight,
   Receipt,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -97,42 +96,15 @@ export default async function StatementDetailPage({
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <Link
-          href="/patrimoine/immeubles"
-          className="hover:text-foreground transition-colors"
-        >
-          Immeubles
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <Link
-          href={`/patrimoine/immeubles/${id}`}
-          className="hover:text-foreground transition-colors"
-        >
-          {statement.building?.name ?? "Immeuble"}
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <Link
-          href={`/patrimoine/immeubles/${id}/releves-tiers`}
-          className="hover:text-foreground transition-colors"
-        >
-          Relevés syndic
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <span className="text-foreground font-medium truncate">
-          {statement.reference ?? TYPE_LABELS[statement.type] ?? "Détail"}
-        </span>
-      </div>
 
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-4">
-          <Link href={`/patrimoine/immeubles/${id}/releves-tiers`}>
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+            <Link href={`/patrimoine/immeubles/${id}/releves-tiers`}>
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">

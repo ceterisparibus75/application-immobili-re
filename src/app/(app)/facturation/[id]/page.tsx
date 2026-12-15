@@ -17,7 +17,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import type { InvoiceStatus, InvoiceType, TenantEntityType } from "@/generated/prisma/client";
+import type { InvoiceType, TenantEntityType } from "@/generated/prisma/client";
+import { INVOICE_STATUS_LABELS, INVOICE_STATUS_VARIANTS } from "@/lib/labels/invoice-status";
 import { getLogoProxyUrl } from "@/lib/utils";
 import { LogoImage } from "./_components/logo-image";
 import PaymentForm from "./_components/payment-form";
@@ -42,20 +43,6 @@ import { resolveActiveOwnership } from "@/lib/lot-ownership-resolver";
 import { Crown } from "lucide-react";
 import { EInvoicingBetaBanner } from "@/components/einvoicing-beta-banner";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const STATUS_LABELS: Record<InvoiceStatus, string> = {
-  BROUILLON: "Brouillon", VALIDEE: "Validée", ENVOYEE: "Envoyée",
-  EN_ATTENTE: "En attente", PAYE: "Payée", PARTIELLEMENT_PAYE: "Partiellement payée",
-  EN_RETARD: "En retard", RELANCEE: "Relancée", LITIGIEUX: "Litigieux",
-  IRRECOUVRABLE: "Irrécouvrable", ANNULEE: "Annulée",
-};
-
-const STATUS_VARIANTS: Record<InvoiceStatus, "default" | "success" | "warning" | "destructive" | "secondary" | "outline"> = {
-  BROUILLON: "outline", VALIDEE: "secondary", ENVOYEE: "default",
-  EN_ATTENTE: "default", PAYE: "success", PARTIELLEMENT_PAYE: "warning",
-  EN_RETARD: "destructive", RELANCEE: "destructive", LITIGIEUX: "destructive",
-  IRRECOUVRABLE: "secondary", ANNULEE: "outline",
-};
 
 const TYPE_LABELS: Record<InvoiceType, string> = {
   APPEL_LOYER: "Appel de loyer",
@@ -175,13 +162,13 @@ export default async function FactureDetailPage({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex items-center gap-4">
-          <Link href="/facturation">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+            <Link href="/facturation">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-3">
               {invoice.society?.logoUrl && getLogoProxyUrl(invoice.society.logoUrl) && (
@@ -190,8 +177,8 @@ export default async function FactureDetailPage({
               <h1 className="text-2xl font-bold tracking-tight">
                 {invoice.invoiceNumber}
               </h1>
-              <Badge variant={STATUS_VARIANTS[invoice.status]}>
-                {STATUS_LABELS[invoice.status]}
+              <Badge variant={INVOICE_STATUS_VARIANTS[invoice.status]}>
+                {INVOICE_STATUS_LABELS[invoice.status]}
               </Badge>
               {invoice.invoiceType === "AVOIR" && (
                 <Badge variant="secondary">Avoir</Badge>
@@ -203,31 +190,33 @@ export default async function FactureDetailPage({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        {/* Barre d'actions : passe à la ligne au lieu de déborder ; l'action
+            principale du statut est en variante pleine (Valider / Envoyer). */}
+        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
           {/* Consultation — toujours visible */}
-          <Link href={`/facturation/${invoice.id}/apercu`}>
-            <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/facturation/${invoice.id}/apercu`}>
               <Eye className="h-4 w-4" />
               Aperçu
-            </Button>
-          </Link>
+            </Link>
+          </Button>
 
           {/* Export PDF/Factur-X — uniquement sur les factures finalisées */}
           {invoice.status !== "BROUILLON" && (
-            <a href={`/api/invoices/${invoice.id}/pdf`} target="_blank" rel="noreferrer">
-              <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" asChild>
+              <a href={`/api/invoices/${invoice.id}/pdf`} target="_blank" rel="noreferrer">
                 <Download className="h-4 w-4" />
                 PDF
-              </Button>
-            </a>
+              </a>
+            </Button>
           )}
           {invoice.status !== "BROUILLON" && (
-            <a href={`/api/invoices/${invoice.id}/facturx`} download>
-              <Button variant="outline" size="sm" title="Télécharger au format Factur-X (PDF/A-3b + XML CII, conforme facturation électronique B2B)">
+            <Button variant="outline" size="sm" title="Télécharger au format Factur-X (PDF/A-3b + XML CII, conforme facturation électronique B2B)" asChild>
+              <a href={`/api/invoices/${invoice.id}/facturx`} download>
                 <FileCode2 className="h-4 w-4" />
                 Factur-X
-              </Button>
-            </a>
+              </a>
+            </Button>
           )}
 
           {/* Actions BROUILLON */}
@@ -267,7 +256,12 @@ export default async function FactureDetailPage({
             />
           )}
           {invoice.status !== "BROUILLON" && (
-            <SendInvoiceButton invoiceId={invoice.id} societyId={societyId} alreadySent={!!invoice.sentAt} />
+            <SendInvoiceButton
+              invoiceId={invoice.id}
+              societyId={societyId}
+              alreadySent={!!invoice.sentAt}
+              primary={invoice.status === "VALIDEE" && !invoice.sentAt}
+            />
           )}
           {/* Lien de paiement Stripe (locataire) — visible seulement si :
               société connectée + facture émise + non payée + type "à encaisser" */}
@@ -285,12 +279,12 @@ export default async function FactureDetailPage({
             <DuplicateInvoiceButton invoiceId={invoice.id} societyId={societyId} />
           )}
           {invoice.invoiceType !== "AVOIR" && invoice.creditNotes.length === 0 && !["BROUILLON", "ANNULEE"].includes(invoice.status) && (
-            <Link href={`/facturation/${invoice.id}/avoir`}>
-              <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/facturation/${invoice.id}/avoir`}>
                 <ReceiptText className="h-4 w-4" />
                 Émettre un avoir
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           )}
           {invoice.invoiceType === "AVOIR" && ["VALIDEE", "EN_ATTENTE", "ENVOYEE"].includes(invoice.status) && (
             <SettleAvoirButton invoiceId={invoice.id} societyId={societyId} />
@@ -471,11 +465,11 @@ export default async function FactureDetailPage({
               {invoice.tenant.mobile && (
                 <p className="text-xs text-muted-foreground">{invoice.tenant.mobile}</p>
               )}
-              <Link href={`/locataires/${invoice.tenant.id}`}>
-                <Button variant="outline" size="sm" className="w-full mt-2">
+              <Button variant="outline" size="sm" className="w-full mt-2" asChild>
+                <Link href={`/locataires/${invoice.tenant.id}`}>
                   Voir le locataire
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </CardContent>
           </Card>
 
@@ -533,11 +527,11 @@ export default async function FactureDetailPage({
                   Lot {invoice.lease.lot.number} —{" "}
                   {invoice.lease.lot.building.city}
                 </p>
-                <Link href={`/baux/${invoice.lease.id}`}>
-                  <Button variant="outline" size="sm" className="w-full mt-2">
+                <Button variant="outline" size="sm" className="w-full mt-2" asChild>
+                  <Link href={`/baux/${invoice.lease.id}`}>
                     Voir le bail
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
 
                 {ownershipAtIssue?.snapshot.isDismembered && (
                   <div className="mt-3 rounded-md border bg-muted/30 p-2.5 space-y-1">

@@ -126,35 +126,38 @@ export default async function DashboardPage() {
                 </p>
               </div>
             </div>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-y border-border">
-                  <th className="text-left py-2 px-4 font-medium text-muted-foreground">Établissement</th>
-                  <th className="text-right py-2 px-4 font-medium text-muted-foreground">Emprunts</th>
-                  <th className="text-right py-2 px-4 font-medium text-muted-foreground">Restant dû</th>
-                  <th className="text-right py-2 px-4 font-medium text-muted-foreground">Mensualité</th>
-                  <th className="text-right py-2 px-4 font-medium text-muted-foreground">Remboursé</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lenderSummaries.map((ls) => (
-                  <tr key={ls.lender} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
-                    <td className="py-2.5 px-4 font-medium text-[var(--color-brand-deep)]">{ls.lender}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums">{ls.loanCount}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-status-negative)] font-semibold">{fmt(ls.remainingBalance)}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums">{fmt(ls.monthlyPayment)}</td>
-                    <td className="py-2.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <div className="h-1.5 w-14 rounded-full bg-muted overflow-hidden">
-                          <div className="h-full rounded-full bg-brand-gradient-soft" style={{ width: ls.pctRepaid + "%" }} />
-                        </div>
-                        <span className="tabular-nums text-xs text-muted-foreground w-8 text-right">{ls.pctRepaid}%</span>
-                      </div>
-                    </td>
+            {/* Défilement horizontal sur petit écran (la carte est en overflow-hidden). */}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[36rem] text-sm">
+                <thead>
+                  <tr className="border-y border-border">
+                    <th className="text-left py-2 px-4 font-medium text-muted-foreground">Établissement</th>
+                    <th className="text-right py-2 px-4 font-medium text-muted-foreground">Emprunts</th>
+                    <th className="text-right py-2 px-4 font-medium text-muted-foreground">Restant dû</th>
+                    <th className="text-right py-2 px-4 font-medium text-muted-foreground">Mensualité</th>
+                    <th className="text-right py-2 px-4 font-medium text-muted-foreground">Remboursé</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {lenderSummaries.map((ls) => (
+                    <tr key={ls.lender} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
+                      <td className="py-2.5 px-4 font-medium text-[var(--color-brand-deep)]">{ls.lender}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">{ls.loanCount}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-status-negative)] font-semibold">{fmt(ls.remainingBalance)}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">{fmt(ls.monthlyPayment)}</td>
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <div className="h-1.5 w-14 rounded-full bg-muted overflow-hidden">
+                            <div className="h-full rounded-full bg-brand-gradient-soft" style={{ width: ls.pctRepaid + "%" }} />
+                          </div>
+                          <span className="tabular-nums text-xs text-muted-foreground w-8 text-right">{ls.pctRepaid}%</span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </CardContent>
         </Card>
       )}

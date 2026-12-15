@@ -33,12 +33,12 @@ export default async function FactureApercuPage({
     <div className="flex min-h-[calc(100vh-11rem)] flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Link href={`/facturation/${id}`}>
-            <Button variant="ghost" size="sm">
+          <Button variant="ghost" size="sm" asChild>
+            <Link href={`/facturation/${id}`}>
               <ArrowLeft className="h-4 w-4" />
               Retour
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="text-lg font-semibold">Aperçu PDF</h1>
             <p className="text-sm text-muted-foreground">
@@ -48,18 +48,18 @@ export default async function FactureApercuPage({
         </div>
         {canExportPdf && (
           <div className="flex items-center gap-2">
-            <a href={pdfUrl} target="_blank" rel="noreferrer">
-              <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" asChild>
+              <a href={pdfUrl} target="_blank" rel="noreferrer">
                 <ExternalLink className="h-4 w-4" />
                 Ouvrir
-              </Button>
-            </a>
-            <a href={pdfUrl} download>
-              <Button variant="outline" size="sm">
+              </a>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <a href={pdfUrl} download>
                 <Download className="h-4 w-4" />
                 Télécharger
-              </Button>
-            </a>
+              </a>
+            </Button>
           </div>
         )}
       </div>
@@ -78,18 +78,18 @@ export default async function FactureApercuPage({
               ci-dessous pour ouvrir ou télécharger le fichier.
             </p>
             <div className="flex items-center gap-2">
-              <a href={pdfUrl} target="_blank" rel="noreferrer">
-                <Button size="sm">
+              <Button size="sm" asChild>
+                <a href={pdfUrl} target="_blank" rel="noreferrer">
                   <ExternalLink className="h-4 w-4" />
                   Ouvrir dans un nouvel onglet
-                </Button>
-              </a>
-              <a href={pdfUrl} download>
-                <Button variant="outline" size="sm">
+                </a>
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <a href={pdfUrl} download>
                   <Download className="h-4 w-4" />
                   Télécharger
-                </Button>
-              </a>
+                </a>
+              </Button>
             </div>
           </div>
         </object>

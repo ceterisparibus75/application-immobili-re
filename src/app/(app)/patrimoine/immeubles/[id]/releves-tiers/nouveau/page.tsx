@@ -239,11 +239,11 @@ export default function NouveauReleveTiersPage() {
     <div className="space-y-6 max-w-3xl">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Link href={`/patrimoine/immeubles/${params.id}/releves-tiers`}>
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+          <Link href={`/patrimoine/immeubles/${params.id}/releves-tiers`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             {type === "APPEL_FONDS"
@@ -501,7 +501,7 @@ export default function NouveauReleveTiersPage() {
                       />
                     </TableCell>
                     <TableCell className="text-center">
-                      <Button
+                      <Button aria-label="Supprimer la ligne"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -547,11 +547,11 @@ export default function NouveauReleveTiersPage() {
 
         {/* Actions */}
         <div className="flex justify-end gap-3">
-          <Link href={`/patrimoine/immeubles/${params.id}/releves-tiers`}>
-            <Button variant="outline" type="button">
+          <Button variant="outline" asChild>
+            <Link href={`/patrimoine/immeubles/${params.id}/releves-tiers`}>
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

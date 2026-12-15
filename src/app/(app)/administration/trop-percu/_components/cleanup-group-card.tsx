@@ -18,6 +18,7 @@ import { Loader2, Trash2, ChevronDown, ChevronUp } from "lucide-react";
 import { deleteOverpaymentAdjustments } from "@/actions/overpayment-cleanup";
 import { formatCurrency } from "@/lib/utils";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface Adjustment {
   id: string;
@@ -49,6 +50,7 @@ export function CleanupGroupCard({
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [isPending, startTransition] = useTransition();
+  const confirm = useConfirm();
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -63,10 +65,16 @@ export function CleanupGroupCard({
     else setSelected(new Set(adjustments.map((a) => a.id)));
   }
 
-  function handleDeleteSelected() {
+  async function handleDeleteSelected() {
     if (selected.size === 0) return;
     const n = selected.size;
-    if (!confirm(`Supprimer ${n} ajustement${n > 1 ? "s" : ""} pour « ${societyName} » ? Cette action est irréversible.`)) {
+    const ok = await confirm({
+      title: `Supprimer ${n} ajustement${n > 1 ? "s" : ""} pour « ${societyName} » ?`,
+      description: "Cette action est irréversible.",
+      confirmLabel: "Supprimer",
+      destructive: true,
+    });
+    if (!ok) {
       return;
     }
     startTransition(async () => {
@@ -81,8 +89,14 @@ export function CleanupGroupCard({
     });
   }
 
-  function handleDeleteAll() {
-    if (!confirm(`Supprimer les ${count} ajustements fantômes de « ${societyName} » ? Cette action est irréversible.`)) {
+  async function handleDeleteAll() {
+    const ok = await confirm({
+      title: `Supprimer les ${count} ajustements fantômes de « ${societyName} » ?`,
+      description: "Cette action est irréversible.",
+      confirmLabel: "Tout supprimer",
+      destructive: true,
+    });
+    if (!ok) {
       return;
     }
     startTransition(async () => {
