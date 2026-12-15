@@ -51,6 +51,10 @@ export default function LocatifPage() {
         <InfoBox type="info">
           Le changement de locataire en cours de bail se traite depuis l'onglet <strong>Vie du bail</strong>. Il conserve le même bail, enregistre le nouveau titulaire et garde l'historique de l'ancien locataire.
         </InfoBox>
+
+        <InfoBox type="tip">
+          Brouillon automatique : pendant la saisie d'un <strong>bail complet</strong>, votre saisie est conservée sur cet appareil. Si vous quittez la page avant d'avoir créé le bail, un bandeau vous propose de <strong>Reprendre le brouillon</strong> ou de l'<strong>Ignorer</strong> à votre retour. Le brouillon est propre à votre compte et à la société active, supprimé dès la création du bail, à la déconnexion, ou au bout de 30 jours.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="fiche-bail" title="Fiche bail détaillée">
@@ -153,7 +157,7 @@ export default function LocatifPage() {
           Les révisions sont calculées automatiquement à partir des indices INSEE (IRL pour l'habitation, ILC pour le commerce, ILAT pour les bureaux). L'application récupère les indices chaque trimestre et propose les révisions lorsqu'elles sont dues.
         </p>
         <HelpStep number={1} title="Consultez les révisions en attente">
-          <p>Allez dans <strong>Révisions</strong>. Vous verrez la liste de toutes les révisions dues avec le loyer actuel, le nouveau loyer calculé et le pourcentage d'augmentation.</p>
+          <p>Allez dans <strong>Révisions</strong>. L'onglet <strong>Suivi des révisions</strong> liste les révisions dues avec le loyer actuel, le nouveau loyer calculé et le pourcentage d'augmentation ; l'onglet <strong>Historique</strong> reprend les révisions validées, rejetées ou renoncées, et l'onglet <strong>Indices INSEE</strong> les valeurs et historiques des indices utilisés par vos baux.</p>
         </HelpStep>
         <HelpStep number={2} title="Validez ou rejetez">
           <p>Pour chaque révision, vous pouvez <strong>Valider</strong> (le loyer est mis à jour automatiquement) ou <strong>Rejeter</strong> (le loyer reste inchangé). Un historique complet est conservé.</p>
@@ -165,7 +169,7 @@ export default function LocatifPage() {
           </p>
         </div>
         <InfoBox type="tip">
-          Les indices sont mis à jour automatiquement le 1er de chaque mois via l'API INSEE. Consultez-les dans le module <strong>Indices</strong>. Si vous avez oublié une révision, utilisez le bouton &laquo; Rattraper &raquo; pour recalculer les années manquées.
+          Les indices sont mis à jour automatiquement le 1er de chaque mois via l'API INSEE. Consultez-les dans <strong>Révisions</strong>, onglet <strong>Indices INSEE</strong>. Si vous avez oublié une révision, utilisez le bouton &laquo; Rattraper &raquo; pour recalculer les années manquées.
         </InfoBox>
       </HelpSection>
 
@@ -227,12 +231,16 @@ export default function LocatifPage() {
             <p>Le loyer peut être modifié de deux façons : via une révision de loyer automatique basée sur les indices INSEE (IRL, ILC, ILAT), ou via un avenant au bail pour toute modification contractuelle.</p>
           </div>
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Comment s'organise la page « Modifier le bail » ?</p>
+            <p>Les champs sont répartis en onglets : <strong>Général</strong> (type, statut, destination), <strong>Durée et dates</strong>, <strong>Loyer</strong> (montants, fréquence, terme, TVA), <strong>Indexation</strong>, <strong>Clauses</strong> et <strong>Gestion tiers</strong>. Un seul bouton <strong>Enregistrer les modifications</strong> enregistre tous les onglets. Si une saisie est incorrecte, l'onglet concerné porte une pastille rouge et s'ouvre automatiquement à l'enregistrement.</p>
+          </div>
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment fonctionne la révision automatique de loyer ?</p>
             <p>La révision est basée sur les indices INSEE. La formule appliquée est : nouveau loyer = ancien loyer × (nouvel indice / ancien indice). L'application propose automatiquement la révision à la date anniversaire du bail. Vous pouvez la valider ou la rejeter.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment faire un rattrapage de révisions en retard ?</p>
-            <p>Rendez-vous sur la page <strong>Indices</strong> et cliquez sur le bouton <strong>Rattraper</strong>. L'application calculera année par année les révisions manquées et vous proposera de les appliquer.</p>
+            <p>Rendez-vous dans <strong>Révisions</strong> et cliquez sur le bouton <strong>Rattraper</strong>. L'application calculera année par année les révisions manquées et vous proposera de les appliquer.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment ajouter un avenant au bail ?</p>

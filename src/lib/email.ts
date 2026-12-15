@@ -1259,13 +1259,13 @@ function digestSocietyBlock(s: DigestSocietyBlockParams): string {
   const revisionBlocked = s.revisionChecks?.blocked ?? 0;
   if (revisionBlocked > 0) {
     rows.push(
-      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">⛔ <a href="${SITE_URL}/indices?filtre=bloquees" style="color:${BRAND.text};"><strong>${revisionBlocked}</strong> ${revisionBlocked > 1 ? "baux" : "bail"} dont la révision est bloquée</a> (${checkNote(revisionBlocked, s.revisionChecks?.blockedTotal, "dernier contrôle")})</li>`
+      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">⛔ <a href="${SITE_URL}/baux/revisions?filtre=bloquees" style="color:${BRAND.text};"><strong>${revisionBlocked}</strong> ${revisionBlocked > 1 ? "baux" : "bail"} dont la révision est bloquée</a> (${checkNote(revisionBlocked, s.revisionChecks?.blockedTotal, "dernier contrôle")})</li>`
     );
   }
   const revisionIntegrity = s.revisionChecks?.integrityIssues ?? 0;
   if (revisionIntegrity > 0) {
     rows.push(
-      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">🧮 <a href="${SITE_URL}/indices?filtre=anomalies" style="color:${BRAND.text};"><strong>${revisionIntegrity}</strong> ${revisionIntegrity > 1 ? "baux" : "bail"} avec anomalie d'indexation</a> (${checkNote(revisionIntegrity, s.revisionChecks?.integrityTotal, "contrôle de cohérence")})</li>`
+      `<li style="margin:2px 0;color:${BRAND.text};font-size:13px;">🧮 <a href="${SITE_URL}/baux/revisions?filtre=anomalies" style="color:${BRAND.text};"><strong>${revisionIntegrity}</strong> ${revisionIntegrity > 1 ? "baux" : "bail"} avec anomalie d'indexation</a> (${checkNote(revisionIntegrity, s.revisionChecks?.integrityTotal, "contrôle de cohérence")})</li>`
     );
   }
   if (s.leasesEndingSoon > 0) {

@@ -47,6 +47,8 @@ import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-sta
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import { useFormDraft, useUnsavedChangesGuard } from "@/hooks/use-auto-save";
+import { DraftBanner } from "@/components/ui/draft-banner";
 
 // ── Options statiques ─────────────────────────────────────────────
 
@@ -310,6 +312,55 @@ export default function BailCompletPage() {
   const [managementFeeBasis, setManagementFeeBasis] = useState<"LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC">("LOYER_HT");
   const [managementFeeVatRate] = useState<number>(20);
 
+  // ── Brouillon local (repris au retour, purgé à la création réussie) ──
+  // Aucune donnée bancaire dans ce formulaire ; les champs sensibles seraient
+  // de toute façon retirés par src/lib/form-draft.ts.
+  const draftData = {
+    step,
+    useExistingBuilding, existingBuildingId, buildingForm,
+    useExistingLot, existingLotId, lotForm, secondaryLotIds,
+    useExistingTenant, existingTenantId, tenantForm,
+    leaseType, destination, startDate, durationMonths, frequency, billingTerm,
+    vatApplicable, vatRate, baseRentHT, depositAmount,
+    indexType, baseIndexValue, baseIndexQuarter, fixedAnnualIndexationRate,
+    indexationRegime, tenantIsSme, comparisonIndexMode, indexationUpOnly,
+    indexationFloorPct, indexationCapPct, billingAnchorMonth, billingAnchorDay,
+    revisionFrequency, revisionDateBasis, revisionCustomMonth, revisionCustomDay,
+    rentFreeMonths, entryFee, tenantWorksClauses,
+    isThirdPartyManaged, managingContactId, managementFeeValue, managementFeeBasis,
+  };
+  const draft = useFormDraft<typeof draftData>({ formId: "bail-complet", data: draftData });
+  useUnsavedChangesGuard(draft.isDirty && !isLoading);
+
+  function restoreDraft() {
+    const d = draft.restore();
+    if (!d) return;
+    setStep(d.step);
+    setUseExistingBuilding(d.useExistingBuilding); setExistingBuildingId(d.existingBuildingId);
+    setBuildingForm({ ...emptyBuildingForm(), ...d.buildingForm });
+    setUseExistingLot(d.useExistingLot); setExistingLotId(d.existingLotId);
+    setLotForm({ ...emptyLotForm(), ...d.lotForm });
+    setSecondaryLotIds(d.secondaryLotIds ?? []);
+    setUseExistingTenant(d.useExistingTenant); setExistingTenantId(d.existingTenantId);
+    setTenantForm({ ...emptyTenantForm(), ...d.tenantForm });
+    setLeaseType(d.leaseType); setDestination(d.destination); setStartDate(d.startDate);
+    setDurationMonths(d.durationMonths); setFrequency(d.frequency); setBillingTerm(d.billingTerm);
+    setVatApplicable(d.vatApplicable); setVatRate(d.vatRate);
+    setBaseRentHT(d.baseRentHT); setDepositAmount(d.depositAmount);
+    setIndexType(d.indexType); setBaseIndexValue(d.baseIndexValue); setBaseIndexQuarter(d.baseIndexQuarter);
+    setFixedAnnualIndexationRate(d.fixedAnnualIndexationRate);
+    setIndexationRegime(d.indexationRegime); setTenantIsSme(d.tenantIsSme);
+    setComparisonIndexMode(d.comparisonIndexMode); setIndexationUpOnly(d.indexationUpOnly);
+    setIndexationFloorPct(d.indexationFloorPct); setIndexationCapPct(d.indexationCapPct);
+    setBillingAnchorMonth(d.billingAnchorMonth); setBillingAnchorDay(d.billingAnchorDay);
+    setRevisionFrequency(d.revisionFrequency); setRevisionDateBasis(d.revisionDateBasis);
+    setRevisionCustomMonth(d.revisionCustomMonth); setRevisionCustomDay(d.revisionCustomDay);
+    setRentFreeMonths(d.rentFreeMonths); setEntryFee(d.entryFee); setTenantWorksClauses(d.tenantWorksClauses);
+    setIsThirdPartyManaged(d.isThirdPartyManaged); setManagingContactId(d.managingContactId);
+    setManagementFeeValue(d.managementFeeValue); setManagementFeeBasis(d.managementFeeBasis);
+    showError(null);
+  }
+
   // ── Fetch données ──
   useEffect(() => {
     if (!activeSociety) return;
@@ -542,6 +593,7 @@ export default function BailCompletPage() {
     const result = await importFromPdf(activeSociety.id, input);
 
     if (result.success && result.data) {
+      draft.markSaved();
       toast.success("Bail créé avec succès (immeuble, lot et locataire rattachés).");
       router.push(`/baux/${result.data.leaseId}`);
     } else {
@@ -566,6 +618,14 @@ export default function BailCompletPage() {
           </p>
         </div>
       </div>
+
+      {draft.pendingDraft && (
+        <DraftBanner
+          savedAt={draft.pendingDraft.savedAt}
+          onRestore={restoreDraft}
+          onDiscard={draft.discard}
+        />
+      )}
 
       {/* Stepper */}
       <div className="flex items-center gap-2">

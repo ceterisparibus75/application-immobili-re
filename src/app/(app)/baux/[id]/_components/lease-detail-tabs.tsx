@@ -508,7 +508,7 @@ export function LeaseDetailTabs({
                 Révisions de loyer ({loyer.rentRevisionsCount})
               </CardTitle>
               <Button variant="outline" size="sm" className="text-xs gap-1" asChild>
-                <Link href="/indices">
+                <Link href="/baux/revisions?onglet=indices">
                   <TrendingUp className="h-3 w-3" />
                   Indices IRL/ILC
                 </Link>

@@ -88,7 +88,7 @@ function Amounts({ item }: { item: RevisionInvoiceImpactItem }) {
  *  - brouillons : cochés par défaut, recalculables en un clic ;
  *  - factures validées non envoyées : à annuler par avoir puis régénérer ;
  *  - factures émises : à régulariser manuellement (écart affiché).
- * Exporté pour la fiche bail, /baux/revisions et /indices.
+ * Exporté pour la fiche bail, /baux/revisions (historique et suivi).
  */
 export function RevisionInvoiceImpactDialog({
   societyId,

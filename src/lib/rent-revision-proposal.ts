@@ -4,7 +4,7 @@
  *   - le cron (`detectPendingRevisions`, src/lib/rent-revision-detection.ts),
  *   - la préparation manuelle (`createManualRevision`),
  *   - l'aperçu de la fiche bail (`getLeaseIndexationOverview`),
- *   - et, à terme, /indices et /baux (aucun calcul côté navigateur).
+ *   - et, à terme, /baux/revisions et /baux (aucun calcul côté navigateur).
  *
  * Point d'entrée : `computeRevisionProposal(lease, ctx)`. Les données sont
  * chargées par `loadRevisionProposalContext` (src/lib/rent-revision-loader.ts).

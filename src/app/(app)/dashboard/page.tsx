@@ -162,10 +162,27 @@ export default async function DashboardPage() {
         </Card>
       )}
 
-      {/* ── Contenu principal : Graphiques + Panneau de suivi ── */}
-      <div className="grid gap-5 lg:grid-cols-3">
+      {/* ── Contenu principal : Graphiques + Panneau de suivi ──
+          Petit écran (une colonne) : « Actions du jour » et « Échéances » d'abord,
+          puis les graphiques, puis le suivi (décision du 15/12/2026). L'ordre du
+          code suit celui du mobile (lecture et clavier cohérents) ; sur ordinateur
+          (lg) le placement CSS en grille garde la disposition d'avant : graphiques
+          sur 2/3 à gauche (deux rangées), à droite actions/échéances (rangée 1)
+          puis suivi (rangée 2, 1fr pour absorber la hauteur des graphiques). */}
+      <div className="grid gap-5 lg:grid-cols-3 lg:grid-rows-[auto_1fr]">
+        {/* Colonne droite (1/3), rangée 1 : actions du jour et échéances */}
+        <div className="space-y-5 lg:col-start-3 lg:row-start-1">
+          <Suspense fallback={<DashboardPanelSkeleton title="Actions du jour" />}>
+            <TodayTasks societyId={societyId} />
+          </Suspense>
+
+          <Suspense fallback={<DashboardPanelSkeleton title="Échéances" />}>
+            <EcheancesPanel societyId={societyId} />
+          </Suspense>
+        </div>
+
         {/* Colonne gauche : Graphiques (2/3) */}
-        <div className="lg:col-span-2 space-y-5">
+        <div className="space-y-5 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
           <Card className="border-0 shadow-brand bg-card rounded-xl">
             <CardHeader>
               <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">Revenus mensuels</CardTitle>
@@ -214,16 +231,8 @@ export default async function DashboardPage() {
           </div>
         </div>
 
-        {/* Colonne droite : Panneau de suivi (1/3) */}
-        <div className="space-y-5">
-          <Suspense fallback={<DashboardPanelSkeleton title="Actions du jour" />}>
-            <TodayTasks societyId={societyId} />
-          </Suspense>
-
-          <Suspense fallback={<DashboardPanelSkeleton title="Échéances" />}>
-            <EcheancesPanel societyId={societyId} />
-          </Suspense>
-
+        {/* Colonne droite (1/3), rangée 2 : panneau de suivi */}
+        <div className="self-start lg:col-start-3 lg:row-start-2">
           <TrackingPanel kpis={kpis} />
         </div>
       </div>

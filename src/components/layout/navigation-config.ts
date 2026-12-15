@@ -1,6 +1,5 @@
 ﻿import {
   Activity,
-  BarChart,
   BarChart3,
   BookOpen,
   Bot,
@@ -121,12 +120,11 @@ export const NAV_RUBRIQUES: NavGroup[] = [
       { name: "Import bail PDF", href: "/baux/import", icon: Upload },
       { name: "Modèles de bail", href: "/baux/modeles", icon: FileText },
       { name: "Révisions", href: "/baux/revisions", icon: TrendingUp },
-      { name: "Indices INSEE", href: "/indices", icon: BarChart },
       { name: "Candidatures", href: "/candidatures", icon: UserSearch },
       { name: "Tickets locataires", href: "/tickets", icon: MessageSquare },
       { name: "Contacts", href: "/contacts", icon: Contact },
     ],
-    roots: ["/location", "/locataires", "/baux", "/indices", "/candidatures", "/tickets", "/contacts"],
+    roots: ["/location", "/locataires", "/baux", "/candidatures", "/tickets", "/contacts"],
   },
   {
     id: "finances",

@@ -15,7 +15,8 @@ const ENTREES_EXISTANTES = [
   "/location", "/location/mise-en-location", "/baux", "/baux/import", "/baux/modeles", "/locataires",
   "/facturation", "/charges", "/baux/revisions", "/relances", "/candidatures", "/tickets",
   "/finances", "/banque", "/banque/factures-fournisseurs", "/releves-gestion", "/emprunts",
-  "/comptabilite", "/cashflow", "/comptabilite/previsionnel", "/indices",
+  "/comptabilite", "/cashflow", "/comptabilite/previsionnel",
+  // « /indices » fusionné dans « /baux/revisions » (onglet Indices INSEE) le 15/12/2026.
   "/documents", "/dataroom", "/courriers", "/documents/preuves-envoi", "/rapports", "/import",
   "/assistant", "/workflows", "/api-docs",
   "/parametres", "/administration/supervision", "/rgpd", "/contacts", "/aide",
@@ -64,6 +65,12 @@ describe("navigation-config — 6 rubriques", () => {
     expect(hrefsOf("documents-reglages")).toEqual(
       expect.arrayContaining(["/documents", "/courriers", "/parametres", "/compte", "/administration"]),
     );
+  });
+
+  it("ne propose plus l'ancienne page des indices, fusionnée dans Révisions", () => {
+    const hrefs = NAV_RUBRIQUES.flatMap((g) => g.items.map((item) => item.href));
+    expect(hrefs).not.toContain("/indices");
+    expect(hrefsOf("locatif")).toContain("/baux/revisions");
   });
 
   it("masque le décompte de gestion tiers sans bail sous gestion tiers (condition conservée)", () => {

@@ -28,10 +28,28 @@ interface Props {
   societyId: string;
   buildings: Building[];
   currentBuildingId?: string | null;
+  /** Mode contrôlé (ouverture depuis le menu « Plus » de la fiche facture). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Masque le bouton déclencheur (le dialogue est ouvert par un parent). */
+  hideTrigger?: boolean;
 }
 
-export function LinkBuildingButton({ invoiceId, societyId, buildings, currentBuildingId }: Props) {
-  const [open, setOpen] = useState(false);
+export function LinkBuildingButton({
+  invoiceId,
+  societyId,
+  buildings,
+  currentBuildingId,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: Props) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (value: boolean) => {
+    if (onOpenChange) onOpenChange(value);
+    if (controlledOpen === undefined) setUncontrolledOpen(value);
+  };
   const [selected, setSelected] = useState<string>(currentBuildingId ?? "__none__");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -55,10 +73,12 @@ export function LinkBuildingButton({ invoiceId, societyId, buildings, currentBui
 
   return (
     <>
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        <Building2 className="h-4 w-4" />
-        {currentBuildingId ? "Changer l'immeuble" : "Rattacher à un immeuble"}
-      </Button>
+      {!hideTrigger && (
+        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+          <Building2 className="h-4 w-4" />
+          {currentBuildingId ? "Changer l'immeuble" : "Rattacher à un immeuble"}
+        </Button>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-md">

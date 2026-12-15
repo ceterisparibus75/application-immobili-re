@@ -77,7 +77,7 @@ export default function FacturationPage() {
           </p>
         </div>
         <InfoBox type="tip">
-          Vous pouvez aussi générer des appels de loyer manuellement depuis le bouton <strong>Générer les appels</strong>. Cela crée des brouillons pour les baux sélectionnés. Pour un cas isolé, utilisez <strong>Facture ponctuelle</strong>.
+          Vous pouvez aussi générer des appels de loyer manuellement depuis le bouton <strong>Générer les appels</strong>. Cela crée des brouillons pour les baux sélectionnés. Pour un cas isolé, utilisez <strong>Facture ponctuelle</strong>. Sa saisie est conservée en brouillon sur cet appareil : si vous quittez la page avant de créer la facture, un bandeau vous propose de la reprendre à votre retour (brouillon supprimé à la création, à la déconnexion ou au bout de 30 jours).
         </InfoBox>
       </HelpSection>
 
@@ -103,6 +103,15 @@ export default function FacturationPage() {
             </div>
           ))}
         </div>
+      </HelpSection>
+
+      <HelpSection id="fiche-facture" title="Actions de la fiche facture">
+        <p>
+          En haut de la fiche facture, l'action principale du moment est mise en avant à droite : <strong>Valider</strong> sur un brouillon, <strong>Envoyer au locataire</strong> sur une facture validée pas encore envoyée. <strong>Aperçu</strong> et <strong>PDF</strong> restent toujours visibles, ainsi que <strong>Solder l'avoir</strong> ou <strong>Générer la quittance</strong> quand ils sont à faire.
+        </p>
+        <p>
+          Les autres actions sont regroupées dans le menu <strong>Plus</strong> : téléchargement Factur-X, transmission à la plateforme agréée, actualisation d'un brouillon depuis le bail, rattachement à un immeuble, lien de paiement, duplication en brouillon, émission d'un avoir et suppression d'un brouillon. Seules les actions possibles pour la facture affichée y figurent.
+        </p>
       </HelpSection>
 
       <HelpSection id="paiements" title="Enregistrement des paiements">
@@ -232,7 +241,7 @@ export default function FacturationPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment annuler une facture déjà validée ?</p>
-            <p>Depuis la fiche facture, cliquez sur <strong>Créer un avoir</strong>. L'avoir annule le montant et la facture originale est automatiquement marquée comme annulée. Vous ne pouvez pas supprimer une facture validée directement.</p>
+            <p>Depuis la fiche facture, ouvrez le menu <strong>Plus</strong> puis choisissez <strong>Émettre un avoir</strong>. L'avoir annule le montant et la facture originale est automatiquement marquée comme annulée. Vous ne pouvez pas supprimer une facture validée directement.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer un paiement partiel ?</p>
