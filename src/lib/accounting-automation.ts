@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { balancedLines } from "@/lib/journal-balance";
 import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
 
 type AccountingAccountRef = {
@@ -392,7 +393,7 @@ export async function createCustomerInvoiceJournalEntry(
       label,
       reference,
       status: "BROUILLON",
-      lines: { create: lines },
+      lines: { create: balancedLines(lines) },
     },
     select: { id: true },
   });
@@ -473,10 +474,10 @@ export async function createCustomerPaymentJournalEntry(
       reference,
       status: "BROUILLON",
       lines: {
-        create: [
+        create: balancedLines([
           { accountId: account512.id, debit: reversal ? 0 : amount, credit: reversal ? amount : 0, label: tenantName },
           { accountId: account411.id, debit: reversal ? amount : 0, credit: reversal ? 0 : amount, label: tenantName },
-        ],
+        ]),
       },
     },
     select: { id: true },

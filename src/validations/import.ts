@@ -217,6 +217,10 @@ export const importLotRowSchema = z
     etage: z.string().optional().default(""),
     buildingId: z.string().optional().default(""),
     buildingName: z.string().optional().default(""),
+    // Désambiguïsation de deux immeubles homonymes (A85).
+    buildingCity: z.string().optional().default(""),
+    buildingPostalCode: z.string().optional().default(""),
+    buildingAddress: z.string().optional().default(""),
   })
   .transform((data) => ({ ...data, type: normalizeLotType(data.type) }))
   .pipe(z.object({
@@ -238,6 +242,9 @@ export const importLotRowSchema = z
     etage: z.string(),
     buildingId: z.string(),
     buildingName: z.string(),
+    buildingCity: z.string(),
+    buildingPostalCode: z.string(),
+    buildingAddress: z.string(),
   }))
   .superRefine((data, ctx) => {
     if (!data.buildingId.trim() && !data.buildingName.trim()) {

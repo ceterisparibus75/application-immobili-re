@@ -50,7 +50,7 @@ function ExtinctionTooltip({ active, payload, label }: CustomTooltipProps) {
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border bg-popover px-3 py-2 text-sm shadow-md">
-      <p className="font-medium">{label ? fmtMonth(label) : ""}</p>
+      <p className="font-medium">{label ? `Encours fin ${fmtMonth(label)}` : ""}</p>
       <p className="tabular-nums text-destructive">{formatCurrency(payload[0].value)}</p>
     </div>
   );
@@ -90,6 +90,9 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
             <CalendarClock className="h-4 w-4 text-muted-foreground" />
             <CardTitle className="text-base">Durée résiduelle</CardTitle>
           </div>
+          <p className="text-xs text-muted-foreground">
+            Capital restant dû à ce jour, après la dernière échéance passée (même montant que la liste des emprunts).
+          </p>
         </CardHeader>
         <CardContent className="space-y-3">
           {sortedTimeline.map((loan) => {
@@ -155,6 +158,10 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
             <TrendingDown className="h-4 w-4 text-muted-foreground" />
             <CardTitle className="text-base">Extinction de la dette</CardTitle>
           </div>
+          <p className="text-xs text-muted-foreground">
+            Encours en fin de mois, après les échéances du mois : le point du mois en cours déduit déjà
+            l&apos;échéance qui reste à payer ce mois-ci.
+          </p>
         </CardHeader>
         <CardContent>
           <ResponsiveContainer width="100%" height={220}>

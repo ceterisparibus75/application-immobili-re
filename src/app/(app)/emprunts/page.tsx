@@ -16,6 +16,9 @@ import { buildLenderMapping } from "@/lib/utils";
 import { EmpruntsEmptyState } from "./_components/emprunts-empty-state";
 import { getLoansForDebtProfile } from "@/actions/loan";
 import { buildDebtProfile } from "@/lib/loan-debt-profile";
+// Capital restant dû : getLoans charge l'échéance en vigueur (dueDate ≤ aujourd'hui,
+// période décroissante, take 1) ; règle commune de src/lib/loan-outstanding.ts (A55).
+import { outstandingFromLineInForce } from "@/lib/loan-outstanding";
 import { DebtProfileChart } from "./_components/debt-profile-chart";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
@@ -44,8 +47,7 @@ export default async function EmpruntsPage() {
   const totalRemaining = loans.reduce((s, l) => {
     // Les comptes courants utilisent currentBalance
     if (l.loanType === "COMPTE_COURANT") return s + (l.currentBalance ?? 0);
-    const last = l.amortizationLines[0];
-    return s + (last?.remainingBalance ?? l.amount);
+    return s + outstandingFromLineInForce(l.amount, l.amortizationLines[0]);
   }, 0);
   const enCours = loans.filter((l) => l.status === "EN_COURS");
 
@@ -68,7 +70,7 @@ export default async function EmpruntsPage() {
   const sortedLenders = [...lenderGroups.entries()].sort((a, b) => {
     const getRemaining = (loans: typeof a[1]) => loans.reduce((s, l) => {
       if (l.loanType === "COMPTE_COURANT") return s + (l.currentBalance ?? 0);
-      return s + (l.amortizationLines[0]?.remainingBalance ?? l.amount);
+      return s + (outstandingFromLineInForce(l.amount, l.amortizationLines[0]));
     }, 0);
     return getRemaining(b[1]) - getRemaining(a[1]);
   });
@@ -123,7 +125,7 @@ export default async function EmpruntsPage() {
                   const gCapital = lenderLoans.reduce((s, l) => s + l.amount, 0);
                   const gRemaining = lenderLoans.reduce((s, l) => {
                     if (l.loanType === "COMPTE_COURANT") return s + (l.currentBalance ?? 0);
-                    return s + (l.amortizationLines[0]?.remainingBalance ?? l.amount);
+                    return s + (outstandingFromLineInForce(l.amount, l.amortizationLines[0]));
                   }, 0);
                   const gPaid = gCapital - gRemaining;
                   const gPct = gCapital > 0 ? Math.round((gPaid / gCapital) * 100) : 0;
@@ -175,8 +177,7 @@ export default async function EmpruntsPage() {
           {sortedLenders.map(([lender, lenderLoans]) => {
             const groupRemaining = lenderLoans.reduce((s, l) => {
               if (l.loanType === "COMPTE_COURANT") return s + (l.currentBalance ?? 0);
-              const last = l.amortizationLines[0];
-              return s + (last?.remainingBalance ?? l.amount);
+              return s + outstandingFromLineInForce(l.amount, l.amortizationLines[0]);
             }, 0);
             const groupCapital = lenderLoans.reduce((s, l) => s + l.amount, 0);
             const groupMonthly = lenderLoans.filter((l) => l.status === "EN_COURS").reduce((s, l) => {
@@ -220,7 +221,7 @@ export default async function EmpruntsPage() {
                         {lenderLoans.map((loan) => {
                           const isCC = loan.loanType === "COMPTE_COURANT";
                           const last = loan.amortizationLines[0];
-                          const remaining = isCC ? (loan.currentBalance ?? 0) : (last?.remainingBalance ?? loan.amount);
+                          const remaining = isCC ? (loan.currentBalance ?? 0) : outstandingFromLineInForce(loan.amount, last);
                           const paid = isCC ? (loan.amount - remaining) : (loan.amount - remaining);
                           const progress = loan.amount > 0 ? Math.max(0, (paid / loan.amount) * 100) : 0;
                           const currentPeriod = last?.period ?? 0;

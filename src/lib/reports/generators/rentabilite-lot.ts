@@ -2,11 +2,8 @@ import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
 import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import type { ReportOptions, ReportResult } from "../types";
-import {
-  REPORT_ACTIVE_INVOICE_STATUSES,
-  REPORT_REVENUE_INVOICE_TYPES,
-} from "../invoice-metrics";
-import { getLeaseOverlapWhere } from "../lease-scope";
+import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueWhere, type RevenuePeriod } from "@/lib/invoice-revenue-scope";
+import { getLeaseOverlapWhere, isLeaseOccupyingAt } from "../lease-scope";
 const FREQ_PERIODS: Record<string, number> = {
   MENSUEL: 12, TRIMESTRIEL: 4, SEMESTRIEL: 2, ANNUEL: 1,
 };
@@ -16,6 +13,13 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
   const year = opts.year ?? new Date().getFullYear();
   const from = new Date(year, 0, 1);
   const to = new Date(year, 11, 31, 23, 59, 59);
+  const period: RevenuePeriod = { from, to };
+  // Date de référence de l'occupation, du loyer et du statut : fin de l'exercice, ou
+  // aujourd'hui pour l'exercice en cours. Indiquée dans les en-têtes du classeur.
+  const now = new Date();
+  const refDate = new Date(Math.min(to.getTime(), now.getTime()));
+  const refIsToday = refDate.getTime() === now.getTime();
+  const fmtDate = (d: Date) => d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
 
   const lots = await prisma.lot.findMany({
     where: { building: { societyId }, ...(buildingId ? { buildingId } : {}) },
@@ -25,12 +29,11 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
         where: getLeaseOverlapWhere(from, to),
         include: {
           rentRevisions: rentRevisionsInForceSelect,
+          // Revenus de l'exercice : règle unique du périmètre revenu (src/lib/invoice-revenue-scope.ts),
+          // avoirs émis compris (déduits), ni brouillon, ni annulée, ni quittance.
           invoices: {
-            where: {
-              issueDate: { gte: from, lte: to },
-              invoiceType: { in: [...REPORT_REVENUE_INVOICE_TYPES] },
-              status: { in: [...REPORT_ACTIVE_INVOICE_STATUSES] },
-            },
+            where: invoiceRevenueWhere({ societyId, period }),
+            select: INVOICE_REVENUE_SELECT,
           },
         },
         orderBy: { startDate: "desc" },
@@ -56,7 +59,16 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
   tc.alignment = { horizontal: "center" };
   ws.getRow(1).height = 28;
 
-  const hdrs = ["Immeuble", "Lot", "Type", "Occupation", "Loyer mensuel HC", "Revenus annuels", "Valeur locative marché", "Statut"];
+  const hdrs = [
+    "Immeuble",
+    "Lot",
+    "Type",
+    `Occupation au ${fmtDate(refDate)}`,
+    `Loyer mensuel HC au ${fmtDate(refDate)}`,
+    `Revenus nets ${year}`,
+    "Valeur locative marché",
+    `Statut du lot au ${fmtDate(now)}`,
+  ];
   const cw = [25, 12, 18, 14, 18, 18, 22, 18];
   const hr = ws.addRow(hdrs);
   hr.eachCell((c) => { c.fill = hFill; c.font = hFont; c.alignment = { horizontal: "center", vertical: "middle" }; c.border = { bottom: { style: "thin", color: { argb: "FF0C2340" } } }; });
@@ -64,37 +76,52 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
   hdrs.forEach((_, i) => { ws.getColumn(i + 1).width = cw[i]; });
   const EUR = '#,##0.00 "€"';
 
-  // Loyer en vigueur à la fin de l'exercice (ou aujourd'hui pour l'année en cours) :
-  // une révision validée en avance n'apparaît qu'à sa date d'effet.
-  const rentDate = new Date(Math.min(to.getTime(), Date.now()));
+  // Loyer en vigueur à la date de référence : une révision validée en avance n'apparaît
+  // qu'à sa date d'effet ; un bail résilié avant cette date ne compte plus (lot vacant).
   let totRev = 0;
   for (const lot of lots) {
-    const lease = lot.leases[0];
-    const rev = lot.leases.reduce(
-      (sum, leaseItem) => sum + leaseItem.invoices.reduce((s, inv) => s + inv.totalTTC, 0),
-      0
-    );
+    const lease = lot.leases.find((leaseItem) => isLeaseOccupyingAt(leaseItem, refDate));
+    // Revenus nets des avoirs émis, tous baux de l'exercice confondus.
+    const rev = Math.round(
+      lot.leases.reduce(
+        (sum, leaseItem) => sum + leaseItem.invoices.reduce((s, inv) => s + invoiceRevenueAmount(inv, period), 0),
+        0,
+      ) * 100,
+    ) / 100;
     totRev += rev;
     const monthlyRent = lease
-      ? (rentInForce(lease, rentDate) * (FREQ_PERIODS[lease.paymentFrequency] ?? 12)) / 12
+      ? (rentInForce(lease, refDate) * (FREQ_PERIODS[lease.paymentFrequency] ?? 12)) / 12
       : 0;
-    const lotStatus = lot.status ? String(lot.status).replace(/_/g, " ") : "";
+    const occupied = Boolean(lease);
+    let lotStatus = lot.status ? String(lot.status).replace(/_/g, " ") : "";
+    // Même date de référence : le statut du lot doit dire la même chose que les baux.
+    if (refIsToday && lot.status && (lot.status === "OCCUPE") !== occupied && (lot.status === "OCCUPE" || lot.status === "VACANT")) {
+      lotStatus = `${lotStatus} (à vérifier : ${occupied ? "bail en cours" : "aucun bail en cours"})`;
+    }
     const row = ws.addRow([
       lot.building.name,
       lot.number,
       lot.lotType,
-      lease ? "Occupé" : "Vacant",
+      occupied ? "Occupé" : "Vacant",
       monthlyRent,
       rev,
       lot.marketRentValue ?? null,
       lotStatus,
     ]);
     [5, 6, 7].forEach((ci) => { row.getCell(ci).numFmt = EUR; });
-    row.getCell(4).font = { color: { argb: lease ? "FF187B46" : "FFC8302E" } };
+    row.getCell(4).font = { color: { argb: occupied ? "FF187B46" : "FFC8302E" } };
   }
+  totRev = Math.round(totRev * 100) / 100;
 
   const tRow = ws.addRow(["TOTAL", "", "", "", "", totRev, null, ""]);
   tRow.eachCell((c, ci) => { c.fill = tFill; c.font = { bold: true }; if (ci === 6) c.numFmt = EUR; });
+
+  ws.addRow([]);
+  ws.addRow([
+    `Occupation et loyer évalués au ${fmtDate(refDate)} (${refIsToday ? "date d'édition, exercice en cours" : "fin de l'exercice"}). ` +
+      "Revenus nets : factures de loyer, de régularisation et de refacturation émises sur l'exercice, " +
+      "avoirs émis déduits ; brouillons, factures annulées, quittances et dépôts de garantie exclus.",
+  ]);
 
   if (lots.length > 0) {
     ws.addConditionalFormatting({

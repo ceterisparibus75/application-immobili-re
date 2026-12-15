@@ -66,8 +66,8 @@ export const REAL_ESTATE_FIXED_ASSET_PRESETS: Record<string, FixedAssetCategoryP
   },
 };
 
-function roundCents(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+function toCents(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100);
 }
 
 function startOfMonth(date: Date): Date {
@@ -82,48 +82,72 @@ function addMonths(date: Date, months: number): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1));
 }
 
+/**
+ * Date comptable d'une dotation (A117, audit Codex) : le JOUR CIVIL de fin de
+ * période, à minuit UTC — comme une date saisie « AAAA-MM-JJ ». Le plan
+ * stocke la fin de période au dernier jour du mois à 23:59:59.999 UTC, soit
+ * le lendemain à Paris : une dotation « 31/12/2026 » était lue 01/01/2027 et
+ * refusée par un exercice clos au 31/12/2026. Minuit UTC se lit le même jour
+ * au calendrier parisien (`accounting-dates.ts`).
+ */
+export function depreciationEntryDate(periodEnd: Date): Date {
+  return new Date(Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth(), periodEnd.getUTCDate()));
+}
+
+/**
+ * Plan d'amortissement linéaire mensuel, regroupé par année civile.
+ *
+ * Calcul en CENTIMES ENTIERS (A120, audit Codex) : la dotation du mois i vaut
+ * floor(total × (i+1) / n) − floor(total × i / n). Chaque dotation est donc
+ * positive ou nulle, ne dépasse jamais la valeur restant à amortir, et la
+ * somme des dotations égale exactement la base amortissable (base − valeur
+ * résiduelle). L'ancien arrondi mensuel (1 005 € sur 600 mois : 1,68 € au lieu
+ * de 1,675 €) dépassait la base avant la fin et rendait la VNC et la dernière
+ * dotation négatives.
+ */
 export function buildLinearDepreciationSchedule(input: DepreciationScheduleInput): DepreciationScheduleLine[] {
-  const residualValue = input.residualValue ?? 0;
-  const totalDepreciable = roundCents(input.depreciableBase - residualValue);
-  if (totalDepreciable <= 0) return [];
-  if (input.durationMonths <= 0) return [];
+  const baseCents = toCents(input.depreciableBase);
+  const residualCents = toCents(input.residualValue ?? 0);
+  const totalCents = baseCents - residualCents;
+  if (totalCents <= 0) return [];
+  if (!Number.isInteger(input.durationMonths) || input.durationMonths <= 0) return [];
 
+  const months = input.durationMonths;
   const serviceStartMonth = startOfMonth(input.serviceStartDate);
-  const monthlyRaw = totalDepreciable / input.durationMonths;
-  const byYear = new Map<number, { periodStart: Date; periodEnd: Date; amount: number }>();
+  const byYear = new Map<number, { periodStart: Date; periodEnd: Date; cents: number }>();
 
-  for (let index = 0; index < input.durationMonths; index += 1) {
+  for (let index = 0; index < months; index += 1) {
     const monthStart = addMonths(serviceStartMonth, index);
     const year = monthStart.getUTCFullYear();
     const current = byYear.get(year);
     const periodStart = index === 0 ? new Date(input.serviceStartDate) : monthStart;
     const periodEnd = endOfMonth(monthStart);
-    const amount = index === input.durationMonths - 1
-      ? totalDepreciable - roundCents(monthlyRaw) * (input.durationMonths - 1)
-      : roundCents(monthlyRaw);
+    const cents = Math.floor((totalCents * (index + 1)) / months) - Math.floor((totalCents * index) / months);
 
     if (current) {
       current.periodEnd = periodEnd;
-      current.amount += amount;
+      current.cents += cents;
     } else {
-      byYear.set(year, { periodStart, periodEnd, amount });
+      byYear.set(year, { periodStart, periodEnd, cents });
     }
   }
 
-  let accumulated = 0;
+  let accumulatedCents = 0;
   return [...byYear.entries()]
     .sort(([a], [b]) => a - b)
     .map(([fiscalYear, line], index, lines) => {
+      const remainingCents = totalCents - accumulatedCents;
       const isLast = index === lines.length - 1;
-      const amount = isLast ? roundCents(totalDepreciable - accumulated) : roundCents(line.amount);
-      accumulated = roundCents(accumulated + amount);
+      // Plafond : jamais plus que le reste à amortir ; la dernière absorbe le reliquat.
+      const cents = isLast ? remainingCents : Math.min(line.cents, remainingCents);
+      accumulatedCents += cents;
       return {
         fiscalYear,
         periodStart: line.periodStart,
         periodEnd: line.periodEnd,
-        amount,
-        accumulatedAmount: accumulated,
-        netBookValue: roundCents(input.depreciableBase - accumulated),
+        amount: cents / 100,
+        accumulatedAmount: accumulatedCents / 100,
+        netBookValue: (baseCents - accumulatedCents) / 100,
       };
     });
 }

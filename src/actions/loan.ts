@@ -22,5 +22,6 @@ export {
   regenerateAmortizationTable,
   upsertBudgetLine,
   addLoanMovement,
+  updateLoanMovement,
   deleteLoanMovement,
 } from "@/actions/loan-mutations";

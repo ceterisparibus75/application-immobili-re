@@ -4,6 +4,7 @@ import { jsonrepair } from "jsonrepair";
 import { prisma } from "@/lib/prisma";
 import { logAiCall } from "@/lib/ai-logger";
 import { withRetry } from "@/lib/retryable";
+import { monthlyEquivalent } from "@/lib/lease-periodicity";
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 
@@ -157,7 +158,7 @@ export async function collectTenantPaymentData(
       tenantName,
       leaseId: lease.id,
       lotLabel,
-      monthlyRent: lease.currentRentHT ?? lease.baseRentHT,
+      monthlyRent: monthlyEquivalent(lease.currentRentHT ?? lease.baseRentHT, lease.paymentFrequency),
       paymentHistory,
       currentDebt: Math.round(currentDebt * 100) / 100,
       leaseStartDate: lease.startDate.toISOString().split("T")[0],

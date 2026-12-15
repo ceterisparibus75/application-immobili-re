@@ -127,7 +127,10 @@ interface BankFlow {
   transactionDate: string;
   label: string;
   reference: string | null;
+  /** Part du virement revenant à ce locataire (règle du 17/12/2026). */
   transactionAmount: number;
+  /** Montant total du virement, quand il est réparti entre plusieurs locataires. */
+  fullTransactionAmount?: number;
   invoiceNumbers: string[];
   adjustmentLabels: string[];
 }
@@ -373,9 +376,10 @@ function buildMovements(
     // virement (une ligne par BankTransaction, cf. bankFlows).
   }
 
-  // Flux bancaires reçus : une ligne par virement, au montant total réellement
-  // encaissé (pas de fractionnement par facture). Les factures couvertes sont
-  // listées dans le libellé pour la traçabilité.
+  // Flux bancaires reçus : une ligne par virement, à la part revenant à ce
+  // locataire (pas de fractionnement par facture ; un virement réparti entre
+  // plusieurs locataires n'est compté que pour sa part — règle du 17/12/2026).
+  // Les factures couvertes sont listées dans le libellé pour la traçabilité.
   for (const flow of bankFlows) {
     const covers = [
       ...flow.invoiceNumbers,
@@ -383,9 +387,13 @@ function buildMovements(
     ];
     const coversTag = covers.length ? ` (règle ${covers.join(", ")})` : "";
     const refBits = flow.reference ? ` — Réf: ${flow.reference}` : "";
+    const partBits =
+      typeof flow.fullTransactionAmount === "number" && Math.abs(flow.fullTransactionAmount - flow.transactionAmount) > 0.005
+        ? ` — part d'un virement de ${flow.fullTransactionAmount.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })}`
+        : "";
     movements.push({
       date: flow.transactionDate,
-      label: `Virement ${flow.label}${refBits}${coversTag}`,
+      label: `Virement ${flow.label}${refBits}${coversTag}${partBits}`,
       type: "credit",
       amount: flow.transactionAmount,
       kind: "payment",

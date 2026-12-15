@@ -4,6 +4,7 @@ import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
+import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -16,6 +17,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const now = new Date();
+
+    // Sorties programmées (A77) : résiliation effective le jour de la sortie
+    // (bail « Résilié », lots libérés), src/lib/lease-exit-finalize.ts.
+    const scheduledExits = await finalizeDueScheduledExits(now);
+    if (scheduledExits.errors.length > 0) {
+      console.error("[cron/lease-alerts] sorties programmées", scheduledExits.errors);
+    }
 
     // Transferts de bail arrivés à leur date d'effet (A88) : le cessionnaire
     // devient le titulaire courant du bail.
@@ -164,6 +172,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      scheduledExitsFinalized: scheduledExits.finalized,
       expiringLeases,
       expiringDiagnostics: expiringDiagnostics.length,
       notificationsCreated,

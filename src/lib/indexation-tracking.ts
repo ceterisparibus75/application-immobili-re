@@ -54,6 +54,8 @@ export {
   type IndexationCategory,
 } from "@/lib/indexation-labels";
 
+import { periodsPerYear } from "@/lib/lease-periodicity";
+
 const DAY_MS = 86_400_000;
 const YEAR_MS = 365.25 * DAY_MS;
 const round2 = (n: number) => Math.round(Number((n * 100).toFixed(6))) / 100;
@@ -62,19 +64,8 @@ type IndexRow = { quarter: number; year: number; value: number; releasedAt?: Dat
 
 // ── Périodicité ─────────────────────────────────────────────────────────────
 
-/** Nombre d'échéances de loyer par an (`Lease.paymentFrequency` ; le loyer HT est exprimé par échéance). */
-export function periodsPerYear(paymentFrequency: string | null | undefined): number {
-  switch (paymentFrequency) {
-    case "TRIMESTRIEL":
-      return 4;
-    case "SEMESTRIEL":
-      return 2;
-    case "ANNUEL":
-      return 1;
-    default:
-      return 12;
-  }
-}
+/** Nombre d'échéances de loyer par an : règle unique de `src/lib/lease-periodicity.ts`. */
+export { periodsPerYear };
 
 
 // ── Année de l'indice applicable (même règle que computeRevisionProposal) ──

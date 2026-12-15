@@ -15,6 +15,12 @@ import {
 } from "@/lib/action-society";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@/generated/prisma/client";
+import { assertBalancedEntry, JournalBalanceError } from "@/lib/journal-balance";
+import { signedCustomerInvoiceVat, VAT_DOCUMENT_INVOICE_WHERE } from "@/lib/vat-documents";
+import {
+  findOverlappingVatLiquidation,
+  VAT_LIQUIDATION_REFERENCE_PREFIX,
+} from "@/lib/vat-liquidation-periods";
 
 export type VatAccountRow = {
   accountId: string;
@@ -72,8 +78,11 @@ function getVatKind(code: string): VatAccountRow["kind"] {
 }
 
 function buildVatPeriodReference(filters: { dateFrom?: string; dateTo?: string }): string {
-  return `vat-liquidation:${filters.dateFrom ?? "start"}:${filters.dateTo ?? "end"}`;
+  return `${VAT_LIQUIDATION_REFERENCE_PREFIX}${filters.dateFrom ?? "start"}:${filters.dateTo ?? "end"}`;
 }
+
+/** Liquidation refusée : message en français renvoyé tel quel à l'utilisateur. */
+class VatLiquidationRefusedError extends Error {}
 
 async function ensureVatAccount(
   tx: VatAccountingClient,
@@ -133,13 +142,15 @@ export async function getVatControl(
           account: { select: { id: true, code: true, label: true } },
         },
       }),
+      // Quittances exclues (reçus sans TVA propre, A40) ; avoirs en négatif.
       prisma.invoice.findMany({
         where: {
           societyId,
           status: { notIn: ["BROUILLON", "ANNULEE"] },
+          ...VAT_DOCUMENT_INVOICE_WHERE,
           ...(invoiceDateFilter ? { issueDate: invoiceDateFilter } : {}),
         },
-        select: { totalVAT: true },
+        select: { totalVAT: true, totalTTC: true, invoiceType: true },
       }),
       prisma.supplierInvoice.aggregate({
         where: {
@@ -186,7 +197,7 @@ export async function getVatControl(
         .reduce((sum, account) => sum - account.balance, 0)
     );
     const customerVat = roundCents(
-      customerInvoices.reduce((sum, invoice) => sum + invoice.totalVAT, 0)
+      customerInvoices.reduce((sum, invoice) => sum + signedCustomerInvoiceVat(invoice), 0)
     );
     const supplierVatAmount = roundCents(supplierVat._sum.amountVAT ?? 0);
 
@@ -272,11 +283,33 @@ export async function liquidateVatPeriod(
     }
 
     const entry = await prisma.$transaction(async (tx) => {
+      // Verrou de la société : deux liquidations simultanées de la même société
+      // se sérialisent ; le contrôle de chevauchement ci-dessous voit toujours
+      // la liquidation que l'autre vient de créer (A39).
+      await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR UPDATE`;
+
       const duplicate = await tx.journalEntry.findFirst({
         where: { societyId, reference },
         select: { id: true },
       });
       if (duplicate) return { id: duplicate.id, alreadyExists: true };
+
+      // Une période ne se liquide qu'une fois : janvier puis le 1er trimestre
+      // liquidaient deux fois la TVA de janvier (getVatControl écarte les
+      // écritures de liquidation déjà passées).
+      const previous = await tx.journalEntry.findMany({
+        where: { societyId, reference: { startsWith: VAT_LIQUIDATION_REFERENCE_PREFIX } },
+        select: { reference: true },
+      });
+      const conflict = findOverlappingVatLiquidation(
+        filters,
+        previous.map((item) => item.reference ?? "")
+      );
+      if (conflict) {
+        throw new VatLiquidationRefusedError(
+          `Impossible de liquider la TVA : la période chevauche la liquidation déjà passée ${conflict.label}.`
+        );
+      }
 
       const debit = roundCents(vatAccountLines.reduce((sum, line) => sum + line.debit, 0));
       const credit = roundCents(vatAccountLines.reduce((sum, line) => sum + line.credit, 0));
@@ -309,7 +342,8 @@ export async function liquidateVatPeriod(
       const now = new Date();
       // L'écriture OD de liquidation TVA est auto-validée : les écarts
       // comptable/business ont déjà été contrôlés (hasDiscrepancy) et
-      // l'équilibre débit=crédit est garanti par la construction des lignes.
+      // l'équilibre est vérifié par le contrôle unique.
+      assertBalancedEntry(lines);
       const created = await tx.journalEntry.create({
         data: {
           societyId,
@@ -359,6 +393,9 @@ export async function liquidateVatPeriod(
       return { success: false, error: error.message };
     }
     if (error instanceof ClosedFiscalYearError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof VatLiquidationRefusedError || error instanceof JournalBalanceError) {
       return { success: false, error: error.message };
     }
     console.error("[liquidateVatPeriod]", error);

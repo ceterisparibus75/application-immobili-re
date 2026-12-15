@@ -18,6 +18,15 @@ import {
 import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import {
+  INITIAL_ROOM_NAMES,
+  blankRooms,
+  hasRoomEntry,
+  mergeTemplateRooms,
+  templateRoomNames,
+  type InspectionRoomDraft,
+} from "@/lib/inspection-room-template";
 
 const TYPE_OPTIONS = [
   { value: "ENTREE", label: "État des lieux d'entrée" },
@@ -31,96 +40,7 @@ const CONDITION_OPTIONS = [
   { value: "TRES_DEGRADE", label: "Très dégradé" },
 ];
 
-/** Modèles de pièces par type de bail */
-const ROOM_TEMPLATES: Record<string, string[]> = {
-  HABITATION: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine", "Chambre 1",
-    "Salle de bain", "WC", "Balcon / Terrasse", "Cave / Parking",
-  ],
-  MEUBLE: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine équipée", "Chambre 1",
-    "Salle de bain", "WC", "Balcon / Terrasse",
-  ],
-  ETUDIANT: [
-    "Entrée", "Pièce principale", "Cuisine / Kitchenette",
-    "Salle d'eau", "WC",
-  ],
-  MOBILITE: [
-    "Entrée", "Pièce principale", "Cuisine / Kitchenette",
-    "Salle d'eau", "WC",
-  ],
-  COLOCATION: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine", "Chambre 1",
-    "Chambre 2", "Salle de bain", "WC", "Balcon / Terrasse",
-  ],
-  SAISONNIER: [
-    "Entrée", "Séjour", "Cuisine", "Chambre 1",
-    "Salle de bain", "Extérieur",
-  ],
-  LOGEMENT_FONCTION: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine", "Chambre 1",
-    "Salle de bain", "WC",
-  ],
-  ANAH: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine", "Chambre 1",
-    "Salle de bain", "WC", "Parties communes",
-  ],
-  CIVIL: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine", "Chambre 1",
-    "Salle de bain", "WC",
-  ],
-  GLISSANT: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine", "Chambre 1",
-    "Salle de bain", "WC",
-  ],
-  SOUS_LOCATION: [
-    "Entrée / Couloir", "Pièce principale", "Cuisine",
-    "Salle de bain", "WC",
-  ],
-  COMMERCIAL_369: [
-    "Accueil / Réception", "Bureau principal", "Salle de réunion",
-    "Sanitaires", "Local technique", "Réserve / Stockage",
-    "Parking", "Façade / Vitrine",
-  ],
-  DEROGATOIRE: [
-    "Espace principal", "Sanitaires", "Réserve",
-  ],
-  PRECAIRE: [
-    "Espace principal", "Sanitaires",
-  ],
-  BAIL_PROFESSIONNEL: [
-    "Accueil", "Bureau 1", "Bureau 2", "Salle de réunion",
-    "Sanitaires", "Cuisine / Office", "Local technique",
-  ],
-  MIXTE: [
-    "Entrée commune", "Espace professionnel", "Salon / Séjour",
-    "Cuisine", "Chambre", "Salle de bain", "WC",
-  ],
-  EMPHYTEOTIQUE: [
-    "Terrain / Parcelle", "Bâtiment principal", "Annexes",
-  ],
-  CONSTRUCTION: [
-    "Terrain / Parcelle", "Bâtiment principal", "Annexes",
-  ],
-  REHABILITATION: [
-    "Entrée / Couloir", "Pièce principale", "Cuisine",
-    "Salle de bain", "WC", "Parties communes",
-  ],
-  BRS: [
-    "Entrée / Couloir", "Salon / Séjour", "Cuisine", "Chambre 1",
-    "Salle de bain", "WC",
-  ],
-  RURAL: [
-    "Habitation — Entrée", "Habitation — Cuisine", "Habitation — Séjour",
-    "Habitation — Chambre", "Habitation — Sanitaires",
-    "Bâtiment agricole 1", "Bâtiment agricole 2",
-    "Terrain / Parcelle",
-  ],
-};
-
-const DEFAULT_ROOMS = ["Entrée / Couloir", "Pièce principale"];
-
-type Room = { name: string; condition: string; notes: string };
+type Room = InspectionRoomDraft;
 
 export default function NouvelleInspectionPage() {
   const router = useRouter();
@@ -129,11 +49,12 @@ export default function NouvelleInspectionPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [leaseType, setLeaseType] = useState<string | null>(null);
-  const [rooms, setRooms] = useState<Room[]>([
-    { name: "Entrée / Couloir", condition: "BON", notes: "" },
-    { name: "Salon", condition: "BON", notes: "" },
-  ]);
+  const confirm = useConfirm();
+  const [rooms, setRooms] = useState<Room[]>(() => blankRooms(INITIAL_ROOM_NAMES));
   const [templateApplied, setTemplateApplied] = useState(false);
+  // Saisie commencée (observation, état modifié, pièce ajoutée ou retirée) :
+  // le modèle ne remplace plus les pièces sans le demander.
+  const entryStarted = hasRoomEntry(rooms, INITIAL_ROOM_NAMES);
 
   useEffect(() => {
     async function fetchLeaseType() {
@@ -148,9 +69,25 @@ export default function NouvelleInspectionPage() {
     void fetchLeaseType();
   }, [params.id]);
 
-  function applyTemplate() {
-    const template = ROOM_TEMPLATES[leaseType ?? ""] ?? DEFAULT_ROOMS;
-    setRooms(template.map((name) => ({ name, condition: "BON", notes: "" })));
+  /** Remplace les pièces par celles du modèle ; confirmation si une saisie existe. */
+  async function replaceWithTemplate() {
+    if (entryStarted) {
+      const ok = await confirm({
+        title: "Remplacer les pièces par le modèle ?",
+        description:
+          "Les observations, les états saisis et les pièces ajoutées seront perdus. Pour les garder, choisissez « Ajouter les pièces manquantes du modèle ».",
+        confirmLabel: "Remplacer",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    setRooms(blankRooms(templateRoomNames(leaseType)));
+    setTemplateApplied(true);
+  }
+
+  /** Ajoute les pièces du modèle encore absentes, sans toucher à la saisie. */
+  function addMissingTemplateRooms() {
+    setRooms((current) => mergeTemplateRooms(current, templateRoomNames(leaseType)));
     setTemplateApplied(true);
   }
 
@@ -217,7 +154,7 @@ export default function NouvelleInspectionPage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div className="rounded-md bg-danger-soft border border-danger-border p-3 text-sm text-danger">
           {error}
         </div>
       )}
@@ -282,9 +219,16 @@ export default function NouvelleInspectionPage() {
                 </CardDescription>
               </div>
               {leaseType && !templateApplied && (
-                <Button type="button" variant="outline" size="sm" onClick={applyTemplate}>
-                  Appliquer le modèle
-                </Button>
+                <div className="flex flex-wrap justify-end gap-2">
+                  {entryStarted && (
+                    <Button type="button" variant="outline" size="sm" onClick={addMissingTemplateRooms}>
+                      Ajouter les pièces manquantes du modèle
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" onClick={() => void replaceWithTemplate()}>
+                    {entryStarted ? "Remplacer par le modèle" : "Appliquer le modèle"}
+                  </Button>
+                </div>
               )}
             </div>
           </CardHeader>

@@ -63,7 +63,7 @@ describe("merge actions", () => {
     expect(revalidatePath).toHaveBeenCalledWith(`/patrimoine/immeubles/${TARGET_ID}`);
   });
 
-  it("fusionne deux locataires après suppression du portail source", async () => {
+  it("fusionne deux locataires sans toucher au portail hors de la transaction", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
     prismaMock.tenant.findFirst
       .mockResolvedValueOnce({
@@ -82,9 +82,7 @@ describe("merge actions", () => {
     const result = await mergeTenants(SOCIETY_ID, SOURCE_ID, TARGET_ID);
 
     expect(result).toEqual({ success: true });
-    expect(prismaMock.tenantPortalAccess.deleteMany).toHaveBeenCalledWith({
-      where: { tenantId: SOURCE_ID },
-    });
+    expect(prismaMock.tenantPortalAccess.deleteMany).not.toHaveBeenCalled();
     expect(prismaMock.$transaction).toHaveBeenCalled();
     expect(createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -41,6 +41,7 @@ import { toast } from "sonner";
 import { checkNumberFields, numberOrNull } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { parseSupplierInvoiceAnalyzeResponse } from "@/lib/supplier-invoice-analysis";
+import { isSupplierInvoiceFinanciallyEditable, SUPPLIER_INVOICE_LOCKED_MESSAGE } from "@/lib/supplier-invoice-editing";
 
 interface Building {
   id: string;
@@ -147,6 +148,9 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   const [analyzing, startAnalyze] = useTransition();
 
   const isReadonly = invoice.status === "PAID" || invoice.status === "ARCHIVED";
+  // Facture validée : montants, fournisseur, date, compte, catégorie et immeuble
+  // verrouillés (la charge et l'écriture d'achat sont passées) — A64.
+  const isFinanciallyLocked = !isSupplierInvoiceFinanciallyEditable(invoice.status);
   const isAI = (invoice.aiConfidence ?? 0) > 0.3;
   const aiFailed = invoice.aiStatus === "error" || (invoice.aiStatus === "done" && (invoice.aiConfidence ?? 0) === 0);
   const aiPending = invoice.aiStatus === "pending";
@@ -192,7 +196,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   const isFixedAssetAccount = selectedAccountingAccount?.code.startsWith("2") ?? false;
 
   function handleSave() {
-    const numberError = checkNumberFields([
+    const numberError = isFinanciallyLocked ? null : checkNumberFields([
       { id: "amountHT", label: "Montant HT", value: amountHT, min: 0 },
       { id: "vatRate", label: "TVA (%)", value: vatRate, min: 0, max: 100 },
       { id: "amountTTC", label: "Montant TTC", value: amountTTC, min: 0 },
@@ -203,23 +207,23 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
     startSave(async () => {
       const result = await updateSupplierInvoiceData(societyId, {
         id: invoice.id,
-        supplierName: supplierName || null,
+        supplierName: isFinanciallyLocked ? undefined : supplierName || null,
         supplierIban: editIban && supplierIban ? supplierIban : undefined,
         supplierBic: supplierBic || null,
         invoiceNumber: invoiceNumber || null,
-        invoiceDate: invoiceDate || null,
+        invoiceDate: isFinanciallyLocked ? undefined : invoiceDate || null,
         dueDate: dueDate || null,
-        amountHT: numberOrNull(amountHT),
-        amountVAT: amountVAT ? parseFloat(amountVAT) : null,
-        amountTTC: numberOrNull(amountTTC),
-        vatRate: numberOrNull(vatRate),
+        amountHT: isFinanciallyLocked ? undefined : numberOrNull(amountHT),
+        amountVAT: isFinanciallyLocked ? undefined : amountVAT ? parseFloat(amountVAT) : null,
+        amountTTC: isFinanciallyLocked ? undefined : numberOrNull(amountTTC),
+        vatRate: isFinanciallyLocked ? undefined : numberOrNull(vatRate),
         description: description || null,
         periodStart: periodStart || null,
         periodEnd: periodEnd || null,
-        buildingId: buildingId || null,
-        categoryId: categoryId || null,
+        buildingId: isFinanciallyLocked ? undefined : buildingId || null,
+        categoryId: isFinanciallyLocked ? undefined : categoryId || null,
         tenantId: tenantId || null,
-        accountingAccountId: accountingAccountId || null,
+        accountingAccountId: isFinanciallyLocked ? undefined : accountingAccountId || null,
         leaseId: leaseId || null,
       });
       if (result.success) {
@@ -360,7 +364,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   : "Analyse IA échouée ou sans données exploitables"}
               </span>
             </div>
-            {!isReadonly && (
+            {!isReadonly && !isFinanciallyLocked && (
               <Button
                 type="button"
                 variant="outline"
@@ -380,6 +384,13 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
           </div>
         )}
 
+        {isFinanciallyLocked && !isReadonly && (
+          <div role="note" className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{SUPPLIER_INVOICE_LOCKED_MESSAGE}</span>
+          </div>
+        )}
+
         {/* Infos fournisseur */}
         <Card>
           <CardHeader className="pb-3">
@@ -395,7 +406,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 id="supplierName"
                 value={supplierName}
                 onChange={(e) => setSupplierName(e.target.value)}
-                disabled={isReadonly}
+                disabled={isReadonly || isFinanciallyLocked}
                 placeholder="SARL Dupont Plomberie"
                 className="mt-1 h-8 text-sm"
               />
@@ -485,7 +496,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   type="date"
                   value={invoiceDate}
                   onChange={(e) => setInvoiceDate(e.target.value)}
-                  disabled={isReadonly}
+                  disabled={isReadonly || isFinanciallyLocked}
                   className="mt-1 h-8 text-sm"
                 />
               </div>
@@ -515,7 +526,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   aria-describedby={amountErrorField === "amountHT" ? "supplier-amount-error" : undefined}
                   value={amountHT}
                   onChange={(e) => setAmountHT(e.target.value)}
-                  disabled={isReadonly}
+                  disabled={isReadonly || isFinanciallyLocked}
                   placeholder="0,00"
                   className="mt-1 h-8 text-sm"
                 />
@@ -531,7 +542,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   aria-describedby={amountErrorField === "vatRate" ? "supplier-amount-error" : undefined}
                   value={vatRate}
                   onChange={(e) => setVatRate(e.target.value)}
-                  disabled={isReadonly}
+                  disabled={isReadonly || isFinanciallyLocked}
                   placeholder="20"
                   className="mt-1 h-8 text-sm"
                 />
@@ -547,7 +558,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   aria-describedby={amountErrorField === "amountTTC" ? "supplier-amount-error" : undefined}
                   value={amountTTC}
                   onChange={(e) => setAmountTTC(e.target.value)}
-                  disabled={isReadonly}
+                  disabled={isReadonly || isFinanciallyLocked}
                   placeholder="0,00"
                   className="mt-1 h-8 text-sm font-semibold"
                 />
@@ -614,7 +625,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   setBuildingId(e.target.value);
                   setCategoryId("");
                 }}
-                disabled={isReadonly}
+                disabled={isReadonly || isFinanciallyLocked}
                 options={buildings.map((b) => ({ value: b.id, label: b.name }))}
                 placeholder="Sélectionner un immeuble"
                 className="mt-1 h-8 text-sm"
@@ -640,7 +651,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 id="accountingAccountId"
                 value={accountingAccountId}
                 onChange={(e) => setAccountingAccountId(e.target.value)}
-                disabled={isReadonly}
+                disabled={isReadonly || isFinanciallyLocked}
                 options={accountingAccounts.map((a) => ({
                   value: a.id,
                   label: `${a.code} — ${a.label}`,
@@ -676,7 +687,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 id="categoryId"
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                disabled={isReadonly}
+                disabled={isReadonly || isFinanciallyLocked}
                 options={filteredCategories.map((c) => ({
                   value: c.id,
                   label: `${c.name} (${c.nature})`,
@@ -712,7 +723,8 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
             <div className="flex gap-2">
               <Button
                 onClick={handleValidate}
-                disabled={validating}
+                disabled={validating || analyzing}
+                title={analyzing ? "Analyse IA en cours : attendez la fin avant de valider" : undefined}
                 className="flex-1 gap-1.5 bg-success hover:bg-success/90 text-success-foreground"
               >
                 {validating ? (

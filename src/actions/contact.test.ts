@@ -116,6 +116,18 @@ describe("updateContact", () => {
     expect(result.error).toMatch(/introuvable/);
   });
 
+  it("A59 — une modification sans courriel garde le courriel ; null le retire", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+    prismaMock.contact.update.mockResolvedValue(buildContact() as never);
+
+    await updateContact(SOCIETY_ID, { id: CONTACT_ID, name: "Nouveau nom" });
+    expect(prismaMock.contact.update.mock.calls[0][0].data).not.toHaveProperty("email");
+
+    await updateContact(SOCIETY_ID, { id: CONTACT_ID, email: null });
+    expect(prismaMock.contact.update.mock.calls[1][0].data).toHaveProperty("email", null);
+  });
+
   it("met à jour le contact avec succès", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);

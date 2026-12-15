@@ -19,6 +19,7 @@ vi.mock("@/lib/plan-limits", async (importOriginal) => {
 import { prismaMock } from "@/test/mocks/prisma";
 import {
   checkLotLimit,
+  getLotQuota,
   checkUserLimit,
   checkSocietyLimit,
   checkSubscriptionActive,
@@ -700,5 +701,84 @@ describe("checkSignatureFeature — getSocietyPlan Stripe branches manquantes", 
     expect(prismaMock.subscription.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ trialUsed: true }) })
     );
+  });
+});
+
+describe("getLotQuota — places restantes (A86)", () => {
+  beforeEach(() => {
+    prismaMock.subscription.findUnique.mockResolvedValue(makeSubscription());
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+  });
+
+  it("Starter, 19 lots existants : 1 place restante sur 20", async () => {
+    prismaMock.lot.count.mockResolvedValue(19);
+    expect(await getLotQuota(SOCIETY_ID)).toEqual({ limited: true, maxLots: 20, planName: "Starter", used: 19, remaining: 1 });
+  });
+
+  it("au-delà du plafond : 0 place, jamais négatif", async () => {
+    prismaMock.lot.count.mockResolvedValue(22);
+    expect(await getLotQuota(SOCIETY_ID)).toMatchObject({ remaining: 0, used: 22 });
+  });
+
+  it("plan illimité : aucun plafond", async () => {
+    prismaMock.subscription.findUnique.mockResolvedValue(makeSubscription({ planId: "ENTERPRISE" }));
+    expect(await getLotQuota(SOCIETY_ID)).toEqual({ limited: false });
+  });
+});
+
+describe("checkSubscriptionActive — essai expiré couvert par le groupe (A87)", () => {
+  const expiredTrial = () => makeSubscription({ status: "TRIALING", trialEnd: new Date(Date.now() - 60_000) });
+
+  it("une société dont l'essai vient d'expirer, couverte par l'abonnement d'une société sœur, est active dès le premier contrôle", async () => {
+    prismaMock.subscription.findUnique.mockResolvedValue(expiredTrial());
+    // Pas d'administrateur commun : la couverture vient du même propriétaire (groupe).
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+    prismaMock.society.findUnique.mockResolvedValue({ proprietaireId: "prop-1" } as never);
+    prismaMock.society.findMany
+      .mockResolvedValueOnce([{ id: SOCIETY_ID }, { id: "soc-soeur" }] as never) // sociétés du groupe
+      .mockResolvedValueOnce([
+        { id: "soc-soeur", createdAt: new Date("2025-01-01") },
+        { id: SOCIETY_ID, createdAt: new Date("2025-06-01") },
+      ] as never);
+    prismaMock.subscription.findMany.mockResolvedValue([{ societyId: "soc-soeur", planId: "PRO" }] as never);
+
+    const result = await checkSubscriptionActive(SOCIETY_ID);
+
+    expect(result).toEqual({ active: true, status: "ACTIVE" });
+    // L'essai n'est pas basculé en CANCELED quand une couverture existe.
+    expect(prismaMock.subscription.update).not.toHaveBeenCalled();
+  });
+
+  it("sans couverture, l'essai expiré bascule en CANCELED", async () => {
+    prismaMock.subscription.findUnique.mockResolvedValue(expiredTrial());
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+    prismaMock.society.findUnique.mockResolvedValue({ proprietaireId: null } as never);
+    prismaMock.subscription.findMany.mockResolvedValue([] as never);
+    prismaMock.subscription.update.mockResolvedValue(makeSubscription({ status: "CANCELED" }));
+
+    const result = await checkSubscriptionActive(SOCIETY_ID);
+
+    expect(result.status).toBe("TRIAL_EXPIRED");
+    expect(prismaMock.subscription.update).toHaveBeenCalledWith({ where: { id: "sub-1" }, data: { status: "CANCELED" } });
+  });
+
+  it("couverture hors quota : essai clos et message de plafond de sociétés", async () => {
+    prismaMock.subscription.findUnique.mockResolvedValue(expiredTrial());
+    prismaMock.userSociety.findMany
+      .mockResolvedValueOnce([{ userId: USER_ID }] as never)
+      .mockResolvedValueOnce([{ societyId: SOCIETY_ID }, { societyId: "soc-paying" }] as never);
+    prismaMock.society.findUnique.mockResolvedValue({ proprietaireId: null } as never);
+    prismaMock.subscription.findMany.mockResolvedValue([{ societyId: "soc-paying", planId: "STARTER" }] as never);
+    prismaMock.society.findMany.mockResolvedValue([
+      { id: "soc-paying", createdAt: new Date("2025-01-01") },
+      { id: SOCIETY_ID, createdAt: new Date("2025-06-01") },
+    ] as never);
+    prismaMock.subscription.update.mockResolvedValue(makeSubscription({ status: "CANCELED" }));
+
+    const result = await checkSubscriptionActive(SOCIETY_ID);
+
+    expect(result.status).toBe("OVER_LIMIT");
+    expect(result.message).toContain("Starter");
+    expect(prismaMock.subscription.update).toHaveBeenCalled();
   });
 });

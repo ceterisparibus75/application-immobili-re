@@ -24,11 +24,28 @@ const mockLease = (id: string, tenantFirstName: string, tenantLastName: string, 
     lastName: tenantLastName,
     companyName: null,
   },
+  status: "EN_COURS",
+  startDate: new Date(2023, 0, 1),
+  entryDate: null,
+  endDate: null,
+  exitDate: null,
   lot: { number: lotNumber },
-  chargeProvisions: [
-    { monthlyAmount: monthly, startDate: new Date("2024-01-01"), endDate: null, isActive: true },
-  ],
+  // Paramètre du bail (provision mensuelle) : n'est PLUS la source des provisions affichées.
+  monthly,
+  chargeProvisions: [{ label: "Provision sur charges" }],
 });
+
+/** Appels de loyer émis : une facture par mois avec sa ligne de provision. */
+const monthlyCalls = (leaseId: string, provision: number, months = 12, year = 2024) =>
+  Array.from({ length: months }, (_, m) => ({
+    leaseId,
+    periodStart: new Date(year, m, 1),
+    periodEnd: new Date(year, m + 1, 0),
+    lines: [
+      { label: `Loyer A01 — mois ${m + 1}`, totalHT: 800 },
+      { label: `Provision sur charges — mois ${m + 1}`, totalHT: provision },
+    ],
+  }));
 
 describe("getTenantChargeDetail", () => {
   beforeEach(() => {
@@ -50,12 +67,13 @@ describe("getTenantChargeDetail", () => {
     if (result.success) expect(result.data).toHaveLength(0);
   });
 
-  it("retourne les provisions annuelles par locataire", async () => {
+  it("retourne les provisions appelées par locataire (lignes des appels émis)", async () => {
     prismaMock.lease.findMany.mockResolvedValue([
       mockLease("l1", "Jean", "Dupont", "A01", 100),
       mockLease("l2", "Marie", "Martin", "A02", 50),
     ] as never);
     prismaMock.chargeRegularization.findMany.mockResolvedValue([]);
+    prismaMock.invoice.findMany.mockResolvedValue([...monthlyCalls("l1", 100), ...monthlyCalls("l2", 50)] as never);
 
     const result = await getTenantChargeDetail("soc-1", "building-1", 2024);
     expect(result.success).toBe(true);
@@ -98,6 +116,11 @@ describe("getTenantChargeDetail", () => {
         id: "l1",
         tenantId: "tenant-l1",
         tenant: { id: "tenant-l1", entityType: "PERSONNE_MORALE", firstName: null, lastName: null, companyName: "SARL Immoval" },
+        status: "EN_COURS",
+        startDate: new Date(2023, 0, 1),
+        entryDate: null,
+        endDate: null,
+        exitDate: null,
         lot: { number: "B01" },
         chargeProvisions: [],
       },
@@ -109,5 +132,51 @@ describe("getTenantChargeDetail", () => {
     if (result.success) {
       expect(result.data?.[0]?.tenantName).toBe("SARL Immoval");
     }
+  });
+
+  it("A98 — décompte finalisé (900 € appelés) : ses montants, pas les 1 200 € du bail", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([mockLease("l1", "Jean", "Dupont", "A01", 100)] as never);
+    prismaMock.chargeRegularization.findMany.mockResolvedValue([
+      { leaseId: "l1", fiscalYear: 2024, totalCharges: 1100, totalProvisions: 900, balance: 200, isFinalized: true },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue(monthlyCalls("l1", 100) as never);
+
+    const result = await getTenantChargeDetail("soc-1", "building-1", 2024);
+    expect(result.data?.[0]).toMatchObject({ totalProvisions: 900, totalChargesAllocated: 1100, balance: 200 });
+  });
+
+  it("A143 — période finalisée (900 € de provisions, 1 050 € de charges, 150 € dus) : provisions, charges et solde viennent tous du décompte", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([mockLease("l1", "Jean", "Dupont", "A01", 100)] as never);
+    prismaMock.chargeRegularization.findMany.mockResolvedValue([
+      { leaseId: "l1", fiscalYear: 2024, totalCharges: 1050, totalProvisions: 900, balance: 150, isFinalized: true },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue(monthlyCalls("l1", 100) as never);
+
+    const result = await getTenantChargeDetail("soc-1", "building-1", 2024);
+    const row = result.data?.[0];
+    expect(row).toMatchObject({ totalProvisions: 900, totalChargesAllocated: 1050, balance: 150, regularizationIsFinalized: true });
+    expect(row!.totalChargesAllocated - row!.totalProvisions).toBe(row!.balance);
+  });
+
+  it("A98 — sans décompte finalisé : provisions réellement appelées (9 appels de 100 €), solde du décompte provisoire recalculé", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([mockLease("l1", "Jean", "Dupont", "A01", 100)] as never);
+    prismaMock.chargeRegularization.findMany.mockResolvedValue([
+      { leaseId: "l1", fiscalYear: 2024, totalCharges: 1100, totalProvisions: 1200, balance: -100, isFinalized: false },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue(monthlyCalls("l1", 100, 9) as never);
+
+    const result = await getTenantChargeDetail("soc-1", "building-1", 2024);
+    expect(result.data?.[0]).toMatchObject({ totalProvisions: 900, totalChargesAllocated: 1100, balance: 200 });
+  });
+
+  it("A142 — bail résilié le 30/06/2025, provision restée active : absent du détail 2026", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      { ...mockLease("l1", "Jean", "Dupont", "A01", 100), status: "RESILIE", exitDate: new Date(2025, 5, 30) },
+    ] as never);
+    prismaMock.chargeRegularization.findMany.mockResolvedValue([]);
+    prismaMock.invoice.findMany.mockResolvedValue(monthlyCalls("l1", 100, 12, 2026) as never);
+
+    const result = await getTenantChargeDetail("soc-1", "building-1", 2026);
+    expect(result.data).toEqual([]);
   });
 });
