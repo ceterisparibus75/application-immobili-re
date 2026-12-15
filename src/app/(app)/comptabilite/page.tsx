@@ -129,6 +129,8 @@ export default async function ComptabilitePage() {
   // ADMIN_SOCIETE+ : accès aux outils de rattrapage comptable
   const effectivePerms = await getEffectivePermissions(session.user.id, societyId);
   const isAdmin = effectivePerms ? hasMinRole(effectivePerms.role, "ADMIN_SOCIETE") : false;
+  // Le comptable accède au seul reclassement des produits par nature.
+  const isComptable = effectivePerms?.role === "COMPTABLE";
 
   const quickActions = [
     { href: "/comptabilite/nouvelle-ecriture", icon: PenLine, label: "Saisir une écriture", color: "text-blue-600" },
@@ -418,8 +420,10 @@ export default async function ComptabilitePage() {
         </Card>
       )}
 
-      {/* Outils admin — réservés aux ADMIN_SOCIETE+ */}
-      {isAdmin && <BackfillAdminTools societyId={societyId} />}
+      {/* Outils admin — rattrapages ADMIN_SOCIETE+, reclassement aussi au comptable */}
+      {(isAdmin || isComptable) && (
+        <BackfillAdminTools societyId={societyId} canBackfill={isAdmin} />
+      )}
     </div>
   );
 }
