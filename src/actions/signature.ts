@@ -25,6 +25,15 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import {
+  applySignatureStatusUpdate,
+  mapDocuSignStatus,
+  parseEventDate,
+  PENDING_SIGNATURE_STATUSES,
+  SIGNATURE_CORRELATION_FIELD,
+} from "@/lib/signature-transitions";
+import { archiveSignedDocument, reconcileUnattachedSignatureRequest } from "@/lib/signature-archive";
+import type { Prisma, SignatureDocumentType } from "@/generated/prisma/client";
 
 // ── Garde-fous ────────────────────────────────────────────────────
 
@@ -71,12 +80,91 @@ async function isSocietyDocumentOrLease(societyId: string, id: string): Promise<
   return Boolean(document || lease);
 }
 
+
+// ── Réservation puis envoi (audit Codex A127 / A128) ──────────────
+
+/** Une demande « envoi en cours » plus ancienne est considérée comme interrompue. */
+const CREATING_STALE_MS = 15 * 60 * 1000;
+
+type SignatureReservation =
+  | { kind: "reserved"; id: string }
+  | { kind: "existing"; id: string; message: string };
+
+function existingSignatureMessage(existing: { signerName: string; createdAt: Date }): string {
+  return `Une demande de signature est déjà en cours pour ce document (envoyée à ${existing.signerName} le ${existing.createdAt.toLocaleDateString("fr-FR")}) : aucune nouvelle enveloppe n'a été créée.`;
+}
+
+/**
+ * Enregistre la demande au statut CREATING AVANT tout envoi à DocuSign, sous
+ * verrou de ligne du bail ou du document : deux demandes simultanées pour le
+ * même document ne créent qu'une enveloppe, la seconde reçoit la demande en cours.
+ */
+async function reserveSignatureRequest(
+  data: Omit<Prisma.SignatureRequestUncheckedCreateInput, "status" | "envelopeId">
+): Promise<SignatureReservation> {
+  const keys = [...new Set([data.leaseId, data.documentId].filter((k): k is string => Boolean(k)))];
+
+  return prisma.$transaction(async (tx) => {
+    for (const key of keys.sort()) {
+      await tx.$queryRaw`SELECT id FROM "Lease" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR UPDATE`;
+    }
+
+    if (keys.length > 0) {
+      const existing = await tx.signatureRequest.findFirst({
+        where: {
+          societyId: data.societyId,
+          OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
+          AND: [
+            {
+              OR: [
+                { status: { in: PENDING_SIGNATURE_STATUSES.filter((s) => s !== "CREATING") } },
+                { status: "CREATING", createdAt: { gte: new Date(Date.now() - CREATING_STALE_MS) } },
+              ],
+            },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, signerName: true, createdAt: true },
+      });
+      if (existing) return { kind: "existing", id: existing.id, message: existingSignatureMessage(existing) };
+    }
+
+    const record = await tx.signatureRequest.create({
+      data: { ...data, status: "CREATING", envelopeId: null },
+      select: { id: true },
+    });
+    return { kind: "reserved", id: record.id };
+  });
+}
+
+/** Rattache l'enveloppe envoyée ; sans effet si le webhook l'a déjà rattachée. */
+async function attachEnvelope(signatureRequestId: string, envelopeId: string): Promise<void> {
+  await prisma.signatureRequest.updateMany({
+    where: { id: signatureRequestId, envelopeId: null },
+    data: { envelopeId, status: "SENT", sendError: null },
+  });
+}
+
+async function markSendFailed(signatureRequestId: string, error: unknown): Promise<void> {
+  const message = error instanceof Error ? error.message : String(error);
+  await prisma.signatureRequest
+    .updateMany({
+      where: { id: signatureRequestId, status: "CREATING", envelopeId: null },
+      data: { status: "FAILED", sendError: message.slice(0, 500) },
+    })
+    .catch((e: unknown) => console.error("[signature] échec non enregistré", signatureRequestId, e));
+}
+
+const SEND_FAILED_MESSAGE =
+  "L'envoi à DocuSign a échoué : la demande est marquée « Échec de l'envoi ». Vous pouvez la renvoyer.";
+
 // ── Creer une demande de signature ────────────────────────────────
 
 export async function createSignatureRequest(
   societyId: string,
   input: unknown
-): Promise<ActionResult<{ id: string; signingUrl?: string }>> {
+): Promise<ActionResult<{ id: string; signingUrl?: string; alreadyPending?: boolean; message?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -107,30 +195,42 @@ export async function createSignatureRequest(
     // clientUserId unique pour la signature embarquee
     const clientUserId = embedded ? randomUUID() : undefined;
 
-    // Creer l'enveloppe DocuSign
-    const envelopeId = await createEnvelope({
-      subject: subject ?? `Signature requise : ${documentName}`,
+    // 1. Enregistrement local (CREATING) sous verrou du document
+    const reservation = await reserveSignatureRequest({
+      societyId,
+      documentType,
+      documentId,
+      documentName,
+      signerEmail,
+      signerName,
+      signerClientId: clientUserId,
+      subject,
       message,
-      documents: [{ contentBase64: documentBase64, name: documentName }],
-      signers: [{ email: signerEmail, name: signerName, clientUserId }],
     });
+    if (reservation.kind === "existing") {
+      return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
+    }
 
-    // Persister en base
-    const record = await prisma.signatureRequest.create({
-      data: {
-        societyId,
-        envelopeId,
-        status: "SENT",
-        documentType,
-        documentId,
-        documentName,
-        signerEmail,
-        signerName,
-        signerClientId: clientUserId,
-        subject,
+    // 2. Envoi à DocuSign (l'enveloppe porte l'identifiant local)
+    let envelopeId: string;
+    try {
+      envelopeId = await createEnvelope({
+        subject: subject ?? `Signature requise : ${documentName}`,
         message,
-      },
-    });
+        documents: [{ contentBase64: documentBase64, name: documentName }],
+        signers: [{ email: signerEmail, name: signerName, clientUserId }],
+        customFields: { [SIGNATURE_CORRELATION_FIELD]: reservation.id },
+      });
+    } catch (error) {
+      console.error("[createSignatureRequest] envoi DocuSign", error);
+      await markSendFailed(reservation.id, error);
+      revalidatePath("/baux");
+      return { success: false, error: SEND_FAILED_MESSAGE };
+    }
+
+    // 3. Rattachement de l'enveloppe
+    await attachEnvelope(reservation.id, envelopeId);
+    const record = { id: reservation.id };
 
     await createAuditLog({
       societyId,
@@ -180,7 +280,7 @@ export async function createSignatureRequestFromUrl(
     subject?: string;
     message?: string;
   }
-): Promise<ActionResult<{ id: string }>> {
+): Promise<ActionResult<{ id: string; alreadyPending?: boolean; message?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -226,28 +326,43 @@ export async function createSignatureRequestFromUrl(
 
     const documentBase64 = file.buffer.toString("base64");
 
-    const envelopeId = await createEnvelope({
-      subject: input.subject ?? `Signature requise : ${input.documentName}`,
+    // 1. Enregistrement local (CREATING) sous verrou du bail / document
+    const reservation = await reserveSignatureRequest({
+      societyId,
+      documentType: input.documentType as SignatureDocumentType,
+      documentId: input.documentId,
+      leaseId: input.leaseId ?? null,
+      documentName: input.documentName,
+      signerEmail: input.signerEmail,
+      signerName: input.signerName,
+      subject: input.subject,
       message: input.message,
-      documents: [{ contentBase64: documentBase64, name: input.documentName }],
-      signers: [{ email: input.signerEmail, name: input.signerName }],
     });
+    if (reservation.kind === "existing") {
+      return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
+    }
 
-    const record = await prisma.signatureRequest.create({
-      data: {
-        societyId,
-        envelopeId,
-        status: "SENT",
-        documentType: input.documentType,
-        documentId: input.documentId,
-        leaseId: input.leaseId ?? null,
-        documentName: input.documentName,
-        signerEmail: input.signerEmail,
-        signerName: input.signerName,
-        subject: input.subject,
+    // 2. Envoi à DocuSign (l'enveloppe porte l'identifiant local)
+    let envelopeId: string;
+    try {
+      envelopeId = await createEnvelope({
+        subject: input.subject ?? `Signature requise : ${input.documentName}`,
         message: input.message,
-      },
-    });
+        documents: [{ contentBase64: documentBase64, name: input.documentName }],
+        signers: [{ email: input.signerEmail, name: input.signerName }],
+        customFields: { [SIGNATURE_CORRELATION_FIELD]: reservation.id },
+      });
+    } catch (error) {
+      console.error("[createSignatureRequestFromUrl] envoi DocuSign", error);
+      await markSendFailed(reservation.id, error);
+      revalidatePath("/baux");
+      if (input.leaseId) revalidatePath(`/baux/${input.leaseId}`);
+      return { success: false, error: SEND_FAILED_MESSAGE };
+    }
+
+    // 3. Rattachement de l'enveloppe
+    await attachEnvelope(reservation.id, envelopeId);
+    const record = { id: reservation.id };
 
     await createAuditLog({
       societyId,
@@ -313,6 +428,8 @@ export async function getEmbeddedSigningUrlForRequest(
       return { success: false, error: "Signature embarquee non disponible pour cette demande" };
     if (record.status === "COMPLETED")
       return { success: false, error: "Ce document a deja ete signe" };
+    if (!record.envelopeId || record.status === "CREATING" || record.status === "FAILED")
+      return { success: false, error: "La demande n'a pas encore été transmise à DocuSign" };
 
     const signingUrl = await getEmbeddedSigningUrl(
       record.envelopeId,
@@ -344,14 +461,18 @@ export async function cancelSignatureRequest(
     });
 
     if (!record) return { success: false, error: "Demande introuvable" };
-    if (["COMPLETED", "DECLINED", "VOIDED"].includes(record.status))
+    if (["COMPLETED", "DECLINED", "VOIDED", "FAILED"].includes(record.status))
       return { success: false, error: "Cette demande ne peut plus etre annulee" };
+    if (!record.envelopeId)
+      return { success: false, error: "Envoi en cours : réessayez dans un instant" };
 
     await voidEnvelope(record.envelopeId, reason);
 
-    await prisma.signatureRequest.update({
-      where: { id: record.id },
-      data: { status: "VOIDED", voidedAt: new Date(), voidReason: reason },
+    // Conditionnelle : une signature reçue entre-temps n'est pas écrasée.
+    await applySignatureStatusUpdate(prisma, record.id, {
+      next: "VOIDED",
+      voidedAt: new Date(),
+      voidReason: reason,
     });
 
     await createAuditLog({
@@ -390,22 +511,36 @@ export async function syncSignatureStatus(
     });
     if (!record) return { success: false, error: "Demande introuvable" };
 
-    const envelope = await getEnvelopeStatus(record.envelopeId);
-    const statusMap: Record<string, import("@/generated/prisma/client").SignatureStatus> = {
-      sent: "SENT", delivered: "DELIVERED", completed: "COMPLETED",
-      declined: "DECLINED", voided: "VOIDED",
-    };
-    const newStatus = statusMap[envelope.status.toLowerCase()] ?? record.status;
+    let envelopeId = record.envelopeId;
+    if (!envelopeId) {
+      // Envoi interrompu : l'enveloppe a peut-être été créée malgré tout.
+      envelopeId = await reconcileUnattachedSignatureRequest(record);
+      if (!envelopeId) return { success: true, data: { status: record.status } };
+    }
 
-    await prisma.signatureRequest.update({
+    const envelope = await getEnvelopeStatus(envelopeId);
+    const next = mapDocuSignStatus(envelope.status);
+    if (!next) {
+      // Statut inconnu : rien ne change.
+      console.warn("[syncSignatureStatus] statut DocuSign inconnu", envelope.status);
+    } else {
+      await applySignatureStatusUpdate(prisma, record.id, {
+        next,
+        completedAt: parseEventDate(envelope.completedDateTime),
+        declinedAt: parseEventDate(envelope.declinedDateTime),
+        voidedAt: parseEventDate(envelope.voidedDateTime),
+        voidReason: envelope.voidedReason ?? null,
+      });
+    }
+
+    const updated = await prisma.signatureRequest.findUnique({
       where: { id: record.id },
-      data: {
-        status: newStatus,
-        ...(newStatus === "COMPLETED" && envelope.completedDateTime
-          ? { signedAt: new Date(envelope.completedDateTime) }
-          : {}),
-      },
+      select: { status: true, signedDocumentId: true },
     });
+    const newStatus = updated?.status ?? record.status;
+    if (newStatus === "COMPLETED" && !updated?.signedDocumentId) {
+      await archiveSignedDocument(record.id);
+    }
 
     return { success: true, data: { status: newStatus } };
   } catch (error) {
@@ -413,5 +548,49 @@ export async function syncSignatureStatus(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[syncSignatureStatus]", error);
     return { success: false, error: "Erreur lors de la synchronisation" };
+  }
+}
+
+// ── Récupérer le document signé (reprise manuelle de l'archivage) ──
+
+export async function retrieveSignedDocument(
+  societyId: string,
+  signatureRequestId: string
+): Promise<ActionResult<{ documentId: string }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    const record = await prisma.signatureRequest.findFirst({
+      where: { id: signatureRequestId, societyId },
+      select: { id: true, status: true, leaseId: true },
+    });
+    if (!record) return { success: false, error: "Demande introuvable" };
+    if (record.status !== "COMPLETED")
+      return { success: false, error: "Le document n'est pas encore signé" };
+
+    const result = await archiveSignedDocument(record.id);
+    if (result.status === "error")
+      return { success: false, error: "Récupération impossible pour le moment auprès de DocuSign. Réessayez plus tard." };
+    if (result.status === "skipped") return { success: false, error: result.reason };
+
+    if (result.status === "archived") {
+      await createAuditLog({
+        societyId,
+        userId: context.userId,
+        action: "UPDATE",
+        entity: "SignatureRequest",
+        entityId: record.id,
+        details: { action: "retrieve_signed_document", documentId: result.documentId },
+      });
+    }
+
+    revalidatePath("/documents");
+    if (record.leaseId) revalidatePath(`/baux/${record.leaseId}`);
+    return { success: true, data: { documentId: result.documentId } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[retrieveSignedDocument]", error);
+    return { success: false, error: "Erreur lors de la récupération du document signé" };
   }
 }

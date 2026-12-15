@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
+import { retryPendingSignatureWork } from "@/lib/signature-archive";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -157,11 +158,22 @@ export async function GET(req: NextRequest) {
       notificationsCreated++;
     }
 
+    // Signatures DocuSign : PDF signés non archivés et envois non rattachés.
+    // Un échec ici ne compromet pas les alertes déjà créées.
+    let signatures: Awaited<ReturnType<typeof retryPendingSignatureWork>> | { error: string };
+    try {
+      signatures = await retryPendingSignatureWork(now);
+    } catch (error) {
+      console.error("[cron/lease-alerts] reprise des signatures", error);
+      signatures = { error: "Reprise des signatures en échec" };
+    }
+
     return NextResponse.json({
       success: true,
       expiringLeases,
       expiringDiagnostics: expiringDiagnostics.length,
       notificationsCreated,
+      signatures,
     });
   } catch (error) {
     console.error("[cron/lease-alerts]", error);

@@ -121,3 +121,29 @@ export async function downloadSocietyStorageFile(
     contentType: data.type || null,
   };
 }
+
+/**
+ * Dépose (ou remplace) un fichier dans le stockage de la société. Le chemin
+ * est construit par le serveur (jamais fourni par le client) et doit
+ * appartenir à la société. Lève une erreur si le stockage n'est pas configuré
+ * ou refuse le dépôt.
+ */
+export async function uploadSocietyStorageFile(
+  path: string,
+  societyId: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<void> {
+  if (!isSocietyStoragePath(path, societyId)) {
+    throw new Error("Chemin de stockage hors de la société");
+  }
+  const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !supabaseKey) throw new Error("Stockage non configuré");
+
+  const supabase = createClient(supabaseUrl, supabaseKey);
+  const { error } = await supabase.storage
+    .from(storageBucket())
+    .upload(path, buffer, { contentType, upsert: true });
+  if (error) throw new Error(`Dépôt refusé par le stockage : ${error.message}`);
+}

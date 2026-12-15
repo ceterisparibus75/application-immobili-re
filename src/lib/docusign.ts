@@ -139,6 +139,12 @@ export interface CreateEnvelopeOptions {
   signers: DocuSignSigner[];
   /** "sent" envoie immediatement, "created" reste en brouillon */
   status?: "sent" | "created";
+  /**
+   * Champs personnalisés texte (non affichés au signataire), renvoyés par
+   * DocuSign Connect si l'option « Include Custom Fields » est cochée : sert à
+   * rattacher une enveloppe dont l'identifiant n'a pas pu être enregistré.
+   */
+  customFields?: Record<string, string>;
 }
 
 export interface EnvelopeStatus {
@@ -157,7 +163,7 @@ export interface EnvelopeStatus {
  * Renvoie l'envelopeId cree.
  */
 export async function createEnvelope(options: CreateEnvelopeOptions): Promise<string> {
-  const { subject, message, documents, signers, status = "sent" } = options;
+  const { subject, message, documents, signers, status = "sent", customFields } = options;
 
   const docsPayload = documents.map((d, i) => ({
     documentBase64: d.contentBase64,
@@ -189,6 +195,18 @@ export async function createEnvelope(options: CreateEnvelopeOptions): Promise<st
     status,
     documents: docsPayload,
     recipients: { signers: signersPayload },
+    ...(customFields && Object.keys(customFields).length > 0
+      ? {
+          customFields: {
+            textCustomFields: Object.entries(customFields).map(([name, value]) => ({
+              name,
+              value,
+              show: "false",
+              required: "false",
+            })),
+          },
+        }
+      : {}),
   };
 
   const res = await docuSignFetch<{ envelopeId: string }>("POST", "/envelopes", body);
@@ -225,6 +243,28 @@ export async function getEmbeddedSigningUrl(
  */
 export async function getEnvelopeStatus(envelopeId: string): Promise<EnvelopeStatus> {
   return docuSignFetch<EnvelopeStatus>("GET", `/envelopes/${envelopeId}`);
+}
+
+/**
+ * Retrouve l'enveloppe portant un champ personnalisé donné (enveloppe créée
+ * mais dont l'identifiant n'a pas été enregistré localement). Recherche par
+ * `custom_field=nom=valeur` de l'API listStatusChanges, sur les enveloppes
+ * modifiées depuis `fromDate`. Renvoie null si aucune.
+ */
+export async function findEnvelopeIdByCustomField(
+  name: string,
+  value: string,
+  fromDate: Date
+): Promise<string | null> {
+  const params = new URLSearchParams({
+    from_date: fromDate.toISOString(),
+    custom_field: `${name}=${value}`,
+  });
+  const res = await docuSignFetch<{ envelopes?: Array<{ envelopeId?: string }> }>(
+    "GET",
+    `/envelopes?${params.toString()}`
+  );
+  return res.envelopes?.find((e) => e.envelopeId)?.envelopeId ?? null;
 }
 
 /**
