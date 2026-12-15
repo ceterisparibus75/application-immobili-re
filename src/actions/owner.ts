@@ -12,6 +12,7 @@ import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
+import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueWhere } from "@/lib/invoice-revenue-scope";
 
 export type OwnerSocietySummary = {
   id: string;
@@ -134,9 +135,10 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
     const yearStart = new Date(now.getFullYear(), 0, 1);
     const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
+    const monthPeriod = { from: monthStart, to: monthEnd };
 
     const [
-      buildings, lots, activeLeases, monthRevAgg,
+      buildings, lots, activeLeases, monthRevenueInvoices,
       bankAccounts, loans, allOverdue, expiringLeasesRaw, rentLeases, chargeAgg,
       amortizationLines,
     ] = await Promise.all([
@@ -163,17 +165,11 @@ const _fetchOwnerAnalyticsData = unstable_cache(
         where: { societyId: { in: ids }, status: "EN_COURS" },
         _count: { id: true },
       }),
-      prisma.invoice.groupBy({
-        by: ["societyId"],
-        where: {
-          societyId: { in: ids },
-          invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-          OR: [
-            { periodStart: { gte: monthStart } },
-            { periodStart: null, issueDate: { gte: monthStart } },
-          ],
-        },
-        _sum: { totalTTC: true },
+      // Revenus du mois : règle unique du périmètre revenu (src/lib/invoice-revenue-scope.ts) —
+      // ni brouillon, ni annulée, ni quittance, ni période future ; nets des avoirs émis.
+      prisma.invoice.findMany({
+        where: invoiceRevenueWhere({ societyId: ids, period: monthPeriod }),
+        select: { ...INVOICE_REVENUE_SELECT, societyId: true },
       }),
       prisma.bankAccount.findMany({
         where: { societyId: { in: ids }, isActive: true },
@@ -273,7 +269,11 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       });
     }
     const leaseMap = new Map(activeLeases.map((l) => [l.societyId, l._count.id]));
-    const revMap = new Map(monthRevAgg.map((r) => [r.societyId, r._sum.totalTTC ?? 0]));
+    const revMap = new Map<string, number>();
+    for (const inv of monthRevenueInvoices ?? []) {
+      const amount = invoiceRevenueAmount(inv, monthPeriod);
+      if (amount !== 0) revMap.set(inv.societyId, Math.round(((revMap.get(inv.societyId) ?? 0) + amount) * 100) / 100);
+    }
     const overdueMap = new Map<string, number>();
     for (const inv of allOverdue) {
       overdueMap.set(inv.societyId, (overdueMap.get(inv.societyId) ?? 0) + invoiceRemainingDue(inv));

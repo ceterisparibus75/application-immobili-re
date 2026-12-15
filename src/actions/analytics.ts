@@ -9,6 +9,7 @@ import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
+import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueDate, invoiceRevenueWhere, sumInvoiceRevenue } from "@/lib/invoice-revenue-scope";
 import {
   annualizeRent,
   calculateHhi,
@@ -73,45 +74,20 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   const currentMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
   const currentYearStart = new Date(now.getFullYear(), 0, 1);
   const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
+  const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
   const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
 
-  // Revenus groupés par période de facturation (periodStart si renseigné, sinon issueDate)
-  const monthlyRevenuePromise = prisma.$queryRaw<Array<{ month: Date; revenue: number }>>`
-    SELECT
-      DATE_TRUNC('month', COALESCE("periodStart", "issueDate")) AS month,
-      COALESCE(SUM("totalTTC"), 0)::float AS revenue
-    FROM "Invoice"
-    WHERE "societyId" = ANY(${societyIds})
-      AND "invoiceType" NOT IN ('AVOIR', 'QUITTANCE')
-      AND COALESCE("periodStart", "issueDate") >= ${twelveMonthsAgo}
-    GROUP BY DATE_TRUNC('month', COALESCE("periodStart", "issueDate"))
-    ORDER BY month ASC
-  `;
-  const revenueAggPromise = Promise.all([
-    prisma.invoice.aggregate({
-      where: {
-        societyId: { in: societyIds },
-        invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-        OR: [
-          { periodStart: { gte: currentMonthStart } },
-          { periodStart: null, issueDate: { gte: currentMonthStart } },
-        ],
-      },
-      _sum: { totalTTC: true },
-    }),
-    prisma.invoice.aggregate({
-      where: {
-        societyId: { in: societyIds },
-        invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-        OR: [
-          { periodStart: { gte: prevMonthStart, lte: prevMonthEnd } },
-          { periodStart: null, issueDate: { gte: prevMonthStart, lte: prevMonthEnd } },
-        ],
-      },
-      _sum: { totalTTC: true },
-    }),
-  ]);
+  // Revenus facturés : règle unique du périmètre revenu (src/lib/invoice-revenue-scope.ts) —
+  // factures de revenu émises (ni brouillon, ni annulée, ni quittance, ni dépôt de garantie),
+  // nettes des avoirs émis, rattachées à leur période (periodStart, à défaut issueDate).
+  // Une seule lecture, bornée des 12 derniers mois à la fin du mois courant, alimente le
+  // graphique, les revenus du mois et du mois précédent, le rendement brut et les
+  // principaux locataires de l'export PDF.
+  const revenueWindow = { from: twelveMonthsAgo, to: currentMonthEnd };
+  const revenueInvoicesPromise = prisma.invoice.findMany({
+    where: invoiceRevenueWhere({ societyId: societyIds, period: revenueWindow }),
+    select: { ...INVOICE_REVENUE_SELECT, tenantId: true },
+  });
   const buildingsRawPromise = prisma.building.findMany({
     where: { societyId: { in: societyIds } },
     select: { name: true, lots: { select: { status: true } } },
@@ -138,23 +114,6 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     orderBy: { valuationDate: "desc" },
     select: { buildingId: true, estimatedValueMid: true },
   });
-  const topTenantsPromise = options.includeTopTenants
-    ? prisma.$queryRaw<
-        Array<{ tenantId: string; total: number; companyName: string | null; firstName: string | null; lastName: string | null; entityType: string }>
-      >`
-        SELECT
-          i."tenantId",
-          SUM(i."totalTTC")::float AS total,
-          t."companyName", t."firstName", t."lastName", t."entityType"
-        FROM "Invoice" i
-        JOIN "Tenant" t ON t.id = i."tenantId"
-        WHERE i."societyId" = ANY(${societyIds})
-          AND i."invoiceType" != 'AVOIR'
-        GROUP BY i."tenantId", t."companyName", t."firstName", t."lastName", t."entityType"
-        ORDER BY total DESC
-        LIMIT 5
-      `
-    : Promise.resolve<Array<{ tenantId: string; total: number; companyName: string | null; firstName: string | null; lastName: string | null; entityType: string }>>([]);
   const riskLeasesPromise = prisma.lease.findMany({
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
     select: {
@@ -248,12 +207,10 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     select: { id: true, paymentFrequency: true },
   });
   const [
-    rawMonthly,
-    [currentMonthAgg, prevMonthAgg],
+    revenueInvoices,
     buildingsRaw,
     overdueInvoiceCandidates,
     [buildingsForPatrimony, latestValuations],
-    topTenantsRaw,
     riskLeases,
     activeLeases,
     bankAgg,
@@ -267,12 +224,10 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     activeUnmanagedLeasesForIssue,
     amortizationLinesForKpi,
   ] = await Promise.all([
-    monthlyRevenuePromise,
-    revenueAggPromise,
+    revenueInvoicesPromise,
     buildingsRawPromise,
     overdueInvoicesPromise,
     Promise.all([buildingsForPatrimonyPromise, latestValuationsPromise]),
-    topTenantsPromise,
     riskLeasesPromise,
     activeLeasesPromise,
     bankAggPromise,
@@ -287,23 +242,29 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     amortizationLinesPromise,
   ]);
 
-  // 1. Revenus mensuels (SQL raw — ANY fonctionne aussi avec un seul élément)
+  // 1. Revenus mensuels (périmètre revenu, nets des avoirs, par mois de rattachement)
   const monthlyMap = new Map<string, number>();
-  for (const r of rawMonthly) {
-    const d = new Date(r.month);
-    monthlyMap.set(`${d.getFullYear()}-${d.getMonth()}`, Number(r.revenue));
+  const tenantRevenue = new Map<string, number>();
+  for (const invoice of revenueInvoices) {
+    const amount = invoiceRevenueAmount(invoice, revenueWindow);
+    const date = invoiceRevenueDate(invoice);
+    if (amount === 0 || !date) continue;
+    const key = `${date.getFullYear()}-${date.getMonth()}`;
+    monthlyMap.set(key, (monthlyMap.get(key) ?? 0) + amount);
+    tenantRevenue.set(invoice.tenantId, (tenantRevenue.get(invoice.tenantId) ?? 0) + amount);
   }
   const monthlyRevenue: MonthlyRevenue[] = Array.from({ length: 12 }, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
     return {
       month: monthLabel(d),
-      revenue: monthlyMap.get(`${d.getFullYear()}-${d.getMonth()}`) ?? 0,
+      revenue: Math.round((monthlyMap.get(`${d.getFullYear()}-${d.getMonth()}`) ?? 0) * 100) / 100,
     };
   });
 
-  // 2. KPI revenus mois courant vs précédent
-  const currentMonthRevenue = currentMonthAgg._sum.totalTTC ?? 0;
-  const prevMonthRevenue = prevMonthAgg._sum.totalTTC ?? 0;
+  // 2. KPI revenus mois courant vs précédent (bornes inférieure ET supérieure : une période
+  // future, un brouillon ou une facture annulée ne gonflent plus le mois)
+  const currentMonthRevenue = sumInvoiceRevenue(revenueInvoices, { from: currentMonthStart, to: currentMonthEnd });
+  const prevMonthRevenue = sumInvoiceRevenue(revenueInvoices, { from: prevMonthStart, to: prevMonthEnd });
   const revenueChange = calculateRevenueChange(currentMonthRevenue, prevMonthRevenue);
 
   // 3. Taux d'occupation par immeuble
@@ -372,11 +333,29 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     patrimonyPoints.push({ date: "Actuel", value: cumulative });
   }
 
-  // 6. Top 5 locataires (SQL raw)
-  const topTenants: TopTenant[] = topTenantsRaw.map((r) => ({
-    name: displayTenantName({ entityType: r.entityType, companyName: r.companyName, firstName: r.firstName, lastName: r.lastName }),
-    total: Number(r.total),
-  }));
+  // 6. Top 5 locataires : revenus facturés des 12 derniers mois (périmètre revenu — une
+  // quittance ne double plus l'appel de loyer qu'elle constate), nets des avoirs
+  const topTenantTotals = options.includeTopTenants
+    ? [...tenantRevenue.entries()]
+        .map(([tenantId, total]) => ({ tenantId, total: Math.round(total * 100) / 100 }))
+        .filter((t) => t.total > 0)
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 5)
+    : [];
+  const topTenantRows = topTenantTotals.length > 0
+    ? (await prisma.tenant.findMany({
+        where: { id: { in: topTenantTotals.map((t) => t.tenantId) }, societyId: { in: societyIds } },
+        select: { id: true, entityType: true, companyName: true, firstName: true, lastName: true },
+      })) ?? []
+    : [];
+  const topTenantById = new Map(topTenantRows.map((t) => [t.id, t]));
+  const topTenants: TopTenant[] = topTenantTotals.map((t) => {
+    const tenant = topTenantById.get(t.tenantId);
+    return {
+      name: tenant ? displayTenantName(tenant) : "—",
+      total: t.total,
+    };
+  });
 
   // 6b. Concentration du risque (par immeuble et par locataire)
   const buildingRentMap = new Map<string, number>();
@@ -413,7 +392,8 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     };
   });
 
-  // 8. Rendement brut (basé sur la valeur vénale actualisée)
+  // 8. Rendement brut (basé sur la valeur vénale actualisée) — revenus facturés des
+  // 12 derniers mois selon le périmètre revenu (ni brouillon, ni annulée, nets des avoirs)
   const annualRevenue = monthlyRevenue.reduce((s, m) => s + m.revenue, 0);
   const totalPatrimony = buildingsForPatrimony.reduce((s, b) => {
     const aiValue = valuationMap.get(b.id);
