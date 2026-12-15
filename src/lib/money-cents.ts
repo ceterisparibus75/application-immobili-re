@@ -1,0 +1,48 @@
+/**
+ * Montants comptables en centimes entiers (audit Codex du 17/12/2026, A106).
+ *
+ * Un montant en euros (Float en base) est converti en centimes par
+ * `Math.round(x * 100)` ; les comparaisons se font ensuite sur des entiers,
+ * SANS tolérance : 10,00 € au débit et 10,01 € au crédit sont déséquilibrés,
+ * un solde de 0,01 € n'est pas nul. Les anciennes comparaisons
+ * `Math.abs(a - b) <= 0.01` acceptaient un écart d'un centime.
+ *
+ * Module pur. Un contrôle d'équilibre commun (`assertBalancedEntry`,
+ * `src/lib/journal-balance.ts`) est préparé sur un autre chantier : les deux
+ * seront unifiés à la fusion.
+ */
+
+/** Montant en euros → centimes entiers (arrondi au centime le plus proche). */
+export function toCents(amount: number): number {
+  return Math.round(amount * 100);
+}
+
+/** Centimes entiers → euros. */
+export function fromCents(cents: number): number {
+  return cents / 100;
+}
+
+/** Somme exacte de montants en euros, calculée en centimes. */
+export function sumCents(amounts: Iterable<number>): number {
+  let total = 0;
+  for (const amount of amounts) total += toCents(amount);
+  return total;
+}
+
+/** Vrai si le montant vaut zéro au centime près (0,01 € n'est pas nul). */
+export function isZeroAmount(amount: number): boolean {
+  return toCents(amount) === 0;
+}
+
+/** Vrai si les deux montants sont égaux au centime (aucune tolérance). */
+export function sameAmount(a: number, b: number): boolean {
+  return toCents(a) === toCents(b);
+}
+
+/**
+ * Vrai si les lignes sont équilibrées : total des débits = total des crédits,
+ * au centime exact.
+ */
+export function linesBalanceInCents(lines: ReadonlyArray<{ debit: number; credit: number }>): boolean {
+  return sumCents(lines.map((line) => line.debit)) === sumCents(lines.map((line) => line.credit));
+}

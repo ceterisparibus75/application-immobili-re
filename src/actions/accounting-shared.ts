@@ -1,6 +1,7 @@
 // Types + helpers partagés — pas de "use server" (importé par les modules accounting-*).
 
 import { prisma } from "@/lib/prisma";
+import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -99,8 +100,9 @@ export function roundCents(value: number): number {
 
 export function validateDebitCreditLines(lines: Array<{ debit: number; credit: number }>): string | null {
   const invalidLine = lines.find((line) => {
-    const hasDebit = Math.abs(line.debit) > 0.01;
-    const hasCredit = Math.abs(line.credit) > 0.01;
+    // Centimes entiers, sans tolérance (A106) : une ligne de 0,01 € compte.
+    const hasDebit = !isZeroAmount(line.debit);
+    const hasCredit = !isZeroAmount(line.credit);
     return hasDebit === hasCredit;
   });
   return invalidLine ? "Chaque ligne doit renseigner un débit ou un crédit, pas les deux" : null;
@@ -154,7 +156,9 @@ export async function buildFiscalYearCloseChecklist(
   }) ?? [];
   const totalDebit = roundCents(lines.reduce((sum, line) => sum + line.debit, 0));
   const totalCredit = roundCents(lines.reduce((sum, line) => sum + line.credit, 0));
-  const isBalanced = Math.abs(totalDebit - totalCredit) <= 0.01;
+  // Comparaison en centimes entiers, sans tolérance (A106) : 10,00 € au débit
+  // et 10,01 € au crédit bloquent la clôture.
+  const isBalanced = linesBalanceInCents(lines);
 
   const accountIds = [...new Set(lines.map((line) => line.accountId))];
   let reviewedCount = 0;
