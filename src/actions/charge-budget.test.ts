@@ -49,29 +49,32 @@ const mockCharges = [
   },
 ];
 
+const leaseBase = {
+  status: "EN_COURS",
+  startDate: new Date(2023, 0, 1),
+  entryDate: null,
+  endDate: null,
+  exitDate: null,
+  chargeProvisions: [{ label: "Provision sur charges" }],
+};
+
 const mockLeases = [
-  {
-    id: "lease-1",
-    lot: { building: { id: "building-1", name: "Residence A", city: "Paris" } },
-    chargeProvisions: [
-      { monthlyAmount: 100, startDate: new Date("2024-01-01"), endDate: null, isActive: true },
-    ],
-  },
-  {
-    id: "lease-2",
-    lot: { building: { id: "building-1", name: "Residence A", city: "Paris" } },
-    chargeProvisions: [
-      { monthlyAmount: 50, startDate: new Date("2024-01-01"), endDate: null, isActive: true },
-    ],
-  },
-  {
-    id: "lease-3",
-    lot: { building: { id: "building-2", name: "Residence B", city: "Lyon" } },
-    chargeProvisions: [
-      { monthlyAmount: 80, startDate: new Date("2024-01-01"), endDate: null, isActive: true },
-    ],
-  },
+  { ...leaseBase, id: "lease-1", lot: { building: { id: "building-1" } } },
+  { ...leaseBase, id: "lease-2", lot: { building: { id: "building-1" } } },
+  { ...leaseBase, id: "lease-3", lot: { building: { id: "building-2" } } },
 ];
+
+/** Appels de loyer émis : une facture par mois avec sa ligne de provision. */
+const monthlyCalls = (leaseId: string, provision: number, year = 2024, months = 12) =>
+  Array.from({ length: months }, (_, m) => ({
+    leaseId,
+    periodStart: new Date(year, m, 1),
+    periodEnd: new Date(year, m + 1, 0),
+    lines: [
+      { label: `Loyer — mois ${m + 1}`, totalHT: 700 },
+      { label: `Provision sur charges — mois ${m + 1}`, totalHT: provision },
+    ],
+  }));
 
 describe("getChargeBudgetSummary", () => {
   beforeEach(() => {
@@ -80,6 +83,12 @@ describe("getChargeBudgetSummary", () => {
     prismaMock.building.findMany.mockResolvedValue(mockBuildings as never);
     prismaMock.charge.findMany.mockResolvedValue(mockCharges as never);
     prismaMock.lease.findMany.mockResolvedValue(mockLeases as never);
+    prismaMock.chargeRegularization.findMany.mockResolvedValue([]);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      ...monthlyCalls("lease-1", 100),
+      ...monthlyCalls("lease-2", 50),
+      ...monthlyCalls("lease-3", 80),
+    ] as never);
   });
 
   it("retourne une erreur si l'auth echoue", async () => {
@@ -110,7 +119,7 @@ describe("getChargeBudgetSummary", () => {
     expect(prismaMock.charge.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          periodStart: { lte: expect.any(Date) },
+          periodStart: { lt: expect.any(Date) },
           periodEnd: { gte: expect.any(Date) },
         }),
       })
@@ -154,7 +163,7 @@ describe("getChargeBudgetSummary", () => {
     expect(result.data?.buildings[0]?.actualCharges).toBe(710);
   });
 
-  it("calcule les provisions par immeuble pour l'annee", async () => {
+  it("calcule les provisions appelées par immeuble pour l'annee", async () => {
     const result = await getChargeBudgetSummary("soc-1", 2024);
     const b1 = result.data?.buildings.find((b) => b.buildingId === "building-1");
     // Lease-1: 100/mois * 12 + Lease-2: 50/mois * 12 = 1200 + 600 = 1800
@@ -172,5 +181,36 @@ describe("getChargeBudgetSummary", () => {
     const result = await getChargeBudgetSummary("soc-1", 2024);
     expect(result.data?.totals.actualCharges).toBe(1000); // 800 + 200
     expect(result.data?.totals.totalProvisions).toBe(2760); // 1800 + 960
+  });
+
+  it("A98 — provisions appelées (décompte finalisé, sinon appels émis), jamais les échéances du bail", async () => {
+    // lease-1 : décompte finalisé à 900 € ; lease-2 : 9 appels de 50 € seulement.
+    prismaMock.chargeRegularization.findMany.mockResolvedValue([{ leaseId: "lease-1", totalProvisions: 900 }] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([...monthlyCalls("lease-1", 100), ...monthlyCalls("lease-2", 50, 2024, 9)] as never);
+    const result = await getChargeBudgetSummary("soc-1", 2024, "building-1");
+    expect(result.data?.buildings.find((b) => b.buildingId === "building-1")?.totalProvisions).toBe(1350);
+  });
+
+  it("A142 — bail résilié le 30/06/2025, provision de 100 €/mois restée active : 0 € au budget 2026 (1 200 € auparavant)", async () => {
+    prismaMock.building.findMany.mockResolvedValue([mockBuildings[0]] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+    prismaMock.lease.findMany.mockResolvedValue([
+      { ...leaseBase, id: "lease-1", status: "RESILIE", exitDate: new Date(2025, 5, 30), lot: { building: { id: "building-1" } } },
+    ] as never);
+    // Même un appel émis à tort après la sortie n'est pas compté.
+    prismaMock.invoice.findMany.mockResolvedValue(monthlyCalls("lease-1", 100, 2026) as never);
+    const result = await getChargeBudgetSummary("soc-1", 2026, "building-1");
+    expect(result.data?.buildings[0]?.totalProvisions).toBe(0);
+  });
+
+  it("A142 — bail résilié le 30/06/2025 : seules les provisions de janvier à juin comptent au budget 2025", async () => {
+    prismaMock.building.findMany.mockResolvedValue([mockBuildings[0]] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+    prismaMock.lease.findMany.mockResolvedValue([
+      { ...leaseBase, id: "lease-1", status: "RESILIE", exitDate: new Date(2025, 5, 30), lot: { building: { id: "building-1" } } },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue(monthlyCalls("lease-1", 100, 2025) as never);
+    const result = await getChargeBudgetSummary("soc-1", 2025, "building-1");
+    expect(result.data?.buildings[0]?.totalProvisions).toBe(600);
   });
 });

@@ -84,6 +84,39 @@ describe("generateInvoiceFromRegularization", () => {
     expect(result.error).toContain("existe");
   });
 
+  it("A97 — deux demandes simultanées : un seul brouillon de 500 €, le perdant reçoit le document existant", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({ ...baseRegularization, balance: 500 } as never);
+    // Base simulée : le verrou de ligne sérialise les transactions ; la seconde
+    // voit le brouillon créé par la première.
+    const created: Array<{ id: string; invoiceType: string }> = [];
+    let queue: Promise<unknown> = Promise.resolve();
+    prismaMock.$transaction.mockImplementation(((fn: (tx: typeof prismaMock) => Promise<unknown>) => {
+      const run = queue.then(() => fn(prismaMock));
+      queue = run.catch(() => undefined);
+      return run;
+    }) as never);
+    prismaMock.$queryRaw.mockResolvedValue([] as never);
+    prismaMock.invoice.findFirst.mockImplementation((() => Promise.resolve(created[0] ?? null)) as never);
+    prismaMock.invoice.create.mockImplementation(((args: { data: { invoiceType: string } }) => {
+      const invoice = { id: `inv-${created.length + 1}`, invoiceType: args.data.invoiceType };
+      created.push(invoice);
+      return Promise.resolve(invoice);
+    }) as never);
+
+    const [first, second] = await Promise.all([
+      generateInvoiceFromRegularization("soc-1", "reg-1"),
+      generateInvoiceFromRegularization("soc-1", "reg-1"),
+    ]);
+
+    expect(prismaMock.invoice.create).toHaveBeenCalledTimes(1);
+    expect(created).toHaveLength(1);
+    expect(first).toEqual({ success: true, data: { invoiceId: "inv-1", invoiceType: "REGULARISATION_CHARGES" } });
+    expect(second.success).toBe(false);
+    expect(second.error).toContain("existe déjà");
+    expect(second.data).toEqual({ invoiceId: "inv-1", invoiceType: "REGULARISATION_CHARGES", alreadyExists: true });
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2);
+  });
+
   it("cree une facture brouillon avec le solde comme montant", async () => {
     prismaMock.chargeRegularization.findFirst.mockResolvedValue(baseRegularization as never);
     prismaMock.invoice.findFirst.mockResolvedValue(null);
