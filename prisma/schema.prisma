@@ -2283,6 +2283,8 @@ model Invoice {
   // Facturation électronique (Factur-X / ZUGFeRD)
   einvoiceXmlUrl      String? // Chemin Supabase vers le XML CII embarqué
   einvoiceGeneratedAt DateTime? // Horodatage de la dernière génération Factur-X
+  einvoicePaymentReportedAt DateTime? // Statut « Encaissée » (fr:212) transmis à la PA (e-reporting du paiement)
+  einvoicePaymentReportError String? // Refus de la PA pour ce statut : plus de nouvel essai automatique
 
   // Avoir — référence à la facture d'origine
   creditNoteForId String?

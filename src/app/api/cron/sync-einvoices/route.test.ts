@@ -12,6 +12,9 @@ const { syncReceivedInvoicesForSociety } = vi.hoisted(() => ({
 
 vi.mock("@/lib/pa-client", () => ({ isEInvoicingConfigured }));
 vi.mock("@/lib/einvoicing-sync", () => ({ syncReceivedInvoicesForSociety }));
+vi.mock("@/lib/einvoicing-payment-report", () => ({
+  reportCollectedInvoices: vi.fn().mockResolvedValue({ reported: 0, refused: 0, failed: 0 }),
+}));
 
 import { GET } from "./route";
 

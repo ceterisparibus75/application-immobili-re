@@ -3,10 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { isEInvoicingConfigured } from "@/lib/pa-client";
 import { syncReceivedInvoicesForSociety } from "@/lib/einvoicing-sync";
+import { reportCollectedInvoices } from "@/lib/einvoicing-payment-report";
 
 /**
  * Route CRON : synchronise les factures électroniques reçues depuis la PA partenaire
- * pour toutes les sociétés inscrites à l'Annuaire PPF.
+ * pour toutes les sociétés inscrites à l'Annuaire PPF, puis envoie le statut
+ * « Encaissée » (fr:212) des factures émises transmises et entièrement payées.
  *
  * Planifié via Vercel Cron (vercel.json) :
  * { "path": "/api/cron/sync-einvoices", "schedule": "0 * * * *" }
@@ -62,6 +64,14 @@ export async function GET(request: Request) {
     }
   }
 
+  // E-reporting des paiements : statut « Encaissée » des factures émises soldées.
+  let payments = { reported: 0, refused: 0, failed: 0 };
+  try {
+    payments = await reportCollectedInvoices();
+  } catch (err) {
+    console.error("[sync-einvoices] Statuts « Encaissée » :", err);
+  }
+
   const totalCreated = summary.reduce((s, r) => s + r.created, 0);
   const totalUpdated = summary.reduce((s, r) => s + r.updated, 0);
   const errors = summary.filter((r) => r.error);
@@ -75,5 +85,5 @@ export async function GET(request: Request) {
     });
   }
 
-  return NextResponse.json({ societies: societies.length, created: totalCreated, updated: totalUpdated, errors: errors.length, summary });
+  return NextResponse.json({ societies: societies.length, created: totalCreated, updated: totalUpdated, errors: errors.length, payments, summary });
 }
