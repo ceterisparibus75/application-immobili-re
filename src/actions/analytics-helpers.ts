@@ -1,3 +1,5 @@
+import { annualAmount } from "@/lib/lease-periodicity";
+
 export type TenantNameParts = {
   entityType: string;
   companyName: string | null;
@@ -7,12 +9,6 @@ export type TenantNameParts = {
 
 export type RiskItem = { name: string; annualRent: number; pct: number };
 
-export const RENT_FREQUENCY_MULTIPLIER: Record<string, number> = {
-  MENSUEL: 12,
-  TRIMESTRIEL: 4,
-  SEMESTRIEL: 2,
-  ANNUEL: 1,
-};
 
 export function displayTenantName(t: TenantNameParts): string {
   if (t.entityType === "PERSONNE_MORALE") return t.companyName ?? "—";
@@ -44,8 +40,9 @@ export function calculateRevenueChange(currentMonthRevenue: number, prevMonthRev
   return currentMonthRevenue > 0 ? 100 : 0;
 }
 
+/** Loyer annuel d'un loyer par échéance (règle unique src/lib/lease-periodicity.ts). */
 export function annualizeRent(currentRentHT: number, paymentFrequency: string): number {
-  return currentRentHT * (RENT_FREQUENCY_MULTIPLIER[paymentFrequency] ?? 12);
+  return annualAmount(currentRentHT, paymentFrequency);
 }
 
 export function toRiskItems(

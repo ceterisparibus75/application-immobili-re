@@ -23,14 +23,10 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import {
-  computeExpectedAmounts,
-  verifyLine,
-} from "@/actions/third-party-statement-shared";
+import { verifyStatementLines } from "@/actions/third-party-statement-shared";
 import type {
+  LeaseForVerification,
   VerificationResult,
-  VerificationLineResult,
-  LeaseVerificationResult,
 } from "@/actions/third-party-statement-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
@@ -481,24 +477,6 @@ export async function recordStatementPayment(
   }
 }
 
-// ─── Utilitaire : calcul attendu pour un bail ──────────────────────
-
-interface LeaseForVerification {
-  id: string;
-  leaseNumber: string | null;
-  currentRentHT: number;
-  vatApplicable: boolean;
-  vatRate: number | null;
-  managementFeeType: string | null;
-  managementFeeValue: number | null;
-  managementFeeBasis: string | null;
-  managementFeeVatRate: number | null;
-  chargeProvisions: Array<{ monthlyAmount: number }>;
-  lot?: { number: string } | null;
-  tenant?: { firstName: string; lastName: string; companyName?: string | null } | null;
-}
-
-
 export async function verifyManagementStatement(
   societyId: string,
   statementId: string
@@ -563,79 +541,19 @@ export async function verifyManagementStatement(
         (periodEnd.getMonth() - periodStart.getMonth()) + 1
     );
 
-    const lineResults: VerificationLineResult[] = [];
-    const byLease: LeaseVerificationResult[] = [];
-
-    if (leasesToVerify.length === 1) {
-      // Mode bail unique : vérification directe comme avant
-      const lease = leasesToVerify[0];
-      const expected = computeExpectedAmounts(lease, months);
-
-      for (const line of statement.lines) {
-        const result = verifyLine(line, expected);
-        lineResults.push(result);
-      }
-    } else {
-      // Mode multi-baux : vérification par bail
-      for (const lease of leasesToVerify) {
-        const expected = computeExpectedAmounts(lease, months);
-        const leaseLines = statement.lines.filter((l) => l.leaseId === lease.id);
-        const tenantName = lease.tenant
-          ? (lease.tenant.companyName || `${lease.tenant.firstName} ${lease.tenant.lastName}`)
-          : "Inconnu";
-        const leaseName = `${lease.lot?.number ?? ""} — ${lease.leaseNumber ?? ""}`.trim();
-
-        const leaseLineResults: VerificationLineResult[] = [];
-        for (const line of leaseLines) {
-          const result = verifyLine(line, expected);
-          result.leaseId = lease.id;
-          result.leaseName = leaseName;
-          leaseLineResults.push(result);
-          lineResults.push(result);
-        }
-
-        const hasAnomalie = leaseLineResults.some((r) => r.verificationStatus === "ANOMALIE");
-        const hasEcart = leaseLineResults.some((r) => r.verificationStatus === "ECART");
-        let leaseStatus: "CONFORME" | "ECART" | "ANOMALIE" = "CONFORME";
-        if (hasAnomalie) leaseStatus = "ANOMALIE";
-        else if (hasEcart) leaseStatus = "ECART";
-
-        byLease.push({
-          leaseId: lease.id,
-          leaseName,
-          tenantName,
-          status: leaseStatus,
-          lines: leaseLineResults,
-        });
-      }
-
-      // Lignes non affectées à un bail
-      const unassignedLines = statement.lines.filter(
-        (l) => !l.leaseId || !leasesToVerify.some((le) => le.id === l.leaseId)
-      );
-      for (const line of unassignedLines) {
-        lineResults.push({
-          lineType: line.lineType,
-          label: line.label,
-          amount: line.amount,
-          expectedAmount: null,
-          ecart: null,
-          verificationStatus: "INFO",
-        });
-      }
-    }
-
-    // Statut global
-    const hasAnomalie = lineResults.some((r) => r.verificationStatus === "ANOMALIE");
-    const hasEcart = lineResults.some((r) => r.verificationStatus === "ECART");
-    let overallStatus: "CONFORME" | "ECART" | "ANOMALIE" = "CONFORME";
-    if (hasAnomalie) overallStatus = "ANOMALIE";
-    else if (hasEcart) overallStatus = "ECART";
+    // Moteur unique (third-party-statement-shared.ts › verifyStatementLines) :
+    // montants attendus de src/lib/management-fees.ts, contrôles de doublon,
+    // de cumul et d'exhaustivité, résultats rattachés par identifiant de ligne.
+    const { overallStatus, lines: lineResults, byLease } = verifyStatementLines({
+      leases: leasesToVerify,
+      lines: statement.lines,
+      months,
+    });
 
     const verification: VerificationResult = {
       overallStatus,
       lines: lineResults,
-      byLease: byLease.length > 0 ? byLease : undefined,
+      byLease,
       periodMonths: months,
       computedAt: new Date().toISOString(),
     };
@@ -651,17 +569,22 @@ export async function verifyManagementStatement(
         },
       });
 
-      for (let i = 0; i < statement.lines.length; i++) {
-        const lineResult = lineResults[i];
-        if (lineResult) {
-          await tx.thirdPartyStatementLine.update({
-            where: { id: statement.lines[i].id },
-            data: {
-              expectedAmount: lineResult.expectedAmount,
-              verificationStatus: lineResult.verificationStatus,
-            },
-          });
-        }
+      // Rattachement par identifiant de ligne, jamais par position : en
+      // multi-baux, les résultats sont regroupés par bail et leur ordre diffère
+      // de celui des lignes du décompte.
+      const resultByLineId = new Map(
+        lineResults.filter((r) => r.lineId).map((r) => [r.lineId as string, r]),
+      );
+      for (const line of statement.lines) {
+        const lineResult = resultByLineId.get(line.id);
+        if (!lineResult) continue;
+        await tx.thirdPartyStatementLine.update({
+          where: { id: line.id },
+          data: {
+            expectedAmount: lineResult.expectedAmount,
+            verificationStatus: lineResult.verificationStatus,
+          },
+        });
       }
     });
 
