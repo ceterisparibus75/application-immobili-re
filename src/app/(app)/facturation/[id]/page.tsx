@@ -175,7 +175,7 @@ export default async function FactureDetailPage({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex items-center gap-4">
           <Link href="/facturation">
             <Button aria-label="Retour" variant="ghost" size="icon">
@@ -203,7 +203,9 @@ export default async function FactureDetailPage({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        {/* Barre d'actions : passe à la ligne au lieu de déborder ; l'action
+            principale du statut est en variante pleine (Valider / Envoyer). */}
+        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
           {/* Consultation — toujours visible */}
           <Link href={`/facturation/${invoice.id}/apercu`}>
             <Button variant="outline" size="sm">
@@ -267,7 +269,12 @@ export default async function FactureDetailPage({
             />
           )}
           {invoice.status !== "BROUILLON" && (
-            <SendInvoiceButton invoiceId={invoice.id} societyId={societyId} alreadySent={!!invoice.sentAt} />
+            <SendInvoiceButton
+              invoiceId={invoice.id}
+              societyId={societyId}
+              alreadySent={!!invoice.sentAt}
+              primary={invoice.status === "VALIDEE" && !invoice.sentAt}
+            />
           )}
           {/* Lien de paiement Stripe (locataire) — visible seulement si :
               société connectée + facture émise + non payée + type "à encaisser" */}

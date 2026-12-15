@@ -14,9 +14,19 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
+import { toast } from "sonner";
 import { useSociety } from "@/providers/society-provider";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import {
+  InvoiceLinesEditor,
+  computeInvoiceLineTotals,
+  emptyInvoiceLine,
+  parseInvoiceLines,
+  type InvoiceLineDraft,
+  type InvoiceLineError,
+} from "../_components/invoice-lines-editor";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -37,23 +47,7 @@ type LeaseOption = {
   buildingName: string;
 };
 
-type InvoiceLine = {
-  label: string;
-  quantity: number;
-  unitPrice: number;
-  vatRate: number;
-};
-
 // ── Constantes ────────────────────────────────────────────────────────────
-
-const VAT_RATES = [
-  { value: "0", label: "0 % (exonéré)" },
-  { value: "2.1", label: "2,1 %" },
-  { value: "5.5", label: "5,5 %" },
-  { value: "8.5", label: "8,5 % (DOM-TOM)" },
-  { value: "10", label: "10 %" },
-  { value: "20", label: "20 %" },
-];
 
 const INVOICE_TYPES = [
   { value: "REGULARISATION_CHARGES", label: "Régularisation de charges" },
@@ -95,11 +89,11 @@ export default function NouvelleFacturePage() {
   const [selectedTenantId, setSelectedTenantId] = useState(initialTenantId);
   const [leases, setLeases] = useState<LeaseOption[]>([]);
   const [selectedLeaseId, setSelectedLeaseId] = useState("");
-  const [lines, setLines] = useState<InvoiceLine[]>([
-    { label: "", quantity: 1, unitPrice: 0, vatRate: 20 },
-  ]);
+  const [lines, setLines] = useState<InvoiceLineDraft[]>([emptyInvoiceLine()]);
+  const [lineError, setLineError] = useState<InvoiceLineError | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState("");
+  const errorRef = useScrollToError(error);
 
   // Chargement des locataires actifs
   useEffect(() => {
@@ -132,27 +126,7 @@ export default function NouvelleFacturePage() {
     void loadLeases();
   }, [activeSociety, selectedTenantId]);
 
-  function addLine() {
-    setLines([...lines, { label: "", quantity: 1, unitPrice: 0, vatRate: 20 }]);
-  }
-
-  function removeLine(index: number) {
-    if (lines.length === 1) return;
-    setLines(lines.filter((_, i) => i !== index));
-  }
-
-  function updateLine(index: number, field: keyof InvoiceLine, value: string | number) {
-    setLines(lines.map((line, i) => (i === index ? { ...line, [field]: value } : line)));
-  }
-
-  const totals = lines.reduce(
-    (acc, line) => {
-      const ht = line.quantity * line.unitPrice;
-      const vat = ht * (line.vatRate / 100);
-      return { ht: acc.ht + ht, vat: acc.vat + vat, ttc: acc.ttc + ht + vat };
-    },
-    { ht: 0, vat: 0, ttc: 0 }
-  );
+  const totals = computeInvoiceLineTotals(lines);
 
   async function handleManualSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -160,6 +134,13 @@ export default function NouvelleFacturePage() {
       setError("Aucune société sélectionnée");
       return;
     }
+    const parsed = parseInvoiceLines(lines);
+    if (!parsed.ok) {
+      setLineError(parsed.error);
+      setError(parsed.error.message);
+      return;
+    }
+    setLineError(null);
     setError("");
     setIsCreating(true);
 
@@ -181,12 +162,13 @@ export default function NouvelleFacturePage() {
       dueDate: data.dueDate!,
       periodStart: data.periodStart || null,
       periodEnd: data.periodEnd || null,
-      lines,
+      lines: parsed.lines,
     });
 
     setIsCreating(false);
 
     if (result.success && result.data) {
+      toast.success("Facture créée");
       router.push(`/facturation/${result.data.id}`);
     } else {
       setError(result.error ?? "Erreur inconnue");
@@ -197,11 +179,11 @@ export default function NouvelleFacturePage() {
     <div className="space-y-6 max-w-3xl">
       {/* En-tête */}
       <div className="flex items-center gap-4">
-        <Link href="/facturation">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button variant="ghost" size="icon" asChild>
+          <Link href="/facturation" aria-label="Retour à la facturation">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Facture ponctuelle</h1>
           <p className="text-muted-foreground">
@@ -212,7 +194,7 @@ export default function NouvelleFacturePage() {
 
       <form onSubmit={handleManualSubmit} className="space-y-6">
           {error && (
-            <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+            <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
               {error}
             </div>
           )}
@@ -308,75 +290,12 @@ export default function NouvelleFacturePage() {
               <CardTitle>Lignes de facturation</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-3">
-                {lines.map((line, index) => (
-                  <div key={index} className="grid grid-cols-12 gap-2 items-end">
-                    <div className="col-span-5 space-y-1">
-                      {index === 0 && <Label className="text-xs">Désignation</Label>}
-                      <Input
-                        value={line.label}
-                        onChange={(e) => updateLine(index, "label", e.target.value)}
-                        placeholder="Ex: Loyer HT janvier 2025"
-                        required
-                      />
-                    </div>
-                    <div className="col-span-2 space-y-1">
-                      {index === 0 && <Label className="text-xs">Qté</Label>}
-                      <Input
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        value={line.quantity}
-                        onChange={(e) =>
-                          updateLine(index, "quantity", parseFloat(e.target.value) || 0)
-                        }
-                      />
-                    </div>
-                    <div className="col-span-2 space-y-1">
-                      {index === 0 && <Label className="text-xs">Prix unit. HT (€)</Label>}
-                      <Input
-                        type="number"
-                        step={0.01}
-                        value={line.unitPrice}
-                        onChange={(e) =>
-                          updateLine(index, "unitPrice", parseFloat(e.target.value) || 0)
-                        }
-                      />
-                    </div>
-                    <div className="col-span-2 space-y-1">
-                      {index === 0 && <Label className="text-xs">TVA %</Label>}
-                      <select
-                        value={String(line.vatRate)}
-                        onChange={(e) =>
-                          updateLine(index, "vatRate", parseFloat(e.target.value))
-                        }
-                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        {VAT_RATES.map((r) => (
-                          <option key={r.value} value={r.value}>{r.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="col-span-1">
-                      {index === 0 && <div className="h-4" />}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => removeLine(index)}
-                        disabled={lines.length === 1}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <Button type="button" variant="outline" size="sm" onClick={addLine}>
-                <Plus className="h-4 w-4" />
-                Ajouter une ligne
-              </Button>
+              <InvoiceLinesEditor
+                lines={lines}
+                onChange={setLines}
+                error={lineError}
+                labelPlaceholder="Ex : Loyer HT janvier 2025"
+              />
 
               <div className="border-t pt-4 space-y-1 text-sm">
                 <div className="flex justify-between">
@@ -402,9 +321,9 @@ export default function NouvelleFacturePage() {
           </Card>
 
           <div className="flex justify-end gap-3">
-            <Link href="/facturation">
-              <Button variant="outline" type="button">Annuler</Button>
-            </Link>
+            <Button variant="outline" asChild>
+              <Link href="/facturation">Annuler</Link>
+            </Button>
             <Button type="submit" disabled={isCreating}>
               {isCreating ? (
                 <>
