@@ -10,6 +10,11 @@ const publicRoutes = [
   { path: "/contact", text: /contact/i },
   { path: "/mentions-legales", text: /mentions légales/i },
   { path: "/politique-confidentialite", text: /confidentialit/i },
+  { path: "/pricing", text: /starter/i },
+  { path: "/blog", text: /ressources/i },
+  { path: "/blog/choisir-logiciel-gestion-immobiliere", text: /logiciel/i },
+  { path: "/cgu", text: /conditions/i },
+  { path: "/securite", text: /sécurité/i },
   { path: "/portal/login", text: /portail|locataire|connexion/i },
 ];
 
@@ -49,7 +54,7 @@ test.describe("Mobile visual audit baseline", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByRole("link", { name: "Solutions" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Se connecter" })).toBeVisible();
-    await expect(page.getByRole("link", { name: /Essai gratuit/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /essai gratuit/i })).toBeVisible();
     await expectNoHorizontalOverflow(page, "landing mobile menu");
   });
 

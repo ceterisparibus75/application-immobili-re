@@ -64,7 +64,7 @@ export function Solutions() {
               <div className="mt-8">
                 <Link href="/contact">
                   <Button className="w-full bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg">
-                    Planifier une démo <ChevronRight className="h-4 w-4 ml-1" />
+                    Demander une démonstration <ChevronRight className="h-4 w-4 ml-1" />
                   </Button>
                 </Link>
               </div>

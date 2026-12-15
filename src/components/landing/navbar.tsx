@@ -117,7 +117,7 @@ export function Navbar() {
                 <SheetClose asChild>
                   <Link href="/signup" className="block">
                     <Button className="w-full h-11 rounded-xl font-semibold gap-2 bg-brand-gradient-soft hover:opacity-90 text-white">
-                      Essai gratuit — 14 jours sans CB <ArrowRight className="h-4 w-4" />
+                      Démarrer l&apos;essai gratuit <ArrowRight className="h-4 w-4" />
                     </Button>
                   </Link>
                 </SheetClose>

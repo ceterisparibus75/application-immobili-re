@@ -21,7 +21,7 @@ export function FinalCTA() {
               size="lg"
               className="w-full sm:w-auto text-base px-8 h-13 gap-2 bg-white text-[var(--color-brand-deep)] hover:bg-white/90 font-bold rounded-lg shadow-xl"
             >
-              Démarrer l&apos;évaluation
+              Démarrer l&apos;essai gratuit
               <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
@@ -30,7 +30,7 @@ export function FinalCTA() {
               size="lg"
               className="w-full sm:w-auto text-base px-8 h-13 bg-white/15 text-white hover:bg-white/25 font-bold border-2 border-white/30 rounded-lg"
             >
-              Demander une présentation
+              Demander une démonstration
             </Button>
           </Link>
         </div>

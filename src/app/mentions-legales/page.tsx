@@ -1,6 +1,7 @@
-import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 export const metadata = publicPageMetadata({
   title: "Mentions légales",
@@ -12,18 +13,7 @@ export const metadata = publicPageMetadata({
 export default function MentionsLegalesPage() {
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-primary" />
-            <span className="font-bold text-lg">MyGestia</span>
-          </Link>
-          <nav className="flex items-center gap-6 text-sm">
-            <Link href="/locaux" className="text-muted-foreground hover:text-foreground">Locaux disponibles</Link>
-            <Link href="/contact" className="text-muted-foreground hover:text-foreground">Contact</Link>
-          </nav>
-        </div>
-      </header>
+      <Navbar />
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="text-3xl font-bold mb-8">Mentions légales</h1>
@@ -84,7 +74,7 @@ export default function MentionsLegalesPage() {
             <h2 className="text-xl font-semibold mb-4">7. Fonctionnalités d&apos;intelligence artificielle</h2>
             <div className="space-y-3 text-muted-foreground">
               <p>
-                Le Service intègre des fonctionnalités optionnelles d&apos;intelligence artificielle (IA), réservées aux abonnés du plan ENTERPRISE. Ces fonctionnalités incluent notamment :
+                Le Service intègre des fonctionnalités optionnelles d&apos;intelligence artificielle (IA), réservées aux abonnés du plan Enterprise. Ces fonctionnalités incluent notamment :
               </p>
               <ul className="list-disc pl-6 space-y-1">
                 <li>Analyse automatique de documents (classification, extraction de résumés et de métadonnées)</li>
@@ -113,15 +103,7 @@ export default function MentionsLegalesPage() {
         </div>
       </main>
 
-      <footer className="border-t py-8 mt-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row justify-between gap-4 text-sm text-muted-foreground">
-          <p>© {new Date().getFullYear()} MyGestia. Tous droits réservés.</p>
-          <div className="flex gap-4">
-            <Link href="/mentions-legales" className="hover:text-foreground">Mentions légales</Link>
-            <Link href="/politique-confidentialite" className="hover:text-foreground">Confidentialité</Link>
-          </div>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

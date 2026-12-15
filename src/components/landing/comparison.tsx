@@ -21,7 +21,7 @@ const rows: CompRow[] = [
   { feature: "Portail locataire, documents et tickets", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "yes" },
   { feature: "Facturation électronique B2B 2026 (intégration en cours)", mygestia: "partial", excel: "no", landlordTool: "no", proSuite: "partial" },
   { feature: "Assistant IA contextualisé au portefeuille", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "partial" },
-  { feature: "Audit logs, RBAC et 2FA", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "yes" },
+  { feature: "Journal d'audit, droits par rôle et double authentification", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "yes" },
   { feature: "Import guidé et compte démo exploitable", mygestia: "yes", excel: "no", landlordTool: "partial", proSuite: "partial" },
 ];
 

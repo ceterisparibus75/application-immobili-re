@@ -6,6 +6,8 @@ import { articles, getArticleBySlug, getCategoryColor } from "../_data/articles"
 
 import { APP_NAME } from "@/lib/constants";
 import { OG_IMAGE, PUBLIC_SITE_URL as SITE_URL, publicPageMetadata } from "@/lib/seo";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 export function generateStaticParams() {
   return articles.map((a) => ({ slug: a.slug }));
@@ -548,28 +550,7 @@ export default async function BlogArticlePage({
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      {/* Header */}
-      <header className="border-b border-gray-100">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <Link href="/" className="text-xl font-bold text-gray-900">
-            {APP_NAME}
-          </Link>
-          <nav className="flex items-center gap-6">
-            <Link
-              href="/blog"
-              className="text-sm text-gray-600 transition-colors hover:text-gray-900"
-            >
-              Blog
-            </Link>
-            <Link
-              href="/login"
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-            >
-              Se connecter
-            </Link>
-          </nav>
-        </div>
-      </header>
+      <Navbar />
 
       {/* Article */}
       <article className="mx-auto max-w-3xl px-6 py-16">
@@ -617,20 +598,15 @@ export default async function BlogArticlePage({
             facturation, comptabilité FEC, rapprochement bancaire et reporting.
           </p>
           <Link
-            href="/"
+            href="/signup"
             className="mt-8 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-blue-700"
           >
-            Essayer gratuitement
+            Démarrer l&apos;essai gratuit
           </Link>
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="border-t border-gray-200 py-8">
-        <div className="mx-auto max-w-6xl px-6 text-center text-sm text-gray-500">
-          &copy; {new Date().getFullYear()} {APP_NAME}. Tous droits réservés.
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

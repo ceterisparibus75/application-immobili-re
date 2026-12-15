@@ -91,7 +91,7 @@ export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
           <div className="flex flex-col sm:flex-row gap-3">
             <Link href="/signup">
               <Button size="lg" className="w-full sm:w-auto gap-2 font-semibold">
-                Essayer gratuitement 14 jours
+                Démarrer l&apos;essai gratuit
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </Link>
