@@ -44,6 +44,7 @@ function commercialInvoiceEntry(
     invoice: {
       id: "inv-1",
       invoiceNumber: "F-2026-001",
+      issueDate: new Date("2026-11-01T10:00:00Z"),
       invoiceType: "APPEL_LOYER",
       originInvoiceType: null,
       totalTTC: 1500,
@@ -83,6 +84,7 @@ describe("computeRevenueReclassification", () => {
       invoice: {
         id: "inv-2",
         invoiceNumber: "F-2026-002",
+        issueDate: new Date("2026-11-01T10:00:00Z"),
         invoiceType: "APPEL_LOYER",
         originInvoiceType: null,
         totalTTC: 850,
@@ -120,6 +122,7 @@ describe("computeRevenueReclassification", () => {
         ...commercialInvoiceEntry().invoice,
         id: "av-1",
         invoiceNumber: "AV-2026-001",
+        issueDate: new Date("2026-11-01T10:00:00Z"),
         invoiceType: "AVOIR",
         originInvoiceType: "APPEL_LOYER",
         totalTTC: -300,
@@ -234,5 +237,82 @@ describe("buildReclassificationLines", () => {
     const debit = lines.reduce((s, l) => s + l.debit, 0);
     const credit = lines.reduce((s, l) => s + l.credit, 0);
     expect(debit).toBe(credit);
+  });
+});
+
+describe("computeRevenueReclassification — audit Codex du 15/12/2026", () => {
+  it("A139 : deux lignes de même libellé (automatique 100 € en 708100, manuelle 50 € en 706100) — rien n'est déplacé, la facture est signalée", () => {
+    const plan = run([
+      {
+        entryId: "je-a139",
+        fiscalYearId: "fy-2026",
+        entryDate: new Date("2026-11-01"),
+        status: "VALIDEE",
+        invoice: {
+          id: "inv-a139",
+          invoiceNumber: "F-2026-139",
+          issueDate: new Date("2026-11-01T10:00:00Z"),
+          invoiceType: "APPEL_LOYER",
+          originInvoiceType: null,
+          totalTTC: 150,
+          lease: { leaseType: "COMMERCIAL_369", destination: "COMMERCE" },
+          lines: [
+            { label: "Provision sur charges", totalHT: 100, accountingAccountCode: null },
+            { label: "Provision sur charges", totalHT: 50, accountingAccountCode: "706100" },
+          ],
+        },
+        lines: [
+          { accountCode: "411000", label: "SARL Dupont", debit: 150, credit: 0 },
+          { accountCode: "708100", label: "Provision sur charges", debit: 0, credit: 100 },
+          { accountCode: "706100", label: "Provision sur charges", debit: 0, credit: 50 },
+        ],
+      },
+    ]);
+    expect(plan.targets).toEqual([]);
+    expect(plan.totalAmount).toBe(0);
+    expect(plan.ambiguousInvoices).toEqual([
+      { invoiceId: "inv-a139", invoiceNumber: "F-2026-139", labels: ["Provision sur charges"] },
+    ]);
+  });
+
+  it("A139 : les autres libellés, non ambigus, de la même facture restent reclassés", () => {
+    const base = commercialInvoiceEntry();
+    const plan = run([
+      commercialInvoiceEntry({
+        invoice: {
+          ...base.invoice,
+          lines: [
+            ...base.invoice.lines,
+            { label: "Provision sur charges", totalHT: 0, accountingAccountCode: "706100" },
+          ],
+        },
+      }),
+    ]);
+    expect(plan.targets.map((t) => [t.accountCode, t.amount])).toEqual([
+      ["165000", 200],
+      ["706200", 1000],
+    ]);
+    expect(plan.ambiguousInvoices[0]?.labels).toEqual(["Provision sur charges"]);
+  });
+
+  it("A141 : seule la facture datée avant le 14/12/2026 (jour de Paris) est reclassée", () => {
+    const base = commercialInvoiceEntry();
+    const plan = run([
+      // 13/12/2026 à 23 h 30 à Paris (22 h 30 UTC) : avant la borne.
+      commercialInvoiceEntry({
+        entryDate: new Date("2026-12-13T22:30:00Z"),
+        invoice: { ...base.invoice, issueDate: new Date("2026-12-13T22:30:00Z") },
+      }),
+      // 14/12/2026 à 0 h 30 à Paris (13/12 à 23 h 30 UTC) : après la borne.
+      commercialInvoiceEntry({
+        entryId: "je-after",
+        entryDate: new Date("2026-12-13T23:30:00Z"),
+        invoice: { ...base.invoice, id: "inv-after", issueDate: new Date("2026-12-13T23:30:00Z") },
+      }),
+    ]);
+    expect(plan.invoiceCount).toBe(1);
+    expect(plan.invoices[0].invoiceId).toBe("inv-1");
+    expect(plan.totalAmount).toBe(1500);
+    expect(plan.skippedAfterCutoffCount).toBe(1);
   });
 });
