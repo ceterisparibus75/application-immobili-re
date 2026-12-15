@@ -2,7 +2,10 @@ export interface Article {
   slug: string;
   title: string;
   description: string;
+  /** Date de publication (AAAA-MM-JJ). */
   date: string;
+  /** Date de dernière révision du contenu (AAAA-MM-JJ), à renseigner à chaque modification ; à défaut, la date de publication. */
+  updated?: string;
   readTime: string;
   category: "Réglementation" | "Gestion" | "Fiscalité" | "Technologie";
 }

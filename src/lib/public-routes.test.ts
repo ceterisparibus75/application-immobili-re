@@ -19,6 +19,9 @@ describe("isPublicRoute", () => {
     "/logiciel-fonciere",
     "/logiciel-gestion-patrimoine-immobilier",
     "/logiciel-gestion-baux-commerciaux",
+    "/manifest.json",
+    "/llms.txt",
+    "/llms-full.txt",
   ])("%s est public", (path) => {
     expect(isPublicRoute(path)).toBe(true);
   });
@@ -37,6 +40,8 @@ describe("isPublicRoute", () => {
     "/login/two-factor",
     "/logiciel",
     "/logiciel-gestion-immobiliere/autre",
+    "/llms.txt/autre",
+    "/manifest.json.bak",
   ])("%s n'est pas public", (path) => {
     expect(isPublicRoute(path)).toBe(false);
   });
