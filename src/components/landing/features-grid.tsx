@@ -1,5 +1,18 @@
 import { features } from "./data";
 
+/**
+ * Classes de la dernière carte pour que la dernière ligne de la grille soit pleine
+ * (2 colonnes en md, 3 en lg), quel que soit le nombre de fonctions.
+ */
+export function lastFeatureSpan(count: number): string {
+  const classes: string[] = [];
+  if (count % 2 === 1) classes.push("md:col-span-2");
+  if (count % 3 === 2) classes.push("lg:col-span-2");
+  else if (count % 3 === 1) classes.push("lg:col-span-3");
+  else if (count % 2 === 1) classes.push("lg:col-span-1");
+  return classes.join(" ");
+}
+
 export function FeaturesGrid() {
   return (
     <section id="fonctionnalites" className="py-24 sm:py-32 bg-white">
@@ -14,10 +27,10 @@ export function FeaturesGrid() {
           </p>
         </div>
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {features.map((feature) => (
+          {features.map((feature, i) => (
             <div
               key={feature.title}
-              className="group relative rounded-xl border border-border/60 bg-white p-8 shadow-brand hover:shadow-brand-lg hover:border-[var(--color-brand-cyan)]/30 transition-all duration-300"
+              className={`${i === features.length - 1 ? lastFeatureSpan(features.length) : ""} group relative rounded-xl border border-border/60 bg-white p-8 shadow-brand hover:shadow-brand-lg hover:border-[var(--color-brand-cyan)]/30 transition-all duration-300`}
             >
               <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-brand-gradient-soft text-white mb-5 group-hover:scale-105 transition-transform duration-300">
                 <feature.icon className="h-6 w-6" />

@@ -56,20 +56,27 @@ export function CookieBanner() {
 
   if (!visible) return null;
 
+  // Compact sur mobile (texte court sur deux lignes, boutons côte à côte) pour ne pas
+  // recouvrir le bouton principal de l'accueil.
   return (
     <div
       role="dialog"
       aria-label="Consentement aux cookies"
-      className="fixed bottom-0 left-0 right-0 z-50 p-4 md:p-6"
+      className="fixed bottom-0 left-0 right-0 z-50 p-2 sm:p-4 md:p-6"
     >
-      <div className="max-w-3xl mx-auto bg-white border border-border/80 rounded-2xl shadow-lg px-5 py-4 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+      <div className="max-w-3xl mx-auto bg-white border border-border/80 rounded-xl sm:rounded-2xl shadow-lg px-3 py-2.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
         <div className="flex items-start gap-3 flex-1 min-w-0">
-          <div className="shrink-0 mt-0.5 h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center">
+          <div className="hidden sm:flex shrink-0 mt-0.5 h-8 w-8 rounded-full bg-primary/10 items-center justify-center">
             <Cookie className="h-4 w-4 text-primary" />
           </div>
-          <p className="text-sm text-muted-foreground leading-relaxed">
-            Nous utilisons des cookies analytiques pour améliorer votre expérience et mesurer la performance de notre site.
-            Aucun tracking publicitaire tiers sans votre accord.{" "}
+          <p className="text-xs sm:text-sm text-muted-foreground leading-snug sm:leading-relaxed">
+            <span className="sm:hidden">
+              Cookies de mesure d&apos;audience uniquement, aucun suivi publicitaire sans votre accord.{" "}
+            </span>
+            <span className="hidden sm:inline">
+              Nous utilisons des cookies analytiques pour améliorer votre expérience et mesurer la performance de notre site.
+              Aucun suivi publicitaire tiers sans votre accord.{" "}
+            </span>
             <a href="/politique-confidentialite" className="underline hover:text-foreground transition-colors">
               En savoir plus
             </a>
@@ -80,14 +87,14 @@ export function CookieBanner() {
             variant="outline"
             size="sm"
             onClick={reject}
-            className="rounded-lg h-9 text-sm"
+            className="flex-1 sm:flex-none rounded-lg h-8 sm:h-9 text-sm"
           >
             Refuser
           </Button>
           <Button
             size="sm"
             onClick={accept}
-            className="rounded-lg h-9 text-sm bg-brand-gradient-soft hover:opacity-90 text-white"
+            className="flex-1 sm:flex-none rounded-lg h-8 sm:h-9 text-sm bg-brand-gradient-soft hover:opacity-90 text-white"
           >
             Accepter
           </Button>

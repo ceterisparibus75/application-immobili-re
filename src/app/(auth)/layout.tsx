@@ -41,14 +41,15 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             width={140}
             height={36}
           />
-          <p className="text-sm text-white/50 mt-2">Gestion locative intelligente</p>
+          <p className="text-sm text-white/70 mt-2">Gestion locative multi-sociétés</p>
         </div>
 
         {/* Pitch */}
         <div>
-          <h1 className="text-3xl font-bold text-white mb-4 leading-tight">
+          {/* Accroche décorative : le titre H1 est porté par chaque page (visible aussi sur mobile). */}
+          <p className="text-3xl font-bold text-white mb-4 leading-tight">
             Pilotez votre patrimoine immobilier
-          </h1>
+          </p>
           <p className="text-white/70 text-sm leading-relaxed mb-8">
             La plateforme tout-en-un pour les gestionnaires de SCI, holdings
             patrimoniales et foncières privées.
@@ -65,12 +66,12 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
         {/* Pied de page */}
         <div className="space-y-1">
-          <p className="text-xs text-white/40">
+          <p className="text-xs text-white/70">
             Essai gratuit 14 jours &middot; Sans carte bancaire
           </p>
           <Link
             href="/portal"
-            className="text-xs text-white/30 hover:text-white/60 transition-colors"
+            className="text-xs text-white/70 hover:text-white transition-colors"
           >
             Accès espace locataire &rarr;
           </Link>
@@ -91,7 +92,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
               height={40}
             />
             <p className="text-sm text-muted-foreground mt-0.5">
-              Gestion locative intelligente
+              Gestion locative multi-sociétés
             </p>
           </div>
 

@@ -82,13 +82,14 @@ export function Comparison() {
         </div>
 
         <div className="relative overflow-x-auto rounded-xl border border-border/60 bg-white shadow-brand">
-          <table className="w-full text-sm">
+          {/* Sur mobile : première colonne figée (sticky) et largeur minimale, le reste défile horizontalement. */}
+          <table className="w-full min-w-[640px] text-sm">
             <caption className="sr-only">
               Comparaison des fonctionnalités de MyGestia avec un tableur, un outil bailleur et une suite professionnelle historique
             </caption>
             <thead>
               <tr className="border-b border-border/60">
-                <th className="text-left px-6 py-4 text-[var(--color-brand-deep)] font-semibold w-[38%]">
+                <th className="sticky left-0 z-10 bg-white text-left px-4 sm:px-6 py-4 text-[var(--color-brand-deep)] font-semibold w-[38%] min-w-[11rem] shadow-[4px_0_6px_-4px_rgba(15,23,42,0.18)] sm:shadow-none">
                   Fonctionnalité
                 </th>
                 <th className="px-4 py-4 text-center">
@@ -114,10 +115,15 @@ export function Comparison() {
                 <tr
                   key={row.feature}
                   className={`border-b border-border/40 last:border-0 transition-colors hover:bg-[#F9FAFB] ${
-                    i % 2 === 0 ? "" : "bg-[#FAFBFC]"
+                    i % 2 === 0 ? "bg-white" : "bg-[#FAFBFC]"
                   }`}
                 >
-                  <td className="px-6 py-3.5 text-[var(--color-brand-deep)] font-medium">{row.feature}</td>
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 bg-inherit text-left px-4 sm:px-6 py-3.5 text-[var(--color-brand-deep)] font-medium shadow-[4px_0_6px_-4px_rgba(15,23,42,0.18)] sm:shadow-none"
+                  >
+                    {row.feature}
+                  </th>
                   <td className="px-4 py-3.5">
                     <StatusIcon status={row.mygestia} />
                   </td>
@@ -135,6 +141,9 @@ export function Comparison() {
             </tbody>
           </table>
         </div>
+        <p className="mt-2 text-right text-xs font-medium text-muted-foreground sm:hidden" aria-hidden="true">
+          Faites défiler &rarr;
+        </p>
 
         <div className="flex flex-wrap justify-center gap-6 mt-6 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
