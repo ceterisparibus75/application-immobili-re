@@ -41,6 +41,7 @@ import { checkIndexationClauseInput } from "@/lib/indexation-clause-input";
 import { toast } from "sonner";
 import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-status";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { resolveLeaseVatRate, resolveManagementFeeVatRate } from "@/lib/lease-vat-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 // ── Options statiques ─────────────────────────────────────────────
@@ -384,7 +385,7 @@ export default function BailRapidePage() {
       paymentFrequency: frequency as "MENSUEL" | "TRIMESTRIEL" | "SEMESTRIEL" | "ANNUEL",
       billingTerm,
       vatApplicable,
-      vatRate: numberOr(vatRate, 0),
+      vatRate: resolveLeaseVatRate(vatRate, leaseType), // A208 : 0 conservé, vide → défaut du type
       indexType: (indexType || null) as CreateLeaseInput["indexType"],
       // Taux fixe : pas d'indice de base, le taux est appliqué à chaque révision.
       baseIndexValue: !isFixedRate ? numberOrNull(baseIndexValue) : null,
@@ -410,7 +411,7 @@ export default function BailRapidePage() {
             managementFeeType,
             managementFeeValue: numberOr(managementFeeValue, 0),
             managementFeeBasis: managementFeeType === "POURCENTAGE" ? managementFeeBasis : undefined,
-            managementFeeVatRate: numberOr(managementFeeVatRate, 20),
+            managementFeeVatRate: resolveManagementFeeVatRate(managementFeeVatRate),
           }
         : {}),
     });

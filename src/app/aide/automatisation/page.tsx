@@ -103,6 +103,12 @@ export default function AutomatisationPage() {
         <p>
           L'import IA analyse le contenu d'un PDF de bail et extrait automatiquement : le nom du locataire, l'adresse du lot, le montant du loyer, les dates de début et de fin, le type de bail et les charges. Vous vérifiez les données extraites, corrigez si nécessaire, puis validez — l'immeuble, le lot, le locataire et le bail sont créés en une seule opération.
         </p>
+        <p>
+          <strong>TVA :</strong> un taux lu ou saisi est conservé tel quel, y compris <strong>0 %</strong> (sur le loyer comme sur les honoraires de gestion). Seul un taux absent prend la valeur par défaut du type de bail : aucune TVA pour un bail d'habitation, 20 % pour un bail commercial ou professionnel, 20 % pour les honoraires de gestion.
+        </p>
+        <p>
+          <strong>Archivage du PDF :</strong> une fois le bail créé, le PDF est déposé dans les documents du bail. Si ce dépôt échoue, l'écran de fin l'indique (« Le bail est créé, mais le PDF n'a pas été archivé ») et propose de <strong>déposer à nouveau le PDF</strong> : il est rattaché au bail déjà créé, sans nouvel import ni doublon de bail.
+        </p>
         <InfoBox type="tip">
           L'import classique (CSV/Excel) est disponible sur tous les plans. L'import IA depuis PDF est réservé au plan Enterprise.
         </InfoBox>

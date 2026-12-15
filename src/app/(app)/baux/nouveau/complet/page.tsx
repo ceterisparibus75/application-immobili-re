@@ -46,6 +46,7 @@ import { toast } from "sonner";
 import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-status";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { resolveLeaseVatRate } from "@/lib/lease-vat-input";
 import { checkIndexationClauseInput } from "@/lib/indexation-clause-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { useFormDraft, useUnsavedChangesGuard } from "@/hooks/use-auto-save";
@@ -565,7 +566,7 @@ export default function BailCompletPage() {
         paymentFrequency: frequency as ImportInput["lease"]["paymentFrequency"],
         billingTerm,
         vatApplicable,
-        vatRate: numberOr(vatRate, 0),
+        vatRate: resolveLeaseVatRate(vatRate, leaseType), // A208 : 0 conservé, vide → défaut du type
         indexType: (indexType || null) as ImportInput["lease"]["indexType"],
         baseIndexValue: numberOrNull(baseIndexValue),
         baseIndexQuarter: baseIndexQuarter || null,
