@@ -233,6 +233,15 @@ export default function FacturationPage() {
         <p>
           Dans la situation du compte locataire, l'avoir apparaît au crédit et réduit le solde dû. Un avoir total peut solder la facture d'origine.
         </p>
+        <p>
+          Un avoir a toujours un montant négatif : pour saisir un avoir à la main, indiquez des prix unitaires négatifs (par exemple -50 pour un avoir de 50 €). Un avoir positif est refusé à la création comme à la validation.
+        </p>
+        <p>
+          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes et quittances sans paiement. Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
+        </p>
+        <InfoBox type="warning">
+          Si la facture d'origine est déjà réglée en tout ou partie, l'avoir peut dépasser ce qui reste dû. L'application l'indique à la création, puis demande une confirmation au moment de la validation : seul le reste dû est imputé sur la facture, le surplus reste un crédit du locataire, à lui rembourser ou à imputer sur une prochaine échéance. La validation groupée des brouillons laisse de côté ces avoirs ; validez-les depuis leur fiche.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="faq" title="Questions fréquentes sur la facturation">
@@ -272,6 +281,7 @@ export default function FacturationPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir les factures impayées ?</p>
             <p>Cliquez sur l'onglet <strong>Relances</strong> sur la page Facturation. Il synthétise les factures en retard et ouvre le module Relances pour l'envoi et l'historique des relances.</p>
+            <p className="mt-2">Tous les écrans (tableau de bord, rapports, relances, rapprochement) comptent les impayés de la même façon : une facture émise et non soldée (validée, envoyée, en attente, en retard, partiellement payée, relancée ou en litige), hors avoirs et quittances, dont le reste dû dépasse un centime. Le reste dû est le montant de la facture moins les paiements reçus et les avoirs émis sur elle ; pour un bail en gestion de tiers, c'est le net attendu du mandataire. Une facture est en retard quand sa date d'échéance est dépassée. Les factures en litige ne sont pas proposées à la relance, et les rapports d'impayés ne reprennent pas les dépôts de garantie.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Où voir la facturation d'un seul locataire ?</p>

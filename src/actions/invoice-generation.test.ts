@@ -123,6 +123,35 @@ describe("createInvoice", () => {
     expect(result.data?.id).toBe(INVOICE_ID);
   });
 
+  it("garde-fou : refuse un avoir saisi avec un montant positif", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID } as never);
+    const result = await createInvoice(SOCIETY_ID, {
+      tenantId: TENANT_ID,
+      dueDate: FUTURE_DUE_DATE,
+      invoiceType: "AVOIR",
+      lines: [{ label: "Geste commercial", quantity: 1, unitPrice: 13.04, vatRate: 0 }],
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/montant négatif/);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("accepte un avoir saisi avec des prix négatifs", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID } as never);
+    mockComputeLines.mockReturnValueOnce([
+      { label: "Geste commercial", quantity: 1, unitPrice: -50, vatRate: 0, totalHT: -50, totalVAT: 0, totalTTC: -50 },
+    ]);
+    prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
+    const result = await createInvoice(SOCIETY_ID, {
+      tenantId: TENANT_ID,
+      dueDate: FUTURE_DUE_DATE,
+      invoiceType: "AVOIR",
+      lines: [{ label: "Geste commercial", quantity: 1, unitPrice: -50, vatRate: 0 }],
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.success).toBe(true);
+  });
+
   it("refuse un bail d'une autre société ou d'un autre locataire", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID } as never);
     prismaMock.lease.findFirst.mockResolvedValue(null);
@@ -792,6 +821,20 @@ describe("createCreditNote", () => {
     });
     expect(result.success).toBe(false);
     expect(result.error).toContain(message);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("garde-fou : refuse un avoir sur une facture de montant négatif (l'avoir serait positif)", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID,
+      invoiceType: "REGULARISATION_CHARGES",
+      status: "VALIDEE",
+      totalTTC: -40,
+      lines: [],
+    } as never);
+    const result = await createCreditNote(SOCIETY_ID, { originalInvoiceId: INVOICE_ID, dueDate: "2025-02-28" });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/serait positif/);
     expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 

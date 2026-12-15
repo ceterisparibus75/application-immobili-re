@@ -45,6 +45,9 @@ export default function AvoirPage() {
 
       if (result.success && result.data) {
         toast.success("Avoir créé en brouillon : il recevra son numéro à la validation");
+        if (result.data.avertissement) {
+          toast.warning("L'avoir dépasse le reste dû de la facture", { description: result.data.avertissement, duration: 15000 });
+        }
         router.push(`/facturation/${result.data.id}`);
       } else {
         setError(result.error ?? "Erreur inconnue");

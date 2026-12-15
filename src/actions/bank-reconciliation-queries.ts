@@ -2,7 +2,8 @@
 
 import { prisma } from "@/lib/prisma";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
-import { getOutstandingAmount } from "@/lib/reports/invoice-metrics";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
+import { invoiceCreditedAmount, invoicePaidAmount } from "@/lib/invoice-outstanding";
 import {
   computeSuggestionScore,
   findLoanComponentMatch,
@@ -156,28 +157,25 @@ export async function getPendingInvoices(societyId: string) {
   if (!(await getOptionalSocietyActionContext(societyId))) return [];
 
   const invoices = await prisma.invoice.findMany({
-    where: {
-      societyId,
-      invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-      status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
-    },
+    // Règle unique des impayés (src/lib/invoice-unpaid.ts) : reste dû net des paiements,
+    // du net attendu en gestion de tiers et des avoirs émis rattachés.
+    where: unpaidInvoiceWhere({ societyId }),
     select: {
+      ...INVOICE_REMAINING_DUE_SELECT,
       id: true,
       invoiceNumber: true,
       invoiceType: true,
-      totalTTC: true,
       dueDate: true,
       status: true,
-      payments: { select: { amount: true } },
       tenant: { select: { companyName: true, firstName: true, lastName: true } },
     },
     orderBy: { dueDate: "asc" },
   });
 
   return invoices
-    .map((invoice) => ({
+    .map(({ creditNotes: _creditNotes, ...invoice }) => ({
       ...invoice,
-      totalTTC: getOutstandingAmount(invoice),
+      totalTTC: invoiceRemainingDue({ ...invoice, creditNotes: _creditNotes }),
     }))
     .filter((invoice) => invoice.totalTTC > 0.01);
 }
@@ -316,18 +314,14 @@ export async function getBankReconciliationSuggestions(
       take: 200,
     }),
     prisma.invoice.findMany({
-      where: {
-        societyId,
-        invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-        status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
-      },
+      where: unpaidInvoiceWhere({ societyId }),
       select: {
+        ...INVOICE_REMAINING_DUE_SELECT,
         id: true,
         invoiceNumber: true,
-        totalTTC: true,
+        invoiceType: true,
         dueDate: true,
         status: true,
-        payments: { select: { amount: true } },
         tenant: { select: { companyName: true, firstName: true, lastName: true } },
       },
       take: 200,
@@ -435,7 +429,8 @@ export async function getBankReconciliationSuggestions(
       addCandidate("payment", payment.id, tenantDisplayName(payment.invoice.tenant), payment.amount, payment.paidAt, "credit");
     }
     for (const invoice of invoices) {
-      const amount = getOutstandingAmount(invoice);
+      const amount = invoiceRemainingDue(invoice);
+      if (amount <= UNPAID_EPSILON) continue;
       addCandidate(
         "invoice",
         invoice.id,
@@ -572,20 +567,15 @@ export async function getAllocationContextForTransaction(
   }
 
   const pendingInvoices = await prisma.invoice.findMany({
-    where: {
-      societyId,
-      invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-      status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
-    },
+    where: unpaidInvoiceWhere({ societyId }),
     select: {
+      ...INVOICE_REMAINING_DUE_SELECT,
       id: true,
       invoiceNumber: true,
       invoiceType: true,
-      totalTTC: true,
       dueDate: true,
       status: true,
       tenantId: true,
-      payments: { select: { amount: true } },
       tenant: {
         select: {
           id: true,
@@ -602,9 +592,10 @@ export async function getAllocationContextForTransaction(
 
   const groupsByTenant = new Map<string, AllocationTenantGroup>();
   for (const inv of pendingInvoices) {
-    const paidSoFar = inv.payments.reduce((s, p) => s + (p.amount ?? 0), 0);
-    const remainingInv = round2(inv.totalTTC - paidSoFar);
-    if (remainingInv <= 0.01) continue;
+    // « Déjà réglé » = paiements + avoirs émis rattachés ; reste = règle unique.
+    const remainingInv = invoiceRemainingDue(inv);
+    if (remainingInv <= UNPAID_EPSILON) continue;
+    const paidSoFar = round2(invoicePaidAmount(inv) + invoiceCreditedAmount(inv));
 
     if (!groupsByTenant.has(inv.tenantId)) {
       groupsByTenant.set(inv.tenantId, {

@@ -14,6 +14,8 @@ import type { ActionResult } from "@/actions/society";
 import type { InvoiceStatus } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { runAfterResponse } from "@/lib/after-response";
+import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
+import { invoiceCreditedAmount } from "@/lib/invoice-outstanding";
 import {
   BankEntryConflictError,
   buildBankAccountFallback,
@@ -380,6 +382,7 @@ export async function unreconcile(
                 sentAt: true,
                 isThirdPartyManaged: true,
                 expectedNetAmount: true,
+                creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
               },
             },
             reconciliations: { select: { id: true } },
@@ -438,9 +441,9 @@ export async function unreconcile(
         });
         const paid = remaining.reduce((sum, p) => sum + p.amount, 0);
         const target =
-          invoice.isThirdPartyManaged && invoice.expectedNetAmount
+          (invoice.isThirdPartyManaged && invoice.expectedNetAmount
             ? invoice.expectedNetAmount
-            : invoice.totalTTC;
+            : invoice.totalTTC) - invoiceCreditedAmount(invoice);
         const status: InvoiceStatus =
           paid >= target - 0.01
             ? "PAYE"
@@ -1063,7 +1066,7 @@ export async function reconcileWithInvoice(
         where: { id: transactionId, bankAccount: { societyId }, isReconciled: false },
         include: { reconciliations: { select: { amount: true } } },
       }),
-      prisma.invoice.findFirst({ where: { id: invoiceId, societyId } }),
+      prisma.invoice.findFirst({ where: { id: invoiceId, societyId }, include: { creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes } }),
       prisma.payment.aggregate({ where: { invoiceId, invoice: { societyId } }, _sum: { amount: true } }),
     ]);
     if (!transaction) return { success: false, error: "Transaction introuvable ou déjà rapprochée" };
@@ -1075,9 +1078,10 @@ export async function reconcileWithInvoice(
     }
 
     const paidSoFar = paidAgg._sum.amount ?? 0;
-    const targetAmount = invoice.isThirdPartyManaged && invoice.expectedNetAmount
+    // Montant attendu net des avoirs émis rattachés (règle unique, src/lib/invoice-unpaid.ts).
+    const targetAmount = (invoice.isThirdPartyManaged && invoice.expectedNetAmount
       ? invoice.expectedNetAmount
-      : invoice.totalTTC;
+      : invoice.totalTTC) - invoiceCreditedAmount(invoice);
     const invoiceUnpaid = Math.max(0, targetAmount - paidSoFar);
     if (invoiceUnpaid <= 0.01) {
       return { success: false, error: "Cette facture est déjà soldée" };
@@ -1439,6 +1443,7 @@ export async function reconcileTransactionWithAllocations(
         isThirdPartyManaged: true,
         expectedNetAmount: true,
         status: true,
+        creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
     });
     if (invoices.length !== allocations.length) {
@@ -1499,9 +1504,9 @@ export async function reconcileTransactionWithAllocations(
           _sum: { amount: true },
         });
         const paidSoFar = paidAgg._sum.amount ?? 0;
-        const target = invoice.isThirdPartyManaged && invoice.expectedNetAmount
+        const target = (invoice.isThirdPartyManaged && invoice.expectedNetAmount
           ? invoice.expectedNetAmount
-          : invoice.totalTTC;
+          : invoice.totalTTC) - invoiceCreditedAmount(invoice);
         const newStatus = paidSoFar >= target - 0.01 ? "PAYE" : "PARTIELLEMENT_PAYE";
         await tx.invoice.update({
           where: { id: allocation.invoiceId },

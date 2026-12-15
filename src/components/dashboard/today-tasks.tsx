@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, Calendar, FileWarning, CheckSquare, TrendingUp, ArrowRight } from "lucide-react";
 
@@ -41,17 +42,16 @@ async function getTodayTasks(societyId: string | string[]) {
       orderBy: { endDate: "asc" },
       take: 5,
     }),
+    // Impayés échus depuis plus de 30 jours : règle unique (src/lib/invoice-unpaid.ts) —
+    // l'ancien filtre incluait les avoirs et ignorait LITIGIEUX et VALIDEE/ENVOYEE échues.
     prisma.invoice.findMany({
-      where: {
-        societyId: societyFilter,
-        invoiceType: { not: "QUITTANCE" },
-        status: { in: ["EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"] },
-        dueDate: { lt: ago30days },
-      },
+      where: unpaidInvoiceWhere({ societyId, overdueAt: ago30days }),
       select: {
+        ...INVOICE_REMAINING_DUE_SELECT,
         id: true,
         invoiceNumber: true,
-        totalTTC: true,
+        invoiceType: true,
+        status: true,
         dueDate: true,
         lease: {
           select: {
@@ -60,8 +60,13 @@ async function getTodayTasks(societyId: string | string[]) {
         },
       },
       orderBy: { dueDate: "asc" },
-      take: 5,
-    }),
+      take: 50,
+    }).then((rows) =>
+      rows
+        .map((row) => ({ ...row, remaining: invoiceRemainingDue(row) }))
+        .filter((row) => row.remaining > UNPAID_EPSILON)
+        .slice(0, 5),
+    ),
     prisma.rentRevision.findMany({
       where: {
         lease: { societyId: societyFilter, status: "EN_COURS" },
@@ -160,7 +165,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                 <div className="flex-1 min-w-0">
                   <p className="font-medium truncate text-foreground">{tenantName(inv.lease?.tenant ?? null)}</p>
                   <p className="text-xs text-muted-foreground">
-                    {inv.invoiceNumber} · {fmt(inv.totalTTC)}
+                    {inv.invoiceNumber} · {fmt(inv.remaining)}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

@@ -56,7 +56,7 @@ function setupCoreMocks({
   currentMonthTTC = null as number | null,
   prevMonthTTC = null as number | null,
   buildingsRaw = [] as Array<{ name: string; lots: Array<{ status: string }> }>,
-  overdueInvoices = [] as Array<{ totalTTC: number; dueDate: Date }>,
+  overdueInvoices = [] as Array<{ totalTTC: number; dueDate: Date; invoiceType?: string; status?: string; payments?: Array<{ amount: number }>; creditNotes?: Array<{ totalTTC: number; status: string }> }>,
   buildingsForPatrimony = [] as Array<{ id: string; acquisitionDate: Date | null; marketValue: number | null; acquisitionPrice: number | null; acquisitionFees: number | null; acquisitionTaxes: number | null; acquisitionOtherCosts: number | null; worksCost: number | null; additionalAcquisitions: Array<{ acquisitionPrice: number | null; acquisitionFees: number | null; acquisitionTaxes: number | null; otherCosts: number | null }> }>,
   latestValuations = [] as Array<{ buildingId: string; estimatedValueMid: number | null }>,
   riskLeases = [] as Array<unknown>,
@@ -72,7 +72,6 @@ function setupCoreMocks({
   activeLeaseCount = 0,
   expiringDiagnosticCount = 0,
   openMaintenanceCount = 0,
-  unpaidInvoiceCount = 0,
   managementFeesTTC = null as number | null,
   pendingRevisionCount = 0,
   leasesWithCurrentInvoice = [] as Array<{ leaseId: string | null; periodStart?: Date | null; periodEnd?: Date | null }>,
@@ -96,7 +95,7 @@ function setupCoreMocks({
 
   // invoice.findMany: #1 overdueInvoices, #2 leasesWithCurrentInvoice
   prismaMock.invoice.findMany
-    .mockResolvedValueOnce(overdueInvoices as never)
+    .mockResolvedValueOnce(overdueInvoices.map((i) => ({ invoiceType: "APPEL_LOYER", status: "EN_RETARD", ...i })) as never)
     .mockResolvedValueOnce(leasesWithCurrentInvoice as never);
 
   prismaMock.propertyValuation.findMany.mockResolvedValueOnce(latestValuations as never);
@@ -119,12 +118,12 @@ function setupCoreMocks({
   prismaMock.charge.aggregate.mockResolvedValueOnce({ _sum: { amount: recoverableCharges } } as never);
   prismaMock.loan.findMany.mockResolvedValueOnce(loans as never);
 
-  // dashboardCounts order: building.count, tenant.count, lease.count, diagnostic.count, maintenance.count, invoice.count
+  // dashboardCounts order: building.count, tenant.count, lease.count, diagnostic.count, maintenance.count
+  // (le nombre d'impayés est déduit des factures échues chargées, règle unique invoice-unpaid.ts)
   prismaMock.building.count.mockResolvedValueOnce(totalBuildings);
   prismaMock.tenant.count.mockResolvedValueOnce(totalTenants);
   prismaMock.diagnostic.count.mockResolvedValueOnce(expiringDiagnosticCount);
   prismaMock.maintenance.count.mockResolvedValueOnce(openMaintenanceCount);
-  prismaMock.invoice.count.mockResolvedValueOnce(unpaidInvoiceCount);
   prismaMock.rentRevision.count.mockResolvedValueOnce(pendingRevisionCount);
   prismaMock.invoiceGenerationExclusion.findMany.mockResolvedValueOnce(generationExclusions as never);
 }
@@ -419,6 +418,34 @@ describe("fetchAnalyticsCore — via getAnalyticsData", () => {
     expect(result!.overdueByAge[0].amount).toBe(100);
     expect(result!.overdueByAge[3].label).toBe("> 90 j");
     expect(result!.overdueByAge[3].amount).toBe(400);
+  });
+
+  it("impayés — règle unique : RELANCEE et LITIGIEUX comptés, avoirs et paiements déduits, facture soldée par avoir écartée", async () => {
+    const now = new Date();
+    const daysAgo = (n: number) => new Date(now.getTime() - n * 86400000);
+    setupCoreMocks({
+      overdueInvoices: [
+        { totalTTC: 100, dueDate: daysAgo(10), status: "RELANCEE" },
+        { totalTTC: 200, dueDate: daysAgo(10), status: "LITIGIEUX", payments: [{ amount: 50 }] },
+        // Avoir validé non lettré couvrant toute la facture : plus rien n'est dû.
+        { totalTTC: 300, dueDate: daysAgo(10), status: "EN_ATTENTE", creditNotes: [{ totalTTC: -300, status: "VALIDEE" }] },
+        // Avoir partiel : 400 − 100 = 300.
+        { totalTTC: 400, dueDate: daysAgo(10), status: "PARTIELLEMENT_PAYE", creditNotes: [{ totalTTC: -100, status: "PAYE" }] },
+      ],
+    });
+    const result = await getAnalyticsData(S);
+    expect(result!.kpis.unpaidInvoiceCount).toBe(3);
+    expect(result!.kpis.totalOverdueAmount).toBe(550);
+  });
+
+  it("impayés — le filtre envoyé à la base suit la règle unique (statuts émis non soldés, échus, hors avoirs et quittances)", async () => {
+    setupCoreMocks();
+    await getAnalyticsData(S);
+    const where = prismaMock.invoice.findMany.mock.calls[0]![0]!.where as Record<string, unknown>;
+    expect(where.societyId).toEqual({ in: [S] });
+    expect(where.invoiceType).toEqual({ notIn: ["AVOIR", "QUITTANCE"] });
+    expect((where.status as { in: string[] }).in).toEqual(["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"]);
+    expect(where.dueDate).toHaveProperty("lt");
   });
 
   it("lenderSummaries trié par remainingBalance desc — sort comparateur (B ligne 430)", async () => {
