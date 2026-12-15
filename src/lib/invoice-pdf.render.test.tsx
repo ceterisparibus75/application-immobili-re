@@ -86,6 +86,16 @@ describe("InvoicePdf rendu end-to-end", () => {
     expect(buffer.length).toBeGreaterThan(1_500);
   }, 20_000);
 
+  it("rend un avoir créditeur (solde négatif) et une facture à solde précédent créditeur", async () => {
+    for (const data of [
+      invoicePdfData({ invoiceType: "AVOIR", isAvoir: true, totalHT: -300, totalVAT: -60, totalTTC: -360, previousBalance: 0, payments: [] }),
+      invoicePdfData({ previousBalance: -2000, payments: [] }),
+    ]) {
+      const buffer = await renderToBuffer(React.createElement(InvoicePdf, { data }) as ReactElement<DocumentProps>);
+      expect(buffer.subarray(0, 5).toString("utf-8")).toBe("%PDF-");
+    }
+  }, 20_000);
+
   it("rend les mentions de la réforme (SIREN, exonération, débits, facture d'origine)", async () => {
     const buffer = await renderToBuffer(
       React.createElement(InvoicePdf, {
