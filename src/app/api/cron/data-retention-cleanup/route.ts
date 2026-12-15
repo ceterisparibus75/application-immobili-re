@@ -78,6 +78,8 @@ async function runDataRetentionCleanup() {
       societyId: true,
       leases: { select: { status: true, exitDate: true } },
     },
+    // Tri déterministe ; la limite porte sur des locataires déjà filtrés.
+    orderBy: { id: "asc" },
     take: TENANT_RETENTION_BATCH_SIZE, // traiter par batch pour éviter les timeouts
   });
 

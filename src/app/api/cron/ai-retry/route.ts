@@ -1,5 +1,6 @@
 /**
- * Cron job — Relance l'analyse IA pour les documents en erreur, 3 essais au plus
+ * Cron job — Relance l'analyse IA pour les documents en erreur ou restés « pending »
+ * plus de 30 minutes, 3 essais au plus
  * par document (compteur `aiRetryCount`, src/lib/document-ai-retry.ts).
  * À appeler périodiquement (ex: toutes les heures) via Vercel Cron ou un scheduler externe.
  * Authentification : Bearer {CRON_SECRET}
@@ -28,7 +29,8 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Documents en erreur (PDF ou image, non supprimés) essayés moins de 3 fois,
+    // Documents en erreur ou « pending » bloqués depuis 30 min (PDF ou image, non
+    // supprimés) essayés moins de 3 fois,
     // les moins essayés d'abord ; 20 par passage. Chaque échec de la route
     // d'analyse incrémente le compteur : au 3e, la tâche abandonne le document.
     const failedDocs = await prisma.document.findMany(aiRetryCandidatesQuery());
