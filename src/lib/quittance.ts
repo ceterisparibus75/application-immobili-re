@@ -14,6 +14,7 @@ import { logNonBlocking } from "@/lib/non-blocking-log";
 import { env } from "@/lib/env";
 import { getNextReceiptNumber } from "@/actions/invoice-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { loadReceiptPayments, receiptPaidAt } from "@/lib/receipt-payments";
 
 /**
  * Génère automatiquement une quittance depuis un appel de loyer payé,
@@ -72,7 +73,11 @@ export async function generateAndSendQuittance(
           leaseId: paidInvoice.leaseId,
           invoiceNumber,
           invoiceType: "QUITTANCE",
-          status: "VALIDEE",
+          // Reçu d'un loyer soldé : PAYE dès la création, SANS paiement propre
+          // (décision du 15/12/2026) — montant et règlements se lisent sur l'appel
+          // de loyer constaté (src/lib/receipt-payments.ts). `dueDate` garde la
+          // date de règlement constatée.
+          status: "PAYE",
           issueDate: new Date(),
           dueDate: paymentDate,
           periodStart: paidInvoice.periodStart,
@@ -93,20 +98,6 @@ export async function generateAndSendQuittance(
           },
         },
       });
-    });
-
-    await prisma.payment.create({
-      data: {
-        invoiceId: quittance.id,
-        amount: paidInvoice.totalTTC,
-        paidAt: paymentDate,
-        method: "virement",
-        isReconciled: true,
-      },
-    });
-    await prisma.invoice.update({
-      where: { id: quittance.id },
-      data: { status: "PAYE" },
     });
 
     // Aucune écriture comptable pour une quittance : c'est un reçu. Le produit
@@ -153,7 +144,6 @@ async function generateQuittancePdfAndSend(
     where: { id: quittanceId },
     include: {
       lines: true,
-      payments: { orderBy: { paidAt: "asc" } },
       society: true,
       tenant: true,
       lease: { select: { lot: { select: { number: true, building: { select: { name: true, addressLine1: true } } } } } },
@@ -165,6 +155,8 @@ async function generateQuittancePdfAndSend(
   const tenant = quittance.tenant;
   const to = tenant.billingEmail || tenant.email;
   if (!to) return;
+  // Règlements de l'appel de loyer constaté (plus de paiement propre, 15/12/2026).
+  const payments = await loadReceiptPayments({ ...quittance, societyId });
 
   let iban: string | null = null;
   let bic: string | null = null;
@@ -232,7 +224,7 @@ async function generateQuittancePdfAndSend(
     lines: quittance.lines.map((l) => ({
       label: l.label, lotNumber: null, totalHT: l.totalHT, vatRate: l.vatRate, totalTTC: l.totalTTC,
     })),
-    payments: quittance.payments.map((p) => ({
+    payments: payments.map((p) => ({
       paidAt: p.paidAt.toISOString(), method: p.method ?? null, amount: p.amount,
     })),
     creditNoteForNumber: null,
@@ -279,9 +271,7 @@ async function generateQuittancePdfAndSend(
     invoiceRef: quittance.invoiceNumber!,
     amount: quittance.totalTTC,
     period,
-    paidAt: quittance.payments[0]
-      ? new Date(quittance.payments[0].paidAt).toLocaleDateString("fr-FR")
-      : new Date().toLocaleDateString("fr-FR"),
+    paidAt: (receiptPaidAt(payments) ?? new Date()).toLocaleDateString("fr-FR"),
     societyName: soc?.name ?? "",
     pdfAttachment: { filename: pdfFileName, content: pdfBuffer },
     bcc,

@@ -8,7 +8,7 @@ import {
   detectAvoirsPositifs,
   detectNonSoldeesCouvertes,
   detectPayeesNonCouvertes,
-  detectQuittancesSansPaiement,
+  detectQuittancesAppelNonPaye,
   facturesNonSoldeesWhere,
   facturesPayeesWhere,
   quittancesWhere,
@@ -118,13 +118,14 @@ describe("détection", () => {
     expect(rows.map((r) => r.invoiceId)).toEqual(["n1", "n3"]);
   });
 
-  it("quittance sans paiement : ni paiement propre ni appel payé", () => {
+  it("quittance dont l'appel de loyer n'est pas payé (paiement propre ignoré)", () => {
     const p = { periodStart: new Date("2026-11-01T00:00:00Z"), periodEnd: new Date("2026-11-30T00:00:00Z") };
-    const rows = detectQuittancesSansPaiement(
+    const rows = detectQuittancesAppelNonPaye(
       [
-        { id: "q1", invoiceNumber: "QIT-1", tenantId: "t1", ...p, totalTTC: 800, payments: [{ amount: 800 }], tenant },
-        { id: "q2", invoiceNumber: "QIT-2", tenantId: "t2", ...p, totalTTC: 800, payments: [], tenant },
-        { id: "q3", invoiceNumber: "QIT-3", tenantId: "t3", ...p, totalTTC: 800, payments: [{ amount: 800 }], tenant },
+        { id: "q1", invoiceNumber: "QIT-1", tenantId: "t1", ...p, totalTTC: 800, tenant },
+        // Sans paiement propre (règle du 15/12/2026) mais appel payé : cohérente.
+        { id: "q2", invoiceNumber: "QIT-2", tenantId: "t2", ...p, totalTTC: 800, tenant },
+        { id: "q3", invoiceNumber: "QIT-3", tenantId: "t3", ...p, totalTTC: 800, tenant },
       ],
       [
         { id: "a1", invoiceNumber: "F-1", tenantId: "t1", ...p, status: "PAYE" },
@@ -132,14 +133,13 @@ describe("détection", () => {
         { id: "a3", invoiceNumber: "F-3", tenantId: "t3", ...p, status: "EN_RETARD" },
       ],
     );
-    expect(rows.map((r) => r.invoiceId)).toEqual(["q2", "q3"]);
-    expect(rows[0]!.detail).toMatch(/^Aucun paiement/);
-    expect(rows[1]!.detail).toMatch(/F-3 non payé/);
+    expect(rows.map((r) => r.invoiceId)).toEqual(["q3"]);
+    expect(rows[0]!.detail).toMatch(/F-3 non payé/);
   });
 
   it("quittance sans appel de loyer de la même période", () => {
-    const rows = detectQuittancesSansPaiement(
-      [{ id: "q", invoiceNumber: "QIT", tenantId: "t", periodStart: null, periodEnd: null, totalTTC: 1, payments: [{ amount: 1 }], tenant }],
+    const rows = detectQuittancesAppelNonPaye(
+      [{ id: "q", invoiceNumber: "QIT", tenantId: "t", periodStart: null, periodEnd: null, totalTTC: 1, tenant }],
       [],
     );
     expect(rows[0]!.detail).toMatch(/aucun appel de loyer/i);

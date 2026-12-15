@@ -31,7 +31,7 @@ const modules = [
   },
   {
     title: "Cohérence de la facturation",
-    description: "Avoirs non lettrés ou positifs, factures payées non couvertes ou couvertes encore impayées, quittances sans paiement",
+    description: "Avoirs non lettrés ou positifs, factures payées non couvertes ou couvertes encore impayées, quittances dont l'appel de loyer n'est pas payé",
     href: "/administration/coherence-facturation",
     icon: Scale,
   },

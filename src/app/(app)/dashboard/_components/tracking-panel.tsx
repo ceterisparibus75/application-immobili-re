@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   ChevronDown,
   FileText,
@@ -132,6 +133,8 @@ export type TrackingKpis = {
   monthlyRentHT: number;
   unpaidInvoiceCount: number;
   totalOverdueAmount: number;
+  unpaidDepositCount: number;
+  unpaidDepositAmount: number;
   recoverableCharges: number;
   availableCash: number;
   expiringDiagnosticCount: number;
@@ -259,7 +262,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
           icon={<FileText className="h-3 w-3" />}
           title="Facturation"
           collapsedSummary={`${fmt(kpis.monthlyRentHT)}/mois`}
-          hasAlert={kpis.unpaidInvoiceCount > 0}
+          hasAlert={kpis.unpaidInvoiceCount > 0 || kpis.unpaidDepositCount > 0}
         >
           <Row label="Loyers mensuels HT" value={fmt(kpis.monthlyRentHT)} />
           <Row
@@ -285,6 +288,28 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
               >
                 {fmt(kpis.totalOverdueAmount)}
               </span>
+            }
+          />
+          {/* Dépôts de garantie : jamais dans les impayés, suivis à part (décision du 15/12/2026). */}
+          <Row
+            label="Dépôts de garantie non versés"
+            value={
+              kpis.unpaidDepositCount > 0 ? (
+                <Link
+                  href="/facturation?tab=factures&type=DEPOT_DE_GARANTIE"
+                  aria-label={`${fmt(kpis.unpaidDepositAmount)} : voir les dépôts de garantie dans la facturation`}
+                  className="text-sm font-semibold tabular-nums text-warning underline-offset-2 hover:underline"
+                >
+                  {fmt(kpis.unpaidDepositAmount)}
+                </Link>
+              ) : (
+                fmt(0)
+              )
+            }
+            badge={
+              kpis.unpaidDepositCount > 0 ? (
+                <Badge level="caution" label={String(kpis.unpaidDepositCount)} />
+              ) : undefined
             }
           />
           <Row label="Charges récup." value={fmt(kpis.recoverableCharges)} />

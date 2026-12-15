@@ -7,7 +7,7 @@ import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
-import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import {
   annualizeRent,
   calculateHhi,
@@ -28,7 +28,7 @@ export type TopTenant = { name: string; total: number };
 export type RiskConcentrationItem = { name: string; annualRent: number; pct: number };
 export type RiskConcentration = { byBuilding: RiskConcentrationItem[]; byTenant: RiskConcentrationItem[]; hhiBuilding: number; hhiTenant: number };
 export type LeaseTimelineItem = { id: string; tenantName: string; lotRef: string; startDate: string; endDate: string; daysRemaining: number; progressPct: number };
-export type AnalyticsKpis = { currentMonthRevenue: number; prevMonthRevenue: number; revenueChange: number; occupancyRate: number; totalOverdueAmount: number; expiringLeaseCount: number; grossYield: number | null; availableCash: number; monthlyRentHT: number; recoverableCharges: number; initialLoanCapital: number; totalDebt: number; monthlyLoanPayment: number; principalAmortizedMonth: number; principalAmortizedYTD: number; activeLoanCount: number; patrimonyValue: number; ltv: number | null; totalBuildings: number; totalLots: number; occupiedLots: number; vacantLots: number; totalTenants: number; activeLeaseCount: number; expiringDiagnosticCount: number; openMaintenanceCount: number; unpaidInvoiceCount: number; totalManagementFees: number; pendingRevisionCount: number; invoicesToIssueCount: number };
+export type AnalyticsKpis = { currentMonthRevenue: number; prevMonthRevenue: number; revenueChange: number; occupancyRate: number; totalOverdueAmount: number; expiringLeaseCount: number; grossYield: number | null; availableCash: number; monthlyRentHT: number; recoverableCharges: number; initialLoanCapital: number; totalDebt: number; monthlyLoanPayment: number; principalAmortizedMonth: number; principalAmortizedYTD: number; activeLoanCount: number; patrimonyValue: number; ltv: number | null; totalBuildings: number; totalLots: number; occupiedLots: number; vacantLots: number; totalTenants: number; activeLeaseCount: number; expiringDiagnosticCount: number; openMaintenanceCount: number; unpaidInvoiceCount: number; unpaidDepositCount: number; unpaidDepositAmount: number; totalManagementFees: number; pendingRevisionCount: number; invoicesToIssueCount: number };
 export type LenderSummary = { lender: string; loanCount: number; totalCapital: number; remainingBalance: number; monthlyPayment: number; pctRepaid: number };
 export type AnalyticsData = { kpis: AnalyticsKpis; monthlyRevenue: MonthlyRevenue[]; buildingOccupancy: BuildingOccupancy[]; overdueByAge: OverdueByAge[]; patrimonyPoints: PatrimonyPoint[]; topTenants: TopTenant[]; riskConcentration: RiskConcentration; leaseTimeline: LeaseTimelineItem[]; lenderSummaries: LenderSummary[] };
 type AnalyticsCoreOptions = { includeTopTenants?: boolean };
@@ -117,8 +117,10 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   });
   // Impayés échus : règle unique (src/lib/invoice-unpaid.ts) — tous les statuts émis non
   // soldés (dont RELANCEE, LITIGIEUX, VALIDEE/ENVOYEE échues), reste dû net des avoirs.
+  // Les dépôts de garantie échus sont lus par la même requête puis séparés : ils ne sont
+  // jamais des impayés (décision du 15/12/2026) et alimentent « Dépôts de garantie non versés ».
   const overdueInvoicesPromise = prisma.invoice.findMany({
-    where: unpaidInvoiceWhere({ societyId: societyIds, overdueAt: now }),
+    where: unpaidInvoiceWhere({ societyId: societyIds, overdueAt: now, deposits: "include" }),
     select: { ...INVOICE_REMAINING_DUE_SELECT, invoiceType: true, status: true, dueDate: true },
   });
   const buildingsForPatrimonyPromise = prisma.building.findMany({
@@ -320,11 +322,15 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   const occupiedLots = buildingOccupancy.reduce((s, b) => s + b.occupied, 0);
   const occupancyRate = totalLots > 0 ? Math.round((occupiedLots / totalLots) * 100) : 0;
 
-  // 4. Impayés par ancienneté (reste dû > 0,01 € selon la règle unique)
-  const overdueInvoices = overdueInvoiceCandidates
-    .map((inv) => ({ dueDate: inv.dueDate, remaining: invoiceRemainingDue(inv) }))
+  // 4. Impayés par ancienneté (reste dû > 0,01 € selon la règle unique), dépôts de garantie à part
+  const overdueReceivables = overdueInvoiceCandidates
+    .map((inv) => ({ dueDate: inv.dueDate, remaining: invoiceRemainingDue(inv), deposit: isSecurityDepositInvoice(inv.invoiceType) }))
     .filter((inv) => inv.remaining > UNPAID_EPSILON);
+  const overdueInvoices = overdueReceivables.filter((inv) => !inv.deposit);
+  const unpaidDeposits = overdueReceivables.filter((inv) => inv.deposit);
   const unpaidInvoiceCount = overdueInvoices.length;
+  const unpaidDepositCount = unpaidDeposits.length;
+  const unpaidDepositAmount = Math.round(unpaidDeposits.reduce((s, i) => s + i.remaining, 0) * 100) / 100;
   const ageBuckets = [
     { label: "< 30 j", min: 0, max: 30 },
     { label: "30-60 j", min: 30, max: 60 },
@@ -551,7 +557,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   }).length;
 
   return {
-    kpis: { currentMonthRevenue, prevMonthRevenue, revenueChange, occupancyRate, totalOverdueAmount, expiringLeaseCount, grossYield, availableCash, monthlyRentHT, recoverableCharges, initialLoanCapital, totalDebt, monthlyLoanPayment, principalAmortizedMonth, principalAmortizedYTD, activeLoanCount, patrimonyValue, ltv, totalBuildings, totalLots, occupiedLots, vacantLots, totalTenants, activeLeaseCount, expiringDiagnosticCount, openMaintenanceCount, unpaidInvoiceCount, totalManagementFees, pendingRevisionCount, invoicesToIssueCount },
+    kpis: { currentMonthRevenue, prevMonthRevenue, revenueChange, occupancyRate, totalOverdueAmount, expiringLeaseCount, grossYield, availableCash, monthlyRentHT, recoverableCharges, initialLoanCapital, totalDebt, monthlyLoanPayment, principalAmortizedMonth, principalAmortizedYTD, activeLoanCount, patrimonyValue, ltv, totalBuildings, totalLots, occupiedLots, vacantLots, totalTenants, activeLeaseCount, expiringDiagnosticCount, openMaintenanceCount, unpaidInvoiceCount, unpaidDepositCount, unpaidDepositAmount, totalManagementFees, pendingRevisionCount, invoicesToIssueCount },
     monthlyRevenue, buildingOccupancy, overdueByAge, patrimonyPoints, topTenants, riskConcentration, leaseTimeline, lenderSummaries,
   };
 }
@@ -559,10 +565,10 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
 export async function getAnalyticsData(societyId: string, options: AnalyticsCoreOptions = {}): Promise<AnalyticsData | null> {
   if (!(await getOptionalSocietyActionContext(societyId))) return null;
   const cacheKeySuffix = options.includeTopTenants ? "with-top-tenants" : "base";
-  // v2 : kpis enrichis (initialLoanCapital, principalAmortizedMonth/YTD)
+  // v4 : dépôts de garantie séparés des impayés (unpaidDepositCount / unpaidDepositAmount)
   return unstable_cache(
     () => fetchAnalyticsCore([societyId], options),
-    [`dashboard-analytics-${societyId}-${cacheKeySuffix}-v3`],
+    [`dashboard-analytics-${societyId}-${cacheKeySuffix}-v4`],
     { revalidate: 300, tags: [societyAnalyticsTag(societyId)] }
   )();
 }
@@ -587,8 +593,8 @@ export async function getConsolidatedAnalyticsData(proprietaireId?: string): Pro
   // Bump la clé pour invalider les entrées de cache antérieures dont l'objet
   // sérialisé ne contient pas encore ces champs (sinon fmt(undefined) → "NaN €").
   const cacheKey = proprietaireId
-    ? `owner-consolidated-${proprietaireId}-v3`
-    : `owner-consolidated-${context.userId}-v3`;
+    ? `owner-consolidated-${proprietaireId}-v4`
+    : `owner-consolidated-${context.userId}-v4`;
 
   return unstable_cache(
     () => fetchAnalyticsCore(societyIds),

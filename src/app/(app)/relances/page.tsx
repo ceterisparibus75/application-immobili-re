@@ -49,7 +49,9 @@ export default async function RelancesPage() {
     // Règle unique des impayés échus (src/lib/invoice-unpaid.ts) : les factures validées/envoyées
     // échues avant que la tâche du lundi ne les marque EN_RETARD restent relançables.
     // Choix d'écran : une facture LITIGIEUX ne se relance pas (litige en cours).
-    where: unpaidInvoiceWhere({ societyId, overdueAt: new Date(), excludeStatuses: ["LITIGIEUX"] }),
+    // Dépôt de garantie non versé : hors des impayés (décision du 15/12/2026) mais toujours
+    // relançable, sur sa propre ligne (type affiché).
+    where: unpaidInvoiceWhere({ societyId, overdueAt: new Date(), excludeStatuses: ["LITIGIEUX"], deposits: "include" }),
     select: {
       ...INVOICE_REMAINING_DUE_SELECT,
       id: true,

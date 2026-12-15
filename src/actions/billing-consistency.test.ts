@@ -48,7 +48,7 @@ describe("getBillingConsistencyReport", () => {
       ["AVOIR_POSITIF", 1],
       ["PAYEE_NON_COUVERTE", 0],
       ["NON_SOLDEE_COUVERTE", 1],
-      ["QUITTANCE_SANS_PAIEMENT", 0],
+      ["QUITTANCE_APPEL_NON_PAYE", 0],
     ]);
     for (const call of prismaMock.invoice.findMany.mock.calls) {
       const where = (call[0] as { where: { societyId: unknown } }).where;

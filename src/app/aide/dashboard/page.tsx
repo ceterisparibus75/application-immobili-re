@@ -29,7 +29,7 @@ export default function DashboardPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Impayés</p>
-            <p>Montant total des factures en retard de paiement. Affiché en rouge si supérieur à 0, avec le nombre de factures concernées.</p>
+            <p>Montant total des factures en retard de paiement. Affiché en rouge si supérieur à 0, avec le nombre de factures concernées. Les dépôts de garantie n'y figurent pas : un dépôt non versé à l'échéance apparaît à part, sur la ligne <strong>Dépôts de garantie non versés</strong> du bloc Facturation (nombre et montant restant dû), qui ouvre la liste des factures de dépôt de garantie.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Trésorerie / Rendement</p>
@@ -87,7 +87,7 @@ export default function DashboardPage() {
           {[
             { title: "Patrimoine", items: "Nombre d'immeubles, de lots, taux d'occupation, valeur estimée, rendement brut" },
             { title: "Locataires et baux", items: "Locataires actifs, baux en cours, baux expirant bientôt" },
-            { title: "Facturation", items: "Loyer mensuel HT, factures impayées, montant des impayés, charges récupérables" },
+            { title: "Facturation", items: "Loyer mensuel HT, factures impayées, montant des impayés, dépôts de garantie non versés, charges récupérables" },
             { title: "Trésorerie", items: "Solde disponible sur tous les comptes (vert si positif, rouge si négatif)" },
             { title: "Technique", items: "Diagnostics expirant, maintenances ouvertes" },
             { title: "Endettement", items: "Capital restant dû, mensualité totale, nombre de prêts, ratio LTV" },

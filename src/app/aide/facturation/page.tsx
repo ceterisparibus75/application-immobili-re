@@ -183,7 +183,7 @@ export default function FacturationPage() {
           Une quittance est un reçu officiel attestant que le locataire a bien payé son loyer. Elle est générée uniquement pour les factures dont le paiement est complet.
         </p>
         <HelpStep number={1} title="Générer une quittance">
-          <p>Depuis la fiche d'une facture payée, cliquez sur <strong>Générer la quittance</strong>. Un PDF est créé avec les informations du bailleur, du locataire, la période concernée et le détail du paiement.</p>
+          <p>Depuis la fiche d'une facture payée, cliquez sur <strong>Générer la quittance</strong>. Un PDF est créé avec les informations du bailleur, du locataire, la période concernée et le détail du paiement. La quittance n'enregistre pas de nouveau paiement : elle reprend le règlement de l'appel de loyer de la même période, qui reste le seul paiement compté (aucun double dans les totaux encaissés). Un paiement s'enregistre donc toujours sur l'appel de loyer, jamais sur la quittance.</p>
         </HelpStep>
         <HelpStep number={2} title="Envoyer par email">
           <p>La quittance peut être envoyée directement par email au locataire ou téléchargée en PDF.</p>
@@ -237,7 +237,7 @@ export default function FacturationPage() {
           Un avoir a toujours un montant négatif : pour saisir un avoir à la main, indiquez des prix unitaires négatifs (par exemple -50 pour un avoir de 50 €). Un avoir positif est refusé à la création comme à la validation.
         </p>
         <p>
-          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes et quittances sans paiement. Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
+          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes et quittances dont l'appel de loyer n'est pas payé. Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
         </p>
         <p>
           <strong>Administration › Diagnostic facturation</strong> vérifie, mois par mois et bail par bail, qu'un appel de loyer a été créé, validé, envoyé et reçu (preuve de remise, relances). Comme le contrôle de cohérence, il est réservé aux administrateurs et ne porte que sur les sociétés dont vous êtes administrateur.
@@ -284,7 +284,7 @@ export default function FacturationPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir les factures impayées ?</p>
             <p>Cliquez sur l'onglet <strong>Relances</strong> sur la page Facturation. Il synthétise les factures en retard et ouvre le module Relances pour l'envoi et l'historique des relances.</p>
-            <p className="mt-2">Tous les écrans (tableau de bord, rapports, relances, rapprochement) comptent les impayés de la même façon : une facture émise et non soldée (validée, envoyée, en attente, en retard, partiellement payée, relancée ou en litige), hors avoirs et quittances, dont le reste dû dépasse un centime. Le reste dû est le montant de la facture moins les paiements reçus et les avoirs émis sur elle ; pour un bail en gestion de tiers, c'est le net attendu du mandataire. Une facture est en retard quand sa date d'échéance est dépassée. Les factures en litige ne sont pas proposées à la relance, et les rapports d'impayés ne reprennent pas les dépôts de garantie.</p>
+            <p className="mt-2">Tous les écrans (tableau de bord, rapports, relances, rapprochement) comptent les impayés de la même façon : une facture émise et non soldée (validée, envoyée, en attente, en retard, partiellement payée, relancée ou en litige), hors avoirs, quittances et dépôts de garantie, dont le reste dû dépasse un centime. Le reste dû est le montant de la facture moins les paiements reçus et les avoirs émis sur elle ; pour un bail en gestion de tiers, c'est le net attendu du mandataire. Une facture est en retard quand sa date d'échéance est dépassée. Les factures en litige ne sont pas proposées à la relance. Les dépôts de garantie ne sont jamais comptés dans les impayés (tableau de bord, vue propriétaire, compteurs, résumé quotidien, rapports) : un dépôt non versé à l'échéance est suivi à part (ligne « Dépôts de garantie non versés » du tableau de bord). Il reste relançable, sur sa propre ligne de la page Relances et par la relance du lundi, et rapprochable avec un virement reçu.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Où voir la facturation d'un seul locataire ?</p>
