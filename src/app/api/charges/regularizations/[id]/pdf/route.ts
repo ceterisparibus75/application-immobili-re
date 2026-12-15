@@ -5,6 +5,9 @@ import { generateChargeStatementPdfBuffer } from "@/lib/charge-statement-pdf";
 import { buildStorageFileName } from "@/lib/storage-path";
 
 type ChargeStatementDetails = {
+  tenantName?: string;
+  periodHolderLabel?: string;
+  holders?: unknown[];
   occupancyStart?: string;
   occupancyEnd?: string;
   prorataDays?: number;
@@ -105,7 +108,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     const details = regularization.details as ChargeStatementDetails | null;
-    const name = tenantName(regularization.lease.tenant);
+    // Titulaire(s) de la période régularisée (A89), enregistrés au calcul.
+    const name = details?.holders && details.tenantName ? details.tenantName : tenantName(regularization.lease.tenant);
     const pdfBuffer = await generateChargeStatementPdfBuffer({
       fiscalYear: regularization.fiscalYear,
       periodStart: regularization.periodStart.toISOString(),
@@ -113,6 +117,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       occupancyStart: details?.occupancyStart ?? clampOccupancyStart(regularization.periodStart, regularization.lease.startDate),
       occupancyEnd: details?.occupancyEnd ?? clampOccupancyEnd(regularization.periodEnd, regularization.lease.endDate),
       tenantName: name,
+      periodHolderLabel: details?.periodHolderLabel ?? null,
       lotNumber: regularization.lease.lot.number,
       buildingName: regularization.lease.lot.building.name,
       totalCharges: regularization.totalCharges,

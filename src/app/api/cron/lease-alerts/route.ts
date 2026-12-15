@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
+import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 
 export async function GET(req: NextRequest) {
@@ -23,6 +24,10 @@ export async function GET(req: NextRequest) {
     if (scheduledExits.errors.length > 0) {
       console.error("[cron/lease-alerts] sorties programmées", scheduledExits.errors);
     }
+
+    // Transferts de bail arrivés à leur date d'effet (A88) : le cessionnaire
+    // devient le titulaire courant du bail.
+    const transfers = await applyDueTenantTransfers(now);
 
     // Baux en cours : l'échéance est calculée après reconduction
     // tacite (lease-term.ts) et l'alerte part un mois avant la date limite du
@@ -171,6 +176,7 @@ export async function GET(req: NextRequest) {
       expiringLeases,
       expiringDiagnostics: expiringDiagnostics.length,
       notificationsCreated,
+      tenantTransfersApplied: transfers.applied,
     });
   } catch (error) {
     console.error("[cron/lease-alerts]", error);

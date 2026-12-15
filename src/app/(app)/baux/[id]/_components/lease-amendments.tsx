@@ -17,7 +17,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/native-select";
 import { ArrowRight, FileSearch, FileText, Loader2, Plus, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { createLeaseAmendment } from "@/actions/lease-amendment";
+import { createLeaseAmendment, createSignedLeaseAmendment } from "@/actions/lease-amendment";
+import { amendmentAllowsField } from "@/lib/lease-amendment-fields";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { checkNumberField, numberOrNull } from "@/lib/number-input";
 
@@ -130,8 +131,6 @@ export function LeaseAmendments({
   societyId,
   isActive,
   currentRentHT,
-  tenantId,
-  primaryLotId,
 }: {
   amendments: AmendmentData[];
   amendmentDocuments: AmendmentDocument[];
@@ -140,8 +139,9 @@ export function LeaseAmendments({
   societyId: string;
   isActive: boolean;
   currentRentHT: number;
-  tenantId: string;
-  primaryLotId: string;
+  /** Conservés pour compatibilité : le titulaire et le lot du document signé sont lus côté serveur. */
+  tenantId?: string;
+  primaryLotId?: string;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -171,10 +171,26 @@ export function LeaseAmendments({
   const [signedPdfFile, setSignedPdfFile] = useState<File | null>(null);
   const [isAnalyzingPdf, setIsAnalyzingPdf] = useState(false);
   const [analysisHint, setAnalysisHint] = useState("");
-  const [signedDocId, setSignedDocId] = useState("");
 
-  const showRent = ["AVENANT_LOYER", "RENOUVELLEMENT"].includes(amendmentType);
-  const showEndDate = ["AVENANT_DUREE", "RENOUVELLEMENT"].includes(amendmentType);
+  // Liste blanche partagée avec le serveur (A123) : un champ masqué n'est jamais envoyé.
+  const showRent = amendmentAllowsField(amendmentType, "newRentHT");
+  const showEndDate = amendmentAllowsField(amendmentType, "newEndDate");
+
+  /** Change le type et vide les champs que ce type ne permet pas de modifier (A123). */
+  function changeAmendmentType(value: string) {
+    const next = isAmendmentType(value) ? value : "AVENANT_DIVERS";
+    setAmendmentType(next);
+    if (!amendmentAllowsField(next, "newRentHT")) { setNewRentHT(""); setRentError(null); }
+    if (!amendmentAllowsField(next, "newEndDate")) setNewEndDate("");
+  }
+
+  /** Champs modifiables envoyés au serveur selon le type choisi. */
+  function allowedValues() {
+    return {
+      newRentHT: showRent ? (numberOrNull(newRentHT) ?? undefined) : undefined,
+      newEndDate: showEndDate ? (newEndDate || undefined) : undefined,
+    };
+  }
   const documentsByAmendmentNumber = new Map<number, AmendmentDocument>();
 
   for (const document of amendmentDocuments) {
@@ -196,7 +212,6 @@ export function LeaseAmendments({
     setSignedPdfFile(null);
     setAnalysisHint("");
     setIsAnalyzingPdf(false);
-    setSignedDocId("");
   }
 
   function applySignedAmendmentAnalysis(analysis: SignedAmendmentAnalysis) {
@@ -206,12 +221,14 @@ export function LeaseAmendments({
 
     setAmendmentType(nextType);
     setEffectiveDate(analysis.effectiveDate ?? "");
+    // Même liste blanche que la saisie (A123) : une valeur lue que le type ne
+    // permet pas de modifier n'est pas reprise.
     setNewRentHT(
-      analysis.newRentHT !== null && analysis.newRentHT !== undefined
+      amendmentAllowsField(nextType, "newRentHT") && analysis.newRentHT !== null && analysis.newRentHT !== undefined
         ? String(analysis.newRentHT)
         : ""
     );
-    setNewEndDate(analysis.newEndDate ?? "");
+    setNewEndDate(amendmentAllowsField(nextType, "newEndDate") ? (analysis.newEndDate ?? "") : "");
 
     const nextDescription = [
       analysis.description?.trim(),
@@ -301,31 +318,17 @@ export function LeaseAmendments({
     }
   }
 
-  async function uploadSignedAmendmentDocument(file: File, amendmentNumber: number) {
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("category", "avenant");
-    formData.append("description", `Avenant ${amendmentNumber} signe`);
-    formData.append("leaseId", leaseId);
-    formData.append("tenantId", tenantId);
-    formData.append("lotId", primaryLotId);
-    const response = await fetch("/api/documents/upload", { method: "POST", body: formData });
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) throw new Error(payload.error ?? "Archivage du PDF signe impossible");
-  }
-
   async function handleManualSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!effectiveDate || !description) { toast.error("Veuillez remplir les champs obligatoires"); return; }
-    if (!checkNewRent("amendment-new-rent")) return;
+    if (showRent && !checkNewRent("signed-amendment-new-rent")) return;
     setLoading(true);
     const result = await createLeaseAmendment(societyId, {
       leaseId,
       effectiveDate,
       description,
       amendmentType,
-      newRentHT: numberOrNull(newRentHT) ?? undefined,
-      newEndDate: newEndDate || undefined,
+      ...allowedValues(),
       documentId: selectedDocId || undefined,
     });
     setLoading(false);
@@ -343,34 +346,34 @@ export function LeaseAmendments({
     event.preventDefault();
     if (!signedPdfFile) { toast.error("Ajoutez le PDF signé de l'avenant"); return; }
     if (!effectiveDate || !description) { toast.error("Veuillez remplir les champs obligatoires"); return; }
-    if (!checkNewRent("signed-amendment-new-rent")) return;
+    if (showRent && !checkNewRent("amendment-new-rent")) return;
     setSignedLoading(true);
-    const result = await createLeaseAmendment(societyId, {
+    // A124 : un seul appel serveur — PDF archivé d'abord, puis avenant créé,
+    // appliqué et lié au document dans une transaction (fichier supprimé en cas
+    // d'échec). L'empreinte du PDF rend un nouvel essai sans doublon.
+    const formData = new FormData();
+    formData.append("file", signedPdfFile);
+    formData.append("payload", JSON.stringify({
       leaseId,
       effectiveDate,
       description,
       amendmentType,
-      newRentHT: numberOrNull(newRentHT) ?? undefined,
-      newEndDate: newEndDate || undefined,
-      documentId: signedDocId || undefined,
-    });
-    if (!result.success || !result.data) {
-      setSignedLoading(false);
-      toast.error(result.error ?? "Erreur lors de la creation de l'avenant");
+      ...allowedValues(),
+    }));
+    const result = await createSignedLeaseAmendment(societyId, formData);
+    setSignedLoading(false);
+    if (!result.success) {
+      toast.error(result.error ?? "Erreur lors de l'enregistrement de l'avenant signé");
       return;
     }
-    try {
-      await uploadSignedAmendmentDocument(signedPdfFile, result.data.amendmentNumber);
-      toast.success("Avenant signé ajouté et archivé avec succès");
-      setSignedOpen(false);
-      resetForm();
-      router.refresh();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Avenant créé, mais le PDF signé n'a pas pu être archivé");
-      router.refresh();
-    } finally {
-      setSignedLoading(false);
-    }
+    toast.success(
+      result.data?.alreadyRecorded
+        ? "Cet avenant signé était déjà enregistré : aucun doublon créé"
+        : "Avenant signé ajouté et archivé avec succès"
+    );
+    setSignedOpen(false);
+    resetForm();
+    router.refresh();
   }
 
   return (
@@ -425,10 +428,7 @@ export function LeaseAmendments({
                     <Label>Type</Label>
                     <NativeSelect
                       value={amendmentType}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setAmendmentType(isAmendmentType(v) ? v : "AVENANT_DIVERS");
-                      }}
+                      onChange={(e) => changeAmendmentType(e.target.value)}
                       options={AMENDMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
                     />
                   </div>
@@ -465,9 +465,6 @@ export function LeaseAmendments({
                     <Label>Description</Label>
                     <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Resume de la modification contractuelle..." required />
                   </div>
-                  {leaseDocuments.length > 0 && (
-                    <DocumentPickerField value={signedDocId} onChange={setSignedDocId} leaseDocuments={leaseDocuments} />
-                  )}
                   <Button type="submit" disabled={signedLoading || isAnalyzingPdf} className="w-full">
                     {(signedLoading || isAnalyzingPdf) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Ajouter l&apos;avenant signe
@@ -494,10 +491,7 @@ export function LeaseAmendments({
                     <Label>Type</Label>
                     <NativeSelect
                       value={amendmentType}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setAmendmentType(isAmendmentType(v) ? v : "AVENANT_DIVERS");
-                      }}
+                      onChange={(e) => changeAmendmentType(e.target.value)}
                       options={AMENDMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
                     />
                   </div>

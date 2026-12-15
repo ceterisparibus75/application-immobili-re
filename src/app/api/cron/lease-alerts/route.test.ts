@@ -41,6 +41,7 @@ describe("GET /api/cron/lease-alerts", () => {
       expiringLeases: 0,
       expiringDiagnostics: 0,
       notificationsCreated: 0,
+      tenantTransfersApplied: 0,
     });
   });
 

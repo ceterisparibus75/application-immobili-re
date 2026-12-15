@@ -76,17 +76,10 @@ export async function computeExitInvoice(lease: ExitInvoiceLease, exitDate: Date
       : null;
   const { periodStart: cyclePeriodStart, periodEnd } = getBillingPeriodContaining(exit, lease.paymentFrequency, anchor);
 
-  // Provisions en vigueur au début de la période (même règle que
-  // l'actualisation d'un brouillon, computeRentInvoiceDraft).
-  const chargeProvisions = lease.chargeProvisions
-    .filter(
-      (cp) =>
-        (!cp.startDate || cp.startDate.getTime() <= cyclePeriodStart.getTime()) &&
-        (!cp.endDate || cp.endDate.getTime() >= cyclePeriodStart.getTime()),
-    )
-    .map(({ label, monthlyAmount, vatRate }) => ({ label, monthlyAmount, vatRate }));
-
-  const leaseAtExit = { ...lease, exitDate: exit, chargeProvisions };
+  // Provisions : filtre unique des dates d'effet appliqué par
+  // buildRentCallLines (provisionsForRange, lease-state-at.ts, A93), avec
+  // prorata si une provision commence ou finit dans la période.
+  const leaseAtExit = { ...lease, exitDate: exit };
   const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease: leaseAtExit });
   const periodStart = rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, !!anchor);
 

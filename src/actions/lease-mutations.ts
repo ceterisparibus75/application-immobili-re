@@ -1,6 +1,8 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
+import { isTransferDue } from "@/lib/lease-tenant-transfer";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
@@ -76,6 +78,13 @@ async function getLandlordLegalForm(societyId: string): Promise<string | null> {
     select: { legalForm: true },
   });
   return society?.legalForm ?? null;
+}
+
+/** Lot déjà loué par un autre bail actif, constaté sous verrou (A91). */
+class LotAlreadyLeasedError extends Error {
+  constructor(readonly lotIds: string[]) {
+    super("LOT_ALREADY_LEASED");
+  }
 }
 
 export async function createLease(
@@ -156,7 +165,16 @@ export async function createLease(
     // Generer le numero de bail incrementale
     const leaseNumber = await generateLeaseNumber(societyId);
 
-    const lease = await prisma.lease.create({
+    // A91 : verrou de ligne sur les lots, nouveau contrôle sous verrou, puis
+    // création du bail, de son historique de titulaire et du statut des lots
+    // dans la même transaction (deux créations concurrentes ne peuvent plus
+    // occuper le même lot).
+    const lease = await prisma.$transaction(async (tx) => {
+    await lockLotsForUpdate(tx, data.lotIds);
+    const occupied = await lotsOccupiedByOtherLeases(tx, data.lotIds, { from: startDate });
+    if (occupied.length > 0) throw new LotAlreadyLeasedError(occupied);
+
+    const created = await tx.lease.create({
       data: {
         societyId,
         lotId: primaryLotId,
@@ -214,24 +232,26 @@ export async function createLease(
       },
     });
 
-    await prisma.leaseTenantHistory.create({
+    await tx.leaseTenantHistory.create({
       data: {
         societyId,
-        leaseId: lease.id,
+        leaseId: created.id,
         tenantId: data.tenantId,
         startDate,
       },
     });
 
     // Mettre à jour le statut de tous les lots
-    await prisma.lot.updateMany({
+    await tx.lot.updateMany({
       where: { id: { in: data.lotIds } },
       data: { status: "OCCUPE" },
     });
     // Mettre à jour le loyer uniquement sur le lot principal
-    await prisma.lot.update({
+    await tx.lot.update({
       where: { id: primaryLotId },
       data: { currentRent: data.baseRentHT },
+    });
+    return created;
     });
 
     await createAuditLog({
@@ -263,6 +283,12 @@ export async function createLease(
     }
     if (error instanceof ForbiddenError) {
       return { success: false, error: error.message };
+    }
+    if (error instanceof LotAlreadyLeasedError) {
+      return {
+        success: false,
+        error: "Un ou plusieurs lots ont déjà un bail actif. Résiliez-le avant d'en créer un nouveau.",
+      };
     }
     console.error("[createLease]", error);
     return { success: false, error: "Erreur lors de la création du bail" };
@@ -402,7 +428,7 @@ export async function updateLease(
 export async function transferLeaseTenant(
   societyId: string,
   input: TransferLeaseTenantInput
-): Promise<ActionResult<{ oldTenantId: string; newTenantId: string }>> {
+): Promise<ActionResult<{ oldTenantId: string; newTenantId: string; scheduled: boolean }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -522,10 +548,16 @@ export async function transferLeaseTenant(
         },
       });
 
-      await tx.lease.update({
-        where: { id: leaseId },
-        data: { tenantId: newTenantId },
-      });
+      // A88 : le titulaire courant n'est remplacé qu'à la date d'effet. Un
+      // transfert à effet futur reste programmé dans l'historique ; la tâche
+      // quotidienne `lease-alerts` l'applique le jour venu
+      // (`applyDueTenantTransfers`) et la facturation lit l'historique.
+      if (isTransferDue(effectiveAt)) {
+        await tx.lease.update({
+          where: { id: leaseId },
+          data: { tenantId: newTenantId },
+        });
+      }
 
       await tx.legalEvent.create({
         data: {
@@ -563,7 +595,7 @@ export async function transferLeaseTenant(
     revalidatePath("/facturation");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { oldTenantId, newTenantId } };
+    return { success: true, data: { oldTenantId, newTenantId, scheduled: !isTransferDue(effectiveAt) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifié" };

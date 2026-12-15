@@ -18,6 +18,8 @@ export type ChargeStatementPdfData = {
   occupancyStart?: string | null;
   occupancyEnd?: string | null;
   tenantName: string;
+  /** « Titulaire de la période : X » (A89) quand le bail a changé de titulaire. */
+  periodHolderLabel?: string | null;
   lotNumber: string;
   buildingName: string;
   totalCharges: number;
@@ -208,6 +210,7 @@ export function ChargeStatementPdf({ data }: { data: ChargeStatementPdfData }) {
           <View style={[s.infoCell, { borderRightWidth: 1, borderRightColor: BORDER }]}>
             <Text style={s.infoLabel}>Locataire</Text>
             <Text style={s.infoValue}>{data.tenantName}</Text>
+            {data.periodHolderLabel ? <Text style={s.infoLabel}>{data.periodHolderLabel}</Text> : null}
           </View>
           <View style={[s.infoCell, { borderRightWidth: 1, borderRightColor: BORDER }]}>
             <Text style={s.infoLabel}>Lot</Text>

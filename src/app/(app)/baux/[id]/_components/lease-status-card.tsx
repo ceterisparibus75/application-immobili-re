@@ -361,7 +361,11 @@ export function LeaseStatusCard({
         transferReason: transferForm.transferReason || undefined,
       });
       if (result.success) {
-        toast.success("Titulaire du bail mis à jour");
+        toast.success(
+          result.data?.scheduled
+            ? "Changement de titulaire programmé : il prendra effet à la date indiquée"
+            : "Titulaire du bail mis à jour"
+        );
         setTransferOpen(false);
         setTransferForm({
           newTenantId: "",
