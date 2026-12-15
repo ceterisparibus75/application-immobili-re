@@ -527,6 +527,7 @@ La GED regroupe les catégories par thèmes via `src/lib/document-categories.ts`
 - `suivi-mensuel` détaille les loyers, charges, encaissements, impayés et provisions par locataire ; le résultat net et le taux de recouvrement excluent les dépôts de garantie.
 - `cashflow` produit un rapport annuel de trésorerie par catégorie de flux.
 - `etat-impayes` et `balance-agee` ne retiennent que les reprises de solde positives, échues et non rapprochées (`unpaidBalanceAdjustmentWhere`, 17/12/2026).
+- `suivi-travaux` (classeur Excel) regroupe les interventions par **identifiant** d'immeuble, jamais par nom (17/12/2026, audit A61) ; deux immeubles homonymes sont distingués par la ville, puis par l'adresse si la ville est la même (`buildingDisplayLabels`).
 - Module `/rapports` pour consultation ; `/rapports/planification` pour envoi planifié
 - Cron `/api/cron/send-reports` pour envoi automatique
 
@@ -605,9 +606,9 @@ Tous les modules sont implémentés dans `src/app/(app)/` avec leur action (`src
 | Module | Route | Actions |
 |--------|-------|---------|
 | Patrimoine (Immeubles, Lots) | `/patrimoine` | `building.ts`, `lot.ts` |
-| Diagnostics, Maintenances | `/patrimoine/immeubles/[id]/...` | `diagnostic.ts`, `maintenance.ts` |
+| Diagnostics, Maintenances | `/patrimoine/immeubles/[id]/...` | `diagnostic.ts`, `maintenance.ts` (lot facultatif « Tout l'immeuble » par défaut, contrôlé dans l'immeuble ; repris par la synthèse fiscale du lot) |
 | Baux | `/baux` | `lease.ts`, `lease-amendment.ts`, `lease-template.ts` |
-| Détail bail (onglets) | `/baux/[id]/` | sous-pages : `inspections/`, `gestion-tiers/`, `releves-gestion/`, `modifier/` |
+| Détail bail (onglets) | `/baux/[id]/` | sous-pages : `inspections/`, `gestion-tiers/`, `releves-gestion/`, `modifier/` (état des lieux : modèles de pièces dans `src/lib/inspection-room-template.ts` ; saisie commencée = « Ajouter les pièces manquantes du modèle » ou « Remplacer par le modèle » après `useConfirm` ; la fiche d'un état des lieux affiche le locataire et le lot **du jour de sa réalisation** — `getInspectionById` renvoie `tenantAtDate` / `lotAtDate` reconstitués depuis `LeaseTenantHistory` et les avenants `AVENANT_LOT` (`otherChanges.previousPrimaryLot` / `newPrimaryLot`) par `src/lib/inspection-lease-state.ts`, lecture locale à unifier avec `src/lib/lease-state-at.ts` ; repli sur le bail actuel sans historique, audit A125) |
 | Modèles de bail | `/baux/modeles` | `lease-template.ts` |
 | Révisions de loyer (écran unique : Suivi, Historique, Indices INSEE) | `/baux/revisions` (`?onglet=`) | `rent-revision.ts`, `revision-prorata.ts`, `src/lib/revisions-tabs.ts` |
 | Locataires | `/locataires` | `tenant.ts` |
@@ -818,6 +819,8 @@ const lots = await prisma.lot.findMany({ where: { societyId } })
 // ❌ JAMAIS : requête Prisma sans societyId (sauf SUPER_ADMIN explicite)
 // ❌ JAMAIS : societyId depuis le body/params — toujours depuis la session ou le cookie
 ```
+
+- **Mises à jour partielles (17/12/2026, audit A59)** : dans une action `update*` à schéma `.partial()`, un champ absent (`undefined`) ne modifie rien ; seul un `null` explicite (ou une chaîne vide de formulaire) vide le champ. Dates : `partialDate()` (`src/lib/partial-update.ts`), jamais `data.x ? new Date(data.x) : null`. Appliqué à `updateMaintenance` (dates prévue / de réalisation), `updateDiagnostic` (`expiresAt`), `updateBuilding` (les clés `undefined` sont ignorées : le formulaire `/patrimoine/immeubles/[id]/modifier` envoie `null` pour un champ vidé) et `updateContact` (`email`). Un formulaire qui veut vider un champ envoie `null`, pas `undefined`.
 
 ### TypeScript
 

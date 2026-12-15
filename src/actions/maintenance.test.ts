@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
@@ -16,6 +18,7 @@ import {
 const SOCIETY_ID = "society-1";
 const BUILDING_ID = "cm8m6m6m6000008l2a1bcdefg";
 const MAINTENANCE_ID = "cm8m6m6m6000008l2a1bcdefh";
+const LOT_ID = "cm8m6m6m6000008l2a1bcdefj";
 
 describe("maintenance actions", () => {
   beforeEach(() => {
@@ -110,13 +113,96 @@ describe("maintenance actions", () => {
       data: {
         title: "Réparation finalisée",
         completedAt: new Date("2026-05-04"),
-        scheduledAt: null,
       },
     });
     expect(deleteResult).toEqual({ success: true });
     expect(prismaMock.maintenance.delete).toHaveBeenCalledWith({
       where: { id: MAINTENANCE_ID },
     });
+  });
+
+  it("A59 — une modification des seules notes garde les dates prévue et de réalisation", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.maintenance.findFirst.mockResolvedValue({
+      id: MAINTENANCE_ID,
+      buildingId: BUILDING_ID,
+      scheduledAt: new Date("2026-03-05"),
+      completedAt: new Date("2026-03-06"),
+    } as never);
+
+    const result = await updateMaintenance(SOCIETY_ID, {
+      id: MAINTENANCE_ID,
+      notes: "Devis n° 42 reçu",
+    });
+
+    expect(result).toEqual({ success: true });
+    const data = prismaMock.maintenance.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.notes).toBe("Devis n° 42 reçu");
+    // Absent = inchangé : Prisma ignore les clés undefined.
+    expect(data.scheduledAt).toBeUndefined();
+    expect(data.completedAt).toBeUndefined();
+  });
+
+  it("A59 — un null explicite vide la date", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.maintenance.findFirst.mockResolvedValue({ id: MAINTENANCE_ID, buildingId: BUILDING_ID } as never);
+
+    await updateMaintenance(SOCIETY_ID, { id: MAINTENANCE_ID, completedAt: null });
+
+    const data = prismaMock.maintenance.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.completedAt).toBeNull();
+    expect(data.scheduledAt).toBeUndefined();
+  });
+
+  it("A60 — enregistre le lot choisi de l'immeuble", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.lot.count.mockResolvedValue(1 as never);
+    prismaMock.lot.findFirst.mockResolvedValue({ id: LOT_ID } as never);
+    prismaMock.maintenance.create.mockResolvedValue({ id: MAINTENANCE_ID, title: "Peinture", buildingId: BUILDING_ID } as never);
+
+    const result = await createMaintenance(SOCIETY_ID, {
+      buildingId: BUILDING_ID,
+      lotId: LOT_ID,
+      title: "Peinture",
+      isPaid: false,
+    });
+
+    expect(result.success).toBe(true);
+    expect(prismaMock.lot.findFirst).toHaveBeenCalledWith({
+      where: { id: LOT_ID, buildingId: BUILDING_ID },
+      select: { id: true },
+    });
+    expect(prismaMock.maintenance.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ lotId: LOT_ID }),
+    });
+  });
+
+  it("A60 — refuse un lot d'un autre immeuble", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.lot.count.mockResolvedValue(1 as never);
+    prismaMock.lot.findFirst.mockResolvedValue(null);
+
+    const result = await createMaintenance(SOCIETY_ID, {
+      buildingId: BUILDING_ID,
+      lotId: LOT_ID,
+      title: "Peinture",
+      isPaid: false,
+    });
+
+    expect(result).toEqual({ success: false, error: "Lot introuvable dans cet immeuble" });
+    expect(prismaMock.maintenance.create).not.toHaveBeenCalled();
+  });
+
+  it("A60 — le formulaire de création propose le lot (« Tout l'immeuble » par défaut)", () => {
+    const page = readFileSync(
+      join(process.cwd(), "src/app/(app)/patrimoine/immeubles/[id]/maintenances/nouveau/page.tsx"),
+      "utf8"
+    );
+    expect(page).toContain('name="lotId"');
+    expect(page).toContain("Tout l'immeuble");
+    expect(page).toContain("lotId: data.lotId || null");
   });
 
   it("retourne une erreur si updateMaintenance ne trouve pas l'intervention", async () => {
@@ -233,17 +319,13 @@ describe("maintenance actions", () => {
     const result = await updateMaintenance(SOCIETY_ID, {
       id: MAINTENANCE_ID,
       scheduledAt: "2026-06-01",
-      // completedAt absent → null
+      // completedAt absent → inchangé (A59)
     });
 
     expect(result).toEqual({ success: true });
-    expect(prismaMock.maintenance.update).toHaveBeenCalledWith({
-      where: { id: MAINTENANCE_ID },
-      data: expect.objectContaining({
-        scheduledAt: new Date("2026-06-01"),
-        completedAt: null,
-      }),
-    });
+    const data = prismaMock.maintenance.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.scheduledAt).toEqual(new Date("2026-06-01"));
+    expect(data.completedAt).toBeUndefined();
   });
 });
 
@@ -271,6 +353,7 @@ describe("maintenance — cloisonnement immeuble / lot (anti-IDOR)", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
     prismaMock.lot.count.mockResolvedValue(1 as never);
+    prismaMock.lot.findFirst.mockResolvedValue({ id: FOREIGN_LOT } as never);
     prismaMock.maintenance.create.mockResolvedValue({ id: MAINTENANCE_ID, title: "Fuite", buildingId: BUILDING_ID } as never);
 
     const result = await createMaintenance(SOCIETY_ID, {
