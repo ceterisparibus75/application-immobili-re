@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
@@ -143,6 +143,10 @@ describe("getAccountReviewBoard", () => {
 });
 
 describe("updateAccountReview", () => {
+  beforeEach(() => {
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false, year: 2026 }] as never);
+  });
+
   it("crée ou met à jour une revue de compte", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID } as never);

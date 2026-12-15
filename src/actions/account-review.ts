@@ -52,6 +52,11 @@ const updateReviewSchema = z.object({
 const MOVEMENTS_CHANGED_BEFORE_VALIDATION =
   "Les mouvements de ce compte ont changé depuis l'affichage : actualisez le tableau et contrôlez-les avant de valider.";
 
+/** Message de refus d'une modification sur un exercice clôturé (A162). */
+function closedFiscalYearMessage(year: number): string {
+  return `L'exercice ${year} est clôturé : la révision des comptes n'est plus modifiable.`;
+}
+
 function roundCents(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -158,48 +163,64 @@ export async function updateAccountReview(
     if (!account) return { success: false, error: "Compte introuvable" };
 
     const isReviewed = parsed.data.status === "REVIEWED";
-    let reviewedFingerprint: AccountMovementFingerprint | null = null;
-    if (isReviewed) {
-      // Empreinte des mouvements validés (A161) : la révision redevient « à revoir » dès
-      // qu'ils changent. Refus si l'écran affichait d'autres mouvements que ceux en base.
-      const fingerprints = await loadAccountMovementFingerprints(prisma, societyId, fiscalYear, [account.id]);
-      reviewedFingerprint = fingerprints.get(account.id) ?? emptyMovementFingerprint();
-      if (parsed.data.movementsHash && parsed.data.movementsHash !== reviewedFingerprint.hash) {
-        return { success: false, error: MOVEMENTS_CHANGED_BEFORE_VALIDATION };
-      }
-    }
-
-    const reviewedAt = isReviewed ? new Date() : null;
-    const reviewedById = isReviewed ? context.userId : null;
     const note = parsed.data.note?.trim() ? parsed.data.note.trim() : null;
-    const fingerprintValue = reviewedFingerprint ?? Prisma.DbNull;
 
-    await prisma.accountReview.upsert({
-      where: {
-        societyId_fiscalYearId_accountId: {
+    const outcome = await prisma.$transaction(async (tx) => {
+      // Verrou de l'exercice (A162) : une révision ne se modifie plus une fois l'exercice
+      // clôturé ; la clôture, qui met à jour la même ligne, attend la fin de cette transaction.
+      const locked = await tx.$queryRaw<Array<{ isClosed: boolean; year: number }>>`
+        SELECT "isClosed", "year" FROM "FiscalYear"
+        WHERE "id" = ${fiscalYear.id} AND "societyId" = ${societyId}
+        FOR UPDATE`;
+      const lockedYear = locked?.[0];
+      if (!lockedYear) return { error: "Exercice introuvable" } as const;
+      if (lockedYear.isClosed) return { error: closedFiscalYearMessage(lockedYear.year) } as const;
+
+      let reviewedFingerprint: AccountMovementFingerprint | null = null;
+      if (isReviewed) {
+        // Empreinte des mouvements validés (A161) : la révision redevient « à revoir » dès
+        // qu'ils changent. Refus si l'écran affichait d'autres mouvements que ceux en base.
+        const fingerprints = await loadAccountMovementFingerprints(tx, societyId, fiscalYear, [account.id]);
+        reviewedFingerprint = fingerprints.get(account.id) ?? emptyMovementFingerprint();
+        if (parsed.data.movementsHash && parsed.data.movementsHash !== reviewedFingerprint.hash) {
+          return { error: MOVEMENTS_CHANGED_BEFORE_VALIDATION } as const;
+        }
+      }
+
+      const reviewedAt = isReviewed ? new Date() : null;
+      const reviewedById = isReviewed ? context.userId : null;
+      const fingerprintValue = reviewedFingerprint ?? Prisma.DbNull;
+
+      await tx.accountReview.upsert({
+        where: {
+          societyId_fiscalYearId_accountId: {
+            societyId,
+            fiscalYearId: parsed.data.fiscalYearId,
+            accountId: parsed.data.accountId,
+          },
+        },
+        update: {
+          status: parsed.data.status,
+          note,
+          reviewedAt,
+          reviewedById,
+          reviewedFingerprint: fingerprintValue,
+        },
+        create: {
           societyId,
           fiscalYearId: parsed.data.fiscalYearId,
           accountId: parsed.data.accountId,
+          status: parsed.data.status,
+          note,
+          reviewedAt,
+          reviewedById,
+          reviewedFingerprint: fingerprintValue,
         },
-      },
-      update: {
-        status: parsed.data.status,
-        note,
-        reviewedAt,
-        reviewedById,
-        reviewedFingerprint: fingerprintValue,
-      },
-      create: {
-        societyId,
-        fiscalYearId: parsed.data.fiscalYearId,
-        accountId: parsed.data.accountId,
-        status: parsed.data.status,
-        note,
-        reviewedAt,
-        reviewedById,
-        reviewedFingerprint: fingerprintValue,
-      },
+      });
+      return { reviewedFingerprint } as const;
     });
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const { reviewedFingerprint } = outcome;
 
     await createAuditLog({
       societyId,
