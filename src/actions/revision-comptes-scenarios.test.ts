@@ -182,3 +182,71 @@ describe("A162 — une révision ne se modifie plus après la clôture de l'exer
     expect(board.data?.fiscalYearClosed).toBe(true);
   });
 });
+
+describe("A163 — une note ne change ni le réviseur ni la date de révision", () => {
+  const REVIEWED_AT = new Date("2026-11-02T09:00:00.000Z");
+
+  function existingReviewedAccount() {
+    prismaMock.fiscalYear.findFirst.mockResolvedValue(FISCAL_YEAR as never);
+    prismaMock.accountingAccount.findFirst.mockResolvedValue({ id: ACC_512 } as never);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(linesFor(100) as never);
+    prismaMock.accountReview.findUnique.mockResolvedValue({
+      status: "REVIEWED",
+      note: "Rapprochement bancaire au 31/12 contrôlé",
+      reviewedAt: REVIEWED_AT,
+      reviewedById: "reviseur-initial",
+    } as never);
+    prismaMock.accountReview.upsert.mockResolvedValue({ id: "review-512" } as never);
+  }
+
+  it("enregistrer une note sur un compte révisé garde le réviseur et la date", async () => {
+    existingReviewedAccount();
+    // Un autre utilisateur (user-1, session de test) ajoute une observation.
+    const result = await updateAccountReview(SOCIETY_ID, {
+      fiscalYearId: FISCAL_YEAR_ID,
+      accountId: ACC_512,
+      note: "Relevé de décembre joint",
+    });
+
+    expect(result.success).toBe(true);
+    const update = prismaMock.accountReview.upsert.mock.calls[0][0].update as Record<string, unknown>;
+    expect(update.note).toBe("Relevé de décembre joint");
+    expect(update.status).toBe("REVIEWED");
+    expect(update).not.toHaveProperty("reviewedAt");
+    expect(update).not.toHaveProperty("reviewedById");
+    expect(update).not.toHaveProperty("reviewedFingerprint");
+  });
+
+  it("même renvoyée avec le statut « Revu », une note ne revalide pas le compte", async () => {
+    existingReviewedAccount();
+    const result = await updateAccountReview(SOCIETY_ID, {
+      fiscalYearId: FISCAL_YEAR_ID,
+      accountId: ACC_512,
+      status: "REVIEWED",
+      note: "Relevé de décembre joint",
+    });
+
+    expect(result.success).toBe(true);
+    const update = prismaMock.accountReview.upsert.mock.calls[0][0].update as Record<string, unknown>;
+    expect(update).not.toHaveProperty("reviewedAt");
+    expect(update).not.toHaveProperty("reviewedById");
+  });
+
+  it("une revalidation explicite met à jour le réviseur, la date et l'empreinte", async () => {
+    existingReviewedAccount();
+    const result = await updateAccountReview(SOCIETY_ID, {
+      fiscalYearId: FISCAL_YEAR_ID,
+      accountId: ACC_512,
+      status: "REVIEWED",
+      revalidate: true,
+    });
+
+    expect(result.success).toBe(true);
+    const update = prismaMock.accountReview.upsert.mock.calls[0][0].update as Record<string, unknown>;
+    expect(update.reviewedById).toBe("user-1");
+    expect((update.reviewedAt as Date).getTime()).toBeGreaterThan(REVIEWED_AT.getTime());
+    expect(update.reviewedFingerprint).toMatchObject({ debitCents: 10000, lineCount: 1 });
+    // La note existante est conservée quand elle n'est pas envoyée.
+    expect(update.note).toBe("Rapprochement bancaire au 31/12 contrôlé");
+  });
+});

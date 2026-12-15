@@ -42,8 +42,12 @@ export type {
 const updateReviewSchema = z.object({
   fiscalYearId: z.string().cuid(),
   accountId: z.string().cuid(),
-  status: z.enum(["TODO", "IN_PROGRESS", "JUSTIFIED", "REVIEWED", "ISSUE"]),
+  /** Absent = statut inchangé (enregistrement d'une note seule, A163). */
+  status: z.enum(["TODO", "IN_PROGRESS", "JUSTIFIED", "REVIEWED", "ISSUE"]).optional(),
+  /** Absent = note inchangée ; null ou vide = note effacée. */
   note: z.string().max(5000).optional().nullable(),
+  /** Revalidation explicite d'un compte déjà revu : nouveau réviseur, nouvelle date, nouvelle empreinte. */
+  revalidate: z.boolean().optional(),
   /** Condensé des mouvements affichés à l'écran au moment de la validation (A161). */
   movementsHash: z.string().max(128).optional(),
 });
@@ -162,8 +166,13 @@ export async function updateAccountReview(
     if (!fiscalYear) return { success: false, error: "Exercice introuvable" };
     if (!account) return { success: false, error: "Compte introuvable" };
 
-    const isReviewed = parsed.data.status === "REVIEWED";
-    const note = parsed.data.note?.trim() ? parsed.data.note.trim() : null;
+    const reviewKey = {
+      societyId_fiscalYearId_accountId: {
+        societyId,
+        fiscalYearId: parsed.data.fiscalYearId,
+        accountId: parsed.data.accountId,
+      },
+    };
 
     const outcome = await prisma.$transaction(async (tx) => {
       // Verrou de l'exercice (A162) : une révision ne se modifie plus une fois l'exercice
@@ -176,8 +185,23 @@ export async function updateAccountReview(
       if (!lockedYear) return { error: "Exercice introuvable" } as const;
       if (lockedYear.isClosed) return { error: closedFiscalYearMessage(lockedYear.year) } as const;
 
+      const existing = await tx.accountReview.findUnique({
+        where: reviewKey,
+        select: { status: true, note: true, reviewedAt: true },
+      });
+      const status = parsed.data.status ?? existing?.status ?? "TODO";
+      const note = parsed.data.note === undefined
+        ? existing?.note ?? null
+        : parsed.data.note?.trim() ? parsed.data.note.trim() : null;
+
+      // Réviseur, date et empreinte ne changent qu'à une (re)validation (A163) : passage à
+      // « Revu » depuis un autre statut, ou revalidation explicite. Une note sur un compte
+      // déjà revu ne les touche pas.
+      const stamp = status === "REVIEWED"
+        && (existing?.status !== "REVIEWED" || !existing.reviewedAt || parsed.data.revalidate === true);
+
       let reviewedFingerprint: AccountMovementFingerprint | null = null;
-      if (isReviewed) {
+      if (stamp) {
         // Empreinte des mouvements validés (A161) : la révision redevient « à revoir » dès
         // qu'ils changent. Refus si l'écran affichait d'autres mouvements que ceux en base.
         const fingerprints = await loadAccountMovementFingerprints(tx, societyId, fiscalYear, [account.id]);
@@ -187,37 +211,25 @@ export async function updateAccountReview(
         }
       }
 
-      const reviewedAt = isReviewed ? new Date() : null;
-      const reviewedById = isReviewed ? context.userId : null;
-      const fingerprintValue = reviewedFingerprint ?? Prisma.DbNull;
+      const reviewFields = stamp
+        ? { reviewedAt: new Date(), reviewedById: context.userId, reviewedFingerprint: reviewedFingerprint ?? Prisma.DbNull }
+        : status === "REVIEWED"
+          ? {}
+          : { reviewedAt: null, reviewedById: null, reviewedFingerprint: Prisma.DbNull };
 
       await tx.accountReview.upsert({
-        where: {
-          societyId_fiscalYearId_accountId: {
-            societyId,
-            fiscalYearId: parsed.data.fiscalYearId,
-            accountId: parsed.data.accountId,
-          },
-        },
-        update: {
-          status: parsed.data.status,
-          note,
-          reviewedAt,
-          reviewedById,
-          reviewedFingerprint: fingerprintValue,
-        },
+        where: reviewKey,
+        update: { status, note, ...reviewFields },
         create: {
           societyId,
           fiscalYearId: parsed.data.fiscalYearId,
           accountId: parsed.data.accountId,
-          status: parsed.data.status,
+          status,
           note,
-          reviewedAt,
-          reviewedById,
-          reviewedFingerprint: fingerprintValue,
+          ...reviewFields,
         },
       });
-      return { reviewedFingerprint } as const;
+      return { status, reviewedFingerprint, noteOnly: parsed.data.status === undefined } as const;
     });
     if ("error" in outcome) return { success: false, error: outcome.error };
     const { reviewedFingerprint } = outcome;
@@ -230,7 +242,8 @@ export async function updateAccountReview(
       entityId: parsed.data.accountId,
       details: {
         fiscalYearId: parsed.data.fiscalYearId,
-        status: parsed.data.status,
+        status: outcome.status,
+        ...(outcome.noteOnly ? { event: "NOTE" } : {}),
         ...(reviewedFingerprint
           ? {
               balanceCents: reviewedFingerprint.balanceCents,
