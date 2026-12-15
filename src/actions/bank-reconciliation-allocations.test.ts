@@ -72,7 +72,10 @@ function mockTxScope() {
     },
     accountingAccount: { upsert: vi.fn().mockImplementation(async (args) => ({ id: `acc-${args.create.code}` })) },
     journalEntry: { create: vi.fn().mockResolvedValue({ id: "cjournal01" }) },
-    fiscalYear: { findFirst: vi.fn().mockResolvedValue({ id: "fy-default", isClosed: false }) },
+    fiscalYear: {
+      findFirst: vi.fn().mockResolvedValue({ id: "fy-default", isClosed: false }),
+      count: vi.fn().mockResolvedValue(1),
+    },
     tenantBalanceAdjustment: {
       findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockImplementation((args) => {

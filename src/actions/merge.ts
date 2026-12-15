@@ -324,6 +324,7 @@ export async function mergeTenants(
       await tx.ticket.updateMany(move);
       await tx.supplierInvoice.updateMany(move);
       await tx.message.updateMany({ where: { linkedTenantId: sourceId }, data: { linkedTenantId: targetId } });
+      await tx.candidate.updateMany({ where: { convertedTenantId: sourceId }, data: { convertedTenantId: targetId } });
 
       // Mandataires : clé unique (locataire, courriel). Le mandataire de la
       // cible est conservé ; les liens de connexion de la source lui sont
