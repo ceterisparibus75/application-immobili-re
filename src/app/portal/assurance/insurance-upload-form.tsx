@@ -4,10 +4,14 @@ import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Upload, Loader2, CheckCircle, FileText, X } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export function InsuranceUploadForm() {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
+  // A168 : date d'échéance obligatoire, elle déclenche les relances de renouvellement.
+  const [expiresAt, setExpiresAt] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
@@ -15,12 +19,17 @@ export function InsuranceUploadForm() {
 
   async function handleUpload() {
     if (!file) return;
+    if (!expiresAt) {
+      setError("Indiquez la date d'échéance figurant sur l'attestation.");
+      return;
+    }
     setError("");
     setIsUploading(true);
 
     try {
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("expiresAt", expiresAt);
 
       const res = await fetch("/api/portal/upload-insurance", {
         method: "POST",
@@ -109,8 +118,22 @@ export function InsuranceUploadForm() {
         className="hidden"
       />
 
+      <div className="space-y-1.5">
+        <Label htmlFor="insurance-expires-at">Date d&apos;échéance de l&apos;attestation</Label>
+        <Input
+          id="insurance-expires-at"
+          type="date"
+          required
+          value={expiresAt}
+          onChange={(e) => setExpiresAt(e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          Indiquée sur l&apos;attestation (« valable jusqu&apos;au »). Vous serez prévenu avant cette date.
+        </p>
+      </div>
+
       {file && (
-        <Button onClick={handleUpload} disabled={isUploading} className="w-full">
+        <Button onClick={handleUpload} disabled={isUploading || !expiresAt} className="w-full">
           {isUploading ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />

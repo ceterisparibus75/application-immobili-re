@@ -85,6 +85,7 @@ export async function getTenantsPaginated(
         phone: true,
         mobile: true,
         insuranceExpiresAt: true,
+        insuranceUploadedAt: true,
         riskIndicator: true,
         isActive: true,
         portalAccess: {

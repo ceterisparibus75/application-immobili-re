@@ -6,6 +6,11 @@ import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renew
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 import { retryPendingSignatureWork } from "@/lib/signature-archive";
+import { notifyRecipientsOnce } from "@/lib/notifications-internal";
+
+/** Fenêtre d'alerte des diagnostics (jours avant l'expiration). */
+const DIAGNOSTIC_ALERT_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -73,21 +78,10 @@ export async function GET(req: NextRequest) {
       if (!alert) continue;
       expiringLeases++;
 
-      // Une notification par bail, par échéance et par étape (alerte, puis rappel
-      // 15 jours avant la date limite du congé du bailleur) : toute notification
-      // créée depuis le début de l'étape suffit (pas de doublon d'un jour sur
-      // l'autre ; nouvelle alerte après reconduction).
-      const existing = await prisma.notification.findFirst({
-        where: {
-          societyId: lease.societyId,
-          type: "BAIL_EXPIRING",
-          link: `/baux/${lease.id}`,
-          createdAt: { gte: alert.dedupeFrom },
-        },
-        select: { id: true },
-      });
-      if (existing) continue;
-
+      // Une notification par bail, par échéance, par étape (alerte, puis rappel
+      // 15 jours avant la date limite du congé du bailleur) ET par destinataire
+      // (A174) : un destinataire qui l'a reçue depuis le début de l'étape n'en
+      // reçoit pas d'autre ; un passage interrompu est complété au suivant.
       const tenantName =
         lease.tenant.entityType === "PERSONNE_MORALE"
           ? (lease.tenant.companyName ?? "")
@@ -102,24 +96,21 @@ export async function GET(req: NextRequest) {
         where: { societyId: lease.societyId },
         select: { userId: true },
       });
-      for (const { userId } of societyUsers) {
-        await prisma.notification.create({
-          data: {
-            userId,
-            societyId: lease.societyId,
-            type: "BAIL_EXPIRING",
-            title,
-            message,
-            link: `/baux/${lease.id}`,
-          },
-        });
-      }
-      notificationsCreated++;
+      const created = await notifyRecipientsOnce({
+        userIds: societyUsers.map((u) => u.userId),
+        societyId: lease.societyId,
+        type: "BAIL_EXPIRING",
+        title,
+        message,
+        link: `/baux/${lease.id}`,
+        since: alert.dedupeFrom,
+      });
+      if (created > 0) notificationsCreated++;
     }
 
     // Diagnostics expirant dans les 30 prochains jours
     const in30Days = new Date(now);
-    in30Days.setDate(in30Days.getDate() + 30);
+    in30Days.setDate(in30Days.getDate() + DIAGNOSTIC_ALERT_DAYS);
 
     const expiringDiagnostics = await prisma.diagnostic.findMany({
       where: {
@@ -135,17 +126,6 @@ export async function GET(req: NextRequest) {
     for (const diag of expiringDiagnostics) {
       if (!diag.expiresAt) continue;
 
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      const existing = await prisma.notification.findFirst({
-        where: {
-          societyId: diag.building.societyId,
-          type: "DIAGNOSTIC_EXPIRING",
-          link: `/patrimoine/immeubles/${diag.building.id}`,
-          createdAt: { gte: startOfMonth },
-        },
-      });
-      if (existing) continue;
-
       const daysLeft = Math.ceil(
         (diag.expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
       );
@@ -156,19 +136,19 @@ export async function GET(req: NextRequest) {
         select: { userId: true },
       });
 
-      for (const { userId } of societyUsers) {
-        await prisma.notification.create({
-          data: {
-            userId,
-            societyId: diag.building.societyId,
-            type: "DIAGNOSTIC_EXPIRING",
-            title: `Diagnostic ${diag.type} expire dans ${daysLeft} jours`,
-            message: `Le diagnostic ${diag.type} de l'immeuble ${diag.building.name} expire le ${diag.expiresAt.toLocaleDateString("fr-FR")}.`,
-            link: `/patrimoine/immeubles/${diag.building.id}`,
-          },
-        });
-      }
-      notificationsCreated++;
+      // A173 : clé = le diagnostic (et non l'immeuble et le mois, qui masquait le
+      // second diagnostic d'un même immeuble) ; une alerte par destinataire et par
+      // échéance (fenêtre ouverte 30 jours avant l'expiration, plus un jour de marge).
+      const created = await notifyRecipientsOnce({
+        userIds: societyUsers.map((u) => u.userId),
+        societyId: diag.building.societyId,
+        type: "DIAGNOSTIC_EXPIRING",
+        title: `Diagnostic ${diag.type} expire dans ${daysLeft} jours`,
+        message: `Le diagnostic ${diag.type} de l'immeuble ${diag.building.name} expire le ${diag.expiresAt.toLocaleDateString("fr-FR")}.`,
+        link: `/patrimoine/immeubles/${diag.building.id}?diagnostic=${diag.id}`,
+        since: new Date(diag.expiresAt.getTime() - (DIAGNOSTIC_ALERT_DAYS + 1) * DAY_MS),
+      });
+      if (created > 0) notificationsCreated++;
     }
 
     // Signatures DocuSign : PDF signés non archivés et envois non rattachés.

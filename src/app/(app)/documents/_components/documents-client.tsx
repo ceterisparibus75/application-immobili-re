@@ -26,6 +26,7 @@ import { AiBadge } from "./ai-badge";
 import { AiReadingError } from "./ai-reading-error";
 import { isAiReadingStalled } from "@/lib/document-ai-retry";
 import { DocumentChat } from "./document-chat";
+import { currentDocumentFile, documentFileHref } from "@/lib/document-current-version";
 import { Checkbox } from "@/components/ui/checkbox";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────────────────
@@ -36,6 +37,7 @@ type DocumentVersion = {
   createdAt: Date | string;
   fileUrl: string;
   storagePath: string | null;
+  mimeType?: string | null;
 };
 
 type DocumentItem = {
@@ -474,20 +476,19 @@ function FileGridCard({ doc, selected, onSelect, onOpen }: {
 }
 
 function PreviewContent({ doc }: { doc: DocumentItem }) {
-  const sp = doc.storagePath;
-  const viewUrl = sp
-    ? `/api/storage/view?path=${encodeURIComponent(sp)}`
-    : doc.fileUrl;
-  const mt = doc.mimeType ?? "";
+  // A176 : l'aperçu montre la version marquée « Actuel », pas le fichier d'origine.
+  const file = currentDocumentFile(doc);
+  const viewUrl = documentFileHref(file);
+  const mt = file.mimeType ?? "";
    
-  if (mt.startsWith("image/")) return <img src={viewUrl} alt={doc.fileName} className="max-w-full max-h-full object-contain mx-auto" />; // eslint-disable-line @next/next/no-img-element
-  if (mt === "application/pdf") return <iframe src={viewUrl} className="w-full h-full border-0 rounded" title={doc.fileName} />;
+  if (mt.startsWith("image/")) return <img src={viewUrl} alt={file.fileName} className="max-w-full max-h-full object-contain mx-auto" />; // eslint-disable-line @next/next/no-img-element
+  if (mt === "application/pdf") return <iframe src={viewUrl} className="w-full h-full border-0 rounded" title={file.fileName} />;
   return (
     <div className="flex flex-col items-center justify-center h-full gap-3 text-center p-6">
-      <FileTypeIcon mimeType={doc.mimeType} className="h-10 w-10 text-muted-foreground" />
+      <FileTypeIcon mimeType={file.mimeType} className="h-10 w-10 text-muted-foreground" />
       <p className="text-sm text-muted-foreground">Prévisualisation non disponible pour ce type de fichier.</p>
       <Button asChild size="sm" variant="outline">
-        <a href={viewUrl} download={doc.fileName} target="_blank" rel="noopener noreferrer"><Download className="h-4 w-4 mr-1.5" />Télécharger</a>
+        <a href={documentFileHref(file, { download: true })} download={file.fileName} target="_blank" rel="noopener noreferrer"><Download className="h-4 w-4 mr-1.5" />Télécharger</a>
       </Button>
     </div>
   );
@@ -630,7 +631,7 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
               <span className="text-xs text-muted-foreground">v{v.versionNumber}</span>
               <span className="text-xs text-muted-foreground">{new Date(v.createdAt).toLocaleDateString("fr-FR")}</span>
               <Button asChild aria-label="Télécharger" size="icon" variant="ghost" className="h-6 w-6">
-                <a href={v.storagePath ? `/api/storage/view?path=${encodeURIComponent(v.storagePath)}&dl=1` : v.fileUrl} download={v.fileName} target="_blank" rel="noopener noreferrer"><Download className="h-3.5 w-3.5" /></a>
+                <a href={documentFileHref(v, { download: true })} download={v.fileName} target="_blank" rel="noopener noreferrer"><Download className="h-3.5 w-3.5" /></a>
               </Button>
             </div>
           </div>
@@ -946,7 +947,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
       </div>
       <div className="flex items-center gap-2 px-4 py-2 border-t flex-shrink-0 flex-wrap">
         <Button asChild size="sm" variant="outline" className="gap-1.5 h-7 text-xs">
-          <a href={doc.storagePath ? `/api/storage/view?path=${encodeURIComponent(doc.storagePath)}&dl=1` : doc.fileUrl} download={doc.fileName} target="_blank" rel="noopener noreferrer" className="flex-shrink-0"><Download className="h-3 w-3" />Télécharger</a>
+          <a href={documentFileHref(currentDocumentFile(doc), { download: true })} download={currentDocumentFile(doc).fileName} target="_blank" rel="noopener noreferrer" className="flex-shrink-0"><Download className="h-3 w-3" />Télécharger</a>
         </Button>
         {datarooms.length > 0 && (
           <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs" onClick={() => setDataroomOpen(true)}>
@@ -1070,8 +1071,9 @@ export function DocumentsClient({ initialDocuments, societyId, datarooms, buildi
     docs.forEach((d, i) => {
       setTimeout(() => {
         const a = document.createElement("a");
-        a.href = d.storagePath ? `/api/storage/view?path=${encodeURIComponent(d.storagePath)}&dl=1` : d.fileUrl;
-        a.download = d.fileName;
+        const file = currentDocumentFile(d);
+        a.href = documentFileHref(file, { download: true });
+        a.download = file.fileName;
         a.click();
       }, i * 300);
     });

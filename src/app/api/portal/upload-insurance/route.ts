@@ -8,13 +8,33 @@ import {
   validateDocumentUploadMetadata,
   verifyDocumentMagicBytes,
 } from "@/lib/document-upload-security";
+import { reportError } from "@/lib/non-blocking-log";
+import {
+  insuranceStoragePrefix,
+  isTenantInsurancePath,
+  parseInsuranceExpiry,
+} from "@/lib/tenant-insurance";
 
+/**
+ * Dépôt de l'attestation d'assurance par le locataire (A168 à A171, 17/12/2026).
+ *
+ * - La date d'échéance (`expiresAt`, AAAA-MM-JJ) est obligatoire : elle alimente les
+ *   relances (`/api/cron/insurance-reminder`) et remplace toujours celle de
+ *   l'attestation précédente.
+ * - Aucun lien signé n'est enregistré (il expirait au bout de 24 heures) : la
+ *   consultation passe par `/api/portal/insurance-file`.
+ * - Remplacement : l'ancien chemin est lu sous verrou de la ligne du locataire
+ *   (`SELECT … FOR UPDATE`) et l'ancien fichier supprimé seulement APRÈS
+ *   l'enregistrement de la nouvelle attestation ; si l'enregistrement échoue, le
+ *   nouveau fichier est retiré et l'ancien conservé.
+ */
 export async function POST(req: NextRequest) {
   try {
     if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
       return NextResponse.json({ error: "Stockage non configuré" }, { status: 500 });
     }
     const supabase = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+    const bucket = supabase.storage.from(env.SUPABASE_STORAGE_BUCKET ?? "documents");
     const session = await requirePortalAuth();
 
     const formData = await req.formData();
@@ -42,6 +62,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Le contenu du fichier ne correspond pas au type PDF" }, { status: 400 });
     }
 
+    const expiry = parseInsuranceExpiry(formData.get("expiresAt"));
+    if (!expiry.ok) {
+      return NextResponse.json({ error: expiry.error }, { status: 400 });
+    }
+
     // Locataire de la session (tenantId du JWT) : actif, non supprimé, accès portail
     // non révoqué et email de session toujours habilité — jamais de recherche par email.
     const portal = await resolvePortalTenant(session);
@@ -51,37 +76,56 @@ export async function POST(req: NextRequest) {
     }
 
     const fileBuffer = Buffer.from(await file.arrayBuffer());
-    const timestamp = Date.now();
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const storagePath = `insurance/${tenant.id}/${timestamp}_${safeName}`;
+    const storagePath = `${insuranceStoragePrefix(tenant.id)}${Date.now()}_${safeName}`;
 
-    const { error: uploadError } = await supabase.storage
-      .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")
-      .upload(storagePath, fileBuffer, { contentType: "application/pdf", upsert: false });
+    const { error: uploadError } = await bucket.upload(storagePath, fileBuffer, {
+      contentType: "application/pdf",
+      upsert: false,
+    });
 
     if (uploadError) {
       console.error("[upload-insurance] upload error", uploadError);
       return NextResponse.json({ error: "Erreur lors de l'upload" }, { status: 500 });
     }
 
-    const { data: urlData } = await supabase.storage
-      .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")
-      .createSignedUrl(storagePath, 24 * 3600); // 24h
+    let previousPath: string | null;
+    try {
+      previousPath = await prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ insuranceStoragePath: string | null }>>`
+          SELECT "insuranceStoragePath" FROM "Tenant" WHERE "id" = ${tenant.id} FOR UPDATE`;
+        if (rows.length === 0) throw new Error("Locataire introuvable");
+        await tx.tenant.update({
+          where: { id: tenant.id },
+          data: {
+            insuranceFileUrl: null,
+            insuranceStoragePath: storagePath,
+            insuranceUploadedAt: new Date(),
+            insuranceExpiresAt: expiry.date,
+            insuranceReminderSentAt: null,
+          },
+        });
+        return rows[0].insuranceStoragePath;
+      });
+    } catch (error) {
+      reportError("portal/upload-insurance.save", error, { tenantId: tenant.id });
+      // Rien n'a été enregistré : le nouveau fichier ne doit pas rester orphelin.
+      await bucket.remove([storagePath]).catch(() => undefined);
+      return NextResponse.json(
+        { error: "L'attestation n'a pas pu être enregistrée. Réessayez dans quelques instants." },
+        { status: 500 }
+      );
+    }
 
-    const fileUrl = urlData?.signedUrl ?? null;
+    // Après l'enregistrement seulement : ancien fichier du même locataire.
+    if (previousPath && previousPath !== storagePath && isTenantInsurancePath(previousPath, tenant.id)) {
+      const { error: removeError } = await bucket.remove([previousPath]);
+      if (removeError) {
+        reportError("portal/upload-insurance.remove-previous", removeError, { tenantId: tenant.id });
+      }
+    }
 
-    // Only update the specific tenant from the JWT session
-    await prisma.tenant.updateMany({
-      where: { id: tenant.id },
-      data: {
-        insuranceFileUrl: fileUrl,
-        insuranceStoragePath: storagePath,
-        insuranceUploadedAt: new Date(),
-        insuranceReminderSentAt: null,
-      },
-    });
-
-    return NextResponse.json({ success: true, fileUrl });
+    return NextResponse.json({ success: true, expiresAt: expiry.date.toISOString() });
   } catch (error) {
     console.error("[upload-insurance]", error);
     return NextResponse.json({ error: "Accès non autorisé" }, { status: 401 });
