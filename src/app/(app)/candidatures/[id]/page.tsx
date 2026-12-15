@@ -81,10 +81,6 @@ export default async function CandidatureDetailPage({
 
   const tags = jsonStringArray(candidate.tags);
   const documents = jsonStringArray(candidate.documents);
-  const canConvert = Boolean(candidate.email);
-  const disabledReason = !candidate.email
-    ? "Ajoutez un email au dossier avant de créer le locataire."
-    : undefined;
 
   return (
     <div className="space-y-6">
@@ -242,8 +238,14 @@ export default async function CandidatureDetailPage({
               <CandidateActions
                 societyId={societyId}
                 candidateId={candidate.id}
-                canConvert={canConvert}
-                disabledReason={disabledReason}
+                contact={{
+                  firstName: candidate.firstName,
+                  lastName: candidate.lastName,
+                  email: candidate.email,
+                  phone: candidate.phone,
+                  company: candidate.company,
+                }}
+                convertedTenantId={candidate.convertedTenantId}
               />
               <Button asChild variant="outline" className="w-full">
                 <Link href="/baux/nouveau/complet">Créer un bail complet</Link>

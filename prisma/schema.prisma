@@ -4366,6 +4366,10 @@ model Candidate {
   source  String? // "site", "leboncoin", "seloger", "recommandation"...
   status  CandidateStatus @default(NEW)
 
+  // Conversion en locataire (une seule fois : mise à jour conditionnelle sur convertedAt nul)
+  convertedAt       DateTime?
+  convertedTenantId String?
+
   // Dossier
   monthlyIncome Float?
   guarantorName String?

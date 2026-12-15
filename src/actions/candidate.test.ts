@@ -160,6 +160,39 @@ describe("createCandidate", () => {
     expect(r).toEqual({ success: false, error: "Erreur lors de la création" });
   });
 
+  it("A131 : création et historique dans la même transaction (échec de l'historique = aucune candidature)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    // Transaction simulée : les écritures ne sont validées que si tout réussit.
+    const committed: string[] = [];
+    prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => Promise<unknown>) => {
+      const pending: string[] = [];
+      prismaMock.candidate.create.mockImplementation((async () => {
+        pending.push("candidate");
+        return { id: CANDIDATE_ID };
+      }) as never);
+      const result = await fn(prismaMock);
+      committed.push(...pending);
+      return result;
+    }) as never);
+    prismaMock.candidateActivity.create.mockImplementation((() => Promise.reject(new Error("historique en panne"))) as never);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const r = await createCandidate(SOCIETY_ID, validInput);
+
+    expect(r).toEqual({ success: false, error: "Erreur lors de la création" });
+    expect(prismaMock.$transaction).toHaveBeenCalled();
+    expect(committed).toEqual([]);
+    error.mockRestore();
+  });
+
+  it("A132 : un courriel vide est enregistré nul (et non chaîne vide)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    await createCandidate(SOCIETY_ID, { ...validInput, email: "" });
+    expect(prismaMock.candidate.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ email: null }) })
+    );
+  });
+
   it("convertit desiredMoveIn en Date si fourni (ligne 63 branche true)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.candidate.create.mockResolvedValue({ id: CANDIDATE_ID } as never);
@@ -208,6 +241,27 @@ describe("updateCandidate", () => {
         data: expect.objectContaining({ type: "STATUS_CHANGE" }),
       })
     );
+  });
+
+  it("A132 : complète le courriel d'une candidature existante (mise à jour et historique en transaction)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.candidate.findFirst.mockResolvedValue({ id: CANDIDATE_ID, status: "NEW" } as never);
+    prismaMock.candidate.update.mockResolvedValue({ id: CANDIDATE_ID } as never);
+
+    const r = await updateCandidate(SOCIETY_ID, {
+      id: CANDIDATE_ID,
+      firstName: "Marie",
+      lastName: "Dupont",
+      email: "marie.dupont@example.com",
+      phone: "",
+    });
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.$transaction).toHaveBeenCalled();
+    expect(prismaMock.candidate.update).toHaveBeenCalledWith({
+      where: { id: CANDIDATE_ID, societyId: SOCIETY_ID },
+      data: expect.objectContaining({ email: "marie.dupont@example.com", phone: null }),
+    });
   });
 
   it("ne crée pas d'activité si le statut ne change pas", async () => {
@@ -314,10 +368,13 @@ describe("convertCandidateToTenant", () => {
     monthlyIncome: 3600,
     guarantorName: "Paul Dupont",
     notes: "Dossier complet",
+    convertedAt: null,
+    convertedTenantId: null,
   };
 
   beforeEach(() => {
     prismaMock.candidate.findFirst.mockResolvedValue(candidate as never);
+    prismaMock.candidate.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.tenant.findFirst.mockResolvedValue(null as never);
     prismaMock.tenant.create.mockResolvedValue({ id: "tenant-1" } as never);
     prismaMock.contact.create.mockResolvedValue({ id: "contact-1" } as never);
@@ -350,9 +407,79 @@ describe("convertCandidateToTenant", () => {
         data: expect.objectContaining({ contactType: "LOCATAIRE", tenantId: "tenant-1" }),
       })
     );
+    expect(prismaMock.candidate.updateMany).toHaveBeenCalledWith({
+      where: { id: CANDIDATE_ID, societyId: SOCIETY_ID, convertedAt: null },
+      data: { convertedAt: expect.any(Date), status: "ACCEPTED" },
+    });
     expect(prismaMock.candidate.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { status: "ACCEPTED" } })
+      expect.objectContaining({ data: { convertedTenantId: "tenant-1" } })
     );
+  });
+
+  it("A130 : deux conversions simultanées ne créent qu'un locataire et un contact", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    // Base simulée : convertedAt passe de nul à renseigné une seule fois.
+    const row = { convertedAt: null as Date | null, convertedTenantId: null as string | null };
+    let queue = Promise.resolve();
+    prismaMock.$transaction.mockImplementation(((fn: (tx: typeof prismaMock) => Promise<unknown>) => {
+      const run = queue.then(() => fn(prismaMock));
+      queue = run.then(() => undefined, () => undefined);
+      return run;
+    }) as never);
+    prismaMock.candidate.findFirst.mockImplementation((async () => ({ ...candidate, ...row })) as never);
+    prismaMock.candidate.updateMany.mockImplementation((async () => {
+      if (row.convertedAt) return { count: 0 };
+      row.convertedAt = new Date();
+      return { count: 1 };
+    }) as never);
+    prismaMock.candidate.update.mockImplementation((async (args: { data: { convertedTenantId?: string } }) => {
+      if (args.data.convertedTenantId) row.convertedTenantId = args.data.convertedTenantId;
+      return { id: CANDIDATE_ID };
+    }) as never);
+
+    const [a, b] = await Promise.all([
+      convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID),
+      convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID),
+    ]);
+
+    expect(prismaMock.tenant.create).toHaveBeenCalledTimes(1);
+    expect(prismaMock.contact.create).toHaveBeenCalledTimes(1);
+    expect(a.data?.tenantId).toBe("tenant-1");
+    expect(b.data?.tenantId).toBe("tenant-1");
+    expect([a.data?.alreadyConverted, b.data?.alreadyConverted].filter(Boolean)).toHaveLength(1);
+  });
+
+  it("A130 : une candidature déjà convertie renvoie le locataire existant", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.candidate.findFirst.mockResolvedValue({
+      ...candidate,
+      convertedAt: new Date(),
+      convertedTenantId: "tenant-existant",
+    } as never);
+
+    const r = await convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID);
+
+    expect(r.success).toBe(true);
+    expect(r.data).toMatchObject({ tenantId: "tenant-existant", alreadyConverted: true });
+    expect(r.data?.message).toMatch(/déjà été convertie/);
+    expect(prismaMock.tenant.create).not.toHaveBeenCalled();
+  });
+
+  it("A130 : recherche le locataire existant par courriel sans tenir compte de la casse", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-homonyme" } as never);
+
+    const r = await convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID);
+
+    expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        societyId: SOCIETY_ID,
+        deletedAt: null,
+        email: { equals: "marie.dupont@example.com", mode: "insensitive" },
+      },
+    }));
+    expect(r).toEqual({ success: false, error: "Un locataire existe déjà avec ce courriel" });
+    expect(prismaMock.tenant.create).not.toHaveBeenCalled();
   });
 
   it("bloque la conversion si l'email est absent", async () => {
@@ -362,8 +489,11 @@ describe("convertCandidateToTenant", () => {
     const r = await convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID);
 
     expect(r.success).toBe(false);
-    expect(r.error).toBe("Email requis pour créer le locataire");
+    // A132 : le message propose de compléter le courriel.
+    expect(r.error).toMatch(/courriel du candidat est nécessaire/);
+    expect(r.error).toMatch(/Modifier les coordonnées/);
     expect(prismaMock.tenant.create).not.toHaveBeenCalled();
+    expect(prismaMock.candidate.updateMany).not.toHaveBeenCalled();
   });
 });
 
