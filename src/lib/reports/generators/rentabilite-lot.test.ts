@@ -84,9 +84,11 @@ describe("generateRentabiliteLot", () => {
         leases: [
           {
             currentRentHT: 900,
+            status: "EN_COURS",
+            startDate: new Date("2020-01-01"),
             invoices: [
-              { totalTTC: 1000 },
-              { totalTTC: 1100 },
+              { invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 1000, issueDate: new Date("2026-03-01"), periodStart: null, creditNoteFor: null },
+              { invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 1100, issueDate: new Date("2026-03-01"), periodStart: null, creditNoteFor: null },
             ],
           },
         ],
@@ -164,7 +166,9 @@ describe("generateRentabiliteLot", () => {
         leases: [
           {
             currentRentHT: 900,
-            invoices: [{ totalTTC: 1000 }],
+            status: "EN_COURS",
+            startDate: new Date("2020-01-01"),
+            invoices: [{ invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 1000, issueDate: new Date("2026-03-01"), periodStart: null, creditNoteFor: null }],
           },
         ],
       },
@@ -193,11 +197,15 @@ describe("generateRentabiliteLot", () => {
         leases: [
           {
             currentRentHT: 980,
-            invoices: [{ totalTTC: 980 }],
+            status: "EN_COURS",
+            startDate: new Date("2020-01-01"),
+            invoices: [{ invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 980, issueDate: new Date("2026-03-01"), periodStart: null, creditNoteFor: null }],
           },
           {
             currentRentHT: 900,
-            invoices: [{ totalTTC: 900 }, { totalTTC: 920 }],
+            status: "EN_COURS",
+            startDate: new Date("2020-01-01"),
+            invoices: [{ invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 900, issueDate: new Date("2026-03-01"), periodStart: null, creditNoteFor: null }, { invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 920, issueDate: new Date("2026-03-01"), periodStart: null, creditNoteFor: null }],
           },
         ],
       },
