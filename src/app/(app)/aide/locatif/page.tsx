@@ -42,7 +42,7 @@ export default function LocatifPage() {
         <p className="font-semibold text-foreground mt-6 mb-2">Statuts d'un bail :</p>
         <ul className="list-disc pl-5 space-y-1">
           <li><strong className="text-emerald-600">En cours</strong> : bail actif, loyer dû</li>
-          <li><strong className="text-red-600">Résilié</strong> : bail terminé par le locataire ou le bailleur</li>
+          <li><strong className="text-red-600">Résilié</strong> : locataire sorti (bail terminé par le locataire ou le bailleur) ; ce statut ne s'obtient que par la sortie du locataire</li>
           <li><strong className="text-blue-600">Renouvelé</strong> : bail reconduit</li>
           <li><strong className="text-amber-600">En négociation</strong> : conditions en cours de discussion</li>
           <li><strong className="text-red-700">Contentieux</strong> : litige en cours</li>
@@ -208,7 +208,7 @@ export default function LocatifPage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment résilier un bail ?</p>
-            <p>Rendez-vous sur la fiche du bail concerné, onglet <strong>Vie du bail</strong>, puis cliquez sur <strong>Résilier le bail</strong>. Le lot associé redeviendra automatiquement vacant.</p>
+            <p>Sur la fiche du bail, cliquez sur <strong>Résilier / Sortie du locataire</strong> dans le bloc <strong>Sortie du locataire</strong> (le choix <strong>Résilier le bail</strong> de l'onglet <strong>Vie du bail</strong> ouvre la même fenêtre). Indiquez la date de remise des clés et si l'état des lieux de sortie est conforme : le bail passe en « Résilié », les lots redeviennent vacants, la dernière échéance est facturée au prorata des jours occupés (brouillon à valider) et la date limite de restitution du dépôt de garantie est calculée. Le statut « Résilié » ne peut plus être choisi depuis la page de modification du bail.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer une cession de fonds de commerce ?</p>
@@ -217,6 +217,10 @@ export default function LocatifPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je renouveler un bail expiré ?</p>
             <p>Non, un bail résilié ou expiré ne peut pas être réactivé. Vous devez créer un nouveau bail pour le même lot et le même locataire si nécessaire.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Suis-je prévenu de l'échéance d'un bail ?</p>
+            <p>Oui. Une notification est envoyée à chaque utilisateur de la société un mois avant la date limite du congé, une seule fois par échéance : 7 mois avant le terme pour un bail d'habitation vide (congé du bailleur 6 mois, préavis du locataire 3 mois), un bail commercial ou professionnel (6 mois), 4 mois pour un meublé (3 mois), 19 mois pour un bail rural (18 mois). Quand la loi ne fixe pas de délai, le délai le plus long de 6 mois est retenu par prudence. Le terme pris en compte est celui de la période en cours après reconduction tacite ; un bail commercial en tacite prolongation, sans terme, n'est pas signalé. Les locations saisonnières ne sont pas concernées.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment modifier le loyer d'un bail ?</p>
@@ -236,7 +240,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer le dépôt de garantie ?</p>
-            <p>Le montant du dépôt de garantie est renseigné lors de la création du bail. Il est affiché sur la fiche bail et pris en compte dans les rapports financiers. Sa restitution est gérée lors de la résiliation du bail.</p>
+            <p>Le montant du dépôt de garantie est renseigné lors de la création du bail. Il est affiché sur la fiche bail et pris en compte dans les rapports financiers. Sa restitution se suit dans le bloc <strong>Sortie du locataire</strong> de la fiche bail : retenues justifiées, restitution et solde de tout compte.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment archiver un locataire qui est parti ?</p>

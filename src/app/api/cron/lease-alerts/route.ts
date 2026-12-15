@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -14,16 +15,25 @@ export async function GET(req: NextRequest) {
 
   try {
     const now = new Date();
-    const in90Days = new Date(now);
-    in90Days.setDate(in90Days.getDate() + 90);
 
-    // Baux actifs expirant dans les 90 prochains jours
-    const expiringLeases = await prisma.lease.findMany({
+    // Baux en cours : l'échéance est calculée après reconduction
+    // tacite (lease-term.ts) et l'alerte part un mois avant la date limite du
+    // congé le plus long (lease-renewal-alert.ts).
+    const runningLeases = await prisma.lease.findMany({
       where: {
-        status: "EN_COURS",
-        endDate: { gte: now, lte: in90Days },
+        deletedAt: null,
+        exitDate: null,
+        status: { not: "RESILIE" },
       },
-      include: {
+      select: {
+        id: true,
+        societyId: true,
+        leaseType: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+        durationMonths: true,
+        exitDate: true,
         tenant: {
           select: {
             entityType: true,
@@ -42,44 +52,49 @@ export async function GET(req: NextRequest) {
     });
 
     let notificationsCreated = 0;
+    let expiringLeases = 0;
 
-    for (const lease of expiringLeases) {
-      const daysUntilExpiry = Math.ceil(
-        (lease.endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-      );
+    for (const lease of runningLeases) {
+      const alert = getLeaseRenewalAlert(lease, now);
+      if (!alert) continue;
+      expiringLeases++;
 
-      const tenantName =
-        lease.tenant.entityType === "PERSONNE_MORALE"
-          ? (lease.tenant.companyName ?? "")
-          : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim();
-
-      // Récupérer tous les utilisateurs de cette société (pour les notifier)
-      const societyUsers = await prisma.userSociety.findMany({
-        where: { societyId: lease.societyId },
-        select: { userId: true },
-      });
-
-      // Vérifier qu'une notification similaire n'existe pas déjà ce mois
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      // Une seule alerte par bail et par échéance : toute notification créée
+      // depuis l'ouverture de la fenêtre d'alerte suffit (pas de doublon d'un
+      // jour sur l'autre ; nouvelle alerte après reconduction).
       const existing = await prisma.notification.findFirst({
         where: {
           societyId: lease.societyId,
           type: "BAIL_EXPIRING",
           link: `/baux/${lease.id}`,
-          createdAt: { gte: startOfMonth },
+          createdAt: { gte: alert.alertFrom },
         },
+        select: { id: true },
       });
       if (existing) continue;
 
-      // Créer une notification pour chaque utilisateur de la société
+      const tenantName =
+        lease.tenant.entityType === "PERSONNE_MORALE"
+          ? (lease.tenant.companyName ?? "")
+          : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim();
+      const { title, message } = formatLeaseRenewalAlert(
+        alert,
+        { tenantName, lotLabel: `lot ${lease.lot.number}, ${lease.lot.building.name}` },
+        now,
+      );
+
+      const societyUsers = await prisma.userSociety.findMany({
+        where: { societyId: lease.societyId },
+        select: { userId: true },
+      });
       for (const { userId } of societyUsers) {
         await prisma.notification.create({
           data: {
             userId,
             societyId: lease.societyId,
             type: "BAIL_EXPIRING",
-            title: `Bail expirant dans ${daysUntilExpiry} jours`,
-            message: `Le bail de ${tenantName} pour le lot ${lease.lot.number} (${lease.lot.building.name}) expire le ${lease.endDate.toLocaleDateString("fr-FR")}.`,
+            title,
+            message,
             link: `/baux/${lease.id}`,
           },
         });
@@ -143,7 +158,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      expiringLeases: expiringLeases.length,
+      expiringLeases,
       expiringDiagnostics: expiringDiagnostics.length,
       notificationsCreated,
     });

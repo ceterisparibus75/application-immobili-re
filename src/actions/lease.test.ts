@@ -153,18 +153,22 @@ describe("updateLease", () => {
     expect(r.success).toBe(false)
     expect(r.error).toBe("Bail introuvable")
   })
-  it("resiliation met tous les lots en VACANT", async () => {
+  it("refuse la résiliation par changement de statut (passe par la sortie du locataire)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.lease.findFirst.mockResolvedValue({ id: VALID_CUID, societyId: "society-1", lotId: "lot-1", status: "EN_COURS" } as never)
-    prismaMock.leaseLot.findMany.mockResolvedValue([{ lotId: "lot-1" }, { lotId: "lot-2" }] as never)
-    prismaMock.lot.updateMany.mockResolvedValue({ count: 2 } as never)
-    prismaMock.lease.update.mockResolvedValue({} as never)
     const r = await updateLease("society-1", { id: VALID_CUID, status: "RESILIE" })
-    expect(r.success).toBe(true)
-    expect(prismaMock.lot.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: { in: ["lot-1", "lot-2"] } },
-      data: expect.objectContaining({ status: "VACANT", currentRent: null })
-    }))
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/Sortie du locataire/)
+    expect(r.error).toMatch(/prorata/)
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
+    expect(prismaMock.lot.updateMany).not.toHaveBeenCalled()
+  })
+  it("refuse aussi la résiliation depuis un bail en contentieux", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lease.findFirst.mockResolvedValue({ id: VALID_CUID, societyId: "society-1", status: "CONTENTIEUX" } as never)
+    const r = await updateLease("society-1", { id: VALID_CUID, status: "RESILIE" })
+    expect(r.success).toBe(false)
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
   })
   it("ne touche pas les lots si deja resilie", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
@@ -238,16 +242,6 @@ describe("updateLease", () => {
         data: expect.objectContaining({ entryDate: null, exitDate: null }),
       })
     )
-  })
-
-  it("résiliation sans lots (if(lotIds.length > 0) false branch, ligne 211)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.lease.findFirst.mockResolvedValue({ id: VALID_CUID, societyId: "society-1", status: "EN_COURS" } as never)
-    prismaMock.leaseLot.findMany.mockResolvedValue([])
-    prismaMock.lease.update.mockResolvedValue({} as never)
-    const r = await updateLease("society-1", { id: VALID_CUID, status: "RESILIE" })
-    expect(r.success).toBe(true)
-    expect(prismaMock.lot.updateMany).not.toHaveBeenCalled()
   })
 })
 

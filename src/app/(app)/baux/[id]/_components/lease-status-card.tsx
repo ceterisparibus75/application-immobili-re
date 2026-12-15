@@ -50,6 +50,7 @@ import {
   UserRoundCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { LEASE_EXIT_HASH } from "@/lib/lease-exit";
 import type {
   LeaseStatus,
   LeaseTenantTransferType,
@@ -77,7 +78,7 @@ const STATUS_CONFIG: Record<
   },
   RESILIE: {
     label: "Résilié",
-    description: "Bail terminé par le locataire ou le bailleur. Le lot est libéré.",
+    description: "Locataire sorti : lots libérés, dernière échéance au prorata, dépôt de garantie à restituer.",
     color: "text-gray-500",
     variant: "secondary",
     icon: Ban,
@@ -320,7 +321,19 @@ export function LeaseStatusCard({
   }, [inspections, legalEvents, tenantHistories]);
 
   function handleTransition(target: LeaseStatus) {
-    if ((target === "RESILIE" || target === "CONTENTIEUX") && confirmTarget !== target) {
+    // La résiliation passe par la sortie du locataire (prorata final, dépôt de
+    // garantie, solde de tout compte) : on ouvre sa fenêtre sur la fiche.
+    if (target === "RESILIE") {
+      setConfirmTarget(null);
+      if (!document.getElementById("sortie-du-locataire")) {
+        toast.error("Le bloc « Sortie du locataire » est indisponible : rechargez la page pour résilier le bail.");
+        return;
+      }
+      window.history.pushState(null, "", `#${LEASE_EXIT_HASH}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      return;
+    }
+    if (target === "CONTENTIEUX" && confirmTarget !== target) {
       setConfirmTarget(target);
       return;
     }
@@ -539,11 +552,6 @@ export function LeaseStatusCard({
                   <p className="text-sm font-medium text-destructive">
                     Confirmer le passage en "{STATUS_CONFIG[confirmTarget].label}" ?
                   </p>
-                  {confirmTarget === "RESILIE" && (
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Cette action libérera le(s) lot(s) associé(s) au bail.
-                    </p>
-                  )}
                   {confirmTarget === "CONTENTIEUX" && (
                     <p className="text-xs text-muted-foreground mt-1">
                       Le bail sera marqué en litige. Les factures et relances restent actives.

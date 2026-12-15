@@ -439,10 +439,20 @@ export default function ModifierBailPage() {
                 <NativeSelect
                   id="status"
                   name="status"
-                  options={STATUS_OPTIONS}
+                  options={
+                    lease.status === "RESILIE"
+                      ? STATUS_OPTIONS
+                      : STATUS_OPTIONS.filter((option) => option.value !== "RESILIE")
+                  }
                   defaultValue={lease.status}
                   required
                 />
+                {lease.status !== "RESILIE" && (
+                  <p className="text-xs text-muted-foreground">
+                    Pour résilier, utilisez « Résilier / Sortie du locataire » sur la fiche du bail (prorata final,
+                    dépôt de garantie, solde de tout compte).
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="destination">Destination des locaux</Label>
