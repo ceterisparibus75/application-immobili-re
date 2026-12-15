@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 
 import { prismaMock } from "@/test/mocks/prisma";
-import { createInternalNotification } from "./notifications-internal";
+import { createInternalNotification, notifyRecipientsOnce } from "./notifications-internal";
+import { installNotificationStore } from "@/test/mocks/notification-store";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const USER_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -50,5 +51,40 @@ describe("createInternalNotification", () => {
 
     const result = await createInternalNotification(validInput);
     expect(result.id).toBe("notif-2");
+  });
+});
+
+describe("notifyRecipientsOnce (A173, A174)", () => {
+  const key = {
+    societyId: SOCIETY_ID,
+    type: "DIAGNOSTIC_EXPIRING" as const,
+    title: "Diagnostic DPE expire dans 20 jours",
+    message: "…",
+    link: "/patrimoine/immeubles/b-1?diagnostic=d-1",
+    since: new Date("2026-04-01T00:00:00.000Z"),
+  };
+
+  it("ne crée que pour les destinataires sans notification de cet objet, sous verrou consultatif", async () => {
+    const store = installNotificationStore([
+      { userId: "u-1", societyId: SOCIETY_ID, type: "DIAGNOSTIC_EXPIRING", title: "t", message: "m", link: key.link, createdAt: new Date("2026-04-20T00:00:00.000Z") },
+      // Autre diagnostic du même immeuble : ne compte pas.
+      { userId: "u-2", societyId: SOCIETY_ID, type: "DIAGNOSTIC_EXPIRING", title: "t", message: "m", link: "/patrimoine/immeubles/b-1?diagnostic=d-2", createdAt: new Date("2026-04-20T00:00:00.000Z") },
+      // Échéance précédente (avant la fenêtre) : ne compte pas.
+      { userId: "u-3", societyId: SOCIETY_ID, type: "DIAGNOSTIC_EXPIRING", title: "t", message: "m", link: key.link, createdAt: new Date("2025-04-20T00:00:00.000Z") },
+    ]);
+    prismaMock.$executeRaw.mockResolvedValue(1 as never);
+
+    const created = await notifyRecipientsOnce({ ...key, userIds: ["u-1", "u-2", "u-3", "u-2"] });
+
+    expect(created).toBe(2);
+    expect(store.slice(3).map((n) => n.userId)).toEqual(["u-2", "u-3"]);
+    expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+    const sql = (prismaMock.$executeRaw.mock.calls[0][0] as unknown as string[]).join("?");
+    expect(sql).toContain("pg_advisory_xact_lock");
+  });
+
+  it("aucun destinataire : aucune requête", async () => {
+    expect(await notifyRecipientsOnce({ ...key, userIds: [] })).toBe(0);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 });
