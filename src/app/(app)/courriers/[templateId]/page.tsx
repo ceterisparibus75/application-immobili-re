@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,9 +26,39 @@ import { BUILTIN_TEMPLATES } from "@/lib/letter-templates";
 import { generateLetter, getAutoFillData, getTenantsWithLease, getBuildingsWithTenants, getOwnerTenantsWithLease } from "@/actions/letter-template";
 import { sendLetterByEmail, sendLetterToBuilding, sendLetterToOwnerTenants } from "@/actions/letter-template-email";
 import type { BuildingForLetter } from "@/actions/letter-template";
+import {
+  buildRecipientValues,
+  clearRecipientValues,
+  getRecipientFields,
+  isRecipientAutoFill,
+} from "@/lib/letter-recipient-values";
+import { formatDateFr } from "@/lib/paris-date";
 
 type SendMode = "individual" | "building" | "owner";
-type OwnerTenantForLetter = { id: string; name: string; leaseId?: string; societyId?: string; societyName?: string };
+type OwnerTenantForLetter = {
+  id: string;
+  name: string;
+  leaseId?: string;
+  leaseLabel?: string;
+  societyId?: string;
+  societyName?: string;
+};
+type GroupSendSummary = { sent: number; archived: number; errors: string[]; warnings: string[] };
+
+/** Message de bilan d'un envoi : envoyés, archivés, échecs et envois à reprendre comptés à part (A186, A189). */
+function describeGroupSend(summary: GroupSendSummary, target: string): { success: string | null; error: string | null } {
+  const { sent, archived, errors, warnings } = summary;
+  const parts = [`${sent} courrier${sent > 1 ? "s" : ""} envoyé${sent > 1 ? "s" : ""}`];
+  if (sent > 0) parts.push(`${archived} archivé${archived > 1 ? "s" : ""} dans l'espace des locataires`);
+  if (errors.length > 0) parts.push(`${errors.length} non envoyé${errors.length > 1 ? "s" : ""}`);
+  const success = sent > 0 ? `${parts.join(", ")}${errors.length === 0 && warnings.length === 0 ? ` ${target}` : ""}.` : null;
+  const lines = [
+    ...(sent === 0 ? [`${parts.join(", ")}.`] : []),
+    ...errors,
+    ...(warnings.length > 0 ? ["À reprendre (courriers déjà envoyés, ne pas les renvoyer) :", ...warnings] : []),
+  ];
+  return { success, error: errors.length > 0 || warnings.length > 0 || sent === 0 ? lines.join("\n") : null };
+}
 
 export default function GenerateLetterPage() {
   const params = useParams();
@@ -49,6 +79,10 @@ export default function GenerateLetterPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [tenants, setTenants] = useState<{ id: string; name: string; leaseId?: string }[]>([]);
+  // Champs requis du destinataire restés vides faute de donnée dans sa fiche (A187).
+  const [missingRecipientFields, setMissingRecipientFields] = useState<string[]>([]);
+  // Dernière demande de pré-remplissage : une réponse tardive d'un autre destinataire est ignorée.
+  const autoFillRequest = useRef(0);
   const [selectedTenantId, setSelectedTenantId] = useState("");
   const [autoFilling, setAutoFilling] = useState(false);
   const [recipientsLoading, setRecipientsLoading] = useState(false);
@@ -127,52 +161,47 @@ export default function GenerateLetterPage() {
     };
   }, [societyId]);
 
-  // Auto-remplir les variables
+  /**
+   * Pré-remplissage pour UN destinataire (A187) : tous les champs du destinataire sont recalculés
+   * depuis sa fiche ; un champ absent reste vide et est signalé, jamais repris du précédent.
+   */
   const handleAutoFill = useCallback(async (tenantId: string) => {
-    if (!societyId || !tenantId) return;
+    if (!societyId || !tenantId || !template) return;
+    const request = ++autoFillRequest.current;
     setAutoFilling(true);
     setError(null);
 
     try {
       const tenant = tenants.find((t) => t.id === tenantId);
       const result = await getAutoFillData(societyId, tenantId, tenant?.leaseId);
+      if (request !== autoFillRequest.current) return;
       if (result.success && result.data) {
-        const d = result.data;
-        const today = new Date().toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
-        const newValues: Record<string, string> = { ...values };
-
-        if (!template) return;
-
-        for (const v of template.variables) {
-          switch (v.autoFill) {
-            case "society_name": newValues[v.key] = d.societyName; break;
-            case "society_address": newValues[v.key] = d.societyAddress; break;
-            case "society_siret": newValues[v.key] = d.societySiret; break;
-            case "today": newValues[v.key] = today; break;
-            case "tenant_name": if (d.tenantName) newValues[v.key] = d.tenantName; break;
-            case "tenant_address": if (d.tenantAddress) newValues[v.key] = d.tenantAddress; break;
-            case "lot_address": if (d.lotAddress) newValues[v.key] = d.lotAddress; break;
-            case "lease_start": if (d.leaseStart) newValues[v.key] = d.leaseStart; break;
-            case "lease_end": if (d.leaseEnd) newValues[v.key] = d.leaseEnd; break;
-            case "rent_amount": if (d.rentAmount) newValues[v.key] = d.rentAmount; break;
-            case "charges_amount": if (d.chargesAmount) newValues[v.key] = d.chargesAmount; break;
-            case "destination_bien": newValues[v.key] = d.destinationBien ?? "logement"; break;
-          }
-        }
-        setValues(newValues);
+        const data = result.data;
+        const today = formatDateFr(new Date());
+        setMissingRecipientFields(buildRecipientValues({}, template.variables, data, { today }).missing);
+        setValues((current) => buildRecipientValues(current, template.variables, data, { today }).values);
       } else {
         setError(result.error ?? "Erreur lors du pré-remplissage");
       }
     } catch {
-      setError("Erreur lors du pré-remplissage");
+      if (request === autoFillRequest.current) setError("Erreur lors du pré-remplissage");
     } finally {
-      setAutoFilling(false);
+      if (request === autoFillRequest.current) setAutoFilling(false);
     }
-  }, [societyId, tenants, values, template]);
+  }, [societyId, tenants, template]);
+
+  /** Oublie le destinataire précédent : champs du destinataire vidés, demande en cours ignorée. */
+  const resetRecipient = useCallback(() => {
+    autoFillRequest.current++;
+    setAutoFilling(false);
+    setMissingRecipientFields([]);
+    if (template) setValues((current) => clearRecipientValues(current, template.variables));
+  }, [template]);
 
   // Quand un locataire est sélectionné
   const handleTenantChange = (tenantId: string) => {
     setSelectedTenantId(tenantId);
+    resetRecipient();
     if (tenantId) {
       handleAutoFill(tenantId);
     }
@@ -181,6 +210,7 @@ export default function GenerateLetterPage() {
   // Auto-remplir les champs société quand on passe en mode immeuble
   const handleBuildingSelect = useCallback(async (buildingId: string) => {
     setSelectedBuildingId(buildingId);
+    resetRecipient();
     if (!societyId || !buildingId) return;
 
     // Auto-remplir les champs société (pas les champs locataire)
@@ -188,47 +218,52 @@ export default function GenerateLetterPage() {
     const result = await getAutoFillData(societyId);
     if (result.success && result.data && template) {
       const d = result.data;
-      const today = new Date().toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
-      const newValues: Record<string, string> = { ...values };
-      for (const v of template.variables) {
-        switch (v.autoFill) {
-          case "society_name": newValues[v.key] = d.societyName; break;
-          case "society_address": newValues[v.key] = d.societyAddress; break;
-          case "society_siret": newValues[v.key] = d.societySiret; break;
-          case "today": newValues[v.key] = today; break;
+      const today = formatDateFr(new Date());
+      setValues((current) => {
+        const newValues = clearRecipientValues(current, template.variables);
+        for (const v of template.variables) {
+          switch (v.autoFill) {
+            case "society_name": newValues[v.key] = d.societyName; break;
+            case "society_address": newValues[v.key] = d.societyAddress; break;
+            case "society_siret": newValues[v.key] = d.societySiret; break;
+            case "today": newValues[v.key] = today; break;
+          }
         }
-      }
-      setValues(newValues);
+        return newValues;
+      });
     } else if (!result.success) {
       setError(result.error ?? "Erreur lors du pré-remplissage");
     }
-  }, [societyId, values, template]);
+  }, [societyId, template, resetRecipient]);
 
   const handleOwnerMode = useCallback(async () => {
     setSendMode("owner");
     setSelectedTenantId("");
     setSelectedBuildingId("");
+    resetRecipient();
     if (!societyId) return;
 
     setError(null);
     const result = await getAutoFillData(societyId);
     if (result.success && result.data && template) {
       const d = result.data;
-      const today = new Date().toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
-      const newValues: Record<string, string> = { ...values };
-      for (const v of template.variables) {
-        switch (v.autoFill) {
-          case "society_name": newValues[v.key] = d.societyName; break;
-          case "society_address": newValues[v.key] = d.societyAddress; break;
-          case "society_siret": newValues[v.key] = d.societySiret; break;
-          case "today": newValues[v.key] = today; break;
+      const today = formatDateFr(new Date());
+      setValues((current) => {
+        const newValues = clearRecipientValues(current, template.variables);
+        for (const v of template.variables) {
+          switch (v.autoFill) {
+            case "society_name": newValues[v.key] = d.societyName; break;
+            case "society_address": newValues[v.key] = d.societyAddress; break;
+            case "society_siret": newValues[v.key] = d.societySiret; break;
+            case "today": newValues[v.key] = today; break;
+          }
         }
-      }
-      setValues(newValues);
+        return newValues;
+      });
     } else if (!result.success) {
       setError(result.error ?? "Erreur lors du pré-remplissage");
     }
-  }, [societyId, values, template]);
+  }, [societyId, template, resetRecipient]);
 
   // Générer le PDF
   const handleGenerate = async () => {
@@ -249,6 +284,7 @@ export default function GenerateLetterPage() {
       templateId,
       values,
       tenantId: selectedTenantId || undefined,
+      leaseId: selectedTenantId ? tenants.find((t) => t.id === selectedTenantId)?.leaseId : undefined,
     });
 
     if (result.success && result.data) {
@@ -286,10 +322,16 @@ export default function GenerateLetterPage() {
       templateId,
       values,
       tenantId: selectedTenantId,
+      leaseId: tenants.find((t) => t.id === selectedTenantId)?.leaseId,
     });
 
     if (result.success) {
-      setSuccess("Courrier envoyé par email et sauvegardé dans l'espace du locataire");
+      if (result.data?.archived === false || result.data?.warning) {
+        setSuccess("Courrier envoyé par email.");
+        setError(`À reprendre (courrier déjà envoyé, ne pas le renvoyer) :\n${result.data?.warning ?? "envoyé mais non archivé"}`);
+      } else {
+        setSuccess("Courrier envoyé par email et sauvegardé dans l'espace du locataire");
+      }
     } else {
       setError(result.error ?? "Erreur lors de l'envoi");
     }
@@ -306,17 +348,15 @@ export default function GenerateLetterPage() {
     const result = await sendLetterToBuilding(societyId, {
       templateId,
       buildingId: selectedBuildingId,
-      commonValues: values,
+      // Champs du destinataire jamais transmis en mode collectif : relus pour chaque bail (A187).
+      commonValues: template ? clearRecipientValues(values, template.variables) : values,
+      leaseIds: buildings.find((b) => b.id === selectedBuildingId)?.tenants.map((t) => t.leaseId),
     });
 
     if (result.success && result.data) {
-      const { sent, errors: sendErrors } = result.data;
-      if (sendErrors.length > 0) {
-        setSuccess(`${sent} courrier(s) envoyé(s). ${sendErrors.length} erreur(s).`);
-        setError(sendErrors.join("\n"));
-      } else {
-        setSuccess(`${sent} courrier(s) envoyé(s) avec succès à tout l'immeuble`);
-      }
+      const message = describeGroupSend(result.data, "à l'immeuble");
+      setSuccess(message.success);
+      setError(message.error);
     } else {
       setError(result.error ?? "Erreur lors de l'envoi groupé");
     }
@@ -332,17 +372,15 @@ export default function GenerateLetterPage() {
     setSending(true);
     const result = await sendLetterToOwnerTenants(societyId, {
       templateId,
-      commonValues: values,
+      commonValues: template ? clearRecipientValues(values, template.variables) : values,
+      // A188 : envoi sur exactement les baux affichés, un courrier par bail.
+      leaseIds: ownerTenants.flatMap((t) => (t.leaseId ? [t.leaseId] : [])),
     });
 
     if (result.success && result.data) {
-      const { sent, errors: sendErrors } = result.data;
-      if (sendErrors.length > 0) {
-        setSuccess(`${sent} courrier(s) envoyé(s). ${sendErrors.length} erreur(s).`);
-        setError(sendErrors.join("\n"));
-      } else {
-        setSuccess(`${sent} courrier(s) envoyé(s) avec succès aux locataires du propriétaire`);
-      }
+      const message = describeGroupSend(result.data, "aux locataires du propriétaire");
+      setSuccess(message.success);
+      setError(message.error);
     } else {
       setError(result.error ?? "Erreur lors de l'envoi aux locataires du propriétaire");
     }
@@ -410,7 +448,7 @@ export default function GenerateLetterPage() {
                   variant={sendMode === "individual" ? "default" : "outline"}
                   size="sm"
                   className="gap-2"
-                  onClick={() => { setSendMode("individual"); setSelectedBuildingId(""); }}
+                  onClick={() => { setSendMode("individual"); setSelectedBuildingId(""); setSelectedTenantId(""); resetRecipient(); }}
                 >
                   <Mail className="h-4 w-4" />
                   Locataire individuel
@@ -419,7 +457,7 @@ export default function GenerateLetterPage() {
                   variant={sendMode === "building" ? "default" : "outline"}
                   size="sm"
                   className="gap-2"
-                  onClick={() => { setSendMode("building"); setSelectedTenantId(""); }}
+                  onClick={() => { setSendMode("building"); setSelectedTenantId(""); resetRecipient(); }}
                 >
                   <Building2 className="h-4 w-4" />
                   Par immeuble
@@ -480,6 +518,14 @@ export default function GenerateLetterPage() {
                     <Loader2 className="h-3 w-3 animate-spin" /> Chargement des données...
                   </p>
                 )}
+                {selectedTenantId && !autoFilling && missingRecipientFields.length > 0 && (
+                  <p role="alert" className="text-xs text-destructive mt-2 flex items-start gap-1">
+                    <AlertCircle className="h-3 w-3 mt-0.5 flex-shrink-0" />
+                    <span>
+                      Absent de la fiche du locataire, à compléter avant l&apos;envoi : {missingRecipientFields.join(", ")}.
+                    </span>
+                  </p>
+                )}
               </CardContent>
             </Card>
           ) : sendMode === "building" ? (
@@ -530,7 +576,7 @@ export default function GenerateLetterPage() {
                     </p>
                     <ul className="text-xs text-muted-foreground space-y-0.5">
                       {selectedBuilding.tenants.map((t) => (
-                        <li key={t.id}>• {t.name}</li>
+                        <li key={t.leaseId}>• {t.name}{t.leaseLabel ? ` — ${t.leaseLabel}` : ""}</li>
                       ))}
                     </ul>
                   </div>
@@ -569,12 +615,15 @@ export default function GenerateLetterPage() {
                   <div className="rounded-lg border bg-muted/30 p-3 space-y-1.5">
                     <p className="text-xs font-semibold flex items-center gap-1.5">
                       <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                      {ownerTenants.length} locataire{ownerTenants.length > 1 ? "s" : ""} recevront un email individuel :
+                      {ownerTenants.length} courrier{ownerTenants.length > 1 ? "s" : ""} (un par bail en cours) :
                     </p>
                     <ul className="text-xs text-muted-foreground space-y-0.5">
                       {ownerTenants.map((tenant) => (
-                        <li key={`${tenant.societyId ?? ""}-${tenant.id}`}>
-                          • {tenant.name}{tenant.societyName ? ` — ${tenant.societyName}` : ""}
+                        <li key={tenant.leaseId ?? `${tenant.societyId ?? ""}-${tenant.id}`}>
+                          • {tenant.name}
+                          {[tenant.leaseLabel, tenant.societyName].filter(Boolean).length > 0
+                            ? ` — ${[tenant.leaseLabel, tenant.societyName].filter(Boolean).join(", ")}`
+                            : ""}
                         </li>
                       ))}
                     </ul>
@@ -596,8 +645,11 @@ export default function GenerateLetterPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               {template.variables.map((v) => {
-                const isTenantField = ["tenant_name", "tenant_address", "lot_address", "lease_start", "lease_end", "rent_amount", "charges_amount", "destination_bien"].includes(v.autoFill ?? "");
+                const isTenantField = isRecipientAutoFill(v.autoFill);
                 const disabledInGroupedMode = isGroupedMode && isTenantField;
+                // Destinataire choisi : ses champs viennent de sa fiche (le serveur les relit), non modifiables ici.
+                const fromTenantRecord = !isGroupedMode && isTenantField && !!selectedTenantId;
+                const isMissing = fromTenantRecord && !autoFilling && missingRecipientFields.includes(v.label);
 
                 return (
                   <div key={v.key} className="space-y-1.5">
@@ -614,6 +666,11 @@ export default function GenerateLetterPage() {
                           par locataire
                         </Badge>
                       )}
+                      {isMissing && (
+                        <Badge variant="destructive" className="text-xs px-1.5 py-0">
+                          absent de la fiche
+                        </Badge>
+                      )}
                     </Label>
                     {v.type === "textarea" ? (
                       <Textarea
@@ -622,6 +679,8 @@ export default function GenerateLetterPage() {
                         placeholder={disabledInGroupedMode ? "Rempli automatiquement pour chaque locataire" : v.placeholder}
                         rows={4}
                         disabled={disabledInGroupedMode}
+                        readOnly={fromTenantRecord}
+                        aria-label={v.label}
                         className={disabledInGroupedMode ? "opacity-50" : ""}
                       />
                     ) : (
@@ -629,8 +688,10 @@ export default function GenerateLetterPage() {
                         type={v.type === "date" ? "date" : v.type === "number" ? "number" : "text"}
                         value={disabledInGroupedMode ? "" : (values[v.key] ?? "")}
                         onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
-                        placeholder={disabledInGroupedMode ? "Rempli automatiquement" : v.placeholder}
+                        placeholder={disabledInGroupedMode ? "Rempli automatiquement" : isMissing ? "Absent de la fiche du locataire" : v.placeholder}
                         disabled={disabledInGroupedMode}
+                        readOnly={fromTenantRecord}
+                        aria-label={v.label}
                         className={disabledInGroupedMode ? "opacity-50" : ""}
                       />
                     )}
@@ -772,7 +833,7 @@ export default function GenerateLetterPage() {
                 <div
                   className="mt-2 prose prose-xs text-xs leading-relaxed"
                   dangerouslySetInnerHTML={{
-                    __html: previewHtml(template.bodyHtml, values, isGroupedMode),
+                    __html: previewHtml(template.bodyHtml, values, isGroupedMode, getRecipientFields(template.variables).map((f) => f.key)),
                   }}
                 />
               </div>
@@ -810,8 +871,7 @@ export default function GenerateLetterPage() {
 }
 
 /** Prévisualise le HTML en remplaçant les variables par les valeurs saisies ou des placeholders */
-function previewHtml(bodyHtml: string, values: Record<string, string>, isBuildingMode: boolean): string {
-  const tenantKeys = ["LOCATAIRE_NOM", "LOCATAIRE_ADRESSE", "ADRESSE_LOT", "DATE_DEBUT_BAIL", "DATE_FIN_BAIL", "MONTANT_LOYER", "MONTANT_CHARGES", "DESTINATION_BIEN"];
+function previewHtml(bodyHtml: string, values: Record<string, string>, isBuildingMode: boolean, tenantKeys: string[]): string {
   return bodyHtml.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (isBuildingMode && tenantKeys.includes(key)) {
       return `<span class="text-muted-foreground italic">[par locataire]</span>`;
