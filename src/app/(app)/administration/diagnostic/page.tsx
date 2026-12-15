@@ -245,12 +245,12 @@ function HealthCheckRow({ item }: { item: HealthCheckItem }) {
         )}
       </div>
       {item.actionHref && item.actionLabel && (
-        <Link href={item.actionHref} className="shrink-0">
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs">
+        <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
+          <Link href={item.actionHref} className="shrink-0">
             {item.actionLabel}
             <ArrowRight className="h-3 w-3" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       )}
     </div>
   );

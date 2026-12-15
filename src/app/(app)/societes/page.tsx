@@ -31,12 +31,12 @@ export default async function SocietesPage() {
             Gérez vos sociétés propriétaires
           </p>
         </div>
-        <Link href="/societes/nouvelle">
-          <Button>
+        <Button asChild>
+          <Link href="/societes/nouvelle">
             <Plus className="h-4 w-4" />
             Nouvelle société
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {societies.length === 0 ? (

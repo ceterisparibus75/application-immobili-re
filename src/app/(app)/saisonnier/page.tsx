@@ -94,12 +94,12 @@ export default async function SaisonnierPage() {
             Gérez vos biens en location courte durée, tarification et réservations
           </p>
         </div>
-        <Link href="/saisonnier/nouveau">
-          <Button className="gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white">
+        <Button asChild className="gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white">
+          <Link href="/saisonnier/nouveau">
             <Plus className="h-4 w-4" />
             Nouveau bien
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* Stats */}
@@ -177,12 +177,12 @@ export default async function SaisonnierPage() {
             <p className="text-sm text-muted-foreground mb-6">
               Ajoutez votre premier bien en location courte durée
             </p>
-            <Link href="/saisonnier/nouveau">
-              <Button className="gap-1.5">
+            <Button asChild className="gap-1.5">
+              <Link href="/saisonnier/nouveau">
                 <Plus className="h-4 w-4" />
                 Ajouter un bien
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </CardContent>
         </Card>
       ) : (

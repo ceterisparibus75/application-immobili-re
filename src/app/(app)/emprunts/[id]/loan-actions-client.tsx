@@ -27,6 +27,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Trash2, RefreshCw, Pencil, AlertTriangle } from "lucide-react";
 import { deleteLoan, regenerateAmortizationTable, updateLoan } from "@/actions/loan";
 import { toast } from "sonner";
+import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 export type LoanEditData = {
   id: string;
@@ -83,11 +85,16 @@ function EditLoanDialog({
     loan.purchaseValue != null ? String(loan.purchaseValue) : ""
   );
   const [notes, setNotes] = useState(loan.notes ?? "");
+  const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
-  const amountN = parseFloat(amount) || 0;
-  const rateN = parseFloat(interestRate) || 0;
-  const insN = parseFloat(insuranceRate) || 0;
-  const monthsN = parseInt(durationMonths) || 0;
+  // Saisies gardées en texte (virgule acceptée) : conversion pour l'aperçu et à l'envoi.
+  const amountN = numberOr(amount, 0);
+  const rateN = numberOr(interestRate, 0);
+  const insN = numberOr(insuranceRate, 0);
+  const monthsN = numberOr(durationMonths, 0);
 
   const newMonthly =
     amountN > 0 && rateN >= 0 && monthsN > 0 ? calcMonthlyPayment(amountN, rateN, monthsN) : 0;
@@ -103,7 +110,26 @@ function EditLoanDialog({
       monthsN !== loan.durationMonths ||
       startDate !== loan.startDate.split("T")[0]);
 
+  function invalid(id: string) {
+    return errorField === id || undefined;
+  }
+
   function handleSubmit() {
+    setError("");
+    setErrorField(null);
+    const rules: NumberFieldRule[] = [
+      { id: "edit-amount", label: "Capital emprunté", value: amount, required: true, min: 0.01 },
+      { id: "edit-interest", label: "Taux nominal annuel", value: interestRate, min: 0 },
+      { id: "edit-insurance", label: "Taux assurance annuel", value: insuranceRate, min: 0 },
+      { id: "edit-duration", label: "Durée (mois)", value: durationMonths, required: true, integer: true, min: 1 },
+      { id: "edit-purchase", label: "Valeur d'acquisition", value: purchaseValue, min: 0 },
+    ];
+    const numberError = checkNumberFields(rules);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
     startTransition(async () => {
       const result = await updateLoan(societyId, loan.id, {
         label: label.trim(),
@@ -113,7 +139,7 @@ function EditLoanDialog({
         insuranceRate: insN,
         durationMonths: monthsN,
         startDate,
-        purchaseValue: purchaseValue ? parseFloat(purchaseValue) : null,
+        purchaseValue: numberOrNull(purchaseValue),
         notes: notes.trim() || null,
         partnerName: loan.partnerName,
         partnerShare: loan.partnerShare,
@@ -143,6 +169,9 @@ function EditLoanDialog({
 
   return (
     <div className="space-y-4">
+      {error && (
+        <div id="edit-loan-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">{error}</div>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="edit-label">Libellé</Label>
@@ -156,8 +185,10 @@ function EditLoanDialog({
           <Label htmlFor="edit-amount">Capital emprunté (€)</Label>
           <Input
             id="edit-amount"
-            type="number"
-            step="0.01"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-invalid={invalid("edit-amount")}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
           />
@@ -166,8 +197,10 @@ function EditLoanDialog({
           <Label htmlFor="edit-interest">Taux nominal annuel (%)</Label>
           <Input
             id="edit-interest"
-            type="number"
-            step="0.001"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-invalid={invalid("edit-interest")}
             value={interestRate}
             onChange={(e) => setInterestRate(e.target.value)}
           />
@@ -176,8 +209,10 @@ function EditLoanDialog({
           <Label htmlFor="edit-insurance">Taux assurance annuel (%)</Label>
           <Input
             id="edit-insurance"
-            type="number"
-            step="0.001"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-invalid={invalid("edit-insurance")}
             value={insuranceRate}
             onChange={(e) => setInsuranceRate(e.target.value)}
           />
@@ -186,9 +221,10 @@ function EditLoanDialog({
           <Label htmlFor="edit-duration">Durée (mois)</Label>
           <Input
             id="edit-duration"
-            type="number"
-            step="1"
-            min="1"
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            aria-invalid={invalid("edit-duration")}
             value={durationMonths}
             onChange={(e) => setDurationMonths(e.target.value)}
           />
@@ -203,11 +239,13 @@ function EditLoanDialog({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="edit-purchase">{"Valeur d'acquisition (â‚¬)"}</Label>
+          <Label htmlFor="edit-purchase">{"Valeur d'acquisition (€)"}</Label>
           <Input
             id="edit-purchase"
-            type="number"
-            step="0.01"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-invalid={invalid("edit-purchase")}
             value={purchaseValue}
             onChange={(e) => setPurchaseValue(e.target.value)}
             placeholder="Optionnel"

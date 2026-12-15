@@ -23,6 +23,8 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { calculateJournalEntryTotals, getBalancingPatch } from "@/lib/accounting-entry-utils";
 import { formatCurrency } from "@/lib/utils";
+import { checkNumberFields, numberOr, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { useSociety } from "@/providers/society-provider";
 import { DeleteJournalEntryButton } from "../../../_components/delete-journal-entry-button";
 import { ACCOUNTING_JOURNAL_LABELS, CANONICAL_ACCOUNTING_JOURNAL_TYPES } from "@/lib/accounting-journals";
@@ -65,6 +67,10 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
   const [fiscalYearId, setFiscalYearId] = useState(initialEntry.fiscalYearId || "none");
   const [documentId, setDocumentId] = useState(initialEntry.documentId || "none");
   const [lines, setLines] = useState<Line[]>(initialEntry.lines.length > 0 ? initialEntry.lines : [newLine(), newLine()]);
+  // Erreur de saisie d'un montant (champ fautif : aria-invalid).
+  const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   useEffect(() => {
     if (!activeSociety?.id) return;
@@ -80,7 +86,10 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
     });
   }, [activeSociety?.id, journal]);
 
-  const totals = calculateJournalEntryTotals(lines);
+  // Montants saisis en texte (virgule, espaces) : convertis pour l'aperçu des totaux.
+  const totals = calculateJournalEntryTotals(
+    lines.map((line) => ({ debit: numberOr(line.debit, 0), credit: numberOr(line.credit, 0) })),
+  );
   const { totalDebit, totalCredit, isBalanced } = totals;
   const diff = totals.difference;
 
@@ -117,6 +126,19 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
 
   function handleSubmit() {
     if (!activeSociety?.id) return;
+    setError("");
+    setErrorField(null);
+    // Montants contrôlés à l'envoi : un montant illisible est signalé sur son champ.
+    const amountRules: NumberFieldRule[] = lines.flatMap((line, i) => [
+      { id: `debit-${line.id}`, label: `Débit de la ligne ${i + 1}`, value: line.debit, min: 0 },
+      { id: `credit-${line.id}`, label: `Crédit de la ligne ${i + 1}`, value: line.credit, min: 0 },
+    ]);
+    const amountError = checkNumberFields(amountRules);
+    if (amountError) {
+      setError(amountError.message);
+      setErrorField(amountError.id);
+      return;
+    }
     if (!label.trim()) {
       toast.error("Le libellé est obligatoire");
       return;
@@ -126,7 +148,7 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
       return;
     }
 
-    const validLines = lines.filter((line) => line.accountId && (Number.parseFloat(line.debit) > 0 || Number.parseFloat(line.credit) > 0));
+    const validLines = lines.filter((line) => line.accountId && (numberOr(line.debit, 0) > 0 || numberOr(line.credit, 0) > 0));
     if (validLines.length < 2) {
       toast.error("Au minimum 2 lignes avec compte et montant");
       return;
@@ -143,8 +165,8 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
         lines: validLines.map((line) => ({
           accountId: line.accountId,
           label: line.label || undefined,
-          debit: Number.parseFloat(line.debit) || 0,
-          credit: Number.parseFloat(line.credit) || 0,
+          debit: numberOr(line.debit, 0),
+          credit: numberOr(line.credit, 0),
         })),
       });
 
@@ -239,7 +261,7 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {lines.map((line) => (
+                {lines.map((line, i) => (
                   <TableRow key={line.id}>
                     <TableCell>
                       <select value={line.accountId} onChange={(event) => setLine(line.id, "accountId", event.target.value)} className={selectClass + " font-mono"}>
@@ -258,13 +280,13 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
                     </TableCell>
                     <TableCell><Input value={line.label} onChange={(event) => setLine(line.id, "label", event.target.value)} /></TableCell>
                     <TableCell>
-                      <Input type="number" min="0" step="0.01" value={line.debit} onChange={(event) => setLine(line.id, "debit", event.target.value)} onFocus={() => line.credit && setLine(line.id, "credit", "")} className="text-right font-mono text-sm" />
+                      <Input type="text" inputMode="decimal" autoComplete="off" id={`debit-${line.id}`} aria-label={`Débit de la ligne ${i + 1}`} aria-invalid={errorField === `debit-${line.id}` || undefined} aria-describedby={errorField === `debit-${line.id}` ? "journal-entry-error" : undefined} value={line.debit} onChange={(event) => setLine(line.id, "debit", event.target.value)} onFocus={() => line.credit && setLine(line.id, "credit", "")} className="text-right font-mono text-sm" />
                     </TableCell>
                     <TableCell>
-                      <Input type="number" min="0" step="0.01" value={line.credit} onChange={(event) => setLine(line.id, "credit", event.target.value)} onFocus={() => line.debit && setLine(line.id, "debit", "")} className="text-right font-mono text-sm" />
+                      <Input type="text" inputMode="decimal" autoComplete="off" id={`credit-${line.id}`} aria-label={`Crédit de la ligne ${i + 1}`} aria-invalid={errorField === `credit-${line.id}` || undefined} aria-describedby={errorField === `credit-${line.id}` ? "journal-entry-error" : undefined} value={line.credit} onChange={(event) => setLine(line.id, "credit", event.target.value)} onFocus={() => line.debit && setLine(line.id, "debit", "")} className="text-right font-mono text-sm" />
                     </TableCell>
                     <TableCell>
-                      <Button variant="ghost" size="icon" onClick={() => removeLine(line.id)} disabled={lines.length <= 2} className="h-8 w-8">
+                      <Button aria-label="Supprimer la ligne" variant="ghost" size="icon" onClick={() => removeLine(line.id)} disabled={lines.length <= 2} className="h-8 w-8">
                         <Trash2 className="h-3 w-3" />
                       </Button>
                     </TableCell>
@@ -288,6 +310,12 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
           </div>
         </CardContent>
       </Card>
+
+      {error && (
+        <div id="journal-entry-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+          {error}
+        </div>
+      )}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-3">

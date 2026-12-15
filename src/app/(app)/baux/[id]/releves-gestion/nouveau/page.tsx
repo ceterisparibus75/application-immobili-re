@@ -6,6 +6,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 
 import { createStatement } from "@/actions/third-party-statement";
+import { checkNumberField, numberOr, numberOrNull, type NumberFieldError } from "@/lib/number-input";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -111,6 +112,8 @@ export default function NouveauDecompteGestionPage() {
   const [receivedDate, setReceivedDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
+  // Ligne dont le montant est illisible (message sous le champ, aria-invalid).
+  const [amountError, setAmountError] = useState<NumberFieldError | null>(null);
   const [lines, setLines] = useState<FormLine[]>(defaultLines);
   const [notes, setNotes] = useState("");
 
@@ -148,8 +151,8 @@ export default function NouveauDecompteGestionPage() {
   const computedNet = useCallback(() => {
     let total = 0;
     for (const line of lines) {
-      const val = parseFloat(line.amount);
-      if (!isNaN(val)) {
+      const val = numberOrNull(line.amount);
+      if (val !== null) {
         total += val;
       }
     }
@@ -193,13 +196,28 @@ export default function NouveauDecompteGestionPage() {
       return;
     }
 
-    const parsedLines = lines
-      .filter((l) => l.label.trim() && l.amount)
-      .map((l) => ({
-        lineType: l.lineType as "ENCAISSEMENT" | "HONORAIRES" | "DEDUCTION",
-        label: l.label.trim(),
-        amount: parseFloat(l.amount) || 0,
-      }));
+    // Montants saisis en texte (virgule acceptée) : contrôlés et convertis à l'envoi.
+    setAmountError(null);
+    const filledLines = lines.filter((l) => l.label.trim() && l.amount);
+    for (const l of filledLines) {
+      const err = checkNumberField({
+        id: `line-${l.id}-amount`,
+        label: `Montant de la ligne « ${l.label.trim()} »`,
+        value: l.amount,
+      });
+      if (err) {
+        setAmountError(err);
+        toast.error(err.message);
+        document.getElementById(err.id)?.focus();
+        return;
+      }
+    }
+
+    const parsedLines = filledLines.map((l) => ({
+      lineType: l.lineType as "ENCAISSEMENT" | "HONORAIRES" | "DEDUCTION",
+      label: l.label.trim(),
+      amount: numberOr(l.amount, 0),
+    }));
 
     if (parsedLines.length === 0) {
       toast.error("Au moins une ligne est requise");
@@ -425,21 +443,30 @@ export default function NouveauDecompteGestionPage() {
                 />
               </div>
               <div className="w-36 space-y-1.5">
-                <Label className="text-xs">Montant (&euro;)</Label>
+                <Label htmlFor={`line-${line.id}-amount`} className="text-xs">Montant (&euro;)</Label>
                 <Input
-                  type="number"
-                  step="0.01"
+                  id={`line-${line.id}-amount`}
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={amountError?.id === `line-${line.id}-amount` || undefined}
+                  aria-describedby={amountError?.id === `line-${line.id}-amount` ? `line-${line.id}-amount-error` : undefined}
                   value={line.amount}
                   onChange={(e) =>
                     updateLine(line.id, "amount", e.target.value)
                   }
                   placeholder={
                     line.lineType === "ENCAISSEMENT"
-                      ? "Ex: 2400"
-                      : "Ex: -216"
+                      ? "Ex : 2400"
+                      : "Ex : -216"
                   }
                   className="h-9 tabular-nums"
                 />
+                {amountError?.id === `line-${line.id}-amount` && (
+                  <p id={`line-${line.id}-amount-error`} role="alert" className="text-xs text-destructive">
+                    {amountError.message}
+                  </p>
+                )}
               </div>
               <Button aria-label="Supprimer la ligne"
                 type="button"

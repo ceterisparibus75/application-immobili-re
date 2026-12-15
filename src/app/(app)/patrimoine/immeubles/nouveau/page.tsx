@@ -22,6 +22,8 @@ import { ArrowLeft, Loader2, Upload, FileText, Sparkles, X, AlertTriangle, Calcu
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import type { AiConfirmLine } from "@/components/ai-confirm-dialog";
 import type { BuildingType, LotType } from "@/generated/prisma/client";
@@ -61,6 +63,9 @@ export default function NouvelImmeubleePage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [extractedLots, setExtractedLots] = useState<ExtractedLot[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateMatch | null>(null);
@@ -72,11 +77,11 @@ export default function NouvelImmeubleePage() {
   const [acqOther, setAcqOther] = useState("");
   const [worksCost, setWorksCost] = useState("");
   const acqTotal =
-    (parseFloat(acqPrice) || 0) +
-    (parseFloat(acqFees) || 0) +
-    (parseFloat(acqTaxes) || 0) +
-    (parseFloat(acqOther) || 0);
-  const totalCost = acqTotal + (parseFloat(worksCost) || 0);
+    numberOr(acqPrice, 0) +
+    numberOr(acqFees, 0) +
+    numberOr(acqTaxes, 0) +
+    numberOr(acqOther, 0);
+  const totalCost = acqTotal + numberOr(worksCost, 0);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingData, setPendingData] = useState<Parameters<typeof createBuilding>[1] | null>(null);
   const [confirmLines, setConfirmLines] = useState<AiConfirmLine[]>([]);
@@ -295,14 +300,32 @@ export default function NouvelImmeubleePage() {
       return;
     }
     setError("");
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
 
-    const aqPrice = parseFloat(data.acquisitionPrice) || 0;
-    const aqFees = parseFloat(data.acquisitionFees) || 0;
-    const aqTaxes = parseFloat(data.acquisitionTaxes) || 0;
-    const aqOther = parseFloat(data.acquisitionOtherCosts) || 0;
+    // Saisies numériques en texte (virgule acceptée) : contrôlées et converties à l'envoi.
+    const numberError = checkNumberFields([
+      { id: "yearBuilt", label: "Année de construction", value: data.yearBuilt ?? "", integer: true, min: 1800, max: new Date().getFullYear() },
+      { id: "acquisitionPrice", label: "Prix d'acquisition", value: data.acquisitionPrice ?? "" },
+      { id: "acquisitionFees", label: "Frais de notaire / frais d'acte", value: data.acquisitionFees ?? "" },
+      { id: "acquisitionTaxes", label: "Droits de mutation / taxes", value: data.acquisitionTaxes ?? "" },
+      { id: "acquisitionOtherCosts", label: "Autres frais", value: data.acquisitionOtherCosts ?? "" },
+      { id: "worksCost", label: "Coût des travaux", value: data.worksCost ?? "", min: 0 },
+      { id: "totalArea", label: "Surface totale", value: data.totalArea ?? "" },
+      { id: "netBookValue", label: "Valeur comptable nette", value: data.netBookValue ?? "" },
+    ]);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
+
+    const aqPrice = numberOr(data.acquisitionPrice ?? "", 0);
+    const aqFees = numberOr(data.acquisitionFees ?? "", 0);
+    const aqTaxes = numberOr(data.acquisitionTaxes ?? "", 0);
+    const aqOther = numberOr(data.acquisitionOtherCosts ?? "", 0);
     const totalAcq = aqPrice + aqFees + aqTaxes + aqOther;
 
     const input: Parameters<typeof createBuilding>[1] = {
@@ -313,16 +336,16 @@ export default function NouvelImmeubleePage() {
       postalCode: data.postalCode,
       country: data.country || "France",
       buildingType: data.buildingType as BuildingType,
-      yearBuilt: data.yearBuilt ? parseInt(data.yearBuilt) : undefined,
-      totalArea: data.totalArea ? parseFloat(data.totalArea) : undefined,
-      marketValue: totalAcq > 0 ? totalAcq : (data.marketValue ? parseFloat(data.marketValue) : undefined),
-      netBookValue: data.netBookValue ? parseFloat(data.netBookValue) : undefined,
+      yearBuilt: numberOrNull(data.yearBuilt ?? "") ?? undefined,
+      totalArea: numberOrNull(data.totalArea ?? "") ?? undefined,
+      marketValue: totalAcq > 0 ? totalAcq : (numberOrNull(data.marketValue ?? "") ?? undefined),
+      netBookValue: numberOrNull(data.netBookValue ?? "") ?? undefined,
       acquisitionPrice: aqPrice || undefined,
       acquisitionFees: aqFees || undefined,
       acquisitionTaxes: aqTaxes || undefined,
       acquisitionOtherCosts: aqOther || undefined,
       acquisitionDate: data.acquisitionDate || undefined,
-      worksCost: data.worksCost ? parseFloat(data.worksCost) : undefined,
+      worksCost: numberOrNull(data.worksCost ?? "") ?? undefined,
       description: data.description,
     };
 
@@ -378,7 +401,7 @@ export default function NouvelImmeubleePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="whitespace-pre-line rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -531,9 +554,10 @@ export default function NouvelImmeubleePage() {
                 <Input
                   id="yearBuilt"
                   name="yearBuilt"
-                  type="number"
-                  min={1800}
-                  max={new Date().getFullYear()}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={errorField === "yearBuilt" || undefined}
                   placeholder="Ex: 1985"
                 />
               </div>
@@ -617,9 +641,11 @@ export default function NouvelImmeubleePage() {
                 <Input
                   id="acquisitionPrice"
                   name="acquisitionPrice"
-                  type="number"
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "acquisitionPrice" || undefined}
+                  placeholder="0,00"
                   value={acqPrice}
                   onChange={(e) => setAcqPrice(e.target.value)}
                 />
@@ -629,9 +655,11 @@ export default function NouvelImmeubleePage() {
                 <Input
                   id="acquisitionFees"
                   name="acquisitionFees"
-                  type="number"
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "acquisitionFees" || undefined}
+                  placeholder="0,00"
                   value={acqFees}
                   onChange={(e) => setAcqFees(e.target.value)}
                 />
@@ -641,9 +669,11 @@ export default function NouvelImmeubleePage() {
                 <Input
                   id="acquisitionTaxes"
                   name="acquisitionTaxes"
-                  type="number"
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "acquisitionTaxes" || undefined}
+                  placeholder="0,00"
                   value={acqTaxes}
                   onChange={(e) => setAcqTaxes(e.target.value)}
                 />
@@ -653,9 +683,11 @@ export default function NouvelImmeubleePage() {
                 <Input
                   id="acquisitionOtherCosts"
                   name="acquisitionOtherCosts"
-                  type="number"
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "acquisitionOtherCosts" || undefined}
+                  placeholder="0,00"
                   value={acqOther}
                   onChange={(e) => setAcqOther(e.target.value)}
                 />
@@ -670,10 +702,11 @@ export default function NouvelImmeubleePage() {
               <Input
                 id="worksCost"
                 name="worksCost"
-                type="number"
-                min={0}
-                step={0.01}
-                placeholder="0.00"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "worksCost" || undefined}
+                placeholder="0,00"
                 value={worksCost}
                 onChange={(e) => setWorksCost(e.target.value)}
               />
@@ -716,9 +749,11 @@ export default function NouvelImmeubleePage() {
                 <Input
                   id="totalArea"
                   name="totalArea"
-                  type="number"
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "totalArea" || undefined}
+                  placeholder="0,00"
                 />
               </div>
               <div className="space-y-2">
@@ -726,9 +761,11 @@ export default function NouvelImmeubleePage() {
                 <Input
                   id="netBookValue"
                   name="netBookValue"
-                  type="number"
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "netBookValue" || undefined}
+                  placeholder="0,00"
                 />
               </div>
             </div>

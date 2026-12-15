@@ -60,11 +60,11 @@ export default function NouvelleDemandeRgpdPage() {
   return (
     <div className="space-y-6 max-w-xl">
       <div className="flex items-center gap-4">
-        <Link href="/rgpd">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/rgpd">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Enregistrer une demande RGPD
@@ -137,11 +137,11 @@ export default function NouvelleDemandeRgpdPage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href="/rgpd">
-            <Button variant="outline" type="button">
+          <Button asChild variant="outline">
+            <Link href="/rgpd">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

@@ -11,6 +11,13 @@ import { describe, expect, it } from "vitest";
  * src/app/portal et src/components (hors site vitrine src/components/landing).
  * Couleurs : jetons sémantiques de globals.css (success, warning, danger, info, neutral,
  * highlight, muted, primary…). Taille minimale : text-xs (12 px).
+ * Boîtes natives du navigateur interdites (`window.confirm`, `prompt`, `alert`) :
+ * `useConfirm` (src/components/ui/confirm-dialog.tsx, saisie de confirmation
+ * comprise via `requireText`) ou un toast.
+ * Saisie numérique : jamais `parseInt(e.target.value)` / `parseFloat(e.target.value)` dans
+ * un gestionnaire (champ impossible à vider, virgule refusée) — src/lib/number-input.ts.
+ * Lien présenté en bouton : `<Button asChild><Link …>…</Link></Button>`, jamais
+ * `<Link><Button>` ni `<a><Button>` (bouton dans un lien : HTML invalide, double tabulation).
  */
 
 const SRC = resolve(__dirname, "..");
@@ -42,6 +49,11 @@ const EXCEPTIONS: { fichier: string; motif: string; raison: string }[] = [
     fichier: "app/(auth)/layout.tsx",
     motif: "text-cyan-400",
     raison: "coches de la liste d'arguments sur le panneau de marque toujours sombre (le jeton success foncerait en clair)",
+  },
+  {
+    fichier: "components/ui/confirm-dialog.tsx",
+    motif: "window.confirm(",
+    raison: "repli de useConfirm hors de son fournisseur (tests isolés), pour ne jamais agir sans accord",
   },
 ];
 
@@ -81,7 +93,22 @@ const REGLES: { nom: string; motif: RegExp }[] = [
   { nom: "texte de moins de 12 px (minimum text-xs)", motif: /(?<![\w-])(?:[a-z0-9-]+:)*text-\[(?:[0-9]|1[01])(?:\.\d+)?px\]/g },
   { nom: "texte en rem de moins de 0,75rem", motif: /(?<![\w-])(?:[a-z0-9-]+:)*text-\[0?\.(?:[0-6]\d*|7[0-4]\d*)rem\]/g },
   { nom: "fontSize de graphique de moins de 12", motif: /fontSize[=:]\s*\{?\s*(?:[0-9]|1[01])(?![\d.])/g },
+  { nom: "boîte native du navigateur (useConfirm ou toast)", motif: /(?<![\w$])window\.(?:confirm|prompt|alert)\(/g },
+  { nom: "boîte native du navigateur (useConfirm ou toast)", motif: /(?<![\w$.])(?:prompt|alert)\(/g },
+  {
+    nom: "saisie numérique corrigée pendant la frappe (garder la chaîne, convertir à l'envoi avec src/lib/number-input.ts)",
+    motif: /(?:parseInt|parseFloat)\(\s*(?:e|ev|evt|event)\.target\.value/g,
+  },
 ];
+
+/**
+ * `confirm(` nu n'est admis que s'il désigne la fonction de `useConfirm` (ou une
+ * fonction locale nommée confirm) : sinon c'est le `window.confirm` global.
+ */
+function confirmNatifNu(contenu: string): boolean {
+  if (/useConfirm\b|(?:function|const|let)\s+confirm\b/.test(contenu)) return false;
+  return /(?<![\w$.])confirm\(/.test(contenu);
+}
 
 function violations(): string[] {
   const resultat: string[] = [];
@@ -100,6 +127,25 @@ function violations(): string[] {
   return resultat;
 }
 
+/** `<Link …>` ou `<a …>` dont le premier enfant est un `<Button` (sur plusieurs lignes). */
+const LIEN_BOUTON = /<(?:Link|a)\b(?:=>|[^>])*>\s*<Button\b/g;
+
+function liensBoutons(): string[] {
+  return RACINES.flatMap(fichiers).flatMap((f) => {
+    const contenu = readFileSync(f, "utf8");
+    return [...contenu.matchAll(LIEN_BOUTON)].map((m) => {
+      const ligne = contenu.slice(0, m.index).split("\n").length;
+      return `${relative(SRC, f)}:${ligne} — bouton dans un lien (utiliser <Button asChild><Link …/></Button>)`;
+    });
+  });
+}
+
+function confirmsNatifs(): string[] {
+  return RACINES.flatMap(fichiers)
+    .filter((f) => confirmNatifNu(readFileSync(f, "utf8")))
+    .map((f) => `${relative(SRC, f)} — confirm() natif (utiliser useConfirm)`);
+}
+
 describe("garde-fou des couleurs et tailles de texte de l'application connectée", () => {
   it("le périmètre analysé est bien trouvé", () => {
     expect(RACINES.flatMap(fichiers).length).toBeGreaterThan(300);
@@ -107,6 +153,14 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
 
   it("aucune couleur brute ni texte < 12 px hors exceptions documentées", () => {
     expect(violations()).toEqual([]);
+  });
+
+  it("aucun confirm() natif (useConfirm à la place)", () => {
+    expect(confirmsNatifs()).toEqual([]);
+  });
+
+  it("aucun bouton imbriqué dans un lien (<Button asChild> à la place)", () => {
+    expect(liensBoutons()).toEqual([]);
   });
 
   it("chaque exception documentée sert encore (sinon la retirer)", () => {
@@ -121,6 +175,19 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
     expect(trouvés).toEqual(
       expect.arrayContaining(["text-green-600", "dark:bg-sky-50/40", "hover:border-amber-200", "text-[10px]", "text-[11px]", "fontSize={10"]),
     );
+    const natifs = 'window.confirm("Sûr ?"); const n = prompt("Nom"); alert("Fait"); window.alert(1)';
+    expect(REGLES.flatMap((r) => [...natifs.matchAll(r.motif)].map((m) => m[0]))).toEqual(
+      expect.arrayContaining(["window.confirm(", "prompt(", "alert(", "window.alert("]),
+    );
+    expect(confirmNatifNu('if (!confirm("Supprimer ?")) return;')).toBe(true);
+    const frappe = 'onChange={(e) => update("capacity", parseInt(e.target.value) || 1)} onInput={(event) => set(parseFloat(event.target.value))}';
+    expect(REGLES.flatMap((r) => [...frappe.matchAll(r.motif)])).toHaveLength(2);
+    expect(confirmNatifNu('const confirm = useConfirm(); if (!(await confirm({ title: "x" }))) return;')).toBe(false);
+    expect(confirmNatifNu("await deferredPrompt.prompt(); toast.success('ok')")).toBe(false);
+    const imbriques = '<Link href={`/x/${id}`} onClick={() => go()}>\n  <Button variant="ghost">Voir</Button>\n</Link>\n<a href="/f.pdf" download><Button>PDF</Button></a>';
+    expect([...imbriques.matchAll(LIEN_BOUTON)]).toHaveLength(2);
+    const asChild = '<Button asChild variant="ghost">\n  <Link href="/x">Voir</Link>\n</Button>';
+    expect([...asChild.matchAll(LIEN_BOUTON)]).toHaveLength(0);
     expect(trouvés.some((t) => t.startsWith("bg-[linear-gradient("))).toBe(true);
     expect(trouvés.some((t) => t.startsWith('background: "linear-gradient(#0C2340'))).toBe(true);
     expect(trouvés.some((t) => t.endsWith("bg-primary text-white"))).toBe(true);

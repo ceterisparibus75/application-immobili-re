@@ -9,6 +9,7 @@ import { updateProprietaire } from "@/actions/proprietaire";
 import type { ProprietaireEntityType } from "@/generated/prisma/client";
 import type { ProprietaireAssocie } from "@/actions/proprietaire";
 import { toast } from "sonner";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
 import { Pencil, X, Save, User, Building2, Plus, Trash2, Mail, Users } from "lucide-react";
 
 const LEGAL_FORMS = ["SCI", "SARL", "SAS", "SA", "EURL", "SASU", "SNC", "Holding", "Association", "Fondation", "Mutuelle", "EPIC", "EPA", "SEM", "SPL", "GIP", "SCOP", "SCIC", "Syndicat", "Collectivite", "Chambre consulaire", "Autre"];
@@ -113,6 +114,7 @@ function emptyAssocie(): AssocieForm {
 
 export function ProprietaireProfileForm({ proprietaire }: Props) {
   const [editing, setEditing] = useState(false);
+  const [capitalError, setCapitalError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [entityType, setEntityType] = useState<ProprietaireEntityType>(proprietaire.entityType);
 
@@ -201,6 +203,16 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // Capital saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const capitalCheck =
+      entityType === "PERSONNE_MORALE"
+        ? checkNumberField({ id: "shareCapital", label: "Capital social", value: form.shareCapital, min: 0 })
+        : null;
+    setCapitalError(capitalCheck?.message ?? null);
+    if (capitalCheck) {
+      document.getElementById("shareCapital")?.focus();
+      return;
+    }
     startTransition(async () => {
       const result = await updateProprietaire({
         id: proprietaire.id,
@@ -222,7 +234,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
         siret: form.siret || undefined,
         siren: form.siren || undefined,
         vatNumber: form.vatNumber || undefined,
-        shareCapital: form.shareCapital ? Number(form.shareCapital) : undefined,
+        shareCapital: numberOrNull(form.shareCapital) ?? undefined,
         registrationCity: form.registrationCity || undefined,
         representativeName: form.representativeName || undefined,
         representativeRole: form.representativeRole || undefined,
@@ -592,7 +604,20 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="shareCapital">Capital social (&euro;)</Label>
-                  <Input id="shareCapital" name="shareCapital" type="number" value={form.shareCapital} onChange={handleChange} />
+                  <Input
+                    id="shareCapital"
+                    name="shareCapital"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={form.shareCapital}
+                    onChange={handleChange}
+                    aria-invalid={capitalError ? true : undefined}
+                    aria-describedby={capitalError ? "shareCapital-error" : undefined}
+                  />
+                  {capitalError && (
+                    <p id="shareCapital-error" role="alert" className="text-xs text-destructive">{capitalError}</p>
+                  )}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="vatNumber">N° TVA intracommunautaire</Label>
@@ -746,7 +771,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                           <p className="text-sm font-semibold text-muted-foreground">
                             Co-propriétaire {i + 1}
                           </p>
-                          <Button type="button" variant="ghost" size="sm" onClick={() => removeAssocie(i)} className="text-destructive hover:text-destructive">
+                          <Button aria-label="Retirer ce co-propriétaire" type="button" variant="ghost" size="sm" onClick={() => removeAssocie(i)} className="text-destructive hover:text-destructive">
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>

@@ -67,9 +67,13 @@ export function ConnexionSync({
           )}
 
           <div className="flex justify-center gap-3">
-            <Link href="/banque">
-              <Button disabled={status === "loading"}>Voir mes comptes</Button>
-            </Link>
+            {status === "loading" ? (
+              <Button disabled>Voir mes comptes</Button>
+            ) : (
+              <Button asChild>
+                <Link href="/banque">Voir mes comptes</Link>
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>

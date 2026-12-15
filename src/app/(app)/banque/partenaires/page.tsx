@@ -38,22 +38,22 @@ export default async function BankPartnersPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Link href="/banque">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon">
+            <Link href="/banque">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Partenaires bancaires</h1>
             <p className="text-muted-foreground">Suivi des connecteurs, comptes rattachés, volumes et qualité de flux.</p>
           </div>
         </div>
-        <Link href="/banque/connexion">
-          <Button className="gap-1.5">
+        <Button asChild className="gap-1.5">
+          <Link href="/banque/connexion">
             <RefreshCw className="h-4 w-4" />
             Connecter une banque
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">

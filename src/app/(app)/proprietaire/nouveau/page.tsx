@@ -10,6 +10,7 @@ import { ArrowLeft, Loader2, Check, User, Building2 } from "lucide-react";
 import { createProprietaire } from "@/actions/proprietaire";
 import { toast } from "sonner";
 import Link from "next/link";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
 import type { ProprietaireEntityType } from "@/generated/prisma/client";
 
 const LEGAL_FORMS = ["SCI", "SARL", "SAS", "SA", "EURL", "SASU", "SNC", "Holding", "Association", "Fondation", "Mutuelle", "EPIC", "EPA", "SEM", "SPL", "GIP", "SCOP", "SCIC", "Syndicat", "Collectivite", "Chambre consulaire", "Autre"];
@@ -17,6 +18,7 @@ const LEGAL_FORMS = ["SCI", "SARL", "SAS", "SA", "EURL", "SASU", "SNC", "Holding
 export default function NouveauProprietairePage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [capitalError, setCapitalError] = useState<string | null>(null);
   const [entityType, setEntityType] = useState<ProprietaireEntityType>("PERSONNE_PHYSIQUE");
   const [form, setForm] = useState({
     label: "",
@@ -53,6 +55,16 @@ export default function NouveauProprietairePage() {
       toast.error("Le libellé est obligatoire");
       return;
     }
+    // Capital saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const capitalCheck =
+      entityType === "PERSONNE_MORALE"
+        ? checkNumberField({ id: "shareCapital", label: "Capital social", value: form.shareCapital, min: 0 })
+        : null;
+    setCapitalError(capitalCheck?.message ?? null);
+    if (capitalCheck) {
+      document.getElementById("shareCapital")?.focus();
+      return;
+    }
     setLoading(true);
     const result = await createProprietaire({
       label: form.label,
@@ -74,7 +86,7 @@ export default function NouveauProprietairePage() {
       siret: form.siret || undefined,
       siren: form.siren || undefined,
       vatNumber: form.vatNumber || undefined,
-      shareCapital: form.shareCapital ? Number(form.shareCapital) : undefined,
+      shareCapital: numberOrNull(form.shareCapital) ?? undefined,
       registrationCity: form.registrationCity || undefined,
       representativeName: form.representativeName || undefined,
       representativeRole: form.representativeRole || undefined,
@@ -93,11 +105,11 @@ export default function NouveauProprietairePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/proprietaire">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/proprietaire">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouveau propriétaire</h1>
           <p className="text-sm text-muted-foreground">
@@ -252,7 +264,21 @@ export default function NouveauProprietairePage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="shareCapital">Capital social (€)</Label>
-                    <Input id="shareCapital" name="shareCapital" type="number" value={form.shareCapital} onChange={handleChange} placeholder="0" />
+                    <Input
+                      id="shareCapital"
+                      name="shareCapital"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      value={form.shareCapital}
+                      onChange={handleChange}
+                      placeholder="0"
+                      aria-invalid={capitalError ? true : undefined}
+                      aria-describedby={capitalError ? "shareCapital-error" : undefined}
+                    />
+                    {capitalError && (
+                      <p id="shareCapital-error" role="alert" className="text-xs text-destructive">{capitalError}</p>
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="vatNumber">N° TVA intracommunautaire</Label>
@@ -308,9 +334,9 @@ export default function NouveauProprietairePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href="/proprietaire">
-            <Button type="button" variant="outline">Annuler</Button>
-          </Link>
+          <Button asChild variant="outline">
+            <Link href="/proprietaire">Annuler</Link>
+          </Button>
           <Button type="submit" disabled={loading}>
             {loading ? (
               <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Création...</>

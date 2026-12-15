@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 const PAYMENT_METHODS = ["Virement", "Chèque", "Prélèvement", "Espèces", "Autre"];
 
@@ -28,7 +30,10 @@ export default function PaymentForm({
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const errorRef = useScrollToError<HTMLParagraphElement>(error);
 
   if (!showForm) {
     return (
@@ -41,14 +46,23 @@ export default function PaymentForm({
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
 
+    // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const amountError = checkNumberField({ id: "amount", label: "Montant", value: data.amount ?? "", required: true, min: 0.01 });
+    if (amountError) {
+      setError(amountError.message);
+      setErrorField(amountError.id);
+      return;
+    }
+
+    setIsLoading(true);
     const result = await recordPayment(societyId, {
       invoiceId,
-      amount: parseFloat(data.amount!),
+      amount: numberOr(data.amount ?? "", 0),
       paidAt: data.paidAt!,
       method: data.method || null,
       reference: data.reference || null,
@@ -69,7 +83,7 @@ export default function PaymentForm({
       <p className="text-sm font-medium">Nouveau paiement</p>
 
       {error && (
-        <p className="text-xs text-destructive">{error}</p>
+        <p id="payment-form-error" ref={errorRef} tabIndex={-1} role="alert" className="text-xs text-destructive outline-none">{error}</p>
       )}
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -78,11 +92,13 @@ export default function PaymentForm({
           <Input
             id="amount"
             name="amount"
-            type="number"
-            min={0.01}
-            step={0.01}
-            placeholder="0.00"
-            defaultValue={remaining && remaining > 0 ? remaining.toFixed(2) : undefined}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0,00"
+            defaultValue={remaining && remaining > 0 ? remaining.toFixed(2).replace(".", ",") : undefined}
+            aria-invalid={errorField === "amount" || undefined}
+            aria-describedby={errorField === "amount" ? "payment-form-error" : undefined}
             required
           />
         </div>

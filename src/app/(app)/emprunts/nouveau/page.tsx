@@ -26,6 +26,8 @@ import { createLoan, createLoanFromPdf } from "@/actions/loan";
 import { useSociety } from "@/providers/society-provider";
 import type { ParsedLoan } from "@/app/api/emprunts/parse-pdf/route";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
+import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 type Building = { id: string; name: string; city: string };
 
@@ -61,16 +63,20 @@ function ManualForm({
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [amount, setAmount] = useState("");
   const [interestRate, setInterestRate] = useState("");
   const [insuranceRate, setInsuranceRate] = useState("0");
   const [durationMonths, setDurationMonths] = useState("");
   const [loanType, setLoanType] = useState("AMORTISSABLE");
 
-  const amountN = parseFloat(amount) || 0;
-  const rateN = parseFloat(interestRate) || 0;
-  const insN = parseFloat(insuranceRate) || 0;
-  const monthsN = parseInt(durationMonths) || 0;
+  // Saisies gardées en texte (virgule acceptée) : conversion pour la simulation et à l'envoi.
+  const amountN = numberOr(amount, 0);
+  const rateN = numberOr(interestRate, 0);
+  const insN = numberOr(insuranceRate, 0);
+  const monthsN = numberOr(durationMonths, 0);
   const monthly =
     amountN > 0 && rateN >= 0 && monthsN > 0
       ? calcMonthlyPayment(amountN, rateN, monthsN)
@@ -83,44 +89,68 @@ function ManualForm({
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const lt = formData.get("loanType") as string;
+    const text = (name: string) => (formData.get(name) as string | null) ?? "";
+
+    // Saisies numériques : contrôlées et converties seulement à l'envoi.
+    const numberRules: NumberFieldRule[] = [
+      { id: "amount", label: "Capital emprunté", value: text("amount"), required: true, min: 1 },
+      { id: "purchaseValue", label: "Valeur d'acquisition", value: text("purchaseValue"), min: 0 },
+      { id: "interestRate", label: "Taux nominal annuel", value: text("interestRate"), required: true, min: 0, max: 100 },
+      { id: "insuranceRate", label: "Taux assurance annuel", value: text("insuranceRate"), min: 0, max: 10 },
+      { id: "durationMonths", label: "Durée (mois)", value: text("durationMonths"), required: true, integer: true, min: 1 },
+      ...(lt === "OBLIGATION"
+        ? [
+            { id: "nominalValue", label: "Valeur nominale par obligation", value: text("nominalValue"), min: 0 },
+            { id: "bondCount", label: "Nombre d'obligations émises", value: text("bondCount"), integer: true, min: 1 },
+            { id: "issuePrice", label: "Prix d'émission", value: text("issuePrice"), min: 0 },
+          ]
+        : []),
+      ...(lt === "COMPTE_COURANT"
+        ? [
+            { id: "partnerShare", label: "Part au capital", value: text("partnerShare"), min: 0, max: 100 },
+            { id: "maxAmount", label: "Plafond du compte courant", value: text("maxAmount"), min: 0 },
+          ]
+        : []),
+    ];
+    const numberError = checkNumberFields(numberRules);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
+
+    setIsLoading(true);
     const data: Record<string, unknown> = {
       label: formData.get("label") as string,
       lender: formData.get("lender") as string,
       loanType: lt,
-      amount: parseFloat(formData.get("amount") as string),
-      interestRate: parseFloat(formData.get("interestRate") as string),
-      insuranceRate: parseFloat(formData.get("insuranceRate") as string) || 0,
-      durationMonths: parseInt(formData.get("durationMonths") as string),
+      amount: numberOr(text("amount"), 0),
+      interestRate: numberOr(text("interestRate"), 0),
+      insuranceRate: numberOr(text("insuranceRate"), 0),
+      durationMonths: numberOr(text("durationMonths"), 0),
       startDate: formData.get("startDate") as string,
       buildingId: (formData.get("buildingId") as string) || null,
-      purchaseValue: formData.get("purchaseValue")
-        ? parseFloat(formData.get("purchaseValue") as string)
-        : null,
+      purchaseValue: numberOrNull(text("purchaseValue")),
       notes: (formData.get("notes") as string) || null,
     };
 
     // Champs spécifiques Obligation
     if (lt === "OBLIGATION") {
-      const nv = formData.get("nominalValue") as string;
-      const bc = formData.get("bondCount") as string;
-      const ip = formData.get("issuePrice") as string;
-      data.nominalValue = nv ? parseFloat(nv) : null;
-      data.bondCount = bc ? parseInt(bc) : null;
+      data.nominalValue = numberOrNull(text("nominalValue"));
+      data.bondCount = numberOrNull(text("bondCount"));
       data.couponFrequency = (formData.get("couponFrequency") as string) || null;
-      data.issuePrice = ip ? parseFloat(ip) : null;
+      data.issuePrice = numberOrNull(text("issuePrice"));
     }
 
     // Champs spécifiques Compte courant
     if (lt === "COMPTE_COURANT") {
-      const ma = formData.get("maxAmount") as string;
-      const ps = formData.get("partnerShare") as string;
       data.partnerName = (formData.get("partnerName") as string) || null;
-      data.partnerShare = ps ? parseFloat(ps) : null;
-      data.maxAmount = ma ? parseFloat(ma) : null;
+      data.partnerShare = numberOrNull(text("partnerShare"));
+      data.maxAmount = numberOrNull(text("maxAmount"));
       data.conventionDate = (formData.get("conventionDate") as string) || null;
     }
 
@@ -136,7 +166,7 @@ function ManualForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -218,11 +248,11 @@ function ManualForm({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="nominalValue">Valeur nominale par obligation (€)</Label>
-                <Input id="nominalValue" name="nominalValue" type="number" step="0.01" min="0" placeholder="1000" />
+                <Input id="nominalValue" name="nominalValue" type="text" inputMode="decimal" autoComplete="off" aria-invalid={errorField === "nominalValue" || undefined} placeholder="1000" />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="bondCount">Nombre d&apos;obligations émises</Label>
-                <Input id="bondCount" name="bondCount" type="number" step="1" min="1" placeholder="250" />
+                <Input id="bondCount" name="bondCount" type="text" inputMode="numeric" autoComplete="off" aria-invalid={errorField === "bondCount" || undefined} placeholder="250" />
               </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -241,7 +271,7 @@ function ManualForm({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="issuePrice">Prix d&apos;émission (€)</Label>
-                <Input id="issuePrice" name="issuePrice" type="number" step="0.01" min="0" placeholder="990" />
+                <Input id="issuePrice" name="issuePrice" type="text" inputMode="decimal" autoComplete="off" aria-invalid={errorField === "issuePrice" || undefined} placeholder="990" />
                 <p className="text-xs text-muted-foreground">Si différent de la valeur nominale (prime/décote)</p>
               </div>
             </div>
@@ -263,13 +293,13 @@ function ManualForm({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="partnerShare">Part au capital (%)</Label>
-                <Input id="partnerShare" name="partnerShare" type="number" step="0.01" min="0" max="100" placeholder="25" />
+                <Input id="partnerShare" name="partnerShare" type="text" inputMode="decimal" autoComplete="off" aria-invalid={errorField === "partnerShare" || undefined} placeholder="25" />
               </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="maxAmount">Plafond du compte courant (€)</Label>
-                <Input id="maxAmount" name="maxAmount" type="number" step="0.01" min="0" placeholder="500000" />
+                <Input id="maxAmount" name="maxAmount" type="text" inputMode="decimal" autoComplete="off" aria-invalid={errorField === "maxAmount" || undefined} placeholder="500000" />
                 <p className="text-xs text-muted-foreground">Montant maximum autorisé par la convention</p>
               </div>
               <div className="space-y-2">
@@ -298,9 +328,10 @@ function ManualForm({
               <Input
                 id="amount"
                 name="amount"
-                type="number"
-                step="0.01"
-                min="1"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "amount" || undefined}
                 placeholder="250000"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -312,9 +343,10 @@ function ManualForm({
               <Input
                 id="purchaseValue"
                 name="purchaseValue"
-                type="number"
-                step="0.01"
-                min="0"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "purchaseValue" || undefined}
                 placeholder="300000"
               />
             </div>
@@ -325,11 +357,11 @@ function ManualForm({
               <Input
                 id="interestRate"
                 name="interestRate"
-                type="number"
-                step="0.001"
-                min="0"
-                max="100"
-                placeholder="3.5"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "interestRate" || undefined}
+                placeholder="3,5"
                 value={interestRate}
                 onChange={(e) => setInterestRate(e.target.value)}
                 required
@@ -340,11 +372,11 @@ function ManualForm({
               <Input
                 id="insuranceRate"
                 name="insuranceRate"
-                type="number"
-                step="0.001"
-                min="0"
-                max="10"
-                placeholder="0.36"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "insuranceRate" || undefined}
+                placeholder="0,36"
                 value={insuranceRate}
                 onChange={(e) => setInsuranceRate(e.target.value)}
               />
@@ -354,9 +386,10 @@ function ManualForm({
               <Input
                 id="durationMonths"
                 name="durationMonths"
-                type="number"
-                step="1"
-                min="1"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-invalid={errorField === "durationMonths" || undefined}
                 placeholder="240"
                 value={durationMonths}
                 onChange={(e) => setDurationMonths(e.target.value)}
@@ -434,11 +467,11 @@ function ManualForm({
       </Card>
 
       <div className="flex justify-end gap-3">
-        <Link href="/emprunts">
-          <Button variant="outline" type="button">
+        <Button asChild variant="outline">
+          <Link href="/emprunts">
             Annuler
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <Button type="submit" disabled={isLoading}>
           {isLoading ? (
             <>
@@ -470,6 +503,9 @@ function PdfImportForm({
   const [step, setStep] = useState<"upload" | "preview" | "saving">("upload");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [parsed, setParsed] = useState<ParsedLoan | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -572,13 +608,13 @@ function PdfImportForm({
       label,
       lender,
       loanType,
-      amount: parseFloat(amount),
-      interestRate: parseFloat(interestRate),
-      insuranceRate: parseFloat(insuranceRate) || 0,
-      durationMonths: parseInt(durationMonths),
+      amount: numberOr(amount, 0),
+      interestRate: numberOr(interestRate, 0),
+      insuranceRate: numberOr(insuranceRate, 0),
+      durationMonths: numberOr(durationMonths, 0),
       startDate,
       buildingId,
-      purchaseValue: purchaseValue ? parseFloat(purchaseValue) : null,
+      purchaseValue: numberOrNull(purchaseValue),
       notes: notes || null,
       schedule: parsed.schedule,
     };
@@ -593,6 +629,20 @@ function PdfImportForm({
 
   function handleConfirm() {
     if (!parsed) return;
+    setErrorField(null);
+    // Saisies numériques (corrigeables après extraction) : contrôlées avant l'enregistrement.
+    const numberError = checkNumberFields([
+      { id: "pdf-amount", label: "Capital emprunté", value: amount, required: true, min: 0.01 },
+      { id: "pdf-purchaseValue", label: "Valeur d'acquisition", value: purchaseValue, min: 0 },
+      { id: "pdf-interestRate", label: "Taux nominal annuel", value: interestRate, required: true, min: 0, max: 100 },
+      { id: "pdf-insuranceRate", label: "Taux assurance", value: insuranceRate, min: 0, max: 10 },
+      { id: "pdf-durationMonths", label: "Durée (mois)", value: durationMonths, required: true, integer: true, min: 1 },
+    ]);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
     if (!buildingId) {
       setError("Veuillez sélectionner un immeuble");
       return;
@@ -687,7 +737,7 @@ function PdfImportForm({
           { label: "Libellé", value: label },
           { label: "Prêteur", value: lender },
           { label: "Type", value: loanType },
-          { label: "Capital", value: amount ? `${parseFloat(amount).toLocaleString("fr-FR")} €` : undefined },
+          { label: "Capital", value: amount ? `${numberOr(amount, 0).toLocaleString("fr-FR")} €` : undefined },
           { label: "Taux nominal", value: interestRate ? `${interestRate} %` : undefined },
           { label: "Durée", value: durationMonths ? `${durationMonths} mois` : undefined },
           { label: "Date de début", value: startDate },
@@ -698,7 +748,7 @@ function PdfImportForm({
       />
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2 outline-none">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>
@@ -744,20 +794,26 @@ function PdfImportForm({
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label>Capital emprunté (€) *</Label>
+              <Label htmlFor="pdf-amount">Capital emprunté (€) *</Label>
               <Input
-                type="number"
-                step="0.01"
+                id="pdf-amount"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "pdf-amount" || undefined}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 required
               />
             </div>
             <div className="space-y-2">
-              <Label>Valeur d&apos;acquisition (€)</Label>
+              <Label htmlFor="pdf-purchaseValue">Valeur d&apos;acquisition (€)</Label>
               <Input
-                type="number"
-                step="0.01"
+                id="pdf-purchaseValue"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "pdf-purchaseValue" || undefined}
                 value={purchaseValue}
                 onChange={(e) => setPurchaseValue(e.target.value)}
                 placeholder="Optionnel"
@@ -766,27 +822,37 @@ function PdfImportForm({
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-2">
-              <Label>Taux nominal annuel (%)</Label>
+              <Label htmlFor="pdf-interestRate">Taux nominal annuel (%)</Label>
               <Input
-                type="number"
-                step="0.001"
+                id="pdf-interestRate"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "pdf-interestRate" || undefined}
                 value={interestRate}
                 onChange={(e) => setInterestRate(e.target.value)}
               />
             </div>
             <div className="space-y-2">
-              <Label>Taux assurance (%)</Label>
+              <Label htmlFor="pdf-insuranceRate">Taux assurance (%)</Label>
               <Input
-                type="number"
-                step="0.001"
+                id="pdf-insuranceRate"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "pdf-insuranceRate" || undefined}
                 value={insuranceRate}
                 onChange={(e) => setInsuranceRate(e.target.value)}
               />
             </div>
             <div className="space-y-2">
-              <Label>Durée (mois)</Label>
+              <Label htmlFor="pdf-durationMonths">Durée (mois)</Label>
               <Input
-                type="number"
+                id="pdf-durationMonths"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-invalid={errorField === "pdf-durationMonths" || undefined}
                 value={durationMonths}
                 onChange={(e) => setDurationMonths(e.target.value)}
               />
@@ -922,11 +988,11 @@ function PdfImportForm({
           ← Recommencer
         </Button>
         <div className="flex gap-3">
-          <Link href="/emprunts">
-            <Button variant="ghost" type="button">
+          <Button asChild variant="ghost">
+            <Link href="/emprunts">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button onClick={handleConfirm} disabled={step === "saving"}>
             {step === "saving" ? (
               <>
@@ -961,11 +1027,11 @@ export default function NouvelEmpruntPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href="/emprunts">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/emprunts">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouvel emprunt</h1>
           <p className="text-muted-foreground">Enregistrer un prêt immobilier</p>

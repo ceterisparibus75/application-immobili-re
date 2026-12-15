@@ -101,11 +101,11 @@ export default async function EmpruntDetailPage({
     <div className="space-y-6 max-w-4xl">
       {/* En-tête */}
       <div className="flex items-center gap-4">
-        <Link href="/emprunts">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/emprunts">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div className="flex-1">
           <h1 className="text-2xl font-bold tracking-tight">{loan.label}</h1>
           <p className="text-muted-foreground">{loan.lender}</p>

@@ -24,6 +24,9 @@ export default function BanquePage() {
         <HelpStep number={2} title="Connexion Open Banking (optionnel)">
           <p>Pour synchroniser automatiquement vos transactions, connectez votre compte via <strong>Connexion bancaire</strong>. L'application utilise un service sécurisé (Powens) pour récupérer vos mouvements quotidiennement.</p>
         </HelpStep>
+        <HelpStep number={3} title="Archiver ou supprimer un compte">
+          <p>Depuis la fiche du compte, le menu <strong>Actions</strong> propose <strong>Archiver</strong> (réversible : le compte n'est plus synchronisé mais son historique reste consultable) ou <strong>Supprimer définitivement</strong>. La suppression efface toutes les transactions importées et ne peut pas être annulée : pour la confirmer, retapez le nom exact du compte dans la fenêtre qui s'ouvre ; le bouton reste grisé tant que le nom ne correspond pas.</p>
+        </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">

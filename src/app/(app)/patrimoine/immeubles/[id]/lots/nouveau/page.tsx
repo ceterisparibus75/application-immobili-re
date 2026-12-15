@@ -20,6 +20,8 @@ import { LOT_TYPES, LOT_STATUSES, FISCAL_REGIMES } from "@/lib/constants";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import type { LotType } from "@/generated/prisma/client";
 
 export default function NouveauLotPage() {
@@ -28,6 +30,9 @@ export default function NouveauLotPage() {
   const { activeSociety } = useSociety();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -37,24 +42,38 @@ export default function NouveauLotPage() {
     }
 
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Saisies numériques en texte (virgule acceptée) : contrôlées et converties à l'envoi.
+    const numberError = checkNumberFields([
+      { id: "area", label: "Surface privative", value: data.area ?? "", required: true, min: 0 },
+      { id: "commonShares", label: "Tantièmes", value: data.commonShares ?? "", integer: true, min: 0 },
+      { id: "marketRentValue", label: "Valeur locative de marché", value: data.marketRentValue ?? "", min: 0 },
+      { id: "currentRent", label: "Loyer pratiqué", value: data.currentRent ?? "", min: 0 },
+    ]);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
+    setIsLoading(true);
 
     const result = await createLot(activeSociety.id, {
       buildingId: params.id,
       number: data.number,
       lotType: data.lotType as LotType,
-      area: parseFloat(data.area),
-      commonShares: data.commonShares ? parseInt(data.commonShares) : undefined,
+      area: numberOr(data.area ?? "", 0),
+      commonShares: numberOrNull(data.commonShares ?? "") ?? undefined,
       floor: data.floor,
       position: data.position,
       description: data.description,
       status: (data.status as "OCCUPE" | "VACANT" | "EN_TRAVAUX" | "RESERVE") || "VACANT",
       fiscalRegime: (data.fiscalRegime as "MICRO_FONCIER" | "REEL_FONCIER" | "LMNP_MICRO_BIC" | "LMNP_REEL" | "LMP" | "MEUBLE_TOURISME" | "") || undefined,
-      marketRentValue: data.marketRentValue ? parseFloat(data.marketRentValue) : undefined,
-      currentRent: data.currentRent ? parseFloat(data.currentRent) : undefined,
+      marketRentValue: numberOrNull(data.marketRentValue ?? "") ?? undefined,
+      currentRent: numberOrNull(data.currentRent ?? "") ?? undefined,
       // Valeur issue du select A–G (ou vide) ; revalidée par dpeClassSchema côté serveur.
       dpeClass: (data.dpeClass || null) as "A" | "B" | "C" | "D" | "E" | "F" | "G" | null,
     });
@@ -85,7 +104,7 @@ export default function NouveauLotPage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -160,10 +179,11 @@ export default function NouveauLotPage() {
                 <Input
                   id="area"
                   name="area"
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "area" || undefined}
+                  placeholder="0,00"
                   required
                 />
               </div>
@@ -172,8 +192,10 @@ export default function NouveauLotPage() {
                 <Input
                   id="commonShares"
                   name="commonShares"
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={errorField === "commonShares" || undefined}
                   placeholder="0"
                 />
               </div>
@@ -198,10 +220,11 @@ export default function NouveauLotPage() {
                 <Input
                   id="marketRentValue"
                   name="marketRentValue"
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "marketRentValue" || undefined}
+                  placeholder="0,00"
                 />
               </div>
               <div className="space-y-2">
@@ -209,10 +232,11 @@ export default function NouveauLotPage() {
                 <Input
                   id="currentRent"
                   name="currentRent"
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "currentRent" || undefined}
+                  placeholder="0,00"
                 />
               </div>
             </div>

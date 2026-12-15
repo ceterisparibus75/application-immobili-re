@@ -7,6 +7,7 @@ import { setAllocationKey } from "@/actions/allocation-key";
 import type { AllocationKeyData } from "@/actions/allocation-key";
 import { Loader2, Save, RotateCcw, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
+import { checkNumberFields, numberOr } from "@/lib/number-input";
 
 interface AllocationKeyFormProps {
   societyId: string;
@@ -25,8 +26,10 @@ export function AllocationKeyForm({
     initialData.entries.map((e) => ({ ...e, percentageStr: String(e.percentage) }))
   );
   const [loading, setLoading] = useState(false);
+  // Erreur de saisie (champ fautif + message), contrôlée à l'enregistrement seulement.
+  const [fieldError, setFieldError] = useState<{ id: string; message: string } | null>(null);
 
-  const total = entries.reduce((s, e) => s + (parseFloat(e.percentageStr) || 0), 0);
+  const total = entries.reduce((s, e) => s + numberOr(e.percentageStr, 0), 0);
   const isValid = Math.abs(total - 100) < 0.5;
 
   function setPercentage(lotId: string, value: string) {
@@ -47,13 +50,25 @@ export function AllocationKeyForm({
   }
 
   async function handleSave() {
+    // Parts saisies en texte (virgule acceptée) : contrôlées et converties ici.
+    const err = checkNumberFields(
+      entries.map((e) => ({
+        id: `allocation-${e.lotId}`,
+        label: `Part du lot ${e.lotNumber}`,
+        value: e.percentageStr,
+        min: 0,
+        max: 100,
+      }))
+    );
+    setFieldError(err);
+    if (err) return;
     setLoading(true);
     try {
       const result = await setAllocationKey(societyId, {
         categoryId,
         entries: entries.map((e) => ({
           lotId: e.lotId,
-          percentage: parseFloat(e.percentageStr) || 0,
+          percentage: numberOr(e.percentageStr, 0),
         })),
       });
       if (result.success) {
@@ -74,7 +89,7 @@ export function AllocationKeyForm({
         </p>
         <Button variant="ghost" size="sm" onClick={distributeEqually} type="button">
           <RotateCcw className="h-3.5 w-3.5 mr-1" />
-          Repartition egale
+          Répartition égale
         </Button>
       </div>
 
@@ -95,10 +110,13 @@ export function AllocationKeyForm({
             </span>
             <div className="w-24">
               <Input
-                type="number"
-                min="0"
-                max="100"
-                step="0.01"
+                id={`allocation-${entry.lotId}`}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-label={`Part du lot ${entry.lotNumber} (%)`}
+                aria-invalid={fieldError?.id === `allocation-${entry.lotId}` || undefined}
+                aria-describedby={fieldError?.id === `allocation-${entry.lotId}` ? "allocation-key-error" : undefined}
                 value={entry.percentageStr}
                 onChange={(e) => setPercentage(entry.lotId, e.target.value)}
                 className="h-8 text-right text-sm"
@@ -107,6 +125,12 @@ export function AllocationKeyForm({
           </div>
         ))}
       </div>
+
+      {fieldError && (
+        <p id="allocation-key-error" role="alert" className="text-sm text-destructive">
+          {fieldError.message}
+        </p>
+      )}
 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">

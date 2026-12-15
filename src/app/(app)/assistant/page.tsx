@@ -21,6 +21,7 @@ import {
   Check,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 
@@ -203,6 +204,7 @@ function LetterGeneratorTab() {
   const [locataireNom, setLocataireNom] = useState("");
   const [bienAdresse, setBienAdresse] = useState("");
   const [montantImpayes, setMontantImpayes] = useState("");
+  const [amountInvalid, setAmountInvalid] = useState(false);
   const [letter, setLetter] = useState<GeneratedLetter | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -210,6 +212,13 @@ function LetterGeneratorTab() {
 
   const generate = async () => {
     if (!description.trim()) return;
+    // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const amountError = checkNumberField({ id: "montant-impayes", label: "Montant impayé", value: montantImpayes, min: 0 });
+    setAmountInvalid(Boolean(amountError));
+    if (amountError) {
+      setError(amountError.message);
+      return;
+    }
     setLoading(true);
     setError("");
     setLetter(null);
@@ -226,7 +235,7 @@ function LetterGeneratorTab() {
             bailleurAdresse: bailleurAdresse || "[Adresse du bailleur]",
             locataireNom: locataireNom || undefined,
             bienAdresse: bienAdresse || undefined,
-            montantImpayes: montantImpayes ? parseFloat(montantImpayes) : undefined,
+            montantImpayes: numberOrNull(montantImpayes) ?? undefined,
           },
         }),
       });
@@ -322,13 +331,18 @@ function LetterGeneratorTab() {
           </div>
 
           <div>
-            <label className="text-sm font-medium">Montant impayé (EUR)</label>
+            <label htmlFor="montant-impayes" className="text-sm font-medium">Montant impayé (EUR)</label>
             <input
-              type="number"
+              id="montant-impayes"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              aria-invalid={amountInvalid || undefined}
+              aria-describedby={amountInvalid ? "letter-error" : undefined}
               value={montantImpayes}
               onChange={(e) => setMontantImpayes(e.target.value)}
               placeholder="1500"
-              className="mt-1 w-full rounded-lg border bg-background px-3 py-2 text-sm"
+              className="mt-1 w-full rounded-lg border bg-background px-3 py-2 text-sm aria-invalid:border-destructive"
             />
           </div>
 
@@ -344,7 +358,7 @@ function LetterGeneratorTab() {
             )}
           </button>
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && <p id="letter-error" role="alert" className="text-sm text-destructive">{error}</p>}
         </CardContent>
       </Card>
 

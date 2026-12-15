@@ -121,11 +121,11 @@ export default function PlanComptablePage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href="/comptabilite">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/comptabilite">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div className="flex-1">
           <h1 className="text-2xl font-bold tracking-tight">Plan comptable</h1>
           <p className="text-muted-foreground">{accounts.length} compte(s)</p>

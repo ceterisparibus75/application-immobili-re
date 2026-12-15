@@ -60,9 +60,9 @@ export default async function ComptesRendusPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Link href="/charges">
-            <Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button>
-          </Link>
+          <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
+            <Link href="/charges"><ArrowLeft className="h-4 w-4" /></Link>
+          </Button>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Comptes rendus de charges</h1>
             <p className="text-muted-foreground">Régularisation annuelle par locataire</p>

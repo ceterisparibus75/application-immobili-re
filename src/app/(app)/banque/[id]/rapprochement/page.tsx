@@ -58,11 +58,11 @@ export default async function RapprochementPage({
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
-          <Link href={`/banque/${id}`}>
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon">
+            <Link href={`/banque/${id}`}>
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Rapprochement bancaire</h1>
             <p className="text-muted-foreground">{account.accountName} — {account.bankName}</p>

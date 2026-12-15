@@ -39,6 +39,8 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import type { CreateStatementInput } from "@/validations/third-party-statement";
+import { checkNumberFields, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 interface StatementLine {
   id: string;
@@ -65,6 +67,11 @@ export default function NouveauReleveTiersPage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
+  // Montant tapé de chaque ligne (id de ligne → texte) ; line.amount en garde la valeur convertie.
+  const [amountTexts, setAmountTexts] = useState<Record<string, string>>({});
 
   // Champs du formulaire
   const [type, setType] = useState<"APPEL_FONDS" | "DECOMPTE_CHARGES">(
@@ -176,6 +183,16 @@ export default function NouveauReleveTiersPage() {
     []
   );
 
+  function updateLineAmount(lineId: string, text: string) {
+    setAmountTexts((prev) => ({ ...prev, [lineId]: text }));
+    // Valeur convertie pour le total affiché ; le champ garde la chaîne tapée.
+    updateLine(lineId, "amount", numberOr(text, 0));
+  }
+
+  function lineAmountText(line: StatementLine) {
+    return amountTexts[line.id] ?? (line.amount ? String(line.amount) : "");
+  }
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!activeSociety) {
@@ -183,6 +200,17 @@ export default function NouveauReleveTiersPage() {
       return;
     }
     setError("");
+    setErrorField(null);
+
+    // Montants saisis en texte (virgule acceptée) : contrôlés à l'envoi.
+    const numberError = checkNumberFields(
+      lines.map((l, i) => ({ id: `line-amount-${l.id}`, label: `Montant de la ligne ${i + 1}`, value: lineAmountText(l) })),
+    );
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
 
     // Validation basique cote client
     if (!thirdPartyName.trim()) {
@@ -257,7 +285,7 @@ export default function NouveauReleveTiersPage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -476,16 +504,14 @@ export default function NouveauReleveTiersPage() {
                     </TableCell>
                     <TableCell>
                       <Input
-                        type="number"
-                        step="0.01"
-                        value={line.amount || ""}
-                        onChange={(e) =>
-                          updateLine(
-                            line.id,
-                            "amount",
-                            parseFloat(e.target.value) || 0
-                          )
-                        }
+                        id={`line-amount-${line.id}`}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        aria-label="Montant"
+                        aria-invalid={errorField === `line-amount-${line.id}` || undefined}
+                        value={lineAmountText(line)}
+                        onChange={(e) => updateLineAmount(line.id, e.target.value)}
                         placeholder="0,00"
                         className="h-9 text-right tabular-nums"
                       />
