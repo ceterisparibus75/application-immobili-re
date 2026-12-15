@@ -112,6 +112,38 @@ export const INVOICE_LINE_ACCOUNTS: Record<
   },
 };
 
+/**
+ * Compte de la société pour une nature de ligne, en LECTURE seule : premier
+ * compte actif trouvé par préfixe (même ordre que `ensureAccount`), sinon le
+ * code de repli qui serait créé. Sert aux aperçus qui ne doivent rien écrire.
+ */
+export async function findNatureAccountCode(
+  tx: Pick<Prisma.TransactionClient, "accountingAccount">,
+  societyId: string,
+  nature: InvoiceLineNature
+): Promise<{ code: string; label: string; exists: boolean }> {
+  const target = INVOICE_LINE_ACCOUNTS[nature];
+  for (const prefix of target.prefixes) {
+    const existing = await tx.accountingAccount.findFirst({
+      where: { societyId, isActive: true, code: { startsWith: prefix } },
+      select: { code: true, label: true },
+      orderBy: { code: "asc" },
+    });
+    if (existing) return { ...existing, exists: true };
+  }
+  return { code: target.fallback.code, label: target.fallback.label, exists: false };
+}
+
+/** Compte de la société pour une nature de ligne, créé s'il manque. */
+export async function ensureNatureAccount(
+  tx: Pick<Prisma.TransactionClient, "accountingAccount">,
+  societyId: string,
+  nature: InvoiceLineNature
+): Promise<AccountingAccountRef> {
+  const target = INVOICE_LINE_ACCOUNTS[nature];
+  return ensureAccount(tx as AccountingClient, societyId, target.prefixes, target.fallback);
+}
+
 const COMMERCIAL_LEASE_TYPES = new Set([
   "COMMERCIAL_369",
   "DEROGATOIRE",
