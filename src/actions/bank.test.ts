@@ -902,9 +902,19 @@ describe("importBankStatement", () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID } as never)
     prismaMock.bankTransaction.findMany.mockResolvedValue([])
-    prismaMock.bankTransaction.create.mockResolvedValue({} as never)
+    prismaMock.bankTransaction.createMany.mockImplementation((async (args: { data: unknown[] }) => ({
+      count: args.data.length,
+    })) as never)
+    prismaMock.bankAccount.findUniqueOrThrow.mockResolvedValue({ initialBalance: 0 } as never)
+    prismaMock.bankTransaction.aggregate.mockResolvedValue({ _sum: { amount: 500 } } as never)
     prismaMock.bankAccount.update.mockResolvedValue({} as never)
   })
+
+  function createdRows(): Array<{ transactionDate: Date; amount: number; label: string; externalId: string | null }> {
+    return prismaMock.bankTransaction.createMany.mock.calls.flatMap(
+      (call) => (call[0] as { data: never[] }).data
+    )
+  }
 
   it("erreur si non authentifié", async () => {
     mockUnauthenticated()
@@ -949,11 +959,13 @@ describe("importBankStatement", () => {
     expect(r.data?.imported).toBe(2)
     expect(r.data?.skipped).toBe(0)
     expect(r.data?.duplicates).toBe(0)
-    expect(prismaMock.bankTransaction.create).toHaveBeenCalledTimes(2)
+    expect(createdRows()).toHaveLength(2)
+    // Solde recalculé (solde initial + somme des opérations), dans la transaction du lot
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
     expect(prismaMock.bankAccount.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: ACCOUNT_ID },
-        data: { currentBalance: { increment: 500 } },
+        data: { currentBalance: 500 },
       })
     )
   })
@@ -974,7 +986,8 @@ describe("importBankStatement", () => {
     expect(r.success).toBe(true)
     expect(r.data?.imported).toBe(0)
     expect(r.data?.duplicates).toBe(1)
-    expect(prismaMock.bankTransaction.create).not.toHaveBeenCalled()
+    expect(prismaMock.bankTransaction.createMany).not.toHaveBeenCalled()
+    expect(prismaMock.bankAccount.update).not.toHaveBeenCalled()
   })
 
   it("saute les lignes avec des données invalides (label vide)", async () => {
@@ -1006,9 +1019,7 @@ describe("importBankStatement", () => {
     expect(r.data?.imported).toBe(0)
   })
 
-  it("déduplique par tolérance ±1 jour (niveau 3)", async () => {
-    // Existing tx on Jan 14 → loose fingerprints cover Jan 13, 14, 15
-    // Imported tx on Jan 15 with same amount + label → level 3 duplicate
+  it("tolérance ±1 jour : importe et signale « doublon possible » (jamais de rejet silencieux)", async () => {
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       {
         transactionDate: new Date("2025-01-14"),
@@ -1019,11 +1030,15 @@ describe("importBankStatement", () => {
     ] as never)
 
     const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
-      { transactionDate: "2025-01-15", amount: -500, label: "Virement loyer" },
+      { transactionDate: "2025-01-15", amount: -500, label: "Virement loyer", line: 7 },
     ])
     expect(r.success).toBe(true)
-    expect(r.data?.duplicates).toBe(1)
-    expect(r.data?.imported).toBe(0)
+    expect(r.data?.duplicates).toBe(0)
+    expect(r.data?.imported).toBe(1)
+    expect(r.data?.possibleDuplicateCount).toBe(1)
+    expect(r.data?.possibleDuplicates).toEqual([
+      { line: 7, transactionDate: "2025-01-15", amount: -500, label: "Virement loyer" },
+    ])
   })
 
   it("accepte les dates au format français (dd/MM/yyyy)", async () => {
@@ -1074,6 +1089,198 @@ describe("importBankStatement", () => {
     expect(r.success).toBe(true)
     expect(r.data?.imported).toBe(1)
     expect(r.data?.skipped).toBe(1)
+  })
+
+
+  // ── Audit A29 : faux doublons à ±1 jour ────────────────────────────────
+  it("A29 — deux virements aux références différentes à un jour d'écart ne sont pas des doublons", async () => {
+    prismaMock.bankTransaction.findMany.mockResolvedValue([
+      {
+        transactionDate: new Date(2026, 1, 1),
+        amount: 750,
+        label: "VIR LOYER",
+        reference: "A1",
+        externalId: "A1",
+        importBatch: "csv-import-1",
+      },
+    ] as never)
+
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "02/02/2026", amount: 750, label: "VIR LOYER", reference: "B2" },
+    ])
+    expect(r.success).toBe(true)
+    expect(r.data?.imported).toBe(1)
+    expect(r.data?.duplicates).toBe(0)
+    expect(r.data?.possibleDuplicateCount).toBe(0)
+    expect(createdRows()).toEqual([
+      expect.objectContaining({ amount: 750, label: "VIR LOYER", externalId: "B2" }),
+    ])
+  })
+
+  it("A29 — les deux virements dans le même fichier sont tous deux importés", async () => {
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "01/02/2026", amount: 750, label: "VIR LOYER", reference: "A1" },
+      { transactionDate: "02/02/2026", amount: 750, label: "VIR LOYER", reference: "B2" },
+    ])
+    expect(r.data?.imported).toBe(2)
+    expect(r.data?.duplicates).toBe(0)
+  })
+
+  it("A29 — un vrai doublon (même date, montant, libellé et référence) reste écarté", async () => {
+    prismaMock.bankTransaction.findMany.mockResolvedValue([
+      {
+        transactionDate: new Date(2026, 1, 1),
+        amount: 750,
+        label: "VIR LOYER",
+        reference: "A1",
+        externalId: "A1",
+        importBatch: "csv-import-1",
+      },
+    ] as never)
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "01/02/2026", amount: 750, label: "VIR LOYER", reference: "A1" },
+    ])
+    expect(r.data?.imported).toBe(0)
+    expect(r.data?.duplicates).toBe(1)
+  })
+
+  // ── Audit A30 : import interrompu puis relancé ─────────────────────────
+  it("A30 — la reprise d'un import interrompu donne le solde juste (950 € et non 200 €)", async () => {
+    // Base simulée : la 1re tentative a écrit le virement de 750 € puis s'est
+    // interrompue avant la mise à jour du solde (solde resté à 0 €).
+    const store: Array<{ transactionDate: Date; amount: number; label: string; reference: string | null; externalId: string | null; importBatch: string | null }> = [
+      { transactionDate: new Date(2026, 1, 1), amount: 750, label: "VIR LOYER", reference: "A1", externalId: "A1", importBatch: "csv-import-1" },
+    ]
+    prismaMock.bankTransaction.findMany.mockImplementation((async () => store.map((t) => ({ ...t }))) as never)
+    prismaMock.bankTransaction.createMany.mockImplementation((async (args: { data: typeof store }) => {
+      store.push(...args.data)
+      return { count: args.data.length }
+    }) as never)
+    prismaMock.bankTransaction.aggregate.mockImplementation((async () => ({
+      _sum: { amount: store.reduce((s, t) => s + t.amount, 0) },
+    })) as never)
+
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "01/02/2026", amount: 750, label: "VIR LOYER", reference: "A1" },
+      { transactionDate: "05/02/2026", amount: 200, label: "VIR CAUTION", reference: "C3" },
+    ])
+    expect(r.data?.imported).toBe(1)
+    expect(r.data?.duplicates).toBe(1)
+    expect(prismaMock.bankAccount.update).toHaveBeenCalledWith({
+      where: { id: ACCOUNT_ID },
+      data: { currentBalance: 950 },
+    })
+  })
+
+  it("A30 — compte relié à la banque : solde incrémenté du lot dans la transaction, jamais recalculé", async () => {
+    prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID, powensAccountId: "pw-1" } as never)
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "01/02/2026", amount: 750, label: "VIR LOYER", reference: "A1" },
+      { transactionDate: "05/02/2026", amount: 200, label: "VIR CAUTION", reference: "C3" },
+    ])
+    expect(r.data?.imported).toBe(2)
+    expect(prismaMock.bankTransaction.aggregate).not.toHaveBeenCalled()
+    expect(prismaMock.bankAccount.update).toHaveBeenCalledWith({
+      where: { id: ACCOUNT_ID },
+      data: { currentBalance: { increment: 950 } },
+    })
+  })
+
+  it("A30 — compte relié : un lot interrompu n'écrit ni opérations ni solde, la reprise complète", async () => {
+    prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID, connectionId: "cx-1" } as never)
+    // Base simulée avec transaction réelle : le lot échoue avant validation, rien n'est conservé.
+    const store: Array<{ transactionDate: Date; amount: number; label: string; reference: string | null; externalId: string | null; importBatch: string | null }> = []
+    let balance = 0
+    let failNextLot = true
+    prismaMock.bankTransaction.findMany.mockImplementation((async () => store.map((t) => ({ ...t }))) as never)
+    prismaMock.$transaction.mockImplementation((async (fn: (tx: unknown) => Promise<unknown>) => {
+      const pending: typeof store = []
+      let pendingDelta = 0
+      const tx = {
+        bankTransaction: {
+          createMany: async (args: { data: typeof store }) => {
+            pending.push(...args.data)
+            return { count: args.data.length }
+          },
+        },
+        bankAccount: {
+          update: async (args: { data: { currentBalance: { increment: number } } }) => {
+            pendingDelta += args.data.currentBalance.increment
+            if (failNextLot) {
+              failNextLot = false
+              return Promise.reject(new Error("connexion perdue"))
+            }
+            return {}
+          },
+        },
+      }
+      const out = await fn(tx)
+      store.push(...pending)
+      balance += pendingDelta
+      return out
+    }) as never)
+
+    const rows: ImportRow[] = [
+      { transactionDate: "01/02/2026", amount: 750, label: "VIR LOYER", reference: "A1" },
+      { transactionDate: "05/02/2026", amount: 200, label: "VIR CAUTION", reference: "C3" },
+    ]
+    const first = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, rows)
+    expect(first.success).toBe(false)
+    expect(store).toHaveLength(0)
+    expect(balance).toBe(0)
+
+    const second = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, rows)
+    expect(second.data?.imported).toBe(2)
+    expect(balance).toBe(950)
+  })
+
+  it("A30 — insertion et solde dans une même transaction, par lots de 200", async () => {
+    const rows: ImportRow[] = Array.from({ length: 450 }, (_, i) => ({
+      transactionDate: "2026-02-10",
+      amount: -1,
+      label: `Opération ${i}`,
+      reference: `R${i}`,
+    }))
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, rows)
+    expect(r.data?.imported).toBe(450)
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(3)
+    expect(prismaMock.bankTransaction.createMany).toHaveBeenCalledTimes(3)
+    expect(prismaMock.bankAccount.update).toHaveBeenCalledTimes(3)
+  })
+
+  // ── Audit A31 : dates inexistantes ─────────────────────────────────────
+  it("A31 — rejette le 31/02/2026 avec le numéro de ligne au lieu de l'enregistrer au 03/03/2026", async () => {
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "15/02/2026", amount: -80, label: "EDF", line: 2 },
+      { transactionDate: "31/02/2026", amount: -120, label: "Assurance", line: 3 },
+    ])
+    expect(r.success).toBe(true)
+    expect(r.data?.imported).toBe(1)
+    expect(r.data?.skipped).toBe(1)
+    expect(r.data?.rejected).toHaveLength(1)
+    expect(r.data?.rejected[0].line).toBe(3)
+    expect(r.data?.rejected[0].reason).toContain("Ligne 3")
+    expect(r.data?.rejected[0].reason).toContain("31/02/2026")
+    const months = createdRows().map((row) => row.transactionDate.getMonth())
+    expect(months).toEqual([1])
+  })
+
+  it("A31 — rejette aussi une date ISO inexistante (2026-02-31)", async () => {
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "2026-02-15", amount: -80, label: "EDF" },
+      { transactionDate: "2026-02-31", amount: -120, label: "Assurance" },
+    ])
+    expect(r.data?.imported).toBe(1)
+    expect(r.data?.rejected[0].reason).toContain("Ligne 2")
+  })
+
+  it("A31 — fichier dont toutes les dates sont inexistantes : message avec la ligne", async () => {
+    const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
+      { transactionDate: "30/02/2026", amount: -120, label: "Assurance", line: 2 },
+    ])
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("date valide")
+    expect(r.error).toContain("Ligne 2")
   })
 
 })
