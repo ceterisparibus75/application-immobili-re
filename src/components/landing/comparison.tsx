@@ -69,7 +69,7 @@ function StatusGlyph({ status }: { status: Status }) {
 
 export function Comparison() {
   return (
-    <section id="comparaison" className="py-24 sm:py-32 bg-[#F9FAFB] border-t border-border/60">
+    <section id="comparaison" className="py-24 sm:py-32 bg-muted border-t border-border/60">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-14">
           <p className="text-[var(--color-brand-cyan)] font-semibold text-sm tracking-wide uppercase mb-3">Comparaison</p>
@@ -114,8 +114,8 @@ export function Comparison() {
               {rows.map((row, i) => (
                 <tr
                   key={row.feature}
-                  className={`border-b border-border/40 last:border-0 transition-colors hover:bg-[#F9FAFB] ${
-                    i % 2 === 0 ? "bg-white" : "bg-[#FAFBFC]"
+                  className={`border-b border-border/40 last:border-0 transition-colors hover:bg-muted ${
+                    i % 2 === 0 ? "bg-white" : "bg-[var(--vitrine-ivoire)]"
                   }`}
                 >
                   <th

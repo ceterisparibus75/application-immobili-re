@@ -240,6 +240,120 @@
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5), 0 16px 48px rgba(0, 0, 0, 0.6);
 }
 
+/* ═══ Site vitrine — direction « Patrimoine haut de gamme » (15/12/2026) ═══════════
+ * Périmètre : uniquement les pages publiques enveloppées par <SiteVitrine>
+ * (src/components/landing/site-vitrine.tsx). L'application connectée n'est pas touchée.
+ * Les variables de thème sont redéfinies sur l'élément .site-vitrine : elles priment
+ * sur :root et sur html.dark (le site vitrine reste toujours en clair).
+ *
+ * Contrastes WCAG 2.1 (calculés, ratio de luminance relative) :
+ *   blanc / bleu nuit #0B1A2C ............ 17,52:1  (AA/AAA tout texte)
+ *   blanc / #132B47 ...................... 14,34:1
+ *   #C3CCD8 / bleu nuit .................. 10,81:1  texte secondaire sur fond sombre
+ *   #E5D3C2 (cuivre pâle) / bleu nuit .... 12,04:1  petit texte cuivré sur fond sombre
+ *   #D29A6A (cuivre clair) / bleu nuit ...  7,15:1  texte ou titre cuivre sur fond sombre
+ *   bleu nuit / #D29A6A (bouton cuivre) ..  7,15:1
+ *   #B87333 (cuivre) / bleu nuit .........  4,62:1  ; / blanc 3,79:1, / ivoire 3,43:1
+ *     → sur fond clair : grands titres (≥ 24 px ou 18,66 px gras), filets, bordures,
+ *       icônes uniquement (seuil 3:1) ; JAMAIS en petit texte.
+ *   #8F4E25 (cuivre texte) / blanc .......  6,39:1  ; / ivoire #F7F3ED 5,78:1, / #F3EAE0 5,38:1
+ *     → seul cuivre autorisé en petit texte sur fond clair (= --color-brand-cyan ici).
+ *   #5B6472 (texte secondaire) / blanc ...  5,98:1  ; / #FBF9F6 5,69:1, / #F3EEE6 5,18:1
+ *   bleu nuit / #FBF9F6 .................. 16,68:1
+ *   Photo sous voile (≥ 85 % de bleu nuit, pire cas photo blanche ≈ #303C4C) :
+ *     blanc 10,90:1, #C3CCD8 6,72:1, #E5D3C2 7,49:1, #D29A6A 4,45:1 (grands titres seulement).
+ */
+.site-vitrine {
+  --vitrine-nuit: #0B1A2C;
+  --vitrine-nuit-2: #132B47;
+  --vitrine-nuit-3: #1E4268;
+  --vitrine-cuivre: #B87333;
+  --vitrine-cuivre-clair: #D29A6A;
+  --vitrine-cuivre-clair-survol: #E0B48C;
+  --vitrine-cuivre-pale: #E5D3C2;
+  --vitrine-cuivre-texte: #8F4E25;
+  --vitrine-ivoire: #F7F3ED;
+  --vitrine-sur-nuit: #C3CCD8;
+
+  --color-brand-deep: var(--vitrine-nuit);
+  --color-brand-blue: var(--vitrine-nuit-2);
+  --color-brand-cyan: var(--vitrine-cuivre-texte);
+  --color-brand-light: #F3EAE0;
+
+  --color-background: #FBF9F6;
+  --color-foreground: var(--vitrine-nuit);
+  --color-card: #FFFFFF;
+  --color-card-foreground: var(--vitrine-nuit);
+  --color-popover: #FFFFFF;
+  --color-popover-foreground: var(--vitrine-nuit);
+  --color-primary: var(--vitrine-nuit-2);
+  --color-primary-foreground: #FFFFFF;
+  --color-secondary: #F3EEE6;
+  --color-secondary-foreground: var(--vitrine-nuit);
+  --color-muted: #F3EEE6;
+  --color-muted-foreground: #5B6472;
+  --color-accent: #F3EAE0;
+  --color-accent-foreground: var(--vitrine-nuit);
+  --color-border: #E4DCD0;
+  /* Bordure des champs de saisie : 3,69:1 sur blanc (seuil 3:1 des composants d'interface). */
+  --color-input: #8C8478;
+  --color-ring: var(--vitrine-cuivre-texte);
+
+  color-scheme: light;
+}
+
+/* Titrage : serif (Playfair Display, chargée par <SiteVitrine>), texte HTML inchangé. */
+.site-vitrine h1,
+.site-vitrine h2 {
+  font-family: var(--font-vitrine-serif), Georgia, "Times New Roman", serif;
+  letter-spacing: -0.01em;
+}
+
+/* Dégradés de marque : bleu nuit seul ; le cuivre reste un accent. */
+.site-vitrine .bg-brand-gradient {
+  background: linear-gradient(135deg, var(--vitrine-nuit) 0%, var(--vitrine-nuit-2) 100%);
+}
+.site-vitrine .bg-brand-gradient-soft {
+  background: linear-gradient(135deg, var(--vitrine-nuit-2) 0%, var(--vitrine-nuit-3) 100%);
+}
+.site-vitrine .text-brand-gradient {
+  background: linear-gradient(135deg, var(--vitrine-cuivre-texte) 0%, #A8642F 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Bouton principal cuivre sur fond sombre : texte bleu nuit (7,15:1). */
+.vitrine-bouton-cuivre {
+  background: var(--vitrine-cuivre-clair);
+  color: var(--vitrine-nuit);
+}
+.vitrine-bouton-cuivre:hover {
+  background: var(--vitrine-cuivre-clair-survol);
+}
+
+/* Filet cuivré (séparateur décoratif). */
+.vitrine-filet-cuivre {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--vitrine-cuivre), transparent);
+}
+
+/* Fond de remplacement des emplacements photo (src/components/landing/photo-architecture.tsx) :
+ * trame de façade, reflet cuivré, profondeur bleu nuit. Purement décoratif. */
+.vitrine-photo-placeholder {
+  background:
+    repeating-linear-gradient(90deg, rgba(229, 211, 194, 0.05) 0 1px, transparent 1px 72px),
+    repeating-linear-gradient(0deg, rgba(229, 211, 194, 0.035) 0 1px, transparent 1px 96px),
+    radial-gradient(ellipse 60% 70% at 85% 10%, rgba(184, 115, 51, 0.28), transparent 70%),
+    radial-gradient(ellipse 50% 60% at 10% 100%, rgba(30, 66, 104, 0.6), transparent 70%),
+    linear-gradient(160deg, #132B47 0%, #0B1A2C 70%);
+}
+
+/* Voile posé sur une photo : au moins 85 % de bleu nuit partout (contrastes ci-dessus). */
+.vitrine-photo-voile {
+  background: linear-gradient(180deg, rgba(11, 26, 44, 0.88) 0%, rgba(11, 26, 44, 0.85) 55%, #0B1A2C 100%);
+}
+
 /* --- Print stylesheet --- */
 @media print {
   /* Masquer navigation, sidebar, header, bannières */

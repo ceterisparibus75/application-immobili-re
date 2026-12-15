@@ -59,3 +59,10 @@ vi.mock("@/lib/plan-limits", () => ({
   getSocietyPlan: vi.fn().mockResolvedValue("PRO"),
   isSocietyBillingExempt: vi.fn().mockResolvedValue(false),
 }))
+
+// next/font/google n'est exécutable qu'à la compilation Next (SWC) : sous Vitest, chaque
+// police renvoie des noms de classe vides (ex. Playfair_Display de <SiteVitrine>).
+vi.mock("next/font/google", () => {
+  const police = () => ({ className: "", variable: "", style: { fontFamily: "serif" } })
+  return { Playfair_Display: police, Inter: police, JetBrains_Mono: police }
+})

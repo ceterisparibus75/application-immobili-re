@@ -1,6 +1,7 @@
-import { publicPageMetadata } from "@/lib/seo";
+import { PUBLISHER, PUBLISHER_LEGAL_IDENTITY, publicPageMetadata } from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export const metadata = publicPageMetadata({
   title: "Politique de confidentialité",
@@ -11,13 +12,13 @@ export const metadata = publicPageMetadata({
 
 export default function PolitiqueConfidentialitePage() {
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <Navbar />
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="text-3xl font-bold mb-2">Politique de confidentialité</h1>
         <p className="text-sm text-muted-foreground mb-8">Dernière mise à jour : mars 2025</p>
         <div className="space-y-8 text-sm leading-relaxed">
-          <section><h2 className="text-xl font-semibold mb-4">1. Responsable du traitement</h2><p className="text-muted-foreground">MTG HOLDING (41 Rue de Paris, 97400 Saint-Denis — RCS 913 038 717), joignable à <strong className="text-foreground">contact@mygestia.immo</strong>, est responsable du traitement de vos données personnelles.</p></section>
+          <section><h2 className="text-xl font-semibold mb-4">1. Responsable du traitement</h2><p className="text-muted-foreground">{PUBLISHER_LEGAL_IDENTITY} ({PUBLISHER.streetAddress}, {PUBLISHER.postalCode} {PUBLISHER.locality}), joignable à <strong className="text-foreground">{PUBLISHER.email}</strong>, est responsable du traitement de vos données personnelles.</p></section>
           <section><h2 className="text-xl font-semibold mb-4">2. Bases légales</h2><ul className="list-disc pl-6 space-y-2 text-muted-foreground"><li><strong className="text-foreground">Exécution du contrat</strong> : gestion des baux, facturation</li><li><strong className="text-foreground">Obligation légale</strong> : conservation comptable 10 ans</li><li><strong className="text-foreground">Intérêt légitime</strong> : sécurité, logs audit</li></ul></section>
           <section><h2 className="text-xl font-semibold mb-4">3. Durées de conservation</h2><ul className="list-disc pl-6 space-y-2 text-muted-foreground"><li>Locataire actif : durée de la relation</li><li>Locataire archivé : 5 ans après fin de bail</li><li>Documents identité : 3 ans après fin de relation</li><li>Données bancaires : 10 ans (obligation légale)</li><li>Logs audit : 1 an</li></ul></section>
           <section><h2 className="text-xl font-semibold mb-4">4. Vos droits (RGPD)</h2><ul className="list-disc pl-6 space-y-2 text-muted-foreground"><li><strong className="text-foreground">Accès</strong> : obtenir une copie de vos données</li><li><strong className="text-foreground">Rectification</strong> : corriger des données inexactes</li><li><strong className="text-foreground">Effacement</strong> : demander la suppression</li><li><strong className="text-foreground">Portabilité</strong> : recevoir vos données</li><li><strong className="text-foreground">Opposition</strong> : vous opposer à certains traitements</li></ul><p className="text-muted-foreground mt-3">Exercez vos droits à <strong className="text-foreground">contact@mygestia.immo</strong>. Réclamations possibles auprès de la CNIL (cnil.fr).</p></section>
@@ -54,6 +55,6 @@ export default function PolitiqueConfidentialitePage() {
         </div>
       </main>
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

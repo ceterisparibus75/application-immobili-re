@@ -18,6 +18,7 @@ import type { Metadata } from "next";
 import { publicPageMetadata } from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Sécurité et conformité des données",
@@ -103,7 +104,7 @@ const complianceItems = [
 
 export default function SecurityPage() {
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <Navbar />
 
       {/* Hero */}
@@ -126,7 +127,7 @@ export default function SecurityPage() {
       </section>
 
       {/* Infrastructure */}
-      <section className="py-20 sm:py-28 bg-[#F9FAFB]">
+      <section className="py-20 sm:py-28 bg-muted">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-16">
             <p className="text-[var(--color-brand-cyan)] font-semibold text-sm tracking-wide uppercase mb-3">Infrastructure</p>
@@ -165,7 +166,7 @@ export default function SecurityPage() {
           </div>
           <div className="grid md:grid-cols-2 gap-8">
             {encryptionItems.map((item) => (
-              <div key={item.title} className="rounded-xl border border-border/60 bg-[#F9FAFB] p-8 shadow-brand">
+              <div key={item.title} className="rounded-xl border border-border/60 bg-muted p-8 shadow-brand">
                 <div className="flex items-center gap-3 mb-4">
                   <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-gradient-soft text-white">
                     <item.icon className="h-5 w-5" />
@@ -180,7 +181,7 @@ export default function SecurityPage() {
       </section>
 
       {/* Conformité Réglementaire */}
-      <section className="py-20 sm:py-28 bg-[#F9FAFB]">
+      <section className="py-20 sm:py-28 bg-muted">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-16">
             <p className="text-[var(--color-brand-cyan)] font-semibold text-sm tracking-wide uppercase mb-3">Conformité réglementaire</p>
@@ -230,8 +231,8 @@ export default function SecurityPage() {
               { label: "Export FEC", value: "Natif" },
               { label: "Journal d'audit", value: "12 mois" },
             ].map((item) => (
-              <div key={item.label} className="text-center p-4 rounded-lg bg-[#F9FAFB]">
-                <p className="text-xs font-semibold text-[#94A3B8] uppercase tracking-wide mb-1">{item.label}</p>
+              <div key={item.label} className="text-center p-4 rounded-lg bg-muted">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{item.label}</p>
                 <p className="text-base font-bold text-[var(--color-brand-deep)]">{item.value}</p>
               </div>
             ))}
@@ -273,6 +274,6 @@ export default function SecurityPage() {
       </section>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

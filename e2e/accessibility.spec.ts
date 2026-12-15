@@ -6,6 +6,7 @@ const publicPages = [
   { path: "/login", name: "login" },
   { path: "/contact", name: "contact" },
   { path: "/mentions-legales", name: "mentions legales" },
+  { path: "/a-propos", name: "a propos" },
   { path: "/politique-confidentialite", name: "politique confidentialite" },
   { path: "/portal/login", name: "portail locataire" },
 ];

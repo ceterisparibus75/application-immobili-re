@@ -4,6 +4,7 @@ import { publicPageMetadata } from "@/lib/seo";
 import { APP_NAME } from "@/lib/constants";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export const metadata = publicPageMetadata({
   title: "Conditions générales d'utilisation",
@@ -14,7 +15,7 @@ export const metadata = publicPageMetadata({
 
 export default function CGUPage() {
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <Navbar />
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -159,6 +160,6 @@ export default function CGUPage() {
       </main>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

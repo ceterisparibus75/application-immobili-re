@@ -29,6 +29,8 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
     pathname === "/manifest.json" ||
     pathname === "/llms.txt" ||
     pathname === "/llms-full.txt" ||
+    // Page « À propos » du site vitrine (chemin exact).
+    pathname === "/a-propos" ||
     pathname === "/contact" ||
     pathname.startsWith("/contact/")
   ) {
