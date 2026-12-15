@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { HelpHeader } from "./help-header";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { TocClient } from "./toc-client";
 import { ArticleFeedback } from "./article-feedback";
@@ -41,6 +42,7 @@ export function HelpPageLayout({ slug, icon, title, description, children }: Pro
 
   return (
     <div className="min-h-screen bg-background">
+      <HelpHeader />
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Breadcrumb */}
         <nav className="flex items-center gap-2 text-sm text-muted-foreground mb-8">

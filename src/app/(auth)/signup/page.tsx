@@ -170,7 +170,7 @@ function SignupForm() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="rounded-xl bg-destructive/8 border border-destructive/20 p-3 text-sm text-destructive text-center">
+          <div className="rounded-xl bg-danger-soft border border-danger-border p-3 text-sm text-danger text-center">
             {error}
           </div>
         )}

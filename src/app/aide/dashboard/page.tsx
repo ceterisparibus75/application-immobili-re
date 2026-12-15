@@ -40,7 +40,7 @@ export default function DashboardPage() {
 
       <HelpSection id="endettement" title="Synthèse de l'endettement">
         <p>
-          Si vous avez des emprunts en cours, une carte <strong>Endettement</strong> apparaît sous les KPI. Elle affiche le capital restant dû, la mensualité totale et le ratio LTV (Loan-to-Value).
+          Si vous avez des emprunts en cours, une carte <strong>Endettement</strong> apparaît sous les indicateurs clés. Elle affiche le capital restant dû, la mensualité totale et le ratio LTV (Loan-to-Value).
         </p>
         <p>
           Un tableau récapitulatif par prêteur montre : le nom de la banque, le nombre de prêts, le capital restant dû, la mensualité et une barre de progression du remboursement.
@@ -81,7 +81,7 @@ export default function DashboardPage() {
 
       <HelpSection id="monitoring" title="Panneau de monitoring détaillé">
         <p>
-          À droite du tableau de bord, un panneau de monitoring regroupe des indicateurs détaillés par catégorie :
+          À droite du tableau de bord, un panneau de suivi regroupe des indicateurs détaillés par catégorie :
         </p>
         <div className="space-y-3">
           {[
@@ -147,7 +147,7 @@ export default function DashboardPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Les données sont-elles en temps réel ?</p>
-            <p>Oui, les KPI et graphiques sont recalculés à chaque chargement de la page avec les données les plus récentes.</p>
+            <p>Oui, les indicateurs et graphiques sont recalculés à chaque chargement de la page avec les données les plus récentes.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir les données de toutes mes sociétés ?</p>

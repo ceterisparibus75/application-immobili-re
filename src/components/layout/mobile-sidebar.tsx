@@ -15,6 +15,7 @@ import {
 } from "./navigation-config";
 import { ProprietaireSwitcher } from "./proprietaire-switcher";
 import { SocietySwitcher } from "./society-switcher";
+import { LogoMyGestia } from "@/components/layout/logo-mygestia";
 
 /**
  * Tiroir de navigation (mobile / tablette) : les 6 rubriques, repliables.
@@ -61,8 +62,7 @@ export function MobileSidebar({
       >
         <div className="flex items-center justify-between px-4 h-16 border-b border-sidebar-border">
           <div className="flex items-center gap-2.5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo-mygestia.svg" alt="MyGestia" className="h-7" width={108} height={28} />
+            <LogoMyGestia className="h-7" width={108} height={28} />
           </div>
           <Button
             variant="ghost"

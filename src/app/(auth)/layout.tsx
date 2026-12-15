@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
 import { NOINDEX_METADATA } from "@/lib/seo";
+import { LogoMyGestia } from "@/components/layout/logo-mygestia";
 
 /** Connexion, inscription, mot de passe oublié : pages techniques, jamais indexées. */
 export const metadata: Metadata = {
@@ -82,14 +83,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="w-full max-w-sm">
           {/* Logo mobile uniquement */}
           <div className="flex flex-col items-center gap-3 mb-8 lg:hidden">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo-mygestia.svg"
-              alt="MyGestia"
-              className="h-10"
-              width={156}
-              height={40}
-            />
+            {/* Version claire du logo en mode sombre (« Gestia » bleu marine illisible sur fond sombre). */}
+            <LogoMyGestia className="h-10" width={156} height={40} />
             <p className="text-sm text-muted-foreground mt-0.5">
               Gestion locative multi-sociétés
             </p>
@@ -101,6 +96,16 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="w-full rounded-xl border border-border/40 bg-card/90 p-8 text-card-foreground shadow-brand-lg backdrop-blur-2xl backdrop-saturate-200">
             {children}
           </div>
+
+          {/* Mobile uniquement : le lien du panneau de marque (masqué sous lg) reste accessible. */}
+          <p className="mt-6 text-center text-sm lg:hidden">
+            <Link
+              href="/portal"
+              className="text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+            >
+              Accès espace locataire &rarr;
+            </Link>
+          </p>
         </div>
       </div>
     </div>

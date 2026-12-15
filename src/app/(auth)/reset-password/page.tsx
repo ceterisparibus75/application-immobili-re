@@ -64,7 +64,7 @@ function ResetPasswordForm() {
   if (!token) {
     return (
       <div className="text-center space-y-4">
-        <p className="text-sm text-destructive">Lien de réinitialisation invalide.</p>
+        <p className="text-sm text-danger">Lien de réinitialisation invalide.</p>
         <Link href="/forgot-password" className="text-sm text-primary hover:underline">
           Demander un nouveau lien
         </Link>
@@ -99,7 +99,7 @@ function ResetPasswordForm() {
       </div>
 
       {error && (
-        <div className="rounded-xl bg-destructive/8 border border-destructive/20 p-3 text-sm text-destructive text-center">
+        <div className="rounded-xl bg-danger-soft border border-danger-border p-3 text-sm text-danger text-center">
           {error}
         </div>
       )}

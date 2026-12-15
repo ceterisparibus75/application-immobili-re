@@ -31,7 +31,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Sessions</p>
-            <p>Tokens JWT signés avec durée limitée à 24 heures. Les sessions expirent automatiquement et nécessitent une nouvelle connexion.</p>
+            <p>Jetons JWT signés avec durée limitée à 24 heures. Les sessions expirent automatiquement et nécessitent une nouvelle connexion.</p>
           </div>
         </div>
       </HelpSection>
@@ -62,7 +62,7 @@ export default function SecuritePage() {
           <li><strong>HTTPS obligatoire</strong> : toutes les communications sont chiffrées en transit</li>
           <li><strong>HSTS</strong> : force le navigateur à toujours utiliser HTTPS</li>
           <li><strong>CSP (Content Security Policy)</strong> : empêche l'injection de scripts malveillants</li>
-          <li><strong>X-Frame-Options DENY</strong> : interdit l'intégration de l'application dans une iframe (protection clickjacking)</li>
+          <li><strong>X-Frame-Options DENY</strong> : interdit l'intégration de l'application dans une iframe (protection contre le détournement de clic)</li>
           <li><strong>Rate limiting</strong> : limite le nombre de requêtes par seconde pour prévenir les attaques par force brute (3 tentatives de connexion par 10 secondes, 10 requêtes API par 10 secondes)</li>
           <li><strong>Nonce CSP</strong> : chaque page génère un jeton unique pour les scripts inline</li>
         </ul>
@@ -104,7 +104,7 @@ export default function SecuritePage() {
               <tr><td className="px-4 py-2">Locataire archivé</td><td className="px-4 py-2">5 ans après fin de bail</td></tr>
               <tr><td className="px-4 py-2">Pièces d'identité</td><td className="px-4 py-2">3 ans après fin de relation</td></tr>
               <tr><td className="px-4 py-2">Données bancaires</td><td className="px-4 py-2">10 ans (obligation légale)</td></tr>
-              <tr><td className="px-4 py-2">Logs d'activité</td><td className="px-4 py-2">1 an</td></tr>
+              <tr><td className="px-4 py-2">Journal d'activité</td><td className="px-4 py-2">1 an</td></tr>
               <tr><td className="px-4 py-2">Consentements</td><td className="px-4 py-2">3 ans après révocation</td></tr>
             </tbody>
           </table>
@@ -136,12 +136,12 @@ export default function SecuritePage() {
         </InfoBox>
       </HelpSection>
 
-      <HelpSection id="audit" title="Logs d'activité et audit">
+      <HelpSection id="audit" title="Journal d'activité et audit">
         <p>
           Toutes les actions effectuées dans l'application sont enregistrées dans un journal d'audit : création, modification, suppression, consultation de données sensibles, envoi d'emails, connexions, etc.
         </p>
         <p>
-          Les logs sont accessibles depuis <strong>Mon compte &gt; Activité</strong> ou depuis <strong>Documents et réglages › Journal d'audit</strong> (pour les administrateurs). Ils sont conservés pendant 1 an conformément au RGPD.
+          Le journal d'activité est accessible depuis <strong>Mon compte &gt; Activité</strong> ou depuis <strong>Documents et réglages › Journal d'audit</strong> (pour les administrateurs). Ses entrées sont conservées pendant 1 an conformément au RGPD.
         </p>
         <p>
           Chaque entrée du journal contient : la date et l'heure, l'utilisateur, l'action effectuée, l'entité concernée et les détails de la modification.
@@ -157,7 +157,7 @@ export default function SecuritePage() {
           <li><strong>Fichiers</strong> : Supabase Storage (Frankfurt, Allemagne)</li>
           <li><strong>Application</strong> : Vercel (Edge Network Europe)</li>
           <li><strong>Cache</strong> : Upstash Redis (Frankfurt, Allemagne)</li>
-          <li><strong>Monitoring</strong> : Sentry (serveurs européens)</li>
+          <li><strong>Supervision des erreurs</strong> : Sentry (serveurs européens)</li>
         </ul>
         <InfoBox type="info">
           Toutes les données restent en Europe. Aucun transfert de données hors UE n'est effectué.
@@ -192,7 +192,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Combien de temps mes données sont-elles conservées ?</p>
-            <p>Locataire actif : durée du bail. Locataire archivé : 5 ans après fin de bail. Données bancaires : 10 ans (obligation légale comptable). Logs d'activité : 1 an. Consentements : 3 ans après révocation.</p>
+            <p>Locataire actif : durée du bail. Locataire archivé : 5 ans après fin de bail. Données bancaires : 10 ans (obligation légale comptable). Journal d'activité : 1 an. Consentements : 3 ans après révocation.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">L'application est-elle conforme RGPD ?</p>
@@ -203,8 +203,8 @@ export default function SecuritePage() {
             <p>Après 10 minutes sans activité (souris, clavier), un avertissement apparaît. Si aucune action n'est effectuée dans la minute suivante, la session est automatiquement fermée pour protéger vos données.</p>
           </div>
           <div className="rounded-lg border p-4">
-            <p className="font-semibold text-foreground mb-1">Qui peut voir les logs d'activité ?</p>
-            <p>Les administrateurs (Admin Société et Super Admin) ont accès à tous les logs depuis Documents et réglages › Journal d'audit. Les utilisateurs standards ne voient que leur propre activité.</p>
+            <p className="font-semibold text-foreground mb-1">Qui peut voir le journal d'activité ?</p>
+            <p>Les administrateurs (Admin Société et Super Admin) ont accès à tout le journal depuis Documents et réglages › Journal d'audit. Les utilisateurs standards ne voient que leur propre activité.</p>
           </div>
         </div>
       </HelpSection>
