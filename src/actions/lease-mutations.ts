@@ -25,6 +25,7 @@ import {
 } from "@/lib/action-society";
 import { formatTenantName, generateLeaseNumber } from "@/actions/lease-shared";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
+import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
 const TRACKED_LEASE_FIELDS = [
@@ -299,6 +300,13 @@ export async function updateLease(
     });
     if (!existing) return { success: false, error: "Bail introuvable" };
 
+    // La résiliation passe exclusivement par la sortie du locataire
+    // (recordLeaseExit, lease-exit.ts) : prorata final, dépôt de garantie,
+    // solde de tout compte. Jamais par un simple changement de statut.
+    if (data.status === "RESILIE" && existing.status !== "RESILIE") {
+      return { success: false, error: LEASE_TERMINATION_VIA_EXIT_ERROR };
+    }
+
     // Anti-IDOR : contact gestionnaire de la société uniquement.
     await assertContactInSociety(societyId, data.managingContactId);
 
@@ -356,22 +364,6 @@ export async function updateLease(
     if (exitDate !== undefined) updateData.exitDate = exitDate ? new Date(exitDate) : null;
     if (startDate !== undefined && startDate) updateData.startDate = new Date(startDate);
     if (endDate !== undefined && endDate) updateData.endDate = new Date(endDate);
-
-    // Si résiliation : mettre à jour tous les lots du bail
-    if (data.status === "RESILIE" && existing.status !== "RESILIE") {
-      updateData.exitDate = updateData.exitDate ?? new Date();
-      const leaseLots = await prisma.leaseLot.findMany({
-        where: { leaseId: id },
-        select: { lotId: true },
-      });
-      const lotIds = leaseLots.map((ll) => ll.lotId);
-      if (lotIds.length > 0) {
-        await prisma.lot.updateMany({
-          where: { id: { in: lotIds } },
-          data: { status: "VACANT", currentRent: null },
-        });
-      }
-    }
 
     await prisma.lease.update({ where: { id }, data: updateData });
 
