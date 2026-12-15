@@ -4,8 +4,12 @@ import { createClient } from "@supabase/supabase-js";
 import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
-import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
+import { routeRetryOptions, withRetry } from "@/lib/retryable";
 import { aiQuotaResponse } from "@/lib/ai-quota";
+
+// Lecture d'un diagnostic (PDF ≤ 10 Mo, 2 048 jetons en sortie) : 60 s.
+// Valeur littérale (Next.js refuse une configuration de segment calculée) ; reprise par withRetry.
+export const maxDuration = 60;
 
 const ANALYSIS_PROMPT = `Tu es un expert en diagnostics immobiliers techniques français. Analyse ce document de diagnostic et fournis une synthèse structurée en français comprenant :
 
@@ -100,7 +104,7 @@ export async function POST(req: NextRequest) {
       model: "claude-sonnet-4-6",
       max_tokens: 2048,
       messages,
-    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
+    }), routeRetryOptions(maxDuration));
 
     const aiAnalysis = message.content[0].type === "text" ? message.content[0].text : "";
 

@@ -4,9 +4,13 @@ import Anthropic from "@anthropic-ai/sdk";
 import { jsonrepair } from "jsonrepair";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
-import { openStreamWithRetry, routeRetryOptions, UNDECLARED_ROUTE_DURATION_S } from "@/lib/retryable";
+import { openStreamWithRetry, routeRetryOptions } from "@/lib/retryable";
 import { isAllowedTemporaryPath, isSocietyDocumentPath } from "@/lib/storage-paths";
 import { aiQuotaResponse } from "@/lib/ai-quota";
+
+// Tableau d'amortissement lu en flux (jusqu'à 65 536 jetons en sortie, plusieurs minutes) : 300 s.
+// Valeur littérale (Next.js refuse une configuration de segment calculée) ; reprise par withRetry.
+export const maxDuration = 300;
 
 const EXTRACTION_PROMPT = `Tu es un expert comptable spécialisé dans l'analyse de tableaux d'amortissement de prêts immobiliers français.
 
@@ -226,7 +230,7 @@ export async function POST(req: NextRequest) {
           ],
         },
       ],
-    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
+    }), routeRetryOptions(maxDuration));
 
     const finalMessage = await stream.finalMessage();
     const rawText =
