@@ -45,6 +45,7 @@ import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { getLeaseTermStatus } from "@/lib/lease-term";
+import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { getLeaseExitSummary } from "@/actions/lease-exit";
 import { LeaseExitPanel } from "./_components/lease-exit-panel";
@@ -356,13 +357,18 @@ export default async function BailDetailPage({
               <RentValuationPanelWrapper leaseId={lease.id} societyId={societyId} />
             }
             simulationSlot={
-              lease.indexType ? (
+              !lease.indexType ? null : isLeaseRevisable(lease.status) ? (
                 <RentSimulator
                   societyId={societyId}
                   leaseId={lease.id}
                   initial={simulationResult.success && simulationResult.data ? simulationResult.data : null}
                 />
-              ) : null
+              ) : (
+                // Bail inactif (motif LEASE_INACTIVE du moteur de révision) : ni simulation ni projection (A196).
+                <p className="rounded-lg border px-4 py-3 text-sm text-muted-foreground">
+                  Simulation d&apos;indexation indisponible : le bail n&apos;est plus en cours.
+                </p>
+              )
             }
             arrearsSlot={
               arrearsResult.success && arrearsResult.data && ARREARS_REGIMES.has(arrearsResult.data.regime) ? (
