@@ -1,5 +1,6 @@
 "use server";
 
+import { assertEntriesNotLettered, LetteredLineError } from "@/lib/lettering-guards";
 import { prisma } from "@/lib/prisma";
 import { balancedLines, JournalBalanceError } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
@@ -519,6 +520,8 @@ export async function unreconcile(
           data: { isReconciled: false, journalEntryId: null },
         });
         if (locked.journalEntryId && !linkedIsOwnPaymentEntry) {
+          // A136 : une écriture lettrée ne se supprime pas.
+          await assertEntriesNotLettered(tx, [locked.journalEntryId]);
           // Filet A118 : une dotation d'amortissement liée ne reste jamais « POSTED » sans écriture.
           await releaseDepreciationLinesForEntries(tx, [locked.journalEntryId]);
           await tx.journalEntry.delete({ where: { id: locked.journalEntryId } });
@@ -561,6 +564,7 @@ export async function unreconcile(
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
     if (error instanceof JournalBalanceError) return { success: false, error: error.message };
+    if (error instanceof LetteredLineError) return { success: false, error: error.message };
     console.error("[unreconcile]", error);
     return { success: false, error: "Erreur lors de l'annulation" };
   }

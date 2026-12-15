@@ -4,7 +4,7 @@ import {
   findNatureAccountCode,
   type InvoiceLineNature,
 } from "@/lib/accounting-automation";
-import { isDateInFiscalYear } from "@/lib/accounting-dates";
+import { isDateInFiscalYear, toAccountingDateKey } from "@/lib/accounting-dates";
 
 /**
  * Reclassement des produits passés à tort en 706100 avant la ventilation par
@@ -17,6 +17,19 @@ import { isDateInFiscalYear } from "@/lib/accounting-dates";
 export const RECLASSIFICATION_SOURCE_ACCOUNT = "706100";
 export const RECLASSIFICATION_LABEL =
   "Reclassement des produits par nature — factures antérieures au 14/12/2026";
+
+/**
+ * Borne annoncée (bouton, aide, CLAUDE.md) : seules les factures datées
+ * AVANT le 14/12/2026, en jour civil de Paris, sont reclassées (A141, audit
+ * Codex du 15/12/2026). Les factures du 14/12/2026 et après ont été
+ * comptabilisées avec la ventilation par nature.
+ */
+export const RECLASSIFICATION_CUTOFF_DAY = "2026-12-14";
+
+export function isBeforeReclassificationCutoff(issueDate: Date | null | undefined): boolean {
+  if (!issueDate) return false;
+  return toAccountingDateKey(issueDate) < RECLASSIFICATION_CUTOFF_DAY;
+}
 
 export function reclassificationReference(societyId: string): string {
   return `reclassement-produits:2026-12-14:${societyId}`;
@@ -42,6 +55,8 @@ export type ReclassificationEntryInput = {
   invoice: {
     id: string;
     invoiceNumber: string | null;
+    /** Date de la facture : la borne du 14/12/2026 s'y applique. */
+    issueDate: Date | null;
     invoiceType: string;
     originInvoiceType: string | null;
     totalTTC: number;
@@ -70,6 +85,14 @@ export type ReclassificationPlan = {
   skippedClosedCount: number;
   /** Écritures écartées : autre exercice que celui de la date de l'OD. */
   skippedOtherYearCount: number;
+  /** Écritures écartées : facture datée du 14/12/2026 ou après (A141). */
+  skippedAfterCutoffCount: number;
+  /**
+   * Factures écartées en tout ou partie : plusieurs lignes de facture portent
+   * le même libellé, l'écriture ne permet pas de savoir laquelle est au
+   * 706100 (A139). À traiter à la main.
+   */
+  ambiguousInvoices: { invoiceId: string; invoiceNumber: string | null; labels: string[] }[];
 };
 
 function fiscalYearOf(
@@ -98,6 +121,14 @@ function fiscalYearOf(
  * - Le montant reclassé pour un libellé est plafonné à ce que l'écriture porte
  *   réellement au 706100 sous ce libellé (les lignes d'écriture reprennent le
  *   libellé de la ligne de facture) : une écriture déjà ventilée ne donne rien.
+ * - Seules les factures datées avant le 14/12/2026 (jour civil de Paris) sont
+ *   traitées (A141).
+ * - Le rapprochement entre ligne d'écriture et ligne de facture se fait par
+ *   libellé, faute d'identifiant de ligne de facture sur l'écriture : si
+ *   plusieurs lignes de la facture portent le même libellé (par exemple l'une
+ *   automatique, l'autre au compte saisi à la main), ce libellé est écarté et
+ *   la facture signalée pour un traitement manuel — jamais de déplacement
+ *   d'un montant affecté à la main (A139).
  */
 export function computeRevenueReclassification(input: {
   entries: ReclassificationEntryInput[];
@@ -114,6 +145,8 @@ export function computeRevenueReclassification(input: {
   const invoices: ReclassificationPlan["invoices"] = [];
   let skippedClosedCount = 0;
   let skippedOtherYearCount = 0;
+  let skippedAfterCutoffCount = 0;
+  const ambiguousInvoices: ReclassificationPlan["ambiguousInvoices"] = [];
 
   for (const entry of input.entries) {
     const fy = fiscalYearOf(entry, input.fiscalYears);
@@ -123,6 +156,10 @@ export function computeRevenueReclassification(input: {
     }
     if (!currentYear || !fy || fy.id !== currentYear.id) {
       skippedOtherYearCount += 1;
+      continue;
+    }
+    if (!isBeforeReclassificationCutoff(entry.invoice.issueDate)) {
+      skippedAfterCutoffCount += 1;
       continue;
     }
 
@@ -135,11 +172,30 @@ export function computeRevenueReclassification(input: {
     }
     if (availableByLabel.size === 0) continue;
 
+    // Libellés portés par plusieurs lignes de la facture : rapprochement
+    // impossible à coup sûr → écartés et signalés.
+    const labelCounts = new Map<string, number>();
+    for (const invoiceLine of entry.invoice.lines) {
+      labelCounts.set(invoiceLine.label, (labelCounts.get(invoiceLine.label) ?? 0) + 1);
+    }
+    const ambiguousLabels = [...labelCounts.entries()]
+      .filter(([label, count]) => count > 1 && (availableByLabel.get(label) ?? 0) !== 0)
+      .map(([label]) => label)
+      .sort();
+    if (ambiguousLabels.length > 0) {
+      ambiguousInvoices.push({
+        invoiceId: entry.invoice.id,
+        invoiceNumber: entry.invoice.invoiceNumber,
+        labels: ambiguousLabels,
+      });
+    }
+
     const isCreditNote = entry.invoice.invoiceType === "AVOIR" || entry.invoice.totalTTC < 0;
     let invoiceAmount = 0;
 
     for (const invoiceLine of entry.invoice.lines) {
       if (invoiceLine.accountingAccountCode?.trim()) continue;
+      if ((labelCounts.get(invoiceLine.label) ?? 0) > 1) continue;
       const nature = classifyInvoiceLine({
         label: invoiceLine.label,
         invoiceType: entry.invoice.invoiceType,
@@ -187,6 +243,8 @@ export function computeRevenueReclassification(input: {
     invoices,
     skippedClosedCount,
     skippedOtherYearCount,
+    skippedAfterCutoffCount,
+    ambiguousInvoices,
   };
 }
 
@@ -277,6 +335,7 @@ export async function loadRevenueReclassificationPlan(
         select: {
           id: true,
           invoiceNumber: true,
+          issueDate: true,
           invoiceType: true,
           totalTTC: true,
           lease: { select: { leaseType: true, destination: true } },
@@ -300,6 +359,7 @@ export async function loadRevenueReclassificationPlan(
       invoice: {
         id: invoice.id,
         invoiceNumber: invoice.invoiceNumber,
+        issueDate: invoice.issueDate ?? null,
         invoiceType: invoice.invoiceType,
         originInvoiceType: invoice.creditNoteFor?.invoiceType ?? null,
         totalTTC: invoice.totalTTC,

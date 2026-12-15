@@ -156,6 +156,8 @@ export async function syncSimpleBankJournalEntryCounterpart(
               id: true,
               debit: true,
               credit: true,
+              letteringCode: true,
+              lettrage: true,
               account: { select: { code: true, type: true } },
             },
           },
@@ -177,6 +179,9 @@ export async function syncSimpleBankJournalEntryCounterpart(
 
   const contraLine = journalEntry.lines.find((line) => line.id !== bankLine.id);
   if (!contraLine) return;
+  // Une ligne lettrée garde son compte et son montant (A136, audit Codex du
+  // 15/12/2026) : il faut délettrer le groupe avant de recatégoriser.
+  if (contraLine.letteringCode || contraLine.lettrage) return;
 
   const contraAccount = await prisma.accountingAccount.upsert({
     where: { societyId_code: { societyId, code: fallback.code } },

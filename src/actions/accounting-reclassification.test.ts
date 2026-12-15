@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -41,6 +42,7 @@ function mockSocietyData() {
     {
       id: "inv-1",
       invoiceNumber: "F-001",
+      issueDate: new Date("2026-11-15T10:00:00Z"),
       invoiceType: "APPEL_LOYER",
       totalTTC: 1300,
       lease: { leaseType: "COMMERCIAL_369", destination: "COMMERCE" },
@@ -168,5 +170,69 @@ describe("createRevenueReclassification", () => {
     expect(res.success).toBe(true);
     expect(res.data).toMatchObject({ created: false, entryId: "od-1" });
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("A140 — deux reclassements simultanés (audit Codex du 15/12/2026)", () => {
+  beforeEach(() => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    mockSocietyData();
+  });
+
+  it("une seule écriture de 1 300 € est créée sous la référence, la seconde exécution ne crée rien", async () => {
+    // Base simulée : verrou de ligne tenu jusqu'à la fin de la transaction,
+    // chaque opération rend la main (les deux appels s'entrelacent).
+    const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const als = new AsyncLocalStorage<{ release: Array<() => void> }>();
+    const locks = new Map<string, Promise<void>>();
+    const created: Array<{ id: string; reference: string }> = [];
+
+    prismaMock.$transaction.mockImplementation(((fn: (tx: unknown) => Promise<unknown>) => {
+      const store = { release: [] as Array<() => void> };
+      return als.run(store, async () => {
+        try {
+          return await fn(prismaMock);
+        } finally {
+          store.release.forEach((release) => release());
+        }
+      });
+    }) as never);
+    prismaMock.$queryRaw.mockImplementation((async (...args: unknown[]) => {
+      await tick();
+      const sql = (args[0] as readonly string[]).join("?");
+      if (!sql.includes("FOR UPDATE")) return [];
+      const key = String(args[1]);
+      while (locks.has(key)) await locks.get(key);
+      let release!: () => void;
+      locks.set(key, new Promise<void>((resolve) => (release = resolve)));
+      als.getStore()!.release.push(() => {
+        locks.delete(key);
+        release();
+      });
+      return [{ id: key }];
+    }) as never);
+    prismaMock.journalEntry.findFirst.mockImplementation((async (args: {
+      where: { reference?: string };
+    }) => {
+      await tick();
+      return created.find((entry) => entry.reference === args.where.reference) ?? null;
+    }) as never);
+    prismaMock.journalEntry.create.mockImplementation((async (args: {
+      data: { reference: string };
+    }) => {
+      await tick();
+      const entry = { id: `od-${created.length + 1}`, reference: args.data.reference };
+      created.push(entry);
+      return { id: entry.id };
+    }) as never);
+
+    const [first, second] = await Promise.all([
+      createRevenueReclassification(SOCIETY_ID),
+      createRevenueReclassification(SOCIETY_ID),
+    ]);
+
+    expect(created).toHaveLength(1);
+    expect([first.data?.created, second.data?.created].sort()).toEqual([false, true]);
+    expect([first.data?.entryId, second.data?.entryId]).toEqual(["od-1", "od-1"]);
   });
 });

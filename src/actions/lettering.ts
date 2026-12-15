@@ -1,11 +1,13 @@
 "use server";
 
 import type { ActionResult } from "@/actions/society";
+import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { balancedLines } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
+import { dateInputEndExclusive, dateInputStart } from "@/lib/accounting-dates";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -20,6 +22,12 @@ import {
 // Helper pur déplacé dans src/lib/ car Next.js 16 interdit les exports
 // non-async dans un fichier "use server".
 import { sequenceToLetteringCode } from "@/lib/lettering-codes";
+import {
+  centsToEuros,
+  letteringAdjustmentReference,
+  letteringAdjustmentReversalReference,
+  toCents,
+} from "@/lib/lettering-balance";
 import {
   ClosedFiscalYearError,
   NoOpenFiscalYearError,
@@ -174,9 +182,9 @@ function scoreCreditCandidate(debitLine: SuggestionEntryLine, creditLine: Sugges
 }
 
 function findCreditCombination(debitLine: SuggestionEntryLine, candidates: CreditCandidate[]): ScoredCreditCandidate[] | null {
-  const target = roundCents(debitLine.debit);
+  const target = toCents(debitLine.debit);
   const ranked: ScoredCreditCandidate[] = candidates
-    .filter((candidate) => !candidate.used && candidate.line.credit > 0 && candidate.line.credit < target + 0.01)
+    .filter((candidate) => !candidate.used && candidate.line.credit > 0 && toCents(candidate.line.credit) < target)
     .map((candidate) => ({ ...candidate, ...scoreCreditCandidate(debitLine, candidate.line) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 8);
@@ -184,15 +192,14 @@ function findCreditCombination(debitLine: SuggestionEntryLine, candidates: Credi
   let best: ScoredCreditCandidate[] | null = null;
 
   function search(index: number, selected: ScoredCreditCandidate[], total: number): boolean {
-    const roundedTotal = roundCents(total);
-    if (selected.length >= 2 && Math.abs(roundedTotal - target) <= 0.01) {
+    if (selected.length >= 2 && total === target) {
       best = selected;
       return true;
     }
-    if (selected.length >= 4 || roundedTotal > target + 0.01) return false;
+    if (selected.length >= 4 || total > target) return false;
 
     for (let i = index; i < ranked.length; i += 1) {
-      if (search(i + 1, [...selected, ranked[i]], roundedTotal + ranked[i].line.credit)) return true;
+      if (search(i + 1, [...selected, ranked[i]], total + toCents(ranked[i].line.credit))) return true;
     }
     return false;
   }
@@ -202,9 +209,9 @@ function findCreditCombination(debitLine: SuggestionEntryLine, candidates: Credi
 }
 
 function findDebitCombination(creditLine: SuggestionEntryLine, candidates: DebitCandidate[]): ScoredDebitCandidate[] | null {
-  const target = roundCents(creditLine.credit);
+  const target = toCents(creditLine.credit);
   const ranked: ScoredDebitCandidate[] = candidates
-    .filter((candidate) => !candidate.used && candidate.line.debit > 0 && candidate.line.debit < target + 0.01)
+    .filter((candidate) => !candidate.used && candidate.line.debit > 0 && toCents(candidate.line.debit) < target)
     .map((candidate) => ({ ...candidate, ...scoreCreditCandidate(candidate.line, creditLine) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 8);
@@ -212,15 +219,14 @@ function findDebitCombination(creditLine: SuggestionEntryLine, candidates: Debit
   let best: ScoredDebitCandidate[] | null = null;
 
   function search(index: number, selected: ScoredDebitCandidate[], total: number): boolean {
-    const roundedTotal = roundCents(total);
-    if (selected.length >= 2 && Math.abs(roundedTotal - target) <= 0.01) {
+    if (selected.length >= 2 && total === target) {
       best = selected;
       return true;
     }
-    if (selected.length >= 4 || roundedTotal > target + 0.01) return false;
+    if (selected.length >= 4 || total > target) return false;
 
     for (let i = index; i < ranked.length; i += 1) {
-      if (search(i + 1, [...selected, ranked[i]], roundedTotal + ranked[i].line.debit)) return true;
+      if (search(i + 1, [...selected, ranked[i]], total + toCents(ranked[i].line.debit))) return true;
     }
     return false;
   }
@@ -247,46 +253,108 @@ function toSuggestionLine(line: SuggestionEntryLine): LetteringSuggestion["lines
   };
 }
 
+type LetteringClient = Pick<
+  Prisma.TransactionClient,
+  "$queryRaw" | "journalEntryLine" | "journalEntry" | "accountingAccount" | "fiscalYear"
+>;
+
+/**
+ * Refus métier levé DANS la transaction de lettrage : il l'annule (aucun code
+ * consommé, aucune écriture d'écart conservée) et son message est affiché.
+ */
+class LetteringRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LetteringRefusal";
+  }
+}
+
+/**
+ * Prochain code de lettrage, alloué DANS la transaction appelante.
+ *
+ * L'UPDATE ... RETURNING verrouille la ligne Society jusqu'à la fin de la
+ * transaction : deux lettrages concurrents de la même société sont
+ * sérialisés et ne peuvent pas obtenir le même code ; si la transaction est
+ * annulée, le compteur l'est aussi (A133, audit Codex du 15/12/2026).
+ */
+async function allocateLetteringCode(
+  client: Pick<Prisma.TransactionClient, "$queryRaw">,
+  societyId: string
+): Promise<string> {
+  const rows = await client.$queryRaw<Array<{ nextLetteringSequence: number }>>`
+    UPDATE "Society"
+    SET "nextLetteringSequence" = "nextLetteringSequence" + 1
+    WHERE id = ${societyId}
+    RETURNING "nextLetteringSequence"
+  `;
+  if (!rows || rows.length === 0) {
+    throw new LetteringRefusal("Societe introuvable pour le lettrage");
+  }
+  // Le compteur retourné est la valeur après incrément : on consomme la
+  // séquence précédente (première allocation : seq=1 → "AA").
+  return sequenceToLetteringCode(rows[0].nextLetteringSequence - 1);
+}
+
+/**
+ * Verrouille (SELECT ... FOR UPDATE) les lignes données de la société, triées
+ * par id pour que deux transactions qui se recouvrent ne s'interbloquent pas.
+ */
+async function lockLinesByIds(
+  client: Pick<Prisma.TransactionClient, "$queryRaw">,
+  societyId: string,
+  lineIds: string[]
+): Promise<void> {
+  const sorted = [...lineIds].sort();
+  await client.$queryRaw`
+    SELECT l."id"
+    FROM "JournalEntryLine" l
+    JOIN "JournalEntry" e ON e."id" = l."journalEntryId"
+    WHERE l."id" IN (${Prisma.join(sorted)}) AND e."societyId" = ${societyId}
+    ORDER BY l."id"
+    FOR UPDATE OF l
+  `;
+}
+
+/** Verrouille les lignes d'un groupe de lettrage (même ordre : par id). */
+async function lockLinesByCode(
+  client: Pick<Prisma.TransactionClient, "$queryRaw">,
+  societyId: string,
+  letteringCode: string
+): Promise<void> {
+  await client.$queryRaw`
+    SELECT l."id"
+    FROM "JournalEntryLine" l
+    JOIN "JournalEntry" e ON e."id" = l."journalEntryId"
+    WHERE (l."letteringCode" = ${letteringCode} OR l."lettrage" = ${letteringCode})
+      AND e."societyId" = ${societyId}
+    ORDER BY l."id"
+    FOR UPDATE OF l
+  `;
+}
+
 /**
  * Genere le prochain code de lettrage pour une societe de maniere atomique.
  *
- * Historique : la version precedente faisait findMany + tri JS + increment,
- * ce qui exposait a une race condition identique a celle fixee pour les
- * compteurs facture (c62046e1). Deux lettrages concurrents pouvaient lire
- * le meme "lastCode" et poser le meme nouveau code sur deux groupes distincts,
- * cassant l'unicite d'un lettrage par groupe.
- *
- * Correction : UPDATE ... SET nextLetteringSequence = nextLetteringSequence + 1
- * RETURNING, en 1 round-trip SQL via $queryRaw. Postgres verrouille la ligne
- * au niveau du UPDATE, les concurrents attendent.
+ * UPDATE ... SET nextLetteringSequence = nextLetteringSequence + 1 RETURNING :
+ * Postgres verrouille la ligne au niveau du UPDATE, les concurrents attendent.
+ * Le lettrage lui-même alloue son code dans sa propre transaction
+ * (`allocateLetteringCode`).
  */
 export async function getNextLetteringCode(
   societyId: string
 ): Promise<ActionResult<{ code: string }>> {
   try {
     await requireSocietyActionContext(societyId, "COMPTABLE");
-
-    const rows = await prisma.$queryRaw<Array<{ nextLetteringSequence: number }>>`
-      UPDATE "Society"
-      SET "nextLetteringSequence" = "nextLetteringSequence" + 1
-      WHERE id = ${societyId}
-      RETURNING "nextLetteringSequence"
-    `;
-    if (!rows || rows.length === 0) {
-      return { success: false, error: "Societe introuvable pour le lettrage" };
-    }
-    // Le compteur retourne par RETURNING est la nouvelle valeur apres
-    // increment. On consomme la sequence precedente (newValue - 1) pour que
-    // la premiere allocation sur une societe fraichement creee (seq=1) donne
-    // "AA" (sequenceToLetteringCode(1)).
-    const seq = rows[0].nextLetteringSequence - 1;
-    const code = sequenceToLetteringCode(seq);
+    const code = await allocateLetteringCode(prisma, societyId);
     return { success: true, data: { code } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifie" };
     }
     if (error instanceof ForbiddenError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof LetteringRefusal) {
       return { success: false, error: error.message };
     }
     console.error("[getNextLetteringCode]", error);
@@ -303,13 +371,22 @@ export type LetterEntriesPayload =
 
 /**
  * Lettre un groupe de lignes d ecritures comptables.
- * Verifie que la somme des debits = somme des credits avant de lettrer.
+ *
+ * Tout se passe dans UNE transaction (audit Codex du 15/12/2026) :
+ * 1. verrou des lignes (`FOR UPDATE`, triées par id) puis relecture sous
+ *    verrou : une ligne lettrée entre-temps par un autre utilisateur est
+ *    refusée (A133) ;
+ * 2. équilibre contrôlé en centimes entiers, sans tolérance (A137) ;
+ * 3. code alloué sous le verrou de la société ;
+ * 4. écriture d'écart éventuelle et lettrage écrits ensemble : une erreur
+ *    annule les deux (A134).
  *
  * Si `allowImbalance === true` est passé avec un `imbalanceReason` non vide,
  * un lettrage avec écart est autorisé. On crée alors une OD de régularisation
  * sur le compte 658000 (perte si débit > crédit) ou 758000 (produit si crédit
  * > débit), la contrepartie étant posée sur le compte lettré et incluse dans
- * le groupe.
+ * le groupe. Référence de l'OD : `lettering-imbalance:<code>` (lien explicite
+ * repris au délettrage).
  */
 export async function letterEntries(
   societyId: string,
@@ -336,210 +413,43 @@ export async function letterEntries(
         error: parsed.error.errors.map((e) => e.message).join(", "),
       };
     }
-
-    // Recuperer les lignes avec verification que toutes appartiennent a la societe
-    const lines = await prisma.journalEntryLine.findMany({
-      where: {
-        id: { in: parsed.data.lineIds },
-        journalEntry: { societyId },
-      },
-      select: {
-        id: true,
-        debit: true,
-        credit: true,
-        letteringCode: true,
-        lettrage: true,
-        accountId: true,
-        journalEntry: {
-          select: { entryDate: true },
-        },
-      },
-    });
-
-    // Verifier que toutes les lignes ont ete trouvees
-    if (lines.length !== parsed.data.lineIds.length) {
-      return {
-        success: false,
-        error: "Certaines lignes sont introuvables ou n appartiennent pas a cette societe",
-      };
+    const lineIds = [...new Set(parsed.data.lineIds)];
+    if (lineIds.length !== parsed.data.lineIds.length) {
+      return { success: false, error: "Une même ligne est sélectionnée deux fois" };
     }
 
-    // Verifier qu aucune ligne n est deja lettree
-    const alreadyLettered = lines.filter((l) => l.letteringCode !== null || l.lettrage !== null);
-    if (alreadyLettered.length > 0) {
-      return {
-        success: false,
-        error: `${alreadyLettered.length} ligne(s) deja lettree(s). Delettrez-les d abord.`,
-      };
-    }
+    const outcome = await prisma.$transaction(async (tx) =>
+      letterLinesInTransaction(tx, societyId, {
+        lineIds,
+        allowImbalance: parsed.data.allowImbalance ?? false,
+        imbalanceReason: parsed.data.imbalanceReason,
+      })
+    );
 
-    const accountIds = new Set(lines.map((line) => line.accountId));
-    if (accountIds.size !== 1) {
-      return {
-        success: false,
-        error: "Le lettrage doit porter sur des lignes du même compte comptable.",
-      };
-    }
-    const letteredAccountId = lines[0].accountId;
-
-    // Verifier l equilibre debit = credit
-    const totalDebit = roundCents(lines.reduce((sum, l) => sum + l.debit, 0));
-    const totalCredit = roundCents(lines.reduce((sum, l) => sum + l.credit, 0));
-    const imbalance = roundCents(totalDebit - totalCredit);
-
-    if (Math.abs(imbalance) > 0.01 && !parsed.data.allowImbalance) {
-      return {
-        success: false,
-        error: `Desequilibre : total debit (${totalDebit.toFixed(2)}) != total credit (${totalCredit.toFixed(2)}). Le lettrage exige un equilibre parfait.`,
-      };
-    }
-
-    // Generer le prochain code de lettrage
-    const codeResult = await getNextLetteringCode(societyId);
-    if (!codeResult.success || !codeResult.data) {
-      return { success: false, error: "Impossible de generer le code de lettrage" };
-    }
-    const code = codeResult.data.code;
-    const now = new Date();
-
-    // Lettrage avec écart : on crée une OD de régularisation dans une
-    // transaction, on y ajoute la contrepartie côté compte lettré, puis on
-    // lettre l'ensemble.
-    let adjustmentEntryId: string | undefined;
-    const needsAdjustment = Math.abs(imbalance) > 0.01 && parsed.data.allowImbalance;
-    const idsToLetter = [...parsed.data.lineIds];
-
-    if (needsAdjustment) {
-      try {
-        const adjustmentResult = await prisma.$transaction(async (tx) => {
-          // Date d'écriture : la plus tardive des lignes lettrées (reste dans
-          // la période où le lettrage a du sens).
-          const lastEntryDate = lines.reduce(
-            (max, line) =>
-              line.journalEntry.entryDate > max ? line.journalEntry.entryDate : max,
-            lines[0].journalEntry.entryDate
-          );
-          const fiscalYearId = await requireOpenFiscalYearIdForDate(
-            tx,
-            societyId,
-            lastEntryDate
-          );
-
-          // imbalance > 0 : total debit excède crédit → l'écart se solde en
-          // posant un crédit sur le compte lettré et un débit sur 658 (perte).
-          // imbalance < 0 : inverse, débit sur le compte lettré et crédit sur
-          // 758 (produit).
-          const absImbalance = roundCents(Math.abs(imbalance));
-          const isDebitExcess = imbalance > 0;
-          const adjustmentAccountCode = isDebitExcess ? "658000" : "758000";
-          const adjustmentAccountLabel = isDebitExcess
-            ? "Écarts de lettrage - charges"
-            : "Écarts de lettrage - produits";
-          const adjustmentAccountType = isDebitExcess ? "6" : "7";
-
-          const adjustmentAccount = await tx.accountingAccount.upsert({
-            where: {
-              societyId_code: { societyId, code: adjustmentAccountCode },
-            },
-            update: { isActive: true },
-            create: {
-              societyId,
-              code: adjustmentAccountCode,
-              label: adjustmentAccountLabel,
-              type: adjustmentAccountType,
-              isActive: true,
-            },
-            select: { id: true },
-          });
-
-          const reasonLabel = parsed.data.imbalanceReason?.trim() ?? "Écart de lettrage";
-          const entry = await tx.journalEntry.create({
-            data: {
-              societyId,
-              fiscalYearId,
-              journalType: "OD",
-              entryDate: lastEntryDate,
-              piece: `ECART-${code}`,
-              label: `Ecart de lettrage ${code} - ${reasonLabel}`.slice(0, 255),
-              reference: `lettering-imbalance:${code}`,
-              status: "BROUILLON",
-              lines: {
-                create: balancedLines([
-                  {
-                    accountId: letteredAccountId,
-                    debit: isDebitExcess ? 0 : absImbalance,
-                    credit: isDebitExcess ? absImbalance : 0,
-                    label: `Ecart de lettrage ${code}`,
-                  },
-                  {
-                    accountId: adjustmentAccount.id,
-                    debit: isDebitExcess ? absImbalance : 0,
-                    credit: isDebitExcess ? 0 : absImbalance,
-                    label: reasonLabel,
-                  },
-                ]),
-              },
-            },
-            select: {
-              id: true,
-              lines: {
-                where: { accountId: letteredAccountId },
-                select: { id: true },
-              },
-            },
-          });
-
-          // On lettre immédiatement la contrepartie sur le compte lettré.
-          const counterpartLineId = entry.lines[0]?.id;
-          return { entryId: entry.id, counterpartLineId };
-        });
-
-        adjustmentEntryId = adjustmentResult.entryId;
-        if (adjustmentResult.counterpartLineId) {
-          idsToLetter.push(adjustmentResult.counterpartLineId);
-        }
-      } catch (error) {
-        if (error instanceof NoOpenFiscalYearError || error instanceof ClosedFiscalYearError) {
-          return { success: false, error: error.message };
-        }
-        throw error;
-      }
-    }
-
-    // Appliquer le lettrage (lignes d'origine + éventuelle contrepartie
-    // d'ajustement).
-    await prisma.journalEntryLine.updateMany({
-      where: { id: { in: idsToLetter } },
-      data: {
-        letteringCode: code,
-        lettrage: code,
-        letteredAt: now,
-      },
-    });
-
-    // Audit log
+    // Audit log : écart EXACT (en euros, issu des centimes), jamais arrondi à 0.
     await createAuditLog({
       societyId,
       userId: context.userId,
       action: "UPDATE",
       entity: "JournalEntryLine",
-      entityId: code,
+      entityId: outcome.code,
       details: {
-        operation: needsAdjustment ? "lettrage_avec_ecart" : "lettrage",
-        letteringCode: code,
-        lineCount: idsToLetter.length,
-        totalDebit,
-        totalCredit,
-        imbalance: needsAdjustment ? imbalance : 0,
-        imbalanceReason: needsAdjustment ? parsed.data.imbalanceReason : undefined,
-        adjustmentEntryId,
+        operation: outcome.adjustmentEntryId ? "lettrage_avec_ecart" : "lettrage",
+        letteringCode: outcome.code,
+        lineCount: outcome.letteredIds.length,
+        totalDebit: centsToEuros(outcome.totalDebitCents),
+        totalCredit: centsToEuros(outcome.totalCreditCents),
+        imbalance: centsToEuros(outcome.imbalanceCents),
+        imbalanceCents: outcome.imbalanceCents,
+        imbalanceReason: outcome.adjustmentEntryId ? parsed.data.imbalanceReason : undefined,
+        adjustmentEntryId: outcome.adjustmentEntryId,
       },
     });
 
     revalidatePath("/comptabilite");
     return {
       success: true,
-      data: { letteringCode: code, adjustmentEntryId },
+      data: { letteringCode: outcome.code, adjustmentEntryId: outcome.adjustmentEntryId },
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
@@ -548,12 +458,187 @@ export async function letterEntries(
     if (error instanceof ForbiddenError) {
       return { success: false, error: error.message };
     }
+    if (
+      error instanceof LetteringRefusal ||
+      error instanceof NoOpenFiscalYearError ||
+      error instanceof ClosedFiscalYearError
+    ) {
+      return { success: false, error: error.message };
+    }
     console.error("[letterEntries]", error);
     return { success: false, error: "Erreur lors du lettrage" };
   }
 }
+
+async function letterLinesInTransaction(
+  tx: LetteringClient,
+  societyId: string,
+  input: { lineIds: string[]; allowImbalance: boolean; imbalanceReason?: string }
+): Promise<{
+  code: string;
+  letteredIds: string[];
+  adjustmentEntryId?: string;
+  totalDebitCents: number;
+  totalCreditCents: number;
+  imbalanceCents: number;
+}> {
+  // 1. Verrou puis relecture SOUS verrou.
+  await lockLinesByIds(tx, societyId, input.lineIds);
+  const lines = await tx.journalEntryLine.findMany({
+    where: {
+      id: { in: input.lineIds },
+      journalEntry: { societyId },
+    },
+    select: {
+      id: true,
+      debit: true,
+      credit: true,
+      letteringCode: true,
+      lettrage: true,
+      accountId: true,
+      journalEntry: {
+        select: { entryDate: true },
+      },
+    },
+  });
+
+  if (lines.length !== input.lineIds.length) {
+    throw new LetteringRefusal(
+      "Certaines lignes sont introuvables ou n appartiennent pas a cette societe"
+    );
+  }
+
+  const alreadyLettered = lines.filter((l) => l.letteringCode !== null || l.lettrage !== null);
+  if (alreadyLettered.length > 0) {
+    const codes = [
+      ...new Set(alreadyLettered.map((l) => l.letteringCode ?? l.lettrage).filter(Boolean)),
+    ].join(", ");
+    throw new LetteringRefusal(
+      `${alreadyLettered.length} ligne(s) deja lettree(s) (groupe ${codes}). Delettrez-les d abord.`
+    );
+  }
+
+  const accountIds = new Set(lines.map((line) => line.accountId));
+  if (accountIds.size !== 1) {
+    throw new LetteringRefusal("Le lettrage doit porter sur des lignes du même compte comptable.");
+  }
+  const letteredAccountId = lines[0].accountId;
+
+  // 2. Équilibre en centimes entiers, sans tolérance (A137).
+  const totalDebitCents = lines.reduce((sum, l) => sum + toCents(l.debit), 0);
+  const totalCreditCents = lines.reduce((sum, l) => sum + toCents(l.credit), 0);
+  const imbalanceCents = totalDebitCents - totalCreditCents;
+
+  if (imbalanceCents !== 0 && !input.allowImbalance) {
+    throw new LetteringRefusal(
+      `Desequilibre : total debit (${centsToEuros(totalDebitCents).toFixed(2)}) != total credit (${centsToEuros(totalCreditCents).toFixed(2)}), ecart ${centsToEuros(Math.abs(imbalanceCents)).toFixed(2)}. Le lettrage exige un equilibre parfait, ou un ecart justifie.`
+    );
+  }
+
+  // 3. Code alloué sous le verrou de la société.
+  const code = await allocateLetteringCode(tx, societyId);
+  const now = new Date();
+  const idsToLetter = [...input.lineIds];
+  let adjustmentEntryId: string | undefined;
+
+  // 4. Écriture d'écart dans la même transaction (A134).
+  if (imbalanceCents !== 0) {
+    const lastEntryDate = lines.reduce(
+      (max, line) => (line.journalEntry.entryDate > max ? line.journalEntry.entryDate : max),
+      lines[0].journalEntry.entryDate
+    );
+    const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, lastEntryDate);
+
+    // imbalance > 0 : le débit excède le crédit → crédit sur le compte lettré
+    // et débit sur 658 (perte). imbalance < 0 : l'inverse, crédit sur 758.
+    const absImbalance = centsToEuros(Math.abs(imbalanceCents));
+    const isDebitExcess = imbalanceCents > 0;
+    const adjustmentAccountCode = isDebitExcess ? "658000" : "758000";
+    const adjustmentAccount = await tx.accountingAccount.upsert({
+      where: { societyId_code: { societyId, code: adjustmentAccountCode } },
+      update: { isActive: true },
+      create: {
+        societyId,
+        code: adjustmentAccountCode,
+        label: isDebitExcess ? "Écarts de lettrage - charges" : "Écarts de lettrage - produits",
+        type: isDebitExcess ? "6" : "7",
+        isActive: true,
+      },
+      select: { id: true },
+    });
+
+    const reasonLabel = input.imbalanceReason?.trim() || "Écart de lettrage";
+    const entry = await tx.journalEntry.create({
+      data: {
+        societyId,
+        fiscalYearId,
+        journalType: "OD",
+        entryDate: lastEntryDate,
+        piece: `ECART-${code}`,
+        label: `Ecart de lettrage ${code} - ${reasonLabel}`.slice(0, 255),
+        reference: letteringAdjustmentReference(code),
+        status: "BROUILLON",
+        lines: {
+          create: balancedLines([
+            {
+              accountId: letteredAccountId,
+              debit: isDebitExcess ? 0 : absImbalance,
+              credit: isDebitExcess ? absImbalance : 0,
+              label: `Ecart de lettrage ${code}`,
+            },
+            {
+              accountId: adjustmentAccount.id,
+              debit: isDebitExcess ? absImbalance : 0,
+              credit: isDebitExcess ? 0 : absImbalance,
+              label: reasonLabel,
+            },
+          ]),
+        },
+      },
+      select: {
+        id: true,
+        lines: { where: { accountId: letteredAccountId }, select: { id: true } },
+      },
+    });
+    adjustmentEntryId = entry.id;
+    const counterpartLineId = entry.lines[0]?.id;
+    if (!counterpartLineId) {
+      throw new Error("Contrepartie de l'écriture d'écart introuvable");
+    }
+    idsToLetter.push(counterpartLineId);
+  }
+
+  // 5. Lettrage conditionnel : seules des lignes encore non lettrées sont
+  // écrites ; toute différence annule la transaction.
+  const updated = await tx.journalEntryLine.updateMany({
+    where: { id: { in: idsToLetter }, letteringCode: null, lettrage: null },
+    data: { letteringCode: code, lettrage: code, letteredAt: now },
+  });
+  if (updated.count !== idsToLetter.length) {
+    throw new LetteringRefusal(
+      "Une des lignes vient d'être lettrée par ailleurs : actualisez la page et recommencez."
+    );
+  }
+
+  return {
+    code,
+    letteredIds: idsToLetter,
+    adjustmentEntryId,
+    totalDebitCents,
+    totalCreditCents,
+    imbalanceCents,
+  };
+}
+
 /**
  * Supprime le lettrage d un groupe de lignes identifie par son code.
+ *
+ * Dans la même transaction (A135, audit Codex du 15/12/2026), l'écriture
+ * d'écart du groupe (référence `lettering-imbalance:<code>`) est supprimée si
+ * elle est en brouillon, contre-passée si elle est validée (ou d'un exercice
+ * clôturé) : un nouveau lettrage ne cumule donc jamais deux écarts. La
+ * contrepartie d'origine et celle de la contre-passation, égales et de sens
+ * opposé sur le compte lettré, sont lettrées ensemble sous un nouveau code.
  */
 export async function unletterEntries(
   societyId: string,
@@ -570,40 +655,31 @@ export async function unletterEntries(
         error: parsed.error.errors.map((e) => e.message).join(", "),
       };
     }
+    const code = parsed.data.letteringCode;
 
-    // Verifier que des lignes existent avec ce code dans cette societe
-    const existingLines = await prisma.journalEntryLine.findMany({
-      where: {
-        OR: [
-          { letteringCode: parsed.data.letteringCode },
-          { lettrage: parsed.data.letteringCode },
-        ],
-        journalEntry: { societyId },
-      },
-      select: { id: true },
-    });
+    const outcome = await prisma.$transaction(async (tx) => {
+      await lockLinesByCode(tx, societyId, code);
+      const existingLines = await tx.journalEntryLine.findMany({
+        where: {
+          OR: [{ letteringCode: code }, { lettrage: code }],
+          journalEntry: { societyId },
+        },
+        select: { id: true },
+      });
+      if (existingLines.length === 0) {
+        throw new LetteringRefusal(`Aucune ligne trouvee avec le code de lettrage ${code}`);
+      }
 
-    if (existingLines.length === 0) {
-      return {
-        success: false,
-        error: `Aucune ligne trouvee avec le code de lettrage ${parsed.data.letteringCode}`,
-      };
-    }
+      await tx.journalEntryLine.updateMany({
+        where: {
+          OR: [{ letteringCode: code }, { lettrage: code }],
+          journalEntry: { societyId },
+        },
+        data: { letteringCode: null, lettrage: null, letteredAt: null },
+      });
 
-    // Supprimer le lettrage
-    await prisma.journalEntryLine.updateMany({
-      where: {
-        OR: [
-          { letteringCode: parsed.data.letteringCode },
-          { lettrage: parsed.data.letteringCode },
-        ],
-        journalEntry: { societyId },
-      },
-      data: {
-        letteringCode: null,
-        lettrage: null,
-        letteredAt: null,
-      },
+      const adjustment = await undoLetteringAdjustment(tx, societyId, code);
+      return { lineCount: existingLines.length, ...adjustment };
     });
 
     // Audit log
@@ -612,11 +688,14 @@ export async function unletterEntries(
       userId: context.userId,
       action: "UPDATE",
       entity: "JournalEntryLine",
-      entityId: parsed.data.letteringCode,
+      entityId: code,
       details: {
         operation: "delettrage",
-        letteringCode: parsed.data.letteringCode,
-        lineCount: existingLines.length,
+        letteringCode: code,
+        lineCount: outcome.lineCount,
+        deletedAdjustmentEntryIds: outcome.deletedEntryIds,
+        reversedAdjustmentEntryIds: outcome.reversedEntryIds,
+        reversalEntryIds: outcome.reversalEntryIds,
       },
     });
 
@@ -629,70 +708,231 @@ export async function unletterEntries(
     if (error instanceof ForbiddenError) {
       return { success: false, error: error.message };
     }
+    if (
+      error instanceof LetteringRefusal ||
+      error instanceof NoOpenFiscalYearError ||
+      error instanceof ClosedFiscalYearError
+    ) {
+      return { success: false, error: error.message };
+    }
     console.error("[unletterEntries]", error);
     return { success: false, error: "Erreur lors du delettrage" };
   }
 }
+
+const ADJUSTMENT_RESULT_ACCOUNTS = new Set(["658000", "758000"]);
+
 /**
- * Liste les lignes non lettrees d un compte comptable.
+ * Annule l'écriture d'écart d'un groupe délettré (appelée dans la
+ * transaction de délettrage, après la levée des codes).
+ */
+async function undoLetteringAdjustment(
+  tx: LetteringClient,
+  societyId: string,
+  code: string
+): Promise<{ deletedEntryIds: string[]; reversedEntryIds: string[]; reversalEntryIds: string[] }> {
+  const result = {
+    deletedEntryIds: [] as string[],
+    reversedEntryIds: [] as string[],
+    reversalEntryIds: [] as string[],
+  };
+  const adjustments =
+    (await tx.journalEntry.findMany({
+      where: { societyId, reference: letteringAdjustmentReference(code) },
+      select: {
+        id: true,
+        status: true,
+        piece: true,
+        fiscalYear: { select: { isClosed: true } },
+        lines: {
+          select: {
+            id: true,
+            accountId: true,
+            debit: true,
+            credit: true,
+            label: true,
+            account: { select: { code: true } },
+          },
+        },
+      },
+    })) ?? [];
+  if (adjustments.length === 0) return result;
+
+  const alreadyReversed = await tx.journalEntry.findFirst({
+    where: { societyId, reference: letteringAdjustmentReversalReference(code) },
+    select: { id: true },
+  });
+
+  for (const adjustment of adjustments) {
+    const isDraft = adjustment.status === "BROUILLON" && !adjustment.fiscalYear?.isClosed;
+    if (isDraft) {
+      await tx.journalEntry.delete({ where: { id: adjustment.id } });
+      result.deletedEntryIds.push(adjustment.id);
+      continue;
+    }
+    if (alreadyReversed) continue;
+
+    // Écriture validée : contre-passation datée du jour, en brouillon.
+    const today = new Date();
+    const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, today);
+    const reversal = await tx.journalEntry.create({
+      data: {
+        societyId,
+        fiscalYearId,
+        journalType: "OD",
+        entryDate: today,
+        piece: `ANN-ECART-${code}`,
+        label: `Contre-passation de l'écart de lettrage ${code} (délettrage)`,
+        reference: letteringAdjustmentReversalReference(code),
+        status: "BROUILLON",
+        lines: {
+          create: balancedLines(
+            adjustment.lines.map((line) => ({
+              accountId: line.accountId,
+              debit: line.credit,
+              credit: line.debit,
+              label: `Contre-passation ${line.label ?? `écart ${code}`}`.slice(0, 255),
+            }))
+          ),
+        },
+      },
+      select: { id: true, lines: { select: { id: true, accountId: true } } },
+    });
+    result.reversedEntryIds.push(adjustment.id);
+    result.reversalEntryIds.push(reversal.id);
+
+    // La contrepartie d'origine sur le compte lettré et sa contre-passation
+    // se neutralisent : on les lettre ensemble pour qu'elles ne restent pas
+    // en suspens.
+    const letteredAccountIds = new Set(
+      adjustment.lines
+        .filter((line) => !ADJUSTMENT_RESULT_ACCOUNTS.has(line.account.code))
+        .map((line) => line.accountId)
+    );
+    const pairIds = [
+      ...adjustment.lines.filter((line) => letteredAccountIds.has(line.accountId)).map((line) => line.id),
+      ...reversal.lines.filter((line) => letteredAccountIds.has(line.accountId)).map((line) => line.id),
+    ];
+    if (pairIds.length === 2) {
+      const pairCode = await allocateLetteringCode(tx, societyId);
+      await tx.journalEntryLine.updateMany({
+        where: { id: { in: pairIds }, letteringCode: null, lettrage: null },
+        data: { letteringCode: pairCode, lettrage: pairCode, letteredAt: today },
+      });
+    }
+  }
+  return result;
+}
+export type UnletteredLineRow = {
+  id: string;
+  debit: number;
+  credit: number;
+  label: string | null;
+  entryDate: Date;
+  piece: string | null;
+  entryLabel: string;
+};
+
+export type UnletteredEntriesOptions = {
+  page?: number;
+  pageSize?: number;
+  /** Texte cherché dans le libellé de la ligne, de l'écriture ou la pièce. */
+  search?: string;
+  /** Montant exact (débit ou crédit), en euros. */
+  amount?: number;
+  /** Bornes de date, format AAAA-MM-JJ (jour civil de Paris). */
+  dateFrom?: string;
+  dateTo?: string;
+  side?: "ALL" | "DEBIT" | "CREDIT";
+};
+
+/**
+ * Liste les lignes non lettrees d un compte comptable, page par page, avec
+ * recherche côté serveur (A138, audit Codex du 15/12/2026) : aucune ligne
+ * n'est plus inaccessible au-delà des 500 premières.
  */
 export async function getUnletteredEntries(
   societyId: string,
-  accountId: string
+  accountId: string,
+  options: UnletteredEntriesOptions = {}
 ): Promise<
   ActionResult<{
-    lines: {
-      id: string;
-      debit: number;
-      credit: number;
-      label: string | null;
-      entryDate: Date;
-      piece: string | null;
-      entryLabel: string;
-    }[];
+    lines: UnletteredLineRow[];
+    total: number;
+    page: number;
+    pageSize: number;
   }>
 > {
   try {
     await requireSocietyActionContext(societyId, "COMPTABLE");
 
     // Validation Zod
-    const parsed = getUnletteredEntriesSchema.safeParse({ accountId });
+    const parsed = getUnletteredEntriesSchema.safeParse({ accountId, ...options });
     if (!parsed.success) {
       return {
         success: false,
         error: parsed.error.errors.map((e) => e.message).join(", "),
       };
     }
+    const { page, pageSize, search, amount, dateFrom, dateTo, side } = parsed.data;
 
-    // Recuperer les lignes non lettrees pour ce compte dans cette societe.
-    // Borne defensive à 500 lignes : au-delà, l'UI de lettrage devient
-    // ingérable et le calcul de suggestions explose en mémoire. Pour les
-    // comptes très mouvementés, il faut d'abord lettrer par lots.
-    const lines = await prisma.journalEntryLine.findMany({
-      where: {
-        accountId: parsed.data.accountId,
-        letteringCode: null,
-        lettrage: null,
-        journalEntry: { societyId },
-      },
-      include: {
-        journalEntry: {
-          select: {
-            entryDate: true,
-            piece: true,
-            label: true,
+    const and: Prisma.JournalEntryLineWhereInput[] = [];
+    if (side === "DEBIT") and.push({ debit: { gt: 0 } });
+    if (side === "CREDIT") and.push({ credit: { gt: 0 } });
+    if (amount !== undefined) {
+      const cents = toCents(Math.abs(amount));
+      // Float en base : fenêtre d'un demi-centime autour du montant cherché.
+      const range = { gte: (cents - 0.5) / 100, lt: (cents + 0.5) / 100 };
+      and.push({ OR: [{ debit: range }, { credit: range }] });
+    }
+    if (search) {
+      and.push({
+        OR: [
+          { label: { contains: search, mode: "insensitive" } },
+          { journalEntry: { label: { contains: search, mode: "insensitive" } } },
+          { journalEntry: { piece: { contains: search, mode: "insensitive" } } },
+        ],
+      });
+    }
+    const entryDate: Prisma.DateTimeFilter = {};
+    const from = dateFrom ? dateInputStart(dateFrom) : null;
+    const to = dateTo ? dateInputEndExclusive(dateTo) : null;
+    if (from) entryDate.gte = from;
+    if (to) entryDate.lt = to;
+
+    const where: Prisma.JournalEntryLineWhereInput = {
+      accountId: parsed.data.accountId,
+      letteringCode: null,
+      lettrage: null,
+      journalEntry: { societyId, ...(from || to ? { entryDate } : {}) },
+      ...(and.length > 0 ? { AND: and } : {}),
+    };
+
+    const [total, lines] = await Promise.all([
+      prisma.journalEntryLine.count({ where }),
+      prisma.journalEntryLine.findMany({
+        where,
+        include: {
+          journalEntry: {
+            select: {
+              entryDate: true,
+              piece: true,
+              label: true,
+            },
           },
         },
-      },
-      orderBy: {
-        journalEntry: { entryDate: "asc" },
-      },
-      take: 500,
-    });
+        orderBy: [{ journalEntry: { entryDate: "asc" } }, { id: "asc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
 
     return {
       success: true,
       data: {
+        total: total ?? lines.length,
+        page,
+        pageSize,
         lines: lines.map((l) => ({
           id: l.id,
           debit: l.debit,
@@ -797,10 +1037,26 @@ export async function getLetteredGroups(
   }
 }
 
+/** Nombre maximal de suggestions renvoyées à l'écran. */
+const MAX_SUGGESTIONS = 200;
+/**
+ * Nombre maximal de lignes restantes (par sens) soumises à la recherche de
+ * combinaisons, après les rapprochements exacts un pour un : la recherche de
+ * sous-ensembles coûte cher, les rapprochements exacts portent sur TOUTES les
+ * lignes non lettrées du compte.
+ */
+const MAX_COMBINATION_LINES = 400;
+
+/**
+ * Suggestions de lettrage calculées côté serveur sur TOUTES les lignes non
+ * lettrées du compte (A138, audit Codex du 15/12/2026) — débits et crédits
+ * chargés séparément, sans la borne des 500 lignes qui rendait un crédit
+ * placé après 500 débits invisible. Montants comparés en centimes entiers.
+ */
 export async function getLetteringSuggestions(
   societyId: string,
   accountId: string
-): Promise<ActionResult<{ suggestions: LetteringSuggestion[] }>> {
+): Promise<ActionResult<{ suggestions: LetteringSuggestion[]; total: number }>> {
   try {
     await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -812,109 +1068,43 @@ export async function getLetteringSuggestions(
       };
     }
 
-    // Même borne défensive que getUnletteredEntries : au-delà de 500 lignes
-    // non lettrées, l'algorithme de combinaison explose (O(n²) + recherche
-    // de sous-ensemble). Les suggestions ne portent donc que sur les 500
-    // plus anciennes ; l'utilisateur lettre par lots.
-    const lines = await prisma.journalEntryLine.findMany({
-      where: {
-        accountId: parsed.data.accountId,
-        letteringCode: null,
-        lettrage: null,
-        journalEntry: { societyId },
+    const baseWhere = {
+      accountId: parsed.data.accountId,
+      letteringCode: null,
+      lettrage: null,
+      journalEntry: { societyId },
+    };
+    const select = {
+      id: true,
+      debit: true,
+      credit: true,
+      label: true,
+      journalEntry: {
+        select: { entryDate: true, piece: true, reference: true, label: true },
       },
-      include: {
-        journalEntry: {
-          select: {
-            entryDate: true,
-            piece: true,
-            reference: true,
-            label: true,
-          },
-        },
-      },
-      orderBy: {
-        journalEntry: { entryDate: "asc" },
-      },
-      take: 500,
-    });
+    } as const;
+    const orderBy = [{ journalEntry: { entryDate: "asc" as const } }, { id: "asc" as const }];
+    const [debitLines, creditLines] = await Promise.all([
+      prisma.journalEntryLine.findMany({
+        where: { ...baseWhere, debit: { gt: 0 }, credit: 0 },
+        select,
+        orderBy,
+      }),
+      prisma.journalEntryLine.findMany({
+        where: { ...baseWhere, credit: { gt: 0 }, debit: 0 },
+        select,
+        orderBy,
+      }),
+    ]);
 
-    const availableCredits = lines
-      .filter((line) => line.credit > 0 && line.debit === 0)
-      .map((line) => ({ line, used: false }));
-    const availableDebits = lines
-      .filter((line) => line.debit > 0 && line.credit === 0)
-      .map((line) => ({ line, used: false }));
-    const suggestions: LetteringSuggestion[] = [];
-
-    for (const debitCandidate of availableDebits) {
-      if (debitCandidate.used) continue;
-      const debitLine = debitCandidate.line;
-      const match = availableCredits
-        .filter((candidate) => !candidate.used && Math.abs(roundCents(debitLine.debit - candidate.line.credit)) <= 0.01)
-        .map((candidate) => {
-          return { ...candidate, ...scoreCreditCandidate(debitLine, candidate.line) };
-        })
-        .sort((a, b) => b.score - a.score)[0];
-      if (match) {
-        markLineUsed(availableDebits, debitLine.id);
-        markLineUsed(availableCredits, match.line.id);
-
-        const suggestionLines = [debitLine, match.line].map(toSuggestionLine);
-
-        suggestions.push({
-          lineIds: suggestionLines.map((line) => line.id),
-          totalDebit: roundCents(debitLine.debit),
-          totalCredit: roundCents(match.line.credit),
-          difference: 0,
-          reason: buildSuggestionReason(match),
-          lines: suggestionLines,
-        });
-        continue;
-      }
-
-      const combination = findCreditCombination(debitLine, availableCredits);
-      if (!combination) continue;
-      markLineUsed(availableDebits, debitLine.id);
-      combination.forEach((candidate) => {
-        markLineUsed(availableCredits, candidate.line.id);
-      });
-
-      const suggestionLines = [debitLine, ...combination.map((candidate) => candidate.line)].map(toSuggestionLine);
-      const totalCredit = roundCents(combination.reduce((sum, candidate) => sum + candidate.line.credit, 0));
-      suggestions.push({
-        lineIds: suggestionLines.map((line) => line.id),
-        totalDebit: roundCents(debitLine.debit),
-        totalCredit,
-        difference: roundCents(Math.abs(debitLine.debit - totalCredit)),
-        reason: "Paiements cumulés",
-        lines: suggestionLines,
-      });
-    }
-
-    for (const creditCandidate of availableCredits) {
-      if (creditCandidate.used) continue;
-      const combination = findDebitCombination(creditCandidate.line, availableDebits);
-      if (!combination) continue;
-
-      markLineUsed(availableCredits, creditCandidate.line.id);
-      combination.forEach((candidate) => {
-        markLineUsed(availableDebits, candidate.line.id);
-      });
-
-      const suggestionLines = [...combination.map((candidate) => candidate.line), creditCandidate.line].map(toSuggestionLine);
-      const totalDebit = roundCents(combination.reduce((sum, candidate) => sum + candidate.line.debit, 0));
-      suggestions.push({
-        lineIds: suggestionLines.map((line) => line.id),
-        totalDebit,
-        totalCredit: roundCents(creditCandidate.line.credit),
-        difference: roundCents(Math.abs(totalDebit - creditCandidate.line.credit)),
-        reason: "Factures cumulées",
-        lines: suggestionLines,
-      });
-    }
-
-    return { success: true, data: { suggestions } };
+    const suggestions = computeLetteringSuggestions(
+      (debitLines ?? []).filter((line) => line.debit > 0 && line.credit === 0),
+      (creditLines ?? []).filter((line) => line.credit > 0 && line.debit === 0)
+    );
+    return {
+      success: true,
+      data: { suggestions: suggestions.slice(0, MAX_SUGGESTIONS), total: suggestions.length },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifie" };
@@ -925,4 +1115,86 @@ export async function getLetteringSuggestions(
     console.error("[getLetteringSuggestions]", error);
     return { success: false, error: "Erreur lors du calcul des suggestions de lettrage" };
   }
+}
+
+function computeLetteringSuggestions(
+  debitLines: SuggestionEntryLine[],
+  creditLines: SuggestionEntryLine[]
+): LetteringSuggestion[] {
+  const availableDebits: DebitCandidate[] = debitLines.map((line) => ({ line, used: false }));
+  const availableCredits: CreditCandidate[] = creditLines.map((line) => ({ line, used: false }));
+  const suggestions: LetteringSuggestion[] = [];
+
+  // 1. Rapprochements exacts un pour un, sur toutes les lignes (index par
+  // montant en centimes : coût linéaire).
+  const creditsByCents = new Map<number, CreditCandidate[]>();
+  for (const candidate of availableCredits) {
+    const cents = toCents(candidate.line.credit);
+    const bucket = creditsByCents.get(cents) ?? [];
+    bucket.push(candidate);
+    creditsByCents.set(cents, bucket);
+  }
+  for (const debitCandidate of availableDebits) {
+    const debitLine = debitCandidate.line;
+    const bucket = creditsByCents.get(toCents(debitLine.debit));
+    if (!bucket) continue;
+    const match = bucket
+      .filter((candidate) => !candidate.used)
+      .map((candidate) => ({ ...candidate, ...scoreCreditCandidate(debitLine, candidate.line) }))
+      .sort((a, b) => b.score - a.score)[0];
+    if (!match) continue;
+    debitCandidate.used = true;
+    markLineUsed(availableCredits, match.line.id);
+    const suggestionLines = [debitLine, match.line].map(toSuggestionLine);
+    suggestions.push({
+      lineIds: suggestionLines.map((line) => line.id),
+      totalDebit: centsToEuros(toCents(debitLine.debit)),
+      totalCredit: centsToEuros(toCents(match.line.credit)),
+      difference: 0,
+      reason: buildSuggestionReason(match),
+      lines: suggestionLines,
+    });
+  }
+
+  // 2. Combinaisons (paiements ou factures cumulés), bornées.
+  const remainingDebits = availableDebits.filter((c) => !c.used).slice(0, MAX_COMBINATION_LINES);
+  for (const debitCandidate of remainingDebits) {
+    if (debitCandidate.used) continue;
+    const debitLine = debitCandidate.line;
+    const combination = findCreditCombination(debitLine, availableCredits);
+    if (!combination) continue;
+    debitCandidate.used = true;
+    combination.forEach((candidate) => markLineUsed(availableCredits, candidate.line.id));
+    const suggestionLines = [debitLine, ...combination.map((candidate) => candidate.line)].map(toSuggestionLine);
+    const totalCreditCents = combination.reduce((sum, candidate) => sum + toCents(candidate.line.credit), 0);
+    suggestions.push({
+      lineIds: suggestionLines.map((line) => line.id),
+      totalDebit: centsToEuros(toCents(debitLine.debit)),
+      totalCredit: centsToEuros(totalCreditCents),
+      difference: 0,
+      reason: "Paiements cumulés",
+      lines: suggestionLines,
+    });
+  }
+
+  const remainingCredits = availableCredits.filter((c) => !c.used).slice(0, MAX_COMBINATION_LINES);
+  for (const creditCandidate of remainingCredits) {
+    if (creditCandidate.used) continue;
+    const combination = findDebitCombination(creditCandidate.line, availableDebits);
+    if (!combination) continue;
+    creditCandidate.used = true;
+    combination.forEach((candidate) => markLineUsed(availableDebits, candidate.line.id));
+    const suggestionLines = [...combination.map((candidate) => candidate.line), creditCandidate.line].map(toSuggestionLine);
+    const totalDebitCents = combination.reduce((sum, candidate) => sum + toCents(candidate.line.debit), 0);
+    suggestions.push({
+      lineIds: suggestionLines.map((line) => line.id),
+      totalDebit: centsToEuros(totalDebitCents),
+      totalCredit: centsToEuros(toCents(creditCandidate.line.credit)),
+      difference: 0,
+      reason: "Factures cumulées",
+      lines: suggestionLines,
+    });
+  }
+
+  return suggestions;
 }
