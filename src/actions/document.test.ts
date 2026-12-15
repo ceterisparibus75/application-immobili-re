@@ -6,7 +6,13 @@ import { UserRole } from "@/generated/prisma/client";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 
-import { updateDocument, deleteDocument, getDocuments, createDocumentVersion } from "./document";
+const { runDocumentAiReading } = vi.hoisted(() => ({ runDocumentAiReading: vi.fn() }));
+vi.mock("@/lib/document-ai-reading", () => ({
+  runDocumentAiReading,
+  DOCUMENT_AI_READING_FAILED: "Erreur lors de l analyse",
+}));
+
+import { updateDocument, deleteDocument, getDocuments, createDocumentVersion, relaunchDocumentAiReading } from "./document";
 import { createAuditLog } from "@/lib/audit";
 
 const SOCIETY_ID = "society-1";
@@ -289,5 +295,78 @@ describe("createDocumentVersion — chemin et URL contrôlés", () => {
         versionNumber: 2,
       }),
     });
+  });
+});
+
+// ─── relaunchDocumentAiReading ───────────────────────────────────────────────
+
+describe("relaunchDocumentAiReading", () => {
+  beforeEach(() => {
+    runDocumentAiReading.mockReset();
+    prismaMock.document.findFirst.mockResolvedValue(
+      buildDocument({ aiStatus: "error", aiRetryCount: 3 }) as never
+    );
+    prismaMock.document.update.mockResolvedValue({} as never);
+  });
+
+  it("erreur si non authentifié", async () => {
+    mockUnauthenticated();
+    const r = await relaunchDocumentAiReading(SOCIETY_ID, DOC_ID);
+    expect(r.success).toBe(false);
+    expect(runDocumentAiReading).not.toHaveBeenCalled();
+  });
+
+  it("refuse le rôle LECTURE (GESTIONNAIRE minimum)", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    const r = await relaunchDocumentAiReading(SOCIETY_ID, DOC_ID);
+    expect(r.success).toBe(false);
+    expect(prismaMock.document.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse un document qui n'est pas en erreur", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findFirst.mockResolvedValue(buildDocument({ aiStatus: "done", aiRetryCount: 0 }) as never);
+    const r = await relaunchDocumentAiReading(SOCIETY_ID, DOC_ID);
+    expect(r.success).toBe(false);
+    expect(runDocumentAiReading).not.toHaveBeenCalled();
+  });
+
+  it("cherche le document dans la société seulement", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findFirst.mockResolvedValue(null);
+    const r = await relaunchDocumentAiReading(SOCIETY_ID, DOC_ID);
+    expect(r.error).toBe("Document introuvable");
+    expect(prismaMock.document.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: DOC_ID, societyId: SOCIETY_ID, deletedAt: null } })
+    );
+  });
+
+  it("remet le compteur à zéro, journalise avec l'utilisateur et relance aussitôt", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    runDocumentAiReading.mockResolvedValue({ ok: true, summary: "Bail", tags: ["bail"], metadata: {} });
+    const r = await relaunchDocumentAiReading(SOCIETY_ID, DOC_ID);
+    expect(r).toEqual({ success: true, data: { summary: "Bail", tags: ["bail"] } });
+    expect(prismaMock.document.update).toHaveBeenCalledWith({
+      where: { id: DOC_ID },
+      data: { aiRetryCount: 0, aiLastErrorAt: null },
+    });
+    expect(createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        societyId: SOCIETY_ID,
+        userId: "user-1",
+        entity: "Document",
+        entityId: DOC_ID,
+        details: expect.objectContaining({ event: "RELAUNCH_AI_READING", previousRetryCount: 3 }),
+      })
+    );
+    expect(runDocumentAiReading).toHaveBeenCalledWith(DOC_ID, SOCIETY_ID);
+  });
+
+  it("nouvel échec : message clair", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    runDocumentAiReading.mockResolvedValue({ ok: false, status: 500, error: "Erreur lors de l analyse" });
+    const r = await relaunchDocumentAiReading(SOCIETY_ID, DOC_ID);
+    expect(r.success).toBe(false);
+    expect(r.error).toContain("La lecture a encore échoué");
   });
 });
