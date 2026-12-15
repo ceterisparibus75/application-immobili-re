@@ -155,6 +155,11 @@ export function RentSimulator({
                       <tr key={new Date(s.date).toISOString()} className={s.crossesL145_39 ? "bg-warning-soft/60" : ""}>
                         <td className="px-3 py-2">
                           {formatDate(s.date)}
+                          {s.overdue && (
+                            <Badge variant="secondary" className="ml-1.5 text-xs">
+                              échéance non traitée
+                            </Badge>
+                          )}
                           {s.legalCap && (
                             <Badge variant="secondary" className="ml-1.5 text-xs" title={s.legalCap.legalRef}>
                               plafond {s.legalCap.pct} %

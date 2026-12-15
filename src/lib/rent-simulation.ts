@@ -7,6 +7,13 @@
  * fréquence effective par régime, plafonds légaux (getLegalIndexCap), seuil
  * L. 145-39 (+25 % depuis la dernière fixation). Le lissage 10 %/an
  * (L. 145-34 et L. 145-38, déplafonnement) est calculé à titre informatif.
+ *
+ * Audit Codex du 16/12/2026 (A193 à A195) :
+ *  - échéances = dates CONTRACTUELLES du calendrier commun (`getScheduleDate`,
+ *    calculées depuis l'ancre du bail : le 29 février est conservé), jamais
+ *    l'entrée dans la fenêtre de préparation de 30 jours ni une date déduite
+ *    de la précédente ;
+ *  - taux fixe : `fixedRateFactor`, la même fonction que le moteur de révision.
  */
 
 import type { IndexationRegime } from "@/generated/prisma/client";
@@ -14,10 +21,16 @@ import {
   L145_39_THRESHOLD,
   addMonthsClamped,
   applyContractualIndexationClauses,
+  fixedRateFactor,
   getApplicableIndexYear,
+  getCoveredScheduleIndex,
   getLegalIndexCap,
+  getScheduleDate,
   startOfDay,
   type CapTerritory,
+  type FixedRateMode,
+  type RevisionProposal,
+  type RevisionScheduleInput,
 } from "@/lib/rent-revision-proposal";
 
 export const SIMULATION_MIN_YEARS = 1;
@@ -34,8 +47,17 @@ export interface RentSimulationInput {
   startRentHT: number;
   /** Loyer de la dernière fixation (L. 145-39) */
   lastFixationRentHT: number | null;
-  /** Première échéance projetée */
-  firstRevisionDate: Date;
+  /** Calendrier contractuel du bail (même calcul que le moteur de révision) */
+  schedule: RevisionScheduleInput;
+  /** Rang de la première échéance projetée dans le calendrier */
+  firstScheduleIndex: number;
+  /**
+   * Échéances absorbées par la première hausse (échéances non traitées dues,
+   * comme le moteur de révision) ; 1 par défaut.
+   */
+  firstStepRevisionCount?: number;
+  /** La première échéance est due et non préparée (projetée même si elle est passée) */
+  firstStepDue?: boolean;
   /** Fréquence effective en mois (cf. getEffectiveRevisionFrequency) */
   frequencyMonths: number;
   /** Trimestre de référence du bail (plafonds légaux) */
@@ -44,6 +66,8 @@ export interface RentSimulationInput {
   territory: CapTerritory;
   /** Hypothèse de variation annuelle de l'indice, en % (ou taux fixe) */
   annualVariationPct: number;
+  /** Taux fixe : règle d'application (A194), absente = `PAR_REVISION` */
+  fixedRateMode?: FixedRateMode | string | null;
   years: number;
   now: Date;
   /** Loyer gelé (DPE F/G) : aucune hausse projetée */
@@ -57,7 +81,10 @@ export interface RentSimulationInput {
 }
 
 export interface RentSimulationStep {
+  /** Échéance contractuelle */
   date: Date;
+  /** Échéance déjà passée, due et non encore préparée */
+  overdue?: boolean;
   rentBefore: number;
   rentAfter: number;
   variationPct: number;
@@ -128,6 +155,46 @@ export function computeSmoothingPath(startRentHT: number, targetRentHT: number, 
   return path;
 }
 
+export type SimulationStart = {
+  schedule: RevisionScheduleInput;
+  firstScheduleIndex: number;
+  firstStepRevisionCount: number;
+  firstStepDue: boolean;
+};
+
+/**
+ * Point de départ de la simulation, lu dans la proposition du moteur de
+ * révision (A193) : calendrier contractuel du bail et rang de la première
+ * échéance à projeter.
+ *  - proposition en attente : elle couvre son échéance, la projection commence
+ *    à l'échéance suivante (`nextScheduledDate`) ;
+ *  - échéance due non préparée (passée, ou dans la fenêtre de préparation de
+ *    30 jours) : première hausse à SA date contractuelle (et non aujourd'hui),
+ *    absorbant les échéances non traitées comme le moteur ;
+ *  - sinon : prochaine échéance du calendrier.
+ */
+export function simulationStartFromProposal(
+  lease: Omit<RevisionScheduleInput, "frequencyMonths">,
+  proposal: Pick<RevisionProposal, "frequencyMonths" | "isDue" | "scheduledDate" | "nextScheduledDate" | "coveredScheduleCount" | "regime"> & {
+    pendingRevision: unknown;
+  },
+): SimulationStart {
+  const schedule: RevisionScheduleInput = {
+    startDate: lease.startDate,
+    entryDate: lease.entryDate ?? null,
+    revisionDateBasis: lease.revisionDateBasis ?? null,
+    revisionCustomMonth: lease.revisionCustomMonth ?? null,
+    revisionCustomDay: lease.revisionCustomDay ?? null,
+    frequencyMonths: proposal.frequencyMonths > 0 ? proposal.frequencyMonths : 12,
+  };
+  const due = !proposal.pendingRevision && proposal.isDue && proposal.scheduledDate;
+  const target = due ? proposal.scheduledDate : (proposal.nextScheduledDate ?? proposal.scheduledDate);
+  const firstScheduleIndex = target ? Math.max(0, getCoveredScheduleIndex(schedule, target)) : 0;
+  const firstStepRevisionCount =
+    due && proposal.regime !== "LOI_1989" ? Math.max(1, proposal.coveredScheduleCount ?? 1) : 1;
+  return { schedule, firstScheduleIndex, firstStepRevisionCount, firstStepDue: Boolean(due) };
+}
+
 export function simulateRentIndexation(input: RentSimulationInput): RentSimulationResult {
   const years = clampSimulationYears(input.years);
   const today = startOfDay(input.now);
@@ -141,12 +208,28 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
   const steps: RentSimulationStep[] = [];
   let rent = input.startRentHT;
   let l145: RentSimulationResult["l145_39"] = null;
-  let date = input.firstRevisionDate;
-  // Échéances déjà passées non traitées : la projection commence au plus tôt aujourd'hui.
-  for (let k = 0; date.getTime() < today.getTime() && k < 200; k++) date = addMonthsClamped(date, freq);
+  const schedule: RevisionScheduleInput = { ...input.schedule, frequencyMonths: freq };
+  let k = Math.max(0, input.firstScheduleIndex);
 
-  for (let k = 0; date.getTime() <= horizonEnd.getTime() && k < 200; k++) {
-    let factor = input.frozen ? 1 : Math.pow(1 + input.annualVariationPct / 100, periodYears);
+  for (let guard = 0; guard < 200; guard++, k++) {
+    const date = getScheduleDate(schedule, k);
+    if (date.getTime() > horizonEnd.getTime()) break;
+    const isFirst = k === Math.max(0, input.firstScheduleIndex);
+    const overdue = date.getTime() < today.getTime();
+    // Échéance passée : seule la première, due et non préparée, est projetée (à sa date
+    // contractuelle) ; les autres échéances passées sont ignorées.
+    if (overdue && !(isFirst && input.firstStepDue)) continue;
+    const revisionCount = isFirst ? Math.max(1, input.firstStepRevisionCount ?? 1) : 1;
+    let factor = input.frozen
+      ? 1
+      : isFixedRate
+        ? fixedRateFactor({
+            ratePct: input.annualVariationPct,
+            revisionCount,
+            frequencyMonths: freq,
+            mode: input.fixedRateMode,
+          })
+        : Math.pow(1 + input.annualVariationPct / 100, periodYears * revisionCount);
     let legalCap: RentSimulationStep["legalCap"] = null;
     let legalCeiling: number | null = null;
     if (!input.frozen && !isFixedRate && input.baseQuarter) {
@@ -155,7 +238,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
         territory: input.territory,
         tenantIsSme: input.tenantIsSme,
       });
-      const maxFactor = cap ? Math.pow(1 + cap.maxAnnualVariationPct / 100, periodYears) : null;
+      const maxFactor = cap ? Math.pow(1 + cap.maxAnnualVariationPct / 100, periodYears * revisionCount) : null;
       legalCeiling = maxFactor;
       if (cap && maxFactor !== null && factor > maxFactor) {
         factor = maxFactor;
@@ -166,7 +249,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
       factor = applyContractualIndexationClauses({
         regime: input.regime,
         factor,
-        revisionCount: 1,
+        revisionCount,
         legalCeiling,
         upOnly: input.indexationUpOnly,
         floorPct: input.indexationFloorPct,
@@ -179,6 +262,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
     if (crosses && thresholdRentHT !== null) l145 = { date, rentHT: rentAfter, thresholdRentHT };
     steps.push({
       date,
+      ...(overdue ? { overdue: true } : {}),
       rentBefore: rent,
       rentAfter,
       variationPct: Math.round((factor - 1) * 10000) / 100,
@@ -187,7 +271,6 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
       crossesL145_39: crosses,
     });
     rent = rentAfter;
-    date = addMonthsClamped(date, freq);
   }
 
   const target = input.uncappedTargetRentHT ?? null;
