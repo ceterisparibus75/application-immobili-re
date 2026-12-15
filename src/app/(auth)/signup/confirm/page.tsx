@@ -120,11 +120,11 @@ function ConfirmForm() {
     return (
       <div className="text-center space-y-4">
         <p className="text-sm text-muted-foreground">Adresse email manquante.</p>
-        <Link href="/signup">
-          <Button className="w-full h-11 rounded-xl font-semibold text-sm">
+        <Button asChild className="w-full h-11 rounded-xl font-semibold text-sm">
+          <Link href="/signup">
             Retour à l&apos;inscription
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
     );
   }
@@ -141,11 +141,11 @@ function ConfirmForm() {
             Votre mot de passe a été défini. Redirection vers la connexion...
           </p>
         </div>
-        <Link href="/login">
-          <Button className="w-full h-11 rounded-xl font-semibold text-sm mt-2">
+        <Button asChild className="w-full h-11 rounded-xl font-semibold text-sm mt-2">
+          <Link href="/login">
             Se connecter maintenant
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
     );
   }
