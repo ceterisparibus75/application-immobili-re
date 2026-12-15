@@ -4,6 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import type { ActionResult } from "@/actions/society";
 import {
+  INVOICE_REMAINING_DUE_SELECT,
+  invoiceRemainingDue,
+  UNPAID_EPSILON,
+  unpaidInvoiceWhere,
+} from "@/lib/invoice-unpaid";
+import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
@@ -57,7 +63,7 @@ export async function getHealthChecks(
       leasesIndexIncomplete,
       draftsOld,
       overduePastEndDate,
-      overdueInvoicesLong,
+      overdueInvoiceCandidates,
       failedProofs,
       tenantsWithoutEmail,
       societyProfileMissing,
@@ -118,23 +124,22 @@ export async function getHealthChecks(
         take: 20,
       }),
 
-      // 4. Factures envoyées mais impayées depuis > 90 jours
+      // 4. Factures impayées échues depuis plus de 90 jours — règle unique
+      // (src/lib/invoice-unpaid.ts) : candidates filtrées en base, reste dû
+      // (paiements + avoirs émis) vérifié après chargement. Pas de `take` :
+      // le nombre affiché porte sur toutes les factures concernées.
       prisma.invoice.findMany({
-        where: {
-          societyId,
-          sentAt: { not: null, lt: ninetyDaysAgo },
-          invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-          status: { in: ["EN_RETARD", "RELANCEE", "PARTIELLEMENT_PAYE", "LITIGIEUX"] },
-        },
+        where: unpaidInvoiceWhere({ societyId, overdueAt: ninetyDaysAgo }),
         select: {
+          ...INVOICE_REMAINING_DUE_SELECT,
           id: true,
           invoiceNumber: true,
-          totalTTC: true,
+          invoiceType: true,
+          status: true,
           dueDate: true,
           tenant: { select: { companyName: true, firstName: true, lastName: true } },
         },
         orderBy: { dueDate: "asc" },
-        take: 20,
       }),
 
       // 5. Preuves d'envoi en échec ou bounced non traitées depuis > 24h
@@ -220,6 +225,11 @@ export async function getHealthChecks(
       }),
     ]);
 
+    // Reste dû côté locataire (TTC − paiements − avoirs émis), comme les relances.
+    const overdueInvoicesLong = overdueInvoiceCandidates
+      .map((invoice) => ({ ...invoice, remainingDue: invoiceRemainingDue(invoice, { basis: "locataire" }) }))
+      .filter((invoice) => invoice.remainingDue > UNPAID_EPSILON);
+
     const tenantLabel = (t: { companyName?: string | null; firstName?: string | null; lastName?: string | null }) => {
       return t.companyName || `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim() || "—";
     };
@@ -285,14 +295,14 @@ export async function getHealthChecks(
         key: "invoices-overdue-long",
         category: "compta",
         severity: "critical",
-        title: `${overdueInvoicesLong.length} facture(s) impayée(s) depuis > 90 jours`,
+        title: `${overdueInvoicesLong.length} facture(s) impayée(s) échue(s) depuis plus de 90 jours`,
         description:
-          "Ces factures sont émises depuis plus de 90 jours et non soldées. Envisagez la mise en demeure ou le passage en LITIGIEUX / IRRECOUVRABLE.",
+          "L'échéance de ces factures est dépassée de plus de 90 jours et un reste dû subsiste après paiements et avoirs. Envisagez la mise en demeure ou le passage en litige / irrécouvrable.",
         count: overdueInvoicesLong.length,
         actionHref: "/facturation?tab=relances",
         actionLabel: "Ouvrir les relances",
         preview: overdueInvoicesLong.slice(0, 5).map(
-          (i) => `${i.invoiceNumber ?? i.id} — ${tenantLabel(i.tenant)} — ${i.totalTTC.toFixed(2)} €`
+          (i) => `${i.invoiceNumber ?? i.id} — ${tenantLabel(i.tenant)} — reste dû ${i.remainingDue.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
         ),
       });
     }

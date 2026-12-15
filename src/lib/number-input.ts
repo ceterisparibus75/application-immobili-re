@@ -23,6 +23,20 @@ export function parseNumberInput(raw: string | number | null | undefined): numbe
   return Number(normalized);
 }
 
+/**
+ * Borne affichée dans un message au format français : virgule décimale
+ * (« 0,01 ») et séparateur de milliers à partir de 10 000 seulement
+ * (« 12 500 », mais « 1800 » pour une année).
+ */
+export function formatNumberBound(value: number | bigint): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  return new Intl.NumberFormat("fr-FR", {
+    maximumFractionDigits: 20,
+    useGrouping: Math.abs(n) >= 10_000,
+  }).format(n);
+}
+
 export interface NumberFieldRule {
   /** Identifiant du champ (attribut `id`), pour `aria-invalid` et le focus. */
   id: string;
@@ -53,10 +67,10 @@ export function checkNumberField(rule: NumberFieldRule): NumberFieldError | null
     return { id: rule.id, message: `${rule.label} : saisissez un nombre entier.` };
   }
   if (rule.min !== undefined && value < rule.min) {
-    return { id: rule.id, message: `${rule.label} : la valeur doit être au moins ${rule.min}.` };
+    return { id: rule.id, message: `${rule.label} : la valeur doit être au moins ${formatNumberBound(rule.min)}.` };
   }
   if (rule.max !== undefined && value > rule.max) {
-    return { id: rule.id, message: `${rule.label} : la valeur doit être au plus ${rule.max}.` };
+    return { id: rule.id, message: `${rule.label} : la valeur doit être au plus ${formatNumberBound(rule.max)}.` };
   }
   return null;
 }
