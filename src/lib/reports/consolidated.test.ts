@@ -1,5 +1,79 @@
-import { describe, it, expect, vi } from "vitest";
-import { getReportLabel, getFrequencyLabel, computeNextRunAt, computeReportYear } from "./consolidated";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { PDFDocument } from "pdf-lib";
+
+const { generateReport, reportError } = vi.hoisted(() => ({ generateReport: vi.fn(), reportError: vi.fn() }));
+vi.mock("./index", () => ({ generateReport }));
+vi.mock("@/lib/non-blocking-log", () => ({ reportError, logNonBlocking: vi.fn() }));
+
+import {
+  getReportLabel,
+  getFrequencyLabel,
+  computeNextRunAt,
+  computeReportYear,
+  generateConsolidatedReport,
+} from "./consolidated";
+
+async function onePagePdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.addPage();
+  return doc.save();
+}
+
+describe("generateConsolidatedReport (A71)", () => {
+  beforeEach(() => {
+    generateReport.mockReset();
+    reportError.mockReset();
+  });
+
+  it("retourne les sections incluses et celles en échec", async () => {
+    const pdf = await onePagePdf();
+    generateReport.mockImplementation(async ({ type }: { type: string }) => {
+      if (type === "ETAT_IMPAYES") return Promise.reject(new Error("requête impossible"));
+      return { buffer: pdf, filename: "x.pdf", contentType: "application/pdf" };
+    });
+
+    const result = await generateConsolidatedReport("soc-1", ["SITUATION_LOCATIVE", "ETAT_IMPAYES"], 2026);
+
+    expect(result.includedTypes).toEqual(["SITUATION_LOCATIVE"]);
+    expect(result.failedTypes).toEqual(["ETAT_IMPAYES"]);
+    expect(reportError).toHaveBeenCalledWith(
+      "reports/consolidated.section-failed",
+      expect.any(Error),
+      expect.objectContaining({ type: "ETAT_IMPAYES" })
+    );
+  });
+
+  it("lève si toutes les sections échouent (aucun envoi)", async () => {
+    generateReport.mockImplementation(() => Promise.reject(new Error("indisponible")));
+    await expect(generateConsolidatedReport("soc-1", ["SITUATION_LOCATIVE", "ETAT_IMPAYES"], 2026)).rejects.toThrow(
+      "Aucune section du rapport n'a pu être générée (Situation locative, État des impayés)"
+    );
+  });
+});
+
+describe("computeNextRunAt — fin de mois (A72)", () => {
+  const endOfJanuary = new Date(2026, 0, 31, 9, 0, 0); // 31/01/2026
+
+  it("MENSUEL depuis le 31/01 → 01/02, jamais 01/03", () => {
+    const next = computeNextRunAt("MENSUEL", endOfJanuary);
+    expect([next.getFullYear(), next.getMonth(), next.getDate(), next.getHours()]).toEqual([2026, 1, 1, 8]);
+  });
+
+  it("TRIMESTRIEL depuis le 31/01 → 01/04, jamais 01/05", () => {
+    const next = computeNextRunAt("TRIMESTRIEL", endOfJanuary);
+    expect([next.getMonth(), next.getDate()]).toEqual([3, 1]);
+  });
+
+  it("SEMESTRIEL depuis le 31/08 → 01/01 de l'année suivante", () => {
+    const next = computeNextRunAt("SEMESTRIEL", new Date(2026, 7, 31));
+    expect([next.getFullYear(), next.getMonth(), next.getDate()]).toEqual([2027, 0, 1]);
+  });
+
+  it("ANNUEL depuis le 31/12 → 01/01 suivant", () => {
+    const next = computeNextRunAt("ANNUEL", new Date(2026, 11, 31));
+    expect([next.getFullYear(), next.getMonth(), next.getDate()]).toEqual([2027, 0, 1]);
+  });
+});
 
 describe("getReportLabel", () => {
   it("retourne le label connu pour SITUATION_LOCATIVE", () => {

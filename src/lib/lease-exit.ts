@@ -299,3 +299,103 @@ export function computeFinalStatement(input: FinalStatementInput): FinalStatemen
 
 /** Titre de l'événement juridique « sortie » (porte l'échéance de restitution du dépôt). */
 export const EXIT_EVENT_TITLE = "Sortie du locataire";
+
+/** Tolérance d'arrondi pour considérer un reste à restituer comme nul. */
+export const DEPOSIT_SETTLEMENT_EPSILON = 0.005;
+
+export type DepositMovementLike = {
+  id: string;
+  type: string;
+  amount: number;
+  reason?: string | null;
+  createdAt: Date;
+};
+
+export type DepositSettlement = {
+  depositHeld: number;
+  /** Restitutions triées par date (la plus ancienne d'abord). */
+  refunds: DepositMovementLike[];
+  /** Vrai seulement si au moins une restitution a été versée et que le reste à restituer est nul. */
+  settled: boolean;
+  /** Date de la restitution qui solde le dépôt (null si non soldé). */
+  settledAt: Date | null;
+  latePenalty: { monthsLate: number; amount: number };
+  statement: FinalStatement;
+  /** Restitution en retard : échéance dépassée et reste à restituer non nul. */
+  overdue: boolean;
+};
+
+/**
+ * État du dépôt de garantie, recalculé à partir des mouvements (A27, 17/12/2026).
+ *
+ * Le dépôt n'est soldé que si le reste à restituer est nul : le type des mouvements
+ * (RESTITUTION_TOTALE) ne fait jamais foi, car la suppression d'une restitution antérieure
+ * rouvre le reste dû. La majoration de retard court jusqu'à la dernière restitution si
+ * celle-ci solde le dépôt, sinon jusqu'à `now`.
+ */
+export function computeDepositSettlement(params: {
+  leaseType: string;
+  monthlyRentHT: number;
+  depositAmount: number;
+  movements: DepositMovementLike[];
+  depositRefundDueDate: Date | null;
+  tenantBalance: number;
+  draftInvoicesTTC: number;
+  now: Date;
+}): DepositSettlement {
+  const { movements } = params;
+  const sum = (types: string[]) => movements.filter((m) => types.includes(m.type)).reduce((s, m) => s + m.amount, 0);
+  const received = sum(["ENCAISSEMENT"]);
+  const depositHeld = received > 0 ? received : params.depositAmount;
+  const refunds = movements
+    .filter((m) => m.type === "RESTITUTION_PARTIELLE" || m.type === "RESTITUTION_TOTALE")
+    .slice()
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const retentions = movements.filter((m) => m.type === "RETENUE").map((m) => ({ reason: m.reason ?? "", amount: m.amount }));
+  const refundsPaid = sum(["RESTITUTION_PARTIELLE", "RESTITUTION_TOTALE"]);
+
+  const penaltyAt = (referenceDate: Date) =>
+    params.depositRefundDueDate && depositHeld > 0
+      ? computeDepositLatePenalty({
+          leaseType: params.leaseType,
+          monthlyRentHT: params.monthlyRentHT,
+          dueDate: params.depositRefundDueDate,
+          referenceDate,
+        })
+      : { monthsLate: 0, amount: 0 };
+  const statementWith = (latePenalty: number) =>
+    computeFinalStatement({
+      depositHeld,
+      retentions,
+      tenantBalance: params.tenantBalance,
+      draftInvoicesTTC: params.draftInvoicesTTC,
+      refundsPaid,
+      latePenalty,
+    });
+
+  const lastRefund = refunds.length > 0 ? refunds[refunds.length - 1] : null;
+  if (lastRefund) {
+    const penaltyAtLast = penaltyAt(lastRefund.createdAt);
+    const statementAtLast = statementWith(penaltyAtLast.amount);
+    if (statementAtLast.remainingToRefund <= DEPOSIT_SETTLEMENT_EPSILON) {
+      return {
+        depositHeld,
+        refunds,
+        settled: true,
+        settledAt: lastRefund.createdAt,
+        latePenalty: penaltyAtLast,
+        statement: statementAtLast,
+        overdue: false,
+      };
+    }
+  }
+
+  const latePenalty = penaltyAt(params.now);
+  const statement = statementWith(latePenalty.amount);
+  const overdue = Boolean(
+    params.depositRefundDueDate &&
+      statement.remainingToRefund > DEPOSIT_SETTLEMENT_EPSILON &&
+      toUtcDay(params.now).getTime() > toUtcDay(params.depositRefundDueDate).getTime(),
+  );
+  return { depositHeld, refunds, settled: false, settledAt: null, latePenalty, statement, overdue };
+}

@@ -183,6 +183,9 @@ export default function FacturationPage() {
         <InfoBox type="info">
           Depuis l'onglet <strong>Relances</strong> du module Facturation, vous visualisez les factures concernées et ouvrez le module dédié. Vous pouvez aussi envoyer des relances manuellement à tout moment depuis la page <strong>Relances</strong>.
         </InfoBox>
+        <InfoBox type="warning">
+          Une relance n'est comptée comme envoyée que si le courriel est réellement parti. Si l'envoi échoue, ou si le locataire n'a pas d'adresse électronique, la relance apparaît « non envoyée » dans l'historique, la facture garde son statut et le même niveau est retenté le lundi suivant : le niveau supérieur n'est jamais envoyé à la place. Renseignez l'adresse du locataire pour débloquer la relance.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="quittances" title="Quittances de loyer">

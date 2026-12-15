@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
-const { sendInsuranceReminderEmail } = vi.hoisted(() => ({
-  sendInsuranceReminderEmail: vi.fn().mockResolvedValue(undefined),
+const { sendInsuranceReminderEmail, sendInsuranceExpiryEmail, reportError } = vi.hoisted(() => ({
+  sendInsuranceReminderEmail: vi.fn(),
+  sendInsuranceExpiryEmail: vi.fn(),
+  reportError: vi.fn(),
 }));
 
-vi.mock("@/lib/email", () => ({ sendInsuranceReminderEmail }));
+vi.mock("@/lib/email", () => ({ sendInsuranceReminderEmail, sendInsuranceExpiryEmail }));
+vi.mock("@/lib/non-blocking-log", () => ({ reportError, logNonBlocking: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
@@ -16,6 +19,8 @@ beforeEach(() => {
   process.env.AUTH_URL = "https://app.test";
   prismaMock.tenant.findMany.mockResolvedValue([]);
   prismaMock.tenant.update.mockResolvedValue({} as never);
+  sendInsuranceReminderEmail.mockResolvedValue({ success: true, emailId: "re_1" });
+  sendInsuranceExpiryEmail.mockResolvedValue({ success: true, emailId: "re_2" });
 });
 
 describe("GET /api/cron/insurance-reminder", () => {
@@ -39,7 +44,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, sent: 0 });
+    expect(body).toEqual({ success: true, sent: 0, failed: 0 });
     expect(sendInsuranceReminderEmail).not.toHaveBeenCalled();
   });
 
@@ -63,7 +68,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, sent: 1 });
+    expect(body).toEqual({ success: true, sent: 1, failed: 0 });
     expect(sendInsuranceReminderEmail).toHaveBeenCalledWith({
       to: "tenant@test.com",
       tenantName: "Marie Dupont",
@@ -107,5 +112,35 @@ describe("GET /api/cron/insurance-reminder", () => {
       }) as never
     );
     expect(response.status).toBe(500);
+  });
+
+  it("A68 — deux refus de la messagerie : rien déclaré envoyé, aucune date de relance enregistrée", async () => {
+    const now = Date.now();
+    // Cas 1 : assurance manquante ; cas 2 : assurance qui expire dans 20 jours.
+    prismaMock.tenant.findMany
+      .mockResolvedValueOnce([
+        { id: "ten-1", email: "a@test.fr", entityType: "PERSONNE_PHYSIQUE", firstName: "Ana", lastName: "Roy", companyName: null, society: { name: "SCI A" } },
+      ] as never)
+      .mockResolvedValueOnce([
+        {
+          id: "ten-2", email: "b@test.fr", entityType: "PERSONNE_PHYSIQUE", firstName: "Bea", lastName: "Lin", companyName: null,
+          insuranceExpiresAt: new Date(now + 20 * 24 * 3600 * 1000), society: { name: "SCI B" },
+        },
+      ] as never);
+    sendInsuranceReminderEmail.mockResolvedValue({ success: false, error: "Adresse refusée" });
+    sendInsuranceExpiryEmail.mockResolvedValue({ success: false, error: "Quota dépassé" });
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/insurance-reminder", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+
+    expect(body).toEqual({ success: true, sent: 0, failed: 2 });
+    expect(sendInsuranceReminderEmail).toHaveBeenCalledOnce();
+    expect(sendInsuranceExpiryEmail).toHaveBeenCalledOnce();
+    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+    expect(reportError).toHaveBeenCalledTimes(2);
   });
 });

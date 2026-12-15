@@ -132,7 +132,7 @@ export default function DashboardPage() {
           <li><strong>Rapport de valorisation</strong> : évolution de la valeur du patrimoine</li>
         </ul>
         <p>
-          Les rapports sont exportables en <strong>PDF</strong> ou <strong>Excel</strong>. Vous pouvez aussi planifier l'envoi automatique de rapports par email.
+          Les rapports sont exportables en <strong>PDF</strong> ou <strong>Excel</strong>. Vous pouvez aussi planifier l'envoi automatique de rapports par email : l'envoi a lieu le 1er jour de chaque période (mois, trimestre, semestre ou année). Si une section n'a pas pu être générée, le courriel le signale ; si aucun destinataire n'a reçu le rapport, il est renvoyé au passage suivant.
         </p>
         <InfoBox type="tip">
           Le champ email du profil propriétaire permet de recevoir automatiquement les rapports programmés. Configurez-le dans la vue Propriétaire &gt; Profil.
