@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { prismaMock } from "@/test/mocks/prisma";
 
-const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn().mockResolvedValue(undefined) }));
+const { sendMail, reportError } = vi.hoisted(() => ({
+  sendMail: vi.fn().mockResolvedValue({ success: true }),
+  reportError: vi.fn(),
+}));
 vi.mock("@/lib/email", () => ({ sendMail }));
+vi.mock("@/lib/non-blocking-log", () => ({ reportError, logNonBlocking: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
@@ -50,5 +54,39 @@ describe("GET /api/cron/document-alerts", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.sent).toBe(0);
+  });
+
+  it("A69 — un échec d'envoi n'est pas compté comme envoyé", async () => {
+    prismaMock.document.findMany.mockResolvedValue([
+      {
+        id: "doc-1",
+        societyId: "soc-1",
+        fileName: "Assurance PNO.pdf",
+        expiresAt: new Date(Date.now() + 10 * 24 * 3600 * 1000),
+        society: { id: "soc-1", name: "SCI Test" },
+        building: { name: "Résidence A" },
+      },
+    ] as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([
+      { userId: "u-1", user: { email: "gestion@test.fr", firstName: "Léa" } },
+      { userId: "u-2", user: { email: "admin@test.fr", firstName: "Max" } },
+    ] as never);
+    sendMail
+      .mockResolvedValueOnce({ success: false, error: "Adresse rejetée" })
+      .mockResolvedValueOnce({ success: true, emailId: "re_9" });
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/document-alerts", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never,
+    );
+    const body = await response.json();
+
+    expect(body).toEqual({ sent: 1, failed: 1, documentsFound: 1 });
+    expect(reportError).toHaveBeenCalledWith(
+      "cron/document-alerts.send-failed",
+      expect.any(Error),
+      expect.objectContaining({ societyId: "soc-1", userId: "u-1" }),
+    );
   });
 });

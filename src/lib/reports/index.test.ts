@@ -230,7 +230,7 @@ describe("generateConsolidatedReport", () => {
 
     await expect(
       generateConsolidatedReport("society-1", ["SITUATION_LOCATIVE", "BALANCE_AGEE"])
-    ).rejects.toThrow("Aucun rapport n'a pu être généré");
+    ).rejects.toThrow("Aucune section du rapport n'a pu être générée (Situation locative, Balance âgée & impayés)");
   });
 
   it("ignore les rapports Excel avant de fusionner le consolidé PDF", async () => {
