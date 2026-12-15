@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import type { EmailDeliveryProofContext } from "@/lib/email-delivery-proof";
 import { createEmailDeliveryProof } from "@/lib/email-delivery-proof";
+import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
 
@@ -1345,7 +1346,7 @@ export async function sendDailyDigestEmail(params: DailyDigestEmailParams): Prom
 
   const failureAlert = params.totals.emailDeliveryIssues > 0
     ? infoBox(
-        `<strong>${params.totals.emailDeliveryIssues}</strong> email${params.totals.emailDeliveryIssues > 1 ? "s" : ""} n'${params.totals.emailDeliveryIssues > 1 ? "ont" : "a"} pas pu être livré${params.totals.emailDeliveryIssues > 1 ? "s" : ""}. Vérifiez les adresses destinataires. <a href="${SITE_URL}/documents/preuves-envoi?status=BOUNCED" style="color:${BRAND.deep};">Voir les preuves en échec →</a>`,
+        `<strong>${params.totals.emailDeliveryIssues}</strong> email${params.totals.emailDeliveryIssues > 1 ? "s" : ""} n'${params.totals.emailDeliveryIssues > 1 ? "ont" : "a"} pas pu être livré${params.totals.emailDeliveryIssues > 1 ? "s" : ""}. Vérifiez les adresses destinataires. <a href="${SITE_URL}/documents/preuves-envoi?status=${DELIVERY_FAILURE_STATUSES.join(",")}" style="color:${BRAND.deep};">Voir les preuves en échec →</a>`,
         "warning"
       )
     : "";
