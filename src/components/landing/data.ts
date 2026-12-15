@@ -23,8 +23,9 @@ export const SITE_URL = PUBLIC_SITE_URL;
 
 /* ─── Types ─────────────────────────────────────────────────────────── */
 
-export interface Stat {
-  value: string;
+/** Atout affiché sous la maquette de l'accueil (icône + libellé, pas un chiffre). */
+export interface Asset {
+  icon: ElementType;
   label: string;
 }
 
@@ -72,11 +73,11 @@ export interface Faq {
 
 /* ─── Data ──────────────────────────────────────────────────────────── */
 
-export const stats: Stat[] = [
-  { value: "20-300 lots", label: "cible portefeuille idéale" },
-  { value: "Multi-sociétés", label: "SCI, holdings et entités dédiées" },
-  { value: "Export FEC", label: "comptabilité prête pour l\u2019expert-comptable" },
-  { value: "Banque", label: "rapprochement et trésorerie" },
+export const assets: Asset[] = [
+  { icon: Building2, label: "Conçu pour les portefeuilles de 20 à 300 lots" },
+  { icon: Building, label: "Multi-sociétés : SCI, holdings et entités dédiées" },
+  { icon: FileText, label: "Export FEC prêt pour l\u2019expert-comptable" },
+  { icon: Banknote, label: "Rapprochement bancaire et trésorerie" },
 ];
 
 export const features: Feature[] = [
@@ -296,6 +297,46 @@ export const faqs: Faq[] = [
   {
     q: "À partir de quand MyGestia est-il pertinent ?",
     a: "Pour un seul logement, un outil bailleur léger peut suffire. MyGestia vise surtout les SCI, holdings, foncières privées et gestionnaires qui doivent consolider plusieurs lots, sociétés, flux bancaires et obligations comptables.",
+  },
+];
+
+/** Questions de la page /pricing (affichées en H3 et reprises dans son JSON-LD FAQPage). */
+export const pricingFaqs: Faq[] = [
+  {
+    q: "Puis-je changer d'offre à tout moment ?",
+    a: "Oui. Le passage à une offre supérieure est immédiat, avec un calcul au prorata. Le passage à une offre inférieure prend effet à la fin de la période en cours.",
+  },
+  {
+    q: "L'essai gratuit est-il vraiment sans engagement ?",
+    a: "Oui. Aucune carte bancaire n'est requise pour commencer. Vous pouvez annuler à tout moment pendant les 14 jours d'essai.",
+  },
+  {
+    q: "Mes données sont-elles en sécurité ?",
+    a: "Absolument. Chiffrement AES-256 pour les données sensibles, données hébergées dans l'Union européenne, journal d'audit complet et conformité RGPD.",
+  },
+  {
+    q: "Que se passe-t-il si je dépasse les limites de mon plan ?",
+    a: "Vous serez invité à passer au plan supérieur. Vos données existantes ne seront jamais supprimées.",
+  },
+  {
+    q: "Que comprend l'essai gratuit ?",
+    a: "Pendant 14 jours, vous accédez à toutes les fonctionnalités de votre plan sans restriction. Aucune carte bancaire n'est requise. À la fin de l'essai, choisissez de vous abonner ou vos données seront conservées 30 jours.",
+  },
+  {
+    q: "Quelles fonctionnalités sont réservées au plan Enterprise ?",
+    a: "Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot conversationnel, génération de courriers, prédiction des impayés), signature électronique, import documentaire assisté par IA, accès API et intégrations, et un support dédié. La facturation électronique B2B 2026 est en cours d'intégration.",
+  },
+  {
+    q: "Puis-je importer mes données existantes ?",
+    a: "Oui. Vous pouvez commencer par un compte démo, importer un bail PDF avec vérification assistée par IA, puis compléter progressivement immeubles, lots, locataires, soldes et comptes bancaires.",
+  },
+  {
+    q: "À partir de quand MyGestia est-il pertinent ?",
+    a: "Pour un seul logement, un outil bailleur léger peut suffire. MyGestia vise surtout les portefeuilles multi-lots, SCI, holdings, foncières privées et équipes qui doivent consolider location, banque, comptabilité et reporting.",
+  },
+  {
+    q: "Comment fonctionne l'assistant IA ?",
+    a: "L'assistant IA (plan Enterprise) comprend un chatbot conversationnel pour répondre à vos questions, la génération automatique de courriers professionnels et la prédiction des risques d'impayés basée sur l'historique de paiement.",
   },
 ];
 

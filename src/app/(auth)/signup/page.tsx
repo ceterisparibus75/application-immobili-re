@@ -161,6 +161,7 @@ function SignupForm() {
   return (
     <>
       <div className="mb-6 text-center">
+        <h1 className="mb-3 text-xl font-bold text-[var(--color-brand-deep)]">Créer votre compte MyGestia</h1>
         <span className="inline-block bg-primary/10 text-primary text-xs font-semibold px-3 py-1 rounded-full">
           {planLabel}
         </span>

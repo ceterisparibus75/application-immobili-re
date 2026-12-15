@@ -115,8 +115,11 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}>
-      <LoginForm />
-    </Suspense>
+    <>
+      <h1 className="mb-6 text-center text-xl font-bold text-[var(--color-brand-deep)]">Connexion à MyGestia</h1>
+      <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}>
+        <LoginForm />
+      </Suspense>
+    </>
   );
 }

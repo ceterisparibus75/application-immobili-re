@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Shield, ArrowRight, TrendingUp, CheckCircle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { stats } from "./data";
+import { assets } from "./data";
 
 function DashboardMockup() {
   return (
@@ -153,17 +153,18 @@ export function Hero() {
         {/* Mockup dashboard */}
         <DashboardMockup />
 
-        {/* Stats */}
-        <div className="mt-12 max-w-4xl mx-auto">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 bg-white border border-border/60 rounded-xl p-8 shadow-brand">
-            {stats.map((stat) => (
-              <div key={stat.label} className="text-center">
-                <p className="text-3xl sm:text-4xl font-bold text-brand-gradient">{stat.value}</p>
-                <p className="text-sm text-muted-foreground mt-1">{stat.label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
+        {/* Atouts : ligne de taille normale (icône + libellé), pas des chiffres */}
+        <ul className="mt-12 max-w-5xl mx-auto grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {assets.map(({ icon: Icon, label }) => (
+            <li
+              key={label}
+              className="flex items-center gap-3 rounded-lg border border-border/60 bg-white px-4 py-3 text-sm font-medium text-[var(--color-brand-deep)] shadow-brand"
+            >
+              <Icon className="h-5 w-5 shrink-0 text-[var(--color-brand-cyan)]" aria-hidden="true" />
+              <span>{label}</span>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );
