@@ -4,10 +4,13 @@
 
 ## Profil pilote recherché
 
-- **1 propriétaire** (idéalement MTG Holding/SCI) avec **3 à 10 lots** actifs
-- Mix bail commercial + bail habitation pour couvrir les deux régimes
-- Au moins **1 démembrement** déjà en place (test L1-L4)
-- Au moins **1 compte bancaire** connecté (Qonto, Powens ou GoCardless)
+Pilote de **janvier 2027** (décisions du propriétaire du 15/12/2026) : **3 à 5 pilotes au total**, en deux groupes (détail : « Recrutement et campagne » ci-dessous).
+
+- **Groupe prioritaire — grands patrimoines multi-sociétés** (offre Enterprise) : plusieurs sociétés (SCI, SARL, SAS, holdings, entités dédiées), consolidation au niveau du propriétaire.
+- **Second groupe — SCI de 3 à 20 lots** (offre Starter).
+- Idéalement un mix bail commercial + bail habitation pour couvrir les deux régimes
+- Si possible **1 démembrement** déjà en place (test L1-L4)
+- Au moins **1 compte bancaire** connecté (Qonto, Powens ou GoCardless) — groupe Enterprise (la connexion bancaire et le rapprochement ne font pas partie de l'offre Starter)
 - Engagement à utiliser mygestia **comme outil principal** sur 30j (pas en parallèle d'un autre)
 
 ## Critères de go (à valider sur le pilote)
@@ -87,3 +90,45 @@ Tous les vendredis, exporter :
 - ✅ **Go** : tous critères de go validés, < 3 P1 ouverts, 0 P0
 - 🟡 **Go conditionnel** : 1-2 P1 ouverts mais workaround acceptable + plan de fix < 7j
 - ❌ **No-go** : 1 critère no-go déclenché → prolonger pilote +30j après corrections
+
+## Recrutement et campagne
+
+Décisions du propriétaire du 15/12/2026 pour le pilote de janvier 2027.
+
+### Deux groupes
+
+| Groupe | Cible | Offre testée | Page d'arrivée | Objet du courriel reçu |
+|---|---|---|---|---|
+| **Prioritaire** | Grands patrimoines multi-sociétés | Enterprise (199 € HT/mois) | `https://www.mygestia.immo/pilote` | « Candidature pilote — Entreprise · <nom> » |
+| Second | SCI de 3 à 20 lots | Starter (19 € HT/mois) | `https://www.mygestia.immo/pilote/sci` | « Candidature pilote — SCI · <nom> » |
+
+3 à 5 pilotes au total, France entière, **gratuits pendant le pilote**. Argument principal des annonces : **le gain de temps**.
+
+### Pages d'arrivée
+
+- Une page par groupe, dans le gabarit `<SiteVitrine>` : composant `src/components/landing/pilote-page.tsx`, textes dans `PILOTE_CONTENU` (`src/lib/pilote.ts`), routes `src/app/pilote/page.tsx` et `src/app/pilote/sci/page.tsx`.
+- Chaque page reprend le message de son annonce : pilote gratuit, gain de temps, ce que le pilote obtient, ce qu'on lui demande, déroulé des 30 jours (limité aux fonctions de l'offre du groupe : pas de banque ni de relances pour le groupe SCI, réservées à l'offre Pro et au-delà).
+- Pages de campagne : **noindex**, absentes du sitemap et de `llms.txt`, publiques en chemin exact dans `src/lib/public-routes.ts` (`/pilote`, `/pilote/sci` ; aucun préfixe).
+
+### Formulaire de candidature
+
+- Champs : nom, courriel, téléphone (facultatif), nombre de sociétés, nombre de lots, outil actuel (tableur, autre logiciel, rien), message libre (facultatif), consentement explicite au traitement de la candidature (lien vers la politique de confidentialité).
+- Validation zod `candidaturePiloteSchema` (`src/lib/pilote.ts`) ; action serveur `envoyerCandidaturePilote` (`src/app/pilote/actions.ts`).
+- Même circuit que le formulaire de contact (`src/lib/formulaire-public.ts`) : champ piège, limite de 5 envois par 5 minutes et par adresse IP (compteur `pilote:<ip>`), envoi par Resend au **même destinataire que le contact** (`EMAIL_CONTACT`, sinon `EMAIL_FROM`, sinon `contact@mygestia.immo`), réponse directe au candidat (`replyTo`), courriel HTML + texte avec un champ par ligne.
+- Confirmation à l'écran après envoi (« Candidature bien reçue ») ; message d'erreur clair en cas d'échec (validation, limite d'envoi, refus de Resend), valeurs saisies conservées.
+
+### Mesure des annonces (UTM)
+
+- Les annonces pointent vers la page de leur groupe avec `utm_source`, `utm_campaign` et `utm_term` (ex. `https://www.mygestia.immo/pilote?utm_source=linkedin&utm_campaign=pilote-2027-entreprise&utm_term=fonciere`).
+- Ces trois paramètres sont lus par la page (`lireUtm`), transmis en champs cachés et repris dans le courriel de candidature (lignes « Source », « Campagne », « Terme ») : coût par candidature = dépense de la campagne ÷ candidatures reçues portant cette campagne.
+
+### Engagement demandé au pilote
+
+- Utiliser MyGestia comme outil principal pendant les 30 jours.
+- **Trois points d'étape de 30 minutes : J+7, J+15 et J+30** (ils alimentent le reporting hebdomadaire et la décision go/no-go).
+- **Un témoignage public s'il est satisfait** ; aucun nom publié sans **accord écrit préalable**.
+
+### Après le pilote
+
+- **Tarif préférentiel garanti à l'issue du pilote** (aucun pourcentage annoncé sur le site ni dans les annonces tant que le propriétaire ne l'a pas fixé).
+
