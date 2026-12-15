@@ -188,7 +188,7 @@ curl -X GET https://app.mygestia.immo/api/cron/<nom-du-job> \
 - [ ] Vérifier que l'application répond sur l'URL de production
 - [ ] Vérifier les logs Sentry pour nouvelles erreurs
 - [ ] Confirmer que les crons sont actifs (Vercel → Cron Jobs)
-- [ ] Vérifier que les webhooks Stripe, DocuSign, GoCardless reçoivent des événements
+- [ ] Vérifier que les webhooks Stripe, DocuSign, GoCardless reçoivent des événements (DocuSign Connect : option « Include Custom Fields » cochée, pour rattacher une enveloppe dont l'identifiant n'a pas été enregistré)
 - [ ] Tester la connexion d'un utilisateur réel
 - [ ] Vérifier qu'une facture peut être générée et envoyée
 - [ ] Confirmer l'absence d'alertes dans le tableau de bord abonnements

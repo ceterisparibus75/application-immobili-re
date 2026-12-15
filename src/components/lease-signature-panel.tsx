@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES } from "@/lib/labels/signature-status";
 import { statusDisplay } from "@/lib/labels/status-tone";
@@ -11,8 +13,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { PenLine, Send, CheckCircle2, XCircle, Clock, Ban } from "lucide-react";
+import { PenLine, Send, CheckCircle2, XCircle, Clock, Ban, AlertTriangle, Download, Loader2, FileCheck2 } from "lucide-react";
 import { SignatureRequestDialog } from "@/components/signature-request-dialog";
+import { retrieveSignedDocument } from "@/actions/signature";
 
 type SignatureRequest = {
   id: string;
@@ -24,10 +27,16 @@ type SignatureRequest = {
   signedAt?: string | null;
   declinedAt?: string | null;
   voidedAt?: string | null;
+  sendError?: string | null;
+  signedDocumentId?: string | null;
+  signedDocumentUrl?: string | null;
+  signedDocumentError?: string | null;
 };
 
 /** Icône par statut ; libellé et couleur viennent de src/lib/labels/signature-status.ts. */
 const STATUS_ICONS: Record<string, React.ElementType> = {
+  CREATING: Loader2,
+  FAILED: AlertTriangle,
   SENT: Send,
   DELIVERED: Clock,
   COMPLETED: CheckCircle2,
@@ -47,10 +56,27 @@ export function LeaseSignaturePanel({
   societyId: string;
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
+  const router = useRouter();
+  const [retrievingId, setRetrievingId] = useState<string | null>(null);
+  const [, startTransition] = useTransition();
 
   const hasActiveSignature = signatureRequests.some(
-    (sr) => sr.status === "SENT" || sr.status === "DELIVERED"
+    (sr) => sr.status === "CREATING" || sr.status === "SENT" || sr.status === "DELIVERED"
   );
+
+  function handleRetrieve(signatureRequestId: string) {
+    setRetrievingId(signatureRequestId);
+    startTransition(async () => {
+      const result = await retrieveSignedDocument(societyId, signatureRequestId);
+      setRetrievingId(null);
+      if (!result.success) {
+        toast.error(result.error ?? "Récupération impossible");
+        return;
+      }
+      toast.success("Document signé archivé dans les documents du bail");
+      router.refresh();
+    });
+  }
 
   return (
     <Card>
@@ -68,7 +94,10 @@ export function LeaseSignaturePanel({
               documentId={leaseId}
               leaseId={leaseId}
               societyId={societyId}
-              onSuccess={() => setRefreshKey((k) => k + 1)}
+              onSuccess={() => {
+                setRefreshKey((k) => k + 1);
+                router.refresh();
+              }}
               trigger={
                 <Button size="sm" variant="outline">
                   <Send className="mr-2 h-3 w-3" />
@@ -92,21 +121,55 @@ export function LeaseSignaturePanel({
               const { label, tone } = statusDisplay(SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES, sr.status);
               const Icon = STATUS_ICONS[sr.status] ?? Send;
               return (
-                <div
-                  key={sr.id}
-                  className="flex items-center justify-between rounded-lg border p-3"
-                >
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium">{sr.signerName}</p>
-                    <p className="text-xs text-muted-foreground">{sr.signerEmail}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(sr.createdAt).toLocaleDateString("fr-FR")}
-                    </p>
+                <div key={sr.id} className="space-y-2 rounded-lg border p-3">
+                  <div className="flex items-center justify-between">
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium">{sr.signerName}</p>
+                      <p className="text-xs text-muted-foreground">{sr.signerEmail}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(sr.createdAt).toLocaleDateString("fr-FR")}
+                      </p>
+                    </div>
+                    <StatusBadge tone={tone} className="flex items-center gap-1">
+                      <Icon className="h-3 w-3" aria-hidden="true" />
+                      {label}
+                    </StatusBadge>
                   </div>
-                  <StatusBadge tone={tone} className="flex items-center gap-1">
-                    <Icon className="h-3 w-3" aria-hidden="true" />
-                    {label}
-                  </StatusBadge>
+                  {sr.status === "FAILED" && sr.sendError && (
+                    <p className="text-xs text-danger">L&apos;envoi à DocuSign a échoué : renvoyez le document à la signature.</p>
+                  )}
+                  {sr.status === "COMPLETED" && sr.signedDocumentUrl && (
+                    <Button asChild size="sm" variant="outline" className="gap-1.5">
+                      <a href={sr.signedDocumentUrl} target="_blank" rel="noopener noreferrer">
+                        <FileCheck2 className="h-3 w-3" aria-hidden="true" />
+                        Voir le document signé
+                      </a>
+                    </Button>
+                  )}
+                  {sr.status === "COMPLETED" && !sr.signedDocumentId && (
+                    <div className="space-y-1">
+                      <p className="text-xs text-muted-foreground">
+                        {sr.signedDocumentError
+                          ? "Le document signé n'a pas encore pu être récupéré auprès de DocuSign (nouvel essai automatique chaque jour)."
+                          : "Archivage du document signé en cours."}
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5"
+                        disabled={retrievingId === sr.id}
+                        onClick={() => handleRetrieve(sr.id)}
+                      >
+                        {retrievingId === sr.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Download className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        Récupérer le document signé
+                      </Button>
+                    </div>
+                  )}
                 </div>
               );
             })}
