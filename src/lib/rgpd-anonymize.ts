@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { extractSocietyStoragePath } from "@/lib/society-storage";
+import { insuranceStoragePrefix, isTenantInsurancePath } from "@/lib/tenant-insurance";
 
 /**
  * Anonymisation RGPD d'un locataire (droit à l'effacement, purge de conservation).
@@ -14,7 +15,8 @@ import { extractSocietyStoragePath } from "@/lib/society-storage";
  *   personne physique, contacts secondaires, mandataires, accès et liens du
  *   portail, identité des garants, coordonnées bancaires des mandats SEPA,
  *   destinataires et copies HTML des preuves d'envoi, courriels dans le journal
- *   d'audit, documents non comptables et leurs fichiers.
+ *   d'audit, documents non comptables et leurs fichiers, attestations
+ *   d'assurance (dossier `insurance/<tenantId>/`, anciennes comprises).
  * - Conservés (obligations comptables et preuve, 10 ans) : factures, quittances,
  *   baux, avenants, états des lieux, pièces rattachées à une écriture.
  */
@@ -75,16 +77,46 @@ function storagePathsFrom(values: Array<string | null | undefined>, societyId: s
   return [...paths];
 }
 
-async function removeStorageObjects(paths: string[]): Promise<number> {
-  if (paths.length === 0) return 0;
+function storageBucketClient() {
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !supabaseKey) return 0;
+  if (!supabaseUrl || !supabaseKey) return null;
+  return createClient(supabaseUrl, supabaseKey).storage.from(env.SUPABASE_STORAGE_BUCKET ?? "documents");
+}
+
+/**
+ * Attestations d'assurance du locataire (A171, 17/12/2026) : rangées hors préfixe
+ * société, sous `insurance/<tenantId>/`. Le chemin enregistré et TOUT le contenu du
+ * dossier (attestations remplacées avant la suppression au remplacement) sont
+ * effacés ; seuls les fichiers directs de ce dossier sont retenus.
+ */
+async function tenantInsurancePaths(tenantId: string, storedPath: string | null): Promise<string[]> {
+  const paths = new Set<string>();
+  if (isTenantInsurancePath(storedPath, tenantId)) paths.add(storedPath);
+  const bucket = storageBucketClient();
+  if (!bucket) return [...paths];
+  const prefix = insuranceStoragePrefix(tenantId);
   try {
-    const supabase = createClient(supabaseUrl, supabaseKey);
-    const { data, error } = await supabase.storage
-      .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")
-      .remove(paths);
+    const { data, error } = await bucket.list(prefix.slice(0, -1), { limit: 1000 });
+    if (error) {
+      console.error("[rgpd-anonymize] liste des attestations d'assurance impossible", error.message);
+    }
+    for (const object of data ?? []) {
+      const path = `${prefix}${object.name}`;
+      if (isTenantInsurancePath(path, tenantId)) paths.add(path);
+    }
+  } catch (error) {
+    console.error("[rgpd-anonymize] liste des attestations d'assurance impossible", error);
+  }
+  return [...paths];
+}
+
+async function removeStorageObjects(paths: string[]): Promise<number> {
+  if (paths.length === 0) return 0;
+  const bucket = storageBucketClient();
+  if (!bucket) return 0;
+  try {
+    const { data, error } = await bucket.remove(paths);
     if (error) {
       console.error("[rgpd-anonymize] suppression des fichiers échouée", error.message);
       return 0;
@@ -167,7 +199,6 @@ export async function anonymizeTenant(
       tenant.idDocumentUrl,
       isNaturalPerson ? tenant.kbisFileUrl : null,
       tenant.insuranceFileUrl,
-      tenant.insuranceStoragePath,
       ...tenant.guarantees.flatMap((g) => [g.guarantorIdUrl, g.deedFileUrl]),
       ...tenant.documentChecklist.map((d) => d.fileUrl),
       ...deletableDocuments.flatMap((d) => [d.storagePath, d.fileUrl]),
@@ -261,7 +292,10 @@ export async function anonymizeTenant(
     }
   });
 
-  const filesDeleted = await removeStorageObjects(filePaths);
+  const filesDeleted = await removeStorageObjects([
+    ...filePaths,
+    ...(await tenantInsurancePaths(tenant.id, tenant.insuranceStoragePath)),
+  ]);
 
   return {
     tenantId: tenant.id,

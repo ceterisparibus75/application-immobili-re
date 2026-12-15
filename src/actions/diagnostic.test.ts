@@ -265,6 +265,25 @@ describe("diagnostic actions", () => {
     const data = prismaMock.diagnostic.update.mock.calls[0][0].data as Record<string, unknown>;
     expect(data.expiresAt).toBeNull();
   });
+
+  it("A175 — échéance au 01/01/2030 conservée quand seul le résultat est modifié", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.diagnostic.findFirst.mockResolvedValue({
+      id: DIAGNOSTIC_ID,
+      buildingId: BUILDING_ID,
+      expiresAt: new Date("2030-01-01"),
+      result: "Absence d'amiante",
+    } as never);
+
+    const result = await updateDiagnostic(SOCIETY_ID, { id: DIAGNOSTIC_ID, result: "Présence d'amiante (liste A)" });
+
+    expect(result).toEqual({ success: true });
+    const data = prismaMock.diagnostic.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.result).toBe("Présence d'amiante (liste A)");
+    // Clé absente ou undefined : Prisma ne touche pas à la colonne.
+    expect(data.expiresAt).toBeUndefined();
+    expect(data.performedAt).toBeUndefined();
+  });
 });
 
 describe("diagnostic — cloisonnement entre sociétés", () => {

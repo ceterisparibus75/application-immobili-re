@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { sendBankConsentExpiryEmail } from "@/lib/email";
+import { alreadyNotifiedUserIds } from "@/lib/notifications-internal";
 
 // Vercel Pro : budget runtime pour balayer toutes les sociétés sans coupure.
 export const maxDuration = 300;
@@ -130,8 +131,22 @@ export async function GET(req: NextRequest) {
     const accountName = connection.bankAccounts[0]?.accountName ?? "—";
     const renewUrl = `${baseUrl}/banque`;
 
+    // A174 (17/12/2026) : déduplication par destinataire. La notification de la
+    // connexion et du stade (lien propre) marque le destinataire servi : un passage
+    // interrompu avant la mémorisation du stade ne renvoie ni courriel ni
+    // notification à ceux qui les ont déjà reçus, et complète les autres.
+    const notificationLink = `/banque?connexion=${connection.id}&stade=${stage}`;
+    const alreadyServed = await alreadyNotifiedUserIds({
+      societyId: connection.societyId,
+      type: "BANK_CONSENT_EXPIRING",
+      link: notificationLink,
+      since: new Date(connection.expiresAt.getTime() - 16 * 86_400_000),
+      userIds: memberships.map((m) => m.userId),
+    });
+
     let sentCount = 0;
     for (const membership of memberships) {
+      if (alreadyServed.has(membership.userId)) continue;
       const email = membership.user?.email;
       if (!email) continue;
 
@@ -171,7 +186,7 @@ export async function GET(req: NextRequest) {
               stage === "EXPIRED"
                 ? `La synchronisation du compte ${accountName} est stoppée. Renouvelez le consentement PSD2 pour reprendre.`
                 : `Le consentement expire dans ${daysUntil} jour${daysUntil > 1 ? "s" : ""}. Renouvelez-le en un clic depuis la page Banque.`,
-            link: "/banque",
+            link: notificationLink,
           },
         });
       } catch (err) {

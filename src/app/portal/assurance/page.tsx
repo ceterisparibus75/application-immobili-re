@@ -25,7 +25,7 @@ export default async function PortalAssurancePage() {
     where: { id: portal.tenantId, societyId: portal.societyId },
     select: {
       id: true,
-      insuranceFileUrl: true,
+      insuranceStoragePath: true,
       insuranceUploadedAt: true,
       insuranceExpiresAt: true,
       society: { select: { name: true } },
@@ -63,14 +63,19 @@ export default async function PortalAssurancePage() {
                 le {formatDate(tenantWithInsurance.insuranceUploadedAt!)}
               </span>
             </div>
-            {tenantWithInsurance.insuranceExpiresAt && (
+            {tenantWithInsurance.insuranceExpiresAt ? (
               <p className="text-sm text-muted-foreground">
-                Expire le {formatDate(tenantWithInsurance.insuranceExpiresAt)}
+                {tenantWithInsurance.insuranceExpiresAt < new Date() ? "Échue le " : "Expire le "}
+                {formatDate(tenantWithInsurance.insuranceExpiresAt)}
+              </p>
+            ) : (
+              <p className="text-sm text-warning">
+                Échéance à renseigner : déposez à nouveau votre attestation en indiquant sa date d&apos;échéance.
               </p>
             )}
-            {tenantWithInsurance.insuranceFileUrl && (
+            {tenantWithInsurance.insuranceStoragePath && (
               <a
-                href={tenantWithInsurance.insuranceFileUrl}
+                href="/api/portal/insurance-file"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
