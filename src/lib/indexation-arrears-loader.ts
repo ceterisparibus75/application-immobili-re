@@ -6,6 +6,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { getIndicesForType, revisionLeaseSelect, type IndexCache } from "@/lib/rent-revision-loader";
 import { addMonthsClamped, resolveCapTerritory, type RevisionLeaseInput } from "@/lib/rent-revision-proposal";
 import { parisToday } from "@/lib/paris-date";
+import { INVOICE_NOT_EMITTED_STATUSES } from "@/lib/invoice-outstanding";
 import {
   ARREARS_PRESCRIPTION_YEARS,
   computeIndexationArrears,
@@ -54,7 +55,7 @@ export function toArrearsLeaseInput(lease: ArrearsLeaseRecord): ArrearsLeaseInpu
   };
 }
 
-/** Appels de loyer non annulés des baux, depuis le début de la prescription (avec leurs avoirs). */
+/** Appels de loyer émis (ni brouillon ni annulé) des baux, depuis le début de la prescription (avec leurs avoirs). */
 export async function loadArrearsInvoices(
   societyId: string,
   leaseIds: string[],
@@ -70,7 +71,7 @@ export async function loadArrearsInvoices(
         societyId,
         leaseId: { in: leaseIds },
         invoiceType: "APPEL_LOYER",
-        status: { not: "ANNULEE" },
+        status: { notIn: [...INVOICE_NOT_EMITTED_STATUSES] },
         periodStart: { gte: since },
       },
       select: {
@@ -83,7 +84,7 @@ export async function loadArrearsInvoices(
         periodEnd: true,
         lines: rentLineSelect,
         creditNotes: {
-          where: { invoiceType: "AVOIR", status: { not: "ANNULEE" } },
+          where: { invoiceType: "AVOIR", status: { notIn: [...INVOICE_NOT_EMITTED_STATUSES] } },
           select: { status: true, lines: rentLineSelect },
         },
       },

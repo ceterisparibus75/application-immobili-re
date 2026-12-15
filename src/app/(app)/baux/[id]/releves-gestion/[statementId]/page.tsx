@@ -46,6 +46,7 @@ interface VerificationLine {
   expectedAmount: number | null;
   ecart: number | null;
   verificationStatus: "OK" | "ECART" | "INFO" | "ANOMALIE";
+  message?: string;
 }
 
 interface VerificationResult {
@@ -325,6 +326,9 @@ export default async function DetailDecompteGestionPage({
                     <TableRow key={idx}>
                       <TableCell className="pl-5 font-medium">
                         {line.label}
+                        {line.message && (
+                          <p className="text-xs font-normal text-muted-foreground">{line.message}</p>
+                        )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {formatCurrency(line.amount)}

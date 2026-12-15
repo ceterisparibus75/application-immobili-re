@@ -4,6 +4,7 @@ import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
@@ -183,7 +184,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   });
   const activeLeasesForRentPromise = prisma.lease.findMany({
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
-    select: { currentRentHT: true, rentRevisions: rentRevisionsInForceSelect },
+    select: { currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect },
   });
   const recoverableChargesAggPromise = prisma.charge.aggregate({
     where: {
@@ -425,8 +426,12 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
 
   // 10. Baux expirant dans 90j
 
-  // 11. Loyers mensuels HT (baux actifs)
-  const monthlyRentHT = activeLeasesForRent.reduce((s, l) => s + rentInForce(l, now), 0);
+  // 11. Loyers mensuels HT (baux actifs) — loyer par échéance ramené au mois
+  // (règle unique src/lib/lease-periodicity.ts) : un bail trimestriel de 3 000 € compte 1 000 €.
+  const monthlyRentHT = activeLeasesForRent.reduce(
+    (s, l) => s + monthlyEquivalent(rentInForce(l, now), l.paymentFrequency),
+    0,
+  );
 
   // 12. Charges récupérables (12 derniers mois)
   const recoverableCharges = recoverableChargesAgg._sum.amount ?? 0;

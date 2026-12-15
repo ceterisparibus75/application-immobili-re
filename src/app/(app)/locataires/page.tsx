@@ -12,6 +12,7 @@ import type { RiskIndicator, TenantEntityType } from "@/generated/prisma/client"
 import { TenantsDataTable, type TenantGroupBy } from "./_components/tenants-data-table";
 import { LocatairesEmptyState } from "./_components/locataires-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { monthlyEquivalent } from "@/lib/lease-periodicity";
 
 export const metadata = { title: "Gestion des locataires" };
 
@@ -179,7 +180,8 @@ export default async function LocatairesPage({ searchParams }: PageProps) {
       insurance: insuranceStatus(t.insuranceExpiresAt),
       riskVariant: RISK_VARIANTS[t.riskIndicator],
       riskLabel: RISK_LABELS[t.riskIndicator],
-      totalRent: t.leases.reduce((s, l) => s + l.currentRentHT, 0),
+      // Somme des loyers ramenés au mois : un bail trimestriel compte pour le tiers de son échéance.
+      totalRent: t.leases.reduce((s, l) => s + monthlyEquivalent(l.currentRentHT, l.paymentFrequency), 0),
       balance: t.balance,
       location: t.leases.length > 0
         ? t.leases.map((l) => `${l.lot.building.name} — Lot ${l.lot.number}`).join(", ")
