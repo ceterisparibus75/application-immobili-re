@@ -249,7 +249,7 @@ export default function DepannagePage() {
             <ul className="text-sm list-disc pl-5 space-y-1">
               <li>Si l&apos;indice attendu n&apos;est pas encore publié par l&apos;INSEE, il n&apos;est pas disponible dans l&apos;application — c&apos;est normal.</li>
               <li>Consultez directement le site de l&apos;INSEE pour vérifier si l&apos;indice a été publié.</li>
-              <li>Vous pouvez saisir manuellement une valeur d&apos;indice dans <strong>Indices &gt; Ajouter un indice</strong> en attendant la synchronisation automatique.</li>
+              <li>Vous pouvez saisir manuellement une valeur d&apos;indice dans <strong>Révisions &gt; Indices INSEE</strong> en attendant la synchronisation automatique.</li>
             </ul>
           </div>
         </div>

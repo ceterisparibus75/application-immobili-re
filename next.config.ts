@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import path from "path";
 import { withSentryConfig } from "@sentry/nextjs/config";
+import { LEGACY_REVISIONS_REDIRECTS } from "./src/lib/revisions-tabs";
 
 const enableSentryBuildUploads =
   process.env.VERCEL === "1" || process.env.SENTRY_UPLOAD_SOURCE_MAPS === "true";
@@ -59,6 +60,8 @@ const nextConfig: NextConfig = {
         destination: "/login",
         permanent: false,
       },
+      // Écran unique « Révisions » (15/12/2026) : l'ancienne page /indices y mène.
+      ...LEGACY_REVISIONS_REDIRECTS,
     ];
   },
   async headers() {

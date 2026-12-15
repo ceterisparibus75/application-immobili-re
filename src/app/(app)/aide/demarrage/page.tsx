@@ -140,7 +140,7 @@ export default function DemarragePage() {
             <ul className="list-disc space-y-1 pl-5">
               <li><strong>Tableau de bord</strong> : la page d'accueil et ses indicateurs.</li>
               <li><strong>Patrimoine</strong> : vue d'ensemble, immeubles, lots, propriétaires, sociétés, copropriété, saisonnier, évaluations IA.</li>
-              <li><strong>Locatif</strong> : vue d'ensemble, mise en location, locataires, baux (import PDF, modèles, révisions), indices INSEE, candidatures, tickets locataires, contacts.</li>
+              <li><strong>Locatif</strong> : vue d'ensemble, mise en location, locataires, baux (import PDF, modèles), révisions et indices INSEE (un seul écran), candidatures, tickets locataires, contacts.</li>
               <li><strong>Finances</strong> : vue d'ensemble, facturation, relances, banque, factures fournisseurs, charges, emprunts.</li>
               <li><strong>Comptabilité et rapports</strong> : comptabilité, prévisionnel, cash-flow, rapports et, si vous gérez des baux pour des tiers, décompte de gestion tiers.</li>
               <li><strong>Documents et réglages</strong> : documents, dataroom, courriers, preuves d'envoi, import de données, assistant IA, workflows, API, paramètres, facturation électronique, RGPD, votre compte (profil, utilisateurs, abonnement), administration et centre d'aide.</li>

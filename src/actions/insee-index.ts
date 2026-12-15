@@ -72,12 +72,12 @@ export async function syncInseeIndices(
         full: options.full === true,
         anomalyCount: sync.anomalyCount,
         anomalies: anomalies.map((a) => `${a.indexType} T${a.quarter} ${a.year} ${a.kind}`),
-        // Détail complet : relu par getLastInseeSyncAnomalies (page /indices).
+        // Détail complet : relu par getLastInseeSyncAnomalies (onglets de /baux/revisions).
         anomalyDetails: anomalies,
       },
     });
 
-    revalidatePath("/indices");
+    revalidatePath("/baux/revisions");
 
     return { success: true, data: { synced, errors: sync.errors, anomalies } };
   } catch (error) {
@@ -221,7 +221,7 @@ export async function acceptInseeAnomaly(
       },
     });
 
-    revalidatePath("/indices");
+    revalidatePath("/baux/revisions");
     return { success: true, data: { previousValue: before?.value ?? null, acceptedValue: receivedValue } };
   } catch (error) {
     return handleError(error, "acceptInseeAnomaly", "Erreur lors de l'acceptation de la valeur INSEE");

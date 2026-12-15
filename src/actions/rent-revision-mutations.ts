@@ -61,7 +61,6 @@ function revalidateRevisionPaths(leaseId: string) {
   revalidatePath("/baux");
   revalidatePath(`/baux/${leaseId}`);
   revalidatePath("/baux/revisions");
-  revalidatePath("/indices");
 }
 
 /** Trimestre du nouvel indice : champs structurés, sinon formule "[T3 2025]". */

@@ -1,4 +1,4 @@
-// Validation en masse des révisions en attente (page /indices) — module pur,
+// Validation en masse des révisions en attente (suivi de /baux/revisions) — module pur,
 // sans dépendance serveur : les actions sont injectées par le composant client.
 
 export interface BulkValidationCandidate {

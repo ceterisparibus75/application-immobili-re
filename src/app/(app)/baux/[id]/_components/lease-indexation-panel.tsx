@@ -410,7 +410,7 @@ export function LeaseIndexationPanel({
                 </Link>
               </Button>
               <Button variant="ghost" size="sm" className="gap-1.5" asChild>
-                <Link href="/indices">
+                <Link href="/baux/revisions?onglet=indices">
                   <BarChart3 className="h-3.5 w-3.5" />
                   Indices INSEE
                 </Link>
