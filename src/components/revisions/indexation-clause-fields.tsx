@@ -45,7 +45,8 @@ const UP_ONLY_CASE_LAW_SHORT = "Cass. 3e civ., 14/01/2016 et 29/11/2018";
  * `indexationCapPct`). Plancher et plafond sont saisis en texte (virgule
  * acceptée) : l'appelant les convertit à l'envoi avec `numberOrNull`
  * (src/lib/number-input.ts) — en non contrôlé, la valeur lue dans le FormData
- * peut contenir une virgule.
+ * peut contenir une virgule. Le message sous le champ ne bloque rien : l'appelant
+ * bloque l'envoi avec `checkIndexationClauseInput` (src/lib/indexation-clause-input.ts).
  */
 export function IndexationSpecialClauseFields({
   regime,
@@ -86,6 +87,9 @@ export function IndexationSpecialClauseFields({
   const isCommercial = regime === "ECHELLE_MOBILE" || regime === "REVISION_TRIENNALE";
   const upOnlyRisk = isCommercial && controlled && (upOnlyValue || (floorNum !== null && floorNum >= 0));
   const floorAboveCap = controlled && floorNum !== null && capNum !== null && floorNum > capNum;
+  // aria-invalid : saisie illisible ou hors bornes, ou plancher > plafond (les deux champs).
+  const floorAriaInvalid = floorInvalid || floorAboveCap;
+  const capAriaInvalid = capInvalid || floorAboveCap;
 
   return (
     <div className="space-y-3 rounded-md border border-dashed p-3">
@@ -125,8 +129,8 @@ export function IndexationSpecialClauseFields({
             inputMode="decimal"
             autoComplete="off"
             placeholder="Ex : -2"
-            aria-invalid={floorInvalid || undefined}
-            aria-describedby={floorInvalid ? "indexationFloorPct-error" : undefined}
+            aria-invalid={floorAriaInvalid || undefined}
+            aria-describedby={floorInvalid ? "indexationFloorPct-error" : floorAboveCap ? "indexationBounds-error" : undefined}
             {...(controlled
               ? { value: floorValue, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onFloorPctChange?.(e.target.value) }
               : { defaultValue: floorValue })}
@@ -151,8 +155,8 @@ export function IndexationSpecialClauseFields({
             inputMode="decimal"
             autoComplete="off"
             placeholder="Ex : 3"
-            aria-invalid={capInvalid || undefined}
-            aria-describedby={capInvalid ? "indexationCapPct-error" : undefined}
+            aria-invalid={capAriaInvalid || undefined}
+            aria-describedby={capInvalid ? "indexationCapPct-error" : floorAboveCap ? "indexationBounds-error" : undefined}
             {...(controlled
               ? { value: capValue, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onCapPctChange?.(e.target.value) }
               : { defaultValue: capValue })}
@@ -166,7 +170,9 @@ export function IndexationSpecialClauseFields({
         </div>
       </div>
       {floorAboveCap && (
-        <p className="text-xs text-destructive">Le plancher doit être inférieur ou égal au plafond.</p>
+        <p id="indexationBounds-error" className="text-xs text-destructive">
+          Le plancher doit être inférieur ou égal au plafond.
+        </p>
       )}
       {upOnlyRisk && (
         <p className="flex gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
