@@ -3,8 +3,13 @@
 import { useState, useEffect, useCallback } from "react";
 import { Cookie } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  COOKIE_CONSENT_OPEN_EVENT,
+  readCookieConsent,
+  saveCookieConsent,
+  type CookieConsentDecision,
+} from "@/lib/cookie-consent";
 
-const STORAGE_KEY = "cookie-consent";
 const VISITOR_ID_KEY = "cookie-visitor-id";
 
 function getOrCreateVisitorId(): string {
@@ -31,28 +36,36 @@ async function recordConsent(decision: "accepted" | "rejected", visitorId: strin
   }
 }
 
+/**
+ * Bandeau de consentement, monté par `SiteVitrine` sur toutes les pages du site vitrine.
+ * Affiché tant qu'aucun choix n'est enregistré, et rouvert par le lien « Gérer les cookies »
+ * (évènement `cookie-consent-open`) pour modifier un choix déjà fait.
+ */
 export function CookieBanner() {
   const [visible, setVisible] = useState(false);
+  // Choix déjà enregistré quand le bandeau est rouvert depuis « Gérer les cookies ».
+  const [current, setCurrent] = useState<CookieConsentDecision | null>(null);
 
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (!stored) setVisible(true);
+    if (!readCookieConsent()) setVisible(true);
+    const reopen = () => {
+      setCurrent(readCookieConsent());
+      setVisible(true);
+    };
+    window.addEventListener(COOKIE_CONSENT_OPEN_EVENT, reopen);
+    return () => window.removeEventListener(COOKIE_CONSENT_OPEN_EVENT, reopen);
   }, []);
 
-  const accept = useCallback(async () => {
-    localStorage.setItem(STORAGE_KEY, "accepted");
-    window.dispatchEvent(new Event("cookie-consent-updated"));
+  const decide = useCallback(async (decision: CookieConsentDecision) => {
+    saveCookieConsent(decision);
     setVisible(false);
-    await recordConsent("accepted", getOrCreateVisitorId());
+    setCurrent(null);
+    await recordConsent(decision, getOrCreateVisitorId());
   }, []);
 
-  const reject = useCallback(async () => {
-    localStorage.setItem(STORAGE_KEY, "rejected");
-    window.dispatchEvent(new Event("cookie-consent-updated"));
-    setVisible(false);
-    await recordConsent("rejected", getOrCreateVisitorId());
-  }, []);
+  const accept = useCallback(() => decide("accepted"), [decide]);
+  const reject = useCallback(() => decide("rejected"), [decide]);
 
   if (!visible) return null;
 
@@ -80,6 +93,11 @@ export function CookieBanner() {
               Avec votre accord, nous chargeons la messagerie d&apos;assistance Zendesk, qui dépose ses propres cookies,
               et une mesure d&apos;audience anonyme sans cookie. Aucun cookie publicitaire.{" "}
             </span>
+            {current && (
+              <span className="block sm:inline">
+                Choix actuel : {current === "accepted" ? "accepté" : "refusé"}.{" "}
+              </span>
+            )}
             <a href="/politique-confidentialite" className="underline hover:text-foreground transition-colors">
               En savoir plus
             </a>

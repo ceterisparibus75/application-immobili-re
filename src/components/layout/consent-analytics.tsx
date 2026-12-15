@@ -3,17 +3,17 @@
 import { useEffect, useState } from "react";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
+import { COOKIE_CONSENT_UPDATED_EVENT, readCookieConsent } from "@/lib/cookie-consent";
 
-const CONSENT_KEY = "cookie-consent";
 
 export function ConsentAnalytics() {
   const [consented, setConsented] = useState(false);
 
   useEffect(() => {
-    const check = () => setConsented(localStorage.getItem(CONSENT_KEY) === "accepted");
+    const check = () => setConsented(readCookieConsent() === "accepted");
     check();
-    window.addEventListener("cookie-consent-updated", check);
-    return () => window.removeEventListener("cookie-consent-updated", check);
+    window.addEventListener(COOKIE_CONSENT_UPDATED_EVENT, check);
+    return () => window.removeEventListener(COOKIE_CONSENT_UPDATED_EVENT, check);
   }, []);
 
   if (!consented) return null;

@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Navbar } from "./navbar";
 import { Footer } from "./footer";
 import { FinalCTA } from "./final-cta";
-import { CookieBanner } from "./cookie-banner";
 import { APP_NAME, jsonLdSoftware, plans } from "./data";
 import { articles as blogArticles } from "@/app/blog/_data/articles";
 import { PUBLIC_SITE_URL, publicPageMetadata } from "@/lib/seo";
@@ -196,7 +195,6 @@ export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
 
       <FinalCTA />
       <Footer />
-      <CookieBanner />
     </SiteVitrine>
   );
 }

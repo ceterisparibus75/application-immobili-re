@@ -16,7 +16,6 @@ import {
   FAQ,
   FinalCTA,
   Footer,
-  CookieBanner,
 } from "@/components/landing";
 import { publicPageMetadata } from "@/lib/seo";
 import {
@@ -57,7 +56,6 @@ export default function HomePage() {
       <FAQ />
       <FinalCTA />
       <Footer />
-      <CookieBanner />
     </SiteVitrine>
   );
 }
