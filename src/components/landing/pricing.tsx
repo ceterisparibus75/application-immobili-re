@@ -18,7 +18,7 @@ export function PricingPlans({ planHeading = "h3" }: { planHeading?: "h2" | "h3"
     <>
       <div className="text-center mb-12">
         {/* Toggle mensuel / annuel */}
-        <div className="inline-flex items-center gap-4 bg-[#F9FAFB] rounded-full px-2 py-2 border border-border/60">
+        <div className="inline-flex items-center gap-4 bg-muted rounded-full px-2 py-2 border border-border/60">
           <button
             onClick={() => setIsYearly(false)}
             className={`px-5 py-2 rounded-full text-sm font-semibold transition-all duration-200 ${

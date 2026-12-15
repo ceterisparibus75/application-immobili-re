@@ -10,6 +10,7 @@ import { Loader2, Send } from "lucide-react";
 import { sendContactEmail } from "./actions";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 const INITIAL_STATE: { success: boolean; error?: string } = { success: false };
 
@@ -17,7 +18,7 @@ export default function ContactPage() {
   const [state, action, isPending] = useActionState(sendContactEmail, INITIAL_STATE);
 
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <Navbar />
 
       <main className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -164,6 +165,6 @@ export default function ContactPage() {
       </main>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

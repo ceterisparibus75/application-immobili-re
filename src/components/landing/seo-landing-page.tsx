@@ -10,6 +10,7 @@ import { APP_NAME, jsonLdSoftware, plans } from "./data";
 import { articles as blogArticles } from "@/app/blog/_data/articles";
 import { PUBLIC_SITE_URL, publicPageMetadata } from "@/lib/seo";
 import { SEO_LANDINGS, type SeoLandingSlug } from "@/lib/seo-landings";
+import { SiteVitrine } from "./site-vitrine";
 
 /** Métadonnées d'une page d'atterrissage de référencement (canonique www, Open Graph). */
 export function seoLandingMetadata(slug: SeoLandingSlug): Metadata {
@@ -64,7 +65,7 @@ export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
     .filter((a): a is (typeof blogArticles)[number] => a !== undefined);
 
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       {buildJsonLd(slug).map((data, i) => (
         <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }} />
       ))}
@@ -72,7 +73,7 @@ export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
       <Navbar />
 
       {/* En-tête */}
-      <header className="pt-28 pb-16 sm:pt-36 sm:pb-20 bg-gradient-to-b from-slate-50 to-white">
+      <header className="pt-28 pb-16 sm:pt-36 sm:pb-20 bg-gradient-to-b from-muted to-background">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <nav aria-label="Fil d'Ariane" className="mb-8 flex items-center gap-1.5 text-sm text-muted-foreground">
             <Link href="/" className="hover:text-foreground transition-colors">
@@ -122,7 +123,7 @@ export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
                 <ul className="mt-5 space-y-3">
                   {section.bullets.map((b) => (
                     <li key={b} className="flex gap-3 text-base leading-relaxed text-gray-700">
-                      <Check className="h-5 w-5 mt-0.5 shrink-0 text-emerald-600" aria-hidden />
+                      <Check className="h-5 w-5 mt-0.5 shrink-0 text-[var(--color-brand-cyan)]" aria-hidden />
                       <span>{b}</span>
                     </li>
                   ))}
@@ -196,6 +197,6 @@ export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
       <FinalCTA />
       <Footer />
       <CookieBanner />
-    </div>
+    </SiteVitrine>
   );
 }

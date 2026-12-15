@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Shield, Lock, Globe, Linkedin, Youtube, MapPin } from "lucide-react";
 import { APP_NAME, SOCIAL_LINKS } from "./data";
 import { SEO_LANDINGS, SEO_LANDING_SLUGS } from "@/lib/seo-landings";
+import { PUBLISHER_LEGAL_IDENTITY } from "@/lib/seo";
 
 const SOCIALS = [
   { ...SOCIAL_LINKS.linkedin, icon: Linkedin },
@@ -17,7 +18,7 @@ const TRUST_BADGES = [
 
 export function Footer() {
   return (
-    <footer className="border-t border-border/60 py-16 bg-white">
+    <footer className="border-t border-[var(--vitrine-cuivre,#E2E8F0)]/30 py-16 bg-[var(--vitrine-ivoire,#FFFFFF)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Grille principale */}
         <div className="grid grid-cols-2 md:grid-cols-6 gap-8">
@@ -34,7 +35,7 @@ export function Footer() {
             <div className="flex flex-col gap-2">
               {TRUST_BADGES.map(({ icon: Icon, label }) => (
                 <div key={label} className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Icon className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  <Icon className="h-3.5 w-3.5 text-[var(--color-brand-cyan)] shrink-0" />
                   <span>{label}</span>
                 </div>
               ))}
@@ -79,6 +80,9 @@ export function Footer() {
           <div>
             <p className="font-semibold text-sm mb-4">Ressources</p>
             <div className="space-y-2.5 text-sm text-muted-foreground">
+              <Link href="/a-propos" className="block hover:text-foreground transition-colors">
+                À propos
+              </Link>
               <Link href="/blog" className="block hover:text-foreground transition-colors">
                 Blog
               </Link>
@@ -113,7 +117,7 @@ export function Footer() {
 
         {/* Copyright et présence en ligne */}
         <div className="mt-12 pt-8 border-t flex flex-col-reverse sm:flex-row gap-4 justify-between items-center text-sm text-muted-foreground">
-          <p>&copy; {new Date().getFullYear()} MTG HOLDING — {APP_NAME}. Tous droits réservés.</p>
+          <p>&copy; {new Date().getFullYear()} {APP_NAME} — {PUBLISHER_LEGAL_IDENTITY}. Tous droits réservés.</p>
           <nav aria-label="MyGestia sur les réseaux" className="flex items-center gap-2">
             {SOCIALS.map(({ label, title, url, icon: Icon }) => (
               <a

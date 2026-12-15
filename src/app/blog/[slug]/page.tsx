@@ -14,6 +14,7 @@ import {
 } from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export function generateStaticParams() {
   return articles.map((a) => ({ slug: a.slug }));
@@ -552,7 +553,7 @@ export default async function BlogArticlePage({
   ]);
 
   return (
-    <div className="min-h-screen bg-white">
+    <SiteVitrine>
       {/* JSON-LD */}
       <script
         type="application/ld+json"
@@ -569,7 +570,7 @@ export default async function BlogArticlePage({
       <article className="mx-auto max-w-3xl px-6 py-16">
         <Link
           href="/blog"
-          className="mb-8 inline-flex items-center gap-1.5 text-sm text-gray-500 transition-colors hover:text-gray-900"
+          className="mb-8 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
           Retour au blog
@@ -581,38 +582,38 @@ export default async function BlogArticlePage({
           >
             {article.category}
           </span>
-          <span className="flex items-center gap-1 text-xs text-gray-500">
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <Calendar className="h-3.5 w-3.5" />
             {formatDateFr(article.date)}
           </span>
-          <span className="flex items-center gap-1 text-xs text-gray-500">
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <Clock className="h-3.5 w-3.5" />
             {article.readTime}
           </span>
         </div>
 
-        <h1 className="mb-8 text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">
+        <h1 className="mb-8 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
           {article.title}
         </h1>
 
-        <div className="article-content space-y-5 text-base leading-relaxed text-gray-700 [&_h2]:mb-4 [&_h2]:mt-10 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-gray-900 [&_h3]:mb-3 [&_h3]:mt-8 [&_h3]:text-xl [&_h3]:font-semibold [&_h3]:text-gray-900 [&_li]:ml-6 [&_li]:list-disc [&_li]:leading-relaxed [&_strong]:font-semibold [&_strong]:text-gray-900 [&_ul]:space-y-2 [&_a]:font-medium [&_a]:text-blue-600 [&_a]:underline [&_a]:underline-offset-2">
+        <div className="article-content space-y-5 text-base leading-relaxed text-gray-700 [&_h2]:mb-4 [&_h2]:mt-10 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-foreground [&_h3]:mb-3 [&_h3]:mt-8 [&_h3]:text-xl [&_h3]:font-semibold [&_h3]:text-foreground [&_li]:ml-6 [&_li]:list-disc [&_li]:leading-relaxed [&_strong]:font-semibold [&_strong]:text-foreground [&_ul]:space-y-2 [&_a]:font-medium [&_a]:text-[var(--color-brand-cyan)] [&_a]:underline [&_a]:underline-offset-2">
           {content}
         </div>
       </article>
 
       {/* CTA */}
-      <section className="border-t border-gray-100 bg-slate-50 py-16">
+      <section className="border-t border-border bg-muted py-16">
         <div className="mx-auto max-w-3xl px-6 text-center">
-          <h2 className="text-2xl font-bold text-gray-900">
+          <h2 className="text-2xl font-bold text-foreground">
             Découvrir {APP_NAME}
           </h2>
-          <p className="mt-4 text-gray-600">
+          <p className="mt-4 text-muted-foreground">
             Centralisez la gestion de votre patrimoine immobilier : baux,
             facturation, comptabilité FEC, rapprochement bancaire et reporting.
           </p>
           <Link
             href="/signup"
-            className="mt-8 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+            className="mt-8 inline-flex items-center gap-2 rounded-lg bg-brand-gradient-soft px-6 py-3 text-sm font-medium text-white transition-colors hover:opacity-90"
           >
             Démarrer l&apos;essai gratuit
           </Link>
@@ -620,6 +621,6 @@ export default async function BlogArticlePage({
       </section>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }
