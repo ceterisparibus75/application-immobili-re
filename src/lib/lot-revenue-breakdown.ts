@@ -7,9 +7,11 @@
  *   (`src/lib/invoice-revenue-scope.ts`) — factures de revenu émises dont la
  *   période facturée (à défaut la date d'émission) tombe DANS l'exercice, bornes
  *   inférieure et supérieure, nettes des avoirs émis ; imputé à cette date.
- * - Pour les factures non soldées : reste dû selon la règle unique des impayés
- *   (`invoiceRemainingDue`, paiements ET avoirs émis déduits), imputé à
- *   `issueDate` faute d'une notion d'encaissement effectif.
+ * - Pour les factures non soldées : reste dû À LA DATE `to` selon la règle unique
+ *   des impayés (`invoiceRemainingDue(…, { asOf: to })`, A178 : paiements et
+ *   avoirs émis datés jusqu'à ce jour civil de Paris), imputé à `issueDate` faute
+ *   d'une notion d'encaissement effectif. Bornes attendues en jours de Paris
+ *   (`calendarYearDateRange`).
  *
  * Droits de propriété (audit Codex du 16/12/2026) :
  * - A181 : un flux n'est ventilé que si les droits actifs à sa date totalisent
@@ -40,7 +42,7 @@ import {
   REPORT_ACTIVE_INVOICE_STATUSES,
   REPORT_REVENUE_INVOICE_TYPES,
 } from "@/lib/reports/invoice-metrics";
-import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
+import { INVOICE_REMAINING_DUE_AS_OF_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
 import {
   INVOICE_REVENUE_SELECT,
   invoiceRevenueAmount,
@@ -123,10 +125,9 @@ export async function buildLotRevenueBreakdown(
         ],
       },
       select: {
-        ...INVOICE_REMAINING_DUE_SELECT,
         ...INVOICE_REVENUE_SELECT,
+        ...INVOICE_REMAINING_DUE_AS_OF_SELECT,
         id: true,
-        payments: { select: { amount: true, paidAt: true } },
       },
     }),
   ]);
@@ -204,8 +205,10 @@ export async function buildLotRevenueBreakdown(
       addAllocation("encaisse", payment.amount ?? 0, paidAt);
     }
 
-    // Règle unique des impayés : paiements ET avoirs émis (lettrés ou non) déduits.
-    const outstanding = invoiceRemainingDue(invoice);
+    // Règle unique des impayés, à la date d'arrêté `to` (A178) : seuls les paiements
+    // et avoirs émis datés jusqu'à ce jour (Paris) sont déduits ; le statut actuel
+    // (PAYE en 2027) ne solde pas une facture due au 31/12/2026.
+    const outstanding = invoiceRemainingDue(invoice, { asOf: to });
     if (outstanding > 0) {
       addAllocation("outstanding", outstanding, invoice.issueDate);
     }

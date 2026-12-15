@@ -1,4 +1,5 @@
 import type { InvoiceStatus, InvoiceType, Prisma } from "@/generated/prisma/client";
+import { startOfNextAccountingDay } from "@/lib/accounting-dates";
 import { CREDIT_NOTE_NOT_EMITTED_STATUSES, invoiceOutstanding, type OutstandingBasis, type OutstandingInvoice } from "@/lib/invoice-outstanding";
 
 /**
@@ -81,6 +82,29 @@ export const INVOICE_REMAINING_DUE_SELECT = {
   },
 } satisfies Prisma.InvoiceSelect;
 
+/**
+ * Variante de `INVOICE_REMAINING_DUE_SELECT` pour un reste dû à une date d'arrêté
+ * (`invoiceRemainingDue(…, { asOf })`, A178) : dates des paiements, des avoirs
+ * et de la facture.
+ */
+export const INVOICE_REMAINING_DUE_AS_OF_SELECT = {
+  ...INVOICE_REMAINING_DUE_SELECT,
+  issueDate: true,
+  payments: { select: { amount: true, paidAt: true } },
+  creditNotes: {
+    where: { invoiceType: "AVOIR", status: { notIn: [...CREDIT_NOTE_NOT_EMITTED_STATUSES] } },
+    select: { totalTTC: true, status: true, invoiceType: true, issueDate: true },
+  },
+} satisfies Prisma.InvoiceSelect;
+
+/**
+ * Statuts retenus pour un reste dû à une date passée : statuts impayés et PAYE
+ * (une facture soldée APRÈS la date d'arrêté était due à cette date ; le solde se
+ * recalcule avec les seuls règlements datés). BROUILLON, ANNULEE et IRRECOUVRABLE
+ * restent exclus (date de l'annulation ou de la passation en perte non tracée).
+ */
+export const UNPAID_AS_OF_INVOICE_STATUSES = [...UNPAID_INVOICE_STATUSES, "PAYE"] as const satisfies readonly InvoiceStatus[];
+
 export type UnpaidWhereOptions = {
   /** Société (ou sociétés) — obligatoire : jamais de requête inter-sociétés. */
   societyId: string | readonly string[];
@@ -132,11 +156,29 @@ export type UnpaidCandidate = OutstandingInvoice & {
   invoiceType: string;
   status: string;
   dueDate?: Date | string | null;
+  /** Date d'émission : une facture émise après la date d'arrêté n'est pas due à cette date. */
+  issueDate?: Date | string | null;
 };
 
 /** Reste dû selon la règle unique (0 si la facture n'est pas une créance non soldée). */
-export function invoiceRemainingDue(invoice: UnpaidCandidate, options: { basis?: OutstandingBasis } = {}): number {
+/**
+ * Reste dû d'une créance. Avec `asOf` (date d'arrêté, A178) : reste dû à ce jour
+ * civil de Paris — paiements et avoirs datés jusqu'à ce jour, facture émise au
+ * plus tard ce jour, statut actuel impayé ou PAYE (`UNPAID_AS_OF_INVOICE_STATUSES`).
+ * Charger alors `INVOICE_REMAINING_DUE_AS_OF_SELECT`.
+ */
+export function invoiceRemainingDue(
+  invoice: UnpaidCandidate,
+  options: { basis?: OutstandingBasis; asOf?: Date } = {},
+): number {
   if ((NON_RECEIVABLE_INVOICE_TYPES as readonly string[]).includes(invoice.invoiceType)) return 0;
+  if (options.asOf) {
+    if (!(UNPAID_AS_OF_INVOICE_STATUSES as readonly string[]).includes(invoice.status)) return 0;
+    if (invoice.issueDate && new Date(invoice.issueDate).getTime() >= startOfNextAccountingDay(options.asOf).getTime()) {
+      return 0;
+    }
+    return invoiceOutstanding(invoice, options);
+  }
   if (!(UNPAID_INVOICE_STATUSES as readonly string[]).includes(invoice.status)) return 0;
   return invoiceOutstanding(invoice, options);
 }
