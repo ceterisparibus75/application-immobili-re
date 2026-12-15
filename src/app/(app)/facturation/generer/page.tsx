@@ -259,11 +259,11 @@ export default function GenererFacturesPage() {
     return (
       <div className="space-y-6 max-w-2xl">
         <div className="flex items-center gap-4">
-          <Link href="/facturation">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+            <Link href="/facturation">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <h1 className="text-2xl font-bold tracking-tight">Résultat de la génération</h1>
         </div>
 
@@ -298,9 +298,10 @@ export default function GenererFacturesPage() {
           <Button variant="outline" onClick={() => { setResult(null); setStep("form"); }}>
             Nouvelle génération
           </Button>
-          <Link href="/facturation?tab=brouillons">
-            <Button>Voir les brouillons</Button>
-          </Link>
+          <Button asChild>
+            <Link href="/facturation?tab=brouillons">Voir les brouillons
+            </Link>
+          </Button>
         </div>
       </div>
     );
@@ -315,7 +316,7 @@ export default function GenererFacturesPage() {
     return (
       <div className="space-y-6 max-w-3xl">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => setStep("form")}>
+          <Button aria-label="Retour au formulaire" variant="ghost" size="icon" onClick={() => setStep("form")}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
@@ -411,11 +412,11 @@ export default function GenererFacturesPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href="/facturation">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+          <Link href="/facturation">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Générer les appels de loyers</h1>
           <p className="text-muted-foreground">
@@ -514,9 +515,10 @@ export default function GenererFacturesPage() {
       </Card>
 
       <div className="flex justify-end gap-3">
-        <Link href="/facturation">
-          <Button variant="outline">Annuler</Button>
-        </Link>
+        <Button variant="outline" asChild>
+          <Link href="/facturation">Annuler
+          </Link>
+        </Button>
         <Button
           onClick={handlePreview}
           disabled={selectedIds.size === 0 || isPreviewing}

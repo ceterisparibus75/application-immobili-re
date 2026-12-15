@@ -343,7 +343,7 @@ export function LeaseLotManagement({
                       }}
                     >
                       <DialogTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-7 w-7" title="Definir comme lot principal">
+                        <Button aria-label="Définir comme lot principal" variant="ghost" size="icon" className="h-7 w-7" title="Definir comme lot principal">
                           <Crown className="h-3.5 w-3.5" />
                         </Button>
                       </DialogTrigger>
@@ -412,7 +412,7 @@ export function LeaseLotManagement({
                       }}
                     >
                       <DialogTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" title="Retirer ce lot du bail">
+                        <Button aria-label="Retirer ce lot du bail" variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" title="Retirer ce lot du bail">
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </DialogTrigger>

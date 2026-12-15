@@ -19,6 +19,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { toast } from "sonner";
+import { BILLING_TERM_LABEL } from "@/lib/labels/lease-status";
 import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
@@ -659,7 +660,7 @@ export default function ModifierBailPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="billingTerm">Terme des loyers *</Label>
+                <Label htmlFor="billingTerm">{BILLING_TERM_LABEL} *</Label>
                 <NativeSelect
                   id="billingTerm"
                   name="billingTerm"

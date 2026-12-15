@@ -43,6 +43,7 @@ import {
   type ComparisonIndexModeValue,
 } from "@/components/revisions/indexation-clause-fields";
 import { toast } from "sonner";
+import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-status";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
@@ -110,10 +111,8 @@ const FREQ_PERIOD_LABELS: Record<string, string> = {
   MENSUEL: "mois", TRIMESTRIEL: "trimestre", SEMESTRIEL: "semestre", ANNUEL: "an",
 };
 
-const BILLING_TERMS = [
-  { value: "A_ECHOIR", label: "Terme à échoir (début de période)" },
-  { value: "ECHU", label: "Terme échu (fin de période)" },
-];
+// Options et libellé du terme : source unique dans src/lib/labels/lease-status.ts.
+const BILLING_TERMS = BILLING_TERM_OPTIONS;
 
 const INDEX_TYPES_LIST = [
   { value: "IRL", label: "IRL — Indice de Référence des Loyers" },
@@ -846,7 +845,7 @@ export default function BailCompletPage() {
                   <NativeSelect id="paymentFrequency" options={PAYMENT_FREQUENCIES} value={frequency} onChange={(e) => setFrequency(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="billingTerm">Terme de facturation</Label>
+                  <Label htmlFor="billingTerm">{BILLING_TERM_LABEL}</Label>
                   <NativeSelect
                     id="billingTerm"
                     options={BILLING_TERMS}
@@ -1135,7 +1134,7 @@ export default function BailCompletPage() {
                 <p className="font-medium">{depositAmount ? `${depositAmount} €` : "Aucun"}</p>
               </div>
               <div>
-                <p className="text-muted-foreground">Terme de facturation</p>
+                <p className="text-muted-foreground">{BILLING_TERM_LABEL}</p>
                 <p className="font-medium">{BILLING_TERMS.find((t) => t.value === billingTerm)?.label ?? billingTerm}</p>
               </div>
               <div>

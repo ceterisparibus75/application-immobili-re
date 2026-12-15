@@ -247,11 +247,11 @@ export default function NouveauDecompteGestionPage() {
     <form onSubmit={handleSubmit} className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Link href={`/baux/${leaseId}/releves-gestion`}>
-          <Button variant="ghost" size="icon" type="button">
+        <Button aria-label="Retour aux relevés de gestion" variant="ghost" size="icon" asChild>
+          <Link href={`/baux/${leaseId}/releves-gestion`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Nouveau décompte de gestion
@@ -441,7 +441,7 @@ export default function NouveauDecompteGestionPage() {
                   className="h-9 tabular-nums"
                 />
               </div>
-              <Button
+              <Button aria-label="Supprimer la ligne"
                 type="button"
                 variant="ghost"
                 size="icon"
@@ -490,11 +490,11 @@ export default function NouveauDecompteGestionPage() {
 
       {/* Submit */}
       <div className="flex items-center justify-end gap-3">
-        <Link href={`/baux/${leaseId}/releves-gestion`}>
-          <Button type="button" variant="outline">
+        <Button variant="outline" asChild>
+          <Link href={`/baux/${leaseId}/releves-gestion`}>
             Annuler
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <Button type="submit" disabled={loading}>
           {loading && <Loader2 className="h-4 w-4 animate-spin" />}
           Créer le décompte

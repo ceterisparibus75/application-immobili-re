@@ -113,17 +113,8 @@ export default async function ImmeubleDetailPage({
 
   return (
     <div className="space-y-6">
-      {/* Fil d'Ariane + Header */}
+      {/* En-tête (le fil d'Ariane est celui du layout, qui affiche le nom de l'immeuble) */}
       <div className="space-y-3">
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <Link href="/patrimoine/immeubles" className="hover:text-foreground transition-colors">
-            Immeubles
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <span className="text-foreground font-medium truncate">{building.name}</span>
-        </div>
-
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-3 flex-wrap">
@@ -135,12 +126,12 @@ export default async function ImmeubleDetailPage({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Link href={`/patrimoine/immeubles/${id}/modifier`}>
-              <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/patrimoine/immeubles/${id}/modifier`}>
                 <Pencil className="h-4 w-4" />
                 Modifier
-              </Button>
-            </Link>
+              </Link>
+            </Button>
             <DeleteBuildingButton
               societyId={societyId}
               buildingId={id}
@@ -238,12 +229,12 @@ export default async function ImmeubleDetailPage({
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle>Valorisation</CardTitle>
-              <Link href={`/patrimoine/immeubles/${id}/valorisation`}>
-                <Button variant="outline" size="sm">
+              <Button variant="outline" size="sm" asChild>
+                <Link href={`/patrimoine/immeubles/${id}/valorisation`}>
                   <Bot className="h-4 w-4" />
                   Avis de valeur IA
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -319,12 +310,12 @@ export default async function ImmeubleDetailPage({
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Lots ({building.lots.length})</CardTitle>
-            <Link href={`/patrimoine/immeubles/${id}/lots/nouveau`}>
-              <Button size="sm">
+            <Button size="sm" asChild>
+              <Link href={`/patrimoine/immeubles/${id}/lots/nouveau`}>
                 <Plus className="h-4 w-4" />
                 Ajouter un lot
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -334,12 +325,12 @@ export default async function ImmeubleDetailPage({
               <p className="text-sm text-muted-foreground mb-3">
                 Aucun lot dans cet immeuble
               </p>
-              <Link href={`/patrimoine/immeubles/${id}/lots/nouveau`}>
-                <Button size="sm" variant="outline">
+              <Button size="sm" variant="outline" asChild>
+                <Link href={`/patrimoine/immeubles/${id}/lots/nouveau`}>
                   <Plus className="h-4 w-4" />
                   Créer le premier lot
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           ) : (
             <div>
@@ -453,12 +444,12 @@ export default async function ImmeubleDetailPage({
             <CardTitle>
               Diagnostics techniques ({building.diagnostics.length})
             </CardTitle>
-            <Link href={`/patrimoine/immeubles/${id}/diagnostics/nouveau`}>
-              <Button size="sm" variant="outline">
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/patrimoine/immeubles/${id}/diagnostics/nouveau`}>
                 <Plus className="h-4 w-4" />
                 Ajouter
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </CardHeader>
         <CardContent>
@@ -535,12 +526,12 @@ export default async function ImmeubleDetailPage({
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Interventions récentes</CardTitle>
-            <Link href={`/patrimoine/immeubles/${id}/maintenances/nouveau`}>
-              <Button size="sm" variant="outline">
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/patrimoine/immeubles/${id}/maintenances/nouveau`}>
                 <Plus className="h-4 w-4" />
                 Ajouter
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </CardHeader>
         <CardContent>

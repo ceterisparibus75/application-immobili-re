@@ -237,7 +237,7 @@ function ActiveOwnershipRow({
             Mettre fin
           </Button>
         )}
-        <Button
+        <Button aria-label="Supprimer cette détention"
           size="sm"
           variant="ghost"
           onClick={handleDelete}

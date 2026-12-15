@@ -128,9 +128,10 @@ export default function NouveauDiagnosticPage() {
       />
 
       <div className="flex items-center gap-4">
-        <Link href={`/patrimoine/immeubles/${params.id}`}>
-          <Button aria-label="Retour" variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button>
-        </Link>
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+          <Link href={`/patrimoine/immeubles/${params.id}`}><ArrowLeft className="h-4 w-4" />
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouveau diagnostic</h1>
           <p className="text-muted-foreground">Enregistrer un diagnostic technique</p>
@@ -267,9 +268,10 @@ export default function NouveauDiagnosticPage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href={`/patrimoine/immeubles/${params.id}`}>
-            <Button variant="outline" type="button">Annuler</Button>
-          </Link>
+          <Button variant="outline" asChild>
+            <Link href={`/patrimoine/immeubles/${params.id}`}>Annuler
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading || isAnalyzing}>
             {isLoading ? <><Loader2 className="h-4 w-4 animate-spin" />Enregistrement...</> : "Enregistrer le diagnostic"}
           </Button>

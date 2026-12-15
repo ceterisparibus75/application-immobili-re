@@ -70,11 +70,11 @@ export default async function GestionTiersPage({
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Link href={`/baux/${id}`}>
-          <Button variant="ghost" size="icon">
+        <Button aria-label="Retour au bail" variant="ghost" size="icon" asChild>
+          <Link href={`/baux/${id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Gestion tiers &mdash; {displayName}

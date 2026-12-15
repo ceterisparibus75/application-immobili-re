@@ -92,33 +92,14 @@ export default async function RelevesTiersPage({
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <Link
-          href="/patrimoine/immeubles"
-          className="hover:text-foreground transition-colors"
-        >
-          Immeubles
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <Link
-          href={`/patrimoine/immeubles/${id}`}
-          className="hover:text-foreground transition-colors"
-        >
-          {building.name}
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <span className="text-foreground font-medium">Relevés syndic</span>
-      </div>
-
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-4">
-          <Link href={`/patrimoine/immeubles/${id}`}>
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+            <Link href={`/patrimoine/immeubles/${id}`}>
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
               <Receipt className="h-6 w-6 text-[var(--color-brand-blue)]" />
@@ -130,22 +111,22 @@ export default async function RelevesTiersPage({
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <Link
+          <Button variant="outline" size="sm" asChild>
+            <Link
             href={`/patrimoine/immeubles/${id}/releves-tiers/nouveau?type=DECOMPTE_CHARGES`}
           >
-            <Button variant="outline" size="sm">
               <FileText className="h-4 w-4" />
               Nouveau décompte
-            </Button>
-          </Link>
-          <Link
+            </Link>
+          </Button>
+          <Button className="gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white" asChild>
+            <Link
             href={`/patrimoine/immeubles/${id}/releves-tiers/nouveau?type=APPEL_FONDS`}
           >
-            <Button className="gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white">
               <Plus className="h-4 w-4" />
               Nouvel appel de fonds
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 
@@ -159,14 +140,14 @@ export default async function RelevesTiersPage({
               Enregistrez les appels de fonds et decomptes annuels de votre
               syndic pour suivre les charges de copropriete.
             </p>
-            <Link
+            <Button className="gap-1.5" asChild>
+              <Link
               href={`/patrimoine/immeubles/${id}/releves-tiers/nouveau?type=APPEL_FONDS`}
             >
-              <Button className="gap-1.5">
                 <Plus className="h-4 w-4" />
                 Creer un appel de fonds
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </CardContent>
         </Card>
       ) : (

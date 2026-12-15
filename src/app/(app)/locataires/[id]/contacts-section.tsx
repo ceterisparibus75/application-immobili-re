@@ -248,7 +248,7 @@ export function TenantContactsSection({
                       </div>
                     </div>
                     <div className="flex items-center gap-1 ml-4 shrink-0">
-                      <Button
+                      <Button aria-label="Modifier le contact"
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7"
@@ -256,7 +256,7 @@ export function TenantContactsSection({
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Supprimer le contact"
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7 text-destructive hover:text-destructive"

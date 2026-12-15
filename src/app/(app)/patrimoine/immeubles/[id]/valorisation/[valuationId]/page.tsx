@@ -8,12 +8,11 @@ import { ComparablesTable } from "@/components/valuation/comparables-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ChevronRight, Download, FileText } from "lucide-react";
+import { Download, FileText } from "lucide-react";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { notFound } from "next/navigation";
-import { formatDate } from "@/lib/utils";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -28,7 +27,7 @@ export default async function ValuationDetailPage({
 }: {
   params: Promise<{ id: string; valuationId: string }>;
 }) {
-  const { id, valuationId } = await params;
+  const { valuationId } = await params;
   const headersList = await headers();
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
@@ -39,24 +38,6 @@ export default async function ValuationDetailPage({
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 text-sm text-[#94A3B8]">
-        <Link href="/patrimoine/immeubles" className="hover:text-[var(--color-brand-deep)] transition-colors">
-          Immeubles
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <Link href={`/patrimoine/immeubles/${id}`} className="hover:text-[var(--color-brand-deep)] transition-colors">
-          {valuation.building.name}
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <Link href={`/patrimoine/immeubles/${id}/valorisation`} className="hover:text-[var(--color-brand-deep)] transition-colors">
-          Valorisation
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <span className="text-[var(--color-brand-deep)] font-medium">
-          Avis du {formatDate(valuation.valuationDate)}
-        </span>
-      </div>
 
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
@@ -82,12 +63,12 @@ export default async function ValuationDetailPage({
             {valuation.building.addressLine1}, {valuation.building.postalCode} {valuation.building.city}
           </p>
         </div>
-        <Link href={`/api/valuations/${valuationId}/pdf`} target="_blank">
-          <Button variant="outline">
+        <Button variant="outline" asChild>
+          <Link href={`/api/valuations/${valuationId}/pdf`} target="_blank">
             <Download className="h-4 w-4 mr-2" />
             Télécharger le rapport PDF
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* KPIs */}

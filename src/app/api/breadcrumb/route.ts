@@ -128,6 +128,22 @@ async function resolveEntityName(
         });
         return d?.type ?? null;
       }
+      case "valorisation": {
+        const v = await prisma.propertyValuation.findFirst({
+          where: { id, societyId },
+          select: { valuationDate: true },
+        });
+        return v
+          ? `Avis du ${v.valuationDate.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`
+          : null;
+      }
+      case "releves-tiers": {
+        const s = await prisma.thirdPartyStatement.findFirst({
+          where: { id, societyId },
+          select: { reference: true, thirdPartyName: true },
+        });
+        return s ? (s.reference || s.thirdPartyName || null) : null;
+      }
       case "societes": {
         if (id !== societyId) return null;
         const s = await prisma.society.findFirst({

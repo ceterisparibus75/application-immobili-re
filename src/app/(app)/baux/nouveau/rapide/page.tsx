@@ -36,6 +36,7 @@ import {
   type ComparisonIndexModeValue,
 } from "@/components/revisions/indexation-clause-fields";
 import { toast } from "sonner";
+import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-status";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
@@ -105,10 +106,8 @@ const FREQ_PERIOD_LABELS: Record<string, string> = {
   ANNUEL: "an",
 };
 
-const BILLING_TERMS = [
-  { value: "A_ECHOIR", label: "Terme à échoir (début de période)" },
-  { value: "ECHU", label: "Terme échu (fin de période)" },
-];
+// Options et libellé du terme : source unique dans src/lib/labels/lease-status.ts.
+const BILLING_TERMS = BILLING_TERM_OPTIONS;
 
 const INDEX_TYPES = [
   { value: "IRL", label: "IRL — Indice de Référence des Loyers" },
@@ -579,7 +578,7 @@ export default function BailRapidePage() {
                 <NativeSelect id="paymentFrequency" options={PAYMENT_FREQUENCIES} value={frequency} onChange={(e) => setFrequency(e.target.value)} />
               </div>
               <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="billingTerm">Terme de facturation</Label>
+                <Label htmlFor="billingTerm">{BILLING_TERM_LABEL}</Label>
                 <NativeSelect
                   id="billingTerm"
                   options={BILLING_TERMS}

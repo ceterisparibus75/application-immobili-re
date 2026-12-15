@@ -64,11 +64,11 @@ export default function NouvelleMaintenancePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href={`/patrimoine/immeubles/${params.id}`}>
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+          <Link href={`/patrimoine/immeubles/${params.id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Nouvelle intervention
@@ -192,11 +192,11 @@ export default function NouvelleMaintenancePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href={`/patrimoine/immeubles/${params.id}`}>
-            <Button variant="outline" type="button">
+          <Button variant="outline" asChild>
+            <Link href={`/patrimoine/immeubles/${params.id}`}>
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>
