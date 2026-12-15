@@ -48,6 +48,9 @@ import { createTenantBalanceAdjustment, importTenantLedgerStatement } from "@/ac
 import { duplicateInvoiceAsDraft, validateInvoice } from "@/actions/invoice";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { InvoiceStatusBadge } from "@/components/ui/status-badge";
+import { INVOICE_STATUS_LABELS, INVOICE_STATUS_TONES } from "@/lib/labels/invoice-status";
+import { statusDisplay } from "@/lib/labels/status-tone";
 
 interface Payment {
   id: string;
@@ -158,32 +161,6 @@ const INVOICE_TYPE_LABELS: Record<string, string> = {
   AVOIR: "Avoir",
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  EN_ATTENTE: "En attente",
-  BROUILLON: "Brouillon",
-  VALIDEE: "Validée",
-  ENVOYEE: "Envoyée",
-  RELANCEE: "Relancée",
-  PAYE: "Payée",
-  PARTIELLEMENT_PAYE: "Partiel",
-  EN_RETARD: "En retard",
-  ANNULEE: "Annulée",
-  IRRECOUVRABLE: "Irrecouvrable",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "success" | "warning" | "destructive" | "secondary"> = {
-  EN_ATTENTE: "secondary",
-  BROUILLON: "secondary",
-  VALIDEE: "default",
-  ENVOYEE: "default",
-  RELANCEE: "warning",
-  PAYE: "success",
-  PARTIELLEMENT_PAYE: "warning",
-  EN_RETARD: "destructive",
-  ANNULEE: "secondary",
-  IRRECOUVRABLE: "destructive",
-};
-
 type InvoiceFilter = "ALL" | "DRAFTS" | "PENDING" | "ISSUED" | "OVERDUE" | "CREDITS";
 
 const INVOICE_FILTERS: Array<{ value: InvoiceFilter; label: string }> = [
@@ -244,7 +221,7 @@ function matchesInvoiceSearch(invoice: AccountInvoice, search: string): boolean 
   const haystack = [
     invoice.invoiceNumber ?? "brouillon",
     INVOICE_TYPE_LABELS[invoice.invoiceType] ?? invoice.invoiceType,
-    STATUS_LABELS[invoice.status] ?? invoice.status,
+    statusDisplay(INVOICE_STATUS_LABELS, INVOICE_STATUS_TONES, invoice.status).label,
     period,
     formatCurrency(getInvoiceAmount(invoice)),
   ].join(" ").toLowerCase();
@@ -774,9 +751,7 @@ export function TenantAccount({
                               {formatCurrency(amount)} €
                             </TableCell>
                             <TableCell>
-                              <Badge variant={STATUS_VARIANTS[invoice.status] ?? "default"} className="text-xs">
-                                {STATUS_LABELS[invoice.status] ?? invoice.status}
-                              </Badge>
+                              <InvoiceStatusBadge status={invoice.status} className="text-xs" />
                             </TableCell>
                             <TableCell>
                               <div className="flex justify-end gap-1">
@@ -1097,9 +1072,7 @@ export function TenantAccount({
                           </a>
                         )}
                         {m.status && (
-                          <Badge variant={STATUS_VARIANTS[m.status] ?? "default"} className="text-xs shrink-0">
-                            {STATUS_LABELS[m.status] ?? m.status}
-                          </Badge>
+                          <InvoiceStatusBadge status={m.status} className="text-xs shrink-0" />
                         )}
                       </div>
                     </TableCell>

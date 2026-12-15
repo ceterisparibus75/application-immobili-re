@@ -21,22 +21,10 @@ import { useSociety } from "@/providers/society-provider";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { filterAccountReviewRows } from "@/lib/account-review-utils";
 import { AnomalyCell } from "./_components/anomaly-cell";
+import { AccountReviewStatusBadge } from "@/components/ui/status-badge";
+import { ACCOUNT_REVIEW_STATUS_OPTIONS } from "@/lib/labels/accounting-status";
 
-const STATUS_OPTIONS = [
-  { value: "TODO", label: "À justifier" },
-  { value: "IN_PROGRESS", label: "En cours" },
-  { value: "JUSTIFIED", label: "Justifié" },
-  { value: "REVIEWED", label: "Revu" },
-  { value: "ISSUE", label: "Anomalie" },
-] as const;
-
-const STATUS_BADGES: Record<AccountReviewRow["status"], "default" | "secondary" | "outline" | "destructive"> = {
-  TODO: "secondary",
-  IN_PROGRESS: "outline",
-  JUSTIFIED: "outline",
-  REVIEWED: "default",
-  ISSUE: "destructive",
-};
+const STATUS_OPTIONS = ACCOUNT_REVIEW_STATUS_OPTIONS;
 
 function selectClassName() {
   return "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring";
@@ -203,9 +191,7 @@ export default function AccountRevisionPage() {
                   <div key={item.cycle} className="rounded-md border p-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="font-medium">{item.cycle}</div>
-                      <Badge variant={STATUS_BADGES[item.status]}>
-                        {STATUS_OPTIONS.find((option) => option.value === item.status)?.label ?? item.status}
-                      </Badge>
+                      <AccountReviewStatusBadge status={item.status} />
                     </div>
                     <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
                       {item.items.map((check) => (
@@ -301,9 +287,7 @@ export default function AccountRevisionPage() {
                         </TableCell>
                         <TableCell>
                           <div className="space-y-2">
-                            <Badge variant={STATUS_BADGES[row.status]}>
-                              {STATUS_OPTIONS.find((option) => option.value === row.status)?.label ?? row.status}
-                            </Badge>
+                            <AccountReviewStatusBadge status={row.status} />
                             <select
                               value={row.status}
                               onChange={(event) => {

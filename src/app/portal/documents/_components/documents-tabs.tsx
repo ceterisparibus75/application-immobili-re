@@ -5,11 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Download } from "lucide-react";
 import { formatCurrency, formatDate } from "@/lib/utils";
-
-function portalInvoiceStatus(status: string): { label: string; variant: "success" | "destructive" } {
-  if (status === "PAYE") return { label: "Payé", variant: "success" };
-  return { label: "En retard", variant: "destructive" };
-}
+import { PortalPaymentStatusBadge } from "@/components/ui/status-badge";
 
 const CATEGORY_LABELS: Record<string, string> = {
   bail: "Bail", avenant: "Avenant", diagnostic: "Diagnostic",
@@ -154,9 +150,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, appelLoyer, q
                   <span className="text-sm font-medium tabular-nums">
                     {formatCurrency(inv.totalTTC ?? inv.totalHT)}
                   </span>
-                  <Badge variant={portalInvoiceStatus(inv.status).variant}>
-                    {portalInvoiceStatus(inv.status).label}
-                  </Badge>
+                  <PortalPaymentStatusBadge status={inv.status} />
                   {inv.fileUrl && (
                     <a href={`/api/portal/invoices/${inv.id}/pdf`} target="_blank" rel="noopener noreferrer">
                       <Download className="h-4 w-4 text-primary hover:text-primary/80" />

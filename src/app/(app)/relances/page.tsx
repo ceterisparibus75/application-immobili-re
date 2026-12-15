@@ -299,22 +299,19 @@ export default async function RelancesPage() {
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-xs font-normal"
-              style={{ backgroundColor: "var(--color-danger-soft)", color: "var(--color-danger)", borderColor: "var(--color-danger)" }}
+              className="text-xs font-normal bg-danger-soft text-danger border-danger"
             >
               En retard
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-xs font-normal"
-              style={{ backgroundColor: "var(--color-warning-soft)", color: "var(--color-warning)", borderColor: "var(--color-warning)" }}
+              className="text-xs font-normal bg-warning-soft text-warning border-warning"
             >
               Relancée
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-xs font-normal"
-              style={{ backgroundColor: "var(--color-success-soft)", color: "var(--color-success)", borderColor: "var(--color-success)" }}
+              className="text-xs font-normal bg-success-soft text-success border-success"
             >
               Payée
             </Badge>

@@ -11,7 +11,7 @@ describe("email delivery proof status summary", () => {
       ]),
     ).toEqual([
       { status: "DELIVERED", label: "Livré", count: 12, tone: "success" },
-      { status: "SENT", label: "Envoyé", count: 0, tone: "neutral" },
+      { status: "SENT", label: "Envoyé", count: 0, tone: "info" },
       { status: "DELIVERY_DELAYED", label: "Retardé", count: 0, tone: "warning" },
       { status: "BOUNCED", label: "Rejeté", count: 1, tone: "danger" },
       { status: "COMPLAINED", label: "Plainte", count: 0, tone: "danger" },

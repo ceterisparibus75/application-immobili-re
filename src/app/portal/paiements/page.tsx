@@ -7,15 +7,14 @@ import { Badge } from "@/components/ui/badge";
 import { CheckCircle2, Clock, AlertTriangle, FileText } from "lucide-react";
 import Link from "next/link";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES } from "@/lib/labels/portal-payment-status";
+import { STATUS_TONE_TEXT_CLASSES, statusDisplay, type StatusTone } from "@/lib/labels/status-tone";
 
 export const metadata = { title: "Historique des paiements" };
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: typeof CheckCircle2 }> = {
-  PAYE: { label: "Payé", color: "text-success", icon: CheckCircle2 },
-  ENVOYEE: { label: "En attente", color: "text-warning", icon: Clock },
-  EN_ATTENTE: { label: "En attente", color: "text-warning", icon: Clock },
-  EN_RETARD: { label: "En retard", color: "text-destructive", icon: AlertTriangle },
-  VALIDEE: { label: "Validée", color: "text-warning", icon: Clock },
+const TONE_ICONS: Partial<Record<StatusTone, typeof CheckCircle2>> = {
+  success: CheckCircle2,
+  danger: AlertTriangle,
 };
 
 export default async function PortalPaiementsPage() {
@@ -112,8 +111,9 @@ export default async function PortalPaiementsPage() {
                 </h2>
                 <div className="space-y-2">
                   {items.map((inv) => {
-                    const cfg = STATUS_CONFIG[inv.status] ?? STATUS_CONFIG.EN_ATTENTE!;
-                    const Icon = cfg.icon;
+                    const cfg = statusDisplay(PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES, inv.status);
+                    const Icon = TONE_ICONS[cfg.tone] ?? Clock;
+                    const toneText = STATUS_TONE_TEXT_CLASSES[cfg.tone];
                     const isQuittance = inv.invoiceType === "QUITTANCE";
                     const address = inv.lease?.lot?.building
                       ? `${inv.lease.lot.building.name}${inv.lease.lot.building.city ? ` · ${inv.lease.lot.building.city}` : ""}`
@@ -123,7 +123,7 @@ export default async function PortalPaiementsPage() {
                         key={inv.id}
                         className="flex items-center gap-4 rounded-lg border bg-card px-4 py-3"
                       >
-                        <Icon className={`h-5 w-5 shrink-0 ${cfg.color}`} />
+                        <Icon className={`h-5 w-5 shrink-0 ${toneText}`} />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-medium">
@@ -153,7 +153,7 @@ export default async function PortalPaiementsPage() {
                           <p className="text-sm font-semibold tabular-nums">
                             {formatCurrency(inv.totalTTC)}
                           </p>
-                          <p className={`text-xs font-medium ${cfg.color}`}>{cfg.label}</p>
+                          <p className={`text-xs font-medium ${toneText}`}>{cfg.label}</p>
                         </div>
                       </div>
                     );

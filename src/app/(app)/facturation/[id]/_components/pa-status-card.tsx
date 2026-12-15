@@ -2,38 +2,10 @@
 
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { EInvoicePaStatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { RefreshCw, Loader2 } from "lucide-react";
 import { getEInvoiceStatus } from "@/actions/einvoicing";
-
-const STATUS_LABELS: Record<string, string> = {
-  DEPOSEE: "Déposée",
-  EN_COURS_TRAITEMENT: "En cours de traitement",
-  VALIDEE: "Validée",
-  REJETEE: "Rejetée",
-  TRANSMISE: "Transmise",
-  MISE_A_DISPOSITION: "Mise à disposition",
-  RECUE: "Reçue",
-  REFUSEE: "Refusée",
-  EN_COURS_DE_PAIEMENT: "En cours de paiement",
-  PAYEE: "Payée",
-  ABANDONNER: "Abandonnée",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "success" | "warning" | "destructive" | "secondary" | "outline"> = {
-  DEPOSEE: "secondary",
-  EN_COURS_TRAITEMENT: "default",
-  VALIDEE: "success",
-  REJETEE: "destructive",
-  TRANSMISE: "default",
-  MISE_A_DISPOSITION: "default",
-  RECUE: "success",
-  REFUSEE: "destructive",
-  EN_COURS_DE_PAIEMENT: "warning",
-  PAYEE: "success",
-  ABANDONNER: "outline",
-};
 
 type Props = {
   invoiceId: string;
@@ -87,9 +59,7 @@ export function PaStatusCard({ invoiceId, societyId, flowId, submittedAt }: Prop
         <div className="flex items-center justify-between">
           <p className="text-xs text-muted-foreground">Statut PA</p>
           {status ? (
-            <Badge variant={STATUS_VARIANTS[status] ?? "secondary"} className="text-xs">
-              {STATUS_LABELS[status] ?? status}
-            </Badge>
+            <EInvoicePaStatusBadge status={status} className="text-xs" />
           ) : (
             <span className="text-xs text-muted-foreground italic">
               {error ?? "Cliquez sur ↻ pour vérifier"}

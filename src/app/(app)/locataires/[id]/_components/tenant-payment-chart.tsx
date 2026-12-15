@@ -74,15 +74,13 @@ export function TenantPaymentChart({ data }: { data: PaymentMonthData[] }) {
           <div className="text-right">
             <p className="text-xs text-muted-foreground">Taux de recouvrement</p>
             <p
-              className="text-lg font-bold tabular-nums"
-              style={{
-                color:
-                  tauxRecouvrement >= 95
-                    ? "var(--color-success)"
-                    : tauxRecouvrement >= 75
-                      ? "var(--color-warning)"
-                      : "var(--color-danger)",
-              }}
+              className={`text-lg font-bold tabular-nums ${
+                tauxRecouvrement >= 95
+                  ? "text-success"
+                  : tauxRecouvrement >= 75
+                    ? "text-warning"
+                    : "text-danger"
+              }`}
             >
               {tauxRecouvrement}%
             </p>

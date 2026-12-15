@@ -2,7 +2,6 @@ import { headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { getSupplierInvoiceById } from "@/actions/supplier-invoice";
 import { prisma } from "@/lib/prisma";
@@ -10,29 +9,11 @@ import { SupplierInvoiceForm } from "./_components/supplier-invoice-form";
 import { IbanMismatchAlert } from "./_components/iban-mismatch-alert";
 import { checkSupplierInvoiceIban } from "@/lib/supplier-iban-check";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { SupplierInvoiceStatusBadge } from "@/components/ui/status-badge";
 
 interface PageProps {
   params: Promise<{ id: string }>;
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  PENDING_REVIEW: "À valider",
-  VALIDATED: "Validée",
-  REJECTED: "Rejetée",
-  PAID: "Payée",
-  ARCHIVED: "Archivée",
-};
-
-const STATUS_VARIANTS: Record<
-  string,
-  "warning" | "default" | "secondary" | "success" | "destructive" | "outline"
-> = {
-  PENDING_REVIEW: "warning",
-  VALIDATED: "default",
-  REJECTED: "secondary",
-  PAID: "success",
-  ARCHIVED: "secondary",
-};
 
 export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
   const { id } = await params;
@@ -147,9 +128,7 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
               <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-brand-deep)]">
                 {supplierLabel}
               </h1>
-              <Badge variant={STATUS_VARIANTS[invoice.status] ?? "outline"}>
-                {STATUS_LABELS[invoice.status] ?? invoice.status}
-              </Badge>
+              <SupplierInvoiceStatusBadge status={invoice.status} />
             </div>
             <p className="text-muted-foreground text-sm mt-0.5">
               {invoice.source === "email"

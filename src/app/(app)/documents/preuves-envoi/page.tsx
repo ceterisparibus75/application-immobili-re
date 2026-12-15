@@ -14,24 +14,8 @@ import {
 } from "@/lib/email-delivery-proof-filters";
 import { buildEmailDeliveryProofStatusSummary, type EmailDeliveryProofStatusTone } from "@/lib/email-delivery-proof-status-summary";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const STATUS_LABELS: Record<string, string> = {
-  SENT: "Envoyé",
-  DELIVERED: "Livré",
-  BOUNCED: "Rejeté",
-  COMPLAINED: "Plainte",
-  DELIVERY_DELAYED: "Retardé",
-  FAILED: "Échec",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "success" | "warning" | "destructive" | "secondary"> = {
-  SENT: "secondary",
-  DELIVERED: "success",
-  BOUNCED: "destructive",
-  COMPLAINED: "destructive",
-  DELIVERY_DELAYED: "warning",
-  FAILED: "destructive",
-};
+import { EmailDeliveryProofStatusBadge } from "@/components/ui/status-badge";
+import { EMAIL_DELIVERY_PROOF_STATUS_LABELS } from "@/lib/labels/email-delivery-proof-status";
 
 const ENTITY_LABELS: Record<string, string> = {
   INVOICE: "Facture",
@@ -67,6 +51,8 @@ function statusSummaryClassName(tone: EmailDeliveryProofStatusTone): string {
       return "border-warning-border bg-warning-soft text-warning";
     case "danger":
       return "border-danger-border bg-danger-soft text-danger";
+    case "info":
+      return "border-info-border bg-info-soft text-info";
     default:
       return "border-border bg-card text-foreground";
   }
@@ -173,7 +159,7 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm outline-none ring-offset-background focus:ring-2 focus:ring-ring"
               >
                 <option value="">Tous les statuts</option>
-                {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                {Object.entries(EMAIL_DELIVERY_PROOF_STATUS_LABELS).map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
                 ))}
               </select>
@@ -221,7 +207,6 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
           ) : (
             <div className="divide-y">
               {proofs.map((proof) => {
-                const statusLabel = STATUS_LABELS[proof.status] ?? proof.status;
                 const entityLabel = ENTITY_LABELS[proof.entityType] ?? proof.entityType;
                 const detailHref = proof.invoiceId ? `/facturation/${proof.invoiceId}` : null;
                 const lastEventAt = proof.deliveredAt ?? proof.bouncedAt ?? proof.complainedAt ?? proof.deliveryDelayedAt;
@@ -230,7 +215,7 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
                   <div key={proof.id} className="flex flex-col gap-3 py-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={STATUS_VARIANTS[proof.status] ?? "secondary"}>{statusLabel}</Badge>
+                        <EmailDeliveryProofStatusBadge status={proof.status} />
                         <Badge variant="outline">{entityLabel}</Badge>
                         <span className="text-xs text-muted-foreground">{formatDateTime(proof.createdAt)}</span>
                       </div>
