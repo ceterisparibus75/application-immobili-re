@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { requireActiveSocietyRouteContext, createClient, Anthropic } = vi.hoisted(() => ({
@@ -10,6 +11,7 @@ vi.mock("@/lib/api-society", () => ({ requireActiveSocietyRouteContext }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@supabase/supabase-js", () => ({ createClient }));
 vi.mock("@anthropic-ai/sdk", () => ({ default: Anthropic }));
+vi.mock("@/lib/ai-quota", () => ({ aiQuotaResponse: async () => null }));
 
 import { POST } from "./route";
 
@@ -56,5 +58,56 @@ describe("POST /api/charges/analyze-pdf", () => {
 
     expect(response.status).toBe(403);
     expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it("appel Claude : client sans essais du SDK, surcharge (529) réessayée par withRetry", async () => {
+    process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+    let calls = 0;
+    Anthropic.mockImplementation(function () {
+      return {
+        messages: {
+          create: async () => {
+            calls++;
+            if (calls === 1) throw Object.assign(new Error("Overloaded"), { status: 529 });
+            return { content: [{ type: "text", text: '{"description":"Assurance PNO","amount":120}' }] };
+          },
+        },
+      };
+    });
+    const formData = new FormData();
+    formData.set("file", new File([Buffer.from("%PDF-1.7")], "facture.pdf", { type: "application/pdf" }));
+
+    const response = await POST(
+      new Request("http://localhost/api/charges/analyze-pdf", { method: "POST", body: formData }) as never
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: { description: "Assurance PNO", amount: 120 } });
+    expect(Anthropic).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+    expect(calls).toBe(2);
+  });
+
+  it("appel Claude : erreur définitive (400) jamais réessayée", async () => {
+    process.env.ANTHROPIC_API_KEY = "sk-ant-test";
+    let calls = 0;
+    Anthropic.mockImplementation(function () {
+      return {
+        messages: {
+          create: async () => {
+            calls++;
+            throw Object.assign(new Error("invalid pdf"), { status: 400 });
+          },
+        },
+      };
+    });
+    const formData = new FormData();
+    formData.set("file", new File([Buffer.from("%PDF-1.7")], "facture.pdf", { type: "application/pdf" }));
+
+    const response = await POST(
+      new Request("http://localhost/api/charges/analyze-pdf", { method: "POST", body: formData }) as never
+    );
+
+    expect(response.status).toBe(500);
+    expect(calls).toBe(1);
   });
 });

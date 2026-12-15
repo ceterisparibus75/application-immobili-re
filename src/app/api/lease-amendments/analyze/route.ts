@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { jsonrepair } from "jsonrepair";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { env } from "@/lib/env";
+import { routeRetryOptions, withRetry } from "@/lib/retryable";
 import { prisma } from "@/lib/prisma";
 import { isAllowedTemporaryPath } from "@/lib/storage-paths";
 import { aiQuotaResponse } from "@/lib/ai-quota";
@@ -124,10 +125,10 @@ Contexte bail actuel :
 
 Si l'avenant confirme les données actuelles sans changement chiffré, conserve newRentHT ou newEndDate à null.`;
 
-    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
     const aiQuota = await aiQuotaResponse(context.societyId);
     if (aiQuota) return aiQuota;
-    const response = await anthropic.messages.create({
+    const response = await withRetry(() => anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 2048,
       messages: [
@@ -146,7 +147,7 @@ Si l'avenant confirme les données actuelles sans changement chiffré, conserve 
           ],
         },
       ],
-    });
+    }), routeRetryOptions(maxDuration));
 
     const rawText = response.content[0]?.type === "text" ? response.content[0].text : "{}";
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
