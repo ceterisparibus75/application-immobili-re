@@ -223,6 +223,16 @@ describe("generateFacturXml — données de la réforme 2026", () => {
     const xml = await generateFacturXml(EXEMPT_RESIDENTIAL);
     expect(all(xml, "SubjectCode")).toEqual([]);
   });
+
+  it("particulier, facture taxée : note BAR = B2C seule (e-reporting), sans pénalités ni SIREN", async () => {
+    const xml = await generateFacturXml({
+      ...B2B_TAXED,
+      buyer: { siren: null, privateIndividual: true, vatNumber: null, email: "particulier@exemple.test" },
+    });
+    expect(all(xml, "SubjectCode")).toEqual(["BAR"]);
+    expect(xml).toContain("<ram:Content>B2C</ram:Content>");
+    expect(one(xml, "BuyerTradeParty")).not.toContain('schemeID="0002"');
+  });
 });
 
 describe("generateFacturXml — TVA", () => {

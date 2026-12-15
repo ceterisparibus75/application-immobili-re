@@ -133,10 +133,11 @@ export async function syncReceivedInvoices(
 // ---------------------------------------------------------------------------
 
 /**
- * Soumet une facture client (Invoice) vers la PA pour routage B2B vers le destinataire.
+ * Soumet une facture client (Invoice) vers la PA : routage B2B vers le destinataire,
+ * ou, pour un locataire particulier, e-reporting B2C (note BAR = B2C, sans acheminement).
  * Génère le XML CII (Factur-X, EN 16931) et le dépose sur la PA.
- * Refusée pour une quittance, un dépôt de garantie, un locataire sans SIREN
- * ou une facture entièrement exonérée (hors champ, art. 261 D du CGI).
+ * Refusée pour une quittance, un dépôt de garantie, une personne morale sans SIREN
+ * ou une facture entièrement exonérée (hors champ, art. 261 D et 290 du CGI).
  */
 export async function submitInvoice(
   societyId: string,
@@ -171,6 +172,7 @@ export async function submitInvoice(
       vatRegime: soc.vatRegime,
       leaseType: extras.leaseType,
       buyerSiren,
+      privateIndividual: extras.buyer?.privateIndividual ?? false,
       lines: invoice.lines,
       hasOriginInvoice: !!extras.precedingInvoice,
       hasPeriod: !!(invoice.periodStart || invoice.periodEnd),
@@ -244,7 +246,7 @@ export async function submitInvoice(
           ...(soc.vatNumber ? { vatNumber: soc.vatNumber } : {}),
         },
         buyer: {
-          siren: buyerSiren!,
+          siren: buyerSiren ?? "", // particulier (B2C) : pas de SIREN
           siret: tenantSiret,
           name: tenantName,
           ...(invoice.tenant.vatNumber ? { vatNumber: invoice.tenant.vatNumber } : {}),
