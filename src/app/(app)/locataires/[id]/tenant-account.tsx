@@ -696,12 +696,12 @@ export function TenantAccount({
                     Retrouvez et pilotez les pièces de facturation rattachées à ce locataire.
                   </p>
                 </div>
-                <a href={`/facturation/nouvelle?tenantId=${tenantId}`}>
-                  <Button variant="outline" size="sm">
+                <Button variant="outline" size="sm" asChild>
+                  <a href={`/facturation/nouvelle?tenantId=${tenantId}`}>
                     <Plus className="h-4 w-4" />
                     Nouvelle facture
-                  </Button>
-                </a>
+                  </a>
+                </Button>
               </div>
 
               <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -852,16 +852,16 @@ export function TenantAccount({
                     <Download className="h-4 w-4" />
                     Relevé CSV
                   </Button>
-                  <a
+                  <Button variant="outline" size="sm" asChild>
+                    <a
                     href={`/api/tenants/${tenantId}/statement-pdf`}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    <Button variant="outline" size="sm" type="button">
                       <Download className="h-4 w-4" />
                       Décompte PDF
-                    </Button>
-                  </a>
+                    </a>
+                  </Button>
                   <Dialog open={showLedgerImportDialog} onOpenChange={setShowLedgerImportDialog}>
                     <DialogTrigger asChild>
                       <Button variant="outline" size="sm">

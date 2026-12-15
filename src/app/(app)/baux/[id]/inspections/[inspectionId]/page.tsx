@@ -51,11 +51,11 @@ export default async function InspectionDetailPage({
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href={`/baux/${id}`}>
-          <Button variant="ghost" size="icon">
+        <Button aria-label="Retour au bail" variant="ghost" size="icon" asChild>
+          <Link href={`/baux/${id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div className="flex-1">
           <h1 className="text-2xl font-bold tracking-tight">
             {TYPE_LABELS[inspection.type] ?? inspection.type}
@@ -157,15 +157,15 @@ export default async function InspectionDetailPage({
       {inspection.signedFileUrl && (
         <Card>
           <CardContent className="pt-6">
-            <a
+            <Button variant="outline" className="w-full" asChild>
+              <a
               href={inspection.signedFileUrl}
               target="_blank"
               rel="noopener noreferrer"
             >
-              <Button variant="outline" className="w-full">
                 Voir le document signé
-              </Button>
-            </a>
+              </a>
+            </Button>
           </CardContent>
         </Card>
       )}

@@ -178,11 +178,11 @@ export default async function LocataireDetailPage({
     <div className="space-y-6">
       {/* ── Header ─────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3">
-        <Link href="/locataires">
-          <Button aria-label="Retour" variant="ghost" size="icon" className="shrink-0">
+        <Button aria-label="Retour" variant="ghost" size="icon" className="shrink-0" asChild>
+          <Link href="/locataires">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div className="flex items-center gap-4 flex-1 min-w-0">
           {/* Avatar */}
           <div className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-lg font-bold select-none ${
@@ -220,18 +220,18 @@ export default async function LocataireDetailPage({
             tenantEmail={tenant.email ?? ""}
             tenantName={name}
           />
-          <Link href={`/baux/nouveau?tenantId=${id}`}>
-            <Button variant="outline" className="gap-1.5">
+          <Button variant="outline" className="gap-1.5" asChild>
+            <Link href={`/baux/nouveau?tenantId=${id}`}>
               <FileText className="h-4 w-4" />
               Créer un bail
-            </Button>
-          </Link>
-          <Link href={`/locataires/${id}/modifier`}>
-            <Button variant="outline" className="gap-1.5">
+            </Link>
+          </Button>
+          <Button variant="outline" className="gap-1.5" asChild>
+            <Link href={`/locataires/${id}/modifier`}>
               <Pencil className="h-4 w-4" />
               Modifier
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <DeleteTenantButton tenantId={id} />
         </div>
       </div>
@@ -328,12 +328,12 @@ export default async function LocataireDetailPage({
                 </p>
               </div>
             </div>
-            <Link href={`/baux/${activeLease.id}`}>
-              <Button size="sm" variant="outline" className="gap-1.5 shrink-0 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900">
+            <Button size="sm" variant="outline" className="gap-1.5 shrink-0 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900" asChild>
+              <Link href={`/baux/${activeLease.id}`}>
                 <ExternalLink className="h-3.5 w-3.5" />
                 Voir le bail
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </div>
       ) : (
@@ -343,9 +343,10 @@ export default async function LocataireDetailPage({
             <p className="text-sm text-muted-foreground mb-2">
               Aucun bail actif pour ce locataire
             </p>
-            <Link href={`/baux/nouveau?tenantId=${id}`}>
-              <Button size="sm" variant="outline">Créer un bail</Button>
-            </Link>
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/baux/nouveau?tenantId=${id}`}>Créer un bail
+              </Link>
+            </Button>
           </div>
         )
       )}

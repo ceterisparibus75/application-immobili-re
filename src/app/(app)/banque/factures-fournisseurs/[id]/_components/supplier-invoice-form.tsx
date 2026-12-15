@@ -396,7 +396,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                     •••• •••• •••• ••••
                   </div>
                   {!isReadonly && (
-                    <Button
+                    <Button aria-label="Modifier l'IBAN"
                       variant="ghost"
                       size="sm"
                       className="h-8 px-2"
@@ -416,7 +416,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                     className="h-8 text-sm font-mono"
                   />
                   {invoice.hasIban && (
-                    <Button
+                    <Button aria-label="Annuler la modification de l'IBAN"
                       variant="ghost"
                       size="sm"
                       className="h-8 px-2"

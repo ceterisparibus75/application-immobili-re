@@ -118,11 +118,11 @@ export default function ModifierLotPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href={`/patrimoine/immeubles/${params.id}/lots/${params.lotId}`}>
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+          <Link href={`/patrimoine/immeubles/${params.id}/lots/${params.lotId}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Modifier le lot</h1>
           <p className="text-muted-foreground">Lot {lot.number}</p>
@@ -288,13 +288,13 @@ export default function ModifierLotPage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link
+          <Button variant="outline" asChild>
+            <Link
             href={`/patrimoine/immeubles/${params.id}/lots/${params.lotId}`}
           >
-            <Button variant="outline" type="button">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

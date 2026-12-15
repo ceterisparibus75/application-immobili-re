@@ -79,12 +79,12 @@ export function EmailDeliveryProofsCard({ proofs }: { proofs: EmailDeliveryProof
                         {eventDate && <span className="sm:col-span-2">Dernier statut : {formatDateTime(eventDate)}</span>}
                       </div>
                     </div>
-                    <a href={`/api/email-delivery-proofs/${proof.id}/pdf`} target="_blank" rel="noreferrer">
-                      <Button variant="outline" size="sm">
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={`/api/email-delivery-proofs/${proof.id}/pdf`} target="_blank" rel="noreferrer">
                         <Download className="h-4 w-4" />
                         Attestation PDF
-                      </Button>
-                    </a>
+                      </a>
+                    </Button>
                   </div>
                 </div>
               );

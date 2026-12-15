@@ -179,12 +179,12 @@ export function LeaseIndexationPanel({
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">Ce bail n&apos;a pas de clause d&apos;indexation configurée.</p>
             {isActive && (
-              <Link href={`/baux/${leaseId}/modifier`}>
-                <Button variant="outline" size="sm" className="gap-1.5">
+              <Button variant="outline" size="sm" className="gap-1.5" asChild>
+                <Link href={`/baux/${leaseId}/modifier`}>
                   <Settings className="h-3.5 w-3.5" />
                   Configurer l&apos;indexation
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
           </div>
         ) : (
@@ -403,24 +403,24 @@ export function LeaseIndexationPanel({
                   {indexation.blockCode === "NO_CHANGE" ? "Enregistrer l'échéance (0 %)" : "Préparer la révision"}
                 </Button>
               )}
-              <Link href={`/baux/${leaseId}/modifier`}>
-                <Button variant="outline" size="sm" className="gap-1.5">
+              <Button variant="outline" size="sm" className="gap-1.5" asChild>
+                <Link href={`/baux/${leaseId}/modifier`}>
                   <Settings className="h-3.5 w-3.5" />
                   Paramètres
-                </Button>
-              </Link>
-              <Link href="/indices">
-                <Button variant="ghost" size="sm" className="gap-1.5">
+                </Link>
+              </Button>
+              <Button variant="ghost" size="sm" className="gap-1.5" asChild>
+                <Link href="/indices">
                   <BarChart3 className="h-3.5 w-3.5" />
                   Indices INSEE
-                </Button>
-              </Link>
-              <Link href="/baux/revisions">
-                <Button variant="ghost" size="sm" className="gap-1.5">
+                </Link>
+              </Button>
+              <Button variant="ghost" size="sm" className="gap-1.5" asChild>
+                <Link href="/baux/revisions">
                   <CalendarClock className="h-3.5 w-3.5" />
                   Révisions
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           </>
         )}

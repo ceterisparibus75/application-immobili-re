@@ -38,12 +38,12 @@ export function RevisionList({
               Les révisions sont proposées automatiquement à chaque échéance, ou préparées depuis la fiche bail.
             </p>
           )}
-          <Link href="/indices" className="mt-4 inline-block">
-            <Button variant="outline" size="sm" className="gap-1.5">
+          <Button variant="outline" size="sm" className="gap-1.5" asChild>
+            <Link href="/indices" className="mt-4 inline-block">
               <BarChart className="h-3.5 w-3.5" />
               Consulter les indices INSEE
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </CardContent>
       </Card>
     );

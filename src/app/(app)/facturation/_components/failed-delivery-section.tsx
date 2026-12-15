@@ -67,19 +67,19 @@ export function FailedDeliverySection({ items }: { items: FailedInvoiceDeliveryI
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
                 {item.tenantId && (
-                  <Link href={`/locataires/${item.tenantId}/modifier`}>
-                    <Button variant="outline" size="sm">
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href={`/locataires/${item.tenantId}/modifier`}>
                       <Pencil className="h-4 w-4" />
                       Corriger l&apos;adresse
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 )}
-                <Link href={`/facturation/${item.invoiceId}`}>
-                  <Button variant="outline" size="sm">
+                <Button variant="outline" size="sm" asChild>
+                  <Link href={`/facturation/${item.invoiceId}`}>
                     <Mail className="h-4 w-4" />
                     Voir la facture
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </div>
             </div>
           ))}
