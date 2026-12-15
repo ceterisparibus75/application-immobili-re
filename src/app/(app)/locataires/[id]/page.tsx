@@ -36,7 +36,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import type { LeaseStatus, RiskIndicator, TenantEntityType } from "@/generated/prisma/client";
+import type { RiskIndicator, TenantEntityType } from "@/generated/prisma/client";
+import { LeaseStatusBadge } from "@/components/ui/status-badge";
 import { TenantPaymentChart, type PaymentMonthData } from "./_components/tenant-payment-chart";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { requirePageSocietyAccess } from "@/lib/active-society";
@@ -53,22 +54,6 @@ const RISK_COLORS: Record<RiskIndicator, { bg: string; text: string; border: str
   VERT: { bg: "bg-success-soft", text: "text-success", border: "border-success-border" },
   ORANGE: { bg: "bg-warning-soft", text: "text-warning", border: "border-warning-border" },
   ROUGE: { bg: "bg-danger-soft", text: "text-danger", border: "border-danger-border" },
-};
-
-const LEASE_STATUS_LABELS: Record<LeaseStatus, string> = {
-  EN_COURS: "En cours",
-  RESILIE: "Résilié",
-  RENOUVELE: "Renouvelé",
-  EN_NEGOCIATION: "En négociation",
-  CONTENTIEUX: "Contentieux",
-};
-
-const LEASE_STATUS_VARIANTS: Record<LeaseStatus, "success" | "secondary" | "warning" | "destructive" | "default"> = {
-  EN_COURS: "success",
-  RESILIE: "secondary",
-  RENOUVELE: "default",
-  EN_NEGOCIATION: "warning",
-  CONTENTIEUX: "destructive",
 };
 
 function tenantDisplayName(tenant: {
@@ -441,9 +426,7 @@ export default async function LocataireDetailPage({
                         <span className="text-sm font-mono tabular-nums text-muted-foreground">
                           {fmtCurrency(leaseRent(lease))} € HT
                         </span>
-                        <Badge variant={LEASE_STATUS_VARIANTS[lease.status]}>
-                          {LEASE_STATUS_LABELS[lease.status]}
-                        </Badge>
+                        <LeaseStatusBadge status={lease.status} />
                       </div>
                     </Link>
                   ))}

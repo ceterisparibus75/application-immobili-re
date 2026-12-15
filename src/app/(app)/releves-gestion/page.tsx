@@ -13,17 +13,8 @@ import {
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { StatementStatusBadge } from "@/components/ui/status-badge";
 import { FileText, Plus, Building2, Users, AlertTriangle, CheckCircle, Clock } from "lucide-react";
-
-const STATUS_CONFIG: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
-  BROUILLON: { label: "Brouillon", variant: "secondary" },
-  VALIDE: { label: "Validé", variant: "default" },
-  VERIFIE: { label: "Vérifié", variant: "outline" },
-  CONFORME: { label: "Conforme", variant: "default" },
-  LITIGE: { label: "Litige", variant: "destructive" },
-  PAYE: { label: "Payé", variant: "default" },
-  PARTIELLEMENT_PAYE: { label: "Partiellement payé", variant: "outline" },
-};
 
 export default async function RelevesGestionPage() {
   const session = await getFullSession();
@@ -163,7 +154,6 @@ export default async function RelevesGestionPage() {
                       ? s.leases.map((sl) => sl.lease)
                       : s.lease ? [s.lease] : [];
 
-                    const statusCfg = STATUS_CONFIG[s.status] ?? { label: s.status, variant: "secondary" as const };
 
                     // Lien vers le détail : si bail unique, aller au détail par bail, sinon au global
                     const detailHref = allLeases.length === 1 && allLeases[0]
@@ -215,7 +205,7 @@ export default async function RelevesGestionPage() {
                           {s.netAmount ? formatCurrency(s.netAmount) : "—"}
                         </TableCell>
                         <TableCell>
-                          <Badge variant={statusCfg.variant}>{statusCfg.label}</Badge>
+                          <StatementStatusBadge status={s.status} />
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
                           {formatDate(s.receivedDate)}

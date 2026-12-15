@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { ROLE_LABELS } from "@/lib/permissions";
+import { LEASE_STATUS_LABELS, LEASE_STATUS_TONES } from "@/lib/labels/lease-status";
+import { STATUS_TONE_BADGE_CLASSES } from "@/lib/labels/status-tone";
 import type { UserRole, BuildingType, LeaseStatus, LeaseType, LeaseDestination, LoanStatus } from "@/generated/prisma/client";
 import { Suspense } from "react";
 import { ClaimSocietyDialog } from "./_components/claim-society-dialog";
@@ -46,19 +48,6 @@ function pct(occupied: number, total: number) {
 
 const BUILDING_TYPE_LABELS: Record<BuildingType, string> = {
   HABITATION: "Habitation", MAISON: "Maison", BUREAU: "Bureau", COMMERCE: "Commerce", MIXTE: "Mixte", ENTREPOT: "Entrepôt",
-};
-
-const LEASE_STATUS_LABELS: Record<LeaseStatus, string> = {
-  EN_COURS: "En cours", RESILIE: "Résilié", RENOUVELE: "Renouvelé",
-  EN_NEGOCIATION: "En négociation", CONTENTIEUX: "Contentieux",
-};
-
-const LEASE_STATUS_COLORS: Record<LeaseStatus, string> = {
-  EN_COURS: "bg-success-soft text-success",
-  RESILIE: "bg-muted text-muted-foreground",
-  RENOUVELE: "bg-info/10 text-info",
-  EN_NEGOCIATION: "bg-warning-soft text-warning",
-  CONTENTIEUX: "bg-danger-soft text-danger",
 };
 
 const LEASE_TYPE_LABELS: Record<LeaseType, string> = {
@@ -912,7 +901,7 @@ export default async function ProprietaireDashboardPage({
                       {lease.endDate ? formatDate(lease.endDate) : "—"}
                     </span>
                     <div className="flex justify-center">
-                      <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${LEASE_STATUS_COLORS[lease.status as LeaseStatus] ?? "bg-muted text-muted-foreground"}`}>
+                      <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${STATUS_TONE_BADGE_CLASSES[LEASE_STATUS_TONES[lease.status as LeaseStatus] ?? "neutral"]}`}>
                         {LEASE_STATUS_LABELS[lease.status as LeaseStatus] ?? lease.status}
                       </span>
                     </div>
@@ -930,7 +919,7 @@ export default async function ProprietaireDashboardPage({
                   <div className="md:hidden px-4 py-3">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium truncate">{lease.tenantName}</span>
-                      <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${LEASE_STATUS_COLORS[lease.status as LeaseStatus] ?? "bg-muted text-muted-foreground"}`}>
+                      <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${STATUS_TONE_BADGE_CLASSES[LEASE_STATUS_TONES[lease.status as LeaseStatus] ?? "neutral"]}`}>
                         {LEASE_STATUS_LABELS[lease.status as LeaseStatus] ?? lease.status}
                       </span>
                     </div>

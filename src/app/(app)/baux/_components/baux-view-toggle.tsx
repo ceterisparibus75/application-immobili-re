@@ -1,5 +1,6 @@
 "use client";
 
+import type { LeaseStatusVariant } from "@/lib/labels/lease-status";
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +46,7 @@ export type LeaseSummary = {
   termIndefinite?: boolean;
   status: string;
   statusLabel: string;
-  statusVariant: "success" | "secondary" | "warning" | "destructive" | "default";
+  statusVariant: LeaseStatusVariant;
   leaseTypeLabel: string;
   isThirdPartyManaged: boolean;
   indexationStatus: LeaseIndexationVariant;

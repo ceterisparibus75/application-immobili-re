@@ -1,7 +1,8 @@
 import type { InvoiceStatus } from "@/generated/prisma/client";
+import type { StatusTone } from "./status-tone";
 
 /**
- * Libellés et variantes de badge des statuts de facture — source unique pour la
+ * Libellés et tons (couleur sémantique) des statuts de facture — source unique pour la
  * liste des factures et la fiche facture (un seul libellé « Partiellement payée »).
  */
 export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
@@ -18,18 +19,20 @@ export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
   ANNULEE: "Annulée",
 };
 
-export type InvoiceStatusVariant = "default" | "success" | "warning" | "destructive" | "secondary" | "outline";
-
-export const INVOICE_STATUS_VARIANTS: Record<InvoiceStatus, InvoiceStatusVariant> = {
-  BROUILLON: "outline",
-  VALIDEE: "secondary",
-  ENVOYEE: "default",
-  EN_ATTENTE: "default",
+export const INVOICE_STATUS_TONES: Record<InvoiceStatus, StatusTone> = {
+  BROUILLON: "neutral",
+  VALIDEE: "info",
+  ENVOYEE: "info",
+  EN_ATTENTE: "info",
   PAYE: "success",
   PARTIELLEMENT_PAYE: "warning",
-  EN_RETARD: "destructive",
-  RELANCEE: "destructive",
-  LITIGIEUX: "destructive",
-  IRRECOUVRABLE: "secondary",
-  ANNULEE: "outline",
+  EN_RETARD: "danger",
+  RELANCEE: "danger",
+  LITIGIEUX: "danger",
+  IRRECOUVRABLE: "neutral",
+  ANNULEE: "neutral",
 };
+
+/** Variante de `Badge` = ton du statut (alias conservé pour les appels existants). */
+export type InvoiceStatusVariant = StatusTone;
+export const INVOICE_STATUS_VARIANTS: Record<InvoiceStatus, InvoiceStatusVariant> = INVOICE_STATUS_TONES;
