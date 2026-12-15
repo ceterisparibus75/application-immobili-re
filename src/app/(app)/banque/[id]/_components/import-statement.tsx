@@ -11,7 +11,12 @@ import {
   Upload, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle,
   ArrowRight, X, ArrowDownLeft, ArrowUpRight, Sparkles, FileText,
 } from "lucide-react";
-import { importBankStatement, type ImportRow } from "@/actions/bank";
+import {
+  importBankStatement,
+  type ImportRow,
+  type ImportBankStatementResult,
+} from "@/actions/bank";
+import { parseStatementDate } from "@/lib/bank-statement-import";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -22,6 +27,8 @@ type Step = "upload" | "analyzing" | "mapping" | "preview" | "result";
 type ParsedFile = {
   headers: string[];
   rows: Record<string, string>[];
+  /** Numéro de ligne d'origine de chaque enregistrement (en-tête = ligne 1). */
+  lineNumbers?: number[];
   filename: string;
 };
 
@@ -54,7 +61,7 @@ export default function ImportStatement({
   });
   const [parsedRows, setParsedRows] = useState<ImportRow[]>([]);
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ imported: number; skipped: number; duplicates: number } | null>(null);
+  const [result, setResult] = useState<ImportBankStatementResult | null>(null);
   const [isPdf, setIsPdf] = useState(false);
 
   // ── Étape 1 : Upload ───────────────────────────────────────────────────
@@ -85,7 +92,8 @@ export default function ImportStatement({
           return;
         }
 
-        setParsedRows(data.rows);
+        // Numéro d'opération dans l'ordre du relevé, pour les messages de rejet.
+        setParsedRows(data.rows.map((row, i) => ({ ...row, line: i + 1 })));
         setFile({ headers: [], rows: [], filename: f.name });
         setStep("preview");
       } catch {
@@ -112,7 +120,7 @@ export default function ImportStatement({
       return;
     }
 
-    setFile({ headers: result.headers, rows: result.rows, filename: f.name });
+    setFile({ headers: result.headers, rows: result.rows, lineNumbers: result.lineNumbers, filename: f.name });
 
     // Auto-détecter les colonnes par nom
     const lower = result.headers.map((h) => h.toLowerCase().trim());
@@ -175,7 +183,7 @@ export default function ImportStatement({
     }
 
     const rows: ImportRow[] = [];
-    for (const row of file.rows) {
+    for (const [index, row] of file.rows.entries()) {
       const dateVal = row[mapping.date] ?? "";
       const labelVal = row[mapping.label] ?? "";
       const refVal = row[mapping.reference] ?? "";
@@ -201,6 +209,7 @@ export default function ImportStatement({
         amount,
         label: labelVal,
         reference: refVal || undefined,
+        line: file.lineNumbers?.[index] ?? index + 2,
       });
     }
 
@@ -451,6 +460,8 @@ export default function ImportStatement({
 
   if (step === "preview") {
     const totalCredit = parsedRows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0);
+    // Dates inexistantes (31/02…) ou illisibles : signalées avant l'import, rejetées par le serveur.
+    const invalidDateRows = parsedRows.filter((r) => parseStatementDate(r.transactionDate) === null);
     const totalDebit = parsedRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
 
     return (
@@ -469,7 +480,7 @@ export default function ImportStatement({
                     {file.filename} —{" "}
                   </span>
                 )}
-                {parsedRows.length} transaction{parsedRows.length > 1 ? "s" : ""} valide{parsedRows.length > 1 ? "s" : ""} — les doublons seront automatiquement ignorés
+                {parsedRows.length} transaction{parsedRows.length > 1 ? "s" : ""} — les doublons exacts seront ignorés, les opérations proches d’une opération existante seront importées et signalées
                 {isPdf && (
                   <span className="ml-1 text-[var(--color-brand-blue)]">· extrait par IA</span>
                 )}
@@ -500,6 +511,20 @@ export default function ImportStatement({
               </p>
             </div>
           </div>
+
+          {invalidDateRows.length > 0 && (
+            <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft/50 p-3 text-xs text-foreground">
+              <p className="flex items-center gap-1.5 font-medium">
+                <AlertTriangle className="h-3.5 w-3.5 text-warning" />
+                {invalidDateRows.length} ligne{invalidDateRows.length > 1 ? "s" : ""} avec une date invalide ne {invalidDateRows.length > 1 ? "seront" : "sera"} pas importée{invalidDateRows.length > 1 ? "s" : ""}
+              </p>
+              <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
+                {invalidDateRows.slice(0, 10).map((r, i) => (
+                  <li key={i}>Ligne {r.line ?? "?"} : « {r.transactionDate} »</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Liste */}
           <div className="max-h-64 overflow-y-auto divide-y divide-border/30 rounded-lg border border-border/40">
@@ -573,7 +598,7 @@ export default function ImportStatement({
               </div>
               <div>
                 <p className="text-2xl font-bold text-warning">{result.duplicates}</p>
-                <p className="text-xs text-muted-foreground">doublon{result.duplicates > 1 ? "s" : ""} ignoré{result.duplicates > 1 ? "s" : ""}</p>
+                <p className="text-xs text-muted-foreground">doublon{result.duplicates > 1 ? "s" : ""} écarté{result.duplicates > 1 ? "s" : ""}</p>
               </div>
               {result.skipped > 0 && (
                 <div>
@@ -585,10 +610,44 @@ export default function ImportStatement({
             {result.duplicates > 0 && (
               <p className="text-xs text-muted-foreground mt-3 flex items-center justify-center gap-1">
                 <AlertTriangle className="h-3 w-3" />
-                Les doublons ont été détectés par date + montant + libellé (tolérance ±1 jour)
+                Doublons écartés : même référence bancaire, ou même date, même montant et même libellé sans références différentes
               </p>
             )}
           </div>
+          {result.possibleDuplicateCount > 0 && (
+            <div role="alert" className="mx-auto max-w-xl rounded-lg border border-warning/40 bg-warning-soft/50 p-3 text-left text-xs text-foreground">
+              <p className="flex items-center gap-1.5 font-medium">
+                <AlertTriangle className="h-3.5 w-3.5 text-warning" />
+                {result.possibleDuplicateCount} doublon{result.possibleDuplicateCount > 1 ? "s" : ""} possible{result.possibleDuplicateCount > 1 ? "s" : ""} importé{result.possibleDuplicateCount > 1 ? "s" : ""} — à vérifier
+              </p>
+              <p className="mt-1 text-muted-foreground">
+                Même montant et même libellé qu’une opération existante à un jour près. Supprimez l’opération dans la liste si c’est bien un doublon.
+              </p>
+              <ul className="mt-1.5 space-y-0.5">
+                {result.possibleDuplicates.slice(0, 20).map((d) => (
+                  <li key={d.line}>
+                    Ligne {d.line} : {d.transactionDate.split("-").reverse().join("/")} — {d.label} — {d.amount.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {result.rejected.length > 0 && (
+            <div role="alert" className="mx-auto max-w-xl rounded-lg border border-danger/40 bg-danger-soft/50 p-3 text-left text-xs text-foreground">
+              <p className="flex items-center gap-1.5 font-medium">
+                <AlertTriangle className="h-3.5 w-3.5 text-danger" />
+                Lignes non importées
+              </p>
+              <ul className="mt-1.5 space-y-0.5">
+                {result.rejected.slice(0, 20).map((r) => (
+                  <li key={r.line}>{r.reason}</li>
+                ))}
+              </ul>
+              {result.skipped > 20 && (
+                <p className="mt-1 text-muted-foreground">… et {result.skipped - 20} autre{result.skipped - 20 > 1 ? "s" : ""}</p>
+              )}
+            </div>
+          )}
           <Button onClick={handleReset} variant="outline" className="rounded-lg">
             Nouvel import
           </Button>

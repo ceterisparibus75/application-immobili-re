@@ -7,7 +7,7 @@ import ExcelJS from "exceljs";
 export async function parseImportFile(
   buffer: Buffer,
   filename: string
-): Promise<{ headers: string[]; rows: Record<string, string>[] }> {
+): Promise<{ headers: string[]; rows: Record<string, string>[]; lineNumbers?: number[] }> {
   const isExcel =
     filename.endsWith(".xlsx") || filename.endsWith(".xls");
 
@@ -62,6 +62,9 @@ export async function parseImportFile(
 
   // Extract data rows
   const rows: Record<string, string>[] = [];
+  // Numéro de ligne d'origine de chaque enregistrement (les lignes vides sont
+  // sautées) : sert aux messages « Ligne N : … » de l'import des relevés.
+  const lineNumbers: number[] = [];
   for (let i = 2; i <= worksheet.rowCount; i++) {
     const row = worksheet.getRow(i);
     const record: Record<string, string> = {};
@@ -77,10 +80,11 @@ export async function parseImportFile(
     // Skip completely empty rows
     if (hasValue) {
       rows.push(record);
+      lineNumbers.push(i);
     }
   }
 
-  return { headers, rows };
+  return { headers, rows, lineNumbers };
 }
 
 /**

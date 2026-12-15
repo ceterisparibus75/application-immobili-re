@@ -47,6 +47,15 @@ export default function BanquePage() {
         </p>
       </HelpSection>
 
+      <HelpSection id="import-releve" title="Importer un relevé">
+        <p>
+          Depuis la fiche d'un compte, <strong>Importer un relevé</strong> accepte un fichier CSV, Excel ou PDF. Les dates doivent exister au calendrier (JJ/MM/AAAA ou AAAA-MM-JJ) : une ligne datée du 31/02 est refusée et son numéro de ligne vous est indiqué, au lieu d'être enregistrée à une autre date.
+        </p>
+        <p>
+          Une opération déjà présente (même référence bancaire, ou même date, même montant et même libellé) est écartée. Deux opérations aux références différentes sont toujours importées. Une opération de même montant et de même libellé qu'une autre à un jour près est importée et signalée « doublon possible » : vérifiez-la et supprimez-la si c'est bien un doublon. Le solde du compte est mis à jour en même temps que les opérations : un import interrompu puis relancé ne fausse pas le solde.
+        </p>
+      </HelpSection>
+
       <HelpSection id="rapprochement" title="Rapprochement bancaire">
         <p>
           Le rapprochement bancaire consiste à associer chaque transaction bancaire à la facture ou l'écriture comptable correspondante. Cela garantit la cohérence entre votre banque et votre comptabilité.
@@ -246,7 +255,7 @@ export default function BanquePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir le prévisionnel de trésorerie ?</p>
-            <p>Accédez au module <strong>Prévisionnel</strong> dans le menu. Vous y trouverez une vue des flux entrants (loyers attendus) et sortants (charges, échéances d'emprunts) sur les mois à venir, pour anticiper votre trésorerie.</p>
+            <p>Accédez au module <strong>Prévisionnel</strong> dans le menu. Vous y trouverez une vue des flux entrants (loyers attendus) et sortants (charges, échéances d'emprunts) sur les mois à venir, dernier mois affiché compris, pour anticiper votre trésorerie.</p>
           </div>
         </div>
       </HelpSection>

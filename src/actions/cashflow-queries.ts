@@ -38,8 +38,11 @@ export async function getCashflowDashboard(
 
     // Période de données réelles : derniers 12 mois
     const actualStart = new Date(currentYear, currentMonth - 11, 1);
-    // Période projetée : N mois à partir du mois courant
-    const forecastEnd = new Date(currentYear, currentMonth + months, 0, 23, 59, 59);
+    // Période projetée : les N mois qui suivent le mois courant (affichés de
+    // M+1 à M+N). Borne de fin EXCLUSIVE = 1er jour du mois qui suit la dernière
+    // période affichée : toute la dernière période est couverte (l'ancienne
+    // borne s'arrêtait à la fin de M+N-1 et oubliait la dernière échéance).
+    const forecastEndExclusive = new Date(currentYear, currentMonth + months + 1, 1);
 
     // ── 1. Transactions bancaires (données réelles) ──────────────────────
     const bankTransactions = await prisma.bankTransaction.findMany({
@@ -62,7 +65,7 @@ export async function getCashflowDashboard(
     const amortLines = await prisma.loanAmortizationLine.findMany({
       where: {
         loan: { societyId, status: "EN_COURS" },
-        dueDate: { gte: actualStart, lte: forecastEnd },
+        dueDate: { gte: actualStart, lt: forecastEndExclusive },
       },
       select: { dueDate: true, totalPayment: true, principalPayment: true, interestPayment: true },
     });
@@ -176,7 +179,7 @@ export async function getCashflowDashboard(
     const loanLines = await prisma.loanAmortizationLine.findMany({
       where: {
         loan: { societyId, status: "EN_COURS" },
-        dueDate: { gte: new Date(currentYear, currentMonth, 1), lte: forecastEnd },
+        dueDate: { gte: new Date(currentYear, currentMonth, 1), lt: forecastEndExclusive },
       },
       select: { dueDate: true, totalPayment: true, interestPayment: true },
     });
@@ -198,7 +201,7 @@ export async function getCashflowDashboard(
         societyId,
         OR: [
           { periodEnd: { gte: new Date(currentYear, currentMonth, 1) } },
-          { periodStart: { lte: forecastEnd } },
+          { periodStart: { lt: forecastEndExclusive } },
         ],
       },
       select: { amount: true, periodStart: true, periodEnd: true },
@@ -213,7 +216,7 @@ export async function getCashflowDashboard(
       );
       const monthlyAmount = charge.amount / totalMonths;
       const iterStart = new Date(Math.max(pStart.getTime(), new Date(currentYear, currentMonth, 1).getTime()));
-      const iterEnd = new Date(Math.min(pEnd.getTime(), forecastEnd.getTime()));
+      const iterEnd = new Date(Math.min(pEnd.getTime(), forecastEndExclusive.getTime() - 1));
       const mStart = new Date(iterStart.getFullYear(), iterStart.getMonth(), 1);
       while (mStart <= iterEnd) {
         const key = `${mStart.getFullYear()}-${String(mStart.getMonth() + 1).padStart(2, "0")}`;
