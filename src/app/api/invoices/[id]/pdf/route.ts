@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loadReceiptPayments } from "@/lib/receipt-payments";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
@@ -116,6 +117,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       { excludeInvoiceId: invoice.id },
     );
 
+    // Quittance : règlements lus sur l'appel de loyer constaté, jamais sur un paiement
+    // propre (décision du 15/12/2026, src/lib/receipt-payments.ts).
+    const printedPayments = invoice.invoiceType === "QUITTANCE"
+      ? await loadReceiptPayments(invoice)
+      : invoice.payments;
+
     // 8. Construction des données pour le PDF
     const lot = invoice.lease?.lot;
     const lotLabel = lot
@@ -186,7 +193,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         vatRate: l.vatRate,
         totalTTC: l.totalTTC,
       })),
-      payments: invoice.payments.map((p) => ({
+      payments: printedPayments.map((p) => ({
         paidAt: p.paidAt.toISOString(),
         method: p.method ?? null,
         amount: p.amount,

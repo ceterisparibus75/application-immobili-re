@@ -438,7 +438,26 @@ describe("fetchAnalyticsCore — via getAnalyticsData", () => {
     expect(result!.kpis.totalOverdueAmount).toBe(550);
   });
 
-  it("impayés — le filtre envoyé à la base suit la règle unique (statuts émis non soldés, échus, hors avoirs et quittances)", async () => {
+  it("dépôts de garantie — jamais dans les impayés, suivis à part (décision du 15/12/2026)", async () => {
+    const now = new Date();
+    const daysAgo = (n: number) => new Date(now.getTime() - n * 86400000);
+    setupCoreMocks({
+      overdueInvoices: [
+        { invoiceType: "APPEL_LOYER", totalTTC: 100, dueDate: daysAgo(10), status: "ENVOYEE" },
+        { invoiceType: "DEPOT_DE_GARANTIE", totalTTC: 1200, dueDate: daysAgo(40), status: "ENVOYEE", payments: [{ amount: 200 }] },
+        // Dépôt versé : plus rien n'est dû, ni impayé ni dépôt non versé.
+        { invoiceType: "DEPOT_DE_GARANTIE", totalTTC: 800, dueDate: daysAgo(40), status: "ENVOYEE", payments: [{ amount: 800 }] },
+      ],
+    });
+    const result = await getAnalyticsData(S);
+    expect(result!.kpis.unpaidInvoiceCount).toBe(1);
+    expect(result!.kpis.totalOverdueAmount).toBe(100);
+    expect(result!.overdueByAge.reduce((sum, bucket) => sum + bucket.amount, 0)).toBe(100);
+    expect(result!.kpis.unpaidDepositCount).toBe(1);
+    expect(result!.kpis.unpaidDepositAmount).toBe(1000);
+  });
+
+  it("impayés — le filtre envoyé à la base suit la règle unique (statuts émis non soldés, échus, hors avoirs et quittances ; dépôts lus pour être séparés)", async () => {
     setupCoreMocks();
     await getAnalyticsData(S);
     const where = prismaMock.invoice.findMany.mock.calls[0]![0]!.where as Record<string, unknown>;

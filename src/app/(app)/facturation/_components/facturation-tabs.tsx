@@ -27,7 +27,8 @@ type OverdueInvoice = {
   invoiceNumber: string | null;
   totalTTC: number;
   dueDate: Date;
-  payments: { amount: number }[];
+  /** Reste dû (règle unique src/lib/invoice-unpaid.ts : paiements et avoirs émis déduits). */
+  remaining: number;
   lease: {
     tenant: {
       entityType: string;
@@ -166,10 +167,7 @@ export function FacturationTabs({
   registerUnfilteredCount,
 }: FacturationTabsProps) {
   const failedCount = failedDeliveries.length;
-  const overdueTotal = overdueInvoices.reduce(
-    (sum, invoice) => sum + invoice.totalTTC - invoice.payments.reduce((paid, payment) => paid + payment.amount, 0),
-    0
-  );
+  const overdueTotal = overdueInvoices.reduce((sum, invoice) => sum + invoice.remaining, 0);
   const hasWork =
     brouillonsCount > 0 ||
     invoicesToSendCount > 0 ||

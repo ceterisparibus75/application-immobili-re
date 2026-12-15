@@ -16,6 +16,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { getFullSession } from "@/lib/auth-session";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { FacturationTabs } from "./_components/facturation-tabs";
@@ -50,23 +51,23 @@ function parseFacturationTab(value: string | string[] | undefined): FacturationT
   return "a-traiter";
 }
 
+/**
+ * File des relances (onglet Relances, carte « Retards ») et carte « Impayés ».
+ * Règle unique des impayés échus (src/lib/invoice-unpaid.ts), comme la page Relances :
+ * statuts émis non soldés, reste dû net des paiements et des avoirs émis, LITIGIEUX écarté
+ * de la relance. Les dépôts de garantie restent dans la file (relançables, ligne propre)
+ * mais jamais dans le montant « Impayés » (décision du 15/12/2026).
+ */
 async function getOverdueInvoices(societyId: string) {
-  return prisma.invoice.findMany({
-    where: {
-      societyId,
-      // RELANCEE inclus : une facture relancée reste impayée tant qu'elle n'a
-      // pas basculé en PAYE / ANNULEE / IRRECOUVRABLE — sinon elle disparaîtrait
-      // de la vue "en retard" dès le 1er envoi de relance.
-      status: { in: ["EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"] },
-      invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-      dueDate: { lt: new Date() },
-    },
+  const rows = await prisma.invoice.findMany({
+    where: unpaidInvoiceWhere({ societyId, overdueAt: new Date(), excludeStatuses: ["LITIGIEUX"], deposits: "include" }),
     select: {
+      ...INVOICE_REMAINING_DUE_SELECT,
       id: true,
       invoiceNumber: true,
-      totalTTC: true,
+      invoiceType: true,
+      status: true,
       dueDate: true,
-      payments: { select: { amount: true } },
       lease: {
         select: {
           tenant: {
@@ -81,8 +82,26 @@ async function getOverdueInvoices(societyId: string) {
       },
     },
     orderBy: { dueDate: "asc" },
-    take: 50,
   });
+  const queue = rows
+    .map((row) => ({
+      id: row.id,
+      invoiceNumber: row.invoiceNumber,
+      invoiceType: row.invoiceType,
+      totalTTC: row.totalTTC,
+      dueDate: row.dueDate,
+      lease: row.lease,
+      // Relance : base « locataire » (TTC), comme la page Relances.
+      remaining: invoiceRemainingDue(row, { basis: "locataire" }),
+      unpaid: isSecurityDepositInvoice(row.invoiceType) ? 0 : invoiceRemainingDue(row),
+    }))
+    .filter((row) => row.remaining > UNPAID_EPSILON);
+  const unpaid = queue.filter((row) => row.unpaid > UNPAID_EPSILON);
+  return {
+    queue,
+    unpaidCount: unpaid.length,
+    unpaidTotal: Math.round(unpaid.reduce((sum, row) => sum + row.unpaid, 0) * 100) / 100,
+  };
 }
 
 export default async function FacturationPage({ searchParams }: PageProps) {
@@ -102,7 +121,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
   const listQuery = parseInvoiceListQuery(resolvedSearchParams);
   const current = flattenSearchParams(resolvedSearchParams);
 
-  const [overview, overdueInvoices, failedDeliveries, registerList, registerUnfilteredCount, buildings] =
+  const [overview, overdue, failedDeliveries, registerList, registerUnfilteredCount, buildings] =
     await Promise.all([
       getFacturationOverview(societyId),
       getOverdueInvoices(societyId),
@@ -128,15 +147,9 @@ export default async function FacturationPage({ searchParams }: PageProps) {
   if (!overview) redirect("/societes");
 
   const { invoiceCount, totalTTC, drafts: brouillons, draftsCount, toSend, toSendCount, toSendKpiCount } = overview;
-  // "Impayés" : aligné sur overdueInvoices (même source que l'onglet Relances).
-  // Restant dû = totalTTC − paiements reçus (déduit les paiements partiels).
-  const overdueTotal = overdueInvoices.reduce(
-    (sum, invoice) =>
-      sum +
-      invoice.totalTTC -
-      invoice.payments.reduce((paid, payment) => paid + payment.amount, 0),
-    0
-  );
+  // « Impayés » : règle unique, hors dépôts de garantie (suivis à part sur le tableau de bord).
+  const overdueInvoices = overdue.queue;
+  const overdueTotal = overdue.unpaidTotal;
 
   const registerHasFilters = hasActiveListFilters(current, ["tab"]);
   const registerContent =
@@ -228,7 +241,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
                 {formatCurrencyAmountFr(overdueTotal)}
               </p>
               <p className="text-xs text-muted-foreground">
-                Impayés ({overdueInvoices.length}) — restant dû
+                Impayés ({overdue.unpaidCount}) — restant dû
               </p>
             </div>
           </div>

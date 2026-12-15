@@ -23,6 +23,14 @@ import { CREDIT_NOTE_NOT_EMITTED_STATUSES, invoiceOutstanding, type OutstandingB
  * Choix explicites conservés : les rapports d'impayés ne comptent que les types
  * de revenus (`REPORT_REVENUE_INVOICE_TYPES`, sans dépôt de garantie) ; la page
  * Relances écarte les factures LITIGIEUX (on ne relance pas une facture en litige).
+ *
+ * Dépôts de garantie (décision du 15/12/2026) : exclus des impayés PARTOUT
+ * (`unpaidInvoiceWhere` les écarte par défaut) et suivis à part (« Dépôts de
+ * garantie non versés » du tableau de bord, `deposits: "only"`). Ils restent des
+ * créances : relançables (page Relances, envoi manuel, tâche du lundi) et
+ * rapprochables (`deposits: "include"`). `invoiceRemainingDue` / `isInvoiceUnpaid`
+ * calculent le reste dû d'une créance, dépôt compris : l'exclusion se décide au
+ * filtre de l'écran, jamais dans le calcul.
  */
 
 export const UNPAID_INVOICE_STATUSES = [
@@ -37,6 +45,23 @@ export const UNPAID_INVOICE_STATUSES = [
 
 /** Types qui ne sont jamais une créance sur le locataire. */
 export const NON_RECEIVABLE_INVOICE_TYPES = ["AVOIR", "QUITTANCE"] as const satisfies readonly InvoiceType[];
+
+/** Type de la facture d'un dépôt de garantie : créance suivie à part, jamais un impayé. */
+export const SECURITY_DEPOSIT_INVOICE_TYPE = "DEPOT_DE_GARANTIE" as const satisfies InvoiceType;
+
+export function isSecurityDepositInvoice(invoiceType: string): boolean {
+  return invoiceType === SECURITY_DEPOSIT_INVOICE_TYPE;
+}
+
+/**
+ * Place des dépôts de garantie dans un filtre :
+ * - `exclude` (défaut) : écrans d'impayés (tableau de bord, propriétaire, compteurs,
+ *   résumé quotidien, « Impayés anciens », rapports) ;
+ * - `include` : créances relançables ou rapprochables (Relances, rapprochement,
+ *   contrôle de cohérence) ;
+ * - `only` : suivi « Dépôts de garantie non versés ».
+ */
+export type SecurityDepositScope = "exclude" | "include" | "only";
 
 /** Seuil d'arrondi : en dessous d'un centime, la facture est soldée. */
 export const UNPAID_EPSILON = 0.01;
@@ -65,6 +90,8 @@ export type UnpaidWhereOptions = {
   invoiceTypes?: readonly InvoiceType[];
   /** Statuts impayés écartés par un choix d'écran documenté (ex. LITIGIEUX pour les relances). */
   excludeStatuses?: readonly InvoiceStatus[];
+  /** Dépôts de garantie : exclus par défaut (décision du 15/12/2026). */
+  deposits?: SecurityDepositScope;
 };
 
 /**
@@ -82,10 +109,20 @@ export function unpaidInvoiceWhere(options: UnpaidWhereOptions): Prisma.InvoiceW
   }
   const excluded = new Set<string>(options.excludeStatuses ?? []);
   const statuses = UNPAID_INVOICE_STATUSES.filter((s) => !excluded.has(s));
-  const types = options.invoiceTypes?.filter((t) => !(NON_RECEIVABLE_INVOICE_TYPES as readonly string[]).includes(t));
+  const deposits = options.deposits ?? "exclude";
+  let invoiceType: Prisma.InvoiceWhereInput["invoiceType"];
+  if (deposits === "only") {
+    const allowed = !options.invoiceTypes || options.invoiceTypes.includes(SECURITY_DEPOSIT_INVOICE_TYPE);
+    invoiceType = { in: allowed ? [SECURITY_DEPOSIT_INVOICE_TYPE] : [] };
+  } else {
+    const excludedTypes: InvoiceType[] = [...NON_RECEIVABLE_INVOICE_TYPES];
+    if (deposits === "exclude") excludedTypes.push(SECURITY_DEPOSIT_INVOICE_TYPE);
+    const types = options.invoiceTypes?.filter((t) => !excludedTypes.includes(t));
+    invoiceType = types ? { in: [...types] } : { notIn: excludedTypes };
+  }
   return {
     societyId: typeof societyId === "string" ? societyId : { in: [...societyId] },
-    invoiceType: types ? { in: [...types] } : { notIn: [...NON_RECEIVABLE_INVOICE_TYPES] },
+    invoiceType,
     status: { in: statuses },
     ...(options.overdueAt ? { dueDate: { lt: options.overdueAt } } : {}),
   };

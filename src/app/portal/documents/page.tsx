@@ -106,7 +106,9 @@ export default async function PortalDocumentsPage() {
     issueDate: inv.issueDate.toISOString(),
     dueDate: inv.dueDate?.toISOString() ?? null,
     fileUrl: inv.fileUrl,
-    paidAt: inv.payments?.[0]?.paidAt?.toISOString() ?? null,
+    // Quittance : pas de paiement propre (15/12/2026) — sa date d'échéance est la date de
+    // règlement constatée, posée à la génération.
+    paidAt: (inv.invoiceType === "QUITTANCE" ? inv.dueDate : inv.payments?.[0]?.paidAt)?.toISOString() ?? null,
   });
 
   const appelLoyer = invoices.filter((i) => i.invoiceType === "APPEL_LOYER").map(toInvoiceRow);

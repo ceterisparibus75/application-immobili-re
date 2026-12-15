@@ -101,6 +101,10 @@ export async function triggerSepaPayment(
       include: { payments: { select: { amount: true } } },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
+    // Une quittance n'a plus de paiement propre (15/12/2026) : son reste dû apparent n'est pas une dette.
+    if (invoice.invoiceType === "QUITTANCE" || invoice.invoiceType === "AVOIR") {
+      return { success: false, error: "Une quittance ou un avoir ne peut pas être prélevé" };
+    }
 
     // Le mandat doit être celui du locataire facturé : on ne prélève jamais
     // le compte d'un autre locataire pour régler cette facture.

@@ -25,7 +25,8 @@ type OverdueInvoice = {
   invoiceNumber: string | null;
   totalTTC: number;
   dueDate: Date;
-  payments: { amount: number }[];
+  /** Reste dû (règle unique src/lib/invoice-unpaid.ts : paiements et avoirs émis déduits). */
+  remaining: number;
   lease: {
     tenant: {
       entityType: string;
@@ -157,8 +158,7 @@ export function RelancesClient({
       <div className="divide-y">
         {overdueInvoices.map((inv) => {
           const daysLate = Math.floor((NOW - new Date(inv.dueDate).getTime()) / 86400000);
-          const paid = inv.payments.reduce((ps, p) => ps + p.amount, 0);
-          const remaining = inv.totalTTC - paid;
+          const remaining = inv.remaining;
           const isSelected = selectedIds.has(inv.id);
 
           return (

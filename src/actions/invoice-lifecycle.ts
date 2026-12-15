@@ -64,6 +64,10 @@ export async function recordPayment(
     if (["BROUILLON", "ANNULEE"].includes(invoice.status)) {
       return { success: false, error: "Impossible d'enregistrer un paiement sur une facture en brouillon ou annulée" };
     }
+    // Une quittance est un reçu : le paiement s'enregistre sur l'appel de loyer qu'elle constate (15/12/2026).
+    if (invoice.invoiceType === "QUITTANCE") {
+      return { success: false, error: "Une quittance ne reçoit pas de paiement : enregistrez-le sur l'appel de loyer correspondant" };
+    }
 
     const payment = await prisma.payment.create({
       data: {

@@ -29,7 +29,7 @@ export default async function CoherenceFacturationPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Cohérence de la facturation</h1>
         <p className="text-muted-foreground">
           Contrôles en lecture seule, recalculés à chaque chargement : avoirs non lettrés ou de montant positif,
-          statuts « Payée » non couverts, factures déjà couvertes encore impayées, quittances sans paiement.
+          statuts « Payée » non couverts, factures déjà couvertes encore impayées, quittances dont l'appel de loyer n'est pas payé.
           Chaque ligne ouvre la fiche concernée ; la correction se fait au cas par cas.
         </p>
       </div>

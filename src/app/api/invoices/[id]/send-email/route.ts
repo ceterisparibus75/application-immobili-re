@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loadReceiptPayments, receiptPaidAt } from "@/lib/receipt-payments";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
@@ -135,6 +136,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
             societyId: context.societyId,
             leaseId: invoice.lease.id,
             id: { not: invoice.id },
+            // Une quittance n'est pas une dette : elle n'a plus de paiement propre (15/12/2026).
+            invoiceType: { not: "QUITTANCE" },
             status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
           },
           select: { totalTTC: true, payments: { select: { amount: true } } },
@@ -154,6 +157,12 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         return sum + (inv.totalTTC - paid);
       }, adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0));
     }
+
+    // Quittance : règlements lus sur l'appel de loyer constaté, jamais sur un paiement
+    // propre (décision du 15/12/2026, src/lib/receipt-payments.ts).
+    const printedPayments = invoice.invoiceType === "QUITTANCE"
+      ? await loadReceiptPayments(invoice)
+      : invoice.payments;
 
     const pdfData = {
       invoiceNumber: invoice.invoiceNumber,
@@ -204,7 +213,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         vatRate: l.vatRate,
         totalTTC: l.totalTTC,
       })),
-      payments: invoice.payments.map((p) => ({
+      payments: printedPayments.map((p) => ({
         paidAt: p.paidAt.toISOString(),
         method: p.method ?? null,
         amount: p.amount,
@@ -274,9 +283,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
           invoiceRef: invoice.invoiceNumber,
           amount: invoice.totalTTC,
           period,
-          paidAt: invoice.payments[0]
-            ? new Date(invoice.payments[0].paidAt).toLocaleDateString("fr-FR")
-            : new Date().toLocaleDateString("fr-FR"),
+          paidAt: (receiptPaidAt(printedPayments) ?? new Date()).toLocaleDateString("fr-FR"),
           societyName: soc?.name ?? "",
           pdfAttachment: { filename: pdfFileName, content: pdfBuffer },
           bcc,
