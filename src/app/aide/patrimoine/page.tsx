@@ -166,7 +166,7 @@ export default function PatrimoinePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment importer plusieurs lots en même temps ?</p>
-            <p>Rendez-vous dans <strong>Import données &gt; Import CSV / Excel</strong> et uploadez un fichier contenant les colonnes suivantes : numéro lot, type lot, surface, étage et nom d'immeuble. L'application vérifie les données et crée les lots automatiquement.</p>
+            <p>Rendez-vous dans <strong>Import données &gt; Import CSV / Excel</strong> et déposez un fichier contenant les colonnes suivantes : numéro lot, type lot, surface, étage et nom d'immeuble. L'application vérifie les données et crée les lots automatiquement.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir tous les lots vacants ?</p>

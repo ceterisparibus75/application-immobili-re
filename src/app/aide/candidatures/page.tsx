@@ -12,11 +12,11 @@ export default function CandidaturesPage() {
       slug="candidatures"
       icon={<CalendarCheck className="h-6 w-6" />}
       title="Candidatures locataires"
-      description="Gérez vos candidats locataires avec un pipeline visuel, notez les dossiers et suivez chaque étape de la sélection."
+      description="Gérez vos candidats locataires avec un tableau de suivi visuel, notez les dossiers et suivez chaque étape de la sélection."
     >
       <HelpSection id="pipeline" title="Le pipeline de candidatures en 7 étapes">
         <p>
-          Le module <strong>Candidatures</strong> fonctionne comme un pipeline commercial (type Kanban) adapté à la location immobilière. Chaque candidat progresse à travers 7 étapes :
+          Le module <strong>Candidatures</strong> fonctionne comme un tableau de suivi commercial (en colonnes, type Kanban) adapté à la location immobilière. Chaque candidat progresse à travers 7 étapes :
         </p>
         <div className="space-y-2">
           {[
@@ -35,7 +35,7 @@ export default function CandidaturesPage() {
           ))}
         </div>
         <p className="mt-4">
-          Les candidatures rejetées ou retirées sortent du pipeline actif mais restent consultables dans l'historique.
+          Les candidatures rejetées ou retirées sortent du suivi actif mais restent consultables dans l'historique.
         </p>
       </HelpSection>
 
@@ -49,18 +49,18 @@ export default function CandidaturesPage() {
         <HelpStep number={3} title="Évaluez et notez">
           <p>Attribuez un score au dossier (revenus, stabilité professionnelle, garants). Le tableau classe automatiquement les candidats du meilleur score au plus bas.</p>
         </HelpStep>
-        <HelpStep number={4} title="Faites avancer dans le pipeline">
+        <HelpStep number={4} title="Faites avancer dans le suivi">
           <p>À chaque étape franchie, changez le statut. Quand le candidat est accepté, vous pouvez créer directement un bail depuis sa fiche.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Vous avez un T3 vacant à Lyon. 4 candidats se manifestent. Vous les ajoutez au pipeline, planifiez les visites, recevez les dossiers. Jean Dupont obtient un score de 87/100 (CDI cadre, revenus 3&times; le loyer, garant solide). Marie Martin obtient 72/100 (CDD mais garant bancaire). Vous acceptez Jean Dupont et créez son bail directement depuis la fiche candidature.
+            Vous avez un T3 vacant à Lyon. 4 candidats se manifestent. Vous les ajoutez au suivi, planifiez les visites, recevez les dossiers. Jean Dupont obtient un score de 87/100 (CDI cadre, revenus 3&times; le loyer, garant solide). Marie Martin obtient 72/100 (CDD mais garant bancaire). Vous acceptez Jean Dupont et créez son bail directement depuis la fiche candidature.
           </p>
         </div>
       </HelpSection>
 
-      <HelpSection id="scoring" title="Système de scoring">
+      <HelpSection id="scoring" title="Notation des dossiers">
         <p>
           Le score permet de comparer objectivement les candidatures. Le tableau de bord affiche le <strong>score moyen</strong> de toutes les candidatures actives et les trie par score décroissant (puis par date de création).
         </p>
@@ -73,7 +73,7 @@ export default function CandidaturesPage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment rejeter une candidature ?</p>
-            <p>Depuis la fiche du candidat, changez le statut en &laquo; Rejeté &raquo;. La candidature sort du pipeline actif mais reste dans l'historique. Vous pouvez ajouter un motif de rejet pour traçabilité.</p>
+            <p>Depuis la fiche du candidat, changez le statut en &laquo; Rejeté &raquo;. La candidature sort du suivi actif mais reste dans l'historique. Vous pouvez ajouter un motif de rejet pour traçabilité.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je convertir une candidature acceptée en bail ?</p>

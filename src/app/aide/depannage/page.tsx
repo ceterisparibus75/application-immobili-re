@@ -76,7 +76,7 @@ export default function DepannagePage() {
             <HelpStep number={2} title="Vérifiez la configuration email de votre société">
               <p>Allez dans <strong>Paramètres &gt; Société</strong> et vérifiez que les champs <strong>Email de contact</strong> et les paramètres d&apos;envoi sont bien renseignés.</p>
             </HelpStep>
-            <HelpStep number={3} title="Demandez au locataire de vérifier ses spams">
+            <HelpStep number={3} title="Demandez au locataire de vérifier son courrier indésirable">
               <p>Les emails de gestion locative sont parfois filtrés. Demandez au locataire d&apos;ajouter votre adresse expéditrice à ses contacts.</p>
             </HelpStep>
           </div>
@@ -85,7 +85,7 @@ export default function DepannagePage() {
             <p className="font-semibold text-foreground mb-2">Je ne reçois pas les notifications de l&apos;application</p>
             <ul className="text-sm list-disc pl-5 space-y-1">
               <li>Allez dans <strong>Paramètres &gt; Notifications</strong> et vérifiez que les notifications par email sont activées.</li>
-              <li>Vérifiez votre dossier spam.</li>
+              <li>Vérifiez votre dossier de courrier indésirable.</li>
               <li>Assurez-vous que votre adresse email dans le profil utilisateur est correcte.</li>
             </ul>
           </div>
@@ -212,10 +212,10 @@ export default function DepannagePage() {
             <p className="font-semibold text-foreground mb-2">L&apos;analyse de document par IA échoue ou reste en &laquo; En cours &raquo;</p>
             <ul className="text-sm list-disc pl-5 space-y-1">
               <li>L&apos;analyse peut prendre jusqu&apos;à 2 minutes pour les documents volumineux. Attendez avant de réessayer.</li>
-              <li>Les formats supportés sont : PDF, JPG, PNG. Les fichiers Excel ou Word ne sont pas analysés par l&apos;IA.</li>
+              <li>Les formats acceptés sont : PDF, JPG, PNG. Les fichiers Excel ou Word ne sont pas analysés par l&apos;IA.</li>
               <li>La taille maximale d&apos;un document est de 20 Mo.</li>
               <li>Si l&apos;analyse reste bloquée plus de 5 minutes, le système réessaiera automatiquement la nuit (cron horaire de reprise).</li>
-              <li>Vous pouvez forcer une nouvelle analyse en supprimant le document et en le ré-uploadant.</li>
+              <li>Vous pouvez forcer une nouvelle analyse en supprimant le document puis en le déposant de nouveau.</li>
             </ul>
           </div>
 
