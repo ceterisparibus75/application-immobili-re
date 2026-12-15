@@ -110,7 +110,7 @@ export function ExpertReportUploader({
 
       {reports.length === 0 && !showForm && (
         <div className="bg-card rounded-xl shadow-brand py-10 text-center">
-          <FileText className="mx-auto h-10 w-10 text-[#94A3B8]/50" />
+          <FileText className="mx-auto h-10 w-10 text-muted-foreground/50" />
           <p className="mt-3 text-sm text-muted-foreground">Aucun rapport d&apos;expert importé.</p>
         </div>
       )}
