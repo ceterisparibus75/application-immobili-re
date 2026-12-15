@@ -22,7 +22,7 @@ import {
   roundCents,
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
-import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
+import { AmbiguousFiscalYearError, findFiscalYearForDate } from "@/lib/accounting-period";
 
 // ─── Écritures ────────────────────────────────────────────────────────────────
 
@@ -62,13 +62,7 @@ export async function createJournalEntry(
           where: { id: parsed.data.fiscalYearId, societyId },
           select: { id: true, isClosed: true },
         })
-      : await prisma.fiscalYear.findFirst({
-          where: {
-            societyId,
-            ...fiscalYearCoversDateWhere(entryDate),
-          },
-          select: { id: true, isClosed: true },
-        });
+      : await findFiscalYearForDate(prisma, societyId, entryDate);
     if (parsed.data.fiscalYearId && !fiscalYear) return { success: false, error: "Exercice fiscal introuvable" };
     if (!fiscalYear) return { success: false, error: "Aucun exercice fiscal ouvert ne couvre cette date" };
     if (fiscalYear.isClosed) return { success: false, error: "Impossible de créer une écriture dans un exercice clôturé" };
@@ -123,6 +117,7 @@ export async function createJournalEntry(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof AmbiguousFiscalYearError) return { success: false, error: error.message };
     console.error("[createJournalEntry]", error);
     return { success: false, error: "Erreur lors de la création de l'écriture" };
   }
@@ -173,13 +168,7 @@ export async function updateJournalEntry(
           where: { id: parsed.data.fiscalYearId, societyId },
           select: { id: true, isClosed: true },
         })
-      : await prisma.fiscalYear.findFirst({
-          where: {
-            societyId,
-            ...fiscalYearCoversDateWhere(entryDate),
-          },
-          select: { id: true, isClosed: true },
-        });
+      : await findFiscalYearForDate(prisma, societyId, entryDate);
     if (parsed.data.fiscalYearId && !fiscalYear) return { success: false, error: "Exercice fiscal introuvable" };
     if (!fiscalYear) return { success: false, error: "Aucun exercice fiscal ouvert ne couvre cette date" };
     if (fiscalYear.isClosed) return { success: false, error: "Impossible de modifier une écriture dans un exercice clôturé" };
@@ -235,6 +224,7 @@ export async function updateJournalEntry(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof AmbiguousFiscalYearError) return { success: false, error: error.message };
     console.error("[updateJournalEntry]", error);
     return { success: false, error: "Erreur lors de la modification de l'écriture" };
   }

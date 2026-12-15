@@ -106,6 +106,7 @@ describe("createFiscalYear", () => {
   it("crée l'exercice avec succès", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.fiscalYear.findUnique.mockResolvedValue(null);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue(null); // aucun chevauchement
     prismaMock.fiscalYear.create.mockResolvedValue(makeFiscalYear() as never);
 
     const result = await createFiscalYear(SOCIETY_ID, { year: 2025, startDate: "2025-01-01", endDate: "2025-12-31" });
@@ -147,6 +148,7 @@ describe("closeFiscalYear", () => {
   it("retourne une erreur si exercice déjà clôturé", async () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue(makeFiscalYear({ isClosed: true }) as never);
+    prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 0 } as never); // rien à réparer
 
     const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
     expect(result.success).toBe(false);
@@ -220,12 +222,12 @@ describe("closeFiscalYear", () => {
     prismaMock.accountReview.count
       .mockResolvedValueOnce(1 as never)
       .mockResolvedValueOnce(0 as never);
-    prismaMock.fiscalYear.update.mockResolvedValue({} as never);
+    prismaMock.fiscalYear.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 5 } as never);
 
     const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
     expect(result.success).toBe(true);
-    expect(prismaMock.fiscalYear.update).toHaveBeenCalledWith(
+    expect(prismaMock.fiscalYear.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ isClosed: true }) })
     );
   });
