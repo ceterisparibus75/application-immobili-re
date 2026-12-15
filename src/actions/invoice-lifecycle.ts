@@ -203,10 +203,11 @@ export async function generateMissingQuittances(
 
     const [paidRentCalls, quittances] = await Promise.all([
       prisma.invoice.findMany({
-        where: { societyId, invoiceType: "APPEL_LOYER", status: "PAYE" },
+        where: { societyId, invoiceType: "APPEL_LOYER", status: "PAYE", payments: { some: { amount: { gt: 0 } } } },
         select: {
           id: true,
           tenantId: true,
+          leaseId: true,
           periodStart: true,
           periodEnd: true,
           payments: { select: { paidAt: true } },
@@ -214,17 +215,15 @@ export async function generateMissingQuittances(
         orderBy: [{ periodStart: "asc" }, { createdAt: "asc" }],
       }),
       prisma.invoice.findMany({
-        where: { societyId, invoiceType: "QUITTANCE" },
-        select: { tenantId: true, periodStart: true, periodEnd: true },
+        where: { societyId, invoiceType: "QUITTANCE", status: { notIn: ["BROUILLON", "ANNULEE"] } },
+        select: { tenantId: true, leaseId: true, periodStart: true, periodEnd: true },
       }),
     ]);
 
-    const periodKey = (tenantId: string, start: Date | null, end: Date | null): string =>
-      `${tenantId}|${start?.toISOString() ?? ""}|${end?.toISOString() ?? ""}`;
-    const covered = new Set(quittances.map((q) => periodKey(q.tenantId, q.periodStart, q.periodEnd)));
-    const missing = paidRentCalls.filter(
-      (inv) => !covered.has(periodKey(inv.tenantId, inv.periodStart, inv.periodEnd))
-    );
+    const periodKey = (row: (typeof quittances)[number]) =>
+      [row.tenantId, row.leaseId, row.periodStart?.toISOString(), row.periodEnd?.toISOString()].join("|");
+    const covered = new Set(quittances.map(periodKey));
+    const missing = paidRentCalls.filter((inv) => !covered.has(periodKey(inv)));
 
     const batch = missing.slice(0, MISSING_QUITTANCES_BATCH);
     let generated = 0;

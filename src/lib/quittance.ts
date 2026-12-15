@@ -56,6 +56,8 @@ export async function generateAndSendQuittance(
     const existingQuittance = await prisma.invoice.findFirst({
       where: {
         societyId,
+        leaseId: paidInvoice.leaseId ?? null,
+        status: { notIn: ["BROUILLON", "ANNULEE"] },
         tenantId: paidInvoice.tenantId,
         invoiceType: "QUITTANCE",
         periodStart: paidInvoice.periodStart,
@@ -141,7 +143,7 @@ async function generateQuittancePdfAndSend(
   const React = (await import("react")).default;
 
   const quittance = await prisma.invoice.findFirst({
-    where: { id: quittanceId },
+    where: { id: quittanceId, societyId, invoiceType: "QUITTANCE" },
     include: {
       lines: true,
       society: true,

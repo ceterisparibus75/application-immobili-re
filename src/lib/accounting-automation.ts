@@ -437,7 +437,9 @@ export async function createCustomerPaymentJournalEntry(
   });
   if (!payment) return null;
 
-  const amount = roundCents(payment.amount);
+  // Le retour SEPA conserve le règlement et inverse les deux mouvements bancaires.
+  const reversal = payment.amount < 0 && payment.reference?.startsWith("GC-REV:");
+  const amount = roundCents(reversal ? -payment.amount : payment.amount);
   if (amount <= 0) return null;
 
   const tenantName =
@@ -467,13 +469,13 @@ export async function createCustomerPaymentJournalEntry(
       journalType: "BQUE",
       entryDate: payment.paidAt,
       piece,
-      label: `Reglement ${payment.invoice.invoiceNumber ?? ""} - ${tenantName}${method}`.trim(),
+      label: `${reversal ? "Rejet SEPA" : "Reglement"} ${payment.invoice.invoiceNumber ?? ""} - ${tenantName}${method}`.trim(),
       reference,
       status: "BROUILLON",
       lines: {
         create: [
-          { accountId: account512.id, debit: amount, credit: 0, label: tenantName },
-          { accountId: account411.id, debit: 0, credit: amount, label: tenantName },
+          { accountId: account512.id, debit: reversal ? 0 : amount, credit: reversal ? amount : 0, label: tenantName },
+          { accountId: account411.id, debit: reversal ? amount : 0, credit: reversal ? 0 : amount, label: tenantName },
         ],
       },
     },

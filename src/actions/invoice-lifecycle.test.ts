@@ -1530,6 +1530,19 @@ describe("generateQuittanceForPaidInvoice", () => {
 });
 
 describe("generateMissingQuittances", () => {
+  it("distingue deux baux du même locataire sur le même mois", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const period = { tenantId: "t", periodStart: new Date("2026-03-01"), periodEnd: new Date("2026-03-31") };
+    prismaMock.invoice.findMany
+      .mockResolvedValueOnce([{ ...period, id: "appel-B", leaseId: "B", payments: [{ paidAt: new Date() }] }] as never)
+      .mockResolvedValueOnce([{ ...period, leaseId: "A" }] as never);
+    prismaMock.invoice.findFirst.mockResolvedValueOnce({ ...makePaidInvoice(), ...period, leaseId: "B" } as never)
+      .mockResolvedValueOnce({ id: "recu-B" } as never);
+    const result = await generateMissingQuittances(SOCIETY_ID);
+    expect(result.data?.generated).toBe(1);
+    expect(prismaMock.invoice.findFirst.mock.calls[1][0]?.where).toMatchObject({ leaseId: "B", invoiceType: "QUITTANCE" });
+  });
+
   it("ne traite que les appels de loyer payés sans quittance pour la période", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     const aug = { start: new Date("2026-08-01"), end: new Date("2026-08-31") };

@@ -113,6 +113,10 @@ export async function triggerSepaPayment(
       return { success: false, error: "Le mandat n'appartient pas au locataire de la facture" };
     }
 
+    if (invoice.sepaStatus === "PENDING_SUBMISSION" || invoice.sepaStatus === "SUBMITTED") {
+      return { success: false, error: "Un prélèvement est déjà en cours pour cette facture." };
+    }
+
     // Le montant prélevé ne peut pas dépasser le reste dû.
     const remainingDue = invoiceRemainingDue(invoice, { basis: "locataire" });
     if (remainingDue <= 0) {
