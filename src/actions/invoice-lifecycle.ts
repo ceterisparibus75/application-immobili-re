@@ -9,6 +9,7 @@ import {
 } from "@/lib/credit-note-guards";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
+import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -403,6 +404,37 @@ async function controlerAvoirAvantValidation(
   return { surplus: { ...surplus, message: creditNoteSurplusMessage(surplus, origin.invoiceNumber) } };
 }
 
+/**
+ * Garde « un seul appel de loyer par bail et par période » à la validation
+ * (src/lib/rent-call-guard.ts) : refus si un appel émis (ni brouillon ni annulé),
+ * non neutralisé par un avoir total, existe pour le même bail et la même période.
+ * Couvre les brouillons dupliqués ou saisis à la main. `dejaValides` : appels
+ * validés plus tôt dans le même lot (clé bail + période).
+ */
+async function controlerDoublonAppelAvantValidation(
+  societyId: string,
+  draft: { id: string; invoiceType: string; leaseId?: string | null; periodStart?: Date | null; periodEnd?: Date | null },
+  dejaValides?: Set<string>,
+): Promise<string | null> {
+  if (draft.invoiceType !== "APPEL_LOYER" || !draft.leaseId || !draft.periodStart || !draft.periodEnd) return null;
+  const cle = `${draft.leaseId}|${new Date(draft.periodStart).getTime()}|${new Date(draft.periodEnd).getTime()}`;
+  if (dejaValides?.has(cle)) {
+    return "Un autre appel de loyer du même bail et de la même période est validé dans ce lot : celui-ci est écarté.";
+  }
+  const candidats = await prisma.invoice.findMany({
+    where: rentCallGuardWhere(societyId, draft.leaseId, { from: draft.periodStart, to: draft.periodEnd }, { emittedOnly: true }),
+    select: RENT_CALL_GUARD_SELECT,
+  });
+  const existant = findBlockingRentCall(
+    candidats,
+    { periodStart: draft.periodStart, periodEnd: draft.periodEnd, excludeId: draft.id },
+    "exact",
+  );
+  if (existant) return rentCallDuplicateMessage(existant);
+  dejaValides?.add(cle);
+  return null;
+}
+
 export type AvoirSurplusWarning = CreditNoteSurplus & { message: string };
 
 export async function validateInvoice(
@@ -415,13 +447,15 @@ export async function validateInvoice(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, status: "BROUILLON" },
-      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true },
+      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable ou déjà validée" };
 
     // Garde-fous des avoirs : montant négatif ; surplus sur la facture d'origine confirmé explicitement.
     const controle = await controlerAvoirAvantValidation(societyId, invoice);
     if ("error" in controle) return { success: false, error: controle.error };
+    const doublon = await controlerDoublonAppelAvantValidation(societyId, invoice);
+    if (doublon) return { success: false, error: doublon };
     if (controle.surplus && !options.confirmerSurplusAvoir) {
       return {
         success: false,
@@ -554,7 +588,7 @@ export async function validateBatchInvoices(
 
     const drafts = await prisma.invoice.findMany({
       where: { id: { in: invoiceIds }, societyId, status: "BROUILLON" },
-      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true },
+      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
       // Numéros attribués dans l'ordre de création des brouillons (ordre stable et lisible).
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
@@ -563,9 +597,12 @@ export async function validateBatchInvoices(
     // est écarté du lot (motif rendu) ; il se valide depuis sa fiche, après confirmation.
     const ecartes: { id: string; motif: string }[] = [];
     const aValider: typeof drafts = [];
+    const appelsValides = new Set<string>();
     for (const draft of drafts) {
       const controle = await controlerAvoirAvantValidation(societyId, draft);
+      const doublon = "error" in controle || controle.surplus ? null : await controlerDoublonAppelAvantValidation(societyId, draft, appelsValides);
       if ("error" in controle) ecartes.push({ id: draft.id, motif: controle.error });
+      else if (doublon) ecartes.push({ id: draft.id, motif: doublon });
       else if (controle.surplus) ecartes.push({ id: draft.id, motif: `${controle.surplus.message} À valider depuis la fiche de l'avoir, après confirmation.` });
       else aValider.push(draft);
     }

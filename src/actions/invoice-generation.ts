@@ -35,6 +35,7 @@ import {
 } from "./invoice-shared";
 import { computeProratedPeriodRent, validatedRevisionsSelect } from "@/lib/rent-period";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 
 const invoiceGenerationExclusionSchema = z.object({
   leaseId: z.string().cuid(),
@@ -267,20 +268,15 @@ export async function generateInvoiceFromLease(
       lease.paymentFrequency
     );
 
-    const existing = await prisma.invoice.findFirst({
-      where: {
-        societyId,
-        leaseId: lease.id,
-        invoiceType: "APPEL_LOYER",
-        periodStart: { gte: periodStart },
-        periodEnd: { lte: periodEnd },
-      },
+    // Un seul appel de loyer actif par bail et par période (src/lib/rent-call-guard.ts) :
+    // un appel annulé ou neutralisé par un avoir total ne bloque pas la réémission.
+    const candidates = await prisma.invoice.findMany({
+      where: rentCallGuardWhere(societyId, lease.id, { from: periodStart, to: periodEnd }),
+      select: RENT_CALL_GUARD_SELECT,
     });
+    const existing = findBlockingRentCall(candidates, { periodStart, periodEnd }, "contained");
     if (existing) {
-      return {
-        success: false,
-        error: `Une facture existe déjà pour ce bail sur cette période (${existing.invoiceNumber})`,
-      };
+      return { success: false, error: rentCallDuplicateMessage(existing) };
     }
 
     const exclusion = await prisma.invoiceGenerationExclusion.findFirst({
@@ -395,7 +391,7 @@ export async function generateInvoiceFromLease(
 export async function generateBatchInvoices(
   societyId: string,
   input: GenerateBatchInvoicesInput
-): Promise<ActionResult<{ created: number; skipped: number; errors: string[] }>> {
+): Promise<ActionResult<{ created: number; skipped: number; alreadyIssued: number; errors: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -453,6 +449,7 @@ export async function generateBatchInvoices(
 
     let created = 0;
     let skipped = 0;
+    let alreadyIssued = 0;
     const errors: string[] = [];
 
     // Calcul des périodes par bail (varie selon la fréquence de paiement
@@ -471,16 +468,15 @@ export async function generateBatchInvoices(
     // Vérification de doublons en 1 requête groupée (au lieu de N requêtes)
     const periodStarts = leaseWithPeriods.map((l) => l.periodStart.getTime());
     const periodEnds = leaseWithPeriods.map((l) => l.periodEnd.getTime());
+    // Appels déjà émis : annulés et neutralisés par avoir total exclus (rent-call-guard.ts).
     const existingInvoices = leaseWithPeriods.length > 0
       ? await prisma.invoice.findMany({
-          where: {
+          where: rentCallGuardWhere(
             societyId,
-            leaseId: { in: leaseWithPeriods.map((l) => l.lease.id) },
-            invoiceType: "APPEL_LOYER",
-            periodStart: { gte: new Date(Math.min(...periodStarts)) },
-            periodEnd: { lte: new Date(Math.max(...periodEnds)) },
-          },
-          select: { leaseId: true, periodStart: true, periodEnd: true },
+            leaseWithPeriods.map((l) => l.lease.id),
+            { from: new Date(Math.min(...periodStarts)), to: new Date(Math.max(...periodEnds)) },
+          ),
+          select: RENT_CALL_GUARD_SELECT,
         })
       : [];
     const existingExclusions = leaseWithPeriods.length > 0
@@ -494,11 +490,6 @@ export async function generateBatchInvoices(
           select: { leaseId: true, periodStart: true, periodEnd: true },
         })
       : [];
-    const alreadyInvoicedPeriods = new Set(
-      existingInvoices
-        .filter((inv) => inv.leaseId)
-        .map((inv) => invoicePeriodKey(inv.leaseId!, inv.periodStart, inv.periodEnd))
-    );
     const excludedPeriods = new Set(
       existingExclusions.map((exclusion) =>
         invoicePeriodKey(exclusion.leaseId, exclusion.periodStart, exclusion.periodEnd)
@@ -510,8 +501,14 @@ export async function generateBatchInvoices(
       // (cf. branche "Prorata annuel custom" plus bas).
       let periodStart = cyclePeriodStart;
       try {
-        const periodKey = invoicePeriodKey(lease.id, periodStart, periodEnd);
-        if (alreadyInvoicedPeriods.has(periodKey) || excludedPeriods.has(periodKey)) {
+        // Période incluse dans le cycle : couvre aussi la 1ʳᵉ échéance proratisée,
+        // dont le début est ramené à la date d'entrée (l'ancienne clé exacte la manquait).
+        if (findBlockingRentCall(existingInvoices, { leaseId: lease.id, periodStart, periodEnd }, "contained")) {
+          skipped++;
+          alreadyIssued++;
+          continue;
+        }
+        if (excludedPeriods.has(invoicePeriodKey(lease.id, periodStart, periodEnd))) {
           skipped++;
           continue;
         }
@@ -587,13 +584,14 @@ export async function generateBatchInvoices(
           periodMonth: parsed.data.periodMonth,
           created,
           skipped,
+          alreadyIssued,
         },
       });
       revalidatePath("/facturation");
       revalidateSocietyAnalytics(societyId);
     }
 
-    return { success: true, data: { created, skipped, errors } };
+    return { success: true, data: { created, skipped, alreadyIssued, errors } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError)
       return { success: false, error: error.message };

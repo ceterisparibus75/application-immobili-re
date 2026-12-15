@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  appelsDoublesWhere,
+  appelsEmisWhere,
   appelsPourQuittancesWhere,
+  detectAppelsEnDouble,
   avoirsNonLettresWhere,
   avoirsPositifsWhere,
   billingTenantName,
@@ -25,6 +28,8 @@ describe("filtres du contrôle de cohérence — société toujours présente", 
     ["facturesNonSoldeesWhere", () => facturesNonSoldeesWhere(S)],
     ["quittancesWhere", () => quittancesWhere(S)],
     ["appelsPourQuittancesWhere", () => appelsPourQuittancesWhere(S, ["t1"])],
+    ["appelsEmisWhere", () => appelsEmisWhere(S)],
+    ["appelsDoublesWhere", () => appelsDoublesWhere(S, [])],
   ] as const;
 
   it.each(builders)("%s filtre sur la société", (_name, build) => {
@@ -38,6 +43,8 @@ describe("filtres du contrôle de cohérence — société toujours présente", 
     ["facturesNonSoldeesWhere", () => facturesNonSoldeesWhere("")],
     ["quittancesWhere", () => quittancesWhere("")],
     ["appelsPourQuittancesWhere", () => appelsPourQuittancesWhere("", ["t1"])],
+    ["appelsEmisWhere", () => appelsEmisWhere("")],
+    ["appelsDoublesWhere", () => appelsDoublesWhere("", [])],
   ] as const)("%s refuse une société vide", (_name, build) => {
     expect(build).toThrow(/société obligatoire/);
   });
@@ -148,5 +155,44 @@ describe("détection", () => {
   it("nom du locataire : société pour une personne morale", () => {
     expect(billingTenantName({ entityType: "PERSONNE_MORALE", companyName: "SARL X" })).toBe("SARL X");
     expect(billingTenantName(null)).toBe("—");
+  });
+});
+
+describe("appels de loyer en double", () => {
+  const p = { leaseId: "l1", periodStart: new Date("2026-04-01"), periodEnd: new Date("2026-04-30") };
+  const appel = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, invoiceNumber: `F-${id}`, status: "ENVOYEE", totalTTC: 198.51, payments: [] as Array<{ amount: number }>,
+    creditNotes: [] as Array<{ totalTTC: number; status: string; invoiceType: string }>, tenant, createdAt: new Date(`2026-04-0${id.length}`), ...p, ...extra,
+  });
+
+  it("filtre : appels émis rattachés à un bail et à une période", () => {
+    expect(appelsEmisWhere(S)).toMatchObject({ societyId: S, invoiceType: "APPEL_LOYER", status: { notIn: ["BROUILLON", "ANNULEE"] }, leaseId: { not: null } });
+    expect(appelsDoublesWhere(S, [p]).OR).toEqual([p]);
+  });
+
+  it("signale deux appels actifs du même bail et de la même période, avec chaque facture", () => {
+    const rows = detectAppelsEnDouble([appel("a"), appel("bb", { status: "PAYE", payments: [{ amount: 198.51 }] })]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.kind).toBe("APPEL_LOYER_DOUBLE");
+    expect(rows[0]!.related).toEqual([
+      { invoiceId: "a", invoiceNumber: "F-a", status: "ENVOYEE", amount: 198.51, paid: 0, credited: 0, neutralized: false },
+      { invoiceId: "bb", invoiceNumber: "F-bb", status: "PAYE", amount: 198.51, paid: 198.51, credited: 0, neutralized: false },
+    ]);
+    expect(rows[0]!.detail).toContain("du 01/04/2026 au 30/04/2026");
+  });
+
+  it("ne signale pas un appel neutralisé par un avoir total puis réémis (cas MTGOI-2026-0009 / 0017)", () => {
+    const rows = detectAppelsEnDouble([
+      appel("a", { status: "PAYE", creditNotes: [{ totalTTC: -198.51, status: "PAYE", invoiceType: "AVOIR" }] }),
+      appel("bb", { status: "PAYE", payments: [{ amount: 198.51 }] }),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("ignore périodes différentes, autres baux, brouillons et annulés", () => {
+    expect(detectAppelsEnDouble([appel("a"), appel("bb", { periodEnd: new Date("2026-05-31") })])).toEqual([]);
+    expect(detectAppelsEnDouble([appel("a"), appel("bb", { leaseId: "l2" })])).toEqual([]);
+    expect(detectAppelsEnDouble([appel("a"), appel("bb", { status: "ANNULEE" })])).toEqual([]);
+    expect(detectAppelsEnDouble([appel("a"), appel("bb", { status: "BROUILLON" })])).toEqual([]);
   });
 });
