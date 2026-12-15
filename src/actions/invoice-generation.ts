@@ -1,5 +1,6 @@
 "use server";
 
+import { computeCreditNoteSurplus, creditNoteSignError, creditNoteSurplusMessage, hasCreditNoteSurplus } from "@/lib/credit-note-guards";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
@@ -98,6 +99,12 @@ export async function createInvoice(
     const totalHT = computedLines.reduce((s, l) => s + l.totalHT, 0);
     const totalVAT = computedLines.reduce((s, l) => s + l.totalVAT, 0);
     const totalTTC = totalHT + totalVAT;
+
+    // Garde-fou : un avoir porte un montant négatif (src/lib/credit-note-guards.ts).
+    if (parsed.data.invoiceType === "AVOIR") {
+      const signError = creditNoteSignError(totalTTC);
+      if (signError) return { success: false, error: signError };
+    }
 
     const invoice = await prisma.invoice.create({
       data: {
@@ -858,6 +865,8 @@ export async function createCreditNotesBatch(
       if (original.status === "BROUILLON") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "Facture en brouillon : à supprimer plutôt qu’à annuler par avoir" }); continue; }
       if (original.status === "ANNULEE") { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "Facture déjà annulée" }); continue; }
       if (original.creditNotes.length) { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: `Avoir déjà émis (${original.creditNotes[0]!.invoiceNumber ?? "brouillon"})` }); continue; }
+      // L'avoir inverse les montants : sur une facture de total nul ou négatif, il serait positif.
+      if (creditNoteSignError(-original.totalTTC)) { ecartees.push({ invoiceNumber: original.invoiceNumber, motif: "Facture de montant nul ou négatif : l'avoir serait positif" }); continue; }
       try {
         const creditNote = await prisma.$transaction(async (tx) => {
           // Contrôle repris dans la transaction : un avoir créé entre-temps (autre onglet, autre utilisateur) bloque.
@@ -915,7 +924,7 @@ export async function createCreditNotesBatch(
 export async function createCreditNote(
   societyId: string,
   input: CreateCreditNoteInput
-): Promise<ActionResult<{ id: string; invoiceNumber: string | null }>> {
+): Promise<ActionResult<{ id: string; invoiceNumber: string | null; avertissement?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -929,7 +938,11 @@ export async function createCreditNote(
 
     const original = await prisma.invoice.findFirst({
       where: { id: parsed.data.originalInvoiceId, societyId },
-      include: { lines: true },
+      include: {
+        lines: true,
+        payments: { select: { amount: true } },
+        creditNotes: { where: { status: { notIn: ["BROUILLON", "ANNULEE"] } }, select: { totalTTC: true, status: true, invoiceType: true } },
+      },
     });
     if (!original) return { success: false, error: "Facture originale introuvable" };
     if (original.invoiceType === "AVOIR")
@@ -941,6 +954,9 @@ export async function createCreditNote(
       return { success: false, error: "Facture en brouillon : à supprimer plutôt qu'à annuler par avoir" };
     if (original.status === "ANNULEE")
       return { success: false, error: "Facture déjà annulée : aucun avoir à émettre" };
+    // L'avoir inverse les montants de la facture : il doit être négatif (src/lib/credit-note-guards.ts).
+    if (creditNoteSignError(-original.totalTTC))
+      return { success: false, error: "Facture de montant nul ou négatif : l'avoir qui l'annulerait serait positif, ce qui est refusé" };
 
     const existingCreditNote = await prisma.invoice.findFirst({
       where: { creditNoteForId: original.id },
@@ -1002,7 +1018,12 @@ export async function createCreditNote(
     revalidatePath(`/facturation/${original.id}`);
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { id: creditNote.id, invoiceNumber: creditNote.invoiceNumber } };
+    // Avertissement : facture déjà réglée en tout ou partie — le surplus restera un crédit
+    // du locataire ; la validation de l'avoir demandera une confirmation explicite.
+    const surplus = computeCreditNoteSurplus(-original.totalTTC, original);
+    const avertissement = hasCreditNoteSurplus(surplus) ? creditNoteSurplusMessage(surplus, original.invoiceNumber) : undefined;
+
+    return { success: true, data: { id: creditNote.id, invoiceNumber: creditNote.invoiceNumber, ...(avertissement ? { avertissement } : {}) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError)
       return { success: false, error: error.message };

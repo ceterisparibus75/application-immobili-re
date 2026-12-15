@@ -7,6 +7,7 @@ import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
 import { regularizationAmounts, roundMoney } from "@/actions/charge-shared";
+import { creditNoteSignError } from "@/lib/credit-note-guards";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /**
@@ -68,6 +69,12 @@ export async function generateInvoiceFromRegularization(
     }
 
     const amounts = regularizationAmounts(reg.balance, reg.lease);
+    // Convention de signe : balance = charges réelles − provisions ; négative → avoir de montant
+    // négatif (regularizationAmounts garde le signe). Garde-fou commun des avoirs.
+    if (isRefund) {
+      const signError = creditNoteSignError(amounts.totalTTC);
+      if (signError) return { success: false, error: signError };
+    }
     const label = isRefund
       ? `Régularisation de charges ${reg.fiscalYear} — trop-perçu de provisions`
       : `Régularisation de charges ${reg.fiscalYear}`;

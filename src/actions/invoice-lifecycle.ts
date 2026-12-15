@@ -1,5 +1,12 @@
 ﻿"use server";
 
+import {
+  computeCreditNoteSurplus,
+  creditNoteSignError,
+  creditNoteSurplusMessage,
+  hasCreditNoteSurplus,
+  type CreditNoteSurplus,
+} from "@/lib/credit-note-guards";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -371,10 +378,45 @@ async function lettrerAvoirSurOrigine(
   return { origineId: original.id, origineStatut, avoirSolde };
 }
 
+/**
+ * Contrôle d'un avoir avant validation (garde-fous du 15/12/2026, src/lib/credit-note-guards.ts) :
+ * montant négatif obligatoire ; surplus par rapport au reste dû de la facture d'origine
+ * calculé (null si pas d'origine ou pas de surplus).
+ */
+async function controlerAvoirAvantValidation(
+  societyId: string,
+  avoir: { id: string; invoiceType: string; totalTTC: number; creditNoteForId: string | null },
+): Promise<{ error: string } | { surplus: CreditNoteSurplus & { message: string } | null }> {
+  if (avoir.invoiceType !== "AVOIR") return { surplus: null };
+  const signError = creditNoteSignError(avoir.totalTTC);
+  if (signError) return { error: signError };
+  if (!avoir.creditNoteForId) return { surplus: null };
+  const origin = await prisma.invoice.findFirst({
+    where: { id: avoir.creditNoteForId, societyId },
+    select: {
+      invoiceNumber: true,
+      status: true,
+      totalTTC: true,
+      payments: { select: { amount: true } },
+      creditNotes: {
+        where: { id: { not: avoir.id }, invoiceType: "AVOIR", status: { notIn: ["BROUILLON", "ANNULEE"] } },
+        select: { totalTTC: true, status: true, invoiceType: true },
+      },
+    },
+  });
+  if (!origin) return { surplus: null };
+  const surplus = computeCreditNoteSurplus(avoir.totalTTC, origin);
+  if (!hasCreditNoteSurplus(surplus)) return { surplus: null };
+  return { surplus: { ...surplus, message: creditNoteSurplusMessage(surplus, origin.invoiceNumber) } };
+}
+
+export type AvoirSurplusWarning = CreditNoteSurplus & { message: string };
+
 export async function validateInvoice(
   societyId: string,
-  invoiceId: string
-): Promise<ActionResult<{ id: string; invoiceNumber: string }>> {
+  invoiceId: string,
+  options: { confirmerSurplusAvoir?: boolean } = {}
+): Promise<ActionResult<{ id: string; invoiceNumber: string }> & { surplusAvoir?: AvoirSurplusWarning }> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -383,6 +425,17 @@ export async function validateInvoice(
       select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable ou déjà validée" };
+
+    // Garde-fous des avoirs : montant négatif ; surplus sur la facture d'origine confirmé explicitement.
+    const controle = await controlerAvoirAvantValidation(societyId, invoice);
+    if ("error" in controle) return { success: false, error: controle.error };
+    if (controle.surplus && !options.confirmerSurplusAvoir) {
+      return {
+        success: false,
+        error: `${controle.surplus.message} Confirmez la validation depuis la fiche de l'avoir.`,
+        surplusAvoir: controle.surplus,
+      };
+    }
 
     const { invoiceNumber, lettrage } = await prisma.$transaction(async (tx) => {
       const number = invoice.invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
@@ -502,7 +555,7 @@ export async function duplicateInvoiceAsDraft(
 export async function validateBatchInvoices(
   societyId: string,
   invoiceIds: string[]
-): Promise<ActionResult<{ validated: number }>> {
+): Promise<ActionResult<{ validated: number; ecartes: { id: string; motif: string }[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -513,10 +566,21 @@ export async function validateBatchInvoices(
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
 
+    // Garde-fous des avoirs : un avoir positif ou dépassant le reste dû de sa facture d'origine
+    // est écarté du lot (motif rendu) ; il se valide depuis sa fiche, après confirmation.
+    const ecartes: { id: string; motif: string }[] = [];
+    const aValider: typeof drafts = [];
+    for (const draft of drafts) {
+      const controle = await controlerAvoirAvantValidation(societyId, draft);
+      if ("error" in controle) ecartes.push({ id: draft.id, motif: controle.error });
+      else if (controle.surplus) ecartes.push({ id: draft.id, motif: `${controle.surplus.message} À valider depuis la fiche de l'avoir, après confirmation.` });
+      else aValider.push(draft);
+    }
+
     // Validation séquentielle — chaque facture reçoit un numéro unique dans l'ordre
     const validatedAt = new Date();
     let lettres = 0;
-    for (const draft of drafts) {
+    for (const draft of aValider) {
       await prisma.$transaction(async (tx) => {
         const number = draft.invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
         await tx.invoice.update({
@@ -534,12 +598,12 @@ export async function validateBatchInvoices(
       action: "UPDATE",
       entity: "Invoice",
       entityId: invoiceIds.join(","),
-      details: { transition: "BROUILLON → VALIDEE", count: drafts.length, avoirsLettres: lettres },
+      details: { transition: "BROUILLON → VALIDEE", count: aValider.length, avoirsLettres: lettres, avoirsEcartes: ecartes.length },
     });
 
     revalidatePath("/facturation");
     revalidateSocietyAnalytics(societyId);
-    return { success: true, data: { validated: drafts.length } };
+    return { success: true, data: { validated: aValider.length, ecartes } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -914,7 +978,7 @@ export async function updateDraftInvoice(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, invoiceType: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (invoice.status !== "BROUILLON") {
@@ -936,6 +1000,10 @@ export async function updateDraftInvoice(
     );
 
     const round2 = (n: number) => Math.round(n * 100) / 100;
+    if (invoice.invoiceType === "AVOIR") {
+      const signError = creditNoteSignError(round2(totals.ttc));
+      if (signError) return { success: false, error: signError };
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.invoiceLine.deleteMany({ where: { invoiceId } });
@@ -1041,7 +1109,7 @@ export async function updateDraftLines(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, invoiceType: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (invoice.status !== "BROUILLON") return { success: false, error: "Seuls les brouillons peuvent être modifiés" };
@@ -1056,6 +1124,10 @@ export async function updateDraftLines(
       },
       { ht: 0, vat: 0, ttc: 0 }
     );
+    if (invoice.invoiceType === "AVOIR") {
+      const signError = creditNoteSignError(round2(totals.ttc));
+      if (signError) return { success: false, error: signError };
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.invoiceLine.deleteMany({ where: { invoiceId } });
