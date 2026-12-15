@@ -1,12 +1,9 @@
 "use server";
 
 import { z } from "zod";
-import { Resend } from "resend";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { env } from "@/lib/env";
 import { escapeHtml } from "@/lib/html-escape";
-import { getPortalRatelimit } from "@/lib/rate-limit";
+import { envoiAutorise, envoyerAuContact, MESSAGE_TROP_D_ENVOIS } from "@/lib/formulaire-public";
 
 const contactSchema = z.object({
   firstName: z.string().min(2, "Prénom requis").max(100, "Prénom trop long"),
@@ -52,14 +49,8 @@ export async function sendContactEmail(
   }
 
   // Limite d'envoi par adresse IP (5 messages par tranche de 5 minutes).
-  const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || "inconnue";
-  const rate = await getPortalRatelimit().limit(`contact:${ip}`);
-  if (!rate.success) {
-    return {
-      success: false,
-      error: "Trop de messages envoyés depuis votre connexion. Réessayez dans quelques minutes.",
-    };
+  if (!(await envoiAutorise("contact"))) {
+    return { success: false, error: MESSAGE_TROP_D_ENVOIS };
   }
 
   const raw = {
@@ -90,14 +81,6 @@ export async function sendContactEmail(
     society: escapeHtml(society),
     message: escapeHtml(message),
   };
-
-  if (!env.RESEND_API_KEY) {
-    console.error("[sendContactEmail] RESEND_API_KEY manquant");
-    return { success: false, error: "Service email non configuré. Réessayez plus tard." };
-  }
-
-  const resend = new Resend(env.RESEND_API_KEY);
-  const from = `"MyGestia Contact" <${env.EMAIL_FROM ?? "noreply@mygestia.immo"}>`;
 
   const html = `<!DOCTYPE html>
 <html lang="fr">
@@ -144,20 +127,14 @@ export async function sendContactEmail(
 </body>
 </html>`;
 
-  try {
-    const to = env.EMAIL_CONTACT ?? env.EMAIL_FROM ?? "contact@mygestia.immo";
-
-    await resend.emails.send({
-      from,
-      to,
-      replyTo: email,
-      subject: `[MyGestia] Demande de ${firstName} ${name} — ${PLAN_LABELS[plan]}`,
-      html,
-    });
-  } catch (error) {
-    console.error("[sendContactEmail]", error);
-    return { success: false, error: "Erreur lors de l'envoi. Réessayez ou écrivez à contact@mygestia.immo." };
-  }
+  const envoi = await envoyerAuContact({
+    nomExpediteur: "MyGestia Contact",
+    replyTo: email,
+    subject: `[MyGestia] Demande de ${firstName} ${name} — ${PLAN_LABELS[plan]}`,
+    html,
+    journal: "sendContactEmail",
+  });
+  if (!envoi.ok) return { success: false, error: envoi.error };
 
   redirect("/contact/merci");
 }
