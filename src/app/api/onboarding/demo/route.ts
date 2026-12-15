@@ -96,7 +96,7 @@ export async function POST() {
       leaseId: lease.id,
       tenantId: tenant.id,
       invoiceNumber: `DEMO-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
-      invoiceType: "QUITTANCE",
+      invoiceType: "APPEL_LOYER",
       status: "PAYE",
       issueDate: periodStart,
       dueDate,
@@ -120,6 +120,32 @@ export async function POST() {
             totalTTC: 850,
             accountingAccountCode: "706000",
           },
+        ],
+      },
+    },
+  });
+
+  // Quittance de la même période : un reçu, SANS paiement propre (15/12/2026) —
+  // le règlement se lit sur l'appel de loyer ci-dessus.
+  await prisma.invoice.create({
+    data: {
+      societyId,
+      leaseId: lease.id,
+      tenantId: tenant.id,
+      invoiceNumber: `DEMO-Q-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
+      invoiceType: "QUITTANCE",
+      status: "PAYE",
+      issueDate: dueDate,
+      dueDate,
+      periodStart,
+      periodEnd,
+      totalHT: 850,
+      totalVAT: 0,
+      totalTTC: 850,
+      validatedAt: dueDate,
+      lines: {
+        create: [
+          { label: "Loyer mensuel - données démo", quantity: 1, unitPrice: 850, vatRate: 0, totalHT: 850, totalVAT: 0, totalTTC: 850 },
         ],
       },
     },

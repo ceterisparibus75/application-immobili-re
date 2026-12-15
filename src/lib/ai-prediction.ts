@@ -92,6 +92,10 @@ export async function collectTenantPaymentData(
       invoices: {
         where: {
           issueDate: { gte: twelveMonthsAgo },
+          // Créances seulement : une quittance (reçu, sans paiement propre depuis le
+          // 15/12/2026) passerait pour impayée, un avoir n'est pas dû par le locataire.
+          invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
+          status: { notIn: ["BROUILLON", "ANNULEE"] },
         },
         include: {
           payments: true,

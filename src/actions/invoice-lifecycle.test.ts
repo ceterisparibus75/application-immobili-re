@@ -140,6 +140,16 @@ describe("recordPayment", () => {
     expect(result.error).toMatch(/introuvable/);
   });
 
+  it("refuse un paiement sur une quittance (15/12/2026 : il s'enregistre sur l'appel de loyer)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status: "PAYE", invoiceType: "QUITTANCE", payments: [] }) as never);
+
+    const result = await recordPayment(SOCIETY_ID, validPaymentInput);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/appel de loyer/);
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
+  });
+
   it("retourne une erreur si la facture est en brouillon", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status: "BROUILLON", payments: [] }) as never);
@@ -829,7 +839,7 @@ describe("generateAndSendQuittance", () => {
     expect(result.data?.quittanceId).toBe("quittance-existante");
   });
 
-  it("génère une nouvelle quittance avec succès", async () => {
+  it("génère une nouvelle quittance avec succès — PAYE dès la création, sans paiement propre (15/12/2026)", async () => {
     const QUITTANCE_ID = "clh3x2z4k0002qh8g7z1y2v3t";
     prismaMock.invoice.findFirst
       .mockResolvedValueOnce(makePaidInvoice() as never)
@@ -842,7 +852,7 @@ describe("generateAndSendQuittance", () => {
     expect(result.success).toBe(true);
     expect(result.data?.quittanceId).toBe(QUITTANCE_ID);
     expect(prismaMock.$transaction).toHaveBeenCalledOnce();
-    expect(prismaMock.payment.create).toHaveBeenCalledOnce();
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
   });
 
   it("exécute le callback $transaction pour créer une quittance (lignes 137-138, 154)", async () => {
@@ -864,8 +874,9 @@ describe("generateAndSendQuittance", () => {
     expect(result.success).toBe(true);
     expect(result.data?.quittanceId).toBe(QUITTANCE_ID);
     expect(prismaMock.invoice.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ invoiceType: "QUITTANCE" }) })
+      expect.objectContaining({ data: expect.objectContaining({ invoiceType: "QUITTANCE", status: "PAYE" }) })
     );
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur générique si la BDD échoue dans generateAndSendQuittance (lignes 193-194)", async () => {
@@ -1097,6 +1108,27 @@ describe("generateAndSendQuittance", () => {
       () => expect(prismaMock.invoice.findFirst.mock.calls).toHaveLength(3),
       { timeout: 3000 }
     );
+  });
+
+  it("quittance sans paiement propre : PDF et courriel reprennent le règlement de l'appel de loyer", async () => {
+    const QUITTANCE_ID = "clh3x2z4k0020qh8g7z1y2v3k";
+    const sansPaiement = { ...makeFullQuittance(QUITTANCE_ID), payments: [] };
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
+      .mockResolvedValueOnce(null as never)
+      .mockResolvedValueOnce(sansPaiement as never)
+      // Appel de loyer constaté (même locataire, même période).
+      .mockResolvedValueOnce({ payments: [{ paidAt: new Date("2025-01-12T10:00:00Z"), method: "virement", amount: 800 }] } as never);
+    prismaMock.$transaction.mockResolvedValue({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.update.mockResolvedValue({} as never);
+
+    const result = await generateAndSendQuittance(SOCIETY_ID, INVOICE_ID, new Date());
+    expect(result.success).toBe(true);
+    await vi.waitFor(() => expect(sendReceiptEmailMock).toHaveBeenCalled(), { timeout: 5000 });
+    expect(sendReceiptEmailMock).toHaveBeenCalledWith(expect.objectContaining({ paidAt: "12/01/2025" }));
+    const rentCallQuery = prismaMock.invoice.findFirst.mock.calls[3]![0] as { where: Record<string, unknown> };
+    expect(rentCallQuery.where).toMatchObject({ societyId: SOCIETY_ID, tenantId: "tenant-1", invoiceType: "APPEL_LOYER" });
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
   });
 
   it("tenant sans email dans generateQuittancePdfAndSend → ligne 228 early return (B19 arm0)", async () => {
