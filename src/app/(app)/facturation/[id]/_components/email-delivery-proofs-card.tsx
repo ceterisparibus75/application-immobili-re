@@ -3,6 +3,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/utils";
+import {
+  EMAIL_DELIVERY_PROOF_STATUS_LABELS,
+  EMAIL_DELIVERY_PROOF_STATUS_TONES,
+} from "@/lib/labels/email-delivery-proof-status";
+import { statusDisplay } from "@/lib/labels/status-tone";
 
 export type EmailDeliveryProofListItem = {
   id: string;
@@ -20,13 +25,13 @@ export type EmailDeliveryProofListItem = {
   eventsCount: number;
 };
 
-const STATUS_META: Record<string, { label: string; variant: "default" | "success" | "warning" | "destructive" | "secondary"; icon: typeof Clock3 }> = {
-  SENT: { label: "Envoyé", variant: "secondary", icon: Clock3 },
-  DELIVERED: { label: "Livré", variant: "success", icon: CheckCircle2 },
-  BOUNCED: { label: "Rejeté", variant: "destructive", icon: AlertTriangle },
-  COMPLAINED: { label: "Plainte", variant: "destructive", icon: AlertTriangle },
-  DELIVERY_DELAYED: { label: "Retardé", variant: "warning", icon: Clock3 },
-  FAILED: { label: "Échec", variant: "destructive", icon: AlertTriangle },
+const STATUS_ICONS: Record<string, typeof Clock3> = {
+  SENT: Clock3,
+  DELIVERED: CheckCircle2,
+  BOUNCED: AlertTriangle,
+  COMPLAINED: AlertTriangle,
+  DELIVERY_DELAYED: Clock3,
+  FAILED: AlertTriangle,
 };
 
 function shortHash(hash: string | null): string {
@@ -52,8 +57,8 @@ export function EmailDeliveryProofsCard({ proofs }: { proofs: EmailDeliveryProof
         ) : (
           <div className="space-y-3">
             {proofs.map((proof) => {
-              const meta = STATUS_META[proof.status] ?? STATUS_META.SENT;
-              const Icon = meta.icon;
+              const meta = statusDisplay(EMAIL_DELIVERY_PROOF_STATUS_LABELS, EMAIL_DELIVERY_PROOF_STATUS_TONES, proof.status);
+              const Icon = STATUS_ICONS[proof.status] ?? Clock3;
               const eventDate = statusDate(proof);
 
               return (
@@ -61,7 +66,7 @@ export function EmailDeliveryProofsCard({ proofs }: { proofs: EmailDeliveryProof
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={meta.variant}>
+                        <Badge variant={meta.tone}>
                           <Icon className="mr-1 h-3 w-3" />
                           {meta.label}
                         </Badge>

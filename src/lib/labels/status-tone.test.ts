@@ -15,6 +15,30 @@ import { LOT_STATUS_LABELS, LOT_STATUS_TONES } from "./lot-status";
 import { SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES } from "./signature-status";
 import { STATUS_TONE_BADGE_CLASSES, STATUS_TONE_PANEL_CLASSES, STATUS_TONES, statusDisplay } from "./status-tone";
 import { TICKET_PRIORITY_LABELS, TICKET_PRIORITY_TONES, TICKET_STATUS_LABELS, TICKET_STATUS_TONES } from "./ticket-status";
+import {
+  SUPPLIER_INVOICE_STATUS_LABELS,
+  SUPPLIER_INVOICE_STATUS_OPTIONS,
+  SUPPLIER_INVOICE_STATUS_TONES,
+  SUPPLIER_PAYMENT_STATUS_LABELS,
+  SUPPLIER_PAYMENT_STATUS_TONES,
+} from "./supplier-invoice-status";
+import { EMAIL_DELIVERY_PROOF_STATUS_LABELS, EMAIL_DELIVERY_PROOF_STATUS_TONES } from "./email-delivery-proof-status";
+import { GDPR_REQUEST_STATUS_LABELS, GDPR_REQUEST_STATUS_TONES } from "./gdpr-request-status";
+import { SEASONAL_BOOKING_STATUS_LABELS, SEASONAL_BOOKING_STATUS_TONES } from "./seasonal-booking-status";
+import { SUBSCRIPTION_STATUS_LABELS, SUBSCRIPTION_STATUS_TONES } from "./subscription-status";
+import {
+  ACCOUNT_REVIEW_STATUS_LABELS,
+  ACCOUNT_REVIEW_STATUS_OPTIONS,
+  ACCOUNT_REVIEW_STATUS_TONES,
+  ENTRY_STATUS_LABELS,
+  ENTRY_STATUS_TONES,
+  FIXED_ASSET_STATUS_LABELS,
+  FIXED_ASSET_STATUS_TONES,
+} from "./accounting-status";
+import { CALENDAR_STATUS_LABELS, CALENDAR_STATUS_TONES } from "./revision-calendar-status";
+import { EINVOICE_PA_STATUS_LABELS, EINVOICE_PA_STATUS_TONES } from "./einvoice-pa-status";
+import { PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES } from "./portal-payment-status";
+import { buildEmailDeliveryProofStatusSummary } from "../email-delivery-proof-status-summary";
 
 describe("tons sémantiques des statuts", () => {
   it.each([
@@ -29,6 +53,18 @@ describe("tons sémantiques des statuts", () => {
     ["tickets", TICKET_STATUS_LABELS, TICKET_STATUS_TONES],
     ["priorités de ticket", TICKET_PRIORITY_LABELS, TICKET_PRIORITY_TONES],
     ["lots", LOT_STATUS_LABELS, LOT_STATUS_TONES],
+    ["factures fournisseurs", SUPPLIER_INVOICE_STATUS_LABELS, SUPPLIER_INVOICE_STATUS_TONES],
+    ["paiements fournisseurs", SUPPLIER_PAYMENT_STATUS_LABELS, SUPPLIER_PAYMENT_STATUS_TONES],
+    ["preuves d'envoi", EMAIL_DELIVERY_PROOF_STATUS_LABELS, EMAIL_DELIVERY_PROOF_STATUS_TONES],
+    ["demandes RGPD", GDPR_REQUEST_STATUS_LABELS, GDPR_REQUEST_STATUS_TONES],
+    ["réservations saisonnières", SEASONAL_BOOKING_STATUS_LABELS, SEASONAL_BOOKING_STATUS_TONES],
+    ["abonnement", SUBSCRIPTION_STATUS_LABELS, SUBSCRIPTION_STATUS_TONES],
+    ["écritures comptables", ENTRY_STATUS_LABELS, ENTRY_STATUS_TONES],
+    ["révision des comptes", ACCOUNT_REVIEW_STATUS_LABELS, ACCOUNT_REVIEW_STATUS_TONES],
+    ["immobilisations", FIXED_ASSET_STATUS_LABELS, FIXED_ASSET_STATUS_TONES],
+    ["calendrier des révisions", CALENDAR_STATUS_LABELS, CALENDAR_STATUS_TONES],
+    ["statut PA (facturation électronique)", EINVOICE_PA_STATUS_LABELS, EINVOICE_PA_STATUS_TONES],
+    ["paiements du portail", PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES],
   ] as const)("%s : chaque statut a un libellé et un ton connu", (_nom, labels, tones) => {
     expect(Object.keys(tones).sort()).toEqual(Object.keys(labels).sort());
     for (const ton of Object.values(tones)) expect(STATUS_TONES).toContain(ton);
@@ -57,6 +93,73 @@ describe("tons sémantiques des statuts", () => {
     expect(LOAN_STATUS_TONES.EN_COURS).toBe("info");
     expect(DATAROOM_STATUS_TONES.BROUILLON).toBe("neutral");
     expect(DATAROOM_QUESTION_STATUS_TONES.OUVERTE).toBe("warning");
+  });
+
+  it("tables rattachées le 15/12/2026 : même sens, même couleur", () => {
+    // Payé / validé / livré = vert.
+    for (const ton of [
+      SUPPLIER_INVOICE_STATUS_TONES.PAID,
+      SUPPLIER_INVOICE_STATUS_TONES.VALIDATED,
+      SUPPLIER_PAYMENT_STATUS_TONES.CONFIRMED,
+      EMAIL_DELIVERY_PROOF_STATUS_TONES.DELIVERED,
+      GDPR_REQUEST_STATUS_TONES.completed,
+      SUBSCRIPTION_STATUS_TONES.ACTIVE,
+      ENTRY_STATUS_TONES.VALIDEE,
+      EINVOICE_PA_STATUS_TONES.PAYEE,
+      PORTAL_PAYMENT_STATUS_TONES.PAYE,
+    ]) expect(ton).toBe("success");
+    // Retard / erreur / refus = rouge.
+    for (const ton of [
+      SUPPLIER_INVOICE_STATUS_TONES.REJECTED,
+      SUPPLIER_PAYMENT_STATUS_TONES.FAILED,
+      EMAIL_DELIVERY_PROOF_STATUS_TONES.BOUNCED,
+      EMAIL_DELIVERY_PROOF_STATUS_TONES.FAILED,
+      GDPR_REQUEST_STATUS_TONES.refused,
+      SEASONAL_BOOKING_STATUS_TONES.NO_SHOW,
+      SUBSCRIPTION_STATUS_TONES.PAST_DUE,
+      SUBSCRIPTION_STATUS_TONES.UNPAID,
+      ACCOUNT_REVIEW_STATUS_TONES.ISSUE,
+      CALENDAR_STATUS_TONES.BLOCKED,
+      EINVOICE_PA_STATUS_TONES.REJETEE,
+      EINVOICE_PA_STATUS_TONES.REFUSEE,
+      PORTAL_PAYMENT_STATUS_TONES.EN_RETARD,
+    ]) expect(ton).toBe("danger");
+    // Annulé / brouillon / archivé = gris.
+    for (const ton of [
+      SUPPLIER_INVOICE_STATUS_TONES.ARCHIVED,
+      SEASONAL_BOOKING_STATUS_TONES.CANCELLED,
+      SUBSCRIPTION_STATUS_TONES.CANCELED,
+      ENTRY_STATUS_TONES.BROUILLON,
+      FIXED_ASSET_STATUS_TONES.ARCHIVED,
+      EINVOICE_PA_STATUS_TONES.ABANDONNER,
+      PORTAL_PAYMENT_STATUS_TONES.ANNULEE,
+    ]) expect(ton).toBe("neutral");
+    // Envoyé / en cours = bleu ; partiel / à traiter = attention.
+    expect(EMAIL_DELIVERY_PROOF_STATUS_TONES.SENT).toBe("info");
+    expect(GDPR_REQUEST_STATUS_TONES.processing).toBe("info");
+    expect(ACCOUNT_REVIEW_STATUS_TONES.IN_PROGRESS).toBe("info");
+    expect(EINVOICE_PA_STATUS_TONES.TRANSMISE).toBe("info");
+    expect(PORTAL_PAYMENT_STATUS_TONES.PARTIELLEMENT_PAYE).toBe("warning");
+    expect(SUPPLIER_INVOICE_STATUS_TONES.PENDING_REVIEW).toBe("warning");
+  });
+
+  it("libellés visibles en français, sans code brut", () => {
+    expect(ENTRY_STATUS_LABELS.VALIDEE).toBe("Validée");
+    expect(Object.values(SEASONAL_BOOKING_STATUS_LABELS)).not.toEqual(
+      expect.arrayContaining(["Check-in", "Check-out", "No-show"]),
+    );
+    expect(PORTAL_PAYMENT_STATUS_LABELS.PARTIELLEMENT_PAYE).toBe("Partiellement payé");
+    expect(SUPPLIER_INVOICE_STATUS_OPTIONS.map((o) => o.label)).toEqual(Object.values(SUPPLIER_INVOICE_STATUS_LABELS));
+    expect(ACCOUNT_REVIEW_STATUS_OPTIONS.map((o) => o.value)).toEqual(["TODO", "IN_PROGRESS", "JUSTIFIED", "REVIEWED", "ISSUE"]);
+  });
+
+  it("les compteurs des preuves d'envoi reprennent la table commune", () => {
+    const resume = buildEmailDeliveryProofStatusSummary([{ status: "SENT", _count: { _all: 3 } }]);
+    for (const item of resume) {
+      expect(item.label).toBe(EMAIL_DELIVERY_PROOF_STATUS_LABELS[item.status]);
+      expect(item.tone).toBe(EMAIL_DELIVERY_PROOF_STATUS_TONES[item.status]);
+    }
+    expect(resume.find((i) => i.status === "SENT")?.count).toBe(3);
   });
 
   it("un statut lu en chaîne inconnu s'affiche tel quel en ton neutre", () => {

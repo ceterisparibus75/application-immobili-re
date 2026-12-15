@@ -12,28 +12,12 @@ import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { SeasonalPropertyActions } from "../_components/seasonal-property-actions";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { SeasonalBookingStatusBadge } from "@/components/ui/status-badge";
+import { SEASONAL_BOOKING_STATUS_LABELS } from "@/lib/labels/seasonal-booking-status";
 
 interface PageProps {
   params: Promise<{ id: string }>;
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  PENDING: "En attente",
-  CONFIRMED: "Confirmée",
-  CHECKED_IN: "Check-in",
-  CHECKED_OUT: "Check-out",
-  CANCELLED: "Annulée",
-  NO_SHOW: "No-show",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "success" | "destructive" | "outline" | "warning"> = {
-  PENDING: "warning",
-  CONFIRMED: "success",
-  CHECKED_IN: "default",
-  CHECKED_OUT: "outline",
-  CANCELLED: "destructive",
-  NO_SHOW: "destructive",
-};
 
 export default async function SeasonalPropertyDetailPage({ params }: PageProps) {
   const { id } = await params;
@@ -69,7 +53,7 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
     .map((booking) => ({
       id: booking.id,
       guestName: booking.guestName,
-      status: STATUS_LABELS[booking.status] ?? booking.status,
+      status: SEASONAL_BOOKING_STATUS_LABELS[booking.status] ?? booking.status,
     }));
 
   return (
@@ -178,9 +162,7 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
                     </div>
                     <div className="text-right">
                       <p className="text-sm font-mono tabular-nums font-semibold">{formatCurrency(booking.totalPrice)}</p>
-                      <Badge variant={STATUS_VARIANTS[booking.status] ?? "outline"} className="text-xs">
-                        {STATUS_LABELS[booking.status]}
-                      </Badge>
+                      <SeasonalBookingStatusBadge status={booking.status} className="text-xs" />
                     </div>
                   </div>
                 ))}

@@ -5,20 +5,14 @@ import { useCallback } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Search, X } from "lucide-react";
+import { SUPPLIER_INVOICE_STATUS_OPTIONS } from "@/lib/labels/supplier-invoice-status";
 
 interface Props {
   currentSearch?: string;
   currentStatus?: string;
 }
 
-const STATUSES = [
-  { value: "", label: "Tous les statuts" },
-  { value: "PENDING_REVIEW", label: "À valider" },
-  { value: "VALIDATED", label: "Validée" },
-  { value: "REJECTED", label: "Rejetée" },
-  { value: "PAID", label: "Payée" },
-  { value: "ARCHIVED", label: "Archivée" },
-];
+const STATUSES = [{ value: "", label: "Tous les statuts" }, ...SUPPLIER_INVOICE_STATUS_OPTIONS];
 
 export function SupplierInvoicesFilters({ currentSearch, currentStatus }: Props) {
   const router = useRouter();

@@ -11,15 +11,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Archive, CalendarClock, Plus, ReceiptText } from "lucide-react";
 import { PostDepreciationButton } from "./_components/post-depreciation-button";
+import { FixedAssetStatusBadge } from "@/components/ui/status-badge";
 
 export const metadata = { title: "Immobilisations" };
-
-const STATUS_LABELS: Record<string, string> = {
-  ACTIVE: "En cours",
-  FULLY_DEPRECIATED: "Amortie",
-  DISPOSED: "Sortie",
-  ARCHIVED: "Archivée",
-};
 
 export default async function FixedAssetsPage() {
   const h = await headers();
@@ -133,9 +127,7 @@ export default async function FixedAssetsPage() {
                         <div className="font-medium">{asset.name}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
                           <Badge variant="outline">{preset?.label ?? asset.category}</Badge>
-                          <Badge variant={asset.status === "ACTIVE" ? "default" : "secondary"}>
-                            {STATUS_LABELS[asset.status] ?? asset.status}
-                          </Badge>
+                          <FixedAssetStatusBadge status={asset.status} />
                         </div>
                         {asset.supplierInvoice && (
                           <Button variant="link" size="sm" className="mt-1 h-auto p-0 text-xs" asChild>
