@@ -149,6 +149,8 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 ## Repères fonctionnels récents
 
+- Le solde affiché sur la fiche et les PDF de facturation couvre le compte du locataire dans la société. Un virement réparti entre plusieurs factures est compté une seule fois. La quittance ne crée aucune demande de paiement.
+
 - GoCardless enregistre le montant confirmé une seule fois par prélèvement, tient compte des avoirs et contre-passe les rejets. Vérifier les paiements historiques avant toute reprise.
 - La recherche des quittances distingue les baux du même locataire. Le calendrier des révisions personnalisées retrouve le 29 février en année bissextile.
 

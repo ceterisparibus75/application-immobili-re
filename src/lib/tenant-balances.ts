@@ -200,7 +200,6 @@ export async function computeInvoicePreviousBalance(
       where: {
         societyId,
         tenantId,
-        ...(opts.excludeInvoiceId ? { id: { not: opts.excludeInvoiceId } } : {}),
         status: { notIn: ["ANNULEE", "BROUILLON"] },
         invoiceType: { not: "QUITTANCE" },
       },
@@ -309,5 +308,13 @@ export async function computeInvoicePreviousBalance(
     }
   }
 
+  // Déduire la contribution de la facture APRÈS déduplication des flux. Si un
+  // virement couvre plusieurs factures, exclure une ligne dès la requête
+  // laisserait le virement entier sur les autres, puis le PDF le redéduirait.
+  const current = opts.excludeInvoiceId ? invoices.find((inv) => inv.id === opts.excludeInvoiceId) : undefined;
+  if (current) {
+    const signedTotal = current.invoiceType === "AVOIR" ? -getCreditNoteAmount(current.totalTTC) : current.totalTTC;
+    balance -= signedTotal - current.payments.reduce((sum, p) => sum + p.amount, 0);
+  }
   return Math.round(balance * 100) / 100;
 }

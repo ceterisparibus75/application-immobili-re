@@ -13,6 +13,8 @@ Les correctifs sont sur la branche locale `codex/correctifs-avoirs`. Avant une i
 - **Cas de référence** — Pour 1 000 € facturés, 300 € versés et 200 € d’avoir émis, le solde locataire est de 500 €. Une compensation intégrale par avoir ne justifie aucun envoi automatique du statut d’encaissement intégral à SUPER PDP.
 - **Avant la mise en production** — Tester en environnement de démonstration les confirmations partielles, les doublons, les rejets et les anciennes sessions Stripe. Contrôler séparément les règlements mixtes et les reversements nets des mandataires. Vérifier les paiements historiques GoCardless et les 32 écritures de quittances signalées le 14 décembre en lecture seule avant de décider d’une reprise. Vérifier que les scripts SQL de numérotation et de suivi des encaissements ont bien été appliqués.
 
+**Contrôle des soldes** — Après ventilation d’un virement de 1 500 € entre deux factures de 1 000 € et 500 €, les deux documents doivent afficher un solde nul si le compte ne comporte aucune autre opération. Le calcul déduplique les virements avant d’isoler la facture courante. Sur la branche d’audit, la fiche, le PDF téléchargé, la pièce jointe et le PDF Factur-X partagent le solde de la société pour ce locataire, tous baux confondus. La quittance ne demande aucun paiement.
+
 Les 1 405 tests ciblés sur 75 fichiers ont réussi au commit `cba32826` avec des services externes simulés. Le script de reprise des quittances a été testé sur des données fictives dans PostgreSQL en mémoire. Rejouer les tests sur la version intégrée.
 
 ## Environnement de développement
@@ -404,7 +406,7 @@ La file de masse n'inclut que les factures validées non envoyées (`!sentAt`). 
 Les factures PDF utilisent `@react-pdf/renderer`. Le composant `InvoicePdf` reçoit un objet `InvoicePdfData` complet. La route API `/api/invoices/[id]/pdf` :
 1. Déchiffre l'IBAN/BIC (AES-256)
 2. Récupère une URL signée Supabase pour le logo (300s)
-3. Calcule le solde précédent (factures impayées du même bail)
+3. Calcule le solde du compte locataire dans la société via `computeInvoicePreviousBalance`. La fiche, le PDF téléchargé, la pièce jointe et le PDF de Factur-X partagent ce calcul. Les virements sont dédupliqués avant de retirer la contribution de la facture affichée. Les avoirs émis figurent déjà dans le compte. La quittance ne présente aucune nouvelle somme à payer.
 4. Génère le PDF avec `renderToBuffer()`
 5. Uploade dans Supabase Storage (`invoices/{societyId}/{year}/{number}.pdf`)
 6. Crée un audit log `GENERATE_PDF`

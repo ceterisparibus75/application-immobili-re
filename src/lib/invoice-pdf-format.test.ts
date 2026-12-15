@@ -105,3 +105,10 @@ describe("mentions par ligne et par taux (art. 242 nonies A, I-8° et 11° ann. 
     expect(formatQuantity(1.5)).toBe("1,5");
   });
 });
+
+it("une quittance de 1 000 € soldée par 800 € et un avoir ne recrée pas une dette de 200 €", () => {
+  const receipt = { invoiceType: "QUITTANCE", isAvoir: false, totalTTC: 1000, previousBalance: 0, payments: [{ amount: 800 }] };
+  const result = computeAccountSituation(receipt);
+  expect(result.balance).toBe(0);
+  expect(result.showDueDate).toBe(false);
+});
