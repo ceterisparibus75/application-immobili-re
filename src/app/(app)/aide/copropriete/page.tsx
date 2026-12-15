@@ -25,7 +25,7 @@ export default function CoproprietePage() {
 
       <HelpSection id="creer" title="Créer une copropriété">
         <HelpStep number={1} title="Accédez au module">
-          <p>Depuis le menu <strong>Modules &gt; Copropriété</strong>, cliquez sur <strong>Nouvelle copropriété</strong>.</p>
+          <p>Depuis le menu <strong>Patrimoine › Copropriété</strong>, cliquez sur <strong>Nouvelle copropriété</strong>.</p>
         </HelpStep>
         <HelpStep number={2} title="Sélectionnez l'immeuble">
           <p>Choisissez l'immeuble concerné parmi votre patrimoine. Les lots de l'immeuble sont automatiquement listés.</p>

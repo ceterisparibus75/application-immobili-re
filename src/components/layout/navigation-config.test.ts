@@ -1,63 +1,104 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  getMobileNavGroups,
-  getTopNavGroups,
-  MOBILE_NAV_GROUPS,
-  TOP_NAV_GROUPS,
+  findActiveNav,
+  getNavRubriques,
+  groupItemsBySection,
+  NAV_RUBRIQUES,
 } from "./navigation-config";
 
-function itemsForGroup(groups: typeof TOP_NAV_GROUPS, title: string) {
-  const group = groups.find((navGroup) => navGroup.title === title);
-  if (!group) throw new Error(`Missing group ${title}`);
-  return group.items;
+/** Toutes les adresses présentes dans le menu avant le regroupement du 14/12/2026 (barre, tiroir, menu du profil). */
+const ENTREES_EXISTANTES = [
+  "/dashboard",
+  "/patrimoine", "/proprietaire", "/societes", "/patrimoine/immeubles", "/patrimoine/lots",
+  "/patrimoine/evaluations", "/copropriete", "/saisonnier",
+  "/location", "/location/mise-en-location", "/baux", "/baux/import", "/baux/modeles", "/locataires",
+  "/facturation", "/charges", "/baux/revisions", "/relances", "/candidatures", "/tickets",
+  "/finances", "/banque", "/banque/factures-fournisseurs", "/releves-gestion", "/emprunts",
+  "/comptabilite", "/cashflow", "/comptabilite/previsionnel", "/indices",
+  "/documents", "/dataroom", "/courriers", "/documents/preuves-envoi", "/rapports", "/import",
+  "/assistant", "/workflows", "/api-docs",
+  "/parametres", "/administration/supervision", "/rgpd", "/contacts", "/aide",
+  "/compte", "/compte/utilisateurs", "/compte/abonnement", "/parametres/facturation",
+  "/administration", "/administration/audit", "/administration/fusions",
+];
+
+const allOn = { showThirdPartyManagement: true };
+const allOff = { showThirdPartyManagement: false };
+
+function hrefsOf(groupId: string, flags = allOn) {
+  const group = getNavRubriques(flags).find((g) => g.id === groupId);
+  if (!group) throw new Error(`Rubrique absente : ${groupId}`);
+  return group.items.map((item) => item.href);
 }
 
-describe("navigation-config", () => {
-  it("expose les hubs Location et Finances en première entrée de topnav", () => {
-    expect(itemsForGroup(TOP_NAV_GROUPS, "Location")[0]).toMatchObject({
-      name: "Vue d'ensemble",
-      href: "/location",
+describe("navigation-config — 6 rubriques", () => {
+  it("expose exactement les 6 rubriques décidées, dans l'ordre", () => {
+    expect(NAV_RUBRIQUES.map((g) => g.title)).toEqual([
+      "Tableau de bord",
+      "Patrimoine",
+      "Locatif",
+      "Finances",
+      "Comptabilité et rapports",
+      "Documents et réglages",
+    ]);
+  });
+
+  it("garde chaque entrée existante, une seule fois", () => {
+    const hrefs = NAV_RUBRIQUES.flatMap((g) => g.items.map((item) => item.href));
+    for (const href of ENTREES_EXISTANTES) expect(hrefs).toContain(href);
+    expect(new Set(hrefs).size).toBe(hrefs.length);
+  });
+
+  it("range les entrées dans la rubrique attendue", () => {
+    expect(hrefsOf("patrimoine")).toEqual(
+      expect.arrayContaining(["/patrimoine/immeubles", "/patrimoine/lots", "/proprietaire", "/societes"]),
+    );
+    expect(hrefsOf("locatif")).toEqual(
+      expect.arrayContaining(["/locataires", "/baux", "/candidatures", "/tickets"]),
+    );
+    expect(hrefsOf("finances")).toEqual(
+      expect.arrayContaining(["/facturation", "/relances", "/banque", "/charges", "/emprunts"]),
+    );
+    expect(hrefsOf("comptabilite")).toEqual(expect.arrayContaining(["/comptabilite", "/rapports"]));
+    expect(hrefsOf("documents-reglages")).toEqual(
+      expect.arrayContaining(["/documents", "/courriers", "/parametres", "/compte", "/administration"]),
+    );
+  });
+
+  it("masque le décompte de gestion tiers sans bail sous gestion tiers (condition conservée)", () => {
+    expect(hrefsOf("comptabilite", allOff)).not.toContain("/releves-gestion");
+    expect(hrefsOf("comptabilite", allOn)).toContain("/releves-gestion");
+  });
+
+  it("retient l'entrée la plus précise comme page courante", () => {
+    const groups = getNavRubriques(allOn);
+    expect(findActiveNav("/baux/revisions", groups)).toEqual({ groupId: "locatif", href: "/baux/revisions" });
+    expect(findActiveNav("/baux/abc/gestion-tiers", groups)).toEqual({ groupId: "locatif", href: "/baux" });
+    expect(findActiveNav("/parametres/facturation", groups)).toEqual({
+      groupId: "documents-reglages",
+      href: "/parametres/facturation",
     });
-    expect(itemsForGroup(TOP_NAV_GROUPS, "Finances")[0]).toMatchObject({
-      name: "Vue d'ensemble",
-      href: "/finances",
-    });
+    expect(findActiveNav("/dashboard", groups)).toEqual({ groupId: "tableau-de-bord", href: "/dashboard" });
   });
 
-  it("garde les hubs dans la navigation mobile complète", () => {
-    expect(itemsForGroup(MOBILE_NAV_GROUPS, "Location").map((item) => item.href)).toContain("/location");
-    expect(itemsForGroup(MOBILE_NAV_GROUPS, "Finances").map((item) => item.href)).toContain("/finances");
+  it("rattache à sa rubrique une page sans entrée dédiée", () => {
+    const groups = getNavRubriques(allOff);
+    expect(findActiveNav("/releves-gestion/2026", groups)).toEqual({ groupId: "comptabilite", href: null });
+    expect(findActiveNav("/settings/security", groups)).toEqual({ groupId: "documents-reglages", href: null });
+    expect(findActiveNav("/notifications", groups)).toEqual({ groupId: "documents-reglages", href: null });
+    expect(findActiveNav("/inconnu", groups)).toEqual({ groupId: null, href: null });
   });
 
-  it("expose les workflows dans la navigation desktop et mobile", () => {
-    expect(itemsForGroup(TOP_NAV_GROUPS, "Automatisation")).toContainEqual(
-      expect.objectContaining({ name: "Workflows", href: "/workflows" }),
-    );
-    expect(itemsForGroup(MOBILE_NAV_GROUPS, "Automatisation")).toContainEqual(
-      expect.objectContaining({ name: "Workflows", href: "/workflows" }),
-    );
-  });
-
-  it("masque les décomptes de gestion tiers quand aucun bail n'est sous gestion tiers", () => {
-    const flags = { showThirdPartyManagement: false };
-
-    expect(itemsForGroup(getTopNavGroups(flags), "Finances")).not.toContainEqual(
-      expect.objectContaining({ href: "/releves-gestion" }),
-    );
-    expect(itemsForGroup(getMobileNavGroups(flags), "Finances")).not.toContainEqual(
-      expect.objectContaining({ href: "/releves-gestion" }),
-    );
-  });
-
-  it("affiche les décomptes de gestion tiers quand un bail est sous gestion tiers", () => {
-    const flags = { showThirdPartyManagement: true };
-
-    expect(itemsForGroup(getTopNavGroups(flags), "Finances")).toContainEqual(
-      expect.objectContaining({
-        name: "Décompte de gestion tiers",
-        href: "/releves-gestion",
-      }),
-    );
+  it("regroupe les entrées par sous-titre sans les réordonner", () => {
+    const docs = NAV_RUBRIQUES.find((g) => g.id === "documents-reglages")!;
+    expect(groupItemsBySection(docs.items).map((s) => s.section)).toEqual([
+      "Documents",
+      "Automatisation",
+      "Réglages",
+      "Compte",
+      "Administration",
+      "Aide",
+    ]);
   });
 });

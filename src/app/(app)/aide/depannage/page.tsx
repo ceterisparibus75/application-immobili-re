@@ -173,7 +173,7 @@ export default function DepannagePage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-2">L&apos;export FEC est vide ou incomplet</p>
             <ul className="text-sm list-disc pl-5 space-y-1">
-              <li>Vérifiez que des écritures comptables existent pour la période sélectionnée (menu <strong>Comptabilité</strong>).</li>
+              <li>Vérifiez que des écritures comptables existent pour la période sélectionnée (menu <strong>Comptabilité et rapports › Comptabilité</strong>).</li>
               <li>Seules les écritures <strong>validées</strong> sont incluses dans le FEC (pas les brouillons).</li>
               <li>Vérifiez que le plan comptable est configuré avec des numéros de comptes valides.</li>
             </ul>

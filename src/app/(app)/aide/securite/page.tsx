@@ -70,7 +70,7 @@ export default function SecuritePage() {
 
       <HelpSection id="rgpd" title="Conformité RGPD">
         <p>
-          {APP_NAME} est conforme au Règlement Général sur la Protection des Données (RGPD). Un module dédié est accessible depuis <strong>RGPD</strong> dans le menu.
+          {APP_NAME} est conforme au Règlement Général sur la Protection des Données (RGPD). Un module dédié est accessible depuis <strong>Documents et réglages › RGPD</strong> dans le menu.
         </p>
 
         <p className="font-semibold text-foreground mt-4 mb-2">Droits des personnes :</p>
@@ -141,7 +141,7 @@ export default function SecuritePage() {
           Toutes les actions effectuées dans l'application sont enregistrées dans un journal d'audit : création, modification, suppression, consultation de données sensibles, envoi d'emails, connexions, etc.
         </p>
         <p>
-          Les logs sont accessibles depuis <strong>Mon compte &gt; Activité</strong> ou depuis <strong>Administration &gt; Audit</strong> (pour les administrateurs). Ils sont conservés pendant 1 an conformément au RGPD.
+          Les logs sont accessibles depuis <strong>Mon compte &gt; Activité</strong> ou depuis <strong>Documents et réglages › Journal d'audit</strong> (pour les administrateurs). Ils sont conservés pendant 1 an conformément au RGPD.
         </p>
         <p>
           Chaque entrée du journal contient : la date et l'heure, l'utilisateur, l'action effectuée, l'entité concernée et les détails de la modification.
@@ -188,7 +188,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment exercer mes droits RGPD ?</p>
-            <p>Depuis le menu RGPD, cliquez sur Nouvelle demande. Choisissez le type de droit à exercer : accès, rectification, suppression ou portabilité des données.</p>
+            <p>Depuis <strong>Documents et réglages › RGPD</strong>, cliquez sur Nouvelle demande. Choisissez le type de droit à exercer : accès, rectification, suppression ou portabilité des données.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Combien de temps mes données sont-elles conservées ?</p>
@@ -204,7 +204,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Qui peut voir les logs d'activité ?</p>
-            <p>Les administrateurs (Admin Société et Super Admin) ont accès à tous les logs depuis Administration &gt; Audit. Les utilisateurs standards ne voient que leur propre activité.</p>
+            <p>Les administrateurs (Admin Société et Super Admin) ont accès à tous les logs depuis Documents et réglages › Journal d'audit. Les utilisateurs standards ne voient que leur propre activité.</p>
           </div>
         </div>
       </HelpSection>
