@@ -7,6 +7,18 @@ import { createAuditLog } from "@/lib/audit";
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { getAccountReviewBoard, updateAccountReview } from "./account-review";
+import { computeAccountMovementFingerprints } from "@/lib/account-review-fingerprint";
+
+const ENTRY = { entryDate: new Date("2026-03-01T10:00:00.000Z"), updatedAt: new Date("2026-03-01T10:00:00.000Z") };
+
+function line(id: string, accountId: string, debit: number, credit: number) {
+  return { id, accountId, debit, credit, journalEntry: ENTRY };
+}
+
+/** Empreinte des mouvements d'un compte, telle que mémorisée à sa validation. */
+function fingerprintOf(lines: ReturnType<typeof line>[], accountId: string) {
+  return computeAccountMovementFingerprints(lines).get(accountId);
+}
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const FISCAL_YEAR_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -32,10 +44,8 @@ describe("getAccountReviewBoard", () => {
       { id: ACCOUNT_ID, code: "411000", label: "Locataires", type: "4" },
       { id: "acc-706", code: "706100", label: "Loyers", type: "7" },
     ] as never);
-    prismaMock.journalEntryLine.findMany.mockResolvedValue([
-      { accountId: ACCOUNT_ID, debit: 1200, credit: 0 },
-      { accountId: "acc-706", debit: 0, credit: 1200 },
-    ] as never);
+    const lines = [line("l1", ACCOUNT_ID, 1200, 0), line("l2", "acc-706", 0, 1200)];
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(lines as never);
     prismaMock.accountReview.findMany.mockResolvedValue([
       {
         accountId: ACCOUNT_ID,
@@ -43,6 +53,7 @@ describe("getAccountReviewBoard", () => {
         note: "OK",
         reviewedAt: new Date("2026-02-01"),
         reviewedById: "user-1",
+        reviewedFingerprint: fingerprintOf(lines, ACCOUNT_ID),
       },
     ] as never);
 
@@ -91,10 +102,8 @@ describe("getAccountReviewBoard", () => {
       { id: ACCOUNT_ID, code: "411000", label: "Locataires", type: "4" },
       { id: "acc-512", code: "512000", label: "Banque", type: "5" },
     ] as never);
-    prismaMock.journalEntryLine.findMany.mockResolvedValue([
-      { accountId: ACCOUNT_ID, debit: 1200, credit: 0 },
-      { accountId: "acc-512", debit: 0, credit: 1200 },
-    ] as never);
+    const lines = [line("l1", ACCOUNT_ID, 1200, 0), line("l2", "acc-512", 0, 1200)];
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(lines as never);
     prismaMock.accountReview.findMany.mockResolvedValue([
       {
         accountId: ACCOUNT_ID,
@@ -109,6 +118,7 @@ describe("getAccountReviewBoard", () => {
         note: "OK",
         reviewedAt: new Date("2026-02-01"),
         reviewedById: "user-1",
+        reviewedFingerprint: fingerprintOf(lines, "acc-512"),
       },
     ] as never);
 
