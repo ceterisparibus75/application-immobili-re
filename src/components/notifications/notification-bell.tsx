@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState } from "react";
 import {
   Bell, Check, Calendar, AlertTriangle, Wrench, FileSignature,
   CreditCard, TrendingUp, MessageSquare, Settings, Filter, Landmark,
@@ -13,11 +13,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { useSociety } from "@/providers/society-provider";
+import { DEFAULT_NOTIFICATIONS_LIMIT, useNotifications } from "@/providers/notifications-provider";
 import { formatDistanceToNow } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
-import type { Notification, NotificationType } from "@/generated/prisma/client";
+import type { NotificationType } from "@/generated/prisma/client";
 
 /* ------------------------------------------------------------------ */
 /*  Config                                                             */
@@ -92,85 +92,11 @@ const FILTER_OPTIONS: { value: UrgencyLevel | "all"; label: string }[] = [
 /* ------------------------------------------------------------------ */
 
 export function NotificationBell() {
-  const { activeSociety } = useSociety();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  // Liste, compteur et flux temps réel partagés avec la page /notifications.
+  const { notifications: allNotifications, unreadCount, markRead, markAllRead } = useNotifications();
+  const notifications = allNotifications.slice(0, DEFAULT_NOTIFICATIONS_LIMIT);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<UrgencyLevel | "all">("all");
-  const esRef = useRef<EventSource | null>(null);
-
-  const fetchNotifications = useCallback(async () => {
-    if (!activeSociety?.id) return;
-    try {
-      const res = await fetch("/api/notifications?limit=20");
-      if (!res.ok) return;
-      const json = await res.json() as { data: Notification[]; meta: { unreadCount: number } };
-      setNotifications(json.data);
-      setUnreadCount(json.meta.unreadCount);
-    } catch { /* silencieux */ }
-  }, [activeSociety?.id]);
-
-  useEffect(() => {
-    if (!activeSociety?.id) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchNotifications();
-
-    const es = new EventSource("/api/notifications/stream");
-    esRef.current = es;
-    es.onmessage = (e) => {
-      const data = JSON.parse(e.data) as { type: string; unreadCount?: number; notifications?: Notification[] };
-      if (data.unreadCount !== undefined) setUnreadCount(data.unreadCount);
-      if (data.notifications?.length) {
-        setNotifications((prev) => {
-          const ids = new Set(prev.map((n) => n.id));
-          const fresh = (data.notifications ?? []).filter((n) => !ids.has(n.id));
-          return [...fresh, ...prev].slice(0, 20);
-        });
-      }
-    };
-    // Le serveur ferme volontairement le flux avant la limite Vercel;
-    // EventSource reconnecte automatiquement avec le retry transmis.
-    es.onerror = () => {};
-
-    // Repli seulement quand le flux est coupé et l'onglet visible : le flux interroge
-    // déjà la base toutes les 30 s, le repli doublait les lectures (et tournait
-    // dans les onglets en arrière-plan).
-    const fallback = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      if (esRef.current?.readyState === EventSource.OPEN) return;
-      fetchNotifications();
-    }, 30000);
-    // Au retour sur l'onglet : liste et compteur relus une fois (lectures faites ailleurs).
-    const onVisible = () => {
-      if (document.visibilityState === "visible") fetchNotifications();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      es.close();
-      clearInterval(fallback);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [activeSociety?.id, fetchNotifications]);
-
-  const markAllRead = async () => {
-    await fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_all_read" }),
-    });
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    setUnreadCount(0);
-  };
-
-  const markRead = async (id: string) => {
-    await fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_read", ids: [id] }),
-    });
-    setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, isRead: true } : n));
-    setUnreadCount((c) => Math.max(0, c - 1));
-  };
 
   // Filtered notifications
   const filtered = filter === "all"
