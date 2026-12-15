@@ -67,15 +67,15 @@ const URGENCY_STYLES: Record<UrgencyLevel, { icon: string; bg: string; badge: st
     label: "Urgent",
   },
   action: {
-    icon: "text-amber-500",
-    bg: "bg-amber-500/5 border-l-2 border-l-amber-400",
-    badge: "bg-amber-500/10 text-amber-600",
+    icon: "text-warning",
+    bg: "bg-warning/5 border-l-2 border-l-warning",
+    badge: "bg-warning/10 text-warning",
     label: "Action requise",
   },
   info: {
-    icon: "text-blue-500",
+    icon: "text-info",
     bg: "",
-    badge: "bg-blue-500/10 text-blue-600",
+    badge: "bg-info/10 text-info",
     label: "Information",
   },
 };
@@ -171,7 +171,7 @@ export function NotificationBell() {
           <Bell className={cn("h-4 w-4", urgentCount > 0 && "text-destructive")} />
           {unreadCount > 0 && (
             <Badge className={cn(
-              "absolute -top-1 -right-1 h-4 min-w-[1rem] px-1 text-[10px] border-0",
+              "absolute -top-1 -right-1 h-4 min-w-[1rem] px-1 text-xs border-0",
               urgentCount > 0
                 ? "bg-destructive text-destructive-foreground"
                 : "bg-primary text-primary-foreground"
@@ -187,7 +187,7 @@ export function NotificationBell() {
           <div className="flex items-center gap-2">
             <span className="font-semibold text-sm">Notifications</span>
             {unreadCount > 0 && (
-              <span className="text-[10px] font-medium text-muted-foreground bg-secondary rounded-full px-1.5 py-0.5">
+              <span className="text-xs font-medium text-muted-foreground bg-secondary rounded-full px-1.5 py-0.5">
                 {unreadCount} non lu{unreadCount > 1 ? "es" : "e"}
               </span>
             )}
@@ -213,7 +213,7 @@ export function NotificationBell() {
             <button
               key={opt.value}
               className={cn(
-                "px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors",
+                "px-2 py-0.5 rounded-full text-xs font-medium transition-colors",
                 filter === opt.value
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:bg-secondary"
@@ -259,13 +259,13 @@ export function NotificationBell() {
                         <p className={cn("text-sm font-medium truncate flex-1", !notif.isRead && "text-foreground")}>{notif.title}</p>
                       )}
                       {urgency !== "info" && (
-                        <span className={cn("text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full shrink-0", styles.badge)}>
+                        <span className={cn("text-xs font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full shrink-0", styles.badge)}>
                           {styles.label}
                         </span>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground line-clamp-2">{notif.message}</p>
-                    <p className="text-[10px] text-muted-foreground/60 mt-1">
+                    <p className="text-xs text-muted-foreground/60 mt-1">
                       {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: fr })}
                     </p>
                   </div>

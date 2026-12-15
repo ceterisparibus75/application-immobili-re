@@ -171,7 +171,7 @@ export default function NouvelleCoproprietePage() {
                   onChange={(e) => update("totalTantiemes", parseInt(e.target.value) || 0)}
                   required
                 />
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Généralement 1 000 ou 10 000
                 </p>
               </div>

@@ -113,13 +113,13 @@ export default async function PortalChargesPage() {
                               {balancePositive ? (
                                 <TrendingDown className="h-4 w-4 text-destructive" />
                               ) : (
-                                <TrendingUp className="h-4 w-4 text-green-600 dark:text-green-400" />
+                                <TrendingUp className="h-4 w-4 text-success" />
                               )}
                               <p
                                 className={`text-xl font-bold ${
                                   balancePositive
                                     ? "text-destructive"
-                                    : "text-green-600 dark:text-green-400"
+                                    : "text-success"
                                 }`}
                               >
                                 {balancePositive ? "+" : ""}
@@ -180,7 +180,7 @@ export default async function PortalChargesPage() {
                           className={`rounded-md p-3 flex items-center justify-between ${
                             balancePositive
                               ? "bg-destructive/10"
-                              : "bg-green-50 dark:bg-green-950/20"
+                              : "bg-success-soft"
                           }`}
                         >
                           <span className="text-sm font-medium">Solde de régularisation</span>
@@ -188,7 +188,7 @@ export default async function PortalChargesPage() {
                             className={`text-sm font-bold ${
                               balancePositive
                                 ? "text-destructive"
-                                : "text-green-700 dark:text-green-400"
+                                : "text-success"
                             }`}
                           >
                             {balancePositive

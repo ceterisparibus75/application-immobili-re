@@ -310,7 +310,7 @@ export default function ModelesPage() {
                       <FileText className="h-4 w-4" />
                       {tpl.name}
                       {tpl.isDefault && (
-                        <Star className="h-3 w-3 fill-yellow-400 text-yellow-400" />
+                        <Star className="h-3 w-3 fill-warning text-warning" />
                       )}
                     </CardTitle>
                     <CardDescription className="mt-1">

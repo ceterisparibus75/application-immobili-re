@@ -142,10 +142,10 @@ type InfoBoxProps = { type: "info" | "tip" | "warning"; children: React.ReactNod
 
 export function InfoBox({ type, children }: InfoBoxProps) {
   const styles = {
-    info: "bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-950/30 dark:border-blue-800 dark:text-blue-200",
-    tip: "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-200",
+    info: "bg-info-soft border-info-border text-info",
+    tip: "bg-success-soft border-success-border text-success",
     warning:
-      "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200",
+      "bg-warning-soft border-warning-border text-warning",
   };
   const labels = { info: "Information", tip: "Astuce", warning: "Attention" };
 

@@ -224,7 +224,7 @@ export function RevisionInvoiceImpactDialog({
         {changed.toRegularize.length > 0 && (
           <section className="space-y-2">
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-              <FileWarning className="h-4 w-4 text-amber-600" />
+              <FileWarning className="h-4 w-4 text-warning" />
               Factures émises à régulariser manuellement ({changed.toRegularize.length})
             </h3>
             <p className="text-xs text-muted-foreground">
@@ -239,7 +239,7 @@ export function RevisionInvoiceImpactDialog({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <InvoiceLink item={item} />
                       {item.sentAt && (
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           envoyée le {formatDate(item.sentAt)}
                         </Badge>
                       )}

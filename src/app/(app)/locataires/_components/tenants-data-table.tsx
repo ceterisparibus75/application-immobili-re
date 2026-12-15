@@ -205,7 +205,7 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
           onClick={(e) => e.stopPropagation()}
           title={row.dossier.missing.length > 0 ? row.dossier.missing.join(", ") : "Dossier complet"}
         >
-          <Badge variant={row.dossier.variant} className="gap-1 text-[11px]">
+          <Badge variant={row.dossier.variant} className="gap-1 text-xs">
             <Icon className="h-3 w-3" />
             {row.dossier.label}
           </Badge>
@@ -225,7 +225,7 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
       const status = portalStatus(row);
       return (
         <div className="max-w-[190px]">
-          <Badge variant={status.variant} className="text-[11px]">
+          <Badge variant={status.variant} className="text-xs">
             {status.label}
           </Badge>
           <p className="mt-1 truncate text-xs text-muted-foreground">{status.detail}</p>
@@ -238,7 +238,7 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
     label: "Assurance",
     align: "center",
     render: (row) => (
-      <Badge variant={row.insurance.variant} className="text-[11px]">
+      <Badge variant={row.insurance.variant} className="text-xs">
         {row.insurance.label}
       </Badge>
     ),
@@ -248,7 +248,7 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
     label: "Risque",
     align: "center",
     render: (row) => (
-      <Badge variant={row.riskVariant} className="text-[11px]">
+      <Badge variant={row.riskVariant} className="text-xs">
         {row.riskLabel}
       </Badge>
     ),
@@ -276,7 +276,7 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
       }
       const isDebt = row.balance > 0;
       return (
-        <span className={`text-sm font-semibold tabular-nums ${isDebt ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
+        <span className={`text-sm font-semibold tabular-nums ${isDebt ? "text-destructive" : "text-success"}`}>
           {isDebt ? "+" : ""}{row.balance.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
         </span>
       );

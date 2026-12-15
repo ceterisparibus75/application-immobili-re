@@ -605,12 +605,12 @@ export default function GenerateLetterPage() {
                       {v.label}
                       {v.required && !disabledInGroupedMode && <span className="text-destructive">*</span>}
                       {v.autoFill && values[v.key] && (
-                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                        <Badge variant="secondary" className="text-xs px-1.5 py-0">
                           auto
                         </Badge>
                       )}
                       {disabledInGroupedMode && (
-                        <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                        <Badge variant="outline" className="text-xs px-1.5 py-0">
                           par locataire
                         </Badge>
                       )}
@@ -648,7 +648,7 @@ export default function GenerateLetterPage() {
             </div>
           )}
           {success && (
-            <div className="flex items-center gap-2 text-sm text-emerald-700 bg-emerald-50 rounded-lg px-4 py-3">
+            <div className="flex items-center gap-2 text-sm text-success bg-success-soft rounded-lg px-4 py-3">
               <FileText className="h-4 w-4 flex-shrink-0" />
               {success}
             </div>
@@ -735,7 +735,7 @@ export default function GenerateLetterPage() {
                       <Mail className="h-3.5 w-3.5 text-primary" />
                       {groupedRecipientCount} email{groupedRecipientCount > 1 ? "s" : ""} individuel{groupedRecipientCount > 1 ? "s" : ""}
                     </div>
-                    <div className="grid gap-1 text-[10px] text-muted-foreground">
+                    <div className="grid gap-1 text-xs text-muted-foreground">
                       <div className="flex justify-between gap-3">
                         <span>Exemple affiché</span>
                         <span className="text-right font-medium text-foreground">{previewRecipientName}</span>
@@ -747,30 +747,30 @@ export default function GenerateLetterPage() {
                     </div>
                   </div>
                 )}
-                <p className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                <p className="font-semibold text-xs text-muted-foreground uppercase tracking-wider">
                   {values.BAILLEUR_NOM || "Expéditeur"}
                 </p>
-                <p className="text-[10px] text-muted-foreground whitespace-pre-line">
+                <p className="text-xs text-muted-foreground whitespace-pre-line">
                   {values.BAILLEUR_ADRESSE || "Adresse expéditeur"}
                 </p>
                 <div className="text-right mt-2">
                   <p className="font-medium">
                     {previewRecipientName}
                   </p>
-                  <p className="text-[10px] text-muted-foreground whitespace-pre-line">
+                  <p className="text-xs text-muted-foreground whitespace-pre-line">
                     {isGroupedMode ? "Adresse personnalisée du locataire" : (values.LOCATAIRE_ADRESSE || "Adresse destinataire")}
                   </p>
                 </div>
-                <p className="text-[10px] text-muted-foreground mt-3">
+                <p className="text-xs text-muted-foreground mt-3">
                   {values.LIEU || "Lieu"}, le {values.DATE || "..."}
                 </p>
                 <div className="border-t pt-2 mt-2">
-                  <p className="font-semibold text-primary text-[11px]">
+                  <p className="font-semibold text-primary text-xs">
                     Objet : {previewSubject}
                   </p>
                 </div>
                 <div
-                  className="mt-2 prose prose-xs text-[10px] leading-relaxed"
+                  className="mt-2 prose prose-xs text-xs leading-relaxed"
                   dangerouslySetInnerHTML={{
                     __html: previewHtml(template.bodyHtml, values, isGroupedMode),
                   }}

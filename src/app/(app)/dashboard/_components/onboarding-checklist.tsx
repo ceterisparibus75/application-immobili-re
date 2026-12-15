@@ -130,7 +130,7 @@ function OnboardingRow({ step }: { step: OnboardingStep }) {
     <li className="flex items-center justify-between gap-3 py-3">
       <div className="flex items-start gap-3 min-w-0">
         {step.done ? (
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-[var(--color-status-positive)] mt-0.5" />
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-success mt-0.5" />
         ) : (
           <Circle className="h-5 w-5 shrink-0 text-muted-foreground/40 mt-0.5" />
         )}
@@ -140,7 +140,7 @@ function OnboardingRow({ step }: { step: OnboardingStep }) {
               {step.title}
             </p>
             {step.optional && (
-              <Badge variant="outline" className="text-[10px]">
+              <Badge variant="outline" className="text-xs">
                 Optionnel
               </Badge>
             )}

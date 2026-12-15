@@ -36,9 +36,9 @@ interface MovementsClientProps {
 }
 
 const TYPE_INFO: Record<string, { label: string; icon: typeof ArrowUpCircle; color: string; badgeVariant: "default" | "secondary" | "destructive" | "outline" }> = {
-  APPORT: { label: "Apport", icon: ArrowUpCircle, color: "text-[var(--color-status-positive)]", badgeVariant: "default" },
+  APPORT: { label: "Apport", icon: ArrowUpCircle, color: "text-success", badgeVariant: "default" },
   RETRAIT: { label: "Retrait", icon: ArrowDownCircle, color: "text-destructive", badgeVariant: "destructive" },
-  INTERETS: { label: "Intérêts", icon: Percent, color: "text-blue-600 dark:text-blue-400", badgeVariant: "secondary" },
+  INTERETS: { label: "Intérêts", icon: Percent, color: "text-info", badgeVariant: "secondary" },
 };
 
 function fmt(n: number) {

@@ -92,9 +92,9 @@ function CopyableValue({ value }: { value: string }) {
       className="group inline-flex max-w-full items-center gap-1.5 rounded border border-transparent px-1 py-0.5 text-left hover:border-border hover:bg-muted/50"
       title="Copier"
     >
-      <code className="truncate font-mono text-[11px] text-foreground">{value}</code>
+      <code className="truncate font-mono text-xs text-foreground">{value}</code>
       {copied ? (
-        <Check className="h-3 w-3 shrink-0 text-[var(--color-status-positive)]" />
+        <Check className="h-3 w-3 shrink-0 text-success" />
       ) : (
         <Copy className="h-3 w-3 shrink-0 text-muted-foreground opacity-60 group-hover:opacity-100" />
       )}
@@ -256,10 +256,10 @@ export function SenderDomainCard({ societyId, initial }: Props) {
         {/* DNS records à ajouter */}
         {overview.records.length > 0 && !isVerified && (
           <div className="space-y-2">
-            <div className="rounded-md bg-amber-50 border border-amber-200 p-3 dark:bg-amber-950/20 dark:border-amber-800">
+            <div className="rounded-md bg-warning-soft border border-warning-border p-3">
               <div className="flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-500 shrink-0 mt-0.5" />
-                <div className="text-xs text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
+                <div className="text-xs text-warning">
                   <p className="font-medium">Ajoutez les enregistrements DNS suivants chez votre registrar</p>
                   <p className="mt-1">
                     Une fois propagés (généralement quelques minutes à quelques heures), cliquez sur{" "}
@@ -284,10 +284,10 @@ export function SenderDomainCard({ societyId, initial }: Props) {
                   {overview.records.map((rec, i) => (
                     <tr key={`${rec.record}-${rec.name}-${i}`}>
                       <td className="px-3 py-2 whitespace-nowrap">
-                        <Badge variant="outline" className="font-mono text-[10px]">
+                        <Badge variant="outline" className="font-mono text-xs">
                           {rec.type}
                         </Badge>
-                        <span className="ml-1 text-muted-foreground text-[10px]">{rec.record}</span>
+                        <span className="ml-1 text-muted-foreground text-xs">{rec.record}</span>
                       </td>
                       <td className="px-3 py-2">
                         <CopyableValue value={rec.name} />
@@ -303,12 +303,12 @@ export function SenderDomainCard({ societyId, initial }: Props) {
                       </td>
                       <td className="px-3 py-2">
                         {rec.status === "verified" ? (
-                          <Badge variant="default" className="text-[10px] gap-1">
+                          <Badge variant="default" className="text-xs gap-1">
                             <CheckCircle2 className="h-3 w-3" />
                             OK
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-[10px]">
+                          <Badge variant="secondary" className="text-xs">
                             {rec.status ?? "En attente"}
                           </Badge>
                         )}
@@ -322,10 +322,10 @@ export function SenderDomainCard({ societyId, initial }: Props) {
         )}
 
         {isVerified && (
-          <div className="rounded-md bg-emerald-50 border border-emerald-200 p-3 dark:bg-emerald-950/20 dark:border-emerald-800">
+          <div className="rounded-md bg-success-soft border border-success-border p-3">
             <div className="flex items-start gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-500 shrink-0 mt-0.5" />
-              <div className="text-xs text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 text-success shrink-0 mt-0.5" />
+              <div className="text-xs text-success">
                 <p className="font-medium">Domaine vérifié</p>
                 <p className="mt-1">
                   Vos factures, quittances, relances et courriers partent désormais depuis{" "}

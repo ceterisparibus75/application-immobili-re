@@ -508,7 +508,7 @@ export default function ImportPage() {
         <Card className="border-dashed">
           <CardContent className="flex flex-col gap-4 pt-6 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-700">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-success/10 text-success">
                 <FileSpreadsheet className="h-5 w-5" />
               </div>
               <div>
@@ -532,7 +532,7 @@ export default function ImportPage() {
       {/* ── Step 2: Review ── */}
       {step === "review" && (
         <>
-          <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-900/20 dark:text-blue-300">
+          <div className="flex items-center gap-2 rounded-md border border-info-border bg-info-soft px-4 py-3 text-sm text-info">
             <Bot className="h-4 w-4 shrink-0" />
             Données extraites par l&apos;IA — vérifiez et corrigez si nécessaire avant d&apos;importer
           </div>
@@ -599,7 +599,7 @@ export default function ImportPage() {
         <Card>
           <CardContent className="pt-8 pb-8">
             <div className="flex flex-col items-center gap-4 text-center">
-              <CheckCircle2 className="h-16 w-16 text-[var(--color-status-positive)]" />
+              <CheckCircle2 className="h-16 w-16 text-success" />
               <div>
                 <h2 className="text-xl font-bold">Import réalisé avec succès</h2>
                 <p className="text-muted-foreground mt-1">

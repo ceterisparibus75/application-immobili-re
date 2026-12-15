@@ -102,12 +102,12 @@ export function AiAnalysisPanel({
       </div>
 
       {isPending && (
-        <div className="bg-white rounded-xl shadow-brand border-dashed border p-12 text-center">
+        <div className="bg-card rounded-xl shadow-brand border-dashed border p-12 text-center">
           <Loader2 className="mx-auto h-8 w-8 animate-spin text-[var(--color-brand-blue)]" />
           <p className="mt-4 text-sm text-[var(--color-brand-deep)]">
             Recherche des comparables DVF puis analyse par Claude et GPT-4o...
           </p>
-          <p className="text-[10px] text-[#94A3B8] mt-1">
+          <p className="text-xs text-muted-foreground mt-1">
             Cela peut prendre 30 à 60 secondes.
           </p>
         </div>
@@ -115,7 +115,7 @@ export function AiAnalysisPanel({
 
       {/* Tableau comparatif */}
       {analyses.length > 1 && (
-        <Card className="border-0 shadow-brand bg-white rounded-xl overflow-hidden">
+        <Card className="border-0 shadow-brand bg-card rounded-xl overflow-hidden">
           <CardHeader>
             <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">Comparaison des résultats</CardTitle>
           </CardHeader>
@@ -124,9 +124,9 @@ export function AiAnalysisPanel({
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
-                    <th className="text-left py-2.5 px-4 text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Critère</th>
+                    <th className="text-left py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Critère</th>
                     {analyses.map((a) => (
-                      <th key={a.id} className="text-right py-2.5 px-4 text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">{a.provider}</th>
+                      <th key={a.id} className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">{a.provider}</th>
                     ))}
                   </tr>
                 </thead>
@@ -134,14 +134,14 @@ export function AiAnalysisPanel({
                   {[
                     { label: "Valeur retenue", render: (a: AiAnalysis) => a.estimatedValue ? <span className="font-bold text-[var(--color-brand-deep)]">{formatCurrency(a.estimatedValue)}</span> : "—" },
                     { label: "↳ par comparables", render: (a: AiAnalysis) => { const v = getMethodology(a).comparisonMethod?.resultValue; return v ? <span className="text-[var(--color-brand-blue)]">{formatCurrency(v)}</span> : "—"; } },
-                    { label: "↳ par capitalisation", render: (a: AiAnalysis) => { const v = getMethodology(a).incomeMethod?.resultValue; return v ? <span className="text-purple-600">{formatCurrency(v)}</span> : "—"; } },
-                    { label: "Valeur d'Exploitation", render: (a: AiAnalysis) => { const v = getSummaryExtra(a).exploitationValue; return v ? <span className="text-emerald-700 font-medium">{formatCurrency(v)}</span> : "—"; } },
+                    { label: "↳ par capitalisation", render: (a: AiAnalysis) => { const v = getMethodology(a).incomeMethod?.resultValue; return v ? <span className="text-highlight">{formatCurrency(v)}</span> : "—"; } },
+                    { label: "Valeur d'Exploitation", render: (a: AiAnalysis) => { const v = getSummaryExtra(a).exploitationValue; return v ? <span className="text-success font-medium">{formatCurrency(v)}</span> : "—"; } },
                     { label: "Valeur de Réalisation", render: (a: AiAnalysis) => {
                       const s = getSummaryExtra(a);
                       const v = s.realisationValue;
                       if (!v) return "—";
                       const abatt = s.abatementPercent && s.abatementPercent > 0 ? ` (−${s.abatementPercent}%)` : "";
-                      return <span className="text-orange-600 font-medium">{formatCurrency(v)}{abatt}</span>;
+                      return <span className="text-warning font-medium">{formatCurrency(v)}{abatt}</span>;
                     }},
                     { label: "Valeur locative", render: (a: AiAnalysis) => a.rentalValue ? formatCurrency(a.rentalValue) : "—" },
                     { label: "Taux capitalisation", render: (a: AiAnalysis) => a.capRate ? `${a.capRate.toFixed(1)}%` : "—" },
@@ -153,7 +153,7 @@ export function AiAnalysisPanel({
                     }},
                   ].map((row) => (
                     <tr key={row.label} className="border-b last:border-0">
-                      <td className="py-2.5 px-4 text-sm text-[#94A3B8]">{row.label}</td>
+                      <td className="py-2.5 px-4 text-sm text-muted-foreground">{row.label}</td>
                       {analyses.map((a) => (
                         <td key={a.id} className="py-2.5 px-4 text-right font-medium text-[var(--color-brand-deep)] tabular-nums">
                           {row.render(a)}
@@ -164,10 +164,10 @@ export function AiAnalysisPanel({
                 </tbody>
               </table>
             </div>
-            <div className="mt-3 pt-3 border-t text-[10px] text-[#94A3B8] space-y-0.5">
-              <p><span className="font-semibold text-[var(--color-status-positive)]">75-100%</span> Élevé — données suffisantes, comparables nombreux, estimation fiable</p>
-              <p><span className="font-semibold text-[var(--color-status-caution)]">50-74%</span> Modéré — données partielles, à confirmer par un expert</p>
-              <p><span className="font-semibold text-[var(--color-status-negative)]">0-49%</span> Faible — peu de données, estimation indicative uniquement</p>
+            <div className="mt-3 pt-3 border-t text-xs text-muted-foreground space-y-0.5">
+              <p><span className="font-semibold text-success">75-100%</span> Élevé — données suffisantes, comparables nombreux, estimation fiable</p>
+              <p><span className="font-semibold text-warning">50-74%</span> Modéré — données partielles, à confirmer par un expert</p>
+              <p><span className="font-semibold text-danger">0-49%</span> Faible — peu de données, estimation indicative uniquement</p>
             </div>
           </CardContent>
         </Card>
@@ -176,7 +176,7 @@ export function AiAnalysisPanel({
       {/* Détail par fournisseur */}
       <div className="grid gap-4 md:grid-cols-2">
         {analyses.map((analysis) => (
-          <Card key={analysis.id} className="border-0 shadow-brand bg-white rounded-xl overflow-hidden">
+          <Card key={analysis.id} className="border-0 shadow-brand bg-card rounded-xl overflow-hidden">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
                 <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)] flex items-center gap-2">
@@ -185,7 +185,7 @@ export function AiAnalysisPanel({
                   </div>
                   {analysis.provider}
                 </CardTitle>
-                <Badge variant="outline" className="text-[10px] font-normal">
+                <Badge variant="outline" className="text-xs font-normal">
                   {analysis.modelVersion}
                 </Badge>
               </div>
@@ -193,23 +193,23 @@ export function AiAnalysisPanel({
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <p className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Valeur estimée</p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Valeur estimée</p>
                   <p className="text-lg font-semibold tabular-nums text-[var(--color-brand-deep)]">
                     {analysis.estimatedValue ? formatCurrency(analysis.estimatedValue) : "—"}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Valeur locative</p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Valeur locative</p>
                   <p className="text-lg font-semibold tabular-nums text-[var(--color-brand-deep)]">
                     {analysis.rentalValue ? formatCurrency(analysis.rentalValue) : "—"}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Méthode</p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Méthode</p>
                   <p className="text-xs text-[var(--color-brand-deep)]">{analysis.methodology ?? "—"}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Temps / Tokens</p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Temps / Tokens</p>
                   <p className="text-xs text-[var(--color-brand-deep)]">
                     {analysis.durationMs ? `${(analysis.durationMs / 1000).toFixed(1)}s` : "—"}
                     {analysis.tokenCount ? ` / ${analysis.tokenCount} tokens` : ""}
@@ -224,21 +224,21 @@ export function AiAnalysisPanel({
                 const hasReal = s.realisationValue != null;
                 if (!hasExpl && !hasReal) return null;
                 return (
-                  <div className="rounded-lg border p-3 space-y-2 bg-gradient-to-r from-emerald-50 to-orange-50">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-[#94A3B8]">Valeurs expertales</p>
+                  <div className="rounded-lg border p-3 space-y-2 bg-gradient-to-r from-success-soft to-warning-soft">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Valeurs expertales</p>
                     <div className="grid grid-cols-2 gap-2">
                       {hasExpl && (
-                        <div className="bg-emerald-50 border border-emerald-100 rounded-md p-2">
-                          <p className="text-[10px] text-emerald-700 font-semibold">Valeur d&apos;Exploitation</p>
+                        <div className="bg-success-soft border border-success-border rounded-md p-2">
+                          <p className="text-xs text-success font-semibold">Valeur d&apos;Exploitation</p>
                           <p className="text-sm font-semibold text-[var(--color-brand-deep)] tabular-nums">{formatCurrency(s.exploitationValue!)}</p>
-                          <p className="text-[10px] text-[#94A3B8]">Lots loués uniquement</p>
+                          <p className="text-xs text-muted-foreground">Lots loués uniquement</p>
                         </div>
                       )}
                       {hasReal && (
-                        <div className="bg-orange-50 border border-orange-100 rounded-md p-2">
-                          <p className="text-[10px] text-orange-600 font-semibold">Valeur de Réalisation</p>
+                        <div className="bg-warning-soft border border-warning-border rounded-md p-2">
+                          <p className="text-xs text-warning font-semibold">Valeur de Réalisation</p>
                           <p className="text-sm font-semibold text-[var(--color-brand-deep)] tabular-nums">{formatCurrency(s.realisationValue!)}</p>
-                          <p className="text-[10px] text-[#94A3B8]">
+                          <p className="text-xs text-muted-foreground">
                             Tous lots
                             {s.abatementPercent && s.abatementPercent > 0 ? ` · abatt. ${s.abatementPercent}%` : ""}
                             {s.renovationCosts && s.renovationCosts > 0 ? ` · réno déduite` : ""}
@@ -258,29 +258,29 @@ export function AiAnalysisPanel({
                 if (!hasComp && !hasIncome) return null;
                 return (
                   <div className="rounded-lg border border-dashed p-3 space-y-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-[#94A3B8]">Détail des méthodes</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Détail des méthodes</p>
                     <div className="grid grid-cols-2 gap-2">
                       {hasComp && (
-                        <div className="bg-blue-50 rounded-md p-2">
-                          <p className="text-[10px] text-[var(--color-brand-blue)] font-semibold">Comparaison</p>
+                        <div className="bg-info-soft rounded-md p-2">
+                          <p className="text-xs text-[var(--color-brand-blue)] font-semibold">Comparaison</p>
                           <p className="text-sm font-semibold text-[var(--color-brand-deep)] tabular-nums">{formatCurrency(m.comparisonMethod!.resultValue!)}</p>
                           {m.comparisonMethod?.pricePerSqm && (
-                            <p className="text-[10px] text-[#94A3B8]">{Math.round(m.comparisonMethod.pricePerSqm)} €/m²</p>
+                            <p className="text-xs text-muted-foreground">{Math.round(m.comparisonMethod.pricePerSqm)} €/m²</p>
                           )}
                         </div>
                       )}
                       {hasIncome && (
-                        <div className="bg-purple-50 rounded-md p-2">
-                          <p className="text-[10px] text-purple-600 font-semibold">Capitalisation</p>
+                        <div className="bg-highlight-soft rounded-md p-2">
+                          <p className="text-xs text-highlight font-semibold">Capitalisation</p>
                           <p className="text-sm font-semibold text-[var(--color-brand-deep)] tabular-nums">{formatCurrency(m.incomeMethod!.resultValue!)}</p>
                           {m.incomeMethod?.capRate && (
-                            <p className="text-[10px] text-[#94A3B8]">Taux : {m.incomeMethod.capRate.toFixed(1)}%</p>
+                            <p className="text-xs text-muted-foreground">Taux : {m.incomeMethod.capRate.toFixed(1)}%</p>
                           )}
                         </div>
                       )}
                     </div>
                     {m.weightingRationale && (
-                      <p className="text-[10px] text-[#94A3B8] italic">{m.weightingRationale}</p>
+                      <p className="text-xs text-muted-foreground italic">{m.weightingRationale}</p>
                     )}
                   </div>
                 );

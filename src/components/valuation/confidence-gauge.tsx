@@ -6,14 +6,14 @@ export function ConfidenceGauge({ value }: { value: number }) {
   const percentage = Math.round(normalized * 100);
 
   const color =
-    percentage >= 75 ? "text-[var(--color-status-positive)]" :
-    percentage >= 50 ? "text-[var(--color-status-caution)]" :
-    "text-[var(--color-status-negative)]";
+    percentage >= 75 ? "text-success" :
+    percentage >= 50 ? "text-warning" :
+    "text-danger";
 
   const bgColor =
-    percentage >= 75 ? "bg-[var(--color-status-positive-bg)]" :
-    percentage >= 50 ? "bg-[var(--color-status-caution-bg)]" :
-    "bg-[var(--color-status-negative-bg)]";
+    percentage >= 75 ? "bg-success-soft" :
+    percentage >= 50 ? "bg-warning-soft" :
+    "bg-danger-soft";
 
   return (
     <div className={`flex items-center gap-3 rounded-lg p-3 ${bgColor}`}>
@@ -35,13 +35,13 @@ export function ConfidenceGauge({ value }: { value: number }) {
             strokeDasharray={`${percentage}, 100`}
           />
         </svg>
-        <span className={`absolute inset-0 flex items-center justify-center text-[10px] font-bold ${color}`}>
+        <span className={`absolute inset-0 flex items-center justify-center text-xs font-bold ${color}`}>
           {percentage}%
         </span>
       </div>
       <div>
         <p className="text-xs font-semibold text-[var(--color-brand-deep)]">Confiance IA</p>
-        <p className={`text-[10px] font-medium ${color}`}>
+        <p className={`text-xs font-medium ${color}`}>
           {percentage >= 75
             ? "Élevé — données suffisantes, comparables nombreux"
             : percentage >= 50

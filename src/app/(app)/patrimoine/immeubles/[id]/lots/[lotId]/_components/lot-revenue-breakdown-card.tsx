@@ -99,7 +99,7 @@ export function LotRevenueBreakdownCard({
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-[11px] text-muted-foreground">
+        <p className="mt-3 text-xs text-muted-foreground">
           Allocation calculée à la date de chaque flux. En cas de démembrement,
           les loyers reviennent à l&apos;usufruitier (art. 578 du Code civil).
         </p>

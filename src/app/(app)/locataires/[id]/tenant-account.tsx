@@ -770,11 +770,11 @@ export function TenantAccount({
                             <TableCell className="text-xs text-muted-foreground">
                               {formatPeriod(invoice.periodStart, invoice.periodEnd) || "-"}
                             </TableCell>
-                            <TableCell className={`text-right text-xs tabular-nums font-medium ${amount < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
+                            <TableCell className={`text-right text-xs tabular-nums font-medium ${amount < 0 ? "text-success" : ""}`}>
                               {formatCurrency(amount)} €
                             </TableCell>
                             <TableCell>
-                              <Badge variant={STATUS_VARIANTS[invoice.status] ?? "default"} className="text-[10px]">
+                              <Badge variant={STATUS_VARIANTS[invoice.status] ?? "default"} className="text-xs">
                                 {STATUS_LABELS[invoice.status] ?? invoice.status}
                               </Badge>
                             </TableCell>
@@ -921,7 +921,7 @@ export function TenantAccount({
                                     <TableCell className="text-right text-xs tabular-nums text-destructive">
                                       {line.debit ? `${formatCurrency(line.debit)} €` : ""}
                                     </TableCell>
-                                    <TableCell className="text-right text-xs tabular-nums text-emerald-600">
+                                    <TableCell className="text-right text-xs tabular-nums text-success">
                                       {line.credit ? `${formatCurrency(line.credit)} €` : ""}
                                     </TableCell>
                                     <TableCell className="text-right text-xs tabular-nums">
@@ -1022,19 +1022,19 @@ export function TenantAccount({
           </div>
           <div className="rounded-lg border p-3 text-center">
             <p className="text-xs text-muted-foreground">Total avoirs</p>
-            <p className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+            <p className="text-lg font-bold tabular-nums text-success">
               -{formatCurrency(totalAvoir)} €
             </p>
           </div>
           <div className="rounded-lg border p-3 text-center">
             <p className="text-xs text-muted-foreground">Total paiements</p>
-            <p className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+            <p className="text-lg font-bold tabular-nums text-success">
               -{formatCurrency(totalPaiements)} €
             </p>
           </div>
-          <div className={`rounded-lg border p-3 text-center ${balance > 0 ? "border-destructive/30 bg-destructive/5" : balance < 0 ? "border-emerald-500/30 bg-emerald-500/5" : ""}`}>
+          <div className={`rounded-lg border p-3 text-center ${balance > 0 ? "border-destructive/30 bg-destructive/5" : balance < 0 ? "border-success/30 bg-success/5" : ""}`}>
             <p className="text-xs text-muted-foreground">Solde dû</p>
-            <p className={`text-lg font-bold tabular-nums ${balance > 0 ? "text-destructive" : balance < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
+            <p className={`text-lg font-bold tabular-nums ${balance > 0 ? "text-destructive" : balance < 0 ? "text-success" : ""}`}>
               {balance > 0 ? "+" : ""}{formatCurrency(balance)} €
             </p>
           </div>
@@ -1069,12 +1069,12 @@ export function TenantAccount({
                         {m.type === "debit" ? (
                           <ArrowUpCircle className="h-3.5 w-3.5 text-destructive shrink-0" />
                         ) : (
-                          <ArrowDownCircle className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <ArrowDownCircle className="h-3.5 w-3.5 text-success shrink-0" />
                         )}
                         {m.kind === "adjustment" && (
                           <Badge
                             variant="outline"
-                            className="text-[10px] shrink-0 border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-300"
+                            className="text-xs shrink-0 border-warning-border bg-warning-soft text-warning"
                           >
                             Reprise
                           </Badge>
@@ -1082,7 +1082,7 @@ export function TenantAccount({
                         {m.kind === "overpayment" && (
                           <Badge
                             variant="outline"
-                            className="text-[10px] shrink-0 border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-700 dark:bg-blue-950/30 dark:text-blue-300"
+                            className="text-xs shrink-0 border-info-border bg-info-soft text-info"
                           >
                             Surplus
                           </Badge>
@@ -1091,13 +1091,13 @@ export function TenantAccount({
                         {m.invoiceNumber && (
                           <a
                             href={`/facturation/${m.invoiceId}`}
-                            className="text-[10px] text-muted-foreground hover:underline shrink-0"
+                            className="text-xs text-muted-foreground hover:underline shrink-0"
                           >
                             {m.invoiceNumber}
                           </a>
                         )}
                         {m.status && (
-                          <Badge variant={STATUS_VARIANTS[m.status] ?? "default"} className="text-[10px] shrink-0">
+                          <Badge variant={STATUS_VARIANTS[m.status] ?? "default"} className="text-xs shrink-0">
                             {STATUS_LABELS[m.status] ?? m.status}
                           </Badge>
                         )}
@@ -1106,10 +1106,10 @@ export function TenantAccount({
                     <TableCell className="text-right text-xs tabular-nums text-destructive font-medium">
                       {m.type === "debit" ? `${formatCurrency(m.amount)} €` : ""}
                     </TableCell>
-                    <TableCell className="text-right text-xs tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
+                    <TableCell className="text-right text-xs tabular-nums text-success font-medium">
                       {m.type === "credit" ? `${formatCurrency(m.amount)} €` : ""}
                     </TableCell>
-                    <TableCell className={`text-right text-xs tabular-nums font-semibold ${m.balance > 0 ? "text-destructive" : m.balance < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
+                    <TableCell className={`text-right text-xs tabular-nums font-semibold ${m.balance > 0 ? "text-destructive" : m.balance < 0 ? "text-success" : ""}`}>
                       {m.balance > 0 ? "+" : ""}{formatCurrency(m.balance)} €
                     </TableCell>
                   </TableRow>

@@ -144,7 +144,7 @@ function LoanComponentStatus({
     <span className="inline-flex items-center gap-1">
       {label} {formatCurrency(amount)}
       {paidAt && (
-        <span className="inline-flex h-4 items-center rounded-full border border-border px-1 text-[10px] text-[var(--color-status-positive)]">
+        <span className="inline-flex h-5 items-center rounded-full border border-border px-1 text-xs text-success">
           pointé
         </span>
       )}
@@ -393,7 +393,7 @@ export default function ReconciliationClient({
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center py-12">
-          <GitMerge className="h-12 w-12 text-[var(--color-status-positive)] mb-4" />
+          <GitMerge className="h-12 w-12 text-success mb-4" />
           <h3 className="text-lg font-semibold mb-2">Tout est à jour !</h3>
           <p className="text-sm text-muted-foreground">
             Toutes les transactions et paiements sont rapprochés.
@@ -448,7 +448,7 @@ const KIND_LABELS: Record<string, string> = {
                 className={
                   "font-medium tabular-nums " +
                   (selectedTx.amount >= 0
-                    ? "text-[var(--color-status-positive)]"
+                    ? "text-success"
                     : "text-destructive")
                 }
               >
@@ -468,7 +468,7 @@ const KIND_LABELS: Record<string, string> = {
               (operationNotice.type === "error"
                 ? "border-destructive/40 bg-destructive/10 text-destructive"
                 : operationNotice.type === "success"
-                  ? "border-[var(--color-status-positive)]/30 bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]"
+                  ? "border-success-border bg-success-soft text-success"
                   : "border-border bg-muted/40 text-muted-foreground")
             }
           >
@@ -547,18 +547,18 @@ const KIND_LABELS: Record<string, string> = {
                           {tx.reference && ` · ${tx.reference}`}
                         </p>
                         {tx.journalEntryId && (
-                          <Badge variant="outline" className="mt-2 gap-1 text-[10px]">
+                          <Badge variant="outline" className="mt-2 gap-1 text-xs">
                             <FileText className="h-3 w-3" />
                             BQUE
                           </Badge>
                         )}
                         {suggestionsByTransaction.get(tx.id)?.bestCandidate && (
-                          <Badge variant="warning" className="mt-2 ml-1 text-[10px]">
+                          <Badge variant="warning" className="mt-2 ml-1 text-xs">
                             Suggestion {suggestionsByTransaction.get(tx.id)?.bestCandidate?.score}%
                           </Badge>
                         )}
                         {tx.isPartiallyAllocated && typeof tx.remainingAmount === "number" && tx.remainingAmount > 0 && (
-                          <Badge variant="warning" className="mt-2 ml-1 text-[10px]">
+                          <Badge variant="warning" className="mt-2 ml-1 text-xs">
                             Partiel : {formatCurrency(tx.alreadyAllocated ?? 0)} / {formatCurrency(tx.amount)} · reste {formatCurrency(tx.remainingAmount)}
                           </Badge>
                         )}
@@ -567,7 +567,7 @@ const KIND_LABELS: Record<string, string> = {
                         className={
                           "text-sm font-medium tabular-nums " +
                           (tx.amount >= 0
-                            ? "text-[var(--color-status-positive)]"
+                            ? "text-success"
                             : "text-destructive")
                         }
                       >
@@ -619,7 +619,7 @@ const KIND_LABELS: Record<string, string> = {
                   <Split className="h-3.5 w-3.5" />
                   Ventiler ce virement sur plusieurs factures
                 </Button>
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                <p className="mt-1.5 text-xs text-muted-foreground">
                   Pour un virement couvrant plusieurs loyers ou avec trop-perçu
                 </p>
               </div>
@@ -636,7 +636,7 @@ const KIND_LABELS: Record<string, string> = {
                       type="button"
                       onClick={() => handleApplySuggestion(candidate)}
                       disabled={isPending}
-                      className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-status-caution-bg)]/60 p-3 text-left transition-colors hover:bg-[var(--color-status-caution-bg)] disabled:cursor-not-allowed disabled:opacity-70"
+                      className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-warning-soft/60 p-3 text-left transition-colors hover:bg-warning-soft disabled:cursor-not-allowed disabled:opacity-70"
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-medium">{candidate.label}</p>
@@ -677,7 +677,7 @@ const KIND_LABELS: Record<string, string> = {
                   <TabsTrigger value="invoices" className="flex-1 gap-1.5">
                     Loyers
                     {pendingInvoices.length > 0 && (
-                      <Badge className="text-xs px-1.5 py-0 h-4 bg-blue-100 text-blue-700 hover:bg-blue-100">
+                      <Badge className="text-xs px-1.5 py-0 h-4 bg-info-soft text-info hover:bg-info-soft">
                         {pendingInvoices.length}
                       </Badge>
                     )}
@@ -685,7 +685,7 @@ const KIND_LABELS: Record<string, string> = {
                   <TabsTrigger value="loans" className="flex-1 gap-1.5">
                     Prêts
                     {loanLines.length > 0 && (
-                      <Badge className="text-xs px-1.5 py-0 h-4 bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)] hover:bg-[var(--color-status-caution-bg)]">
+                      <Badge className="text-xs px-1.5 py-0 h-4 bg-warning-soft text-warning hover:bg-warning-soft">
                         {loanLines.length}
                       </Badge>
                     )}
@@ -693,7 +693,7 @@ const KIND_LABELS: Record<string, string> = {
                   <TabsTrigger value="suppliers" className="flex-1 gap-1.5">
                     Fournisseurs
                     {supplierInvoices.length > 0 && (
-                      <Badge className="text-xs px-1.5 py-0 h-4 bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)] hover:bg-[var(--color-status-caution-bg)]">
+                      <Badge className="text-xs px-1.5 py-0 h-4 bg-warning-soft text-warning hover:bg-warning-soft">
                         {supplierInvoices.length}
                       </Badge>
                     )}
@@ -701,7 +701,7 @@ const KIND_LABELS: Record<string, string> = {
                   <TabsTrigger value="adjustments" className="flex-1 gap-1.5">
                     Reprises
                     {balanceAdjustments.length > 0 && (
-                      <Badge className="text-xs px-1.5 py-0 h-4 bg-purple-100 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-400">
+                      <Badge className="text-xs px-1.5 py-0 h-4 bg-highlight-soft text-highlight hover:bg-highlight-soft">
                         {balanceAdjustments.length}
                       </Badge>
                     )}
@@ -733,7 +733,7 @@ const KIND_LABELS: Record<string, string> = {
                           </p>
                         </div>
                         <div className="flex items-center gap-3 ml-2 shrink-0">
-                          <span className="text-sm font-medium tabular-nums text-[var(--color-status-positive)]">
+                          <span className="text-sm font-medium tabular-nums text-success">
                             {formatCurrency(p.amount)}
                           </span>
                           {selectedTxId && reconcileBtn("payment", p.id)}
@@ -766,7 +766,7 @@ const KIND_LABELS: Record<string, string> = {
                               </p>
                               <Badge
                                 variant="outline"
-                                className="text-xs px-1.5 py-0 h-4 text-blue-600 border-blue-200 dark:border-blue-800 shrink-0"
+                                className="text-xs px-1.5 py-0 h-4 text-info border-info-border shrink-0"
                               >
                                 {INVOICE_TYPE_LABELS[inv.invoiceType] ??
                                   inv.invoiceType}
@@ -786,7 +786,7 @@ const KIND_LABELS: Record<string, string> = {
                             </p>
                           </div>
                           <div className="flex items-center gap-3 ml-2 shrink-0">
-                            <span className="text-sm font-medium tabular-nums text-blue-600 dark:text-blue-400">
+                            <span className="text-sm font-medium tabular-nums text-info">
                               {formatCurrency(inv.totalTTC)}
                             </span>
                             {selectedTxId && reconcileBtn("invoice", inv.id)}
@@ -844,7 +844,7 @@ const KIND_LABELS: Record<string, string> = {
                           </p>
                         </div>
                         <div className="flex items-center gap-3 ml-2 shrink-0">
-                          <span className="text-sm font-medium tabular-nums text-[var(--color-status-caution)]">
+                          <span className="text-sm font-medium tabular-nums text-warning">
                             {formatCurrency(line.totalPayment)}
                           </span>
                           {selectedTxId && reconcileBtn("loanLine", line.id)}
@@ -917,7 +917,7 @@ const KIND_LABELS: Record<string, string> = {
                           </p>
                         </div>
                         <div className="flex items-center gap-3 ml-2 shrink-0">
-                          <span className="text-sm font-medium tabular-nums text-purple-600 dark:text-purple-400">
+                          <span className="text-sm font-medium tabular-nums text-highlight">
                             {formatCurrency(adj.amount)}
                           </span>
                           {selectedTxId && reconcileBtn("balanceAdjustment", adj.id)}

@@ -33,7 +33,7 @@ export default async function DataroomPage() {
         </div>
       </div>
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="border-0 bg-white shadow-brand">
+        <Card className="border-0 bg-card shadow-brand">
           <CardContent className="space-y-3 p-5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-light)]">
               <FolderLock className="h-5 w-5 text-[var(--color-brand-blue)]" />
@@ -44,7 +44,7 @@ export default async function DataroomPage() {
             </div>
           </CardContent>
         </Card>
-        <Card className="border-0 bg-white shadow-brand">
+        <Card className="border-0 bg-card shadow-brand">
           <CardContent className="space-y-3 p-5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-light)]">
               <SearchCheck className="h-5 w-5 text-[var(--color-brand-blue)]" />
@@ -55,7 +55,7 @@ export default async function DataroomPage() {
             </div>
           </CardContent>
         </Card>
-        <Card className="border-0 bg-white shadow-brand">
+        <Card className="border-0 bg-card shadow-brand">
           <CardContent className="space-y-3 p-5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-light)]">
               <Landmark className="h-5 w-5 text-[var(--color-brand-blue)]" />

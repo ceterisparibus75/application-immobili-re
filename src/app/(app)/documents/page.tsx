@@ -69,11 +69,11 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
         </div>
       </div>
       {(expiredCount > 0 || expiringSoonCount > 0) && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-3">
-          <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+        <div className="rounded-2xl border border-warning-border bg-warning-soft px-4 py-3 flex items-start gap-3">
+          <AlertTriangle className="h-4 w-4 text-warning flex-shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm font-medium text-amber-900">Documents à renouveler</p>
-            <p className="mt-0.5 text-xs text-amber-700">
+            <p className="text-sm font-medium text-warning">Documents à renouveler</p>
+            <p className="mt-0.5 text-xs text-warning">
               {expiredCount > 0 && <span className="mr-2">{expiredCount} expiré{expiredCount > 1 ? "s" : ""}</span>}
               {expiringSoonCount > 0 && <span>{expiringSoonCount} expirant dans 30 jours</span>}
             </p>
@@ -81,7 +81,7 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
         </div>
       )}
       {showUploadSuccess && (
-        <div className="rounded-2xl border border-[var(--color-status-positive)]/20 bg-[var(--color-status-positive-bg)] px-4 py-3">
+        <div className="rounded-2xl border border-success-border bg-success-soft px-4 py-3">
           <p className="text-sm font-medium text-[var(--color-brand-deep)]">Document importé</p>
           <p className="mt-1 text-sm text-muted-foreground">
             Le fichier est enregistré et l'analyse démarre en arrière-plan. Vérifiez ensuite son classement ou préparez son partage.
@@ -89,7 +89,7 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="border-0 bg-white shadow-brand">
+        <Card className="border-0 bg-card shadow-brand">
           <CardContent className="space-y-3 p-5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-light)]">
               <FileUp className="h-5 w-5 text-[var(--color-brand-blue)]" />
@@ -106,7 +106,7 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
             </Link>
           </CardContent>
         </Card>
-        <Card className="border-0 bg-white shadow-brand">
+        <Card className="border-0 bg-card shadow-brand">
           <CardContent className="space-y-3 p-5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-light)]">
               <FolderLock className="h-5 w-5 text-[var(--color-brand-blue)]" />
@@ -123,7 +123,7 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
             </Link>
           </CardContent>
         </Card>
-        <Card className="border-0 bg-white shadow-brand">
+        <Card className="border-0 bg-card shadow-brand">
           <CardContent className="space-y-3 p-5">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-light)]">
               <FileStack className="h-5 w-5 text-[var(--color-brand-blue)]" />

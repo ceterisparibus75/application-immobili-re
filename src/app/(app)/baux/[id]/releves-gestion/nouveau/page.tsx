@@ -460,7 +460,7 @@ export default function NouveauDecompteGestionPage() {
             <p className="text-sm font-medium">Net reversé (calculé)</p>
             <p
               className={`text-lg font-bold tabular-nums ${
-                net >= 0 ? "text-emerald-600" : "text-red-600"
+                net >= 0 ? "text-success" : "text-danger"
               }`}
             >
               {net.toLocaleString("fr-FR", {

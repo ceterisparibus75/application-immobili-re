@@ -189,7 +189,7 @@ export default function ModifierChargePage() {
                 name="isPaid"
                 type="checkbox"
                 defaultChecked={charge.isPaid}
-                className="h-4 w-4 rounded border-gray-300"
+                className="h-4 w-4 rounded border-border"
               />
               <Label htmlFor="isPaid" className="cursor-pointer">
                 Charge réglée

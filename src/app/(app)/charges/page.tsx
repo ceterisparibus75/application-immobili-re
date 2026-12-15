@@ -101,10 +101,10 @@ export default async function ChargesPage({ searchParams }: PageProps) {
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-1">
-              <Receipt className="h-4 w-4 text-[var(--color-status-negative)]" />
+              <Receipt className="h-4 w-4 text-danger" />
               <p className="text-xs text-muted-foreground">Non réglées</p>
             </div>
-            <p className="text-xl font-bold text-[var(--color-status-negative)]">{unpaidCount}</p>
+            <p className="text-xl font-bold text-danger">{unpaidCount}</p>
             <p className="text-xs text-muted-foreground">sur {kpis._count} charge{kpis._count > 1 ? "s" : ""}</p>
           </CardContent>
         </Card>

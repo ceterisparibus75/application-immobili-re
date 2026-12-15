@@ -9,6 +9,7 @@ export const metadata: Metadata = { title: "Location saisonnière" };
 import { Home, Plus, Calendar, TrendingUp, BedDouble, LogIn, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { requirePageSocietyAccess } from "@/lib/active-society";
@@ -104,36 +105,11 @@ export default async function SaisonnierPage() {
       {/* Stats */}
       {properties.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-          <Card>
-            <CardContent className="pt-4 pb-3 px-4 text-center">
-              <p className="text-2xl font-bold tabular-nums">{properties.length}</p>
-              <p className="text-xs text-muted-foreground">Biens</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4 pb-3 px-4 text-center">
-              <p className="text-2xl font-bold tabular-nums">{activeBookings}</p>
-              <p className="text-xs text-muted-foreground">Réservations actives</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4 pb-3 px-4 text-center">
-              <p className="text-2xl font-bold tabular-nums">{totalNights}</p>
-              <p className="text-xs text-muted-foreground">Nuitées (année)</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4 pb-3 px-4 text-center">
-              <p className="text-2xl font-bold tabular-nums">{upcomingArrivals.length}</p>
-              <p className="text-xs text-muted-foreground">Arrivées 14 jours</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-4 pb-3 px-4 text-center">
-              <p className="text-2xl font-bold tabular-nums text-brand-gradient">{formatCurrency(totalRevenue)}</p>
-              <p className="text-xs text-muted-foreground">Revenus nets (année)</p>
-            </CardContent>
-          </Card>
+          <StatCard label="Biens" value={properties.length} valueClassName="tabular-nums" />
+          <StatCard label="Réservations actives" value={activeBookings} valueClassName="tabular-nums" />
+          <StatCard label="Nuitées (année)" value={totalNights} valueClassName="tabular-nums" />
+          <StatCard label="Arrivées 14 jours" value={upcomingArrivals.length} valueClassName="tabular-nums" />
+          <StatCard label="Revenus nets (année)" value={formatCurrency(totalRevenue)} valueClassName="tabular-nums text-brand-gradient" />
         </div>
       )}
 
@@ -229,9 +205,9 @@ export default async function SaisonnierPage() {
                     <div className="flex items-center justify-between">
                       <CardTitle className="text-base">{prop.name}</CardTitle>
                       {currentBooking ? (
-                        <Badge className="bg-emerald-500 text-white text-[10px]">Occupé</Badge>
+                        <Badge className="bg-success text-success-foreground text-xs">Occupé</Badge>
                       ) : (
-                        <Badge variant="outline" className="text-[10px]">Disponible</Badge>
+                        <Badge variant="outline" className="text-xs">Disponible</Badge>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">

@@ -239,7 +239,7 @@ export default function PlanComptablePage() {
                 "Classe 6 — Charges (entretien, assurance, taxe foncière, intérêts…)",
                 "Classe 7 — Produits (loyers hab., commerciaux, parkings, APL…)",
               ].map((item) => (
-                <span key={item} className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
+                <span key={item} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
                   <span className="h-1.5 w-1.5 rounded-full bg-primary/60 shrink-0" />
                   {item}
                 </span>
@@ -285,7 +285,7 @@ export default function PlanComptablePage() {
               67 comptes du Plan Comptable Général adaptés aux sociétés immobilières françaises vont être créés (classes 1, 2, 4, 5, 6 et 7).
             </DialogDescription>
           </DialogHeader>
-          <div className="rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-800 p-3 text-sm text-amber-800 dark:text-amber-200">
+          <div className="rounded-lg bg-warning-soft border border-warning-border/60 p-3 text-sm text-warning">
             Cette action ne s&apos;applique qu&apos;aux plans vides. Si vous avez déjà un plan comptable propre, utilisez plutôt la fonction <strong>Importer</strong>.
           </div>
           <DialogFooter>

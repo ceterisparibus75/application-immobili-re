@@ -44,7 +44,7 @@ function KpiCard({ href, label, value, icon, iconBg, borderColor, sub, trend }: 
             {icon}
           </div>
           <div className="flex-1 min-w-0 pr-2">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-[0.09em]">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-[0.09em]">
               {label}
             </p>
             <p className="text-[26px] font-bold tabular-nums text-[var(--color-brand-deep)] leading-tight mt-0.5">
@@ -53,11 +53,11 @@ function KpiCard({ href, label, value, icon, iconBg, borderColor, sub, trend }: 
             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
               {trend !== undefined &&
                 (trend >= 0 ? (
-                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--color-status-positive)] bg-[var(--color-status-positive-bg)] px-1.5 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-success bg-success-soft px-1.5 py-0.5 rounded-full">
                     <ArrowUp className="h-3 w-3" />+{trend}%
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--color-status-negative)] bg-[var(--color-status-negative-bg)] px-1.5 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-danger bg-danger-soft px-1.5 py-0.5 rounded-full">
                     <ArrowDown className="h-3 w-3" />
                     {trend}%
                   </span>
@@ -101,7 +101,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
         iconBg="color-mix(in oklab, var(--color-brand-cyan) 12%, transparent)"
         borderColor="var(--color-brand-cyan)"
         trend={kpis.revenueChange}
-        sub={<span className="text-[10px] text-muted-foreground">vs mois dernier</span>}
+        sub={<span className="text-xs text-muted-foreground">vs mois dernier</span>}
       />
 
       {/* Occupation */}
@@ -114,23 +114,23 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
             className="h-5 w-5"
             style={{
               color: occupancyOk
-                ? "var(--color-status-positive)"
-                : "var(--color-status-caution)",
+                ? "var(--color-success)"
+                : "var(--color-warning)",
             }}
           />
         }
         iconBg={
           occupancyOk
-            ? "var(--color-status-positive-bg)"
-            : "var(--color-status-caution-bg)"
+            ? "var(--color-success-soft)"
+            : "var(--color-warning-soft)"
         }
         borderColor={
           occupancyOk
-            ? "var(--color-status-positive)"
-            : "var(--color-status-caution)"
+            ? "var(--color-success)"
+            : "var(--color-warning)"
         }
         sub={
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {kpis.vacantLots > 0
               ? `${kpis.vacantLots} lot${kpis.vacantLots > 1 ? "s" : ""} vacant${kpis.vacantLots > 1 ? "s" : ""} / ${totalLots}`
               : `${totalLots} lot${totalLots > 1 ? "s" : ""} — complet`}
@@ -148,38 +148,38 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
             className="h-5 w-5"
             style={{
               color: hasOverdue
-                ? "var(--color-status-negative)"
-                : "var(--color-status-positive)",
+                ? "var(--color-danger)"
+                : "var(--color-success)",
             }}
           />
         }
         iconBg={
           hasOverdue
-            ? "var(--color-status-negative-bg)"
-            : "var(--color-status-positive-bg)"
+            ? "var(--color-danger-soft)"
+            : "var(--color-success-soft)"
         }
         borderColor={
           hasOverdue
-            ? "var(--color-status-negative)"
-            : "var(--color-status-positive)"
+            ? "var(--color-danger)"
+            : "var(--color-success)"
         }
         sub={
           kpis.unpaidInvoiceCount > 0 ? (
             <span
-              className="inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full"
+              className="inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full"
               style={{
-                color: "var(--color-status-negative)",
-                background: "var(--color-status-negative-bg)",
+                color: "var(--color-danger)",
+                background: "var(--color-danger-soft)",
               }}
             >
               {kpis.unpaidInvoiceCount} facture{kpis.unpaidInvoiceCount > 1 ? "s" : ""}
             </span>
           ) : (
             <span
-              className="inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full"
+              className="inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full"
               style={{
-                color: "var(--color-status-positive)",
-                background: "var(--color-status-positive-bg)",
+                color: "var(--color-success)",
+                background: "var(--color-success-soft)",
               }}
             >
               Aucun impayé
@@ -201,16 +201,16 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
         iconBg="var(--color-brand-light)"
         borderColor={
           kpis.expiringLeaseCount > 0
-            ? "var(--color-status-caution)"
+            ? "var(--color-warning)"
             : "var(--color-brand-blue)"
         }
         sub={
           kpis.expiringLeaseCount > 0 ? (
             <span
-              className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full"
+              className="inline-flex items-center gap-1 text-xs font-semibold px-1.5 py-0.5 rounded-full"
               style={{
-                color: "var(--color-status-caution)",
-                background: "var(--color-status-caution-bg)",
+                color: "var(--color-warning)",
+                background: "var(--color-warning-soft)",
               }}
             >
               <Calendar className="h-3 w-3" />
@@ -218,7 +218,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
               {kpis.expiringLeaseCount > 1 ? "baux expirent" : "bail expire"} bientôt
             </span>
           ) : (
-            <span className="text-[10px] text-muted-foreground">aucun bail expirant</span>
+            <span className="text-xs text-muted-foreground">aucun bail expirant</span>
           )
         }
       />

@@ -10,7 +10,7 @@ export function ArticleFeedback() {
   if (voted === "yes") {
     return (
       <div className="mt-12 pt-8 border-t text-center">
-        <p className="text-sm text-emerald-700 dark:text-emerald-400 font-medium">
+        <p className="text-sm text-success font-medium">
           Merci, nous sommes ravis que cet article vous ait aidé !
         </p>
       </div>
@@ -40,14 +40,14 @@ export function ArticleFeedback() {
       <div className="flex justify-center gap-3">
         <button
           onClick={() => setVoted("yes")}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg border text-sm hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 dark:hover:bg-emerald-950/30 dark:hover:border-emerald-800 transition-colors"
+          className="flex items-center gap-2 px-4 py-2 rounded-lg border text-sm hover:bg-success-soft hover:border-success-border hover:text-success transition-colors"
         >
           <ThumbsUp className="h-4 w-4" />
           Oui, merci
         </button>
         <button
           onClick={() => setVoted("no")}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg border text-sm hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 dark:hover:bg-rose-950/30 dark:hover:border-rose-800 transition-colors"
+          className="flex items-center gap-2 px-4 py-2 rounded-lg border text-sm hover:bg-danger-soft hover:border-danger-border hover:text-danger transition-colors"
         >
           <ThumbsDown className="h-4 w-4" />
           Pas vraiment

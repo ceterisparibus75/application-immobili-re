@@ -31,18 +31,18 @@ const TYPE_LABELS: Record<string, string> = {
   reportSchedule: "Rapport planifié",
 };
 const TYPE_COLORS: Record<string, string> = {
-  building: "bg-blue-500/10 text-blue-600",
-  lot: "bg-emerald-500/10 text-emerald-600",
-  tenant: "bg-violet-500/10 text-violet-600",
-  lease: "bg-amber-500/10 text-amber-600",
-  invoice: "bg-rose-500/10 text-rose-600",
-  contact: "bg-cyan-500/10 text-cyan-600",
-  document: "bg-slate-500/10 text-slate-600",
-  bankAccount: "bg-teal-500/10 text-teal-600",
-  charge: "bg-orange-500/10 text-orange-600",
-  supplierInvoice: "bg-amber-500/10 text-amber-600",
-  ticket: "bg-purple-500/10 text-purple-600",
-  reportSchedule: "bg-indigo-500/10 text-indigo-600",
+  building: "bg-info/10 text-info",
+  lot: "bg-success/10 text-success",
+  tenant: "bg-highlight/10 text-highlight",
+  lease: "bg-warning/10 text-warning",
+  invoice: "bg-danger/10 text-danger",
+  contact: "bg-info/10 text-info",
+  document: "bg-neutral/10 text-muted-foreground",
+  bankAccount: "bg-success/10 text-success",
+  charge: "bg-warning/10 text-warning",
+  supplierInvoice: "bg-warning/10 text-warning",
+  ticket: "bg-highlight/10 text-highlight",
+  reportSchedule: "bg-info/10 text-info",
 };
 
 const HISTORY_KEY = "mygestia-search-history";
@@ -61,7 +61,7 @@ const QUICK_ACTIONS = [
     label: "Ouvrir Finances",
     href: "/finances",
     icon: BarChart3,
-    color: "bg-indigo-500/10 text-indigo-600",
+    color: "bg-info/10 text-info",
     keywords: ["finance", "facture", "charge", "banque"],
   },
   {
@@ -75,14 +75,14 @@ const QUICK_ACTIONS = [
     label: "Mise en location",
     href: "/location/mise-en-location",
     icon: ClipboardCheck,
-    color: "bg-sky-500/10 text-sky-600",
+    color: "bg-info/10 text-info",
     keywords: ["candidat", "dossier", "vacant", "location", "mise"],
   },
   {
     label: "Nouvelle candidature",
     href: "/candidatures/nouvelle",
     icon: UserCircle,
-    color: "bg-sky-500/10 text-sky-600",
+    color: "bg-info/10 text-info",
     keywords: ["candidat", "dossier", "pipeline", "locataire"],
   },
   {
@@ -110,7 +110,7 @@ const QUICK_ACTIONS = [
     label: "Importer CSV / Excel",
     href: "/import/en-masse",
     icon: FileSpreadsheet,
-    color: "bg-emerald-500/10 text-emerald-600",
+    color: "bg-success/10 text-success",
     keywords: ["excel", "csv", "tableur", "migration", "import"],
   },
   {
@@ -131,14 +131,14 @@ const QUICK_ACTIONS = [
     label: "Nouvelle charge",
     href: "/charges/nouvelle",
     icon: BookOpen,
-    color: "bg-orange-500/10 text-orange-600",
+    color: "bg-warning/10 text-warning",
     keywords: ["depense", "finance", "compta"],
   },
   {
     label: "Ajouter un compte bancaire",
     href: "/banque/nouveau-compte",
     icon: Landmark,
-    color: "bg-teal-500/10 text-teal-600",
+    color: "bg-success/10 text-success",
     keywords: ["banque", "bancaire", "iban", "finance"],
   },
   {
@@ -152,56 +152,56 @@ const QUICK_ACTIONS = [
     label: "Suivre les candidatures",
     href: "/candidatures",
     icon: Briefcase,
-    color: "bg-sky-500/10 text-sky-600",
+    color: "bg-info/10 text-info",
     keywords: ["candidat", "dossier", "pipeline", "location"],
   },
   {
     label: "Préparer un courrier",
     href: "/courriers",
     icon: Mail,
-    color: "bg-blue-500/10 text-blue-600",
+    color: "bg-info/10 text-info",
     keywords: ["lettre", "modele", "email", "publipostage"],
   },
   {
     label: "Créer une dataroom",
     href: "/dataroom",
     icon: FolderLock,
-    color: "bg-fuchsia-500/10 text-fuchsia-600",
+    color: "bg-highlight/10 text-highlight",
     keywords: ["partage", "documents", "audit", "vente"],
   },
   {
     label: "Traiter les tickets",
     href: "/tickets",
     icon: MessageSquare,
-    color: "bg-amber-500/10 text-amber-600",
+    color: "bg-warning/10 text-warning",
     keywords: ["demande", "incident", "support", "locataire"],
   },
   {
     label: "Voir les révisions de loyer",
     href: "/baux/revisions",
     icon: CalendarClock,
-    color: "bg-emerald-500/10 text-emerald-600",
+    color: "bg-success/10 text-success",
     keywords: ["revision", "indice", "irl", "ilc", "ilat", "loyer"],
   },
   {
     label: "Suivre les relances",
     href: "/relances",
     icon: Send,
-    color: "bg-rose-500/10 text-rose-600",
+    color: "bg-danger/10 text-danger",
     keywords: ["impaye", "retard", "recouvrement", "email"],
   },
   {
     label: "Ouvrir les rapports",
     href: "/rapports",
     icon: ChartNoAxesCombined,
-    color: "bg-indigo-500/10 text-indigo-600",
+    color: "bg-info/10 text-info",
     keywords: ["reporting", "tableau", "export", "suivi"],
   },
   {
     label: "Planifier un rapport",
     href: "/rapports/planification",
     icon: ClipboardCheck,
-    color: "bg-teal-500/10 text-teal-600",
+    color: "bg-success/10 text-success",
     keywords: ["planning", "planification", "email", "mensuel"],
   },
 ];
@@ -393,7 +393,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
       >
         <Search className="h-3.5 w-3.5 text-muted-foreground/60" />
         <span className="flex-1 text-left text-muted-foreground/70">Rechercher...</span>
-        <kbd className="text-[10px] bg-secondary border border-border/40 px-1.5 py-0.5 rounded font-mono text-muted-foreground/50">Ctrl+K</kbd>
+        <kbd className="text-xs bg-secondary border border-border/40 px-1.5 py-0.5 rounded font-mono text-muted-foreground/50">Ctrl+K</kbd>
       </button>
     );
   }
@@ -426,7 +426,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
           <Filter className="h-3.5 w-3.5 text-muted-foreground/40 shrink-0" />
           <button
             className={cn(
-              "px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap",
+              "px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap",
               !filterType ? "bg-primary text-primary-foreground" : "bg-secondary/60 text-muted-foreground hover:bg-secondary"
             )}
             onClick={() => handleFilterChange(null)}
@@ -439,7 +439,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
               <button
                 key={type}
                 className={cn(
-                  "flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap",
+                  "flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap",
                   filterType === type
                     ? "bg-primary text-primary-foreground"
                     : "bg-secondary/60 text-muted-foreground hover:bg-secondary"
@@ -457,12 +457,12 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
         {showHistory && (
           <div className="border-t border-border/40 px-2 py-2 max-h-80 overflow-y-auto">
             <div className="flex items-center justify-between px-3 py-1.5">
-              <p className="text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
+              <p className="text-xs uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
                 Recherches récentes
               </p>
               <button
                 onClick={() => { clearHistory(); setHistory([]); }}
-                className="text-[10px] text-muted-foreground/40 hover:text-foreground transition-colors"
+                className="text-xs text-muted-foreground/40 hover:text-foreground transition-colors"
               >
                 Effacer
               </button>
@@ -484,7 +484,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
                     <Icon className="h-3 w-3" />
                   </div>
                   <span className="text-sm truncate">{entry.title}</span>
-                  <span className="ml-auto text-[10px] text-muted-foreground/30">{TYPE_LABELS[entry.type]}</span>
+                  <span className="ml-auto text-xs text-muted-foreground/30">{TYPE_LABELS[entry.type]}</span>
                 </button>
               );
             })}
@@ -494,7 +494,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
         {/* Quick actions */}
         {showQuickActions && (
           <div className="border-t border-border/40 px-2 py-2">
-            <p className="px-3 py-1.5 text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
+            <p className="px-3 py-1.5 text-xs uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
               {query.length < 2 ? "Actions rapides" : "Actions correspondantes"}
             </p>
             <div className="grid gap-1 sm:grid-cols-2">
@@ -523,7 +523,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
           <div className="max-h-80 overflow-y-auto border-t border-border/40 px-2 py-2">
             {Object.entries(grouped).map(([type, items]) => (
               <div key={type} className="mb-1">
-                <p className="px-3 py-1.5 text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
+                <p className="px-3 py-1.5 text-xs uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
                   {TYPE_LABELS[type] ?? type}
                   <span className="ml-1.5 text-muted-foreground/30">({items.length})</span>
                 </p>
@@ -547,7 +547,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
                         <p className="text-sm font-medium truncate">{r.title}</p>
                         {r.subtitle && <p className="text-xs text-muted-foreground/70 truncate">{r.subtitle}</p>}
                       </div>
-                      {r.meta && <span className="text-[11px] text-muted-foreground/50 shrink-0 tabular-nums">{r.meta}</span>}
+                      {r.meta && <span className="text-xs text-muted-foreground/50 shrink-0 tabular-nums">{r.meta}</span>}
                     </button>
                   );
                 })}
@@ -573,7 +573,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
         )}
 
         {/* Footer */}
-        <div className="border-t border-border/30 px-5 py-2.5 flex items-center gap-5 text-[10px] text-muted-foreground/40">
+        <div className="border-t border-border/30 px-5 py-2.5 flex items-center gap-5 text-xs text-muted-foreground/40">
           <span><kbd className="bg-secondary/80 px-1 rounded font-mono">&#x2191;&#x2193;</kbd> Naviguer</span>
           <span><kbd className="bg-secondary/80 px-1 rounded font-mono">&#x21B5;</kbd> Ouvrir</span>
           <span><kbd className="bg-secondary/80 px-1 rounded font-mono">Esc</kbd> Fermer</span>

@@ -31,7 +31,7 @@ export function RevisionList({
     return (
       <Card>
         <CardContent className="py-12 text-center">
-          <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-[var(--color-status-positive)]" />
+          <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-success" />
           <p className="text-sm text-muted-foreground">{EMPTY_LABELS[filter]}</p>
           {filter === "PROPOSEE" && (
             <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">

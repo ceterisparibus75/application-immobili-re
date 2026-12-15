@@ -142,9 +142,9 @@ export default function EmpruntsPage() {
           LTV = Capital restant dû / Valeur du patrimoine &times; 100
         </div>
         <ul className="list-disc pl-5 space-y-1 mt-3">
-          <li><strong className="text-emerald-600">LTV &lt; 50%</strong> : endettement sain</li>
-          <li><strong className="text-amber-600">LTV 50-80%</strong> : endettement modéré, à surveiller</li>
-          <li><strong className="text-red-600">LTV &gt; 80%</strong> : endettement élevé, attention</li>
+          <li><strong className="text-success">LTV &lt; 50%</strong> : endettement sain</li>
+          <li><strong className="text-warning">LTV 50-80%</strong> : endettement modéré, à surveiller</li>
+          <li><strong className="text-danger">LTV &gt; 80%</strong> : endettement élevé, attention</li>
         </ul>
         <p>
           Le LTV est visible sur le tableau de bord principal et sur la vue Propriétaire.

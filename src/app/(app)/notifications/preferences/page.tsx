@@ -122,7 +122,7 @@ export default function NotificationPreferencesPage() {
           </CardHeader>
           <CardContent className="space-y-0">
             {/* Header row */}
-            <div className="grid grid-cols-[1fr_auto_auto_auto] gap-4 items-center pb-2 mb-2 border-b text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
+            <div className="grid grid-cols-[1fr_auto_auto_auto] gap-4 items-center pb-2 mb-2 border-b text-xs uppercase tracking-wider text-muted-foreground font-semibold">
               <span>Notification</span>
               <span className="w-16 text-center flex items-center justify-center gap-1">
                 <Bell className="h-3 w-3" /> App
@@ -174,7 +174,7 @@ export default function NotificationPreferencesPage() {
           {saving ? "Enregistrement…" : "Enregistrer les préférences"}
         </Button>
         {saved && (
-          <span className="text-sm text-emerald-600 animate-fade-in">
+          <span className="text-sm text-success animate-fade-in">
             Préférences enregistrées
           </span>
         )}

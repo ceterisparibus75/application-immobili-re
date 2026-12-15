@@ -131,7 +131,7 @@ export function RentSimulator({
             </p>
 
             {data.frozen && (
-              <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+              <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <p>Logement classé F ou G : loyer gelé, aucune hausse projetée.</p>
               </div>
@@ -152,11 +152,11 @@ export function RentSimulator({
                   </thead>
                   <tbody className="divide-y">
                     {data.result.steps.map((s) => (
-                      <tr key={new Date(s.date).toISOString()} className={s.crossesL145_39 ? "bg-amber-50/60 dark:bg-amber-950/20" : ""}>
+                      <tr key={new Date(s.date).toISOString()} className={s.crossesL145_39 ? "bg-warning-soft/60" : ""}>
                         <td className="px-3 py-2">
                           {formatDate(s.date)}
                           {s.legalCap && (
-                            <Badge variant="secondary" className="ml-1.5 text-[10px]" title={s.legalCap.legalRef}>
+                            <Badge variant="secondary" className="ml-1.5 text-xs" title={s.legalCap.legalRef}>
                               plafond {s.legalCap.pct} %
                             </Badge>
                           )}
@@ -182,7 +182,7 @@ export function RentSimulator({
             </div>
 
             {data.result.l145_39 && (
-              <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+              <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <p>
                   Au {formatDate(data.result.l145_39.date)}, le loyer ({formatCurrency(data.result.l145_39.rentHT)}) dépasserait de plus

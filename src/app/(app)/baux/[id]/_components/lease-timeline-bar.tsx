@@ -65,33 +65,33 @@ export function LeaseTimelineBar({
 
   return (
     <div
-      className="rounded-xl p-4 shadow-brand bg-white"
+      className="rounded-xl p-4 shadow-brand bg-card"
       aria-label="Progression du bail"
     >
       {/* Label + statut */}
       <div className="flex items-center justify-between mb-3">
         <p
-          className="text-[11px] font-semibold uppercase tracking-[0.09em]"
+          className="text-xs font-semibold uppercase tracking-[0.09em]"
           style={{ color: "var(--color-brand-blue)" }}
         >
           Progression du bail
         </p>
         <span
-          className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+          className="text-xs font-semibold px-2 py-0.5 rounded-full"
           style={
             isExpired
               ? {
-                  background: "var(--color-status-negative-bg)",
-                  color: "var(--color-status-negative)",
+                  background: "var(--color-danger-soft)",
+                  color: "var(--color-danger)",
                 }
               : daysRemaining <= 90
                 ? {
-                    background: "var(--color-status-caution-bg)",
-                    color: "var(--color-status-caution)",
+                    background: "var(--color-warning-soft)",
+                    color: "var(--color-warning)",
                   }
                 : {
-                    background: "var(--color-status-positive-bg)",
-                    color: "var(--color-status-positive)",
+                    background: "var(--color-success-soft)",
+                    color: "var(--color-success)",
                   }
           }
         >
@@ -108,7 +108,7 @@ export function LeaseTimelineBar({
       {/* Barre de progression */}
       <div className="relative h-10 flex items-center">
         {/* Piste */}
-        <div className="absolute inset-x-0 h-2 rounded-full bg-gray-100" />
+        <div className="absolute inset-x-0 h-2 rounded-full bg-muted" />
 
         {/* Remplissage jusqu'à aujourd'hui */}
         {(isActive || isExpired) && (
@@ -126,7 +126,7 @@ export function LeaseTimelineBar({
             style={{
               left: `${p}%`,
               transform: "translateX(-50%)",
-              background: "var(--color-status-caution)",
+              background: "var(--color-warning)",
             }}
             title={`Révision n°${i + 1}`}
           />
@@ -163,19 +163,19 @@ export function LeaseTimelineBar({
       {/* Dates + légende */}
       <div className="flex items-end justify-between mt-1">
         <div className="text-left">
-          <p className="text-[10px] text-muted-foreground">Début</p>
-          <p className="text-[11px] font-medium tabular-nums text-[var(--color-brand-deep)]">
+          <p className="text-xs text-muted-foreground">Début</p>
+          <p className="text-xs font-medium tabular-nums text-[var(--color-brand-deep)]">
             {fmtDate(startDate)}
           </p>
         </div>
 
         {/* Légende marqueurs */}
-        <div className="flex items-center gap-3 text-[10px] text-muted-foreground">
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
           {revisionPcts.length > 0 && (
             <span className="flex items-center gap-1">
               <span
                 className="inline-block w-2 h-2 rounded-full"
-                style={{ background: "var(--color-status-caution)" }}
+                style={{ background: "var(--color-warning)" }}
               />
               Révision
             </span>
@@ -201,8 +201,8 @@ export function LeaseTimelineBar({
         </div>
 
         <div className="text-right">
-          <p className="text-[10px] text-muted-foreground">Fin</p>
-          <p className="text-[11px] font-medium tabular-nums text-[var(--color-brand-deep)]">
+          <p className="text-xs text-muted-foreground">Fin</p>
+          <p className="text-xs font-medium tabular-nums text-[var(--color-brand-deep)]">
             {fmtDate(endDate)}
           </p>
         </div>

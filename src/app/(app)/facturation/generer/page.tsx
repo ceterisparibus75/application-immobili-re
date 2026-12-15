@@ -269,7 +269,7 @@ export default function GenererFacturesPage() {
 
         <Card>
           <CardContent className="pt-6 space-y-4">
-            <div className="flex items-center gap-3 text-[var(--color-status-positive)]">
+            <div className="flex items-center gap-3 text-success">
               <CheckCircle2 className="h-6 w-6" />
               <p className="text-lg font-semibold">
                 {result.created} brouillon{result.created !== 1 ? "s" : ""} créé{result.created !== 1 ? "s" : ""}
@@ -348,7 +348,7 @@ export default function GenererFacturesPage() {
         </div>
 
         {toCreate.length === 0 && (
-          <div className="flex items-center gap-3 rounded-md border border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)] p-4 text-sm text-[var(--color-status-caution)]">
+          <div className="flex items-center gap-3 rounded-md border border-warning-border bg-warning-soft p-4 text-sm text-warning">
             <AlertTriangle className="h-5 w-5 shrink-0" />
             Toutes les factures de cette période existent déjà ou sont ignorées. Aucune nouvelle facture ne sera créée.
           </div>

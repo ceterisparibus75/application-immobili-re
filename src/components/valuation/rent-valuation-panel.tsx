@@ -138,7 +138,7 @@ export function RentValuationPanel({
                   </div>
                   <div>
                     <p className="text-muted-foreground">Loyer de marché annuel</p>
-                    <p className="font-semibold text-blue-600">
+                    <p className="font-semibold text-info">
                       {v.estimatedMarketRent ? `${formatCurrency(v.estimatedMarketRent)}/an` : "—"}
                     </p>
                   </div>
@@ -155,10 +155,10 @@ export function RentValuationPanel({
                     <p className={`font-medium ${
                       v.deviationPercent != null
                         ? v.deviationPercent > 0
-                          ? "text-green-600"
+                          ? "text-success"
                           : v.deviationPercent < -10
-                            ? "text-red-600"
-                            : "text-yellow-600"
+                            ? "text-danger"
+                            : "text-warning"
                         : ""
                     }`}>
                       {v.deviationPercent != null

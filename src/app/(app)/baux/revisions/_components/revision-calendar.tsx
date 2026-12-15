@@ -67,14 +67,14 @@ function EventList({ events, now, showLateness = false }: { events: CalendarEven
                 </td>
                 <td className="py-2 tabular-nums">
                   {formatDate(e.scheduledDate)}
-                  {late(e) && <p className="text-[11px] text-[var(--color-status-negative)]">{late(e)}</p>}
+                  {late(e) && <p className="text-xs text-danger">{late(e)}</p>}
                   {e.effectiveDate.getTime() !== e.scheduledDate.getTime() && (
-                    <p className="text-[11px] text-muted-foreground">effet {formatDate(e.effectiveDate)}</p>
+                    <p className="text-xs text-muted-foreground">effet {formatDate(e.effectiveDate)}</p>
                   )}
                 </td>
                 <td className="py-2">
                   {e.indexLabel ?? "—"}
-                  {releaseText(e, now) && <p className="text-[11px] text-muted-foreground">{releaseText(e, now)}</p>}
+                  {releaseText(e, now) && <p className="text-xs text-muted-foreground">{releaseText(e, now)}</p>}
                 </td>
                 <td className="py-2 text-right tabular-nums">
                   <p className="text-xs text-muted-foreground">{formatCurrency(e.currentRentHT)}</p>
@@ -82,10 +82,10 @@ function EventList({ events, now, showLateness = false }: { events: CalendarEven
                 </td>
                 <td className="py-2 text-right tabular-nums">{signedCurrency(e.annualImpactHT)}</td>
                 <td className="px-3 py-2">
-                  <Badge variant={STATUS_VARIANT[e.status]} className="text-[10px]">
+                  <Badge variant={STATUS_VARIANT[e.status]} className="text-xs">
                     {CALENDAR_STATUS_LABELS[e.status]}
                   </Badge>
-                  {e.note && <p className="mt-1 max-w-56 text-[11px] text-muted-foreground">{e.note}</p>}
+                  {e.note && <p className="mt-1 max-w-56 text-xs text-muted-foreground">{e.note}</p>}
                 </td>
               </tr>
             ))}
@@ -104,7 +104,7 @@ function EventList({ events, now, showLateness = false }: { events: CalendarEven
                 </Link>
                 <p className="text-xs text-muted-foreground">{e.lotLabel}</p>
               </div>
-              <Badge variant={STATUS_VARIANT[e.status]} className="shrink-0 text-[10px]">
+              <Badge variant={STATUS_VARIANT[e.status]} className="shrink-0 text-xs">
                 {CALENDAR_STATUS_LABELS[e.status]}
               </Badge>
             </div>
@@ -117,7 +117,7 @@ function EventList({ events, now, showLateness = false }: { events: CalendarEven
               {formatCurrency(e.currentRentHT)} → {e.estimatedRentHT !== null ? formatCurrency(e.estimatedRentHT) : "à chiffrer"}
               <span className="ml-2 text-xs text-muted-foreground">{signedCurrency(e.annualImpactHT)}/an</span>
             </p>
-            {e.note && <p className="text-[11px] text-muted-foreground">{e.note}</p>}
+            {e.note && <p className="text-xs text-muted-foreground">{e.note}</p>}
           </li>
         ))}
       </ul>
@@ -162,12 +162,12 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
               <p
                 className={cn(
                   "text-xl font-bold tabular-nums",
-                  calendar.annualImpactHT > 0 ? "text-[var(--color-status-positive)]" : "",
+                  calendar.annualImpactHT > 0 ? "text-success" : "",
                 )}
               >
                 {signedCurrency(calendar.annualImpactHT)}
               </p>
-              <p className="text-[11px] tabular-nums text-muted-foreground">
+              <p className="text-xs tabular-nums text-muted-foreground">
                 {signedCurrency(calendar.windowImpactHT)} sur la période
                 {calendar.unknownCount > 0 ? ` · ${calendar.unknownCount} à chiffrer` : ""}
               </p>
@@ -187,9 +187,9 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
           {overdueEvents.length > 0 && (
             <a
               href="#revisions-en-retard"
-              className="rounded-md border border-[var(--color-status-negative)]/40 bg-[var(--color-status-negative)]/10 px-2 py-1.5 text-center text-[var(--color-status-negative)] hover:bg-[var(--color-status-negative)]/15"
+              className="rounded-md border border-danger-border bg-danger/10 px-2 py-1.5 text-center text-danger hover:bg-danger/15"
             >
-              <p className="text-[10px] uppercase tracking-wide">Retard</p>
+              <p className="text-xs uppercase tracking-wide">Retard</p>
               <p className="text-sm font-semibold tabular-nums">{overdueEvents.length}</p>
             </a>
           )}
@@ -202,7 +202,7 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
                 m.events.length > 0 ? "bg-primary/5 hover:bg-primary/10" : "text-muted-foreground opacity-60",
               )}
             >
-              <p className="text-[10px] uppercase tracking-wide">
+              <p className="text-xs uppercase tracking-wide">
                 {new Date(`${m.key}-01T12:00:00`).toLocaleDateString("fr-FR", { month: "short" })}
               </p>
               <p className="text-sm font-semibold tabular-nums">{m.events.length}</p>
@@ -214,10 +214,10 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
           <section
             id="revisions-en-retard"
             aria-labelledby="revisions-en-retard-title"
-            className="rounded-lg border border-[var(--color-status-negative)]/40"
+            className="rounded-lg border border-danger-border"
           >
             <div className="flex items-center justify-between gap-3 px-3 py-2.5">
-              <h3 id="revisions-en-retard-title" className="flex items-center gap-2 font-medium text-[var(--color-status-negative)]">
+              <h3 id="revisions-en-retard-title" className="flex items-center gap-2 font-medium text-danger">
                 <AlertTriangle className="h-4 w-4" />
                 En retard
                 <span className="text-xs font-normal text-muted-foreground">
@@ -253,7 +253,7 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
             ))}
           </div>
         )}
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           Calcul identique à la préparation des révisions (même service). Impact annuel = (loyer estimé − loyer actuel) ×
           nombre d&apos;échéances de loyer par an ; impact sur la période = part restant à courir jusqu&apos;à {endLabel}.
           Les échéances passées et non traitées sont listées dans « En retard ».

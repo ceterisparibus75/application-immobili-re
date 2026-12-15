@@ -34,19 +34,19 @@ const CATEGORY_META: Record<
   HealthCategory,
   { label: string; icon: typeof AlertTriangle; color: string }
 > = {
-  compta: { label: "Comptabilité", icon: FileText, color: "text-blue-600" },
-  juridique: { label: "Juridique / Baux", icon: ShieldAlert, color: "text-violet-600" },
-  banque: { label: "Banque", icon: Landmark, color: "text-emerald-600" },
-  donnees: { label: "Données", icon: Database, color: "text-amber-600" },
-  communication: { label: "Communication", icon: Mail, color: "text-cyan-600" },
+  compta: { label: "Comptabilité", icon: FileText, color: "text-info" },
+  juridique: { label: "Juridique / Baux", icon: ShieldAlert, color: "text-highlight" },
+  banque: { label: "Banque", icon: Landmark, color: "text-success" },
+  donnees: { label: "Données", icon: Database, color: "text-warning" },
+  communication: { label: "Communication", icon: Mail, color: "text-info" },
 };
 
 const SEVERITY_META: Record<
   HealthSeverity,
   { label: string; badgeVariant: "destructive" | "warning" | "secondary"; iconColor: string }
 > = {
-  critical: { label: "Critique", badgeVariant: "destructive", iconColor: "text-[var(--color-status-negative)]" },
-  warning: { label: "À surveiller", badgeVariant: "warning", iconColor: "text-[var(--color-status-caution)]" },
+  critical: { label: "Critique", badgeVariant: "destructive", iconColor: "text-danger" },
+  warning: { label: "À surveiller", badgeVariant: "warning", iconColor: "text-warning" },
   info: { label: "Info", badgeVariant: "secondary", iconColor: "text-muted-foreground" },
 };
 
@@ -97,13 +97,13 @@ async function DiagnosticContent({ societyId }: { societyId: string }) {
 
   if (totalIssues === 0) {
     return (
-      <Card className="border-emerald-200 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/20">
+      <Card className="border-success-border bg-success-soft/50">
         <CardContent className="py-10 text-center">
-          <CheckCircle2 className="h-10 w-10 text-emerald-600 mx-auto mb-3" />
-          <p className="text-base font-semibold text-emerald-900 dark:text-emerald-100">
+          <CheckCircle2 className="h-10 w-10 text-success mx-auto mb-3" />
+          <p className="text-base font-semibold text-success">
             Aucune anomalie détectée
           </p>
-          <p className="text-sm text-emerald-700 dark:text-emerald-400 mt-1">
+          <p className="text-sm text-success mt-1">
             Vos données sont cohérentes. Ce diagnostic est recalculé automatiquement.
           </p>
         </CardContent>
@@ -156,7 +156,7 @@ async function DiagnosticContent({ societyId }: { societyId: string }) {
               <div className="flex items-center gap-2">
                 <Icon className={`h-4 w-4 ${meta.color}`} />
                 <CardTitle className="text-base">{meta.label}</CardTitle>
-                <Badge variant="outline" className="ml-auto text-[10px]">
+                <Badge variant="outline" className="ml-auto text-xs">
                   {items.length} contrôle{items.length > 1 ? "s" : ""}
                 </Badge>
               </div>
@@ -170,7 +170,7 @@ async function DiagnosticContent({ societyId }: { societyId: string }) {
         );
       })}
 
-      <p className="text-[11px] text-muted-foreground text-right">
+      <p className="text-xs text-muted-foreground text-right">
         Calculé le {new Date(computedAt).toLocaleString("fr-FR")}
       </p>
     </div>
@@ -190,16 +190,16 @@ function SynthesisCard({
 }) {
   const styles = {
     critical: {
-      border: "border-[var(--color-status-negative)]/25",
-      bg: "bg-[var(--color-status-negative-bg)]/40",
-      iconColor: "text-[var(--color-status-negative)]",
-      count: "text-[var(--color-status-negative)]",
+      border: "border-danger-border",
+      bg: "bg-danger-soft/40",
+      iconColor: "text-danger",
+      count: "text-danger",
     },
     warning: {
-      border: "border-[var(--color-status-caution)]/25",
-      bg: "bg-[var(--color-status-caution-bg)]/40",
-      iconColor: "text-[var(--color-status-caution)]",
-      count: "text-[var(--color-status-caution)]",
+      border: "border-warning-border",
+      bg: "bg-warning-soft/40",
+      iconColor: "text-warning",
+      count: "text-warning",
     },
     info: {
       border: "border-border/70",
@@ -229,7 +229,7 @@ function HealthCheckRow({ item }: { item: HealthCheckItem }) {
       <div className="min-w-0 space-y-1">
         <div className="flex items-center gap-2 flex-wrap">
           <p className="text-sm font-medium">{item.title}</p>
-          <Badge variant={severity.badgeVariant} className="text-[10px]">
+          <Badge variant={severity.badgeVariant} className="text-xs">
             {severity.label}
           </Badge>
         </div>
@@ -237,7 +237,7 @@ function HealthCheckRow({ item }: { item: HealthCheckItem }) {
         {item.preview && item.preview.length > 0 && (
           <ul className="mt-2 space-y-0.5 pl-2 border-l-2 border-muted">
             {item.preview.map((p, i) => (
-              <li key={i} className="text-[11px] text-muted-foreground/90 pl-2">
+              <li key={i} className="text-xs text-muted-foreground/90 pl-2">
                 {p}
               </li>
             ))}

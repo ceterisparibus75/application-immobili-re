@@ -347,7 +347,7 @@ export default async function FactureDetailPage({
                           {payment.reference && ` — Réf: ${payment.reference}`}
                         </p>
                       </div>
-                      <p className="text-sm font-medium text-[var(--color-status-positive)]">
+                      <p className="text-sm font-medium text-success">
                         + {payment.amount.toLocaleString("fr-FR", {
                           maximumFractionDigits: 2,
                         })}{" "}
@@ -473,12 +473,12 @@ export default async function FactureDetailPage({
                 {totalPaid > 0 && (
                   <div className="flex justify-between text-muted-foreground">
                     <span>Paiements reçus</span>
-                    <span className="text-green-600">− {totalPaid.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
+                    <span className="text-success">− {totalPaid.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
                   </div>
                 )}
                 <div className="flex justify-between font-semibold border-t pt-2 mt-1">
                   <span>Total dû</span>
-                  <span className={Math.max(0, previousBalance + remaining) > 0 ? "text-destructive" : "text-green-600"}>
+                  <span className={Math.max(0, previousBalance + remaining) > 0 ? "text-destructive" : "text-success"}>
                     {Math.max(0, previousBalance + remaining).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                   </span>
                 </div>
@@ -529,7 +529,7 @@ export default async function FactureDetailPage({
                         {n.share < 1 && ` (${Math.round(n.share * 100)} %)`}
                       </p>
                     ))}
-                    <p className="text-[11px] text-muted-foreground pt-0.5">
+                    <p className="text-xs text-muted-foreground pt-0.5">
                       Bénéficiaire effectif du loyer : l&apos;usufruitier (art. 578 CC)
                     </p>
                   </div>

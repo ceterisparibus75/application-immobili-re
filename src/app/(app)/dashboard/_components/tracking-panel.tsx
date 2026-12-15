@@ -58,15 +58,15 @@ function Badge({
 }) {
   const styles: Record<typeof level, string> = {
     positive:
-      "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]",
+      "bg-success-soft text-success",
     caution:
-      "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
+      "bg-warning-soft text-warning",
     negative:
-      "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]",
+      "bg-danger-soft text-danger",
   };
   return (
     <span
-      className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${styles[level]}`}
+      className={`inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full ${styles[level]}`}
     >
       {label}
     </span>
@@ -94,7 +94,7 @@ function Section({
       <summary className="flex items-center justify-between cursor-pointer list-none select-none rounded px-0.5 py-1 -mx-0.5 hover:bg-accent/40 transition-colors">
         <div className="flex items-center gap-2">
           <h4
-            className="text-[11px] font-semibold uppercase tracking-[0.1em] flex items-center gap-1.5"
+            className="text-xs font-semibold uppercase tracking-[0.1em] flex items-center gap-1.5"
             style={{ color: "var(--color-brand-blue)" }}
           >
             {icon} {title}
@@ -102,13 +102,13 @@ function Section({
           {hasAlert && (
             <span
               className="h-1.5 w-1.5 rounded-full shrink-0"
-              style={{ background: "var(--color-status-caution)" }}
+              style={{ background: "var(--color-warning)" }}
             />
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {/* Texte résumé visible uniquement quand la section est fermée */}
-          <span className="text-[10px] text-muted-foreground group-open:hidden">
+          <span className="text-xs text-muted-foreground group-open:hidden">
             {collapsedSummary}
           </span>
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground/50 transition-transform duration-200 group-open:rotate-180" />
@@ -279,7 +279,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
                 style={{
                   color:
                     kpis.totalOverdueAmount > 0
-                      ? "var(--color-status-negative)"
+                      ? "var(--color-danger)"
                       : "var(--color-brand-deep)",
                 }}
               >
@@ -306,7 +306,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
                   color:
                     kpis.availableCash >= 0
                       ? "var(--color-brand-deep)"
-                      : "var(--color-status-negative)",
+                      : "var(--color-danger)",
                 }}
               >
                 {fmt(kpis.availableCash)}
@@ -357,7 +357,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
               value={
                 <span
                   className="text-sm font-semibold tabular-nums"
-                  style={{ color: "var(--color-status-negative)" }}
+                  style={{ color: "var(--color-danger)" }}
                 >
                   {fmt(kpis.totalDebt)}
                 </span>
@@ -377,10 +377,10 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
                     style={{
                       color:
                         kpis.ltv > 80
-                          ? "var(--color-status-negative)"
+                          ? "var(--color-danger)"
                           : kpis.ltv > 60
-                            ? "var(--color-status-caution)"
-                            : "var(--color-status-positive)",
+                            ? "var(--color-warning)"
+                            : "var(--color-success)",
                     }}
                   >
                     {kpis.ltv}%

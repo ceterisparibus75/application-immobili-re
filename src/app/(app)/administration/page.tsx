@@ -72,7 +72,7 @@ export default function AdministrationPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {modules.map((mod) => (
           <Link key={mod.href} href={mod.href}>
-            <Card className="border-0 shadow-brand bg-white rounded-xl hover:shadow-brand-lg transition-shadow cursor-pointer h-full">
+            <Card className="border-0 shadow-brand bg-card rounded-xl hover:shadow-brand-lg transition-shadow cursor-pointer h-full">
               <CardHeader>
                 <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-brand-light)] mb-2">
                   <mod.icon className="h-5 w-5 text-[var(--color-brand-blue)]" />

@@ -119,7 +119,7 @@ export default async function CoproprietePage() {
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <Calendar className="h-3 w-3" />
                         AG : {lastAG.title.slice(0, 30)}
-                        <Badge variant="outline" className="text-[10px] ml-auto">
+                        <Badge variant="outline" className="text-xs ml-auto">
                           {lastAG.status === "COMPLETED" ? "Terminée" : lastAG.status === "IN_PROGRESS" ? "En cours" : "Prévue"}
                         </Badge>
                       </div>
@@ -131,7 +131,7 @@ export default async function CoproprietePage() {
                         <span>Budget {lastBudget.year}</span>
                         <Badge
                           variant={lastBudget.status === "APPROVED" ? "success" : "outline"}
-                          className="text-[10px]"
+                          className="text-xs"
                         >
                           {lastBudget.status === "APPROVED" ? "Approuvé" : lastBudget.status === "DRAFT" ? "Brouillon" : "Soumis"}
                         </Badge>

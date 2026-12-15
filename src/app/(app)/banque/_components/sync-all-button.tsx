@@ -22,11 +22,11 @@ import { toast } from "sonner";
 function StatusIcon({ status }: { status: SyncAccountDetail["status"] }) {
   switch (status) {
     case "ok":
-      return <CheckCircle2 className="h-4 w-4 text-[var(--color-status-positive)]" />;
+      return <CheckCircle2 className="h-4 w-4 text-success" />;
     case "error":
-      return <XCircle className="h-4 w-4 text-[var(--color-status-negative)]" />;
+      return <XCircle className="h-4 w-4 text-danger" />;
     case "skipped":
-      return <SkipForward className="h-4 w-4 text-gray-400" />;
+      return <SkipForward className="h-4 w-4 text-muted-foreground" />;
   }
 }
 
@@ -103,21 +103,21 @@ export default function SyncAllButton({ societyId }: { societyId: string }) {
             <div className="space-y-4">
               {/* Résumé global */}
               <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="rounded-lg bg-[var(--color-status-positive-bg)] p-3">
-                  <p className="text-xl font-bold tabular-nums text-[var(--color-status-positive)]">
+                <div className="rounded-lg bg-success-soft p-3">
+                  <p className="text-xl font-bold tabular-nums text-success">
                     {result.totalImported}
                   </p>
                   <p className="text-xs text-muted-foreground">Transaction(s)</p>
                 </div>
-                <div className="rounded-lg bg-gray-50 p-3">
+                <div className="rounded-lg bg-muted p-3">
                   <p className="text-xl font-bold tabular-nums text-[var(--color-brand-deep)]">
                     {result.accountsSynced}
                   </p>
                   <p className="text-xs text-muted-foreground">Compte(s) OK</p>
                 </div>
                 {result.accountsFailed > 0 && (
-                  <div className="rounded-lg bg-[var(--color-status-negative-bg)] p-3">
-                    <p className="text-xl font-bold tabular-nums text-[var(--color-status-negative)]">
+                  <div className="rounded-lg bg-danger-soft p-3">
+                    <p className="text-xl font-bold tabular-nums text-danger">
                       {result.accountsFailed}
                     </p>
                     <p className="text-xs text-muted-foreground">En erreur</p>
@@ -127,16 +127,16 @@ export default function SyncAllButton({ societyId }: { societyId: string }) {
 
               {/* Warning cohérence dates */}
               {result.dateWarning && (
-                <div className="flex gap-2 rounded-lg bg-[var(--color-status-caution-bg)] p-3">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-status-caution)]" />
-                  <p className="text-sm text-[var(--color-status-caution)]">
+                <div className="flex gap-2 rounded-lg bg-warning-soft p-3">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-warning" />
+                  <p className="text-sm text-warning">
                     {result.dateWarning}
                   </p>
                 </div>
               )}
 
               {/* Détail par compte */}
-              <div className="divide-y divide-gray-100 rounded-lg border border-border/60">
+              <div className="divide-y divide-border rounded-lg border border-border/60">
                 {result.details.map((d, i) => (
                   <div key={i} className="flex items-center gap-3 px-3 py-2.5">
                     <StatusIcon status={d.status} />
@@ -145,20 +145,20 @@ export default function SyncAllButton({ societyId }: { societyId: string }) {
                         {d.accountName}
                       </p>
                       <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-gray-50 text-muted-foreground">
+                        <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                           {d.provider}
                         </span>
                         <span className="text-xs text-muted-foreground">
                           {statusLabel(d.status)}
                         </span>
                         {d.status === "ok" && d.imported > 0 && (
-                          <span className="text-xs font-medium text-[var(--color-status-positive)]">
+                          <span className="text-xs font-medium text-success">
                             +{d.imported}
                           </span>
                         )}
                       </div>
                       {d.error && (
-                        <p className="text-xs text-[var(--color-status-negative)] mt-0.5">{d.error}</p>
+                        <p className="text-xs text-danger mt-0.5">{d.error}</p>
                       )}
                     </div>
                   </div>

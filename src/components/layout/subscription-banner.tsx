@@ -55,11 +55,11 @@ export function SubscriptionBanner() {
   if (!banner.type || dismissed === societyId) return null;
 
   const styles = {
-    trial_warning: "bg-[var(--color-status-caution-bg)] border-[var(--color-status-caution)]/30 text-[var(--color-status-caution)]",
-    trial_expired: "bg-[var(--color-status-negative-bg)] border-[var(--color-status-negative)]/30 text-[var(--color-status-negative)]",
-    past_due: "bg-[var(--color-status-caution-bg)] border-[var(--color-status-caution)]/30 text-[var(--color-status-caution)]",
-    canceled: "bg-[var(--color-status-negative-bg)] border-[var(--color-status-negative)]/30 text-[var(--color-status-negative)]",
-    over_limit: "bg-[var(--color-status-caution-bg)] border-[var(--color-status-caution)]/30 text-[var(--color-status-caution)]",
+    trial_warning: "bg-warning-soft border-warning-border text-warning",
+    trial_expired: "bg-danger-soft border-danger-border text-danger",
+    past_due: "bg-warning-soft border-warning-border text-warning",
+    canceled: "bg-danger-soft border-danger-border text-danger",
+    over_limit: "bg-warning-soft border-warning-border text-warning",
   };
 
   const icons = {
@@ -81,7 +81,7 @@ export function SubscriptionBanner() {
         {banner.type === "trial_warning" ? "Souscrire" : banner.type === "over_limit" ? "Passer au plan supérieur" : "Gérer l'abonnement"}
       </Link>
       {banner.type === "trial_warning" && (
-        <button onClick={() => setDismissed(societyId ?? null)} className="shrink-0 p-0.5 rounded hover:bg-[var(--color-status-caution)]/10" aria-label="Fermer la bannière">
+        <button onClick={() => setDismissed(societyId ?? null)} className="shrink-0 p-0.5 rounded hover:bg-warning/10" aria-label="Fermer la bannière">
           <X className="h-3.5 w-3.5" />
         </button>
       )}

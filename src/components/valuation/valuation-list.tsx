@@ -57,10 +57,10 @@ export function ValuationList({
 
   if (valuations.length === 0) {
     return (
-      <div className="bg-white rounded-xl shadow-brand py-12 text-center">
-        <BarChart3 className="mx-auto h-12 w-12 text-[#94A3B8]/40" />
+      <div className="bg-card rounded-xl shadow-brand py-12 text-center">
+        <BarChart3 className="mx-auto h-12 w-12 text-muted-foreground/40" />
         <p className="mt-4 text-sm text-[var(--color-brand-deep)]">Aucun avis de valeur pour cet immeuble.</p>
-        <p className="text-[10px] text-[#94A3B8]">Cliquez sur &quot;Nouvel avis de valeur&quot; pour commencer.</p>
+        <p className="text-xs text-muted-foreground">Cliquez sur &quot;Nouvel avis de valeur&quot; pour commencer.</p>
       </div>
     );
   }
@@ -68,7 +68,7 @@ export function ValuationList({
   return (
     <div className="space-y-3">
       {valuations.map((v) => (
-        <Card key={v.id} className="border-0 shadow-brand bg-white rounded-xl hover:shadow-brand-lg transition-shadow">
+        <Card key={v.id} className="border-0 shadow-brand bg-card rounded-xl hover:shadow-brand-lg transition-shadow">
           <CardContent className="pt-5 pb-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-4">
@@ -79,18 +79,18 @@ export function ValuationList({
                     </p>
                     <Badge
                       variant="outline"
-                      className={`text-[10px] font-medium ${
+                      className={`text-xs font-medium ${
                         v.status === "COMPLETED"
-                          ? "border-[var(--color-status-positive)] text-[var(--color-status-positive)] bg-[var(--color-status-positive-bg)]"
+                          ? "border-success text-success bg-success-soft"
                           : v.status === "IN_PROGRESS"
-                            ? "border-[var(--color-status-caution)] text-[var(--color-status-caution)] bg-[var(--color-status-caution-bg)]"
+                            ? "border-warning text-warning bg-warning-soft"
                             : ""
                       }`}
                     >
                       {STATUS_LABELS[v.status] ?? v.status}
                     </Badge>
                   </div>
-                  <div className="flex items-center gap-4 text-xs text-[#94A3B8]">
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
                     {v.estimatedValueMid && (
                       <span>
                         Valeur : <span className="font-semibold text-[var(--color-brand-deep)] tabular-nums">{formatCurrency(v.estimatedValueMid)}</span>
@@ -109,14 +109,14 @@ export function ValuationList({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8 text-[#94A3B8] hover:text-[var(--color-status-negative)]"
+                  className="h-8 w-8 text-muted-foreground hover:text-danger"
                   onClick={() => handleDelete(v.id)}
                   disabled={isPending}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
                 <Link href={`/patrimoine/immeubles/${buildingId}/valorisation/${v.id}`}>
-                  <Button aria-label="Suivant" variant="ghost" size="icon" className="h-8 w-8 text-[#94A3B8] hover:text-[var(--color-brand-blue)]">
+                  <Button aria-label="Suivant" variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-[var(--color-brand-blue)]">
                     <ChevronRight className="h-4 w-4" />
                   </Button>
                 </Link>

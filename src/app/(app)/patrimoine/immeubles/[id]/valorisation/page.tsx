@@ -29,7 +29,7 @@ export default async function ValorisationPage({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-brand-deep)]">Valorisation</h1>
-          <p className="text-sm text-[#94A3B8]">
+          <p className="text-sm text-muted-foreground">
             Avis de valeur IA pour {building.name}
           </p>
         </div>

@@ -185,14 +185,14 @@ export default async function StatementDetailPage({
             <Separator />
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Payé</span>
-              <span className="font-semibold tabular-nums text-[var(--color-status-positive)]">
+              <span className="font-semibold tabular-nums text-success">
                 {formatCurrency(statement.paidAmount)}
               </span>
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Reste dû</span>
               <span
-                className={`font-semibold tabular-nums ${resteDu > 0 ? "text-[var(--color-status-negative)]" : ""}`}
+                className={`font-semibold tabular-nums ${resteDu > 0 ? "text-danger" : ""}`}
               >
                 {formatCurrency(resteDu)}
               </span>

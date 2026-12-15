@@ -48,7 +48,7 @@ export function RevisionCard({
               <p className="text-sm font-medium">Effet au {formatDate(revision.effectiveDate)}</p>
             )}
             <RevisionStatusBadge status={revision.status} />
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline" className="text-xs">
               {revision.indexType === "POURCENTAGE_FIXE" ? "Taux fixe" : revision.indexType}
             </Badge>
           </div>
@@ -70,7 +70,7 @@ export function RevisionCard({
             </span>
           </div>
           <p
-            className={`text-xs font-medium ${isIncrease ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-positive)]"}`}
+            className={`text-xs font-medium ${isIncrease ? "text-warning" : "text-success"}`}
           >
             {variationLabel(revision.previousRentHT, revision.newRentHT)}
           </p>
@@ -78,7 +78,7 @@ export function RevisionCard({
       </div>
 
       {revision.formula && (
-        <p className="break-words rounded bg-muted/50 px-2 py-1 font-mono text-[11px] text-muted-foreground">
+        <p className="break-words rounded bg-muted/50 px-2 py-1 font-mono text-xs text-muted-foreground">
           {revision.formula}
         </p>
       )}

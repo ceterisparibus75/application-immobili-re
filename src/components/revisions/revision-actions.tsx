@@ -410,7 +410,7 @@ export function RevisionActions({
                 </DialogDescription>
               </DialogHeader>
               {isTriennial && (
-                <p className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+                <p className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                   Révision triennale : la demande doit être faite par lettre recommandée avec AR ou par acte de
                   commissaire de justice. L&apos;email est informatif ; après l&apos;envoi recommandé, utilisez
                   « Marquer notifiée » avec la date de première présentation.

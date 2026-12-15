@@ -25,15 +25,15 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const TYPE_COLORS: Record<string, string> = {
-  BAIL_EXPIRING: "bg-yellow-100 text-yellow-800",
-  INVOICE_OVERDUE: "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]",
-  DIAGNOSTIC_EXPIRING: "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
-  PAYMENT_RECEIVED: "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]",
-  MAINTENANCE_COMPLETED: "bg-blue-100 text-blue-800",
-  DOCUMENT_SIGNED: "bg-purple-100 text-purple-800",
-  SEPA_PAYMENT_FAILED: "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]",
-  SEPA_PAYMENT_CONFIRMED: "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]",
-  INSURANCE_EXPIRING: "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
+  BAIL_EXPIRING: "bg-warning-soft text-warning",
+  INVOICE_OVERDUE: "bg-danger-soft text-danger",
+  DIAGNOSTIC_EXPIRING: "bg-warning-soft text-warning",
+  PAYMENT_RECEIVED: "bg-success-soft text-success",
+  MAINTENANCE_COMPLETED: "bg-info-soft text-info",
+  DOCUMENT_SIGNED: "bg-highlight-soft text-highlight",
+  SEPA_PAYMENT_FAILED: "bg-danger-soft text-danger",
+  SEPA_PAYMENT_CONFIRMED: "bg-success-soft text-success",
+  INSURANCE_EXPIRING: "bg-warning-soft text-warning",
 };
 
 export default function NotificationsPage() {
@@ -122,7 +122,7 @@ export default function NotificationsPage() {
               <CardContent className="flex gap-4 p-4">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start gap-2 flex-wrap">
-                    <Badge variant="outline" className={cn("text-[10px]", TYPE_COLORS[notif.type])}>
+                    <Badge variant="outline" className={cn("text-xs", TYPE_COLORS[notif.type])}>
                       {TYPE_LABELS[notif.type] ?? notif.type}
                     </Badge>
                     {!notif.isRead && <div className="h-2 w-2 rounded-full bg-primary mt-1.5" />}

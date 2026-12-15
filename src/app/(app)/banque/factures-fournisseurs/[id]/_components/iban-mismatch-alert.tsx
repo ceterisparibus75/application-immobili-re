@@ -27,7 +27,7 @@ export function IbanMismatchAlert({ societyId, invoiceId, currentMasked, knownMa
 
   if (acknowledged) {
     return (
-      <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      <div className="flex items-start gap-3 rounded-xl border border-warning-border bg-warning-soft p-4 text-sm text-warning">
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
         <p>
           IBAN différent des factures précédentes de ce fournisseur ({currentMasked}), confirmé après vérification.
@@ -49,7 +49,7 @@ export function IbanMismatchAlert({ societyId, invoiceId, currentMasked, knownMa
   }
 
   return (
-    <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 space-y-3">
+    <div role="alert" className="rounded-xl border border-danger-border bg-danger-soft p-4 text-sm text-danger space-y-3">
       <div className="flex items-start gap-3">
         <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
         <div className="space-y-1">

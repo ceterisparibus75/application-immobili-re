@@ -24,7 +24,7 @@ export function SaveIndicator({ status, lastSaved }: SaveIndicatorProps) {
       )}
       {status === "saved" && lastSaved && (
         <>
-          <Check className="h-3 w-3 text-emerald-500" />
+          <Check className="h-3 w-3 text-success" />
           <span>
             Enregistré à{" "}
             {lastSaved.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}

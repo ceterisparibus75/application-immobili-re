@@ -59,7 +59,7 @@ export function ExpertReportUploader({
       </div>
 
       {showForm && (
-        <Card className="border-0 shadow-brand bg-white rounded-xl">
+        <Card className="border-0 shadow-brand bg-card rounded-xl">
           <CardHeader>
             <div className="flex items-center gap-2">
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-brand-light)]">
@@ -72,20 +72,20 @@ export function ExpertReportUploader({
             <form ref={formRef} action={handleSubmit} className="space-y-4">
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Nom de l&apos;expert *</Label>
+                  <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nom de l&apos;expert *</Label>
                   <Input name="expertName" required placeholder="Cabinet Dupont" />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Date du rapport *</Label>
+                  <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Date du rapport *</Label>
                   <Input name="reportDate" type="date" required />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Référence</Label>
+                  <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Référence</Label>
                   <Input name="reportReference" placeholder="REF-2024-001" />
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wide">Fichier PDF *</Label>
+                <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Fichier PDF *</Label>
                 <Input name="file" type="file" accept=".pdf" required />
               </div>
               <div className="flex justify-end gap-2">
@@ -109,30 +109,30 @@ export function ExpertReportUploader({
       )}
 
       {reports.length === 0 && !showForm && (
-        <div className="bg-white rounded-xl shadow-brand py-10 text-center">
-          <FileText className="mx-auto h-10 w-10 text-[#94A3B8]/50" />
-          <p className="mt-3 text-sm text-[#94A3B8]">Aucun rapport d&apos;expert importé.</p>
+        <div className="bg-card rounded-xl shadow-brand py-10 text-center">
+          <FileText className="mx-auto h-10 w-10 text-muted-foreground/50" />
+          <p className="mt-3 text-sm text-muted-foreground">Aucun rapport d&apos;expert importé.</p>
         </div>
       )}
 
       {reports.map((report) => (
-        <Card key={report.id} className="border-0 shadow-brand bg-white rounded-xl">
+        <Card key={report.id} className="border-0 shadow-brand bg-card rounded-xl">
           <CardContent className="pt-6">
             <div className="flex items-start justify-between">
               <div>
                 <p className="font-semibold text-[var(--color-brand-deep)]">{report.expertName}</p>
-                <p className="text-xs text-[#94A3B8]">
+                <p className="text-xs text-muted-foreground">
                   {formatDate(report.reportDate)}
                   {report.reportReference && ` — Réf. ${report.reportReference}`}
                 </p>
-                <p className="text-xs text-[#94A3B8]">{report.fileName}</p>
+                <p className="text-xs text-muted-foreground">{report.fileName}</p>
               </div>
               <div className="text-right">
                 {report.estimatedValue && (
                   <p className="text-lg font-semibold tabular-nums text-[var(--color-brand-deep)]">{formatCurrency(report.estimatedValue)}</p>
                 )}
                 {report.methodology && (
-                  <p className="text-[10px] text-[#94A3B8]">{report.methodology}</p>
+                  <p className="text-xs text-muted-foreground">{report.methodology}</p>
                 )}
               </div>
             </div>

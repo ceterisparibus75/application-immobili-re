@@ -21,16 +21,16 @@ export function DraftBanner({ savedAt, onRestore, onDiscard }: DraftBannerProps)
   return (
     <div
       role="status"
-      className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-800/40 dark:bg-amber-950/20 sm:flex-row sm:items-center"
+      className="flex flex-col gap-3 rounded-lg border border-warning-border bg-warning-soft px-4 py-3 sm:flex-row sm:items-center"
     >
       <div className="flex min-w-0 flex-1 items-start gap-3">
-        <FileWarning className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+        <FileWarning className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
         <div className="min-w-0">
-          <p className="text-sm font-medium text-amber-800 dark:text-amber-200">
+          <p className="text-sm font-medium text-warning">
             Un brouillon non enregistré a été trouvé
           </p>
           {date && !Number.isNaN(date.getTime()) && (
-            <p className="text-xs text-amber-700 dark:text-amber-400">
+            <p className="text-xs text-warning">
               Saisi {formatDistanceToNow(date, { addSuffix: true, locale: fr })}, conservé sur cet appareil.
             </p>
           )}
@@ -41,7 +41,7 @@ export function DraftBanner({ savedAt, onRestore, onDiscard }: DraftBannerProps)
           <RotateCcw className="h-3.5 w-3.5" />
           Reprendre le brouillon
         </Button>
-        <Button type="button" variant="ghost" size="sm" className="text-amber-800 dark:text-amber-200" onClick={onDiscard}>
+        <Button type="button" variant="ghost" size="sm" className="text-warning" onClick={onDiscard}>
           <X className="h-3.5 w-3.5" />
           Ignorer
         </Button>

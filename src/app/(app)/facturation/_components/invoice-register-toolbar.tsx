@@ -121,7 +121,7 @@ export function InvoiceRegisterToolbar({
         />
         <ExportRegisterButton societyId={societyId} register={register} current={current} />
       </ListToolbar>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Plusieurs mots : chaque mot doit être trouvé. Un montant (ex. 1250,50) cherche le total TTC ou HT exact.
         La période porte sur la date d&apos;échéance.
       </p>

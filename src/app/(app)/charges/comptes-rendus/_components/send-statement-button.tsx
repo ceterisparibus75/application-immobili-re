@@ -42,7 +42,7 @@ export function SendStatementButton({
 
   if (sent) {
     return (
-      <Button variant="ghost" size="sm" disabled className="text-[var(--color-status-positive)]">
+      <Button variant="ghost" size="sm" disabled className="text-success">
         <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
         Envoyé
       </Button>

@@ -1,3 +1,4 @@
+import { StatCard } from "@/components/ui/stat-card";
 import { prisma } from "@/lib/prisma";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -239,88 +240,37 @@ export default async function RelancesPage() {
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Factures en retard
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-[var(--color-status-negative)]" />
-              <span className="text-2xl font-bold">
-                {overdueData.length}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {fmt(totalOverdue)} restant dû
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Relances ce mois
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <Mail className="h-4 w-4 text-primary" />
-              <span className="text-2xl font-bold">
-                {remindersThisMonth}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              sur {totalReminders} au total
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Locataires relancés
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-amber-600" />
-              <span className="text-2xl font-bold">
-                {tenantsWithReminders}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              avec historique de relance
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Taux d&apos;envoi
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-[var(--color-status-positive)]" />
-              <span className="text-2xl font-bold">
-                {totalReminders > 0
-                  ? Math.round(
-                      (allReminders.filter((r) => r.isSent).length /
-                        totalReminders) *
-                        100
-                    )
-                  : 0}
-                %
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              emails envoyés avec succès
-            </p>
-          </CardContent>
-        </Card>
+        <StatCard
+          label="Factures en retard"
+          value={overdueData.length}
+          icon={AlertTriangle}
+          tone="danger"
+          detail={`${fmt(totalOverdue)} restant dû`}
+        />
+        <StatCard
+          label="Relances ce mois"
+          value={remindersThisMonth}
+          icon={Mail}
+          detail={`sur ${totalReminders} au total`}
+        />
+        <StatCard
+          label="Locataires relancés"
+          value={tenantsWithReminders}
+          icon={Users}
+          tone="warning"
+          detail="avec historique de relance"
+        />
+        <StatCard
+          label="Taux d'envoi"
+          value={`${
+            totalReminders > 0
+              ? Math.round((allReminders.filter((r) => r.isSent).length / totalReminders) * 100)
+              : 0
+          }%`}
+          icon={CheckCircle2}
+          tone="success"
+          detail="emails envoyés avec succès"
+        />
       </div>
 
       {/* Cycle de vie des factures */}
@@ -334,35 +284,35 @@ export default async function RelancesPage() {
         <CardContent className="space-y-3">
           {/* Flux visuel */}
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <Badge variant="secondary" className="text-[10px] font-normal">
+            <Badge variant="secondary" className="text-xs font-normal">
               Brouillon
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
-            <Badge variant="secondary" className="text-[10px] font-normal">
+            <Badge variant="secondary" className="text-xs font-normal">
               Validée
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
-            <Badge variant="outline" className="text-[10px] font-normal">
+            <Badge variant="outline" className="text-xs font-normal">
               En attente
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-[10px] font-normal"
-              style={{ backgroundColor: "var(--color-status-negative-bg)", color: "var(--color-status-negative)", borderColor: "var(--color-status-negative)" }}
+              className="text-xs font-normal"
+              style={{ backgroundColor: "var(--color-danger-soft)", color: "var(--color-danger)", borderColor: "var(--color-danger)" }}
             >
               En retard
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-[10px] font-normal"
-              style={{ backgroundColor: "var(--color-status-caution-bg)", color: "var(--color-status-caution)", borderColor: "var(--color-status-caution)" }}
+              className="text-xs font-normal"
+              style={{ backgroundColor: "var(--color-warning-soft)", color: "var(--color-warning)", borderColor: "var(--color-warning)" }}
             >
               Relancée
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-[10px] font-normal"
-              style={{ backgroundColor: "var(--color-status-positive-bg)", color: "var(--color-status-positive)", borderColor: "var(--color-status-positive)" }}
+              className="text-xs font-normal"
+              style={{ backgroundColor: "var(--color-success-soft)", color: "var(--color-success)", borderColor: "var(--color-success)" }}
             >
               Payée
             </Badge>
@@ -409,7 +359,7 @@ export default async function RelancesPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <CardTitle className="text-base flex items-center gap-2">
-                <Bell className="h-4 w-4 text-[var(--color-status-negative)]" />
+                <Bell className="h-4 w-4 text-danger" />
                 Factures à relancer
               </CardTitle>
               <CardDescription>

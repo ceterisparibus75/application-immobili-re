@@ -101,35 +101,35 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
           <CardContent className="pt-4 pb-3 px-4 text-center">
             <BedDouble className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
             <p className="text-lg font-bold">{property.bedrooms}</p>
-            <p className="text-[10px] text-muted-foreground">Chambres</p>
+            <p className="text-xs text-muted-foreground">Chambres</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3 px-4 text-center">
             <Users className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
             <p className="text-lg font-bold">{property.capacity}</p>
-            <p className="text-[10px] text-muted-foreground">Personnes</p>
+            <p className="text-xs text-muted-foreground">Personnes</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3 px-4 text-center">
             <Calendar className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
             <p className="text-lg font-bold tabular-nums">{totalNights}</p>
-            <p className="text-[10px] text-muted-foreground">Nuitées (année)</p>
+            <p className="text-xs text-muted-foreground">Nuitées (année)</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3 px-4 text-center">
             <TrendingUp className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
             <p className="text-lg font-bold tabular-nums">{formatCurrency(avgNightRate)}</p>
-            <p className="text-[10px] text-muted-foreground">Prix moyen/nuit</p>
+            <p className="text-xs text-muted-foreground">Prix moyen/nuit</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4 pb-3 px-4 text-center">
             <CreditCard className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
             <p className="text-lg font-bold tabular-nums">{formatCurrency(totalRevenue)}</p>
-            <p className="text-[10px] text-muted-foreground">Revenus nets</p>
+            <p className="text-xs text-muted-foreground">Revenus nets</p>
           </CardContent>
         </Card>
       </div>
@@ -173,12 +173,12 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
                         {formatDate(booking.checkIn)} → {formatDate(booking.checkOut)} · {booking.nights} nuits
                       </p>
                       {booking.source && (
-                        <Badge variant="outline" className="text-[9px] mt-1">{booking.source}</Badge>
+                        <Badge variant="outline" className="text-xs mt-1">{booking.source}</Badge>
                       )}
                     </div>
                     <div className="text-right">
                       <p className="text-sm font-mono tabular-nums font-semibold">{formatCurrency(booking.totalPrice)}</p>
-                      <Badge variant={STATUS_VARIANTS[booking.status] ?? "outline"} className="text-[9px]">
+                      <Badge variant={STATUS_VARIANTS[booking.status] ?? "outline"} className="text-xs">
                         {STATUS_LABELS[booking.status]}
                       </Badge>
                     </div>
@@ -214,7 +214,7 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
                       <div className="text-right">
                         <p className="text-sm font-mono tabular-nums font-bold">{formatCurrency(p.pricePerNight)}/nuit</p>
                         {p.weeklyDiscount && (
-                          <p className="text-[10px] text-emerald-600">-{p.weeklyDiscount}% sem.</p>
+                          <p className="text-xs text-success">-{p.weeklyDiscount}% sem.</p>
                         )}
                       </div>
                     </div>
@@ -237,9 +237,9 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
               ) : (
                 <div className="space-y-2">
                   {property.blockedDates.map((bd) => (
-                    <div key={bd.id} className="flex items-center justify-between p-3 rounded-lg border bg-red-50/30">
+                    <div key={bd.id} className="flex items-center justify-between p-3 rounded-lg border bg-danger-soft/30">
                       <div>
-                        <p className="text-sm font-medium text-red-700">
+                        <p className="text-sm font-medium text-danger">
                           {formatDate(bd.startDate)} → {formatDate(bd.endDate)}
                         </p>
                         {bd.reason && (

@@ -162,10 +162,10 @@ export default async function EmpruntDetailPage({
           <Card>
             <CardContent className="pt-4">
               <div className="flex items-center gap-2 mb-1">
-                <ArrowUpCircle className="h-4 w-4 text-[var(--color-status-positive)]" />
+                <ArrowUpCircle className="h-4 w-4 text-success" />
                 <p className="text-xs text-muted-foreground">Total apports</p>
               </div>
-              <p className="text-xl font-bold text-[var(--color-status-positive)]">{fmt(totalApports)}</p>
+              <p className="text-xl font-bold text-success">{fmt(totalApports)}</p>
             </CardContent>
           </Card>
           <Card>
@@ -180,10 +180,10 @@ export default async function EmpruntDetailPage({
           <Card>
             <CardContent className="pt-4">
               <div className="flex items-center gap-2 mb-1">
-                <Percent className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                <Percent className="h-4 w-4 text-info" />
                 <p className="text-xs text-muted-foreground">Intérêts comptabilisés</p>
               </div>
-              <p className="text-xl font-bold text-blue-600 dark:text-blue-400">{fmt(totalInterets)}</p>
+              <p className="text-xl font-bold text-info">{fmt(totalInterets)}</p>
               <p className="text-xs text-muted-foreground">Taux : {loan.interestRate}%</p>
             </CardContent>
           </Card>
@@ -212,7 +212,7 @@ export default async function EmpruntDetailPage({
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">{Math.round(progressPct)}% pointé</p>
               {Math.abs(remainingBalance - theoreticalRemainingBalance) > 0.01 && (
-                <p className="text-xs text-[var(--color-status-caution)] mt-0.5">
+                <p className="text-xs text-warning mt-0.5">
                   Théorique à date : {fmt(theoreticalRemainingBalance)}
                 </p>
               )}
@@ -235,10 +235,10 @@ export default async function EmpruntDetailPage({
             <Card>
               <CardContent className="pt-4">
                 <div className="flex items-center gap-2 mb-1">
-                  <Building2 className="h-4 w-4 text-[var(--color-status-positive)]" />
+                  <Building2 className="h-4 w-4 text-success" />
                   <p className="text-xs text-muted-foreground">Valeur nette du bien</p>
                 </div>
-                <p className={`text-xl font-bold ${netValue >= 0 ? "text-[var(--color-status-positive)]" : "text-destructive"}`}>
+                <p className={`text-xl font-bold ${netValue >= 0 ? "text-success" : "text-destructive"}`}>
                   {fmt(netValue)}
                 </p>
                 <p className="text-xs text-muted-foreground">
@@ -260,7 +260,7 @@ export default async function EmpruntDetailPage({
                   Capital remboursé : {fmt(paidPrincipal)}
                 </p>
                 {(loanMetrics?.partiallyPaidLinesCount ?? 0) > 0 && (
-                  <p className="text-xs text-[var(--color-status-caution)]">
+                  <p className="text-xs text-warning">
                     {loanMetrics?.partiallyPaidLinesCount} échéance{loanMetrics?.partiallyPaidLinesCount !== 1 ? "s" : ""} partielle{loanMetrics?.partiallyPaidLinesCount !== 1 ? "s" : ""}
                   </p>
                 )}
@@ -271,10 +271,10 @@ export default async function EmpruntDetailPage({
       )}
 
       {!isCC && loanMetrics?.hasReconciliationWarning && (
-        <div className="flex gap-3 rounded-lg border border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)]/60 p-4 text-sm">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-status-caution)]" />
+        <div className="flex gap-3 rounded-lg border border-warning-border bg-warning-soft/60 p-4 text-sm">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
           <div className="space-y-1">
-            <p className="font-medium text-[var(--color-status-caution)]">
+            <p className="font-medium text-warning">
               Situation bancaire/comptable incomplète
             </p>
             <p className="text-muted-foreground">

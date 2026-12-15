@@ -1,4 +1,5 @@
 ﻿import { headers } from "next/headers";
+import { StatCard } from "@/components/ui/stat-card";
 import { redirect } from "next/navigation";
 import { getLoans } from "@/actions/loan";
 import { Button } from "@/components/ui/button";
@@ -100,52 +101,10 @@ export default async function EmpruntsPage() {
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <Landmark className="h-8 w-8 text-muted-foreground" />
-              <div>
-                <p className="text-2xl font-bold">{fmt(totalCapital)}</p>
-                <p className="text-xs text-muted-foreground">Capital total emprunté</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <TrendingDown className="h-8 w-8 text-destructive/70" />
-              <div>
-                <p className="text-2xl font-bold text-destructive">{fmt(totalRemaining)}</p>
-                <p className="text-xs text-muted-foreground">Capital restant dû</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <CheckCircle className="h-8 w-8 text-[var(--color-status-positive)]/70" />
-              <div>
-                <p className="text-2xl font-bold text-[var(--color-status-positive)]">{fmt(totalCapital - totalRemaining)}</p>
-                <p className="text-xs text-muted-foreground">Capital remboursé</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <CalendarCheck className="h-8 w-8 text-blue-600 dark:text-blue-400/70" />
-              <div>
-                <p className="text-2xl font-bold text-blue-600 dark:text-blue-400">
-                  {fmt(totalMonthly)}
-                </p>
-                <p className="text-xs text-muted-foreground">Échéance mensuelle totale</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <StatCard label="Capital total emprunté" value={fmt(totalCapital)} icon={Landmark} tone="neutral" />
+        <StatCard label="Capital restant dû" value={fmt(totalRemaining)} icon={TrendingDown} tone="danger" valueTone="danger" />
+        <StatCard label="Capital remboursé" value={fmt(totalCapital - totalRemaining)} icon={CheckCircle} tone="success" valueTone="success" />
+        <StatCard label="Échéance mensuelle totale" value={fmt(totalMonthly)} icon={CalendarCheck} tone="info" valueTone="info" />
       </div>
       {/* Tableau récapitulatif encours par banque */}
       {sortedLenders.length > 1 && (
@@ -180,7 +139,7 @@ export default async function EmpruntsPage() {
                       <td className="py-2.5 px-4 text-right tabular-nums">{lenderLoans.length}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{fmt(gCapital)}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums text-destructive font-semibold">{fmt(gRemaining)}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-status-positive)]">{fmt(gPaid)}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-success">{fmt(gPaid)}</td>
                       <td className="py-2.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">
@@ -199,7 +158,7 @@ export default async function EmpruntsPage() {
                   <td className="py-2.5 px-4 text-right tabular-nums">{loans.length}</td>
                   <td className="py-2.5 px-4 text-right tabular-nums">{fmt(totalCapital)}</td>
                   <td className="py-2.5 px-4 text-right tabular-nums text-destructive">{fmt(totalRemaining)}</td>
-                  <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-status-positive)]">{fmt(totalCapital - totalRemaining)}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums text-success">{fmt(totalCapital - totalRemaining)}</td>
                   <td className="py-2.5 px-4 text-right">
                     <div className="flex items-center justify-end gap-2">
                       <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">

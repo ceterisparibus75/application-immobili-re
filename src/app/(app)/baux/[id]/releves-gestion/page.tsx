@@ -295,7 +295,7 @@ export default async function RelevesGestionPage({
                           variant={
                             STATUS_VARIANTS[stmt.status] ?? "outline"
                           }
-                          className="text-[11px]"
+                          className="text-xs"
                         >
                           {STATUS_LABELS[stmt.status] ?? stmt.status}
                         </Badge>
@@ -307,7 +307,7 @@ export default async function RelevesGestionPage({
                               VERIFICATION_VARIANTS[stmt.verificationStatus] ??
                               "outline"
                             }
-                            className="text-[11px]"
+                            className="text-xs"
                           >
                             {VERIFICATION_LABELS[stmt.verificationStatus] ??
                               stmt.verificationStatus}

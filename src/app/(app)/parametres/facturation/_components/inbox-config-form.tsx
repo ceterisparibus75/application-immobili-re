@@ -174,7 +174,7 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
                     onClick={handleCopyEmail}
                   >
                     {copiedEmail ? (
-                      <Check className="h-4 w-4 text-[var(--color-status-positive)]" />
+                      <Check className="h-4 w-4 text-success" />
                     ) : (
                       <Copy className="h-4 w-4" />
                     )}
@@ -201,7 +201,7 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
                   aria-label={isActive ? "Désactiver la réception" : "Activer la réception"}
                 >
                   {isActive ? (
-                    <ToggleRight className="h-8 w-8 text-[var(--color-status-positive)]" />
+                    <ToggleRight className="h-8 w-8 text-success" />
                   ) : (
                     <ToggleLeft className="h-8 w-8 text-muted-foreground" />
                   )}
@@ -297,8 +297,8 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
           </CardHeader>
           <CardContent className="space-y-4">
             {rawSecret && (
-              <div className="rounded-lg bg-[var(--color-status-caution-bg)] border border-[var(--color-status-caution)]/30 p-3 space-y-2">
-                <p className="text-sm font-medium text-[var(--color-status-caution)] flex items-center gap-2">
+              <div className="rounded-lg bg-warning-soft border border-warning-border p-3 space-y-2">
+                <p className="text-sm font-medium text-warning flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   Nouveau secret — à sauvegarder maintenant
                 </p>
@@ -324,7 +324,7 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
                     onClick={handleCopySecret}
                   >
                     {copiedSecret ? (
-                      <Check className="h-4 w-4 text-[var(--color-status-positive)]" />
+                      <Check className="h-4 w-4 text-success" />
                     ) : (
                       <Copy className="h-4 w-4" />
                     )}
@@ -353,7 +353,7 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-[var(--color-status-caution)]" />
+              <AlertTriangle className="h-5 w-5 text-warning" />
               Régénérer le secret webhook
             </DialogTitle>
             <DialogDescription>
@@ -372,7 +372,7 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
             <Button
               onClick={handleRegenerateSecret}
               disabled={regenerating}
-              className="gap-1.5 bg-[var(--color-status-caution)] hover:bg-[var(--color-status-caution)]/90 text-white"
+              className="gap-1.5 bg-warning hover:bg-warning/90 text-warning-foreground"
             >
               {regenerating && <Loader2 className="h-4 w-4 animate-spin" />}
               Oui, régénérer

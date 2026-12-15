@@ -18,11 +18,11 @@ function getStrength(password: string): number {
 const LABELS = ["", "Très faible", "Faible", "Moyen", "Fort", "Très fort"];
 const COLORS = [
   "",
-  "bg-[var(--color-status-negative)]",
-  "bg-[var(--color-status-caution)]",
-  "bg-[var(--color-status-caution)]",
+  "bg-danger",
+  "bg-warning",
+  "bg-warning",
   "bg-[var(--color-brand-blue)]",
-  "bg-[var(--color-status-positive)]",
+  "bg-success",
 ];
 
 export function PasswordStrength({ password }: PasswordStrengthProps) {
@@ -47,7 +47,7 @@ export function PasswordStrength({ password }: PasswordStrengthProps) {
             ? "text-destructive"
             : strength < 5
               ? "text-muted-foreground"
-              : "text-[var(--color-status-positive)]"
+              : "text-success"
         }`}
       >
         {LABELS[strength]}

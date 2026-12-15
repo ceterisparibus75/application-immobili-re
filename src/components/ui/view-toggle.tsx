@@ -68,7 +68,7 @@ export function DensityToggle({ density, onDensityChange }: DensityToggleProps) 
           variant="ghost"
           size="sm"
           className={cn(
-            "h-7 px-2 text-[10px]",
+            "h-7 px-2 text-xs",
             density === opt.value ? "bg-background shadow-sm font-medium" : "text-muted-foreground hover:text-foreground"
           )}
           onClick={() => onDensityChange(opt.value)}

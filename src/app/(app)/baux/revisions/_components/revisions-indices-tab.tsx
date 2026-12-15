@@ -11,10 +11,10 @@ import type { IndexationRow } from "@/lib/indexation-dashboard";
  * indice utilisé par les baux (ex-page /indices, fusionnée le 15/12/2026).
  */
 const INDEX_INFO: Record<string, { name: string; color: string }> = {
-  IRL: { name: "Indice de Référence des Loyers", color: "text-blue-600" },
-  ILC: { name: "Indice des Loyers Commerciaux", color: "text-emerald-600" },
-  ILAT: { name: "Indice des Loyers des Activités Tertiaires", color: "text-violet-600" },
-  ICC: { name: "Indice du Coût de la Construction", color: "text-amber-600" },
+  IRL: { name: "Indice de Référence des Loyers", color: "text-info" },
+  ILC: { name: "Indice des Loyers Commerciaux", color: "text-success" },
+  ILAT: { name: "Indice des Loyers des Activités Tertiaires", color: "text-highlight" },
+  ICC: { name: "Indice du Coût de la Construction", color: "text-warning" },
 };
 
 export type IndexHistoryRow = { quarter: number; year: number; value: number; releasedAt: Date | null };
@@ -26,7 +26,7 @@ function evolution(current: IndexHistoryRow, previous: IndexHistoryRow | undefin
 function EvolutionText({ value, suffix }: { value: number | null; suffix: string }) {
   if (value === null) return null;
   return (
-    <span className={value >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}>
+    <span className={value >= 0 ? "text-success" : "text-danger"}>
       {value >= 0 ? "+" : ""}
       {value.toFixed(2)} %{suffix}
     </span>
@@ -79,7 +79,7 @@ export function RevisionsIndicesTab({
                         <TrendingUp className={`h-4 w-4 ${info?.color ?? "text-primary"}`} />
                         {type}
                       </CardTitle>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-xs">
                         {leaseCount > 1 ? `${leaseCount} baux` : "1 bail"}
                       </Badge>
                     </div>
@@ -99,17 +99,17 @@ export function RevisionsIndicesTab({
                           <p className="font-semibold">
                             <EvolutionText value={evolution(latest, history[4])} suffix=" sur un an" />
                           </p>
-                          <p className="text-[11px]">
+                          <p className="text-xs">
                             <EvolutionText value={evolution(latest, history[1])} suffix=" sur un trimestre" />
                           </p>
                         </div>
                         {nextRelease && (
-                          <div className="flex items-center gap-1.5 border-t pt-1 text-[11px] text-muted-foreground">
+                          <div className="flex items-center gap-1.5 border-t pt-1 text-xs text-muted-foreground">
                             <Calendar className="h-3 w-3 shrink-0" />
                             <span>
                               T{nextQuarter} {nextYear} :{" "}
                               {nextRelease.getTime() < now.getTime() ? (
-                                <span className="font-medium text-amber-600">parution attendue (synchronisez)</span>
+                                <span className="font-medium text-warning">parution attendue (synchronisez)</span>
                               ) : (
                                 <>parution estimée ~{formatDate(nextRelease)}</>
                               )}
@@ -142,7 +142,7 @@ export function RevisionsIndicesTab({
                   <CardTitle className="text-base">
                     Historique {type} — {INDEX_INFO[type]?.name ?? type}
                   </CardTitle>
-                  <Badge variant="outline" className="shrink-0 text-[10px] font-normal">
+                  <Badge variant="outline" className="shrink-0 text-xs font-normal">
                     {history.length} trimestres
                   </Badge>
                 </div>

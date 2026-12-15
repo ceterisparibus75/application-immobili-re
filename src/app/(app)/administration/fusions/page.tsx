@@ -118,7 +118,7 @@ function MergeSection({ type }: { type: EntityType }) {
         {message && (
           <div className={`rounded-md p-3 text-sm ${
             message.type === "success"
-              ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]"
+              ? "bg-success-soft text-success"
               : "bg-destructive/10 text-destructive"
           }`}>
             {message.text}
@@ -187,7 +187,7 @@ function MergeSection({ type }: { type: EntityType }) {
               />
             </div>
             {selectedTarget ? (
-              <div className="rounded-md border border-[var(--color-status-positive)]/30 bg-[var(--color-status-positive-bg)] p-3">
+              <div className="rounded-md border border-success-border bg-success-soft p-3">
                 <p className="text-sm font-medium">{displayName(type, selectedTarget)}</p>
                 <button onClick={() => setSelectedTarget(null)} className="text-xs text-muted-foreground hover:underline mt-1">
                   Changer
@@ -214,12 +214,12 @@ function MergeSection({ type }: { type: EntityType }) {
             <div className="flex items-center justify-center gap-3 py-2 text-sm text-muted-foreground">
               <span className="font-medium text-destructive">{displayName(type, selectedSource)}</span>
               <ArrowRight className="h-4 w-4 shrink-0" />
-              <span className="font-medium text-[var(--color-status-positive)]">{displayName(type, selectedTarget)}</span>
+              <span className="font-medium text-success">{displayName(type, selectedTarget)}</span>
             </div>
 
-            <div className="rounded-md border border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)] p-3 flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 text-[var(--color-status-caution)] shrink-0 mt-0.5" />
-              <p className="text-xs text-[var(--color-status-caution)]">
+            <div className="rounded-md border border-warning-border bg-warning-soft p-3 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
+              <p className="text-xs text-warning">
                 Toutes les données liées (baux, lots, factures, documents...) seront transférées vers la cible. L'entité source sera définitivement supprimée.
               </p>
             </div>

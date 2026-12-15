@@ -152,7 +152,7 @@ export function BatchEvaluationClient({
 
       {/* === Immeubles === */}
       <TabsContent value="buildings">
-        <Card className="border-0 shadow-brand bg-white rounded-xl">
+        <Card className="border-0 shadow-brand bg-card rounded-xl">
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
             <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">
               Sélectionnez les immeubles à évaluer
@@ -199,7 +199,7 @@ export function BatchEvaluationClient({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold">{b.name}</span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {BUILDING_TYPE_LABELS[b.buildingType] ?? b.buildingType}
                         </Badge>
                       </div>
@@ -210,7 +210,7 @@ export function BatchEvaluationClient({
               </div>
             )}
             {isPending && (
-              <div className="mt-4 p-4 bg-blue-50 rounded-lg text-center">
+              <div className="mt-4 p-4 bg-info-soft rounded-lg text-center">
                 <Loader2 className="mx-auto h-6 w-6 animate-spin text-[var(--color-brand-blue)]" />
                 <p className="mt-2 text-sm text-[var(--color-brand-deep)]">
                   Analyse IA en cours pour {selectedBuildings.size} immeuble(s)... Cela peut prendre quelques minutes.
@@ -223,7 +223,7 @@ export function BatchEvaluationClient({
 
       {/* === Baux === */}
       <TabsContent value="leases">
-        <Card className="border-0 shadow-brand bg-white rounded-xl">
+        <Card className="border-0 shadow-brand bg-card rounded-xl">
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
             <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">
               Sélectionnez les baux à évaluer
@@ -270,7 +270,7 @@ export function BatchEvaluationClient({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold">{l.tenantName}</span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {LEASE_TYPE_SHORT[l.leaseType] ?? l.leaseType}
                         </Badge>
                       </div>
@@ -286,7 +286,7 @@ export function BatchEvaluationClient({
               </div>
             )}
             {isPending && (
-              <div className="mt-4 p-4 bg-blue-50 rounded-lg text-center">
+              <div className="mt-4 p-4 bg-info-soft rounded-lg text-center">
                 <Loader2 className="mx-auto h-6 w-6 animate-spin text-[var(--color-brand-blue)]" />
                 <p className="mt-2 text-sm text-[var(--color-brand-deep)]">
                   Analyse IA en cours pour {selectedLeases.size} bail(baux)... Cela peut prendre quelques minutes.

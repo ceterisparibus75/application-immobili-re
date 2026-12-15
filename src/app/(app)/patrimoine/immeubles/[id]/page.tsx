@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Separator } from "@/components/ui/separator";
 import {
   Bot,
@@ -162,7 +163,7 @@ export default async function ImmeubleDetailPage({
           {expiringDiagnostics.map((d) => (
             <div
               key={d.id}
-              className="flex items-center gap-2 rounded-md bg-yellow-50 px-4 py-2 text-sm text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-400"
+              className="flex items-center gap-2 rounded-md bg-warning-soft px-4 py-2 text-sm text-warning"
             >
               <CalendarClock className="h-4 w-4 shrink-0" />
               <span>
@@ -185,7 +186,7 @@ export default async function ImmeubleDetailPage({
           label="Diagnostics"
           value={building._count.diagnostics}
           icon={CheckCircle2}
-          alert={expiredDiagnostics.length > 0}
+          tone={expiredDiagnostics.length > 0 ? "danger" : "primary"}
         />
         <StatCard
           label="Interventions"
@@ -251,13 +252,13 @@ export default async function ImmeubleDetailPage({
               const expert = v.expertReports?.[0];
               if (expert) {
                 return (
-                  <div className="text-[11px] text-muted-foreground -mt-2">
+                  <div className="text-xs text-muted-foreground -mt-2">
                     Expertise {expert.expertName} du {new Date(expert.reportDate).toLocaleDateString("fr-FR")}
                   </div>
                 );
               }
               return (
-                <div className="text-[11px] text-muted-foreground -mt-2">
+                <div className="text-xs text-muted-foreground -mt-2">
                   Estimation IA du {new Date(v.valuationDate).toLocaleDateString("fr-FR")}
                 </div>
               );
@@ -335,7 +336,7 @@ export default async function ImmeubleDetailPage({
           ) : (
             <div>
               {/* En-tête du tableau (desktop) */}
-              <div className="hidden md:grid md:grid-cols-[1fr_80px_80px_100px_150px_28px] gap-3 items-center px-4 py-2.5 border-b bg-muted/40 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="hidden md:grid md:grid-cols-[1fr_80px_80px_100px_150px_28px] gap-3 items-center px-4 py-2.5 border-b bg-muted/40 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <span>Lot</span>
                 <span className="text-right">Surface</span>
                 <span className="text-center">Étage</span>
@@ -366,7 +367,7 @@ export default async function ImmeubleDetailPage({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-nowrap">
                             <span className="text-sm font-semibold whitespace-nowrap">Lot {lot.number}</span>
-                            <span className="text-[11px] text-muted-foreground px-1.5 py-0.5 rounded bg-muted whitespace-nowrap">{LOT_TYPE_LABELS[lot.lotType]}</span>
+                            <span className="text-xs text-muted-foreground px-1.5 py-0.5 rounded bg-muted whitespace-nowrap">{LOT_TYPE_LABELS[lot.lotType]}</span>
                           </div>
                           {tenantName ? (
                             <div className="flex items-center gap-1.5 mt-0.5">
@@ -385,7 +386,7 @@ export default async function ImmeubleDetailPage({
                         {lot.floor ? `Ét. ${lot.floor}` : "RDC"}
                       </span>
                       <div className="flex justify-center">
-                        <Badge variant={LOT_STATUS_VARIANTS[lot.status]} className="text-[11px]">
+                        <Badge variant={LOT_STATUS_VARIANTS[lot.status]} className="text-xs">
                           {LOT_STATUS_LABELS[lot.status]}
                         </Badge>
                       </div>
@@ -406,7 +407,7 @@ export default async function ImmeubleDetailPage({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-semibold">Lot {lot.number}</span>
-                            <span className="text-[11px] text-muted-foreground px-1.5 py-0.5 rounded bg-muted">{LOT_TYPE_LABELS[lot.lotType]}</span>
+                            <span className="text-xs text-muted-foreground px-1.5 py-0.5 rounded bg-muted">{LOT_TYPE_LABELS[lot.lotType]}</span>
                           </div>
                           <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground">
                             {tenantName && <span className="truncate max-w-[150px]">{tenantName}</span>}
@@ -417,7 +418,7 @@ export default async function ImmeubleDetailPage({
                       </div>
                       <div className="flex items-center gap-2 shrink-0 ml-2">
                         <div className="text-right">
-                          <Badge variant={LOT_STATUS_VARIANTS[lot.status]} className="text-[11px]">
+                          <Badge variant={LOT_STATUS_VARIANTS[lot.status]} className="text-xs">
                             {LOT_STATUS_LABELS[lot.status]}
                           </Badge>
                           {activeLease?.currentRentHT && (
@@ -642,36 +643,6 @@ export default async function ImmeubleDetailPage({
         </CardContent>
       </Card>
     </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  alert,
-}: {
-  label: string;
-  value: number;
-  icon: React.ComponentType<{ className?: string }>;
-  alert?: boolean;
-}) {
-  return (
-    <Card>
-      <CardContent className="flex items-center gap-4 p-4">
-        <div
-          className={`rounded-lg p-2 ${alert ? "bg-destructive/10" : "bg-primary/10"}`}
-        >
-          <Icon
-            className={`h-5 w-5 ${alert ? "text-destructive" : "text-primary"}`}
-          />
-        </div>
-        <div>
-          <p className="text-2xl font-bold">{value}</p>
-          <p className="text-xs text-muted-foreground">{label}</p>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
