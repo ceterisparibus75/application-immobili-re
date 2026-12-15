@@ -30,10 +30,10 @@ export function FailedDeliverySection({ items }: { items: FailedInvoiceDeliveryI
   if (items.length === 0) return null;
 
   return (
-    <Card className="border-[var(--color-status-negative)]/25 bg-[var(--color-status-negative-bg)]/40">
+    <Card className="border-danger-border bg-danger-soft/40">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <AlertOctagon className="h-5 w-5 text-[var(--color-status-negative)]" />
+          <AlertOctagon className="h-5 w-5 text-danger" />
           Emails non délivrés ({items.length})
         </CardTitle>
         <p className="text-sm text-muted-foreground">

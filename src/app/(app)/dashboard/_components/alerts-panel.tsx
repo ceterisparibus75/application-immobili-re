@@ -9,23 +9,23 @@ import type { DashboardAlert } from "@/actions/dashboard";
 const alertConfig = {
   danger: {
     icon: AlertTriangle,
-    bgColor: "bg-[var(--color-status-negative-bg)]",
-    borderColor: "border-[var(--color-status-negative)]/30",
-    iconColor: "text-[var(--color-status-negative)]",
+    bgColor: "bg-danger-soft",
+    borderColor: "border-danger-border",
+    iconColor: "text-danger",
     badgeVariant: "destructive" as const,
   },
   warning: {
     icon: AlertCircle,
-    bgColor: "bg-[var(--color-status-caution-bg)]",
-    borderColor: "border-[var(--color-status-caution)]/30",
-    iconColor: "text-[var(--color-status-caution)]",
+    bgColor: "bg-warning-soft",
+    borderColor: "border-warning-border",
+    iconColor: "text-warning",
     badgeVariant: "outline" as const,
   },
   info: {
     icon: Info,
-    bgColor: "bg-blue-50 dark:bg-blue-950/30",
-    borderColor: "border-blue-200 dark:border-blue-800",
-    iconColor: "text-blue-600 dark:text-blue-400",
+    bgColor: "bg-info-soft",
+    borderColor: "border-info-border",
+    iconColor: "text-info",
     badgeVariant: "secondary" as const,
   },
 } as const;
@@ -64,7 +64,7 @@ export function AlertsPanel({ alerts }: AlertsPanelProps) {
             </Badge>
           )}
           {warningCount > 0 && (
-            <Badge variant="outline" className="gap-1 border-[var(--color-status-caution)]/30 text-[var(--color-status-caution)]">
+            <Badge variant="outline" className="gap-1 border-warning-border text-warning">
               <AlertCircle className="h-3 w-3" />
               {warningCount}
             </Badge>

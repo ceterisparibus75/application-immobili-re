@@ -21,7 +21,7 @@ const NEXT_ACTIONS = [
 
 export function ContactsEmptyState({ syncAction }: { syncAction: ReactNode }) {
   return (
-    <Card className="border-0 bg-white shadow-brand">
+    <Card className="border-0 bg-card shadow-brand">
       <CardContent className="py-12">
         <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
           <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-[var(--color-brand-light)]">

@@ -138,7 +138,7 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                   </div>
                 ))}
                 {remainingTant > 0 && (
-                  <p className="text-xs text-amber-600 text-center pt-2">
+                  <p className="text-xs text-warning text-center pt-2">
                     {remainingTant} tantièmes non attribués ({((remainingTant / copro.totalTantiemes) * 100).toFixed(1)}%)
                   </p>
                 )}

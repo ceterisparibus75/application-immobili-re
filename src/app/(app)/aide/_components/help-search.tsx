@@ -42,7 +42,7 @@ export function HelpSearch({ guides, faqs }: { guides: SearchableGuide[]; faqs: 
     return (
       <>
         {text.slice(0, idx)}
-        <mark className="bg-yellow-100 dark:bg-yellow-900/40 rounded px-0.5 not-italic font-inherit">
+        <mark className="bg-warning-soft rounded px-0.5 not-italic font-inherit">
           {text.slice(idx, idx + q.length)}
         </mark>
         {text.slice(idx + q.length)}
@@ -130,7 +130,7 @@ export function HelpSearch({ guides, faqs }: { guides: SearchableGuide[]; faqs: 
                   {matchingFaqs.map((f) => (
                     <div key={f.q} className="p-2.5 rounded-lg">
                       <p className="text-sm font-medium flex items-start gap-2">
-                        <HelpCircle className="h-4 w-4 mt-0.5 text-amber-500 shrink-0" />
+                        <HelpCircle className="h-4 w-4 mt-0.5 text-warning shrink-0" />
                         <span>{highlight(f.q)}</span>
                       </p>
                       <p className="text-xs text-muted-foreground mt-1.5 ml-6 line-clamp-2">{f.a}</p>

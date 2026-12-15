@@ -11,10 +11,10 @@ import type { IndexationRow } from "@/lib/indexation-dashboard";
  * indice utilisé par les baux (ex-page /indices, fusionnée le 15/12/2026).
  */
 const INDEX_INFO: Record<string, { name: string; color: string }> = {
-  IRL: { name: "Indice de Référence des Loyers", color: "text-blue-600" },
-  ILC: { name: "Indice des Loyers Commerciaux", color: "text-emerald-600" },
-  ILAT: { name: "Indice des Loyers des Activités Tertiaires", color: "text-violet-600" },
-  ICC: { name: "Indice du Coût de la Construction", color: "text-amber-600" },
+  IRL: { name: "Indice de Référence des Loyers", color: "text-info" },
+  ILC: { name: "Indice des Loyers Commerciaux", color: "text-success" },
+  ILAT: { name: "Indice des Loyers des Activités Tertiaires", color: "text-highlight" },
+  ICC: { name: "Indice du Coût de la Construction", color: "text-warning" },
 };
 
 export type IndexHistoryRow = { quarter: number; year: number; value: number; releasedAt: Date | null };
@@ -26,7 +26,7 @@ function evolution(current: IndexHistoryRow, previous: IndexHistoryRow | undefin
 function EvolutionText({ value, suffix }: { value: number | null; suffix: string }) {
   if (value === null) return null;
   return (
-    <span className={value >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}>
+    <span className={value >= 0 ? "text-success" : "text-danger"}>
       {value >= 0 ? "+" : ""}
       {value.toFixed(2)} %{suffix}
     </span>
@@ -109,7 +109,7 @@ export function RevisionsIndicesTab({
                             <span>
                               T{nextQuarter} {nextYear} :{" "}
                               {nextRelease.getTime() < now.getTime() ? (
-                                <span className="font-medium text-amber-600">parution attendue (synchronisez)</span>
+                                <span className="font-medium text-warning">parution attendue (synchronisez)</span>
                               ) : (
                                 <>parution estimée ~{formatDate(nextRelease)}</>
                               )}

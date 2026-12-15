@@ -90,7 +90,7 @@ export function TwoFactorSection({ twoFactorEnabled: initialEnabled, twoFactorRe
       <CardHeader>
         <div className="flex items-center gap-2">
           {enabled ? (
-            <ShieldCheck className="h-5 w-5 text-[var(--color-status-positive)]" />
+            <ShieldCheck className="h-5 w-5 text-success" />
           ) : (
             <ShieldX className="h-5 w-5 text-muted-foreground" />
           )}
@@ -107,9 +107,9 @@ export function TwoFactorSection({ twoFactorEnabled: initialEnabled, twoFactorRe
       </CardHeader>
       <CardContent className="space-y-4">
         {twoFactorRequired && (
-          <div className="flex items-start gap-3 rounded-md border border-blue-200 bg-blue-50 p-4">
-            <Info className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
-            <p className="text-sm text-blue-800">
+          <div className="flex items-start gap-3 rounded-md border border-info-border bg-info-soft p-4">
+            <Info className="h-4 w-4 text-info mt-0.5 shrink-0" />
+            <p className="text-sm text-info">
               L&apos;authentification à deux facteurs est obligatoire pour votre offre Enterprise.
               {!enabled && " Veuillez l'activer pour continuer à utiliser l'application."}
             </p>
@@ -190,16 +190,16 @@ export function TwoFactorSection({ twoFactorEnabled: initialEnabled, twoFactorRe
 
         {step === "recovery-codes" && (
           <div className="space-y-4">
-            <div className="rounded-md bg-[var(--color-status-caution-bg)] border border-[var(--color-status-caution)]/30 p-4">
-              <p className="text-sm font-semibold text-[var(--color-status-caution)] mb-2">
+            <div className="rounded-md bg-warning-soft border border-warning-border p-4">
+              <p className="text-sm font-semibold text-warning mb-2">
                 Sauvegardez ces codes de récupération
               </p>
-              <p className="text-xs text-[var(--color-status-caution)] mb-3">
+              <p className="text-xs text-warning mb-3">
                 Chaque code ne peut être utilisé qu’une seule fois. Conservez-les dans un endroit sûr (gestionnaire de mots de passe, papier sous clef...).
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {recoveryCodes.map((code, i) => (
-                  <code key={i} className="bg-white border rounded px-2 py-1 text-sm font-mono text-center">
+                  <code key={i} className="bg-card border rounded px-2 py-1 text-sm font-mono text-center">
                     {code}
                   </code>
                 ))}

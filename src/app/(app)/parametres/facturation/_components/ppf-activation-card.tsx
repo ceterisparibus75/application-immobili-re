@@ -136,7 +136,7 @@ export function PPFActivationCard({
           </div>
           <div className="flex flex-col items-end gap-1.5 shrink-0">
             {isRegistered ? (
-              <Badge className="gap-1 bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)] border-[var(--color-status-positive)]/20 hover:bg-[var(--color-status-positive-bg)]">
+              <Badge className="gap-1 bg-success-soft text-success border-success-border hover:bg-success-soft">
                 <CheckCircle2 className="h-3 w-3" />
                 {isMandataireMode ? "Déclarée" : "Inscrite PPF"}
               </Badge>
@@ -149,7 +149,7 @@ export function PPFActivationCard({
               <Badge
                 className={
                   paConnected
-                    ? "gap-1 bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-50 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800"
+                    ? "gap-1 bg-info-soft text-info border-info-border hover:bg-info-soft"
                     : "gap-1 text-muted-foreground"
                 }
                 variant={paConnected ? undefined : "outline"}
@@ -164,9 +164,9 @@ export function PPFActivationCard({
 
       <CardContent className="space-y-4">
         {!isConfigured && (
-          <div className="flex items-start gap-2 rounded-lg bg-[var(--color-status-caution-bg)] border border-[var(--color-status-caution)]/30 p-3">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-status-caution)]" />
-            <p className="text-sm text-[var(--color-status-caution)]">
+          <div className="flex items-start gap-2 rounded-lg bg-warning-soft border border-warning-border p-3">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-warning" />
+            <p className="text-sm text-warning">
               La facturation électronique n&apos;est pas encore configurée sur ce serveur.
               Renseignez{" "}
               <code className="font-mono text-xs">PA_API_BASE_URL</code> et les credentials PA
@@ -177,13 +177,13 @@ export function PPFActivationCard({
 
         {/* Bandeau Mode SC mandataire */}
         {isMandataireMode && (
-          <div className="flex items-start gap-2 rounded-lg bg-blue-50 border border-blue-200 p-3 dark:bg-blue-950 dark:border-blue-800">
-            <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+          <div className="flex items-start gap-2 rounded-lg bg-info-soft border border-info-border p-3">
+            <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-info" />
             <div className="space-y-1">
-              <p className="text-sm font-medium text-blue-800 dark:text-blue-200">
+              <p className="text-sm font-medium text-info">
                 Mode Solution Compatible (SC) — Mandataire centralisé
               </p>
-              <p className="text-xs text-blue-700 dark:text-blue-300">
+              <p className="text-xs text-info">
                 MyGestia détient un contrat unique avec votre Plateforme Agréée qui couvre l&apos;ensemble
                 de vos sociétés clientes. Aucune démarche contractuelle n&apos;est nécessaire
                 pour chaque société — il suffit de la déclarer ci-dessous.
@@ -201,7 +201,7 @@ export function PPFActivationCard({
                 Connexion à SUPER PDP
               </p>
               {paConnected && (
-                <Badge className="gap-1 bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)] border-[var(--color-status-positive)]/20">
+                <Badge className="gap-1 bg-success-soft text-success border-success-border">
                   <CheckCircle2 className="h-3 w-3" />
                   Connecté
                 </Badge>
@@ -245,7 +245,7 @@ export function PPFActivationCard({
                   </a>
                 </Button>
                 {!hasSiret && (
-                  <p className="text-xs text-[var(--color-status-caution)]">
+                  <p className="text-xs text-warning">
                     SIRET requis pour connecter à SUPER PDP.
                   </p>
                 )}
@@ -263,7 +263,7 @@ export function PPFActivationCard({
                   <Building2 className="h-3.5 w-3.5" />
                   {isMandataireMode ? "Déclarée auprès de la PA" : "Annuaire PPF"}
                 </span>
-                <span className="text-xs font-medium text-[var(--color-status-positive)]">
+                <span className="text-xs font-medium text-success">
                   {isMandataireMode ? "Active" : "Inscrite"}
                 </span>
               </div>
@@ -302,29 +302,29 @@ export function PPFActivationCard({
           <>
             <ul className="space-y-1.5 text-sm text-muted-foreground">
               <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-status-positive)]" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-success" />
                 Réception automatique des factures fournisseurs depuis l&apos;Annuaire PPF
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-status-positive)]" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-success" />
                 Émission de factures clients au format Factur-X directement depuis MyGestia
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-status-positive)]" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-success" />
                 Conformité obligatoire dès septembre 2026 — inclus dans votre abonnement
               </li>
               {isMandataireMode && (
                 <li className="flex items-start gap-2">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-status-positive)]" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-success" />
                   Aucun contrat PA à signer par société — couvert par le mandat MyGestia
                 </li>
               )}
             </ul>
 
             {!hasSiret && (
-              <div className="flex items-start gap-2 rounded-lg bg-[var(--color-status-caution-bg)] border border-[var(--color-status-caution)]/30 p-3">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-status-caution)]" />
-                <p className="text-sm text-[var(--color-status-caution)]">
+              <div className="flex items-start gap-2 rounded-lg bg-warning-soft border border-warning-border p-3">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-warning" />
+                <p className="text-sm text-warning">
                   Le SIRET de la société est requis pour{" "}
                   {isMandataireMode ? "la déclaration auprès de la PA" : "l'inscription à l'Annuaire PPF"}.
                 </p>

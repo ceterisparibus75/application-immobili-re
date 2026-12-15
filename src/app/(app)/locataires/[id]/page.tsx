@@ -50,9 +50,9 @@ const RISK_LABELS: Record<RiskIndicator, string> = {
 };
 
 const RISK_COLORS: Record<RiskIndicator, { bg: string; text: string; border: string }> = {
-  VERT: { bg: "bg-emerald-50 dark:bg-emerald-950/30", text: "text-emerald-700 dark:text-emerald-400", border: "border-emerald-200 dark:border-emerald-800" },
-  ORANGE: { bg: "bg-amber-50 dark:bg-amber-950/30", text: "text-amber-700 dark:text-amber-400", border: "border-amber-200 dark:border-amber-800" },
-  ROUGE: { bg: "bg-red-50 dark:bg-red-950/30", text: "text-red-700 dark:text-red-400", border: "border-red-200 dark:border-red-800" },
+  VERT: { bg: "bg-success-soft", text: "text-success", border: "border-success-border" },
+  ORANGE: { bg: "bg-warning-soft", text: "text-warning", border: "border-warning-border" },
+  ROUGE: { bg: "bg-danger-soft", text: "text-danger", border: "border-danger-border" },
 };
 
 const LEASE_STATUS_LABELS: Record<LeaseStatus, string> = {
@@ -187,7 +187,7 @@ export default async function LocataireDetailPage({
           {/* Avatar */}
           <div className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-lg font-bold select-none ${
             tenant.entityType === "PERSONNE_MORALE"
-              ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+              ? "bg-info-soft text-info dark:bg-info-soft dark:text-info"
               : "bg-primary/10 text-primary"
           }`}>
             {initials}
@@ -241,17 +241,17 @@ export default async function LocataireDetailPage({
         {/* Solde */}
         <div className={`rounded-xl p-4 border ${
           balance > 0
-            ? "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/20"
+            ? "border-danger-border bg-danger-soft"
             : balance < 0
-              ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20"
+              ? "border-success-border bg-success-soft"
               : "border-border bg-card"
         }`}>
           <div className="flex items-center gap-2 mb-1">
-            <Wallet className={`h-4 w-4 ${balance > 0 ? "text-red-600" : balance < 0 ? "text-emerald-600" : "text-muted-foreground"}`} />
+            <Wallet className={`h-4 w-4 ${balance > 0 ? "text-danger" : balance < 0 ? "text-success" : "text-muted-foreground"}`} />
             <p className="text-xs text-muted-foreground">Solde du compte</p>
           </div>
           <p className={`text-2xl font-bold tabular-nums ${
-            balance > 0 ? "text-red-700 dark:text-red-400" : balance < 0 ? "text-emerald-700 dark:text-emerald-400" : ""
+            balance > 0 ? "text-danger" : balance < 0 ? "text-success" : ""
           }`}>
             {balance > 0 ? "+" : ""}{fmtCurrency(balance)} €
           </p>
@@ -291,14 +291,14 @@ export default async function LocataireDetailPage({
         {/* Factures impayées */}
         <div className={`rounded-xl p-4 border ${
           unpaidCount > 0
-            ? "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20"
+            ? "border-warning-border bg-warning-soft"
             : "border-border bg-card"
         }`}>
           <div className="flex items-center gap-2 mb-1">
-            <AlertTriangle className={`h-4 w-4 ${unpaidCount > 0 ? "text-amber-600" : "text-muted-foreground"}`} />
+            <AlertTriangle className={`h-4 w-4 ${unpaidCount > 0 ? "text-warning" : "text-muted-foreground"}`} />
             <p className="text-xs text-muted-foreground">Factures en cours</p>
           </div>
-          <p className={`text-2xl font-bold tabular-nums ${unpaidCount > 0 ? "text-amber-700 dark:text-amber-400" : ""}`}>
+          <p className={`text-2xl font-bold tabular-nums ${unpaidCount > 0 ? "text-warning" : ""}`}>
             {unpaidCount}
           </p>
           <p className="text-[10px] text-muted-foreground mt-0.5">
@@ -309,17 +309,17 @@ export default async function LocataireDetailPage({
 
       {/* ── Bail actif (bandeau) ───────────────────────────────────── */}
       {activeLease ? (
-        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 p-4">
+        <div className="rounded-xl border border-success-border bg-success-soft/50 p-4">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-100 dark:bg-emerald-900">
-                <FileText className="h-5 w-5 text-emerald-700 dark:text-emerald-300" />
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-success-soft">
+                <FileText className="h-5 w-5 text-success" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-200">
+                <p className="text-sm font-semibold text-success">
                   Bail actif — {activeLease.lot.building.name}, Lot {activeLease.lot.number}
                 </p>
-                <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                <p className="text-xs text-success">
                   Depuis le {fmtDate(activeLease.startDate)}
                   {" · "}
                   {fmtCurrency(leaseRent(activeLease))} € HT/mois
@@ -328,7 +328,7 @@ export default async function LocataireDetailPage({
                 </p>
               </div>
             </div>
-            <Button size="sm" variant="outline" className="gap-1.5 shrink-0 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900" asChild>
+            <Button size="sm" variant="outline" className="gap-1.5 shrink-0 border-success-border text-success hover:bg-success-soft" asChild>
               <Link href={`/baux/${activeLease.id}`}>
                 <ExternalLink className="h-3.5 w-3.5" />
                 Voir le bail
@@ -421,11 +421,11 @@ export default async function LocataireDetailPage({
                       <div className="flex items-center gap-3 min-w-0">
                         <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                           lease.status === "EN_COURS"
-                            ? "bg-emerald-100 dark:bg-emerald-900"
+                            ? "bg-success-soft"
                             : "bg-muted"
                         }`}>
                           <FileText className={`h-4 w-4 ${
-                            lease.status === "EN_COURS" ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground"
+                            lease.status === "EN_COURS" ? "text-success" : "text-muted-foreground"
                           }`} />
                         </div>
                         <div className="min-w-0">
@@ -647,7 +647,7 @@ export default async function LocataireDetailPage({
                 <>
                   <div className="flex items-center gap-2">
                     {tenant.portalAccess.isActive ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400 dark:border-emerald-800">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full bg-success-soft text-success border border-success-border">
                         <ShieldCheck className="h-3 w-3" />
                         Accès actif
                       </span>

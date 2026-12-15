@@ -54,11 +54,11 @@ const LEASE_STATUS_LABELS: Record<LeaseStatus, string> = {
 };
 
 const LEASE_STATUS_COLORS: Record<LeaseStatus, string> = {
-  EN_COURS: "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]",
+  EN_COURS: "bg-success-soft text-success",
   RESILIE: "bg-muted text-muted-foreground",
-  RENOUVELE: "bg-blue-500/10 text-blue-700 dark:text-blue-400",
-  EN_NEGOCIATION: "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
-  CONTENTIEUX: "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]",
+  RENOUVELE: "bg-info/10 text-info",
+  EN_NEGOCIATION: "bg-warning-soft text-warning",
+  CONTENTIEUX: "bg-danger-soft text-danger",
 };
 
 const LEASE_TYPE_LABELS: Record<LeaseType, string> = {
@@ -78,9 +78,9 @@ const DESTINATION_LABELS: Record<LeaseDestination, string> = {
 };
 
 const LOAN_STATUS_LABELS: Record<LoanStatus, { label: string; color: string }> = {
-  EN_COURS: { label: "En cours", color: "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" },
+  EN_COURS: { label: "En cours", color: "bg-success-soft text-success" },
   TERMINE: { label: "Terminé", color: "bg-muted text-muted-foreground" },
-  REMBOURSE_ANTICIPE: { label: "Remboursé", color: "bg-blue-500/10 text-blue-700 dark:text-blue-400" },
+  REMBOURSE_ANTICIPE: { label: "Remboursé", color: "bg-info/10 text-info" },
 };
 
 const LOAN_TYPE_LABELS: Record<string, string> = {
@@ -164,11 +164,11 @@ export default async function ProprietaireDashboardPage({
           <p className="text-2xl font-semibold tabular-nums text-[var(--color-brand-deep)]">{fmt(data.kpis.currentMonthRevenue)}</p>
           <div className="flex items-center gap-1.5 mt-1.5">
             {data.kpis.revenueChange >= 0 ? (
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--color-status-positive)] bg-[var(--color-status-positive-bg)] px-1.5 py-0.5 rounded-full">
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-success bg-success-soft px-1.5 py-0.5 rounded-full">
                 <ArrowUp className="h-3 w-3" />+{data.kpis.revenueChange}%
               </span>
             ) : (
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--color-status-negative)] bg-[var(--color-status-negative-bg)] px-1.5 py-0.5 rounded-full">
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-danger bg-danger-soft px-1.5 py-0.5 rounded-full">
                 <ArrowDown className="h-3 w-3" />{data.kpis.revenueChange}%
               </span>
             )}
@@ -184,7 +184,7 @@ export default async function ProprietaireDashboardPage({
         </div>
         <div className="bg-card rounded-xl p-5 shadow-brand">
           <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide mb-2">Impayés</p>
-          <p className={"text-2xl font-semibold tabular-nums " + (data.kpis.totalOverdueAmount > 0 ? "text-[var(--color-status-negative)]" : "text-[var(--color-brand-deep)]")}>{fmt(data.kpis.totalOverdueAmount)}</p>
+          <p className={"text-2xl font-semibold tabular-nums " + (data.kpis.totalOverdueAmount > 0 ? "text-danger" : "text-[var(--color-brand-deep)]")}>{fmt(data.kpis.totalOverdueAmount)}</p>
           <p className="text-[10px] text-muted-foreground mt-1">en attente de règlement</p>
         </div>
         <div className="bg-card rounded-xl p-5 shadow-brand">
@@ -195,7 +195,7 @@ export default async function ProprietaireDashboardPage({
             {data.kpis.grossYield !== null ? `${data.kpis.grossYield.toFixed(1).replace(".", ",")} %` : fmt(data.kpis.availableCash)}
           </p>
           {data.kpis.expiringLeaseCount > 0 ? (
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--color-status-caution)] bg-[var(--color-status-caution-bg)] px-1.5 py-0.5 rounded-full mt-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-warning bg-warning-soft px-1.5 py-0.5 rounded-full mt-1.5">
               <Calendar className="h-3 w-3" />
               {data.kpis.expiringLeaseCount} {data.kpis.expiringLeaseCount > 1 ? "baux expirant" : "bail expirant"} sous 90j
             </span>
@@ -210,8 +210,8 @@ export default async function ProprietaireDashboardPage({
         <Card className="border-0 shadow-brand bg-card rounded-xl overflow-hidden">
           <CardHeader className="pb-3">
             <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-status-positive-bg)]">
-                <TrendingUp className="h-4 w-4 text-[var(--color-status-positive)]" />
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-success-soft">
+                <TrendingUp className="h-4 w-4 text-success" />
               </div>
               <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">Performance par société</CardTitle>
             </div>
@@ -239,7 +239,7 @@ export default async function ProprietaireDashboardPage({
                         </div>
                       </td>
                       <td className="py-3 px-4 text-right tabular-nums font-semibold text-[var(--color-brand-deep)]">{fmt(s.currentMonthRevenue)}</td>
-                      <td className={`py-3 px-4 text-right tabular-nums font-semibold ${s.cashBalance < 0 ? "text-[var(--color-status-negative)]" : "text-[var(--color-brand-deep)]"}`}>{fmt(s.cashBalance)}</td>
+                      <td className={`py-3 px-4 text-right tabular-nums font-semibold ${s.cashBalance < 0 ? "text-danger" : "text-[var(--color-brand-deep)]"}`}>{fmt(s.cashBalance)}</td>
                       <td className="py-3 px-4 text-center">
                         <span className="font-semibold tabular-nums text-[var(--color-brand-blue)]">{pct(s.occupiedLots, s.lots)}%</span>
                         <span className="text-[10px] text-muted-foreground ml-1">{s.occupiedLots}/{s.lots}</span>
@@ -252,7 +252,7 @@ export default async function ProprietaireDashboardPage({
                     <tr className="bg-muted/30 border-t border-border">
                       <td className="py-3 px-4 font-semibold text-muted-foreground">Total</td>
                       <td className="py-3 px-4 text-right tabular-nums font-bold text-[var(--color-brand-deep)]">{fmt(data.kpis.currentMonthRevenue)}</td>
-                      <td className={`py-3 px-4 text-right tabular-nums font-bold ${data.kpis.availableCash < 0 ? "text-[var(--color-status-negative)]" : "text-[var(--color-brand-deep)]"}`}>{fmt(data.kpis.availableCash)}</td>
+                      <td className={`py-3 px-4 text-right tabular-nums font-bold ${data.kpis.availableCash < 0 ? "text-danger" : "text-[var(--color-brand-deep)]"}`}>{fmt(data.kpis.availableCash)}</td>
                       <td className="py-3 px-4 text-center">
                         <span className="font-bold tabular-nums text-[var(--color-brand-blue)]">{data.kpis.occupancyRate}%</span>
                         <span className="text-[10px] text-muted-foreground ml-1">{data.kpis.occupiedLots}/{data.kpis.totalLots}</span>
@@ -290,7 +290,7 @@ export default async function ProprietaireDashboardPage({
                   </div>
                   <div className="bg-card p-4">
                     <p className="text-xs text-muted-foreground mb-1">Capital restant dû</p>
-                    <p className="text-lg font-semibold tabular-nums text-[var(--color-status-negative)]">{fmt(data.kpis.totalDebt)}</p>
+                    <p className="text-lg font-semibold tabular-nums text-danger">{fmt(data.kpis.totalDebt)}</p>
                   </div>
                   <div className="bg-card p-4">
                     <p className="text-xs text-muted-foreground mb-1">Mensualité totale</p>
@@ -298,17 +298,17 @@ export default async function ProprietaireDashboardPage({
                   </div>
                   <div className="bg-card p-4">
                     <p className="text-xs text-muted-foreground mb-1">Capital amorti — mois</p>
-                    <p className="text-lg font-semibold tabular-nums text-[var(--color-status-positive)]">{fmt(data.kpis.principalAmortizedMonth)}</p>
+                    <p className="text-lg font-semibold tabular-nums text-success">{fmt(data.kpis.principalAmortizedMonth)}</p>
                     <p className="text-[10px] text-muted-foreground mt-0.5">Échéances passées ce mois-ci</p>
                   </div>
                   <div className="bg-card p-4">
                     <p className="text-xs text-muted-foreground mb-1">Capital amorti — YTD</p>
-                    <p className="text-lg font-semibold tabular-nums text-[var(--color-status-positive)]">{fmt(data.kpis.principalAmortizedYTD)}</p>
+                    <p className="text-lg font-semibold tabular-nums text-success">{fmt(data.kpis.principalAmortizedYTD)}</p>
                     <p className="text-[10px] text-muted-foreground mt-0.5">Depuis le 1<sup>er</sup> janvier</p>
                   </div>
                   <div className="bg-card p-4">
                     <p className="text-xs text-muted-foreground mb-1">LTV</p>
-                    <p className={"text-lg font-semibold tabular-nums " + (data.kpis.ltv !== null && data.kpis.ltv > 80 ? "text-[var(--color-status-negative)]" : data.kpis.ltv !== null && data.kpis.ltv > 60 ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-positive)]")}>
+                    <p className={"text-lg font-semibold tabular-nums " + (data.kpis.ltv !== null && data.kpis.ltv > 80 ? "text-danger" : data.kpis.ltv !== null && data.kpis.ltv > 60 ? "text-warning" : "text-success")}>
                       {data.kpis.ltv !== null ? `${data.kpis.ltv}%` : "—"}
                     </p>
                   </div>
@@ -342,11 +342,11 @@ export default async function ProprietaireDashboardPage({
                             <td className="py-3 px-4 text-right tabular-nums text-muted-foreground">{fmt(s.initialLoanCapital)}</td>
                             <td className="py-3 px-4 text-right tabular-nums font-semibold text-[var(--color-brand-deep)]">{fmt(s.totalDebt)}</td>
                             <td className="py-3 px-4 text-right tabular-nums text-muted-foreground">{fmt(s.monthlyLoanPayment)}<span className="text-[10px] text-muted-foreground">/mois</span></td>
-                            <td className="py-3 px-4 text-right tabular-nums text-[var(--color-status-positive)] font-medium">{fmt(s.principalAmortizedMonth)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums text-[var(--color-status-positive)] font-semibold">{fmt(s.principalAmortizedYTD)}</td>
+                            <td className="py-3 px-4 text-right tabular-nums text-success font-medium">{fmt(s.principalAmortizedMonth)}</td>
+                            <td className="py-3 px-4 text-right tabular-nums text-success font-semibold">{fmt(s.principalAmortizedYTD)}</td>
                             <td className="py-3 px-4 text-center">
                               {s.ltv !== null ? (
-                                <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-muted ${s.ltv > 80 ? "text-[var(--color-status-negative)]" : s.ltv > 60 ? "text-[var(--color-status-caution)]" : "text-[var(--color-brand-deep)]"}`}>{s.ltv}%</span>
+                                <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-muted ${s.ltv > 80 ? "text-danger" : s.ltv > 60 ? "text-warning" : "text-[var(--color-brand-deep)]"}`}>{s.ltv}%</span>
                               ) : <span className="text-muted-foreground">—</span>}
                             </td>
                           </tr>
@@ -359,11 +359,11 @@ export default async function ProprietaireDashboardPage({
                             <td className="py-3 px-4 text-right tabular-nums font-bold text-muted-foreground">{fmt(data.kpis.initialLoanCapital)}</td>
                             <td className="py-3 px-4 text-right tabular-nums font-bold text-[var(--color-brand-deep)]">{fmt(data.kpis.totalDebt)}</td>
                             <td className="py-3 px-4 text-right tabular-nums font-bold text-muted-foreground">{fmt(data.kpis.monthlyLoanPayment)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-bold text-[var(--color-status-positive)]">{fmt(data.kpis.principalAmortizedMonth)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-bold text-[var(--color-status-positive)]">{fmt(data.kpis.principalAmortizedYTD)}</td>
+                            <td className="py-3 px-4 text-right tabular-nums font-bold text-success">{fmt(data.kpis.principalAmortizedMonth)}</td>
+                            <td className="py-3 px-4 text-right tabular-nums font-bold text-success">{fmt(data.kpis.principalAmortizedYTD)}</td>
                             <td className="py-3 px-4 text-center">
                               {data.kpis.ltv !== null && (
-                                <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-muted ${data.kpis.ltv > 80 ? "text-[var(--color-status-negative)]" : data.kpis.ltv > 60 ? "text-[var(--color-status-caution)]" : "text-[var(--color-brand-deep)]"}`}>{data.kpis.ltv}%</span>
+                                <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-muted ${data.kpis.ltv > 80 ? "text-danger" : data.kpis.ltv > 60 ? "text-warning" : "text-[var(--color-brand-deep)]"}`}>{data.kpis.ltv}%</span>
                               )}
                             </td>
                           </tr>
@@ -381,8 +381,8 @@ export default async function ProprietaireDashboardPage({
             <Card className="border-0 shadow-brand bg-card rounded-xl">
               <CardHeader className="pb-3">
                 <div className="flex items-center gap-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-status-negative-bg)]">
-                    <Banknote className="h-4 w-4 text-[var(--color-status-negative)]" />
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-danger-soft">
+                    <Banknote className="h-4 w-4 text-danger" />
                   </div>
                   <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">Par établissement</CardTitle>
                 </div>
@@ -396,7 +396,7 @@ export default async function ProprietaireDashboardPage({
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-muted-foreground">Restant dû</span>
-                      <span className="text-sm font-semibold tabular-nums text-[var(--color-status-negative)]">{fmt(ls.remainingBalance)}</span>
+                      <span className="text-sm font-semibold tabular-nums text-danger">{fmt(ls.remainingBalance)}</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-muted-foreground">Mensualité</span>
@@ -499,7 +499,7 @@ export default async function ProprietaireDashboardPage({
                   <span className="text-sm text-[var(--color-brand-deep)]">Lots (occupés / vacants)</span>
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.occupiedLots} / {data.kpis.vacantLots}</span>
-                    <span className={`inline-flex items-center text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.vacantLots === 0 ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : data.kpis.vacantLots <= 2 ? "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]" : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]"}`}>
+                    <span className={`inline-flex items-center text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.vacantLots === 0 ? "bg-success-soft text-success" : data.kpis.vacantLots <= 2 ? "bg-warning-soft text-warning" : "bg-danger-soft text-danger"}`}>
                       {data.kpis.vacantLots === 0 ? "Complet" : `${data.kpis.vacantLots} vacant${data.kpis.vacantLots > 1 ? "s" : ""}`}
                     </span>
                   </div>
@@ -508,7 +508,7 @@ export default async function ProprietaireDashboardPage({
                   <span className="text-sm text-[var(--color-brand-deep)]">Taux d&apos;occupation</span>
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.occupancyRate}%</span>
-                    <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.occupancyRate >= 80 ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : data.kpis.occupancyRate >= 50 ? "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]" : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]"}`}>
+                    <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.occupancyRate >= 80 ? "bg-success-soft text-success" : data.kpis.occupancyRate >= 50 ? "bg-warning-soft text-warning" : "bg-danger-soft text-danger"}`}>
                       {data.kpis.occupancyRate >= 80 ? "Bon" : data.kpis.occupancyRate >= 50 ? "Moyen" : "Faible"}
                     </span>
                   </div>
@@ -524,7 +524,7 @@ export default async function ProprietaireDashboardPage({
                     <span className="text-sm text-[var(--color-brand-deep)]">Rendement brut</span>
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.grossYield.toFixed(1).replace(".", ",")} %</span>
-                      <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.grossYield >= 5 ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : data.kpis.grossYield >= 3 ? "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]" : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]"}`}>
+                      <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.grossYield >= 5 ? "bg-success-soft text-success" : data.kpis.grossYield >= 3 ? "bg-warning-soft text-warning" : "bg-danger-soft text-danger"}`}>
                         {data.kpis.grossYield >= 5 ? "Bon" : data.kpis.grossYield >= 3 ? "Moyen" : "Faible"}
                       </span>
                     </div>
@@ -550,7 +550,7 @@ export default async function ProprietaireDashboardPage({
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.expiringLeaseCount}</span>
                     {data.kpis.expiringLeaseCount > 0 && (
-                      <span className="inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]">Attention</span>
+                      <span className="inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-warning-soft text-warning">Attention</span>
                     )}
                   </div>
                 </div>
@@ -570,13 +570,13 @@ export default async function ProprietaireDashboardPage({
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.unpaidInvoiceCount}</span>
                     {data.kpis.unpaidInvoiceCount > 0 && (
-                      <span className="inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]">{data.kpis.unpaidInvoiceCount}</span>
+                      <span className="inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-danger-soft text-danger">{data.kpis.unpaidInvoiceCount}</span>
                     )}
                   </div>
                 </div>
                 <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
                   <span className="text-sm text-[var(--color-brand-deep)]">Montant impayé</span>
-                  <span className={`text-sm font-semibold tabular-nums ${data.kpis.totalOverdueAmount > 0 ? "text-[var(--color-status-negative)]" : "text-[var(--color-brand-deep)]"}`}>{fmt(data.kpis.totalOverdueAmount)}</span>
+                  <span className={`text-sm font-semibold tabular-nums ${data.kpis.totalOverdueAmount > 0 ? "text-danger" : "text-[var(--color-brand-deep)]"}`}>{fmt(data.kpis.totalOverdueAmount)}</span>
                 </div>
                 <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
                   <span className="text-sm text-[var(--color-brand-deep)]">Charges récup.</span>
@@ -592,8 +592,8 @@ export default async function ProprietaireDashboardPage({
                 <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
                   <span className="text-sm text-[var(--color-brand-deep)]">Solde disponible</span>
                   <div className="flex items-center gap-2">
-                    <span className={`text-sm font-semibold tabular-nums ${data.kpis.availableCash >= 0 ? "text-[var(--color-brand-deep)]" : "text-[var(--color-status-negative)]"}`}>{fmt(data.kpis.availableCash)}</span>
-                    <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.availableCash >= 0 ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]"}`}>
+                    <span className={`text-sm font-semibold tabular-nums ${data.kpis.availableCash >= 0 ? "text-[var(--color-brand-deep)]" : "text-danger"}`}>{fmt(data.kpis.availableCash)}</span>
+                    <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.availableCash >= 0 ? "bg-success-soft text-success" : "bg-danger-soft text-danger"}`}>
                       {data.kpis.availableCash >= 0 ? "OK" : "Négatif"}
                     </span>
                   </div>
@@ -611,7 +611,7 @@ export default async function ProprietaireDashboardPage({
                       <span className="text-sm text-[var(--color-brand-deep)]">Diagnostics expirant 90j</span>
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.expiringDiagnosticCount}</span>
-                        <span className="inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]">Attention</span>
+                        <span className="inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-warning-soft text-warning">Attention</span>
                       </div>
                     </div>
                   )}
@@ -632,7 +632,7 @@ export default async function ProprietaireDashboardPage({
                   </h4>
                   <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
                     <span className="text-sm text-[var(--color-brand-deep)]">Capital restant dû</span>
-                    <span className="text-sm font-semibold tabular-nums text-[var(--color-status-negative)]">{fmt(data.kpis.totalDebt)}</span>
+                    <span className="text-sm font-semibold tabular-nums text-danger">{fmt(data.kpis.totalDebt)}</span>
                   </div>
                   <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
                     <span className="text-sm text-[var(--color-brand-deep)]">Mensualité totale</span>
@@ -646,8 +646,8 @@ export default async function ProprietaireDashboardPage({
                     <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
                       <span className="text-sm text-[var(--color-brand-deep)]">LTV</span>
                       <div className="flex items-center gap-2">
-                        <span className={`text-sm font-semibold tabular-nums ${data.kpis.ltv > 80 ? "text-[var(--color-status-negative)]" : data.kpis.ltv > 60 ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-positive)]"}`}>{data.kpis.ltv}%</span>
-                        <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.ltv > 80 ? "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]" : data.kpis.ltv > 60 ? "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]" : "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]"}`}>
+                        <span className={`text-sm font-semibold tabular-nums ${data.kpis.ltv > 80 ? "text-danger" : data.kpis.ltv > 60 ? "text-warning" : "text-success"}`}>{data.kpis.ltv}%</span>
+                        <span className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.ltv > 80 ? "bg-danger-soft text-danger" : data.kpis.ltv > 60 ? "bg-warning-soft text-warning" : "bg-success-soft text-success"}`}>
                           {data.kpis.ltv > 80 ? "Élevé" : data.kpis.ltv > 60 ? "Moyen" : "Sain"}
                         </span>
                       </div>
@@ -672,7 +672,7 @@ export default async function ProprietaireDashboardPage({
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <span className="text-xs font-semibold tabular-nums text-[var(--color-brand-blue)]">{pct(s.occupiedLots, s.lots)}%</span>
-                        <span className={`text-xs font-semibold tabular-nums ${s.cashBalance < 0 ? "text-[var(--color-status-negative)]" : "text-[var(--color-brand-deep)]"}`}>{fmt(s.cashBalance)}</span>
+                        <span className={`text-xs font-semibold tabular-nums ${s.cashBalance < 0 ? "text-danger" : "text-[var(--color-brand-deep)]"}`}>{fmt(s.cashBalance)}</span>
                       </div>
                     </div>
                   ))}
@@ -776,7 +776,7 @@ export default async function ProprietaireDashboardPage({
                     </div>
                     <span className="text-xs text-muted-foreground truncate">{building.societyName}</span>
                     <div className="flex justify-center">
-                      <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full ${occupancyPctB === 100 ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : occupancyPctB >= 50 ? "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]" : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]"}`}>
+                      <span className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full ${occupancyPctB === 100 ? "bg-success-soft text-success" : occupancyPctB >= 50 ? "bg-warning-soft text-warning" : "bg-danger-soft text-danger"}`}>
                         {building.occupiedLots}/{building.totalLots}
                       </span>
                     </div>
@@ -791,7 +791,7 @@ export default async function ProprietaireDashboardPage({
                     </span>
                     <div className="flex justify-center">
                       {variation !== null ? (
-                        <span className={`text-sm font-semibold tabular-nums ${variation >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}`}>
+                        <span className={`text-sm font-semibold tabular-nums ${variation >= 0 ? "text-success" : "text-danger"}`}>
                           {variation >= 0 ? "+" : ""}{variation.toFixed(1)}%
                         </span>
                       ) : <span className="text-muted-foreground text-sm">—</span>}
@@ -899,7 +899,7 @@ export default async function ProprietaireDashboardPage({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-medium truncate">{lease.tenantName}</p>
-                        {endSoon && <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-status-caution)] shrink-0" />}
+                        {endSoon && <AlertTriangle className="h-3.5 w-3.5 text-warning shrink-0" />}
                       </div>
                       <p className="text-xs text-muted-foreground truncate">{lease.lotLabel} — {lease.buildingName}, {lease.buildingCity}</p>
                     </div>
@@ -920,9 +920,9 @@ export default async function ProprietaireDashboardPage({
                       {!lease.indexType ? (
                         <Minus className="h-3.5 w-3.5 text-muted-foreground/30" />
                       ) : revisionRecent ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[var(--color-status-positive)]" />
+                        <CheckCircle2 className="h-3.5 w-3.5 text-success" />
                       ) : (
-                        <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-status-caution)]" />
+                        <AlertTriangle className="h-3.5 w-3.5 text-warning" />
                       )}
                     </div>
                   </div>
@@ -966,11 +966,11 @@ export default async function ProprietaireDashboardPage({
           </div>
           <div className="rounded-xl border bg-card p-4">
             <p className="text-xs text-muted-foreground font-medium">Capital restant dû</p>
-            <p className="text-2xl font-bold tabular-nums text-[var(--color-status-negative)]">{fmt(totalRemaining)}</p>
+            <p className="text-2xl font-bold tabular-nums text-danger">{fmt(totalRemaining)}</p>
           </div>
           <div className="rounded-xl border bg-card p-4">
             <p className="text-xs text-muted-foreground font-medium">Capital remboursé</p>
-            <p className="text-2xl font-bold tabular-nums text-[var(--color-status-positive)]">{fmt(totalCapital - totalRemaining)}</p>
+            <p className="text-2xl font-bold tabular-nums text-success">{fmt(totalCapital - totalRemaining)}</p>
           </div>
           <div className="rounded-xl border bg-card p-4">
             <p className="text-xs text-muted-foreground font-medium">Échéance mensuelle</p>
@@ -1021,7 +1021,7 @@ export default async function ProprietaireDashboardPage({
                     </div>
                     <span className="text-xs text-muted-foreground truncate">{loan.societyName}</span>
                     <span className="text-sm tabular-nums text-right">{fmt(loan.amount)}</span>
-                    <span className="text-sm font-medium tabular-nums text-right text-[var(--color-status-negative)]">{fmt(loan.remainingBalance)}</span>
+                    <span className="text-sm font-medium tabular-nums text-right text-danger">{fmt(loan.remainingBalance)}</span>
                     <span className="text-sm tabular-nums text-right">{loan.monthlyPayment > 0 ? fmt(loan.monthlyPayment) : "—"}</span>
                     <div className="flex justify-center">
                       <div className="flex items-center gap-1.5">
@@ -1106,7 +1106,7 @@ export default async function ProprietaireDashboardPage({
                   <CardHeader>
                     <div className="flex items-center justify-between">
                       <CardTitle className="text-lg text-[var(--color-brand-deep)]">{society.name}</CardTitle>
-                      <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full ${society.isActive ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : "bg-muted text-muted-foreground"}`}>
+                      <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full ${society.isActive ? "bg-success-soft text-success" : "bg-muted text-muted-foreground"}`}>
                         {society.isActive ? "Active" : "Inactive"}
                       </span>
                     </div>

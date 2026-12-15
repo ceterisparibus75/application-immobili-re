@@ -20,13 +20,13 @@ export default function CandidaturesPage() {
         </p>
         <div className="space-y-2">
           {[
-            { step: "1. Nouveau", color: "bg-gray-100 text-gray-700", desc: "Le candidat vient de se manifester (email, téléphone, portail)" },
-            { step: "2. Contacté", color: "bg-blue-100 text-blue-700", desc: "Vous avez pris contact et échangé les premières informations" },
-            { step: "3. Visite planifiée", color: "bg-indigo-100 text-indigo-700", desc: "Un rendez-vous de visite est fixé avec date et heure" },
-            { step: "4. Visite effectuée", color: "bg-violet-100 text-violet-700", desc: "La visite a eu lieu, vous attendez le dossier du candidat" },
-            { step: "5. Dossier reçu", color: "bg-amber-100 text-amber-700", desc: "Le candidat a transmis son dossier complet (pièces justificatives)" },
-            { step: "6. Dossier validé", color: "bg-emerald-100 text-emerald-700", desc: "Le dossier est conforme et accepté après vérification" },
-            { step: "7. Accepté", color: "bg-green-100 text-green-700", desc: "Le candidat est retenu — vous pouvez créer le bail" },
+            { step: "1. Nouveau", color: "bg-muted text-foreground", desc: "Le candidat vient de se manifester (email, téléphone, portail)" },
+            { step: "2. Contacté", color: "bg-info-soft text-info", desc: "Vous avez pris contact et échangé les premières informations" },
+            { step: "3. Visite planifiée", color: "bg-info-soft text-info", desc: "Un rendez-vous de visite est fixé avec date et heure" },
+            { step: "4. Visite effectuée", color: "bg-highlight-soft text-highlight", desc: "La visite a eu lieu, vous attendez le dossier du candidat" },
+            { step: "5. Dossier reçu", color: "bg-warning-soft text-warning", desc: "Le candidat a transmis son dossier complet (pièces justificatives)" },
+            { step: "6. Dossier validé", color: "bg-success-soft text-success", desc: "Le dossier est conforme et accepté après vérification" },
+            { step: "7. Accepté", color: "bg-success-soft text-success", desc: "Le candidat est retenu — vous pouvez créer le bail" },
           ].map((s) => (
             <div key={s.step} className="flex items-center gap-3">
               <span className={`text-xs font-medium px-2.5 py-0.5 rounded-full shrink-0 ${s.color}`}>{s.step}</span>

@@ -24,7 +24,7 @@ export default async function TropPercuCleanupPage() {
         </Link>
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-            <AlertTriangle className="h-6 w-6 text-[var(--color-status-caution)]" />
+            <AlertTriangle className="h-6 w-6 text-warning" />
             Nettoyage « Avoir — trop-perçu sur virement »
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
@@ -46,10 +46,10 @@ export default async function TropPercuCleanupPage() {
       )}
 
       {result.success && groups.length === 0 && (
-        <Card className="border-[var(--color-status-positive)]/30">
+        <Card className="border-success-border">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <CheckCircle2 className="h-5 w-5 text-[var(--color-status-positive)]" />
+              <CheckCircle2 className="h-5 w-5 text-success" />
               Rien à nettoyer
             </CardTitle>
           </CardHeader>

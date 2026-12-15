@@ -69,7 +69,7 @@ export default function NouveauBailPage() {
           <Card className="h-full transition-all hover:border-primary hover:shadow-md">
             <CardHeader className="pb-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-success/10 text-success">
                   <Zap className="h-5 w-5" />
                 </div>
                 <CardTitle className="text-base">Bail rapide</CardTitle>
@@ -85,15 +85,15 @@ export default function NouveauBailPage() {
               </p>
               <ul className="space-y-1 text-xs text-muted-foreground">
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-emerald-500" />
+                  <span className="h-1 w-1 rounded-full bg-success" />
                   Sélection lot + locataire
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-emerald-500" />
+                  <span className="h-1 w-1 rounded-full bg-success" />
                   Conditions financières
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-emerald-500" />
+                  <span className="h-1 w-1 rounded-full bg-success" />
                   Création immédiate
                 </li>
               </ul>
@@ -110,7 +110,7 @@ export default function NouveauBailPage() {
           <Card className="h-full transition-all hover:border-primary hover:shadow-md">
             <CardHeader className="pb-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-info/10 text-info">
                   <Upload className="h-5 w-5" />
                 </div>
                 <CardTitle className="text-base">Import depuis un PDF</CardTitle>
@@ -126,15 +126,15 @@ export default function NouveauBailPage() {
               </p>
               <ul className="space-y-1 text-xs text-muted-foreground">
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-blue-500" />
+                  <span className="h-1 w-1 rounded-full bg-info" />
                   Upload du PDF signé
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-blue-500" />
+                  <span className="h-1 w-1 rounded-full bg-info" />
                   Extraction IA automatique
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-blue-500" />
+                  <span className="h-1 w-1 rounded-full bg-info" />
                   Vérification et validation
                 </li>
               </ul>
@@ -151,7 +151,7 @@ export default function NouveauBailPage() {
           <Card className="h-full transition-all hover:border-primary hover:shadow-md">
             <CardHeader className="pb-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-highlight/10 text-highlight">
                   <FileText className="h-5 w-5" />
                 </div>
                 <CardTitle className="text-base">Bail complet</CardTitle>
@@ -167,15 +167,15 @@ export default function NouveauBailPage() {
               </p>
               <ul className="space-y-1 text-xs text-muted-foreground">
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-violet-500" />
+                  <span className="h-1 w-1 rounded-full bg-highlight" />
                   Immeuble (existant ou nouveau)
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-violet-500" />
+                  <span className="h-1 w-1 rounded-full bg-highlight" />
                   Lot (existant ou nouveau)
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-violet-500" />
+                  <span className="h-1 w-1 rounded-full bg-highlight" />
                   Locataire + conditions du bail
                 </li>
               </ul>

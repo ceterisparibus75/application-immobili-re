@@ -28,9 +28,9 @@ export function ActionsBar({
             href: "/relances",
             icon: <AlertCircle className="h-3.5 w-3.5 shrink-0" />,
             label: `${unpaidInvoiceCount} facture${unpaidInvoiceCount > 1 ? "s" : ""} impayée${unpaidInvoiceCount > 1 ? "s" : ""}`,
-            color: "var(--color-status-negative)",
-            bg: "var(--color-status-negative-bg)",
-            border: "color-mix(in oklab, var(--color-status-negative) 30%, transparent)",
+            color: "var(--color-danger)",
+            bg: "var(--color-danger-soft)",
+            border: "color-mix(in oklab, var(--color-danger) 30%, transparent)",
           },
         ]
       : []),
@@ -40,9 +40,9 @@ export function ActionsBar({
             href: "/baux/revisions",
             icon: <TrendingUp className="h-3.5 w-3.5 shrink-0" />,
             label: `${pendingRevisionCount} révision${pendingRevisionCount > 1 ? "s" : ""} à traiter`,
-            color: "var(--color-status-caution)",
-            bg: "var(--color-status-caution-bg)",
-            border: "color-mix(in oklab, var(--color-status-caution) 30%, transparent)",
+            color: "var(--color-warning)",
+            bg: "var(--color-warning-soft)",
+            border: "color-mix(in oklab, var(--color-warning) 30%, transparent)",
           },
         ]
       : []),
@@ -65,11 +65,11 @@ export function ActionsBar({
       <div className="flex items-center gap-2 py-0.5">
         <CheckCircle2
           className="h-4 w-4 shrink-0"
-          style={{ color: "var(--color-status-positive)" }}
+          style={{ color: "var(--color-success)" }}
         />
         <span
           className="text-sm font-medium"
-          style={{ color: "var(--color-status-positive)" }}
+          style={{ color: "var(--color-success)" }}
         >
           Tout est à jour — aucune action requise
         </span>

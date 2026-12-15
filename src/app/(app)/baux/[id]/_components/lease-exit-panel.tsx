@@ -274,7 +274,7 @@ export function LeaseExitPanel({
                         </>
                       )}
                       {noticePreview.warnings.map((w) => (
-                        <p key={w} className="text-xs text-amber-700 flex gap-1">
+                        <p key={w} className="text-xs text-warning flex gap-1">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                           {w}
                         </p>

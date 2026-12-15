@@ -67,7 +67,7 @@ function EventList({ events, now, showLateness = false }: { events: CalendarEven
                 </td>
                 <td className="py-2 tabular-nums">
                   {formatDate(e.scheduledDate)}
-                  {late(e) && <p className="text-[11px] text-[var(--color-status-negative)]">{late(e)}</p>}
+                  {late(e) && <p className="text-[11px] text-danger">{late(e)}</p>}
                   {e.effectiveDate.getTime() !== e.scheduledDate.getTime() && (
                     <p className="text-[11px] text-muted-foreground">effet {formatDate(e.effectiveDate)}</p>
                   )}
@@ -162,7 +162,7 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
               <p
                 className={cn(
                   "text-xl font-bold tabular-nums",
-                  calendar.annualImpactHT > 0 ? "text-[var(--color-status-positive)]" : "",
+                  calendar.annualImpactHT > 0 ? "text-success" : "",
                 )}
               >
                 {signedCurrency(calendar.annualImpactHT)}
@@ -187,7 +187,7 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
           {overdueEvents.length > 0 && (
             <a
               href="#revisions-en-retard"
-              className="rounded-md border border-[var(--color-status-negative)]/40 bg-[var(--color-status-negative)]/10 px-2 py-1.5 text-center text-[var(--color-status-negative)] hover:bg-[var(--color-status-negative)]/15"
+              className="rounded-md border border-danger-border bg-danger/10 px-2 py-1.5 text-center text-danger hover:bg-danger/15"
             >
               <p className="text-[10px] uppercase tracking-wide">Retard</p>
               <p className="text-sm font-semibold tabular-nums">{overdueEvents.length}</p>
@@ -214,10 +214,10 @@ export function RevisionCalendarCard({ calendar, now }: { calendar: RevisionCale
           <section
             id="revisions-en-retard"
             aria-labelledby="revisions-en-retard-title"
-            className="rounded-lg border border-[var(--color-status-negative)]/40"
+            className="rounded-lg border border-danger-border"
           >
             <div className="flex items-center justify-between gap-3 px-3 py-2.5">
-              <h3 id="revisions-en-retard-title" className="flex items-center gap-2 font-medium text-[var(--color-status-negative)]">
+              <h3 id="revisions-en-retard-title" className="flex items-center gap-2 font-medium text-danger">
                 <AlertTriangle className="h-4 w-4" />
                 En retard
                 <span className="text-xs font-normal text-muted-foreground">

@@ -44,11 +44,11 @@ export default function LocatifPage() {
 
         <p className="font-semibold text-foreground mt-6 mb-2">Statuts d'un bail :</p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong className="text-emerald-600">En cours</strong> : bail actif, loyer dû</li>
-          <li><strong className="text-red-600">Résilié</strong> : locataire sorti (bail terminé par le locataire ou le bailleur) ; ce statut ne s'obtient que par la sortie du locataire</li>
-          <li><strong className="text-blue-600">Renouvelé</strong> : bail reconduit</li>
-          <li><strong className="text-amber-600">En négociation</strong> : conditions en cours de discussion</li>
-          <li><strong className="text-red-700">Contentieux</strong> : litige en cours</li>
+          <li><strong className="text-success">En cours</strong> : bail actif, loyer dû</li>
+          <li><strong className="text-danger">Résilié</strong> : locataire sorti (bail terminé par le locataire ou le bailleur) ; ce statut ne s'obtient que par la sortie du locataire</li>
+          <li><strong className="text-info">Renouvelé</strong> : bail reconduit</li>
+          <li><strong className="text-warning">En négociation</strong> : conditions en cours de discussion</li>
+          <li><strong className="text-danger">Contentieux</strong> : litige en cours</li>
         </ul>
 
         <InfoBox type="info">
@@ -142,9 +142,9 @@ export default function LocatifPage() {
 
         <p className="font-semibold text-foreground mt-6 mb-2">Indicateurs de risque :</p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong className="text-emerald-600">Fiable</strong> : paiements à jour, assurance valide</li>
-          <li><strong className="text-amber-600">Vigilance</strong> : retards de paiement ponctuels ou assurance expirant</li>
-          <li><strong className="text-red-600">Risque</strong> : impayés récurrents, assurance expirée</li>
+          <li><strong className="text-success">Fiable</strong> : paiements à jour, assurance valide</li>
+          <li><strong className="text-warning">Vigilance</strong> : retards de paiement ponctuels ou assurance expirant</li>
+          <li><strong className="text-danger">Risque</strong> : impayés récurrents, assurance expirée</li>
         </ul>
 
         <HelpStep number={1} title="Créer un locataire">

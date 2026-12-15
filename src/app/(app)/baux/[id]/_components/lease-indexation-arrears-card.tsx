@@ -19,8 +19,8 @@ const STATUS_LABELS: Record<ArrearsPeriodStatus, string> = {
 
 const STATUS_CLASSES: Record<ArrearsPeriodStatus, string> = {
   OK: "text-muted-foreground",
-  UNDER_BILLED: "text-[var(--color-status-caution)]",
-  OVER_BILLED: "text-[var(--color-status-negative)]",
+  UNDER_BILLED: "text-warning",
+  OVER_BILLED: "text-danger",
   EXCLUDED: "text-muted-foreground",
   UNKNOWN: "text-muted-foreground",
 };
@@ -68,7 +68,7 @@ export function LeaseIndexationArrearsCard({ arrears }: { arrears: SerializedInd
       </CardHeader>
       {open && (
         <CardContent className="space-y-4">
-          <p className="flex gap-2 rounded-md border border-blue-200 bg-blue-50/50 p-3 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/20 dark:text-blue-200">
+          <p className="flex gap-2 rounded-md border border-info-border bg-info-soft/50 p-3 text-xs text-info">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               Chiffrage à titre d&apos;information uniquement : <strong>aucune facture n&apos;est émise</strong> et aucun
@@ -86,7 +86,7 @@ export function LeaseIndexationArrearsCard({ arrears }: { arrears: SerializedInd
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <p className="text-xs text-muted-foreground">Loyer sous-facturé</p>
-                  <p className="text-lg font-semibold tabular-nums text-[var(--color-status-caution)]">
+                  <p className="text-lg font-semibold tabular-nums text-warning">
                     {formatCurrency(arrears.totalUnderBilledHT)} HT
                   </p>
                   <p className="text-[11px] text-muted-foreground">
@@ -106,7 +106,7 @@ export function LeaseIndexationArrearsCard({ arrears }: { arrears: SerializedInd
               </div>
 
               {arrears.warnings.length > 0 && (
-                <ul className="space-y-1 text-xs text-amber-800 dark:text-amber-300">
+                <ul className="space-y-1 text-xs text-warning">
                   {arrears.warnings.map((w) => (
                     <li key={w}>{w}</li>
                   ))}

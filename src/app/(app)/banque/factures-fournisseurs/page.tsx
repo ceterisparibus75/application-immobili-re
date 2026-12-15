@@ -157,20 +157,20 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-1">
-              <Clock className="h-4 w-4 text-[var(--color-status-caution)]" />
+              <Clock className="h-4 w-4 text-warning" />
               <p className="text-xs text-muted-foreground">En attente de validation</p>
             </div>
-            <p className="text-xl font-bold text-[var(--color-status-caution)]">{pendingCount}</p>
+            <p className="text-xl font-bold text-warning">{pendingCount}</p>
             <p className="text-xs text-muted-foreground">à traiter</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-1">
-              <CheckCircle2 className="h-4 w-4 text-[var(--color-status-positive)]" />
+              <CheckCircle2 className="h-4 w-4 text-success" />
               <p className="text-xs text-muted-foreground">Validées à payer</p>
             </div>
-            <p className="text-xl font-bold text-[var(--color-status-positive)]">
+            <p className="text-xl font-bold text-success">
               {paymentDashboard.totalToPayCount}
             </p>
             <p className="text-xs text-muted-foreground">
@@ -181,10 +181,10 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-1">
-              <Euro className="h-4 w-4 text-[var(--color-status-negative)]" />
+              <Euro className="h-4 w-4 text-danger" />
               <p className="text-xs text-muted-foreground">Échéances en retard</p>
             </div>
-            <p className="text-xl font-bold text-[var(--color-status-negative)]">
+            <p className="text-xl font-bold text-danger">
               {paymentDashboard.overdueCount}
             </p>
             <p className="text-xs text-muted-foreground">{formatCurrency(paymentDashboard.overdueAmount)}</p>

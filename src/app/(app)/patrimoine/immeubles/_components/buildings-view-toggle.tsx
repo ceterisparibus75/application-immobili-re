@@ -49,10 +49,10 @@ function OccupancyBadge({
 }) {
   const cls =
     pct === 100
-      ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)] border-[var(--color-status-positive)]/20"
+      ? "bg-success-soft text-success border-success-border"
       : pct >= 70
-        ? "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)] border-[var(--color-status-caution)]/20"
-        : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)] border-[var(--color-status-negative)]/20";
+        ? "bg-warning-soft text-warning border-warning-border"
+        : "bg-danger-soft text-danger border-danger-border";
   return (
     <span
       className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border ${cls}`}
@@ -111,7 +111,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <span className="shrink-0 cursor-help">
-                          <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-status-caution)]" />
+                          <AlertTriangle className="h-3.5 w-3.5 text-warning" />
                         </span>
                       </TooltipTrigger>
                       <TooltipContent side="right" className="max-w-xs">
@@ -168,7 +168,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
             <div className="flex justify-center">
               {b.variation !== null ? (
                 <span
-                  className={`text-sm font-semibold tabular-nums ${b.variation >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}`}
+                  className={`text-sm font-semibold tabular-nums ${b.variation >= 0 ? "text-success" : "text-danger"}`}
                 >
                   {b.variation >= 0 ? "+" : ""}
                   {b.variation.toFixed(1)}%
@@ -180,7 +180,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
             <div className="flex justify-center">
               {b.rendement !== null ? (
                 <span
-                  className={`text-sm font-semibold tabular-nums ${b.rendement >= 5 ? "text-[var(--color-status-positive)]" : b.rendement >= 3 ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-negative)]"}`}
+                  className={`text-sm font-semibold tabular-nums ${b.rendement >= 5 ? "text-success" : b.rendement >= 3 ? "text-warning" : "text-danger"}`}
                 >
                   {b.rendement}%
                 </span>
@@ -201,7 +201,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm font-semibold truncate">{b.name}</span>
                   {b.expiringSoon && (
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--color-status-caution)]" />
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
                   )}
                 </div>
                 <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground">
@@ -222,7 +222,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
                 )}
                 {b.rendement !== null && (
                   <p
-                    className={`text-[11px] font-medium tabular-nums ${b.rendement >= 5 ? "text-[var(--color-status-positive)]" : b.rendement >= 3 ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-negative)]"}`}
+                    className={`text-[11px] font-medium tabular-nums ${b.rendement >= 5 ? "text-success" : b.rendement >= 3 ? "text-warning" : "text-danger"}`}
                   >
                     <TrendingUp className="h-3 w-3 inline mr-0.5" />
                     {b.rendement}%
@@ -246,10 +246,10 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
       {buildings.map((b) => {
         const occupancyColor =
           b.occupancyPct === 100
-            ? "var(--color-status-positive)"
+            ? "var(--color-success)"
             : b.occupancyPct >= 70
-              ? "var(--color-status-caution)"
-              : "var(--color-status-negative)";
+              ? "var(--color-warning)"
+              : "var(--color-danger)";
 
         return (
           <Link
@@ -267,7 +267,7 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <p className="text-sm font-semibold truncate">{b.name}</p>
                     {b.expiringSoon && (
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--color-status-caution)]" />
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 mt-0.5">
@@ -319,10 +319,10 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
                     color:
                       b.rendement !== null
                         ? b.rendement >= 5
-                          ? "var(--color-status-positive)"
+                          ? "var(--color-success)"
                           : b.rendement >= 3
-                            ? "var(--color-status-caution)"
-                            : "var(--color-status-negative)"
+                            ? "var(--color-warning)"
+                            : "var(--color-danger)"
                         : undefined,
                   }}
                 >
@@ -345,8 +345,8 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
                     style={{
                       color:
                         b.variation >= 0
-                          ? "var(--color-status-positive)"
-                          : "var(--color-status-negative)",
+                          ? "var(--color-success)"
+                          : "var(--color-danger)",
                     }}
                   >
                     {b.variation >= 0 ? "+" : ""}
@@ -362,7 +362,7 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
                 <p className="text-xs text-muted-foreground">
                   {b.totalArea.toLocaleString("fr-FR")} m²{" "}
                   {b.expiringSoon && (
-                    <span className="text-[var(--color-status-caution)] font-medium">
+                    <span className="text-warning font-medium">
                       · Baux expirant bientôt
                     </span>
                   )}

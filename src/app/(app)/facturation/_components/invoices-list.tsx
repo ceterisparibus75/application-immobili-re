@@ -116,7 +116,7 @@ function DeliveryBadge({ status, label }: { status: string | null; label: string
   if (["opened", "clicked"].includes(status)) {
     return (
       <span
-        className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--color-status-positive)]"
+        className="inline-flex items-center gap-1 text-[10px] font-medium text-success"
         title="L’email a été ouvert par le destinataire"
       >
         <CheckCircle2 className="size-3 shrink-0" />
@@ -140,7 +140,7 @@ function DeliveryBadge({ status, label }: { status: string | null; label: string
   if (["bounced", "spam_complaint"].includes(status)) {
     return (
       <span
-        className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--color-status-negative)]"
+        className="inline-flex items-center gap-1 text-[10px] font-medium text-danger"
         title={status === "bounced" ? "Adresse invalide ou refusé" : "Signalé comme spam"}
       >
         <XCircle className="size-3 shrink-0" />
@@ -878,7 +878,7 @@ export function InvoicesList({
                           <DeliveryBadge status={delivery.status} label={delivery.label} />
                         )}
                         {isSent && !delivery?.status && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--color-status-positive)]">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-success">
                             <CheckCircle2 className="size-3 shrink-0" />
                             Envoyé
                           </span>

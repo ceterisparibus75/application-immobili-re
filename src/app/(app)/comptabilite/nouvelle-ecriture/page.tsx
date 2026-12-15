@@ -228,7 +228,7 @@ export default function NouvelleEcriturePage() {
             />
           </div>
           {missingTemplateCodes.length > 0 && (
-            <div className="md:col-span-3 flex items-start gap-2 p-3 rounded-md border border-[var(--color-status-caution)]/40 bg-[var(--color-status-caution-bg)] text-sm text-[var(--color-status-caution)]">
+            <div className="md:col-span-3 flex items-start gap-2 p-3 rounded-md border border-warning-border bg-warning-soft text-sm text-warning">
               <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
               <div className="flex-1">
                 Compte(s) <strong>{missingTemplateCodes.join(", ")}</strong> absent(s) de votre plan comptable. Créez-les d&apos;abord via{" "}
@@ -290,7 +290,7 @@ export default function NouvelleEcriturePage() {
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base">Lignes d’écriture</CardTitle>
           <div className="flex items-center gap-2">
-            <div className={"flex items-center gap-2 text-sm font-medium " + (isBalanced ? "text-[var(--color-status-positive)]" : diff > 0 ? "text-[var(--color-status-negative)]" : "text-muted-foreground")}>
+            <div className={"flex items-center gap-2 text-sm font-medium " + (isBalanced ? "text-success" : diff > 0 ? "text-danger" : "text-muted-foreground")}>
               {totalDebit > 0 && (isBalanced
                 ? <><CheckCircle2 className="h-4 w-4" />Écriture équilibrée</>
                 : <><AlertTriangle className="h-4 w-4" />Écart : {formatCurrency(diff)}</>
@@ -362,8 +362,8 @@ export default function NouvelleEcriturePage() {
               <TableFooter>
                 <TableRow>
                   <TableCell colSpan={2} className="font-semibold">Totaux</TableCell>
-                  <TableCell className={"text-right font-mono font-bold " + (totalDebit > 0 ? "text-[var(--color-status-positive)]" : "")}>{formatCurrency(totalDebit)}</TableCell>
-                  <TableCell className={"text-right font-mono font-bold " + (totalCredit > 0 ? "text-[var(--color-status-negative)]" : "")}>{formatCurrency(totalCredit)}</TableCell>
+                  <TableCell className={"text-right font-mono font-bold " + (totalDebit > 0 ? "text-success" : "")}>{formatCurrency(totalDebit)}</TableCell>
+                  <TableCell className={"text-right font-mono font-bold " + (totalCredit > 0 ? "text-danger" : "")}>{formatCurrency(totalCredit)}</TableCell>
                   <TableCell />
                 </TableRow>
               </TableFooter>

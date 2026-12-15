@@ -88,7 +88,7 @@ export function GenerateReportButton({ societyId }: { societyId: string }) {
             <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
           )}
           {success && (
-            <div className="rounded-md bg-[var(--color-status-positive-bg)] p-3 text-sm text-[var(--color-status-positive)]">
+            <div className="rounded-md bg-success-soft p-3 text-sm text-success">
               {success}
             </div>
           )}

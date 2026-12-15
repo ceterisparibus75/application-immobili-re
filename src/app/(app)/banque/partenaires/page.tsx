@@ -86,7 +86,7 @@ export default async function BankPartnersPage() {
                 </div>
                 <div className="rounded-lg bg-muted/50 p-3">
                   <p className="text-xs text-muted-foreground">Non rapprochées</p>
-                  <p className="font-semibold text-[var(--color-status-caution)]">{partner.unreconciledCount}</p>
+                  <p className="font-semibold text-warning">{partner.unreconciledCount}</p>
                 </div>
                 <div className="rounded-lg bg-muted/50 p-3">
                   <p className="text-xs text-muted-foreground">Fournisseurs à payer</p>
@@ -96,15 +96,15 @@ export default async function BankPartnersPage() {
                   <p className="text-xs text-muted-foreground">{partner.supplierToPayCount} facture{partner.supplierToPayCount !== 1 ? "s" : ""}</p>
                 </div>
                 {partner.supplierOverdueCount > 0 && (
-                  <div className="rounded-lg bg-[var(--color-status-negative-bg)]/60 p-3">
-                    <p className="text-xs text-[var(--color-status-negative)]">Retards fournisseurs</p>
-                    <p className="font-semibold tabular-nums text-[var(--color-status-negative)]">{formatCurrency(partner.supplierOverdueAmount)}</p>
+                  <div className="rounded-lg bg-danger-soft/60 p-3">
+                    <p className="text-xs text-danger">Retards fournisseurs</p>
+                    <p className="font-semibold tabular-nums text-danger">{formatCurrency(partner.supplierOverdueAmount)}</p>
                     <p className="text-xs text-muted-foreground">{partner.supplierOverdueCount} échéance{partner.supplierOverdueCount !== 1 ? "s" : ""}</p>
                   </div>
                 )}
                 <div className="rounded-lg bg-muted/50 p-3">
                   <p className="text-xs text-muted-foreground">À rapprocher</p>
-                  <Link href={partner.supplierPaymentHref} className="font-semibold tabular-nums text-[var(--color-status-caution)] hover:underline">
+                  <Link href={partner.supplierPaymentHref} className="font-semibold tabular-nums text-warning hover:underline">
                     {formatCurrency(partner.supplierToReconcileAmount)}
                   </Link>
                   <p className="text-xs text-muted-foreground">{partner.supplierToReconcileCount} paiement{partner.supplierToReconcileCount !== 1 ? "s" : ""}</p>
@@ -115,7 +115,7 @@ export default async function BankPartnersPage() {
                 {partner.expiresAt && ` · Expire le ${formatDate(partner.expiresAt)}`}
               </div>
               {partner.status !== "active" && partner.provider !== "MANUAL" && (
-                <div className="flex items-center gap-2 rounded-lg border border-[var(--color-status-negative)]/30 bg-[var(--color-status-negative-bg)]/50 p-3 text-sm text-[var(--color-status-negative)]">
+                <div className="flex items-center gap-2 rounded-lg border border-danger-border bg-danger-soft/50 p-3 text-sm text-danger">
                   <ShieldAlert className="h-4 w-4" />
                   Connexion à vérifier avant la prochaine synchronisation.
                 </div>

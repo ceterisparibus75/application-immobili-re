@@ -70,7 +70,7 @@ export function RevisionCard({
             </span>
           </div>
           <p
-            className={`text-xs font-medium ${isIncrease ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-positive)]"}`}
+            className={`text-xs font-medium ${isIncrease ? "text-warning" : "text-success"}`}
           >
             {variationLabel(revision.previousRentHT, revision.newRentHT)}
           </p>

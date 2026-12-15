@@ -320,19 +320,19 @@ export default function GrandLivrePage() {
         <div className="grid grid-cols-2 gap-4">
           <Card>
             <CardContent className="pt-4 flex items-center gap-3">
-              <TrendingUp className="h-8 w-8 text-[var(--color-status-positive)]" />
+              <TrendingUp className="h-8 w-8 text-success" />
               <div>
                 <div className="text-xs text-muted-foreground">Total Débit (page)</div>
-                <div className="text-xl font-bold text-[var(--color-status-positive)]">{formatCurrency(totalDebit)}</div>
+                <div className="text-xl font-bold text-success">{formatCurrency(totalDebit)}</div>
               </div>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-4 flex items-center gap-3">
-              <TrendingDown className="h-8 w-8 text-[var(--color-status-negative)]" />
+              <TrendingDown className="h-8 w-8 text-danger" />
               <div>
                 <div className="text-xs text-muted-foreground">Total Crédit (page)</div>
-                <div className="text-xl font-bold text-[var(--color-status-negative)]">{formatCurrency(totalCredit)}</div>
+                <div className="text-xl font-bold text-danger">{formatCurrency(totalCredit)}</div>
               </div>
             </CardContent>
           </Card>
@@ -395,7 +395,7 @@ export default function GrandLivrePage() {
                   <span className="truncate font-normal text-muted-foreground">{accLabel}</span>
                 </CardTitle>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={lastSolde >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}>
+                  <span className={lastSolde >= 0 ? "text-success" : "text-danger"}>
                     Solde : {formatCurrency(lastSolde)}
                   </span>
                   {canOpenLettering && accountIdForLettering && (
@@ -432,9 +432,9 @@ export default function GrandLivrePage() {
                         <TableCell className="font-mono text-xs">{l.piece ?? "—"}</TableCell>
                         <TableCell><Badge variant="outline" className="text-xs">{getJournalLabel(l.journalType)}</Badge></TableCell>
                         <TableCell className="text-sm">{l.label}</TableCell>
-                        <TableCell className="text-right font-mono text-sm text-[var(--color-status-positive)]">{l.debit > 0 ? formatCurrency(l.debit) : ""}</TableCell>
-                        <TableCell className="text-right font-mono text-sm text-[var(--color-status-negative)]">{l.credit > 0 ? formatCurrency(l.credit) : ""}</TableCell>
-                        <TableCell className={"text-right font-mono text-sm font-semibold " + (l.solde >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]")}>{formatCurrency(l.solde)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm text-success">{l.debit > 0 ? formatCurrency(l.debit) : ""}</TableCell>
+                        <TableCell className="text-right font-mono text-sm text-danger">{l.credit > 0 ? formatCurrency(l.credit) : ""}</TableCell>
+                        <TableCell className={"text-right font-mono text-sm font-semibold " + (l.solde >= 0 ? "text-success" : "text-danger")}>{formatCurrency(l.solde)}</TableCell>
                         <TableCell className="font-mono text-xs text-muted-foreground">{l.lettrage ?? ""}</TableCell>
                         <TableCell><Badge variant={STATUS_COLORS[l.status] as never} className="text-xs">{l.status}</Badge></TableCell>
                       </TableRow>

@@ -18,12 +18,12 @@ const PLAN_LABELS: Record<string, string> = {
 };
 
 const STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  TRIALING: { label: "Essai gratuit", color: "text-blue-600 bg-blue-50" },
-  ACTIVE: { label: "Actif", color: "text-[var(--color-status-positive)] bg-[var(--color-status-positive-bg)]" },
-  PAST_DUE: { label: "Paiement en retard", color: "text-[var(--color-status-caution)] bg-[var(--color-status-caution-bg)]" },
-  CANCELED: { label: "Annulé", color: "text-[var(--color-status-negative)] bg-[var(--color-status-negative-bg)]" },
-  UNPAID: { label: "Impayé", color: "text-[var(--color-status-negative)] bg-[var(--color-status-negative-bg)]" },
-  INCOMPLETE: { label: "Incomplet", color: "text-gray-600 bg-gray-50" },
+  TRIALING: { label: "Essai gratuit", color: "text-info bg-info-soft" },
+  ACTIVE: { label: "Actif", color: "text-success bg-success-soft" },
+  PAST_DUE: { label: "Paiement en retard", color: "text-warning bg-warning-soft" },
+  CANCELED: { label: "Annulé", color: "text-danger bg-danger-soft" },
+  UNPAID: { label: "Impayé", color: "text-danger bg-danger-soft" },
+  INCOMPLETE: { label: "Incomplet", color: "text-muted-foreground bg-muted" },
 };
 
 const PLANS_INFO = [
@@ -324,13 +324,13 @@ if (loading) {
     </Dialog>
     <div className="space-y-8">
       {/* Plan actuel */}
-      <Card className={isActive ? "border-[var(--color-status-positive)]/30" : ""}>
+      <Card className={isActive ? "border-success-border" : ""}>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="flex items-center gap-2">
                 {isActive ? (
-                  <ShieldCheck className="h-5 w-5 text-[var(--color-status-positive)]" />
+                  <ShieldCheck className="h-5 w-5 text-success" />
                 ) : (
                   <Crown className="h-5 w-5 text-primary" />
                 )}
@@ -348,21 +348,21 @@ if (loading) {
         <CardContent className="space-y-4">
           {/* Alertes contextuelles */}
           {isTrialing && subscription?.trialEnd && (
-            <div className="flex items-center gap-2 text-sm text-blue-600 bg-blue-50 p-3 rounded-lg">
+            <div className="flex items-center gap-2 text-sm text-info bg-info-soft p-3 rounded-lg">
               <AlertTriangle className="h-4 w-4" />
               Essai gratuit jusqu&apos;au {new Date(subscription.trialEnd).toLocaleDateString("fr-FR")}
             </div>
           )}
 
           {subscription?.cancelAt && (
-            <div className="flex items-center gap-2 text-sm text-[var(--color-status-caution)] bg-[var(--color-status-caution-bg)] p-3 rounded-lg">
+            <div className="flex items-center gap-2 text-sm text-warning bg-warning-soft p-3 rounded-lg">
               <AlertTriangle className="h-4 w-4" />
               Annulation prévue le {new Date(subscription.cancelAt).toLocaleDateString("fr-FR")}. Vous conservez l&apos;accès jusqu&apos;à cette date.
             </div>
           )}
 
           {isCanceled && (
-            <div className="flex items-center gap-2 text-sm text-[var(--color-status-negative)] bg-[var(--color-status-negative-bg)] p-3 rounded-lg">
+            <div className="flex items-center gap-2 text-sm text-danger bg-danger-soft p-3 rounded-lg">
               <AlertTriangle className="h-4 w-4" />
               Votre abonnement est annulé. Souscrivez un nouveau plan pour continuer à utiliser l&apos;application.
             </div>

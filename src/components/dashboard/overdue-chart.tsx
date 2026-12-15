@@ -1,7 +1,12 @@
 import type { OverdueByAge } from "@/actions/analytics";
 
 // Couleurs désaturées pastels → plus saturées selon l'ancienneté
-const BUCKET_COLORS = ["#C4A96A", "#B08650", "#A04040", "#7A2020"];
+const BUCKET_COLORS = [
+  "var(--color-warning-border)",
+  "var(--color-warning)",
+  "var(--color-danger)",
+  "color-mix(in oklab, var(--color-danger) 70%, var(--color-foreground))",
+];
 const CHART = { width: 360, height: 200, top: 12, right: 10, bottom: 30, left: 46 };
 
 export function OverdueChart({ data }: { data: OverdueByAge[] }) {
@@ -34,7 +39,7 @@ export function OverdueChart({ data }: { data: OverdueByAge[] }) {
         const label = tick >= 1000 ? `${(tick / 1000).toFixed(0)}k` : tick.toFixed(0);
         return (
           <g key={tick}>
-            <line x1={CHART.left} x2={CHART.width - CHART.right} y1={y} y2={y} stroke="var(--border)" strokeDasharray="3 3" />
+            <line x1={CHART.left} x2={CHART.width - CHART.right} y1={y} y2={y} stroke="var(--color-border)" strokeDasharray="3 3" />
             <text x={CHART.left - 8} y={y + 4} textAnchor="end" fill="currentColor" className="text-muted-foreground text-[11px]">
               {label}
             </text>

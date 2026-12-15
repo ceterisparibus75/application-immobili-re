@@ -214,7 +214,7 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base">Lignes d'écriture</CardTitle>
           <div className="flex items-center gap-2">
-            <div className={"flex items-center gap-2 text-sm font-medium " + (isBalanced ? "text-[var(--color-status-positive)]" : diff > 0 ? "text-[var(--color-status-negative)]" : "text-muted-foreground")}>
+            <div className={"flex items-center gap-2 text-sm font-medium " + (isBalanced ? "text-success" : diff > 0 ? "text-danger" : "text-muted-foreground")}>
               {totalDebit > 0 && (isBalanced
                 ? <><CheckCircle2 className="h-4 w-4" />Écriture équilibrée</>
                 : <><AlertTriangle className="h-4 w-4" />Écart : {formatCurrency(diff)}</>

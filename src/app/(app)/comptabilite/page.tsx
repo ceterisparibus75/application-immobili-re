@@ -133,18 +133,18 @@ export default async function ComptabilitePage() {
   const isComptable = effectivePerms?.role === "COMPTABLE";
 
   const quickActions = [
-    { href: "/comptabilite/nouvelle-ecriture", icon: PenLine, label: "Saisir une écriture", color: "text-blue-600" },
-    { href: "/comptabilite/journaux", icon: BookMarked, label: "Journaux", color: "text-sky-600" },
-    { href: "/comptabilite/grand-livre", icon: BookOpen, label: "Grand Livre", color: "text-purple-600" },
-    { href: "/comptabilite/balance", icon: Scale, label: "Balance", color: "text-[var(--color-status-positive)]" },
-    { href: "/comptabilite/plan-comptable", icon: List, label: "Plan comptable", color: "text-[var(--color-status-caution)]" },
-    { href: "/comptabilite/tva", icon: Calculator, label: "Contrôle TVA", color: "text-cyan-600" },
-    { href: "/comptabilite/immobilisations", icon: Boxes, label: "Immobilisations", color: "text-amber-600" },
-    { href: "/comptabilite/revision", icon: ClipboardCheck, label: "Révision", color: "text-emerald-600" },
-    { href: "/comptabilite/lettrage", icon: Link2, label: "Lettrage", color: "text-indigo-600" },
-    { href: "/comptabilite/etats-annuels", icon: FileSpreadsheet, label: "États annuels", color: "text-rose-600" },
-    { href: "/comptabilite/exports", icon: FileBarChart, label: "Export FEC", color: "text-slate-600" },
-    { href: "/comptabilite/cloture", icon: Archive, label: "Exercices", color: "text-[var(--color-status-negative)]" },
+    { href: "/comptabilite/nouvelle-ecriture", icon: PenLine, label: "Saisir une écriture", color: "text-info" },
+    { href: "/comptabilite/journaux", icon: BookMarked, label: "Journaux", color: "text-info" },
+    { href: "/comptabilite/grand-livre", icon: BookOpen, label: "Grand Livre", color: "text-highlight" },
+    { href: "/comptabilite/balance", icon: Scale, label: "Balance", color: "text-success" },
+    { href: "/comptabilite/plan-comptable", icon: List, label: "Plan comptable", color: "text-warning" },
+    { href: "/comptabilite/tva", icon: Calculator, label: "Contrôle TVA", color: "text-info" },
+    { href: "/comptabilite/immobilisations", icon: Boxes, label: "Immobilisations", color: "text-warning" },
+    { href: "/comptabilite/revision", icon: ClipboardCheck, label: "Révision", color: "text-success" },
+    { href: "/comptabilite/lettrage", icon: Link2, label: "Lettrage", color: "text-info" },
+    { href: "/comptabilite/etats-annuels", icon: FileSpreadsheet, label: "États annuels", color: "text-danger" },
+    { href: "/comptabilite/exports", icon: FileBarChart, label: "Export FEC", color: "text-muted-foreground" },
+    { href: "/comptabilite/cloture", icon: Archive, label: "Exercices", color: "text-danger" },
   ];
 
   return (
@@ -170,7 +170,7 @@ export default async function ComptabilitePage() {
       {(openBalanceUnbalanced || staleFiscalYearCount > 0) && (
         <div className="space-y-2">
           {openBalanceUnbalanced && (
-            <div className="flex items-start gap-3 p-3 rounded-lg border border-[var(--color-status-negative)]/40 bg-[var(--color-status-negative-bg)] text-sm text-[var(--color-status-negative)]">
+            <div className="flex items-start gap-3 p-3 rounded-lg border border-danger-border bg-danger-soft text-sm text-danger">
               <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
               <div className="flex-1">
                 <strong>Balance de l&apos;exercice en cours : déséquilibre de {formatCurrency(Math.abs(openBalanceDelta))}</strong>
@@ -185,7 +185,7 @@ export default async function ComptabilitePage() {
             </div>
           )}
           {staleFiscalYearCount > 0 && (
-            <div className="flex items-start gap-3 p-3 rounded-lg border border-[var(--color-status-caution)]/40 bg-[var(--color-status-caution-bg)] text-sm text-[var(--color-status-caution)]">
+            <div className="flex items-start gap-3 p-3 rounded-lg border border-warning-border bg-warning-soft text-sm text-warning">
               <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
               <div className="flex-1">
                 <strong>{staleFiscalYearCount} exercice(s)</strong> terminé(s) depuis plus de 90 jours à clôturer.
@@ -202,7 +202,7 @@ export default async function ComptabilitePage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
           <CardContent className="pt-4 flex items-center gap-3">
-            <TrendingUp className="h-8 w-8 text-blue-600 flex-shrink-0" />
+            <TrendingUp className="h-8 w-8 text-info flex-shrink-0" />
             <div>
               <div className="text-2xl font-bold">{totalEntries}</div>
               <div className="text-xs text-muted-foreground">Écritures au total</div>
@@ -211,7 +211,7 @@ export default async function ComptabilitePage() {
         </Card>
         <Card>
           <CardContent className="pt-4 flex items-center gap-3">
-            <Clock className="h-8 w-8 text-[var(--color-status-caution)] flex-shrink-0" />
+            <Clock className="h-8 w-8 text-warning flex-shrink-0" />
             <div>
               <div className="text-2xl font-bold">{brouillonCount}</div>
               <div className="text-xs text-muted-foreground">En brouillon</div>
@@ -220,7 +220,7 @@ export default async function ComptabilitePage() {
         </Card>
         <Card>
           <CardContent className="pt-4 flex items-center gap-3">
-            <CheckCircle2 className="h-8 w-8 text-[var(--color-status-positive)] flex-shrink-0" />
+            <CheckCircle2 className="h-8 w-8 text-success flex-shrink-0" />
             <div>
               <div className="text-2xl font-bold">{valideeCount}</div>
               <div className="text-xs text-muted-foreground">Validées</div>
@@ -229,7 +229,7 @@ export default async function ComptabilitePage() {
         </Card>
         <Card>
           <CardContent className="pt-4 flex items-center gap-3">
-            <List className="h-8 w-8 text-purple-600 flex-shrink-0" />
+            <List className="h-8 w-8 text-highlight flex-shrink-0" />
             <div>
               <div className="text-2xl font-bold">{accountCount}</div>
               <div className="text-xs text-muted-foreground">Comptes actifs</div>
@@ -238,7 +238,7 @@ export default async function ComptabilitePage() {
         </Card>
       </div>
       {brouillonCount > 0 && (
-        <div className="flex items-center gap-2 p-3 bg-[var(--color-status-caution-bg)] border border-[var(--color-status-caution)]/30 rounded-lg text-sm text-[var(--color-status-caution)]">
+        <div className="flex items-center gap-2 p-3 bg-warning-soft border border-warning-border rounded-lg text-sm text-warning">
           <AlertTriangle className="h-4 w-4 flex-shrink-0" />
           <span><strong>{brouillonCount} écriture(s)</strong> sont en brouillon et doivent être validées avant la clôture de l&apos;exercice.</span>
         </div>

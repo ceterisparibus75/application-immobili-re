@@ -120,23 +120,23 @@ function IndexationIndicator({ lease }: { lease: LeaseSummary }) {
   const config = {
     done: {
       icon: CheckCircle2,
-      className: "text-emerald-600",
+      className: "text-success",
     },
     soon: {
       icon: Clock3,
-      className: "text-amber-600",
+      className: "text-warning",
     },
     pending: {
       icon: AlertTriangle,
-      className: "text-red-600",
+      className: "text-danger",
     },
     waiting: {
       icon: Hourglass,
-      className: "text-sky-700 dark:text-sky-400",
+      className: "text-info",
     },
     missing: {
       icon: Settings2,
-      className: "text-amber-700",
+      className: "text-warning",
     },
   }[lease.indexationStatus];
   const Icon = config.icon;
@@ -169,7 +169,7 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
 
   return (
     <Link href={`/baux/${lease.id}`} className="block group">
-      <div className="bg-white rounded-xl shadow-brand hover:shadow-brand-lg transition-shadow p-4 h-full flex flex-col gap-3">
+      <div className="bg-card rounded-xl shadow-brand hover:shadow-brand-lg transition-shadow p-4 h-full flex flex-col gap-3">
         {/* Header : locataire + statut */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
@@ -180,7 +180,7 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
               {lease.isThirdPartyManaged && (
                 <Badge
                   variant="outline"
-                  className="text-teal-700 border-teal-300 bg-teal-50 text-[10px] px-1.5 py-0 shrink-0"
+                  className="text-success border-success-border bg-success-soft text-[10px] px-1.5 py-0 shrink-0"
                 >
                   Tiers
                 </Badge>
@@ -226,16 +226,16 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
           <div className="flex items-center justify-between text-[10px] text-muted-foreground">
             <span>{new Date(lease.startDate).toLocaleDateString("fr-FR")}</span>
             {lease.termLabel && (
-              <span className="text-sky-700 font-medium" title={lease.termDetail ?? undefined}>
+              <span className="text-info font-medium" title={lease.termDetail ?? undefined}>
                 {lease.termLabel}
               </span>
             )}
             <span
               className={
                 isExpired
-                  ? "text-[var(--color-status-negative)] font-semibold"
+                  ? "text-danger font-semibold"
                   : isExpiringSoon
-                    ? "text-[var(--color-status-caution)] font-semibold"
+                    ? "text-warning font-semibold"
                     : ""
               }
             >
@@ -248,7 +248,7 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
                     : new Date(lease.endDate).toLocaleDateString("fr-FR")}
             </span>
           </div>
-          <div className="h-1.5 w-full rounded-full bg-gray-100 overflow-hidden">
+          <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
             <div
               className="h-full rounded-full bg-brand-gradient-soft transition-all"
               style={{ width: `${pct}%` }}
@@ -257,7 +257,7 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
         </div>
 
         {/* Footer : indexation */}
-        <div className="flex items-center justify-between text-xs border-t border-gray-50 pt-2 mt-auto">
+        <div className="flex items-center justify-between text-xs border-t border-border pt-2 mt-auto">
           <span className="flex items-center gap-1 text-muted-foreground">
             <CalendarClock className="h-3 w-3" />
             Indexation
@@ -315,7 +315,7 @@ export function BauxViewToggle({
             onClick={() => setSelectedView("table")}
             className={`h-7 px-2.5 rounded-md text-xs gap-1.5 ${
               view === "table"
-                ? "bg-white shadow-sm text-[var(--color-brand-deep)]"
+                ? "bg-card shadow-sm text-[var(--color-brand-deep)]"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -328,7 +328,7 @@ export function BauxViewToggle({
             onClick={() => setSelectedView("cards")}
             className={`h-7 px-2.5 rounded-md text-xs gap-1.5 ${
               view === "cards"
-                ? "bg-white shadow-sm text-[var(--color-brand-deep)]"
+                ? "bg-card shadow-sm text-[var(--color-brand-deep)]"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -495,7 +495,7 @@ function BauxTableGroup({
                         {lease.isThirdPartyManaged && (
                           <Badge
                             variant="outline"
-                            className="text-teal-700 border-teal-300 bg-teal-50 text-[10px] px-1.5 py-0 shrink-0"
+                            className="text-success border-success-border bg-success-soft text-[10px] px-1.5 py-0 shrink-0"
                           >
                             Tiers
                           </Badge>
@@ -531,7 +531,7 @@ function BauxTableGroup({
                       {lease.termIndefinite ? "Indéterminée" : new Date(lease.endDate).toLocaleDateString("fr-FR")}
                     </span>
                     {lease.termLabel && (
-                      <span className="block text-[10px] text-sky-700" title={lease.termDetail ?? undefined}>
+                      <span className="block text-[10px] text-info" title={lease.termDetail ?? undefined}>
                         {lease.termLabel}
                       </span>
                     )}

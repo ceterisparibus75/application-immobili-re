@@ -93,8 +93,8 @@ export default async function RgpdPage() {
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-3">
-              <div className="rounded-full bg-[var(--color-status-caution-bg)] p-2">
-                <UserCheck className="h-4 w-4 text-[var(--color-status-caution)]" />
+              <div className="rounded-full bg-warning-soft p-2">
+                <UserCheck className="h-4 w-4 text-warning" />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Demandes en attente</p>
@@ -106,8 +106,8 @@ export default async function RgpdPage() {
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-3">
-              <div className="rounded-full bg-blue-100 dark:bg-blue-900/30 p-2">
-                <FileText className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <div className="rounded-full bg-info-soft p-2">
+                <FileText className="h-4 w-4 text-info" />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Traitements actifs</p>
@@ -119,8 +119,8 @@ export default async function RgpdPage() {
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-3">
-              <div className="rounded-full bg-[var(--color-status-positive-bg)] p-2">
-                <Shield className="h-4 w-4 text-[var(--color-status-positive)]" />
+              <div className="rounded-full bg-success-soft p-2">
+                <Shield className="h-4 w-4 text-success" />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Consentements actifs</p>

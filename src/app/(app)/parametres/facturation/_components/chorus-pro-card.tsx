@@ -36,8 +36,8 @@ export function ChorusProCard({ isConfigured }: ChorusProCardProps) {
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50">
-              <Building2 className="h-5 w-5 text-blue-600" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-info-soft">
+              <Building2 className="h-5 w-5 text-info" />
             </div>
             <div>
               <CardTitle className="text-base">
@@ -50,7 +50,7 @@ export function ChorusProCard({ isConfigured }: ChorusProCardProps) {
           </div>
           <Badge
             variant={isConfigured ? "default" : "secondary"}
-            className={isConfigured ? "bg-green-100 text-green-700 border-green-200" : ""}
+            className={isConfigured ? "bg-success-soft text-success border-success-border" : ""}
           >
             {isConfigured ? (
               <><CheckCircle2 className="h-3 w-3 mr-1" /> Configuré</>
@@ -63,7 +63,7 @@ export function ChorusProCard({ isConfigured }: ChorusProCardProps) {
 
       <CardContent className="space-y-4">
         {!isConfigured ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 space-y-2">
+          <div className="rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning space-y-2">
             <div className="flex items-center gap-2 font-medium">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               Configuration requise
@@ -94,15 +94,15 @@ export function ChorusProCard({ isConfigured }: ChorusProCardProps) {
                 → Espace EDI &amp; API
               </li>
               <li>
-                Ajoutez dans <code className="bg-amber-100 px-1 rounded">.env.local</code> :{" "}
-                <code className="bg-amber-100 px-1 rounded">CHORUS_PRO_TECH_ACCOUNT</code>,{" "}
-                <code className="bg-amber-100 px-1 rounded">CHORUS_PRO_TECH_PASSWORD</code>,{" "}
-                <code className="bg-amber-100 px-1 rounded">CHORUS_PRO_TECH_USER_ID</code>
+                Ajoutez dans <code className="bg-warning-soft px-1 rounded">.env.local</code> :{" "}
+                <code className="bg-warning-soft px-1 rounded">CHORUS_PRO_TECH_ACCOUNT</code>,{" "}
+                <code className="bg-warning-soft px-1 rounded">CHORUS_PRO_TECH_PASSWORD</code>,{" "}
+                <code className="bg-warning-soft px-1 rounded">CHORUS_PRO_TECH_USER_ID</code>
               </li>
             </ol>
           </div>
         ) : (
-          <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+          <div className="rounded-lg border border-success-border bg-success-soft p-3 text-sm text-success">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>

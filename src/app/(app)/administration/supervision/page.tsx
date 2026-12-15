@@ -86,7 +86,7 @@ function StatCard({
     tone === "danger"
       ? "text-destructive bg-destructive/10"
       : tone === "warning"
-        ? "text-[var(--color-status-caution)] bg-[var(--color-status-caution-bg)]"
+        ? "text-warning bg-warning-soft"
         : "text-primary bg-primary/10";
 
   return (

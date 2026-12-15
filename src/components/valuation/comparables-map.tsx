@@ -106,13 +106,13 @@ export function ComparablesMap({ comparables, buildingLat, buildingLng, building
   if (geoComparables.length === 0) return null;
 
   return (
-    <div className="bg-white rounded-xl shadow-brand overflow-hidden">
+    <div className="bg-card rounded-xl shadow-brand overflow-hidden">
       <div className="p-4 border-b">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-            <span className="inline-block w-3 h-3 rounded-full bg-[#1B4F8A] border-2 border-white shadow" /> Bien évalué
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="inline-block w-3 h-3 rounded-full bg-primary border-2 border-white shadow" /> Bien évalué
           </div>
-          <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#E07B39] border-2 border-white shadow" /> Transactions comparables ({geoComparables.length})
           </div>
         </div>

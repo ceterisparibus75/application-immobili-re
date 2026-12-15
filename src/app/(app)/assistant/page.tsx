@@ -412,10 +412,10 @@ function LetterGeneratorTab() {
 /* ─── Prediction Tab ────────────────────────────────────────────── */
 
 const RISK_CONFIG: Record<string, { color: string; bg: string; icon: typeof ShieldCheck }> = {
-  low: { color: "text-emerald-600", bg: "bg-emerald-50", icon: ShieldCheck },
-  medium: { color: "text-amber-600", bg: "bg-amber-50", icon: Shield },
-  high: { color: "text-orange-600", bg: "bg-orange-50", icon: ShieldAlert },
-  critical: { color: "text-red-600", bg: "bg-red-50", icon: AlertTriangle },
+  low: { color: "text-success", bg: "bg-success-soft", icon: ShieldCheck },
+  medium: { color: "text-warning", bg: "bg-warning-soft", icon: Shield },
+  high: { color: "text-warning", bg: "bg-warning-soft", icon: ShieldAlert },
+  critical: { color: "text-danger", bg: "bg-danger-soft", icon: AlertTriangle },
 };
 
 function PredictionTab() {
@@ -478,7 +478,7 @@ function PredictionTab() {
             </Card>
             <Card>
               <CardContent className="pt-6">
-                <p className="text-2xl font-bold text-red-600">{data.highRiskCount}</p>
+                <p className="text-2xl font-bold text-danger">{data.highRiskCount}</p>
                 <p className="text-xs text-muted-foreground">Risque élevé / critique</p>
               </CardContent>
             </Card>
@@ -527,10 +527,10 @@ function PredictionTab() {
                             <Badge
                               className={cn(
                                 "text-xs",
-                                p.riskLevel === "critical" && "bg-red-100 text-red-800",
-                                p.riskLevel === "high" && "bg-orange-100 text-orange-800",
-                                p.riskLevel === "medium" && "bg-amber-100 text-amber-800",
-                                p.riskLevel === "low" && "bg-emerald-100 text-emerald-800",
+                                p.riskLevel === "critical" && "bg-danger-soft text-danger",
+                                p.riskLevel === "high" && "bg-warning-soft text-warning",
+                                p.riskLevel === "medium" && "bg-warning-soft text-warning",
+                                p.riskLevel === "low" && "bg-success-soft text-success",
                               )}
                             >
                               Score : {p.riskScore}/100

@@ -272,7 +272,7 @@ function UserRow({
         </td>
         <td className="p-3 text-xs">
           {neverLoggedIn ? (
-            <span className="text-orange-500 font-medium">En attente d&apos;activation</span>
+            <span className="text-warning font-medium">En attente d&apos;activation</span>
           ) : (
             <span className="text-muted-foreground">{formatDateTime(user.lastLoginAt)}</span>
           )}

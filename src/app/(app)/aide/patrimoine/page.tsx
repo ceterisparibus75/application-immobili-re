@@ -104,9 +104,9 @@ export default function PatrimoinePage() {
           Pour chaque diagnostic, vous renseignez la date de réalisation, la date d'expiration, le résultat et vous pouvez joindre le fichier PDF du rapport. L'application calcule automatiquement le statut :
         </p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong className="text-emerald-600">Valide</strong> : le diagnostic est en cours de validité</li>
-          <li><strong className="text-amber-600">Expire bientôt</strong> : expiration dans les 90 prochains jours</li>
-          <li><strong className="text-red-600">Expiré</strong> : le diagnostic doit être renouvelé</li>
+          <li><strong className="text-success">Valide</strong> : le diagnostic est en cours de validité</li>
+          <li><strong className="text-warning">Expire bientôt</strong> : expiration dans les 90 prochains jours</li>
+          <li><strong className="text-danger">Expiré</strong> : le diagnostic doit être renouvelé</li>
         </ul>
         <InfoBox type="warning">
           Des diagnostics expirés peuvent entraîner des sanctions légales. L'application vous alerte automatiquement avant l'expiration.

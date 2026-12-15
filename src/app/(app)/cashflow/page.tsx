@@ -143,32 +143,32 @@ export default function CashflowPage() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-card rounded-xl p-5 shadow-brand">
               <div className="flex items-center gap-2 mb-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/10">
-                  <Landmark className="h-4 w-4 text-blue-400 dark:text-blue-400" />
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-info/10">
+                  <Landmark className="h-4 w-4 text-info" />
                 </div>
                 <p className="text-xs text-muted-foreground">Solde bancaire</p>
               </div>
               <p className={`text-2xl font-bold tabular-nums ${
-                data.totalBankBalance >= 0 ? "text-foreground" : "text-[var(--color-status-negative)]"
+                data.totalBankBalance >= 0 ? "text-foreground" : "text-danger"
               }`}>
                 {formatCurrency(data.totalBankBalance)}
               </p>
-              <Link href="/banque" className="text-[10px] text-blue-400 hover:underline flex items-center gap-0.5 mt-1">
+              <Link href="/banque" className="text-[10px] text-info hover:underline flex items-center gap-0.5 mt-1">
                 Voir les comptes <ArrowRight className="h-2.5 w-2.5" />
               </Link>
             </div>
 
             <div className="bg-card rounded-xl p-5 shadow-brand">
               <div className="flex items-center gap-2 mb-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-status-positive-bg)]">
-                  <TrendingUp className="h-4 w-4 text-[var(--color-status-positive)]" />
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-success-soft">
+                  <TrendingUp className="h-4 w-4 text-success" />
                 </div>
                 <p className="text-xs text-muted-foreground">Opérationnel net</p>
               </div>
               {(() => {
                 const net = data.totalOperationalIncome - data.totalOperationalExpenses;
                 return (
-                  <p className={`text-2xl font-bold tabular-nums ${net >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}`}>
+                  <p className={`text-2xl font-bold tabular-nums ${net >= 0 ? "text-success" : "text-danger"}`}>
                     {net >= 0 ? "+" : ""}{formatCurrency(net)}
                   </p>
                 );
@@ -178,15 +178,15 @@ export default function CashflowPage() {
 
             <div className="bg-card rounded-xl p-5 shadow-brand">
               <div className="flex items-center gap-2 mb-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/10">
-                  <TrendingDown className="h-4 w-4 text-amber-500" />
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-warning/10">
+                  <TrendingDown className="h-4 w-4 text-warning" />
                 </div>
                 <p className="text-xs text-muted-foreground">Exceptionnel net</p>
               </div>
               {(() => {
                 const net = data.totalExceptionalIncome - data.totalExceptionalExpenses;
                 return (
-                  <p className={`text-2xl font-bold tabular-nums ${net >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}`}>
+                  <p className={`text-2xl font-bold tabular-nums ${net >= 0 ? "text-success" : "text-danger"}`}>
                     {net >= 0 ? "+" : ""}{formatCurrency(net)}
                   </p>
                 );
@@ -196,15 +196,15 @@ export default function CashflowPage() {
 
             <div className="bg-card rounded-xl p-5 shadow-brand">
               <div className="flex items-center gap-2 mb-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10">
-                  <Wallet className="h-4 w-4 text-indigo-400" />
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-info/10">
+                  <Wallet className="h-4 w-4 text-info" />
                 </div>
                 <p className="text-xs text-muted-foreground">Financement net</p>
               </div>
               {(() => {
                 const net = data.totalFinancementIn - data.totalFinancementOut;
                 return (
-                  <p className={`text-2xl font-bold tabular-nums ${net >= 0 ? "text-foreground" : "text-[var(--color-status-negative)]"}`}>
+                  <p className={`text-2xl font-bold tabular-nums ${net >= 0 ? "text-foreground" : "text-danger"}`}>
                     {net >= 0 ? "+" : ""}{formatCurrency(net)}
                   </p>
                 );
@@ -217,20 +217,20 @@ export default function CashflowPage() {
           {data.uncategorizedCount > 0 && (
             <button
               onClick={() => setShowCategorize(!showCategorize)}
-              className="w-full flex items-center gap-3 p-4 bg-amber-500/10 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-800 rounded-xl text-sm hover:bg-amber-100/80 dark:hover:bg-amber-950/30 transition-colors text-left cursor-pointer"
+              className="w-full flex items-center gap-3 p-4 bg-warning/10 dark:bg-warning-soft border border-warning-border/60 rounded-xl text-sm hover:bg-warning-soft/80 transition-colors text-left cursor-pointer"
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-100 shrink-0">
-                <AlertTriangle className="h-4 w-4 text-amber-500" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-warning-soft shrink-0">
+                <AlertTriangle className="h-4 w-4 text-warning" />
               </div>
               <div className="flex-1">
-                <p className="font-semibold text-amber-900 dark:text-amber-200">
+                <p className="font-semibold text-warning">
                   {data.uncategorizedCount} transaction{data.uncategorizedCount > 1 ? "s" : ""} à catégoriser
                 </p>
-                <p className="text-xs text-amber-700/70 dark:text-amber-300/60 mt-0.5">
+                <p className="text-xs text-warning/70 mt-0.5">
                   Catégorisez-les pour affiner la ventilation de vos flux.
                 </p>
               </div>
-              <span className="text-xs font-medium text-amber-700 flex items-center gap-1">
+              <span className="text-xs font-medium text-warning flex items-center gap-1">
                 {showCategorize ? "Masquer" : "Catégoriser"} <ArrowRight className="h-3 w-3" />
               </span>
             </button>
@@ -243,10 +243,10 @@ export default function CashflowPage() {
 
           {/* ── Alerte comptes bancaires en retard ────────────────────── */}
           {data.bankAccountSummaries.some((a) => a.daysSinceLastTx === null || a.daysSinceLastTx > 30) && (
-            <div className="p-4 bg-amber-50 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-800 rounded-xl">
+            <div className="p-4 bg-warning-soft border border-warning-border/60 rounded-xl">
               <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-900/40 shrink-0">
-                  <WifiOff className="h-4 w-4 text-amber-500" />
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-warning-soft shrink-0">
+                  <WifiOff className="h-4 w-4 text-warning" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-foreground text-sm">
@@ -260,7 +260,7 @@ export default function CashflowPage() {
                       const stale = acc.daysSinceLastTx === null || acc.daysSinceLastTx > 30;
                       return (
                         <div key={acc.accountId} className="flex items-center gap-2 text-xs">
-                          <div className={`h-2 w-2 rounded-full shrink-0 ${stale ? "bg-amber-500" : "bg-green-500"}`} />
+                          <div className={`h-2 w-2 rounded-full shrink-0 ${stale ? "bg-warning" : "bg-success"}`} />
                           <span className="font-medium text-foreground truncate">{acc.accountName}</span>
                           <span className="text-muted-foreground shrink-0">
                             {acc.lastTransactionDate
@@ -318,17 +318,17 @@ export default function CashflowPage() {
                     <ComposedChart data={data.months} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                       <defs>
                         <linearGradient id="incGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#22C55E" />
-                          <stop offset="100%" stopColor="#86EFAC" />
+                          <stop offset="0%" stopColor="var(--color-success)" />
+                          <stop offset="100%" stopColor="var(--color-success-border)" />
                         </linearGradient>
                         <linearGradient id="expGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#A04040" />
-                          <stop offset="100%" stopColor="#FCA5A5" />
+                          <stop offset="0%" stopColor="var(--color-danger)" />
+                          <stop offset="100%" stopColor="var(--color-danger-border)" />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} />
-                      <YAxis tickFormatter={fmtK} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} width={64} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false} />
+                      <YAxis tickFormatter={fmtK} tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false} width={64} />
                       <Tooltip
                         contentStyle={TOOLTIP_STYLE}
                         formatter={(v, name) => {
@@ -355,10 +355,10 @@ export default function CashflowPage() {
                       }} />
                       <Bar dataKey={incKey} fill="url(#incGrad)" radius={[4, 4, 0, 0]} maxBarSize={20} />
                       <Bar dataKey={expKey} fill="url(#expGrad)" radius={[4, 4, 0, 0]} maxBarSize={20} />
-                      <Line type="monotone" dataKey={netKey} stroke="#1B4F8A" strokeWidth={2} dot={{ r: 2 }} />
-                      <Line type="monotone" dataKey="projectedNet" stroke="#1B4F8A" strokeWidth={1.5} strokeDasharray="6 3" dot={false} />
+                      <Line type="monotone" dataKey={netKey} stroke="var(--color-chart-1)" strokeWidth={2} dot={{ r: 2 }} />
+                      <Line type="monotone" dataKey="projectedNet" stroke="var(--color-chart-1)" strokeWidth={1.5} strokeDasharray="6 3" dot={false} />
                       {chartView === "all" && (
-                        <Line type="monotone" dataKey="financementNet" stroke="#7C3AED" strokeWidth={1.5} strokeDasharray="3 3" dot={{ r: 2, fill: "#7C3AED" }} connectNulls />
+                        <Line type="monotone" dataKey="financementNet" stroke="var(--color-chart-5)" strokeWidth={1.5} strokeDasharray="3 3" dot={{ r: 2, fill: "var(--color-chart-5)" }} connectNulls />
                       )}
                     </ComposedChart>
                   </ResponsiveContainer>

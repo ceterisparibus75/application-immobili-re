@@ -107,14 +107,14 @@ export default async function PortalDashboardPage() {
 
       {/* Alerts */}
       {!hasInsurance && (
-        <div className="rounded-xl border border-orange-200 bg-orange-50 dark:border-orange-900 dark:bg-orange-900/20 p-4 shadow-sm">
+        <div className="rounded-xl border border-warning-border bg-warning-soft p-4 shadow-sm">
           <div className="flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-orange-600 dark:text-orange-400" />
+            <AlertTriangle className="h-5 w-5 text-warning" />
             <div>
-              <p className="text-sm font-medium text-orange-800 dark:text-orange-300">
+              <p className="text-sm font-medium text-warning">
                 Attestation d&apos;assurance manquante
               </p>
-              <p className="text-xs text-orange-700 dark:text-orange-400">
+              <p className="text-xs text-warning">
                 Merci de déposer votre attestation dans la rubrique{" "}
                 <Link href="/portal/assurance" className="underline font-medium">
                   Assurance
@@ -129,27 +129,27 @@ export default async function PortalDashboardPage() {
       <div
         className={
           amountDue > 0.005
-            ? "rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/20 p-4 shadow-sm"
-            : "rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-900/20 p-4 shadow-sm"
+            ? "rounded-xl border border-danger-border bg-danger-soft p-4 shadow-sm"
+            : "rounded-xl border border-success-border bg-success-soft p-4 shadow-sm"
         }
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             {amountDue > 0.005 ? (
-              <AlertTriangle className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+              <AlertTriangle className="h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
             ) : (
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-success" aria-hidden="true" />
             )}
             <div>
               <p className="text-xs uppercase tracking-wider text-muted-foreground">Montant dû</p>
               <p className="text-2xl font-bold tabular-nums">{formatCurrency(amountDue)}</p>
               {amountDue > 0.005 ? (
-                <p className="text-xs text-red-700 dark:text-red-400">
+                <p className="text-xs text-danger">
                   {unpaidInvoices.length} facture{unpaidInvoices.length > 1 ? "s" : ""} en attente de règlement
                   {nextDueDate ? ` — prochaine échéance le ${formatDate(nextDueDate)}` : ""}
                 </p>
               ) : (
-                <p className="text-xs text-emerald-700 dark:text-emerald-400">Vous êtes à jour de vos règlements.</p>
+                <p className="text-xs text-success">Vous êtes à jour de vos règlements.</p>
               )}
             </div>
           </div>
@@ -204,13 +204,13 @@ export default async function PortalDashboardPage() {
                         <Badge variant="outline" className="text-xs mt-2">{lease.society.name}</Badge>
                       )}
                       {lease.isThirdPartyManaged && lease.managingContact && (
-                        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 p-2.5 rounded-lg text-xs mt-3">
-                          <div className="flex items-center gap-1.5 font-medium text-blue-800 dark:text-blue-300">
+                        <div className="bg-info-soft border border-info-border p-2.5 rounded-lg text-xs mt-3">
+                          <div className="flex items-center gap-1.5 font-medium text-info">
                             <UserCheck className="h-3.5 w-3.5" />
                             Géré par : {lease.managingContact.company ?? lease.managingContact.name}
                           </div>
                           {(lease.managingContact.phone || lease.managingContact.email) && (
-                            <div className="mt-1 text-blue-700 dark:text-blue-400 space-y-0.5">
+                            <div className="mt-1 text-info space-y-0.5">
                               {lease.managingContact.phone && <p>Tél : {lease.managingContact.phone}</p>}
                               {lease.managingContact.email && <p>Email : {lease.managingContact.email}</p>}
                             </div>
@@ -239,7 +239,7 @@ export default async function PortalDashboardPage() {
           <Card className="shadow-brand">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
-                <Shield className="h-4 w-4 text-violet-500" />
+                <Shield className="h-4 w-4 text-highlight" />
                 Assurance
               </CardTitle>
             </CardHeader>

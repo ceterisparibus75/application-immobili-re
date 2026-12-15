@@ -162,7 +162,7 @@ export default async function ImmeubleDetailPage({
           {expiringDiagnostics.map((d) => (
             <div
               key={d.id}
-              className="flex items-center gap-2 rounded-md bg-yellow-50 px-4 py-2 text-sm text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-400"
+              className="flex items-center gap-2 rounded-md bg-warning-soft px-4 py-2 text-sm text-warning"
             >
               <CalendarClock className="h-4 w-4 shrink-0" />
               <span>

@@ -117,7 +117,7 @@ export function AllocationKeyForm({
             </div>
           )}
           {isValid && (
-            <span className="text-sm text-[var(--color-status-positive)]">
+            <span className="text-sm text-success">
               Total : {total.toFixed(1)} %
             </span>
           )}

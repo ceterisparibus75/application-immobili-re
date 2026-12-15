@@ -130,14 +130,14 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
 
               return (
                 <div key={tx.id} className={`flex items-center gap-3 px-4 py-2.5 transition-colors ${
-                  isModified ? "bg-blue-500/5 border-l-2 border-l-blue-400" : "hover:bg-accent/20"
+                  isModified ? "bg-info/5 border-l-2 border-l-info" : "hover:bg-accent/20"
                 }`}>
                   <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
-                    isDebit ? "bg-[var(--color-status-negative-bg)]" : "bg-[var(--color-status-positive-bg)]"
+                    isDebit ? "bg-danger-soft" : "bg-success-soft"
                   }`}>
                     {isDebit
-                      ? <ArrowUpRight className="h-3 w-3 text-[var(--color-status-negative)]" />
-                      : <ArrowDownLeft className="h-3 w-3 text-[var(--color-status-positive)]" />
+                      ? <ArrowUpRight className="h-3 w-3 text-danger" />
+                      : <ArrowDownLeft className="h-3 w-3 text-success" />
                     }
                   </div>
 
@@ -149,7 +149,7 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
                   </div>
 
                   <p className={`text-xs font-semibold font-mono tabular-nums shrink-0 ${
-                    isDebit ? "text-[var(--color-status-negative)]" : "text-[var(--color-status-positive)]"
+                    isDebit ? "text-danger" : "text-success"
                   }`}>
                     {isDebit ? "" : "+"}{tx.amount.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                   </p>
@@ -163,7 +163,7 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
                         return n;
                       })}
                     >
-                      <SelectTrigger className={`h-8 text-xs rounded-lg ${isModified ? "border-blue-400 bg-blue-500/5" : ""}`}>
+                      <SelectTrigger className={`h-8 text-xs rounded-lg ${isModified ? "border-info bg-info/5" : ""}`}>
                         <div className="flex items-center gap-1.5 truncate min-w-0">
                           {catInfo && <div className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: catInfo.color }} />}
                           <SelectValue placeholder="Non catégorisé" />

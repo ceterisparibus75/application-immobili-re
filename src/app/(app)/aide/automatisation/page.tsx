@@ -98,11 +98,11 @@ export default function AutomatisationPage() {
         <p className="font-semibold text-foreground mt-4 mb-2">Statuts d'un ticket :</p>
         <div className="space-y-2">
           {[
-            { status: "Ouvert", color: "bg-blue-100 text-blue-700", desc: "Demande reçue, en attente de prise en charge" },
-            { status: "En cours", color: "bg-amber-100 text-amber-700", desc: "Intervention assignée et en cours de traitement" },
-            { status: "En attente", color: "bg-gray-100 text-gray-700", desc: "En attente d'une information ou d'un prestataire" },
-            { status: "Résolu", color: "bg-emerald-100 text-emerald-700", desc: "Intervention terminée avec succès" },
-            { status: "Fermé", color: "bg-slate-100 text-slate-700", desc: "Ticket clôturé définitivement" },
+            { status: "Ouvert", color: "bg-info-soft text-info", desc: "Demande reçue, en attente de prise en charge" },
+            { status: "En cours", color: "bg-warning-soft text-warning", desc: "Intervention assignée et en cours de traitement" },
+            { status: "En attente", color: "bg-muted text-foreground", desc: "En attente d'une information ou d'un prestataire" },
+            { status: "Résolu", color: "bg-success-soft text-success", desc: "Intervention terminée avec succès" },
+            { status: "Fermé", color: "bg-muted text-foreground", desc: "Ticket clôturé définitivement" },
           ].map((s) => (
             <div key={s.status} className="flex items-center gap-3">
               <span className={`text-xs font-medium px-2.5 py-0.5 rounded-full shrink-0 ${s.color}`}>{s.status}</span>
@@ -112,10 +112,10 @@ export default function AutomatisationPage() {
         </div>
         <p className="font-semibold text-foreground mt-4 mb-2">Priorités :</p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong className="text-gray-600">Basse</strong> : demande non urgente (peinture, petit aménagement)</li>
-          <li><strong className="text-blue-600">Normale</strong> : intervention standard (robinet qui goutte, volet coincé)</li>
-          <li><strong className="text-amber-600">Haute</strong> : problème impactant le confort (chauffage en panne, fuite modérée)</li>
-          <li><strong className="text-red-600">Urgente</strong> : danger ou dégât immédiat (fuite d'eau importante, panne électrique, effraction)</li>
+          <li><strong className="text-muted-foreground">Basse</strong> : demande non urgente (peinture, petit aménagement)</li>
+          <li><strong className="text-info">Normale</strong> : intervention standard (robinet qui goutte, volet coincé)</li>
+          <li><strong className="text-warning">Haute</strong> : problème impactant le confort (chauffage en panne, fuite modérée)</li>
+          <li><strong className="text-danger">Urgente</strong> : danger ou dégât immédiat (fuite d'eau importante, panne électrique, effraction)</li>
         </ul>
         <p className="font-semibold text-foreground mt-4 mb-2">Catégories :</p>
         <p>Maintenance générale, Plomberie, Électricité, Chauffage, Nuisances, Parties communes, Document, Facturation, Assurance, Autre.</p>

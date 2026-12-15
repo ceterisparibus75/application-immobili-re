@@ -224,7 +224,7 @@ export function RevisionInvoiceImpactDialog({
         {changed.toRegularize.length > 0 && (
           <section className="space-y-2">
             <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-              <FileWarning className="h-4 w-4 text-amber-600" />
+              <FileWarning className="h-4 w-4 text-warning" />
               Factures émises à régulariser manuellement ({changed.toRegularize.length})
             </h3>
             <p className="text-xs text-muted-foreground">

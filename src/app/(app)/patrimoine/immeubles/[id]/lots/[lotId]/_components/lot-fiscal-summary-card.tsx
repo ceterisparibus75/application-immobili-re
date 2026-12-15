@@ -109,7 +109,7 @@ export function LotFiscalSummaryCard({ summary }: { summary: LotFiscalSummary })
                 key={idx}
                 className={`flex items-start gap-2 text-xs ${
                   note.level === "warning"
-                    ? "text-amber-700 dark:text-amber-500"
+                    ? "text-warning"
                     : "text-muted-foreground"
                 }`}
               >

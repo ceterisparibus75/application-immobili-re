@@ -155,7 +155,7 @@ export function VerificationActions({
           <Button
             onClick={handleConforme}
             disabled={loading !== null}
-            className="bg-emerald-600 hover:bg-emerald-700"
+            className="bg-success hover:bg-success/90"
           >
             {loading === "conforme" ? (
               <Loader2 className="h-4 w-4 animate-spin" />

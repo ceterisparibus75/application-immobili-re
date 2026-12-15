@@ -8,9 +8,9 @@ const HHI_THRESHOLDS = {
 };
 
 function hhiLabel(hhi: number): { text: string; color: string } {
-  if (hhi < HHI_THRESHOLDS.LOW) return { text: "Diversifié", color: "var(--color-status-positive)" };
-  if (hhi < HHI_THRESHOLDS.MEDIUM) return { text: "Modéré", color: "var(--color-status-caution)" };
-  return { text: "Concentré", color: "var(--color-status-negative)" };
+  if (hhi < HHI_THRESHOLDS.LOW) return { text: "Diversifié", color: "var(--color-success)" };
+  if (hhi < HHI_THRESHOLDS.MEDIUM) return { text: "Modéré", color: "var(--color-warning)" };
+  return { text: "Concentré", color: "var(--color-danger)" };
 }
 
 function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: number; pct: number }[]; hhi: number; label: string }) {
@@ -52,7 +52,7 @@ function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: num
             </div>
             <div className="flex items-center gap-2 shrink-0 ml-2">
               <span className="text-muted-foreground tabular-nums">{formatCurrency(item.annualRent)}/an</span>
-              <span className="font-semibold tabular-nums w-[42px] text-right" style={{ color: item.pct > 50 ? "var(--color-status-negative)" : item.pct > 30 ? "var(--color-status-caution)" : "var(--color-brand-deep)" }}>
+              <span className="font-semibold tabular-nums w-[42px] text-right" style={{ color: item.pct > 50 ? "var(--color-danger)" : item.pct > 30 ? "var(--color-warning)" : "var(--color-brand-deep)" }}>
                 {item.pct}%
               </span>
             </div>
@@ -64,9 +64,11 @@ function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: num
 }
 
 const COLORS = [
-  "#1B4F8A", "#22B8CF", "#4C9AFF", "#36B37E",
-  "#FF8B00", "#6554C0", "#FF5630", "#00B8D9",
-  "#8993A4", "#C1C7D0",
+  "var(--color-chart-1)", "var(--color-chart-2)", "var(--color-chart-3)", "var(--color-chart-4)",
+  "var(--color-chart-5)", "var(--color-chart-6)", "var(--color-chart-7)",
+  "color-mix(in oklab, var(--color-chart-1) 55%, var(--color-card))",
+  "color-mix(in oklab, var(--color-chart-2) 55%, var(--color-card))",
+  "color-mix(in oklab, var(--color-chart-7) 55%, var(--color-card))",
 ];
 
 export function RiskConcentrationChart({ data }: { data: RiskConcentration }) {

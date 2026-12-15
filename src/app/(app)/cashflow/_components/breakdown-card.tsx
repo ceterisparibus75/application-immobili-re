@@ -28,7 +28,7 @@ export function BreakdownCard({ title, subtitle, data, total, emptyMessage, mont
             <p className="text-[10px] text-muted-foreground mt-0.5">{subtitle}</p>
           </div>
           <div className={`flex items-center gap-1.5 text-sm font-bold tabular-nums ${
-            type === "expense" ? "text-[var(--color-status-negative)]" : "text-[var(--color-status-positive)]"
+            type === "expense" ? "text-danger" : "text-success"
           }`}>
             {type === "expense" ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownLeft className="h-3.5 w-3.5" />}
             {formatCurrency(total)}

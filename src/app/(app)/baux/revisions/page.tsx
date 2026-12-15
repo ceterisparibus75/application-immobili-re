@@ -230,12 +230,12 @@ async function IndexationTabs({
       </div>
 
       {hasNoData && (
-        <Card className="border-amber-200 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/20">
+        <Card className="border-warning-border bg-warning-soft/50">
           <CardContent className="flex flex-col gap-4 py-4 sm:flex-row sm:items-center">
-            <DatabaseZap className="h-8 w-8 shrink-0 text-amber-600" />
+            <DatabaseZap className="h-8 w-8 shrink-0 text-warning" />
             <div className="flex-1">
-              <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Indices non synchronisés</p>
-              <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">
+              <p className="text-sm font-semibold text-warning">Indices non synchronisés</p>
+              <p className="mt-0.5 text-xs text-warning">
                 Synchronisez l&apos;historique des indices {usedIndexTypes.join(", ")} depuis l&apos;INSEE : les révisions
                 ne peuvent pas être calculées sans eux.
               </p>
@@ -245,9 +245,9 @@ async function IndexationTabs({
         </Card>
       )}
       {!hasNoData && missingTypes.length > 0 && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/50 px-4 py-2.5 dark:border-amber-800 dark:bg-amber-950/20">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-          <span className="text-sm text-amber-700 dark:text-amber-400">
+        <div className="flex items-center gap-2 rounded-lg border border-warning-border bg-warning-soft/50 px-4 py-2.5">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+          <span className="text-sm text-warning">
             Indices manquants pour : <strong>{missingTypes.join(", ")}</strong>. Lancez une synchronisation.
           </span>
         </div>

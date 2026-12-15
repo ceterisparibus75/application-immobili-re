@@ -67,7 +67,7 @@ describe("BauxViewToggle", () => {
 
     render(<BauxViewToggle actifsGrouped={groups} autresGrouped={[]} totalMensuel={850} />);
 
-    expect(screen.getByRole("button", { name: "Cartes" })).toHaveClass("bg-white");
+    expect(screen.getByRole("button", { name: "Cartes" })).toHaveClass("bg-card");
     expect(screen.getByRole("link", { name: /Marie Dupont/i })).toHaveAttribute("href", "/baux/lease-1");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
@@ -79,6 +79,6 @@ describe("BauxViewToggle", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tableau" }));
 
     expect(screen.getByRole("table")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tableau" })).toHaveClass("bg-white");
+    expect(screen.getByRole("button", { name: "Tableau" })).toHaveClass("bg-card");
   });
 });

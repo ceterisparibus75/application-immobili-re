@@ -63,11 +63,11 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
             <div className="grid shrink-0 grid-cols-3 gap-4 text-right">
               <div>
                 <p className="text-xs text-muted-foreground">Récupérable / an</p>
-                <p className="text-xl font-bold tabular-nums text-[var(--color-status-caution)]">{formatCurrency(recoverable)}</p>
+                <p className="text-xl font-bold tabular-nums text-warning">{formatCurrency(recoverable)}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Perdu / an</p>
-                <p className="text-xl font-bold tabular-nums text-[var(--color-status-negative)]">{formatCurrency(lost)}</p>
+                <p className="text-xl font-bold tabular-nums text-danger">{formatCurrency(lost)}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Rappels non facturés (info)</p>
@@ -79,9 +79,9 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
       </CardHeader>
       <CardContent className="space-y-3">
         {underIndexed.length === 0 ? (
-          <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-800 dark:bg-emerald-950/20">
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-            <p className="text-sm text-emerald-800 dark:text-emerald-300">
+          <div className="flex items-center gap-3 rounded-lg border border-success-border bg-success-soft/50 px-4 py-3">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-success" />
+            <p className="text-sm text-success">
               Aucun loyer sous-indexé : les loyers perçus correspondent au loyer théorique.
             </p>
           </div>
@@ -120,10 +120,10 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                         +{formatCurrency(r.gap.gapAnnualHT ?? 0)}
                         {r.gap.gapPct !== null && <p className="text-[11px] text-muted-foreground">{r.gap.gapPct.toFixed(1)} %</p>}
                       </td>
-                      <td className="py-2.5 text-right tabular-nums text-[var(--color-status-caution)]">
+                      <td className="py-2.5 text-right tabular-nums text-warning">
                         {r.gap.recoverableAnnualHT > 0 ? formatCurrency(r.gap.recoverableAnnualHT) : "—"}
                       </td>
-                      <td className="py-2.5 text-right tabular-nums text-[var(--color-status-negative)]">
+                      <td className="py-2.5 text-right tabular-nums text-danger">
                         {r.gap.lostAnnualHT > 0 ? formatCurrency(r.gap.lostAnnualHT) : "—"}
                       </td>
                       <td className="py-2.5 text-right tabular-nums">
@@ -153,8 +153,8 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                   </p>
                   <p className="text-xs tabular-nums">
                     Écart +{formatCurrency(r.gap.gapAnnualHT ?? 0)}/an ·{" "}
-                    <span className="text-[var(--color-status-caution)]">récupérable {formatCurrency(r.gap.recoverableAnnualHT)}</span> ·{" "}
-                    <span className="text-[var(--color-status-negative)]">perdu {formatCurrency(r.gap.lostAnnualHT)}</span>
+                    <span className="text-warning">récupérable {formatCurrency(r.gap.recoverableAnnualHT)}</span> ·{" "}
+                    <span className="text-danger">perdu {formatCurrency(r.gap.lostAnnualHT)}</span>
                   </p>
                   {(r.arrears?.totalUnderBilledHT ?? 0) > 0 && (
                     <p className="text-xs tabular-nums">

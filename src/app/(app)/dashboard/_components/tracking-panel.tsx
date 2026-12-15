@@ -58,11 +58,11 @@ function Badge({
 }) {
   const styles: Record<typeof level, string> = {
     positive:
-      "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]",
+      "bg-success-soft text-success",
     caution:
-      "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
+      "bg-warning-soft text-warning",
     negative:
-      "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]",
+      "bg-danger-soft text-danger",
   };
   return (
     <span
@@ -102,7 +102,7 @@ function Section({
           {hasAlert && (
             <span
               className="h-1.5 w-1.5 rounded-full shrink-0"
-              style={{ background: "var(--color-status-caution)" }}
+              style={{ background: "var(--color-warning)" }}
             />
           )}
         </div>
@@ -279,7 +279,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
                 style={{
                   color:
                     kpis.totalOverdueAmount > 0
-                      ? "var(--color-status-negative)"
+                      ? "var(--color-danger)"
                       : "var(--color-brand-deep)",
                 }}
               >
@@ -306,7 +306,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
                   color:
                     kpis.availableCash >= 0
                       ? "var(--color-brand-deep)"
-                      : "var(--color-status-negative)",
+                      : "var(--color-danger)",
                 }}
               >
                 {fmt(kpis.availableCash)}
@@ -357,7 +357,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
               value={
                 <span
                   className="text-sm font-semibold tabular-nums"
-                  style={{ color: "var(--color-status-negative)" }}
+                  style={{ color: "var(--color-danger)" }}
                 >
                   {fmt(kpis.totalDebt)}
                 </span>
@@ -377,10 +377,10 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
                     style={{
                       color:
                         kpis.ltv > 80
-                          ? "var(--color-status-negative)"
+                          ? "var(--color-danger)"
                           : kpis.ltv > 60
-                            ? "var(--color-status-caution)"
-                            : "var(--color-status-positive)",
+                            ? "var(--color-warning)"
+                            : "var(--color-success)",
                     }}
                   >
                     {kpis.ltv}%

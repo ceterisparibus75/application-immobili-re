@@ -704,7 +704,7 @@ function PdfImportForm({
         </div>
       )}
 
-      <div className="rounded-md bg-[var(--color-status-positive-bg)] border border-[var(--color-status-positive)]/30 p-3 text-sm text-[var(--color-status-positive)] flex items-center gap-2">
+      <div className="rounded-md bg-success-soft border border-success-border p-3 text-sm text-success flex items-center gap-2">
         <CheckCircle2 className="h-4 w-4 shrink-0" />
         {parsed?.schedule.length ?? 0} lignes extraites depuis le PDF. Vérifiez et corrigez si nécessaire.
       </div>

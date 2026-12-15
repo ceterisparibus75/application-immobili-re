@@ -43,22 +43,22 @@ export default async function ReparationPaiementsPage() {
       </div>
 
       {!result.success && (
-        <Card className="border-red-200 bg-red-50/40">
-          <CardContent className="py-4 text-sm text-red-700">
+        <Card className="border-danger-border bg-danger-soft/40">
+          <CardContent className="py-4 text-sm text-danger">
             {result.error}
           </CardContent>
         </Card>
       )}
 
       {result.success && anomalies.length === 0 && (
-        <Card className="border-emerald-200 bg-emerald-50/40">
+        <Card className="border-success-border bg-success-soft/40">
           <CardContent className="flex items-center gap-3 py-4">
-            <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+            <CheckCircle2 className="h-5 w-5 text-success" />
             <div>
-              <p className="text-sm font-medium text-emerald-800">
+              <p className="text-sm font-medium text-success">
                 Aucune anomalie détectée
               </p>
-              <p className="text-xs text-emerald-700">
+              <p className="text-xs text-success">
                 Toutes les transactions rapprochées sur cette société
                 respectent l&apos;égalité{" "}
                 <code>Σ allocations = montant du virement</code>.
@@ -70,17 +70,17 @@ export default async function ReparationPaiementsPage() {
 
       {anomalies.length > 0 && (
         <>
-          <Card className="border-amber-200 bg-amber-50/40">
+          <Card className="border-warning-border bg-warning-soft/40">
             <CardContent className="flex items-start gap-3 py-4">
-              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <AlertTriangle className="h-5 w-5 text-warning shrink-0 mt-0.5" />
               <div className="text-sm space-y-1">
-                <p className="font-medium text-amber-900">
+                <p className="font-medium text-warning">
                   {anomalies.length} virement
                   {anomalies.length > 1 ? "s" : ""} sur-affecté
                   {anomalies.length > 1 ? "s" : ""} — surplus artificiel{" "}
                   {formatCurrency(totalOverage)}
                 </p>
-                <p className="text-xs text-amber-800">
+                <p className="text-xs text-warning">
                   Chaque ligne montre le virement, le total actuellement
                   alloué (supérieur au montant reçu) et la répartition
                   proposée après scaling proportionnel. « Corriger »
@@ -121,13 +121,13 @@ export default async function ReparationPaiementsPage() {
                   </div>
                   <div className="rounded-md border p-3">
                     <p className="text-xs text-muted-foreground">Alloué (actuel)</p>
-                    <p className="text-lg font-semibold tabular-nums text-red-600">
+                    <p className="text-lg font-semibold tabular-nums text-danger">
                       {formatCurrency(a.totalAllocated)}
                     </p>
                   </div>
                   <div className="rounded-md border p-3">
                     <p className="text-xs text-muted-foreground">Surplus fictif</p>
-                    <p className="text-lg font-semibold tabular-nums text-amber-600">
+                    <p className="text-lg font-semibold tabular-nums text-warning">
                       +{formatCurrency(a.overage)}
                     </p>
                   </div>
@@ -155,10 +155,10 @@ export default async function ReparationPaiementsPage() {
                           <td className="py-2 text-right tabular-nums text-muted-foreground">
                             {formatCurrency(alloc.invoiceTotalTTC)}
                           </td>
-                          <td className="py-2 text-right tabular-nums text-red-600 font-medium">
+                          <td className="py-2 text-right tabular-nums text-danger font-medium">
                             {formatCurrency(alloc.currentAmount)}
                           </td>
-                          <td className="py-2 text-right tabular-nums text-emerald-600 font-semibold">
+                          <td className="py-2 text-right tabular-nums text-success font-semibold">
                             {formatCurrency(alloc.proposedAmount)}
                           </td>
                         </tr>

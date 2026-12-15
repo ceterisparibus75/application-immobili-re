@@ -195,9 +195,9 @@ export function RelancesHistory({
                       {/* Statut envoi */}
                       <div className="shrink-0">
                         {r.isSent ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--color-status-positive)]" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-success" />
                         ) : (
-                          <XCircle className="h-3.5 w-3.5 text-[var(--color-status-negative)]" />
+                          <XCircle className="h-3.5 w-3.5 text-danger" />
                         )}
                       </div>
 

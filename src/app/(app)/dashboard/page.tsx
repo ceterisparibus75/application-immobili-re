@@ -103,7 +103,7 @@ export default async function DashboardPage() {
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Capital restant dû</p>
-                <p className="text-lg font-semibold tabular-nums text-[var(--color-status-negative)]">{fmt(kpis.totalDebt)}</p>
+                <p className="text-lg font-semibold tabular-nums text-danger">{fmt(kpis.totalDebt)}</p>
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Mensualité totale</p>
@@ -111,17 +111,17 @@ export default async function DashboardPage() {
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Capital amorti — mois</p>
-                <p className="text-lg font-semibold tabular-nums text-[var(--color-status-positive)]">{fmt(kpis.principalAmortizedMonth)}</p>
+                <p className="text-lg font-semibold tabular-nums text-success">{fmt(kpis.principalAmortizedMonth)}</p>
                 <p className="text-[10px] text-muted-foreground mt-0.5">Échéances passées ce mois-ci</p>
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Capital amorti — YTD</p>
-                <p className="text-lg font-semibold tabular-nums text-[var(--color-status-positive)]">{fmt(kpis.principalAmortizedYTD)}</p>
+                <p className="text-lg font-semibold tabular-nums text-success">{fmt(kpis.principalAmortizedYTD)}</p>
                 <p className="text-[10px] text-muted-foreground mt-0.5">Depuis le 1<sup>er</sup> janvier</p>
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">LTV</p>
-                <p className={"text-lg font-semibold tabular-nums " + (kpis.ltv !== null && kpis.ltv > 80 ? "text-[var(--color-status-negative)]" : kpis.ltv !== null && kpis.ltv > 60 ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-positive)]")}>
+                <p className={"text-lg font-semibold tabular-nums " + (kpis.ltv !== null && kpis.ltv > 80 ? "text-danger" : kpis.ltv !== null && kpis.ltv > 60 ? "text-warning" : "text-success")}>
                   {kpis.ltv !== null ? `${kpis.ltv}%` : "—"}
                 </p>
               </div>
@@ -143,7 +143,7 @@ export default async function DashboardPage() {
                     <tr key={ls.lender} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
                       <td className="py-2.5 px-4 font-medium text-[var(--color-brand-deep)]">{ls.lender}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{ls.loanCount}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-status-negative)] font-semibold">{fmt(ls.remainingBalance)}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-danger font-semibold">{fmt(ls.remainingBalance)}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{fmt(ls.monthlyPayment)}</td>
                       <td className="py-2.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-2">

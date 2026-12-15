@@ -276,7 +276,7 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
       }
       const isDebt = row.balance > 0;
       return (
-        <span className={`text-sm font-semibold tabular-nums ${isDebt ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
+        <span className={`text-sm font-semibold tabular-nums ${isDebt ? "text-destructive" : "text-success"}`}>
           {isDebt ? "+" : ""}{row.balance.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
         </span>
       );

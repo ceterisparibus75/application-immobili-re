@@ -108,23 +108,23 @@ function formatFileSize(bytes: number): string {
 function FileTypeIcon({ mimeType, fileName, className }: { mimeType: string | null; fileName?: string; className?: string }) {
   const ext = fileName?.split(".").pop()?.toLowerCase();
   if (mimeType === "application/pdf" || ext === "pdf")
-    return <FileText className={cn("text-red-500 dark:text-red-400", className)} />;
+    return <FileText className={cn("text-danger", className)} />;
   if (mimeType?.startsWith("image/"))
-    return <FileImage className={cn("text-violet-500 dark:text-violet-400", className)} />;
+    return <FileImage className={cn("text-highlight", className)} />;
   if (mimeType?.includes("word") || ext === "doc" || ext === "docx")
-    return <FileText className={cn("text-blue-600 dark:text-blue-400", className)} />;
+    return <FileText className={cn("text-info", className)} />;
   if (mimeType?.includes("excel") || mimeType?.includes("spreadsheet") || ext === "xls" || ext === "xlsx")
-    return <FileSpreadsheet className={cn("text-green-600 dark:text-green-400", className)} />;
+    return <FileSpreadsheet className={cn("text-success", className)} />;
   if (mimeType?.includes("zip") || ext === "zip" || ext === "rar" || ext === "7z")
-    return <FileArchive className={cn("text-yellow-500 dark:text-yellow-400", className)} />;
-  return <File className={cn("text-slate-400 dark:text-slate-300", className)} />;
+    return <FileArchive className={cn("text-warning", className)} />;
+  return <File className={cn("text-muted-foreground dark:text-foreground", className)} />;
 }
 
-const _BLUE = "bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800";
-const _GREEN = "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)] border border-[var(--color-status-positive)]/25";
-const _AMBER = "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)] border border-[var(--color-status-caution)]/25";
+const _BLUE = "bg-info-soft text-info border border-info-border";
+const _GREEN = "bg-success-soft text-success border border-success-border";
+const _AMBER = "bg-warning-soft text-warning border border-warning-border";
 const _CYAN = "bg-[var(--color-brand-light)] text-[var(--color-brand-cyan)] border border-[var(--color-brand-cyan)]/25";
-const _PURPLE = "bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800";
+const _PURPLE = "bg-highlight-soft text-highlight border border-highlight-border";
 const _GRAY = "bg-muted text-muted-foreground border border-border";
 const CATEGORY_BADGE: Record<string, string> = {
   // Location
@@ -244,7 +244,7 @@ function ResizeHandle({ onMouseDown }: { onMouseDown: (e: React.MouseEvent) => v
   return (
     <div
       onMouseDown={onMouseDown}
-      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize z-10 hover:bg-blue-400/60 active:bg-blue-500/80 transition-colors"
+      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize z-10 hover:bg-info/60 active:bg-info/80 transition-colors"
     />
   );
 }
@@ -261,13 +261,13 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
       className={cn(
         "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left transition-colors",
         selected === key
-          ? "bg-[#F0F7FF] text-[var(--color-brand-deep)] font-medium border-l-[3px] border-l-[var(--color-brand-blue)]"
-          : "hover:bg-[#F9FAFB] text-[#64748B] hover:text-[var(--color-brand-deep)]"
+          ? "bg-accent text-[var(--color-brand-deep)] font-medium border-l-[3px] border-l-[var(--color-brand-blue)]"
+          : "hover:bg-muted/50 text-muted-foreground hover:text-[var(--color-brand-deep)]"
       )}
     >
       {icon}
       <span className="flex-1 text-sm truncate">{label}</span>
-      <span className={cn("text-xs tabular-nums", selected === key ? "text-[var(--color-brand-blue)]" : "text-[#94A3B8]")}>
+      <span className={cn("text-xs tabular-nums", selected === key ? "text-[var(--color-brand-blue)]" : "text-muted-foreground")}>
         {count}
       </span>
     </button>
@@ -289,7 +289,7 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
       {item("all", "Tous les documents", tree.total, <FolderOpen className="h-4 w-4 shrink-0" />)}
       {groupMode === "building" && tree.buildings.length > 0 && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-[#94A3B8]">Immeubles</p>
+          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Immeubles</p>
           {tree.buildings.map((b) => item(b.key, b.name, b.count, <Building2 className="h-4 w-4 shrink-0" />))}
         </div>
       )}
@@ -300,18 +300,18 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
       )}
       {groupMode === "theme" && tree.themes.length > 0 && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-[#94A3B8]">Thèmes</p>
+          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Thèmes</p>
           {tree.themes.map((t) => (
             <button key={t.key} onClick={() => onThemeSelect(selectedTheme === t.key ? "all" : t.key)}
               className={cn(
                 "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left transition-colors",
                 selectedTheme === t.key
-                  ? "bg-[#F0F7FF] text-[var(--color-brand-deep)] font-medium border-l-[3px] border-l-[var(--color-brand-blue)]"
-                  : "hover:bg-[#F9FAFB] text-[#64748B] hover:text-[var(--color-brand-deep)]"
+                  ? "bg-accent text-[var(--color-brand-deep)] font-medium border-l-[3px] border-l-[var(--color-brand-blue)]"
+                  : "hover:bg-muted/50 text-muted-foreground hover:text-[var(--color-brand-deep)]"
               )}>
               {THEME_ICONS[t.key] ?? <FolderOpen className="h-4 w-4 shrink-0" />}
               <span className="flex-1 text-sm">{t.name}</span>
-              <span className={cn("text-xs tabular-nums", selectedTheme === t.key ? "text-[var(--color-brand-blue)]" : "text-[#94A3B8]")}>{t.count}</span>
+              <span className={cn("text-xs tabular-nums", selectedTheme === t.key ? "text-[var(--color-brand-blue)]" : "text-muted-foreground")}>{t.count}</span>
             </button>
           ))}
         </div>
@@ -319,34 +319,34 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
 
       {(tree.expiredCount > 0 || tree.expiringCount > 0) && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-[#94A3B8]">Expiration</p>
+          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Expiration</p>
           {tree.expiredCount > 0 && (
             <button onClick={() => onExpirationFilter(expirationFilter === "expired" ? "all" : "expired")}
               className={cn("w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left transition-colors",
                 expirationFilter === "expired"
-                  ? "bg-red-50 text-red-700 font-medium border-l-[3px] border-l-red-500"
-                  : "hover:bg-[#F9FAFB] text-[#64748B] hover:text-red-600")}>
+                  ? "bg-danger-soft text-danger font-medium border-l-[3px] border-l-danger"
+                  : "hover:bg-muted/50 text-muted-foreground hover:text-danger")}>
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span className="flex-1">Expires</span>
-              <span className="text-xs tabular-nums text-red-400">{tree.expiredCount}</span>
+              <span className="text-xs tabular-nums text-danger">{tree.expiredCount}</span>
             </button>
           )}
           {tree.expiringCount > 0 && (
             <button onClick={() => onExpirationFilter(expirationFilter === "expiring" ? "all" : "expiring")}
               className={cn("w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left transition-colors",
                 expirationFilter === "expiring"
-                  ? "bg-amber-50 text-amber-700 font-medium border-l-[3px] border-l-amber-500"
-                  : "hover:bg-[#F9FAFB] text-[#64748B] hover:text-amber-600")}>
+                  ? "bg-warning-soft text-warning font-medium border-l-[3px] border-l-warning"
+                  : "hover:bg-muted/50 text-muted-foreground hover:text-warning")}>
               <Clock className="h-4 w-4 shrink-0" />
               <span className="flex-1">Expirent bientot</span>
-              <span className="text-xs tabular-nums text-amber-400">{tree.expiringCount}</span>
+              <span className="text-xs tabular-nums text-warning">{tree.expiringCount}</span>
             </button>
           )}
         </div>
       )}
       {tree.allTags.length > 0 && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-[#94A3B8]">Tags</p>
+          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Tags</p>
           <div className="flex flex-wrap gap-1 px-2 py-1">
             {tree.allTags.slice(0, 12).map(({ tag, count }) => (
               <button key={tag} onClick={() => onTagFilter(tagFilter === tag ? "" : tag)}
@@ -388,7 +388,7 @@ function FileRow({ doc, selected, onSelect, onOpen }: {
   const soon = isExpiringSoon(doc.expiresAt);
   return (
     <tr className={cn("border-b last:border-0 hover:bg-muted/40 transition-colors cursor-pointer text-sm",
-      selected && "bg-blue-50/60")} onClick={() => onOpen(doc)}>
+      selected && "bg-info-soft/60")} onClick={() => onOpen(doc)}>
       <td className="w-8 px-3 py-2.5" onClick={e => { e.stopPropagation(); onSelect(doc.id); }}>
         <Checkbox checked={selected} onCheckedChange={() => onSelect(doc.id)} />
       </td>
@@ -397,7 +397,7 @@ function FileRow({ doc, selected, onSelect, onOpen }: {
           <FileTypeIcon mimeType={doc.mimeType} className="flex-shrink-0 text-muted-foreground" />
           <span className="truncate font-medium min-w-0">{doc.fileName}</span>
           {doc.versions.length > 0 && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200 flex-shrink-0">
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border flex-shrink-0">
               v{doc.versionNumber + doc.versions.length}
             </span>
           )}
@@ -415,7 +415,7 @@ function FileRow({ doc, selected, onSelect, onOpen }: {
       <td className="py-2.5 pr-3 hidden xl:table-cell text-muted-foreground text-xs">{doc.fileSize ? formatFileSize(doc.fileSize) : "—"}</td>
       <td className="py-2.5 pr-3 text-xs">
         {doc.expiresAt ? (
-          <span className={cn("flex items-center gap-1", exp ? "text-red-600" : soon ? "text-amber-600" : "text-muted-foreground")}>
+          <span className={cn("flex items-center gap-1", exp ? "text-danger" : soon ? "text-warning" : "text-muted-foreground")}>
             {(exp || soon) && <Clock className="h-3 w-3" />}
             {new Date(doc.expiresAt).toLocaleDateString("fr-FR")}
           </span>
@@ -434,7 +434,7 @@ function FileGridCard({ doc, selected, onSelect, onOpen }: {
   const soon = isExpiringSoon(doc.expiresAt);
   return (
     <div className={cn("border rounded-lg p-3 flex flex-col gap-2 cursor-pointer hover:shadow-sm transition-shadow bg-card",
-      selected && "ring-2 ring-blue-400")}
+      selected && "ring-2 ring-info")}
       onClick={() => onOpen(doc)}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -444,14 +444,14 @@ function FileGridCard({ doc, selected, onSelect, onOpen }: {
           <FileTypeIcon mimeType={doc.mimeType} className="flex-shrink-0 text-muted-foreground" />
         </div>
         {doc.versions.length > 0 && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200">v{doc.versionNumber + doc.versions.length}</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border">v{doc.versionNumber + doc.versions.length}</span>
         )}
       </div>
       <p className="text-sm font-medium truncate">{doc.fileName}</p>
       <div className="flex items-center justify-between gap-1">
         <span className={cn("text-xs px-1.5 py-0.5 rounded", CATEGORY_BADGE[doc.category ?? "autre"] ?? CATEGORY_BADGE.autre)}>{getCategoryLabel(doc.category)}</span>
         {doc.expiresAt && (exp || soon) && (
-          <span className={cn("text-[10px] flex items-center gap-0.5", exp ? "text-red-600" : "text-amber-600")}>
+          <span className={cn("text-[10px] flex items-center gap-0.5", exp ? "text-danger" : "text-warning")}>
             <Clock className="h-3 w-3" />{new Date(doc.expiresAt).toLocaleDateString("fr-FR")}
           </span>
         )}
@@ -552,9 +552,9 @@ function EditForm({ doc, societyId, onSuccess }: { doc: DocumentItem; societyId:
         <Label className="text-xs">Tags <span className="text-muted-foreground">({userTags.length}/10)</span></Label>
         <div className="flex flex-wrap gap-1 mb-1.5">
           {userTags.map(tag => (
-            <span key={tag} className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+            <span key={tag} className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-info-soft text-info border border-info-border">
               <Tag className="h-3 w-3" />{tag}
-              <button onClick={() => removeTag(tag)} className="hover:text-red-600 ml-0.5">×</button>
+              <button onClick={() => removeTag(tag)} className="hover:text-danger ml-0.5">×</button>
             </span>
           ))}
         </div>
@@ -610,11 +610,11 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
       <div className="space-y-1">
         {allVersions.map((v, i) => (
           <div key={v.id} className={cn("flex items-center justify-between gap-2 p-2 rounded border text-sm",
-            i === 0 ? "bg-blue-50 border-blue-200" : "bg-background")}>
+            i === 0 ? "bg-info-soft border-info-border" : "bg-background")}>
             <div className="flex items-center gap-2 min-w-0">
               <History className="h-4 w-4 text-muted-foreground flex-shrink-0" />
               <span className="truncate">{v.fileName}</span>
-              {i === 0 && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white">Actuel</span>}
+              {i === 0 && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-info text-info-foreground">Actuel</span>}
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
               <span className="text-xs text-muted-foreground">v{v.versionNumber}</span>
@@ -809,7 +809,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
             {doc.userTags && doc.userTags.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-0.5">
                 {doc.userTags.slice(0, 5).map(tag => (
-                  <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200">{tag}</span>
+                  <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border">{tag}</span>
                 ))}
               </div>
             )}
@@ -823,7 +823,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
             className={cn("px-3 py-2 text-xs font-medium whitespace-nowrap flex items-center gap-1 border-b-2 transition-colors",
               tab === t.key ? "border-[var(--color-brand-blue)] text-[var(--color-brand-blue)]" : "border-transparent text-muted-foreground hover:text-foreground")}>
             {t.label}
-            {("badge" in t && t.badge) ? <span className="text-[10px] px-1 py-0.5 rounded-full bg-blue-100 text-blue-700">{String((t as {badge?: string}).badge)}</span> : null}
+            {("badge" in t && t.badge) ? <span className="text-[10px] px-1 py-0.5 rounded-full bg-info-soft text-info">{String((t as {badge?: string}).badge)}</span> : null}
           </button>
         ))}
       </div>
@@ -842,7 +842,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
           <div className="p-4 space-y-3">
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-purple-500" />Analyse IA
+                <Sparkles className="h-3.5 w-3.5 text-highlight" />Analyse IA
               </p>
               <AiBadge status={display.aiStatus} id={doc.id} />
             </div>
@@ -864,7 +864,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
                     <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Tags IA</p>
                     <div className="flex flex-wrap gap-1.5">
                       {display.aiTags.map(t => (
-                        <Badge key={t} variant="secondary" className="text-xs px-2 py-0.5 bg-purple-100 text-purple-800 border border-purple-200 hover:bg-purple-200">{t}</Badge>
+                        <Badge key={t} variant="secondary" className="text-xs px-2 py-0.5 bg-highlight-soft text-highlight border border-highlight-border hover:bg-highlight-soft">{t}</Badge>
                       ))}
                     </div>
                   </div>
@@ -884,7 +884,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
             {canAnalyze && (
               <Button size="sm" variant="outline" onClick={triggerAnalysis} disabled={analyzing}
                 className="w-full gap-1.5 mt-2">
-                <Sparkles className="h-3.5 w-3.5 text-purple-500" />
+                <Sparkles className="h-3.5 w-3.5 text-highlight" />
                 {hasAnalysis ? "Relancer l\'analyse" : "Analyser ce document"}
               </Button>
             )}
@@ -1090,8 +1090,8 @@ export function DocumentsClient({ initialDocuments, societyId, datarooms, buildi
         </div>
         {/* Bulk actions bar */}
         {selectedIds.size > 0 && (
-          <div className="flex items-center gap-2 px-4 py-2 bg-blue-50 border-b text-sm flex-wrap">
-            <span className="font-medium text-blue-800">{selectedIds.size} sélectionné{selectedIds.size > 1 ? "s" : ""}</span>
+          <div className="flex items-center gap-2 px-4 py-2 bg-info-soft border-b text-sm flex-wrap">
+            <span className="font-medium text-info">{selectedIds.size} sélectionné{selectedIds.size > 1 ? "s" : ""}</span>
             <Button size="sm" variant="outline" onClick={() => setBulkRecatOpen(true)} className="h-7 text-xs gap-1"><Tag className="h-3 w-3" />Catégoriser</Button>
             <Button size="sm" variant="outline" onClick={handleBulkDownload} className="h-7 text-xs gap-1"><Download className="h-3 w-3" />Télécharger</Button>
             {datarooms.length > 0 && (

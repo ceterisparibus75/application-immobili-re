@@ -25,15 +25,15 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const TYPE_COLORS: Record<string, string> = {
-  BAIL_EXPIRING: "bg-yellow-100 text-yellow-800",
-  INVOICE_OVERDUE: "bg-[var(--color-status-negative-bg)] text-red-800",
-  DIAGNOSTIC_EXPIRING: "bg-[var(--color-status-caution-bg)] text-orange-800",
-  PAYMENT_RECEIVED: "bg-[var(--color-status-positive-bg)] text-green-800",
-  MAINTENANCE_COMPLETED: "bg-blue-100 text-blue-800",
-  DOCUMENT_SIGNED: "bg-purple-100 text-purple-800",
-  SEPA_PAYMENT_FAILED: "bg-[var(--color-status-negative-bg)] text-red-800",
-  SEPA_PAYMENT_CONFIRMED: "bg-[var(--color-status-positive-bg)] text-green-800",
-  INSURANCE_EXPIRING: "bg-[var(--color-status-caution-bg)] text-orange-800",
+  BAIL_EXPIRING: "bg-warning-soft text-warning",
+  INVOICE_OVERDUE: "bg-danger-soft text-danger",
+  DIAGNOSTIC_EXPIRING: "bg-warning-soft text-warning",
+  PAYMENT_RECEIVED: "bg-success-soft text-success",
+  MAINTENANCE_COMPLETED: "bg-info-soft text-info",
+  DOCUMENT_SIGNED: "bg-highlight-soft text-highlight",
+  SEPA_PAYMENT_FAILED: "bg-danger-soft text-danger",
+  SEPA_PAYMENT_CONFIRMED: "bg-success-soft text-success",
+  INSURANCE_EXPIRING: "bg-warning-soft text-warning",
 };
 
 export function DashboardNotifications() {
