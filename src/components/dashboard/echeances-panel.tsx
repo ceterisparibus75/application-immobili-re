@@ -137,9 +137,9 @@ async function getEcheances(societyId: string | string[]): Promise<EcheanceItem[
 // ─── Helpers visuels ──────────────────────────────────────────────────────────
 
 const CATEGORY_CONFIG = {
-  bail: { bg: "var(--color-info-soft)", color: "var(--color-info)", dot: "var(--color-info)" },
-  revision: { bg: "var(--color-warning-soft)", color: "var(--color-warning)", dot: "var(--color-warning)" },
-  diagnostic: { bg: "var(--color-danger-soft)", color: "var(--color-danger)", dot: "var(--color-danger)" },
+  bail: { bg: "bg-info-soft", dot: "bg-info" },
+  revision: { bg: "bg-warning-soft", dot: "bg-warning" },
+  diagnostic: { bg: "bg-danger-soft", dot: "bg-danger" },
 };
 
 function urgencyLabel(days: number): string {
@@ -150,16 +150,10 @@ function urgencyLabel(days: number): string {
   return `${days}j`;
 }
 
-function urgencyColor(days: number): string {
-  if (days <= 7) return "var(--color-danger)";
-  if (days <= 30) return "var(--color-warning)";
-  return "var(--color-info)";
-}
-
-function urgencyBg(days: number): string {
-  if (days <= 7) return "var(--color-danger-soft)";
-  if (days <= 30) return "var(--color-warning-soft)";
-  return "var(--color-info-soft)";
+function urgencyClasses(days: number): string {
+  if (days <= 7) return "text-danger bg-danger-soft";
+  if (days <= 30) return "text-warning bg-warning-soft";
+  return "text-info bg-info-soft";
 }
 
 // ─── Composant ────────────────────────────────────────────────────────────────
@@ -228,13 +222,9 @@ function EcheanceRow({ item }: { item: EcheanceItem }) {
     >
       {/* Dot catégorie */}
       <div
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-        style={{ background: cat.bg }}
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${cat.bg}`}
       >
-        <span
-          className="h-2 w-2 rounded-full"
-          style={{ background: cat.dot }}
-        />
+        <span className={`h-2 w-2 rounded-full ${cat.dot}`} />
       </div>
 
       {/* Contenu */}
@@ -245,11 +235,7 @@ function EcheanceRow({ item }: { item: EcheanceItem }) {
 
       {/* Badge jours */}
       <span
-        className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full shrink-0"
-        style={{
-          color: urgencyColor(item.daysRemaining),
-          background: urgencyBg(item.daysRemaining),
-        }}
+        className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full shrink-0 ${urgencyClasses(item.daysRemaining)}`}
       >
         J-{urgencyLabel(item.daysRemaining)}
       </span>

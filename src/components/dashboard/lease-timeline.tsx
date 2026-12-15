@@ -37,16 +37,14 @@ export function LeaseTimeline({ data }: { data: LeaseTimelineItem[] }) {
           {/* Barre de progression du bail */}
           <div className="relative h-1.5 bg-muted rounded-full overflow-hidden">
             <div
-              className="absolute left-0 top-0 h-full rounded-full transition-all"
-              style={{
-                width: `${lease.progressPct}%`,
-                background:
-                  lease.daysRemaining <= 30
-                    ? "var(--color-danger)"
-                    : lease.daysRemaining <= 90
-                    ? "var(--color-warning)"
-                    : "linear-gradient(90deg, var(--color-chart-1), var(--color-chart-2))",
-              }}
+              className={`absolute left-0 top-0 h-full rounded-full transition-all ${
+                lease.daysRemaining <= 30
+                  ? "bg-danger"
+                  : lease.daysRemaining <= 90
+                  ? "bg-warning"
+                  : "bg-linear-90/srgb from-chart-1 to-chart-2"
+              }`}
+              style={{ width: `${lease.progressPct}%` }}
             />
           </div>
           <div className="flex justify-between mt-0.5">

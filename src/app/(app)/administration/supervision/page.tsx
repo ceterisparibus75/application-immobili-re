@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
+import { SUBSCRIPTION_STATUS_LABELS } from "@/lib/labels/subscription-status";
 
 export const metadata = { title: "Supervision admin" };
 export const dynamic = "force-dynamic";
@@ -35,15 +36,6 @@ const ACTION_LABELS: Record<string, string> = {
   EXPORT: "Export",
   SEND_EMAIL: "Email",
   GENERATE_PDF: "PDF",
-};
-
-const SUBSCRIPTION_LABELS: Record<string, string> = {
-  ACTIVE: "Actif",
-  TRIALING: "Essai",
-  CANCELED: "Résilié",
-  PAST_DUE: "Paiement en retard",
-  UNPAID: "Impayé",
-  INCOMPLETE: "Incomplet",
 };
 
 const ROLE_LABELS: Record<string, string> = Object.fromEntries(USER_ROLES.map((r) => [r.value, r.label]));
@@ -168,7 +160,7 @@ export default async function AdminSupervisionPage() {
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-muted/60">
                     <span className="flex items-center gap-2">
                       <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
-                      <Badge variant="outline">{SUBSCRIPTION_LABELS[item.status] ?? item.status}</Badge>
+                      <Badge variant="outline">{SUBSCRIPTION_STATUS_LABELS[item.status as keyof typeof SUBSCRIPTION_STATUS_LABELS] ?? item.status}</Badge>
                     </span>
                     <span className="font-semibold tabular-nums">{item.count}</span>
                   </summary>

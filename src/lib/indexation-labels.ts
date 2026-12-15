@@ -55,12 +55,5 @@ export function categoryFromSlug(slug: string | null | undefined): IndexationCat
   return found?.[0] ?? null;
 }
 
-export type CalendarEventStatus = "PENDING" | "INDEX_KNOWN" | "INDEX_EXPECTED" | "NO_CHANGE" | "BLOCKED";
-
-export const CALENDAR_STATUS_LABELS: Record<CalendarEventStatus, string> = {
-  PENDING: "En attente de validation",
-  INDEX_KNOWN: "Indice connu",
-  INDEX_EXPECTED: "Indice attendu",
-  NO_CHANGE: "Aucune variation",
-  BLOCKED: "Bloquée",
-};
+// Libellés et tons du calendrier des révisions : src/lib/labels/revision-calendar-status.ts.
+export { CALENDAR_STATUS_LABELS, type CalendarEventStatus } from "@/lib/labels/revision-calendar-status";

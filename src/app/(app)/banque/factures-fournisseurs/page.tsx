@@ -3,7 +3,6 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { parsePaginationParams } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
@@ -24,39 +23,14 @@ import {
 import { SupplierInvoicesFilters } from "./_components/supplier-invoices-filters";
 import { SupplierInvoicesEmptyState } from "./_components/supplier-invoices-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { SupplierInvoiceStatusBadge } from "@/components/ui/status-badge";
+import { SUPPLIER_PAYMENT_STATUS_LABELS } from "@/lib/labels/supplier-invoice-status";
 
 export const metadata = { title: "Factures fournisseurs" };
 
 interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  PENDING_REVIEW: "À valider",
-  VALIDATED: "Validée",
-  REJECTED: "Rejetée",
-  PAID: "Payée",
-  ARCHIVED: "Archivée",
-};
-
-const STATUS_VARIANTS: Record<
-  string,
-  "warning" | "default" | "secondary" | "success" | "destructive" | "outline"
-> = {
-  PENDING_REVIEW: "warning",
-  VALIDATED: "default",
-  REJECTED: "secondary",
-  PAID: "success",
-  ARCHIVED: "secondary",
-};
-
-const PAYMENT_STATUS_LABELS: Record<string, string> = {
-  PENDING: "À exécuter",
-  SUBMITTED: "Soumis",
-  CONFIRMED: "Confirmé",
-  FAILED: "Échec",
-  CANCELLED: "Annulé",
-};
 
 export default async function FacturesFournisseursPage({ searchParams }: PageProps) {
   const h = await headers();
@@ -293,13 +267,11 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                             {invoice.building?.name ?? "—"}
                           </td>
                           <td className="px-4 py-3">
-                            <Badge variant={STATUS_VARIANTS[invoice.status] ?? "outline"}>
-                              {STATUS_LABELS[invoice.status] ?? invoice.status}
-                            </Badge>
+                            <SupplierInvoiceStatusBadge status={invoice.status} />
                           </td>
                           <td className="px-4 py-3 text-muted-foreground">
                             {invoice.paymentStatus
-                              ? PAYMENT_STATUS_LABELS[invoice.paymentStatus] ?? invoice.paymentStatus
+                              ? SUPPLIER_PAYMENT_STATUS_LABELS[invoice.paymentStatus] ?? invoice.paymentStatus
                               : "Non soumis"}
                           </td>
                           <td className="px-4 py-3 text-right">

@@ -10,24 +10,7 @@ import { formatDateTime } from "@/lib/utils";
 import { buildRelatedEmailDeliveryProofWhere } from "@/lib/email-delivery-proof-related";
 import { payloadSha256FromEventPayload } from "@/lib/email-delivery-proof-integrity";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const STATUS_LABELS: Record<string, string> = {
-  SENT: "Envoyé",
-  DELIVERED: "Livré",
-  BOUNCED: "Rejeté",
-  COMPLAINED: "Plainte",
-  DELIVERY_DELAYED: "Retardé",
-  FAILED: "Échec",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "success" | "warning" | "destructive" | "secondary"> = {
-  SENT: "secondary",
-  DELIVERED: "success",
-  BOUNCED: "destructive",
-  COMPLAINED: "destructive",
-  DELIVERY_DELAYED: "warning",
-  FAILED: "destructive",
-};
+import { EmailDeliveryProofStatusBadge } from "@/components/ui/status-badge";
 
 const ENTITY_LABELS: Record<string, string> = {
   INVOICE: "Facture",
@@ -161,7 +144,7 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">
             Synthèse
-            <Badge variant={STATUS_VARIANTS[proof.status] ?? "secondary"}>{STATUS_LABELS[proof.status] ?? proof.status}</Badge>
+            <EmailDeliveryProofStatusBadge status={proof.status} />
             <Badge variant="outline">{ENTITY_LABELS[proof.entityType] ?? proof.entityType}</Badge>
           </CardTitle>
         </CardHeader>
@@ -202,9 +185,7 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
                   <div key={relatedProof.id} className="flex flex-col gap-3 py-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={STATUS_VARIANTS[relatedProof.status] ?? "secondary"}>
-                          {STATUS_LABELS[relatedProof.status] ?? relatedProof.status}
-                        </Badge>
+                        <EmailDeliveryProofStatusBadge status={relatedProof.status} />
                         <span className="text-xs text-muted-foreground">{formatDateTime(relatedProof.createdAt)}</span>
                         {lastEventAt && (
                           <span className="text-xs text-muted-foreground">Dernier statut : {formatDateTime(lastEventAt)}</span>

@@ -1,19 +1,10 @@
 import Link from "next/link";
 import { AlertTriangle, CalendarRange, Download } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { CALENDAR_STATUS_LABELS, type CalendarEventStatus } from "@/lib/indexation-labels";
+import { RevisionCalendarStatusBadge } from "@/components/ui/status-badge";
 import type { CalendarEvent, RevisionCalendar } from "@/lib/indexation-tracking";
-
-const STATUS_VARIANT: Record<CalendarEventStatus, "default" | "secondary" | "outline" | "destructive" | "warning"> = {
-  PENDING: "warning",
-  INDEX_KNOWN: "default",
-  INDEX_EXPECTED: "secondary",
-  NO_CHANGE: "outline",
-  BLOCKED: "destructive",
-};
 
 function signedCurrency(n: number | null): string {
   if (n === null) return "—";
@@ -82,9 +73,7 @@ function EventList({ events, now, showLateness = false }: { events: CalendarEven
                 </td>
                 <td className="py-2 text-right tabular-nums">{signedCurrency(e.annualImpactHT)}</td>
                 <td className="px-3 py-2">
-                  <Badge variant={STATUS_VARIANT[e.status]} className="text-xs">
-                    {CALENDAR_STATUS_LABELS[e.status]}
-                  </Badge>
+                  <RevisionCalendarStatusBadge status={e.status} className="text-xs" />
                   {e.note && <p className="mt-1 max-w-56 text-xs text-muted-foreground">{e.note}</p>}
                 </td>
               </tr>
@@ -104,9 +93,7 @@ function EventList({ events, now, showLateness = false }: { events: CalendarEven
                 </Link>
                 <p className="text-xs text-muted-foreground">{e.lotLabel}</p>
               </div>
-              <Badge variant={STATUS_VARIANT[e.status]} className="shrink-0 text-xs">
-                {CALENDAR_STATUS_LABELS[e.status]}
-              </Badge>
+              <RevisionCalendarStatusBadge status={e.status} className="shrink-0 text-xs" />
             </div>
             <p className="text-xs text-muted-foreground">
               {formatDate(e.scheduledDate)}

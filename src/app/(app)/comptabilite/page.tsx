@@ -20,12 +20,9 @@ import { LinkJournalEntryDocumentSelect } from "./_components/link-journal-entry
 import { BackfillAdminTools } from "./_components/backfill-button";
 import { ACCOUNTING_JOURNAL_LABELS, isAccountingJournalType } from "@/lib/accounting-journals";
 import { getBankTransactionSourceLink } from "@/lib/accounting-bank-source";
+import { EntryStatusBadge } from "@/components/ui/status-badge";
 
 export const metadata = { title: "Comptabilité" };
-
-const STATUS_COLORS: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
-  BROUILLON: "secondary", VALIDEE: "default", CLOTUREE: "outline",
-};
 
 function getJournalLabel(journalType: string): string {
   return isAccountingJournalType(journalType) ? ACCOUNTING_JOURNAL_LABELS[journalType] : journalType;
@@ -394,9 +391,7 @@ export default async function ComptabilitePage() {
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm">{formatCurrency(total)}</TableCell>
                       <TableCell>
-                        <Badge variant={STATUS_COLORS[e.status] ?? "secondary"} className="text-xs">
-                          {e.status}
-                        </Badge>
+                        <EntryStatusBadge status={e.status} className="text-xs" />
                       </TableCell>
                     </TableRow>
                   );

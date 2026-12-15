@@ -11,9 +11,8 @@ type Action = {
   href: string;
   icon: React.ReactNode;
   label: string;
-  color: string;
-  bg: string;
-  border: string;
+  /** Classes de jetons : texte, fond doux, bordure. */
+  className: string;
 };
 
 export function ActionsBar({
@@ -28,9 +27,7 @@ export function ActionsBar({
             href: "/relances",
             icon: <AlertCircle className="h-3.5 w-3.5 shrink-0" />,
             label: `${unpaidInvoiceCount} facture${unpaidInvoiceCount > 1 ? "s" : ""} impayée${unpaidInvoiceCount > 1 ? "s" : ""}`,
-            color: "var(--color-danger)",
-            bg: "var(--color-danger-soft)",
-            border: "color-mix(in oklab, var(--color-danger) 30%, transparent)",
+            className: "text-danger bg-danger-soft border-danger/30",
           },
         ]
       : []),
@@ -40,9 +37,7 @@ export function ActionsBar({
             href: "/baux/revisions",
             icon: <TrendingUp className="h-3.5 w-3.5 shrink-0" />,
             label: `${pendingRevisionCount} révision${pendingRevisionCount > 1 ? "s" : ""} à traiter`,
-            color: "var(--color-warning)",
-            bg: "var(--color-warning-soft)",
-            border: "color-mix(in oklab, var(--color-warning) 30%, transparent)",
+            className: "text-warning bg-warning-soft border-warning/30",
           },
         ]
       : []),
@@ -52,9 +47,7 @@ export function ActionsBar({
             href: "/facturation/generer",
             icon: <Receipt className="h-3.5 w-3.5 shrink-0" />,
             label: `${invoicesToIssueCount} appel${invoicesToIssueCount > 1 ? "s" : ""} de loyer à générer`,
-            color: "var(--color-brand-blue)",
-            bg: "var(--color-brand-light)",
-            border: "color-mix(in oklab, var(--color-brand-blue) 25%, transparent)",
+            className: "text-brand-blue bg-brand-light border-brand-blue/25",
           },
         ]
       : []),
@@ -64,12 +57,10 @@ export function ActionsBar({
     return (
       <div className="flex items-center gap-2 py-0.5">
         <CheckCircle2
-          className="h-4 w-4 shrink-0"
-          style={{ color: "var(--color-success)" }}
+          className="h-4 w-4 shrink-0 text-success"
         />
         <span
-          className="text-sm font-medium"
-          style={{ color: "var(--color-success)" }}
+          className="text-sm font-medium text-success"
         >
           Tout est à jour — aucune action requise
         </span>
@@ -86,12 +77,7 @@ export function ActionsBar({
         <Link
           key={i}
           href={action.href}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors hover:opacity-80"
-          style={{
-            color: action.color,
-            background: action.bg,
-            borderColor: action.border,
-          }}
+          className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors hover:opacity-80 ${action.className}`}
         >
           {action.icon}
           {action.label}

@@ -10,20 +10,12 @@ import { CreditCard, ExternalLink, AlertTriangle, Check, Crown, Building2, Users
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { SubscriptionStatusBadge } from "@/components/ui/status-badge";
 
 const PLAN_LABELS: Record<string, string> = {
   STARTER: "Starter",
   PRO: "Pro",
   ENTERPRISE: "Enterprise",
-};
-
-const STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  TRIALING: { label: "Essai gratuit", color: "text-info bg-info-soft" },
-  ACTIVE: { label: "Actif", color: "text-success bg-success-soft" },
-  PAST_DUE: { label: "Paiement en retard", color: "text-warning bg-warning-soft" },
-  CANCELED: { label: "Annulé", color: "text-danger bg-danger-soft" },
-  UNPAID: { label: "Impayé", color: "text-danger bg-danger-soft" },
-  INCOMPLETE: { label: "Incomplet", color: "text-muted-foreground bg-muted" },
 };
 
 const PLANS_INFO = [
@@ -252,7 +244,7 @@ if (loading) {
   }
 
   const currentPlanId = subscription?.planId ?? "STARTER";
-  const statusInfo = STATUS_LABELS[subscription?.status ?? "TRIALING"] ?? STATUS_LABELS.INCOMPLETE;
+  const subscriptionStatus = subscription?.status ?? "TRIALING";
   const isActive = subscription?.status === "ACTIVE";
   const isTrialing = subscription?.status === "TRIALING";
   const isCanceled = subscription?.status === "CANCELED";
@@ -340,9 +332,7 @@ if (loading) {
                 Société : {activeSociety?.name}
               </CardDescription>
             </div>
-            <span className={`px-3 py-1 rounded-full text-xs font-medium ${statusInfo.color}`}>
-              {statusInfo.label}
-            </span>
+            <SubscriptionStatusBadge status={subscriptionStatus} className="px-3 py-1" />
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
