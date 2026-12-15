@@ -2728,6 +2728,10 @@ model AccountReview {
   note         String?              @db.Text
   reviewedAt   DateTime?
   reviewedById String?
+  /// Empreinte des mouvements du compte au moment de la validation (A161, 17/12/2026) :
+  /// { version, debitCents, creditCents, balanceCents, lineCount, lastMovementAt, hash }.
+  /// Une révision dont les mouvements actuels diffèrent est « à revoir » (src/lib/account-review-fingerprint.ts).
+  reviewedFingerprint Json?
 
   society    Society           @relation(fields: [societyId], references: [id], onDelete: Cascade)
   fiscalYear FiscalYear        @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
