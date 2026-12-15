@@ -837,6 +837,7 @@ const lots = await prisma.lot.findMany({ where: { societyId } })
 // ❌ JAMAIS : societyId depuis le body/params — toujours depuis la session ou le cookie
 ```
 
+- **Invitations de contacts : suivi de l'envoi (audit Codex du 16/12/2026, A165-A166 — commit migration-gated)** : colonnes `UserSociety.invitationSentAt` et `UserSociety.invitationError` (script `scripts/20261217_invitation_contact_suivi.sql`, à exécuter dans le SQL Editor AVANT le déploiement du code : Prisma lit toutes les colonnes de `UserSociety`, connexion comprise). Règle complète dans le commit du correctif.
 - **Mises à jour partielles (17/12/2026, audit A59)** : dans une action `update*` à schéma `.partial()`, un champ absent (`undefined`) ne modifie rien ; seul un `null` explicite (ou une chaîne vide de formulaire) vide le champ. Dates : `partialDate()` (`src/lib/partial-update.ts`), jamais `data.x ? new Date(data.x) : null`. Appliqué à `updateMaintenance` (dates prévue / de réalisation), `updateDiagnostic` (`expiresAt`), `updateBuilding` (les clés `undefined` sont ignorées : le formulaire `/patrimoine/immeubles/[id]/modifier` envoie `null` pour un champ vidé) et `updateContact` (`email`). Un formulaire qui veut vider un champ envoie `null`, pas `undefined`.
 
 ### TypeScript
