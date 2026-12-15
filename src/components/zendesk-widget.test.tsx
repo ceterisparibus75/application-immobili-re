@@ -45,4 +45,17 @@ describe("ZendeskWidget — consentement aux cookies", () => {
     const script = document.getElementById("ze-snippet") as HTMLScriptElement | null;
     expect(script?.src).toContain("static.zdassets.com/ekr/snippet.js?key=cle-test");
   });
+
+  it("efface au chargement le stockage local laissé par Zendesk quand l'accord a été retiré", async () => {
+    localStorage.setItem("cookie-consent", "rejected");
+    localStorage.setItem("ZD-suid", "x");
+    localStorage.setItem("__zlcstore", "y");
+    localStorage.setItem("theme", "dark");
+    const ZendeskWidget = await loadWidget();
+    render(<ZendeskWidget />);
+    expect(localStorage.getItem("ZD-suid")).toBeNull();
+    expect(localStorage.getItem("__zlcstore")).toBeNull();
+    expect(localStorage.getItem("theme")).toBe("dark");
+    localStorage.removeItem("theme");
+  });
 });
