@@ -137,11 +137,11 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
       {/* En-tête */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-4">
-          <Link href="/banque/factures-fournisseurs">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon">
+            <Link href="/banque/factures-fournisseurs">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-brand-deep)]">
@@ -160,16 +160,16 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
           </div>
         </div>
         {invoice.fileUrl && (
-          <a
+          <Button asChild variant="outline" size="sm" className="gap-1.5">
+            <a
             href={`/api/storage/view?path=${encodeURIComponent(invoice.fileUrl)}`}
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Button variant="outline" size="sm" className="gap-1.5">
               <ExternalLink className="h-4 w-4" />
               Ouvrir dans un onglet
-            </Button>
-          </a>
+            </a>
+          </Button>
         )}
       </div>
 

@@ -380,12 +380,12 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                 <Plus className="mr-1 h-4 w-4" />
                 Créer ma première dataroom
               </Button>
-              <Link href="/documents">
-                <Button variant="outline" className="gap-1.5">
+              <Button asChild variant="outline" className="gap-1.5">
+                <Link href="/documents">
                   Voir la GED
                   <ArrowRight className="h-4 w-4" />
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -429,11 +429,11 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                 <div className="flex items-center justify-between pt-1 border-t">
                   <span className="text-xs text-muted-foreground">{formatDate(dr.createdAt)}</span>
                   <div className="flex gap-1">
-                    <Link href={"/dataroom/" + dr.id}>
-                      <Button variant="ghost" size="sm" className="h-7 text-xs">Ouvrir</Button>
-                    </Link>
+                    <Button asChild variant="ghost" size="sm" className="h-7 text-xs">
+                      <Link href={"/dataroom/" + dr.id}>Ouvrir</Link>
+                    </Button>
                     {(dr.status === "BROUILLON" || dr.status === "ARCHIVE") && (
-                      <Button
+                      <Button aria-label="Supprimer la data room"
                         variant="ghost" size="icon" className="h-7 w-7 text-destructive"
                         onClick={() => handleDelete(dr.id, dr.name)}
                         disabled={deleting}

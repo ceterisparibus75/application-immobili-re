@@ -352,11 +352,11 @@ export default function GenerateLetterPage() {
   if (!template) {
     return (
       <div className="space-y-6">
-        <Link href="/courriers">
-          <Button variant="ghost" size="sm" className="gap-2">
+        <Button asChild variant="ghost" size="sm" className="gap-2">
+          <Link href="/courriers">
             <ArrowLeft className="h-4 w-4" /> Retour
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
             <AlertCircle className="h-10 w-10 text-muted-foreground mb-3" />
@@ -385,11 +385,11 @@ export default function GenerateLetterPage() {
     <div className="space-y-6">
       {/* En-tête */}
       <div className="flex items-center gap-3">
-        <Link href="/courriers">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/courriers">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{template.name}</h1>
           <p className="text-muted-foreground text-sm">{template.description}</p>

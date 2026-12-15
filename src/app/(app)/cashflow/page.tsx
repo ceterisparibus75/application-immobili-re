@@ -272,11 +272,11 @@ export default function CashflowPage() {
                     })}
                   </div>
                 </div>
-                <Link href="/banque" className="shrink-0">
-                  <Button size="sm" variant="outline" className="gap-1.5">
+                <Button asChild size="sm" variant="outline" className="gap-1.5">
+                  <Link href="/banque" className="shrink-0">
                     Gérer les comptes <ArrowRight className="h-3 w-3" />
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </div>
             </div>
           )}

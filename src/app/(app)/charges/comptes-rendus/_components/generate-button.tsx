@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Plus, Loader2, FileBarChart2 } from "lucide-react";
 import { generateAnnualChargeReport } from "@/actions/charge";
+import { checkNumberField, numberOr } from "@/lib/number-input";
 
 type Building = { id: string; name: string; city: string };
 
@@ -25,7 +26,9 @@ export function GenerateReportButton({ societyId }: { societyId: string }) {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [buildingId, setBuildingId] = useState("");
-  const [year, setYear] = useState(new Date().getFullYear() - 1);
+  // Année saisie en texte (champ vide possible), contrôlée à la génération.
+  const [year, setYear] = useState(String(new Date().getFullYear() - 1));
+  const [errorField, setErrorField] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -40,12 +43,28 @@ export function GenerateReportButton({ societyId }: { societyId: string }) {
   async function handleGenerate() {
     if (!buildingId) {
       setError("Sélectionner un immeuble");
+      setErrorField(null);
+      return;
+    }
+    const yearError = checkNumberField({
+      id: "report-year",
+      label: "Exercice (année)",
+      value: year,
+      required: true,
+      integer: true,
+      min: 2000,
+      max: new Date().getFullYear(),
+    });
+    if (yearError) {
+      setError(yearError.message);
+      setErrorField(yearError.id);
       return;
     }
     setError("");
+    setErrorField(null);
     setSuccess("");
     setIsLoading(true);
-    const result = await generateAnnualChargeReport(societyId, buildingId, year);
+    const result = await generateAnnualChargeReport(societyId, buildingId, numberOr(year, 0));
     setIsLoading(false);
     if (result.success && result.data) {
       setSuccess(`${result.data.created} compte(s) rendu(s) généré(s) avec succès.`);
@@ -85,7 +104,7 @@ export function GenerateReportButton({ societyId }: { societyId: string }) {
             dépose le compte rendu dans son espace.
           </p>
           {error && (
-            <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
+            <div id="report-error" role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
           )}
           {success && (
             <div className="rounded-md bg-success-soft p-3 text-sm text-success">
@@ -108,13 +127,16 @@ export function GenerateReportButton({ societyId }: { societyId: string }) {
             </select>
           </div>
           <div className="space-y-2">
-            <Label>Exercice (année)</Label>
+            <Label htmlFor="report-year">Exercice (année)</Label>
             <Input
-              type="number"
+              id="report-year"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
               value={year}
-              onChange={(e) => setYear(parseInt(e.target.value))}
-              min={2000}
-              max={new Date().getFullYear()}
+              onChange={(e) => setYear(e.target.value)}
+              aria-invalid={errorField === "report-year" || undefined}
+              aria-describedby={errorField === "report-year" ? "report-error" : undefined}
             />
           </div>
         </div>

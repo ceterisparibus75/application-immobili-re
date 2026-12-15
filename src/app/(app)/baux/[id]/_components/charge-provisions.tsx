@@ -21,6 +21,7 @@ import { Plus, Pencil, Trash2, Loader2, Link2, Info } from "lucide-react";
 import Link from "next/link";
 import { PROVISION_LABELS } from "@/validations/chargeProvision";
 import { formatCurrency } from "@/lib/utils";
+import { checkNumberField, numberOr } from "@/lib/number-input";
 import type { PaymentFrequency } from "@/generated/prisma/client";
 
 const FREQ_MULTIPLIERS: Record<PaymentFrequency, number> = {
@@ -99,6 +100,7 @@ export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActi
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [error, setError] = useState("");
+  const [amountInvalid, setAmountInvalid] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const mult = FREQ_MULTIPLIERS[paymentFrequency];
@@ -117,7 +119,7 @@ export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActi
   function openCreate() {
     setEditingId(null);
     setForm({ ...EMPTY_FORM, vatRate: defaultVatRateForLabel(EMPTY_FORM.label) });
-    setError("");
+    setError(""); setAmountInvalid(false);
     setOpen(true);
   }
 
@@ -134,23 +136,39 @@ export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActi
     setEditingId(p.id);
     setForm({
       label: p.label,
-      monthlyAmount: String(+(p.monthlyAmount * mult).toFixed(2)),
+      monthlyAmount: String(+(p.monthlyAmount * mult).toFixed(2)).replace(".", ","),
       vatRate: String(p.vatRate),
       startDate: toDateString(p.startDate),
       endDate: p.endDate ? toDateString(p.endDate) : "",
     });
-    setError("");
+    setError(""); setAmountInvalid(false);
     setOpen(true);
   }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setAmountInvalid(false);
+
+    // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const amountError = checkNumberField({
+      id: "monthlyAmount",
+      label: `Montant ${amountLabel} HT`,
+      value: form.monthlyAmount,
+      required: true,
+      min: 0.01,
+    });
+    if (amountError) {
+      setError(amountError.message);
+      setAmountInvalid(true);
+      document.getElementById("monthlyAmount")?.focus();
+      return;
+    }
+    const periodAmount = numberOr(form.monthlyAmount, 0);
 
     startTransition(async () => {
       let result;
       // Convertir le montant saisi (par période) en montant mensuel pour le stockage
-      const periodAmount = parseFloat(form.monthlyAmount);
       const storedMonthlyAmount = +(periodAmount / mult).toFixed(2);
 
       if (editingId) {
@@ -285,7 +303,7 @@ export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActi
 
           <form onSubmit={handleSubmit} className="space-y-4 py-2">
             {error && (
-              <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+              <div id="charge-provision-error" role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
                 {error}
               </div>
             )}
@@ -321,12 +339,14 @@ export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActi
                 <Label htmlFor="monthlyAmount">Montant {amountLabel} HT (€) *</Label>
                 <Input
                   id="monthlyAmount"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   value={form.monthlyAmount}
                   onChange={(e) => setForm((f) => ({ ...f, monthlyAmount: e.target.value }))}
-                  placeholder="Ex: 150.00"
+                  placeholder="Ex : 150,00"
+                  aria-invalid={amountInvalid || undefined}
+                  aria-describedby={amountInvalid ? "charge-provision-error" : undefined}
                   required
                 />
               </div>

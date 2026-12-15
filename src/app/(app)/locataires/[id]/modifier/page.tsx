@@ -20,6 +20,8 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { LEGAL_FORMS } from "@/lib/constants";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { MandatairesSection } from "./mandataires-section";
 
 const RISK_OPTIONS = [
@@ -65,6 +67,9 @@ export default function ModifierLocatairePage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(true);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [tenant, setTenant] = useState<Tenant | null>(null);
 
   useEffect(() => {
@@ -87,10 +92,20 @@ export default function ModifierLocatairePage() {
     if (!activeSociety || !tenant) return;
 
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Capital saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const capitalError = checkNumberField({ id: "shareCapital", label: "Capital social", value: data.shareCapital ?? "", min: 0 });
+    if (capitalError) {
+      setError(capitalError.message);
+      setErrorField(capitalError.id);
+      return;
+    }
+
+    setIsLoading(true);
 
     const result = await updateTenant(activeSociety.id, {
       id: params.id,
@@ -110,7 +125,7 @@ export default function ModifierLocatairePage() {
       codeAPE: data.codeAPE || null,
       vatNumber: data.vatNumber || null,
       companyAddress: data.companyAddress || null,
-      shareCapital: data.shareCapital ? parseFloat(data.shareCapital) : null,
+      shareCapital: numberOrNull(data.shareCapital ?? ""),
       legalRepName: data.legalRepName || null,
       legalRepTitle: data.legalRepTitle || null,
       legalRepEmail: data.legalRepEmail || null,
@@ -164,7 +179,7 @@ export default function ModifierLocatairePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="tenant-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -194,7 +209,16 @@ export default function ModifierLocatairePage() {
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="shareCapital">Capital social (€)</Label>
-                    <Input id="shareCapital" name="shareCapital" type="number" defaultValue={tenant.shareCapital ?? ""} />
+                    <Input
+                      id="shareCapital"
+                      name="shareCapital"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      defaultValue={tenant.shareCapital != null ? String(tenant.shareCapital).replace(".", ",") : ""}
+                      aria-invalid={errorField === "shareCapital" || undefined}
+                      aria-describedby={errorField === "shareCapital" ? "tenant-form-error" : undefined}
+                    />
                   </div>
                 </div>
                 <div className="space-y-2">

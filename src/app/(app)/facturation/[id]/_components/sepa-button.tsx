@@ -13,6 +13,7 @@ import { Banknote, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { triggerSepaPayment } from "@/actions/sepa";
 import { formatCurrency } from "@/lib/utils";
+import { checkNumberField, numberOr } from "@/lib/number-input";
 
 type SepaButtonProps = {
   invoiceId: string;
@@ -30,16 +31,24 @@ export function SepaButton({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [amount, setAmount] = useState(String(remaining));
+  // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+  const [amount, setAmount] = useState(String(remaining).replace(".", ","));
+  const [amountError, setAmountError] = useState("");
   const [chargeDate, setChargeDate] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const err = checkNumberField({ id: "sepa-amount", label: "Montant", value: amount, required: true, min: 0.01 });
+    setAmountError(err?.message ?? "");
+    if (err) {
+      document.getElementById("sepa-amount")?.focus();
+      return;
+    }
     setLoading(true);
     const result = await triggerSepaPayment(societyId, {
       mandateId,
       invoiceId,
-      amount: parseFloat(amount),
+      amount: numberOr(amount, 0),
       chargeDate: chargeDate || undefined,
     });
     setLoading(false);
@@ -69,14 +78,21 @@ export function SepaButton({
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <Label>Montant (reste : {formatCurrency(remaining)})</Label>
+            <Label htmlFor="sepa-amount">Montant (reste : {formatCurrency(remaining)})</Label>
             <Input
-              type="number"
-              step="0.01"
+              id="sepa-amount"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
+              aria-invalid={amountError ? true : undefined}
+              aria-describedby={amountError ? "sepa-amount-error" : undefined}
               required
             />
+            {amountError && (
+              <p id="sepa-amount-error" role="alert" className="mt-1 text-xs text-destructive">{amountError}</p>
+            )}
           </div>
           <div>
             <Label>Date de prélèvement (optionnel)</Label>

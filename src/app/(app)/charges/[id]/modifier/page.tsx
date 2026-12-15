@@ -15,6 +15,8 @@ import {
 import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 type ChargeData = {
   id: string;
@@ -40,6 +42,9 @@ export default function ModifierChargePage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(true);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [charge, setCharge] = useState<ChargeData | null>(null);
 
   useEffect(() => {
@@ -57,15 +62,24 @@ export default function ModifierChargePage() {
     if (!activeSociety || !charge) return;
 
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
 
+    // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const amountError = checkNumberField({ id: "amount", label: "Montant", value: data.amount ?? "", required: true, min: 0 });
+    if (amountError) {
+      setError(amountError.message);
+      setErrorField(amountError.id);
+      return;
+    }
+    setIsLoading(true);
+
     const result = await updateCharge(activeSociety.id, {
       id: charge.id,
       description: data.description,
-      amount: Number(data.amount),
+      amount: numberOr(data.amount ?? "", 0),
       date: data.date,
       periodStart: data.periodStart,
       periodEnd: data.periodEnd,
@@ -90,16 +104,16 @@ export default function ModifierChargePage() {
     return <div className="text-sm text-destructive p-6">Charge introuvable</div>;
   }
 
-  const amountEuros = charge.amount.toFixed(2);
+  const amountEuros = charge.amount.toFixed(2).replace(".", ",");
 
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href={`/charges/${params.id}`}>
-          <Button variant="ghost" size="icon">
+        <Button asChild aria-label="Retour à la charge" variant="ghost" size="icon">
+          <Link href={`/charges/${params.id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Modifier la charge</h1>
           <p className="text-muted-foreground">
@@ -109,7 +123,7 @@ export default function ModifierChargePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="charge-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -135,9 +149,11 @@ export default function ModifierChargePage() {
                 <Input
                   id="amount"
                   name="amount"
-                  type="number"
-                  step="0.01"
-                  min="0"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "amount" || undefined}
+                  aria-describedby={errorField === "amount" ? "charge-form-error" : undefined}
                   defaultValue={amountEuros}
                   required
                 />
@@ -199,11 +215,11 @@ export default function ModifierChargePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href={`/charges/${params.id}`}>
-            <Button variant="outline" type="button">
+          <Button asChild variant="outline">
+            <Link href={`/charges/${params.id}`}>
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

@@ -166,7 +166,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/documents"><Button aria-label="Retour" variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
+        <Button asChild aria-label="Retour" variant="ghost" size="icon"><Link href="/documents"><ArrowLeft className="h-4 w-4" /></Link></Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Ajouter des documents</h1>
           <p className="text-muted-foreground">Importer un fichier ou un dossier entier dans la GED</p>
@@ -216,7 +216,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
                   <p className="text-sm font-medium truncate">{file.name}</p>
                   <p className="text-xs text-muted-foreground">{(file.size / 1024).toFixed(0)} Ko</p>
                 </div>
-                <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" type="button"
+                <Button aria-label="Retirer le fichier" variant="ghost" size="icon" className="h-6 w-6 shrink-0" type="button"
                   onClick={() => { setFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}>
                   <X className="h-3 w-3" />
                 </Button>
@@ -376,7 +376,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
           </div>
         )}
         <div className="flex justify-end gap-3">
-          <Link href="/documents"><Button variant="outline" type="button">Annuler</Button></Link>
+          <Button asChild variant="outline"><Link href="/documents">Annuler</Link></Button>
           <Button type="submit" disabled={isLoading || totalFiles === 0}>
             {isLoading
               ? <><Loader2 className="h-4 w-4 animate-spin" />{mode === "folder" ? `${currentFileIdx}/${totalFiles}…` : "En cours…"}</>

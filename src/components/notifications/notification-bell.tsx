@@ -214,11 +214,11 @@ export function NotificationBell() {
                 Tout marquer comme lu
               </Button>
             )}
-            <Link href="/notifications/preferences" onClick={() => setOpen(false)}>
-              <Button aria-label="Préférences" variant="ghost" size="icon" className="h-7 w-7" title="Préférences">
+            <Button asChild aria-label="Préférences" variant="ghost" size="icon" className="h-7 w-7" title="Préférences">
+              <Link href="/notifications/preferences" onClick={() => setOpen(false)}>
                 <Settings className="h-3.5 w-3.5 text-muted-foreground" />
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </div>
 
@@ -294,11 +294,11 @@ export function NotificationBell() {
 
         {/* Footer */}
         <div className="p-2 border-t flex items-center gap-2">
-          <Link href="/notifications" className="flex-1" onClick={() => setOpen(false)}>
-            <Button variant="ghost" size="sm" className="w-full text-xs text-muted-foreground">
+          <Button asChild variant="ghost" size="sm" className="w-full text-xs text-muted-foreground">
+            <Link href="/notifications" className="flex-1" onClick={() => setOpen(false)}>
               Voir toutes les notifications
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </DropdownMenuContent>
     </DropdownMenu>

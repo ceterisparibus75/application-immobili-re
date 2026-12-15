@@ -35,22 +35,22 @@ export default async function BankAccountingControlPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Link href="/banque">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon">
+            <Link href="/banque">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Contrôle comptable banque</h1>
             <p className="text-muted-foreground">Écarts banque/512, écritures BQUE manquantes et rapprochements à finaliser.</p>
           </div>
         </div>
-        <Link href="/comptabilite">
-          <Button variant="outline" className="gap-1.5">
+        <Button asChild variant="outline" className="gap-1.5">
+          <Link href="/comptabilite">
             <FileText className="h-4 w-4" />
             Ouvrir la comptabilité
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <GenerateMissingBqueButton
           societyId={societyId}
           missingCount={missingJournalEntriesCount}
@@ -153,9 +153,9 @@ export default async function BankAccountingControlPage() {
                         size="sm"
                         variant="ghost"
                       />
-                      <Link href={`/banque/${account.id}/rapprochement`}>
-                        <Button variant="ghost" size="sm">Traiter</Button>
-                      </Link>
+                      <Button asChild variant="ghost" size="sm">
+                        <Link href={`/banque/${account.id}/rapprochement`}>Traiter</Link>
+                      </Button>
                     </div>
                   </TableCell>
                 </TableRow>

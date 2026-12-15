@@ -95,7 +95,7 @@ export function InsuranceUploadForm() {
               </p>
             </div>
           </div>
-          <Button variant="ghost" size="icon" onClick={() => { setFile(null); setError(""); }}>
+          <Button aria-label="Retirer le fichier" variant="ghost" size="icon" onClick={() => { setFile(null); setError(""); }}>
             <X className="h-4 w-4" />
           </Button>
         </div>

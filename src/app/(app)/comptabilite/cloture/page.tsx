@@ -20,6 +20,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Lock, Plus, CheckCircle2, AlertTriangle, Archive, FilePlus2, ListChecks } from "lucide-react";
 import { toast } from "sonner";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 export default function CloturePage() {
   const { activeSociety } = useSociety();
@@ -28,7 +30,10 @@ export default function CloturePage() {
   const [fiscalYears, setFiscalYears] = useState<FiscalYearRow[]>([]);
   const [closeChecklist, setCloseChecklist] = useState<FiscalYearCloseChecklist | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [newYear, setNewYear] = useState({ year: new Date().getFullYear(), startDate: "", endDate: "" });
+  // Année saisie en texte (champ effaçable) : contrôlée et convertie à l'envoi.
+  const [newYear, setNewYear] = useState({ year: String(new Date().getFullYear()), startDate: "", endDate: "" });
+  const [yearError, setYearError] = useState("");
+  const yearErrorRef = useScrollToError<HTMLParagraphElement>(yearError);
 
   const reload = useCallback(() => {
     if (!societyId) return;
@@ -39,8 +44,11 @@ export default function CloturePage() {
 
   function handleCreate() {
     if (!activeSociety?.id) return;
+    const err = checkNumberField({ id: "fiscal-year", label: "Année", value: newYear.year, required: true, integer: true, min: 2000, max: 2100 });
+    setYearError(err?.message ?? "");
+    if (err) return;
     startTransition(async () => {
-      const res = await createFiscalYear(activeSociety.id, newYear);
+      const res = await createFiscalYear(activeSociety.id, { ...newYear, year: numberOr(newYear.year, 0) });
       if (res.success) {
         toast.success("Exercice créé");
         setShowCreate(false);
@@ -112,9 +120,14 @@ export default function CloturePage() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-3 gap-4">
               <div>
-                <Label>Année</Label>
-                <Input type="number" value={newYear.year} min={2000} max={2100}
-                  onChange={e => setNewYear(s => ({ ...s, year: parseInt(e.target.value) }))} />
+                <Label htmlFor="fiscal-year">Année</Label>
+                <Input id="fiscal-year" type="text" inputMode="numeric" autoComplete="off" value={newYear.year}
+                  aria-invalid={yearError ? true : undefined}
+                  aria-describedby={yearError ? "fiscal-year-error" : undefined}
+                  onChange={e => setNewYear(s => ({ ...s, year: e.target.value }))} />
+                {yearError && (
+                  <p id="fiscal-year-error" ref={yearErrorRef} tabIndex={-1} role="alert" className="mt-1 text-xs text-destructive outline-none">{yearError}</p>
+                )}
               </div>
               <div>
                 <Label>Date de début</Label>

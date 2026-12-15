@@ -47,6 +47,7 @@ import {
   SectionBail,
   type AgencyOption,
 } from "./_components/import-sections";
+import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
 
 export default function ImportPage() {
   const router = useRouter();
@@ -217,7 +218,6 @@ export default function ImportPage() {
     }
     if (!useExistingLot) {
       if (!form.lot.number) return "Numéro de lot requis";
-      if (!form.lot.area || isNaN(parseFloat(form.lot.area))) return "Surface du lot requise";
     } else if (!existingLotId) {
       return "Sélectionner un lot existant";
     }
@@ -229,7 +229,31 @@ export default function ImportPage() {
       return "Sélectionner un locataire existant";
     }
     if (!form.bail.startDate) return "Date de début du bail requise";
-    if (!form.bail.baseRentHT || isNaN(parseFloat(form.bail.baseRentHT))) return "Loyer HT requis";
+    // Saisies numériques en texte (virgule acceptée) : contrôlées ici, converties dans doImport.
+    const b = form.bail;
+    const numberError = checkNumberFields([
+      ...(!useExistingLot ? [{ id: "lot-area", label: "Surface du lot", value: form.lot.area, required: true, min: 0 }] : []),
+      { id: "bail-durationMonths", label: "Durée (mois)", value: b.durationMonths, integer: true, min: 1 },
+      { id: "bail-baseRentHT", label: "Loyer HT", value: b.baseRentHT, required: true, min: 0 },
+      { id: "bail-depositAmount", label: "Dépôt de garantie", value: b.depositAmount, min: 0 },
+      { id: "bail-vatRate", label: "Taux de TVA", value: b.vatRate, min: 0, max: 100 },
+      { id: "bail-baseIndexValue", label: "Indice de base", value: b.baseIndexValue, min: 0 },
+      { id: "bail-fixedAnnualIndexationRate", label: "Taux annuel d'indexation", value: b.fixedAnnualIndexationRate, min: -50, max: 50 },
+      { id: "bail-billingAnchorDay", label: "Jour de facturation", value: b.billingAnchorDay, integer: true, min: 1, max: 31 },
+      { id: "bail-billingAnchorMonth", label: "Mois de facturation", value: b.billingAnchorMonth, integer: true, min: 1, max: 12 },
+      { id: "bail-revisionFrequency", label: "Fréquence de révision (mois)", value: b.revisionFrequency, integer: true, min: 1 },
+      { id: "bail-revisionCustomDay", label: "Jour de révision", value: b.revisionCustomDay, integer: true, min: 1, max: 31 },
+      { id: "bail-revisionCustomMonth", label: "Mois de révision", value: b.revisionCustomMonth, integer: true, min: 1, max: 12 },
+      { id: "bail-rentFreeMonths", label: "Franchise (mois)", value: b.rentFreeMonths, integer: true, min: 0 },
+      { id: "bail-entryFee", label: "Pas-de-porte", value: b.entryFee, min: 0 },
+      ...(b.isThirdPartyManaged
+        ? [
+            { id: "bail-managementFeeValue", label: "Honoraires de gestion", value: b.managementFeeValue, min: 0 },
+            { id: "bail-managementFeeVatRate", label: "TVA sur honoraires", value: b.managementFeeVatRate, min: 0, max: 100 },
+          ]
+        : []),
+    ]);
+    if (numberError) return numberError.message;
     return null;
   }
 
@@ -250,7 +274,7 @@ export default function ImportPage() {
         existingId: useExistingLot ? existingLotId : undefined,
         number: form.lot.number,
         lotType: form.lot.lotType as ImportInput["lot"]["lotType"],
-        area: parseFloat(form.lot.area),
+        area: numberOr(form.lot.area, Number.NaN),
         floor: form.lot.floor || null,
         position: form.lot.position || null,
       },
@@ -274,32 +298,32 @@ export default function ImportPage() {
         leaseType: form.bail.leaseType as ImportInput["lease"]["leaseType"],
         destination: (form.bail.destination || null) as ImportInput["lease"]["destination"],
         startDate: form.bail.startDate,
-        durationMonths: parseInt(form.bail.durationMonths) || 108,
-        baseRentHT: parseFloat(form.bail.baseRentHT),
-        depositAmount: parseFloat(form.bail.depositAmount) || 0,
+        durationMonths: numberOr(form.bail.durationMonths, 108) || 108,
+        baseRentHT: numberOr(form.bail.baseRentHT, Number.NaN),
+        depositAmount: numberOr(form.bail.depositAmount, 0),
         paymentFrequency: form.bail.paymentFrequency as ImportInput["lease"]["paymentFrequency"],
         billingTerm: form.bail.billingTerm as ImportInput["lease"]["billingTerm"],
         vatApplicable: form.bail.vatApplicable,
-        vatRate: parseFloat(form.bail.vatRate) || 20,
+        vatRate: numberOr(form.bail.vatRate, 20) || 20,
         indexType: (form.bail.indexType || null) as ImportInput["lease"]["indexType"],
-        baseIndexValue: form.bail.baseIndexValue ? parseFloat(form.bail.baseIndexValue) : null,
+        baseIndexValue: numberOrNull(form.bail.baseIndexValue),
         baseIndexQuarter: form.bail.baseIndexQuarter || null,
-        fixedAnnualIndexationRate: form.bail.fixedAnnualIndexationRate ? parseFloat(form.bail.fixedAnnualIndexationRate) : null,
-        billingAnchorMonth: form.bail.billingAnchorMonth ? parseInt(form.bail.billingAnchorMonth) : null,
-        billingAnchorDay: form.bail.billingAnchorDay ? parseInt(form.bail.billingAnchorDay) : null,
-        revisionFrequency: parseInt(form.bail.revisionFrequency) || 12,
+        fixedAnnualIndexationRate: numberOrNull(form.bail.fixedAnnualIndexationRate),
+        billingAnchorMonth: numberOrNull(form.bail.billingAnchorMonth),
+        billingAnchorDay: numberOrNull(form.bail.billingAnchorDay),
+        revisionFrequency: numberOr(form.bail.revisionFrequency, 12) || 12,
         revisionDateBasis: (form.bail.revisionDateBasis || "DATE_SIGNATURE") as ImportInput["lease"]["revisionDateBasis"],
-        revisionCustomMonth: form.bail.revisionCustomMonth ? parseInt(form.bail.revisionCustomMonth) : null,
-        revisionCustomDay: form.bail.revisionCustomDay ? parseInt(form.bail.revisionCustomDay) : null,
-        rentFreeMonths: parseInt(form.bail.rentFreeMonths) || 0,
-        entryFee: parseFloat(form.bail.entryFee) || 0,
+        revisionCustomMonth: numberOrNull(form.bail.revisionCustomMonth),
+        revisionCustomDay: numberOrNull(form.bail.revisionCustomDay),
+        rentFreeMonths: numberOr(form.bail.rentFreeMonths, 0),
+        entryFee: numberOr(form.bail.entryFee, 0),
         tenantWorksClauses: form.bail.tenantWorksClauses || null,
         isThirdPartyManaged: form.bail.isThirdPartyManaged,
         managingContactId: form.bail.managingContactId || null,
         managementFeeType: form.bail.isThirdPartyManaged ? (form.bail.managementFeeType || null) as ImportInput["lease"]["managementFeeType"] : null,
-        managementFeeValue: form.bail.isThirdPartyManaged ? (parseFloat(form.bail.managementFeeValue) || null) : null,
+        managementFeeValue: form.bail.isThirdPartyManaged ? (numberOrNull(form.bail.managementFeeValue) || null) : null,
         managementFeeBasis: form.bail.isThirdPartyManaged ? (form.bail.managementFeeBasis || null) as ImportInput["lease"]["managementFeeBasis"] : null,
-        managementFeeVatRate: form.bail.isThirdPartyManaged ? (parseFloat(form.bail.managementFeeVatRate) || 20) : null,
+        managementFeeVatRate: form.bail.isThirdPartyManaged ? (numberOr(form.bail.managementFeeVatRate, 20) || 20) : null,
       },
     };
 
@@ -360,7 +384,7 @@ export default function ImportPage() {
           { label: "Locataire", value: tenantName },
           { label: "Type de bail", value: form.bail.leaseType },
           { label: "Destination", value: form.bail.destination || undefined },
-          { label: "Loyer HT", value: form.bail.baseRentHT ? `${parseFloat(form.bail.baseRentHT).toLocaleString("fr-FR")} € / ${FREQ_PERIOD_LABELS[form.bail.paymentFrequency] ?? "mois"}` : undefined },
+          { label: "Loyer HT", value: form.bail.baseRentHT ? `${numberOr(form.bail.baseRentHT, 0).toLocaleString("fr-FR")} € / ${FREQ_PERIOD_LABELS[form.bail.paymentFrequency] ?? "mois"}` : undefined },
           { label: "Début", value: form.bail.startDate },
           { label: "Durée", value: form.bail.durationMonths ? `${form.bail.durationMonths} mois` : undefined },
           { label: "Indice", value: form.bail.indexType || undefined },
@@ -373,7 +397,7 @@ export default function ImportPage() {
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-start gap-4">
-        <Button variant="ghost" size="icon" onClick={() => router.back()}>
+        <Button aria-label="Retour" variant="ghost" size="icon" onClick={() => router.back()}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <div>
@@ -607,27 +631,27 @@ export default function ImportPage() {
                 </p>
               </div>
               <div className="flex flex-wrap gap-3 mt-2">
-                <Link href={`/patrimoine/immeubles/${result.buildingId}`}>
-                  <Button variant="outline" size="sm">
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/patrimoine/immeubles/${result.buildingId}`}>
                     <Building2 className="h-4 w-4" />
                     Voir l&apos;immeuble
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
-                <Link href={`/locataires/${result.tenantId}`}>
-                  <Button variant="outline" size="sm">
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/locataires/${result.tenantId}`}>
                     <Users className="h-4 w-4" />
                     Voir le locataire
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
-                <Link href={`/baux/${result.leaseId}`}>
-                  <Button size="sm">
+                  </Link>
+                </Button>
+                <Button asChild size="sm">
+                  <Link href={`/baux/${result.leaseId}`}>
                     <ScrollText className="h-4 w-4" />
                     Voir le bail
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </div>
               <Button
                 variant="ghost"

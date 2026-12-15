@@ -21,6 +21,8 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { getLogoProxyUrl } from "@/lib/utils";
 import { LEGAL_FORMS } from "@/lib/constants";
+import { checkNumberField, normalizeNumberInput } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 export default function ModifierSocietePage() {
   const router = useRouter();
@@ -30,6 +32,9 @@ export default function ModifierSocietePage() {
   const [saving, setSaving] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [form, setForm] = useState<Record<string, string> | null>(null);
 
   useEffect(() => {
@@ -108,10 +113,25 @@ export default function ModifierSocietePage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
-    setSaving(true);
     setError("");
+    setErrorField(null);
 
-    const result = await updateSociety({ id, ...form });
+    // Capital saisi en texte (virgule acceptée) : contrôlé à l'envoi, transmis
+    // normalisé (point décimal) ; un champ vide part vide comme avant.
+    const capital = form.shareCapital ?? "";
+    const capitalError = checkNumberField({ id: "shareCapital", label: "Capital social", value: capital, min: 0 });
+    if (capitalError) {
+      setError(capitalError.message);
+      setErrorField(capitalError.id);
+      return;
+    }
+
+    setSaving(true);
+    const payload: Record<string, string> = {
+      ...form,
+      shareCapital: capital.trim() === "" ? capital : normalizeNumberInput(capital),
+    };
+    const result = await updateSociety({ id, ...payload });
     if (result.success) {
       router.push(`/societes/${id}`);
     } else {
@@ -131,11 +151,11 @@ export default function ModifierSocietePage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href={`/societes/${id}`}>
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href={`/societes/${id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Modifier la société</h1>
           <p className="text-muted-foreground">{form.name}</p>
@@ -143,7 +163,7 @@ export default function ModifierSocietePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="society-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -345,7 +365,7 @@ export default function ModifierSocietePage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="shareCapital">Capital social (€)</Label>
-                <Input id="shareCapital" type="number" step="0.01" value={form.shareCapital} onChange={(e) => set("shareCapital", e.target.value)} placeholder="200000" />
+                <Input id="shareCapital" type="text" inputMode="decimal" autoComplete="off" aria-invalid={errorField === "shareCapital" || undefined} aria-describedby={errorField === "shareCapital" ? "society-form-error" : undefined} value={form.shareCapital} onChange={(e) => set("shareCapital", e.target.value)} placeholder="200000" />
               </div>
             </div>
             <div className="space-y-2">
@@ -360,9 +380,9 @@ export default function ModifierSocietePage() {
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Enregistrer
           </Button>
-          <Link href={`/societes/${id}`}>
-            <Button type="button" variant="outline">Annuler</Button>
-          </Link>
+          <Button asChild variant="outline">
+            <Link href={`/societes/${id}`}>Annuler</Link>
+          </Button>
         </div>
       </form>
     </div>

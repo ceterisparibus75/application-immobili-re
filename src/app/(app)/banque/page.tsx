@@ -101,25 +101,25 @@ export default async function BanquePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/banque/factures-fournisseurs">
-            <Button variant="outline" className="gap-1.5">
+          <Button asChild variant="outline" className="gap-1.5">
+            <Link href="/banque/factures-fournisseurs">
               <Building2 className="h-4 w-4" />
               Fournisseurs
-            </Button>
-          </Link>
-          <Link href="/banque/controle-comptable">
-            <Button variant="outline" className="gap-1.5">
+            </Link>
+          </Button>
+          <Button asChild variant="outline" className="gap-1.5">
+            <Link href="/banque/controle-comptable">
               <ShieldCheck className="h-4 w-4" />
               Contrôle
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           {hasAccounts && <SyncAllButton societyId={societyId} />}
-          <Link href="/banque/nouveau-compte">
-            <Button className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+          <Button asChild className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+            <Link href="/banque/nouveau-compte">
               <Plus className="h-4 w-4" />
               Nouveau compte
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 
@@ -240,12 +240,12 @@ export default async function BanquePage() {
               <>
                 <p className="mt-2 font-semibold">{accountToProcess.accountName}</p>
                 <p className="text-sm text-muted-foreground">{accountToProcess.bankName}</p>
-                <Link href={`/banque/${accountToProcess.id}/rapprochement`}>
-                  <Button variant="outline" size="sm" className="mt-3 gap-1.5">
+                <Button asChild variant="outline" size="sm" className="mt-3 gap-1.5">
+                  <Link href={`/banque/${accountToProcess.id}/rapprochement`}>
                     Rapprocher
                     <ArrowRight className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </>
             ) : (
               <>
@@ -325,9 +325,9 @@ export default async function BanquePage() {
                       </span>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Link href={`/banque/${account.id}/rapprochement`}>
-                        <Button variant="ghost" size="sm">Rapprocher</Button>
-                      </Link>
+                      <Button asChild variant="ghost" size="sm">
+                        <Link href={`/banque/${account.id}/rapprochement`}>Rapprocher</Link>
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -393,12 +393,12 @@ export default async function BanquePage() {
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Paiements fournisseurs</h2>
-          <Link href="/banque/factures-fournisseurs">
-            <Button variant="outline" size="sm" className="gap-1.5">
+          <Button asChild variant="outline" size="sm" className="gap-1.5">
+            <Link href="/banque/factures-fournisseurs">
               Registre fournisseurs
               <ArrowRight className="h-3.5 w-3.5" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
         <div className="grid gap-4 md:grid-cols-3">
           <Card className="border-0 bg-card shadow-brand">

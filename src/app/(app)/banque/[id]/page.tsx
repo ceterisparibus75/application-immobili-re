@@ -74,11 +74,11 @@ export default async function BankAccountDetailPage({
     <div className="space-y-6">
       <div className="flex items-start justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
-          <Link href="/banque">
-            <Button aria-label="Retour" variant="ghost" size="icon" className="text-foreground">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon" className="text-foreground">
+            <Link href="/banque">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-semibold tracking-tight text-foreground">
@@ -148,8 +148,8 @@ export default async function BankAccountDetailPage({
               <PowensDiagnosticButton connectionId={account.connection.id} />
             </>
           )}
-          <Link href={`/banque/${id}/rapprochement`}>
-            <Button variant="outline" className="rounded-lg border-border/60">
+          <Button asChild variant="outline" className="rounded-lg border-border/60">
+            <Link href={`/banque/${id}/rapprochement`}>
               <GitMerge className="h-4 w-4" />
               Rapprochement
               {account.unreconciledCount > 0 && (
@@ -157,8 +157,8 @@ export default async function BankAccountDetailPage({
                   {account.unreconciledCount}
                 </span>
               )}
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <BankAccountActionsMenu
             bankAccountId={account.id}
             accountName={account.accountName}

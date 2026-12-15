@@ -137,12 +137,12 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
             <span className="text-sm font-medium">Bail PDF déposé</span>
           </div>
           <div className="flex items-center gap-2">
-            <a href={fileUrl} target="_blank" rel="noopener noreferrer">
-              <Button variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm">
+              <a href={fileUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="h-3.5 w-3.5" />
                 Voir
-              </Button>
-            </a>
+              </a>
+            </Button>
             <Button
               variant="outline"
               size="sm"

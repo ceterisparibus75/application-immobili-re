@@ -162,7 +162,7 @@ export function SectionLot({
                 <Input value={form.number} onChange={(e) => onChange({ number: e.target.value })} placeholder="A1" className="h-8 text-sm" />
               </FieldRow>
               <FieldRow label="Surface (m²) *">
-                <Input type="number" value={form.area} onChange={(e) => onChange({ area: e.target.value })} placeholder="120" className="h-8 text-sm" />
+                <Input type="text" inputMode="decimal" value={form.area} onChange={(e) => onChange({ area: e.target.value })} placeholder="120" className="h-8 text-sm" />
               </FieldRow>
             </div>
             <FieldRow label="Type *">
@@ -330,15 +330,15 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
             <Input type="date" value={form.startDate} onChange={(e) => onChange({ startDate: e.target.value })} className="h-8 text-sm" />
           </FieldRow>
           <FieldRow label="Durée (mois) *">
-            <Input type="number" value={form.durationMonths} onChange={(e) => onChange({ durationMonths: e.target.value })} placeholder="108" className="h-8 text-sm" />
+            <Input type="text" inputMode="numeric" value={form.durationMonths} onChange={(e) => onChange({ durationMonths: e.target.value })} placeholder="108" className="h-8 text-sm" />
           </FieldRow>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <FieldRow label={`Loyer HT/${FREQ_PERIOD_LABELS[form.paymentFrequency] ?? "mois"} *`}>
-            <Input type="number" value={form.baseRentHT} onChange={(e) => onChange({ baseRentHT: e.target.value })} placeholder="2000" className="h-8 text-sm" />
+            <Input type="text" inputMode="decimal" value={form.baseRentHT} onChange={(e) => onChange({ baseRentHT: e.target.value })} placeholder="2000" className="h-8 text-sm" />
           </FieldRow>
           <FieldRow label="Dépôt de garantie">
-            <Input type="number" value={form.depositAmount} onChange={(e) => onChange({ depositAmount: e.target.value })} placeholder="0" className="h-8 text-sm" />
+            <Input type="text" inputMode="decimal" value={form.depositAmount} onChange={(e) => onChange({ depositAmount: e.target.value })} placeholder="0" className="h-8 text-sm" />
           </FieldRow>
         </div>
         <div className="grid grid-cols-3 gap-2">
@@ -360,9 +360,8 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
             <div className="grid grid-cols-2 gap-2">
               <FieldRow label="Jour anchor">
                 <Input
-                  type="number"
-                  min={1}
-                  max={31}
+                  type="text"
+                  inputMode="numeric"
                   value={form.billingAnchorDay}
                   onChange={(e) => onChange({ billingAnchorDay: e.target.value })}
                   placeholder="1"
@@ -371,9 +370,8 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
               </FieldRow>
               <FieldRow label="Mois anchor">
                 <Input
-                  type="number"
-                  min={1}
-                  max={12}
+                  type="text"
+                  inputMode="numeric"
                   value={form.billingAnchorMonth}
                   onChange={(e) => onChange({ billingAnchorMonth: e.target.value })}
                   placeholder="7 (juillet)"
@@ -387,10 +385,8 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
           <div className="grid grid-cols-2 gap-2">
             <FieldRow label="Taux annuel (%)">
               <Input
-                type="number"
-                step="0.01"
-                min={-50}
-                max={50}
+                type="text"
+                inputMode="decimal"
                 value={form.fixedAnnualIndexationRate}
                 onChange={(e) => onChange({ fixedAnnualIndexationRate: e.target.value })}
                 placeholder="2"
@@ -398,7 +394,7 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
               />
             </FieldRow>
             <FieldRow label="Fréq. révision (mois)">
-              <Input type="number" value={form.revisionFrequency} onChange={(e) => onChange({ revisionFrequency: e.target.value })} placeholder="12" className="h-8 text-sm" />
+              <Input type="text" inputMode="numeric" value={form.revisionFrequency} onChange={(e) => onChange({ revisionFrequency: e.target.value })} placeholder="12" className="h-8 text-sm" />
             </FieldRow>
           </div>
         )}
@@ -406,13 +402,13 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
           <>
             <div className="grid grid-cols-3 gap-2">
               <FieldRow label="Valeur indice de base">
-                <Input type="number" step="0.01" value={form.baseIndexValue} onChange={(e) => onChange({ baseIndexValue: e.target.value })} placeholder="142.06" className="h-8 text-sm" />
+                <Input type="text" inputMode="decimal" value={form.baseIndexValue} onChange={(e) => onChange({ baseIndexValue: e.target.value })} placeholder="142.06" className="h-8 text-sm" />
               </FieldRow>
               <FieldRow label="Trimestre réf.">
                 <Input value={form.baseIndexQuarter} onChange={(e) => onChange({ baseIndexQuarter: e.target.value })} placeholder="T1 2021" className="h-8 text-sm" />
               </FieldRow>
               <FieldRow label="Fréq. révision (mois)">
-                <Input type="number" value={form.revisionFrequency} onChange={(e) => onChange({ revisionFrequency: e.target.value })} placeholder="12" className="h-8 text-sm" />
+                <Input type="text" inputMode="numeric" value={form.revisionFrequency} onChange={(e) => onChange({ revisionFrequency: e.target.value })} placeholder="12" className="h-8 text-sm" />
               </FieldRow>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -422,10 +418,10 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
               {form.revisionDateBasis === "DATE_PERSONNALISEE" && (
                 <div className="grid grid-cols-2 gap-2">
                   <FieldRow label="Jour">
-                    <Input type="number" min={1} max={31} value={form.revisionCustomDay} onChange={(e) => onChange({ revisionCustomDay: e.target.value })} placeholder="1" className="h-8 text-sm" />
+                    <Input type="text" inputMode="numeric" value={form.revisionCustomDay} onChange={(e) => onChange({ revisionCustomDay: e.target.value })} placeholder="1" className="h-8 text-sm" />
                   </FieldRow>
                   <FieldRow label="Mois">
-                    <Input type="number" min={1} max={12} value={form.revisionCustomMonth} onChange={(e) => onChange({ revisionCustomMonth: e.target.value })} placeholder="1" className="h-8 text-sm" />
+                    <Input type="text" inputMode="numeric" value={form.revisionCustomMonth} onChange={(e) => onChange({ revisionCustomMonth: e.target.value })} placeholder="1" className="h-8 text-sm" />
                   </FieldRow>
                 </div>
               )}
@@ -434,13 +430,13 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
         )}
         <div className="grid grid-cols-3 gap-2">
           <FieldRow label="TVA (%)">
-            <Input type="number" value={form.vatRate} onChange={(e) => onChange({ vatRate: e.target.value })} className="h-8 text-sm" />
+            <Input type="text" inputMode="decimal" value={form.vatRate} onChange={(e) => onChange({ vatRate: e.target.value })} className="h-8 text-sm" />
           </FieldRow>
           <FieldRow label="Mois franchise">
-            <Input type="number" value={form.rentFreeMonths} onChange={(e) => onChange({ rentFreeMonths: e.target.value })} className="h-8 text-sm" />
+            <Input type="text" inputMode="numeric" value={form.rentFreeMonths} onChange={(e) => onChange({ rentFreeMonths: e.target.value })} className="h-8 text-sm" />
           </FieldRow>
           <FieldRow label="Droit d'entrée">
-            <Input type="number" value={form.entryFee} onChange={(e) => onChange({ entryFee: e.target.value })} className="h-8 text-sm" />
+            <Input type="text" inputMode="decimal" value={form.entryFee} onChange={(e) => onChange({ entryFee: e.target.value })} className="h-8 text-sm" />
           </FieldRow>
         </div>
         <label className="flex items-center gap-2 text-sm cursor-pointer">
@@ -487,7 +483,7 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
                 <NativeSelect value={form.managementFeeType} onChange={(e) => onChange({ managementFeeType: e.target.value })} options={FEE_TYPE_OPTIONS} />
               </FieldRow>
               <FieldRow label={form.managementFeeType === "POURCENTAGE" ? "Taux (%)" : "Montant forfaitaire (€)"}>
-                <Input type="number" step="0.01" value={form.managementFeeValue} onChange={(e) => onChange({ managementFeeValue: e.target.value })} placeholder={form.managementFeeType === "POURCENTAGE" ? "8" : "150"} className="h-8 text-sm" />
+                <Input type="text" inputMode="decimal" value={form.managementFeeValue} onChange={(e) => onChange({ managementFeeValue: e.target.value })} placeholder={form.managementFeeType === "POURCENTAGE" ? "8" : "150"} className="h-8 text-sm" />
               </FieldRow>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -495,7 +491,7 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
                 <NativeSelect value={form.managementFeeBasis} onChange={(e) => onChange({ managementFeeBasis: e.target.value })} options={FEE_BASIS_OPTIONS} />
               </FieldRow>
               <FieldRow label="TVA honoraires (%)">
-                <Input type="number" step="0.1" value={form.managementFeeVatRate} onChange={(e) => onChange({ managementFeeVatRate: e.target.value })} placeholder="20" className="h-8 text-sm" />
+                <Input type="text" inputMode="decimal" value={form.managementFeeVatRate} onChange={(e) => onChange({ managementFeeVatRate: e.target.value })} placeholder="20" className="h-8 text-sm" />
               </FieldRow>
             </div>
           </div>

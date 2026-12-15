@@ -238,12 +238,19 @@ export function PPFActivationCard({
                     électroniques en son nom. Vous serez redirigé vers SUPER PDP pour autoriser l&apos;accès.
                   </p>
                 </div>
-                <Button asChild size="sm" disabled={!hasSiret} className="gap-1.5">
-                  <a href={connectUrl}>
+                {hasSiret ? (
+                  <Button asChild size="sm" className="gap-1.5">
+                    <a href={connectUrl}>
+                      <ExternalLink className="h-4 w-4" />
+                      Connecter à SUPER PDP
+                    </a>
+                  </Button>
+                ) : (
+                  <Button size="sm" disabled className="gap-1.5">
                     <ExternalLink className="h-4 w-4" />
                     Connecter à SUPER PDP
-                  </a>
-                </Button>
+                  </Button>
+                )}
                 {!hasSiret && (
                   <p className="text-xs text-warning">
                     SIRET requis pour connecter à SUPER PDP.

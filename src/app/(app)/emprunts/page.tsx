@@ -85,12 +85,12 @@ export default async function EmpruntsPage() {
             {loans.length} emprunt{loans.length !== 1 ? "s" : ""} — {enCours.length} en cours
           </p>
         </div>
-        <Link href="/emprunts/nouveau">
-          <Button>
+        <Button asChild>
+          <Link href="/emprunts/nouveau">
             <Plus className="h-4 w-4" />
             Nouvel emprunt
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* KPIs */}

@@ -128,11 +128,11 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3">
-          <Link href="/documents/preuves-envoi">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon">
+            <Link href="/documents/preuves-envoi">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
               <MailCheck className="h-6 w-6" />
@@ -142,18 +142,18 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          <a href={`/api/email-delivery-proofs/${proof.id}/json`}>
-            <Button variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm">
+            <a href={`/api/email-delivery-proofs/${proof.id}/json`}>
               <Download className="h-4 w-4" />
               Archive JSON
-            </Button>
-          </a>
-          <a href={`/api/email-delivery-proofs/${proof.id}/pdf`} target="_blank" rel="noreferrer">
-            <Button variant="outline" size="sm">
+            </a>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <a href={`/api/email-delivery-proofs/${proof.id}/pdf`} target="_blank" rel="noreferrer">
               <Download className="h-4 w-4" />
               Attestation PDF
-            </Button>
-          </a>
+            </a>
+          </Button>
         </div>
       </div>
 
@@ -220,9 +220,9 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
                         <span>Événements : {relatedProof._count.events}</span>
                       </div>
                     </div>
-                    <Link href={`/documents/preuves-envoi/${relatedProof.id}`}>
-                      <Button variant="outline" size="sm">Voir la preuve</Button>
-                    </Link>
+                    <Button asChild variant="outline" size="sm">
+                      <Link href={`/documents/preuves-envoi/${relatedProof.id}`}>Voir la preuve</Link>
+                    </Button>
                   </div>
                 );
               })}

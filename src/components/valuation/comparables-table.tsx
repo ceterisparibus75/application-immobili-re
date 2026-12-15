@@ -9,6 +9,7 @@ import { Loader2, Search, MapPin } from "lucide-react";
 import { useState, useTransition, lazy, Suspense } from "react";
 import { searchComparables } from "@/actions/valuation";
 import { toast } from "sonner";
+import { checkNumberField, numberOr } from "@/lib/number-input";
 
 const ComparablesMap = lazy(() =>
   import("./comparables-map").then((m) => ({ default: m.ComparablesMap }))
@@ -45,13 +46,18 @@ export function ComparablesTable({
 }) {
   const [isPending, startTransition] = useTransition();
   const [radiusKm] = useState(5);
-  const [periodYears, setPeriodYears] = useState(3);
+  // Saisie gardée telle quelle (champ vide possible) ; contrôle et conversion à l'envoi.
+  const [periodYears, setPeriodYears] = useState("3");
+  const [periodError, setPeriodError] = useState<string | null>(null);
 
   function handleSearch() {
+    const err = checkNumberField({ id: "comparables-period", label: "Période (années)", value: periodYears, required: true, integer: true, min: 1, max: 10 });
+    setPeriodError(err?.message ?? null);
+    if (err) return;
     startTransition(async () => {
       const result = await searchComparables(societyId, valuationId, {
         radiusKm,
-        periodYears,
+        periodYears: numberOr(periodYears, 3),
       });
       if (result.success) {
         toast.success(`${result.data?.count ?? 0} transaction(s) trouvée(s)`);
@@ -86,13 +92,16 @@ export function ComparablesTable({
         <CardContent>
           <div className="flex items-end gap-4">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Période (années)</Label>
+              <Label htmlFor="comparables-period" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Période (années)</Label>
               <Input
-                type="number"
-                min={1}
-                max={10}
+                id="comparables-period"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
                 value={periodYears}
-                onChange={(e) => setPeriodYears(Number(e.target.value))}
+                onChange={(e) => setPeriodYears(e.target.value)}
+                aria-invalid={periodError ? true : undefined}
+                aria-describedby={periodError ? "comparables-period-error" : undefined}
                 className="w-24"
               />
             </div>
@@ -105,6 +114,9 @@ export function ComparablesTable({
               Rechercher
             </Button>
           </div>
+          {periodError && (
+            <p id="comparables-period-error" role="alert" className="mt-2 text-xs text-destructive">{periodError}</p>
+          )}
         </CardContent>
       </Card>
 

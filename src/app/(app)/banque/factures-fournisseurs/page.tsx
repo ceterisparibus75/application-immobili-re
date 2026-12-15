@@ -134,12 +134,12 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
             {totalCount} facture{totalCount !== 1 ? "s" : ""} reçue{totalCount !== 1 ? "s" : ""}
           </p>
         </div>
-        <Link href="/banque/factures-fournisseurs/nouveau">
-          <Button className="gap-1.5">
+        <Button asChild className="gap-1.5">
+          <Link href="/banque/factures-fournisseurs/nouveau">
             <Plus className="h-4 w-4" />
             Importer des factures
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* KPIs */}
@@ -200,12 +200,12 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href={buildPrepareSupplierPaymentsHref(bankAccountIdsFilter)}>
-            <Button variant="outline" size="sm">Préparer les paiements</Button>
-          </Link>
-          <Link href="/banque/controle-comptable">
-            <Button variant="ghost" size="sm">Contrôle comptable</Button>
-          </Link>
+          <Button asChild variant="outline" size="sm">
+            <Link href={buildPrepareSupplierPaymentsHref(bankAccountIdsFilter)}>Préparer les paiements</Link>
+          </Button>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/banque/controle-comptable">Contrôle comptable</Link>
+          </Button>
         </div>
       </div>
 
@@ -303,12 +303,12 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                               : "Non soumis"}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            <Link href={`/banque/factures-fournisseurs/${invoice.id}`}>
-                              <Button variant="ghost" size="sm" className="gap-1.5 h-7 text-xs">
+                            <Button asChild variant="ghost" size="sm" className="gap-1.5 h-7 text-xs">
+                              <Link href={`/banque/factures-fournisseurs/${invoice.id}`}>
                                 <Eye className="h-3.5 w-3.5" />
                                 Voir
-                              </Button>
-                            </Link>
+                              </Link>
+                            </Button>
                           </td>
                         </tr>
                       ))}
@@ -328,18 +328,18 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
               </p>
               <div className="flex gap-2">
                 {page > 1 && (
-                  <Link href={buildPageHref(page - 1)}>
-                    <Button variant="outline" size="sm">
+                  <Button asChild variant="outline" size="sm">
+                    <Link href={buildPageHref(page - 1)}>
                       Précédent
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 )}
                 {skip + pageSize < total && (
-                  <Link href={buildPageHref(page + 1)}>
-                    <Button variant="outline" size="sm">
+                  <Button asChild variant="outline" size="sm">
+                    <Link href={buildPageHref(page + 1)}>
                       Suivant
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 )}
               </div>
             </div>

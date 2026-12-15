@@ -75,19 +75,19 @@ export default async function ContactsPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ExportContacts data={contacts} />
-          <Link href="/import/en-masse?type=contacts">
-            <Button variant="outline" className="gap-1.5">
+          <Button asChild variant="outline" className="gap-1.5">
+            <Link href="/import/en-masse?type=contacts">
               <Upload className="h-4 w-4" />
               Import CSV
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <SyncTenantsButton societyId={societyId} />
-          <Link href="/contacts/nouveau">
-            <Button className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+          <Button asChild className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+            <Link href="/contacts/nouveau">
               <Plus className="h-4 w-4" />
               Nouveau contact
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 

@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { checkNumberFields, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 type LotOption = {
   value: string;
@@ -37,11 +39,9 @@ function readString(formData: FormData, key: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Saisie numérique déjà contrôlée (virgule acceptée) : vide → undefined. */
 function readOptionalNumber(formData: FormData, key: string) {
-  const value = readString(formData, key);
-  if (!value) return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
+  return numberOrNull(readString(formData, key)) ?? undefined;
 }
 
 function Field({
@@ -64,10 +64,30 @@ function Field({
 export function CandidateForm({ societyId, lots }: CandidateFormProps) {
   const router = useRouter();
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [isPending, startTransition] = useTransition();
+
+  // onSubmit (et non action=) : le formulaire n'est pas vidé quand un contrôle échoue.
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    submit(new FormData(e.currentTarget));
+  }
 
   function submit(formData: FormData) {
     setError("");
+    setErrorField(null);
+    // Saisies numériques : contrôlées et converties seulement à l'envoi.
+    const numberError = checkNumberFields([
+      { id: "monthlyIncome", label: "Revenus mensuels", value: readString(formData, "monthlyIncome"), min: 0 },
+      { id: "score", label: "Score dossier", value: readString(formData, "score"), integer: true, min: 0, max: 100 },
+    ]);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
 
     const firstName = readString(formData, "firstName");
     const lastName = readString(formData, "lastName");
@@ -112,9 +132,9 @@ export function CandidateForm({ societyId, lots }: CandidateFormProps) {
   }
 
   return (
-    <form action={submit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-6">
       <div className="flex items-center gap-4">
-        <Button type="button" variant="ghost" size="icon" onClick={() => router.back()}>
+        <Button aria-label="Retour" type="button" variant="ghost" size="icon" onClick={() => router.back()}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <div>
@@ -171,10 +191,26 @@ export function CandidateForm({ societyId, lots }: CandidateFormProps) {
               />
             </Field>
             <Field label="Revenus mensuels" htmlFor="monthlyIncome">
-              <Input id="monthlyIncome" name="monthlyIncome" type="number" min="0" step="1" inputMode="numeric" />
+              <Input
+                id="monthlyIncome"
+                name="monthlyIncome"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "monthlyIncome" || undefined}
+                aria-describedby={errorField === "monthlyIncome" ? "candidate-form-error" : undefined}
+              />
             </Field>
             <Field label="Score dossier" htmlFor="score">
-              <Input id="score" name="score" type="number" min="0" max="100" step="1" inputMode="numeric" />
+              <Input
+                id="score"
+                name="score"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-invalid={errorField === "score" || undefined}
+                aria-describedby={errorField === "score" ? "candidate-form-error" : undefined}
+              />
             </Field>
             <Field label="Garant" htmlFor="guarantorName">
               <Input id="guarantorName" name="guarantorName" />
@@ -204,7 +240,7 @@ export function CandidateForm({ societyId, lots }: CandidateFormProps) {
       </Card>
 
       {error && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+        <div id="candidate-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}

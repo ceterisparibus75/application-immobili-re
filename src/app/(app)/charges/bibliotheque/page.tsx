@@ -41,15 +41,15 @@ export default async function BibliothequeChargesPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Link href="/charges">
-            <Button variant="outline">Retour aux charges</Button>
-          </Link>
-          <Link href="/charges/bibliotheque/nouvelle">
-            <Button>
+          <Button asChild variant="outline">
+            <Link href="/charges">Retour aux charges</Link>
+          </Button>
+          <Button asChild>
+            <Link href="/charges/bibliotheque/nouvelle">
               <Plus className="h-4 w-4" />
               Nouvelle catégorie
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 
@@ -61,9 +61,9 @@ export default async function BibliothequeChargesPage() {
             <p className="text-sm text-muted-foreground text-center max-w-md mb-4">
               Créez votre catalogue de catégories de charges pour les réutiliser facilement sur tous vos immeubles.
             </p>
-            <Link href="/charges/bibliotheque/nouvelle">
-              <Button><Plus className="h-4 w-4" /> Créer la première catégorie</Button>
-            </Link>
+            <Button asChild>
+              <Link href="/charges/bibliotheque/nouvelle"><Plus className="h-4 w-4" /> Créer la première catégorie</Link>
+            </Button>
           </CardContent>
         </Card>
       ) : (
@@ -93,9 +93,9 @@ export default async function BibliothequeChargesPage() {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
-                        <Link href={`/charges/bibliotheque/${cat.id}/modifier`}>
-                          <Button variant="ghost" size="icon"><Pencil className="h-4 w-4" /></Button>
-                        </Link>
+                        <Button asChild aria-label="Modifier la catégorie" variant="ghost" size="icon">
+                          <Link href={`/charges/bibliotheque/${cat.id}/modifier`}><Pencil className="h-4 w-4" /></Link>
+                        </Button>
                         <DeleteSocietyCategoryButton id={cat.id} societyId={societyId} name={cat.name} />
                       </div>
                     </div>

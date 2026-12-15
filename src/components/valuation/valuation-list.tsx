@@ -106,7 +106,7 @@ export function ValuationList({
                 </div>
               </div>
               <div className="flex items-center gap-1">
-                <Button
+                <Button aria-label="Supprimer l'avis de valeur"
                   variant="ghost"
                   size="icon"
                   className="h-8 w-8 text-muted-foreground hover:text-danger"
@@ -115,11 +115,11 @@ export function ValuationList({
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
-                <Link href={`/patrimoine/immeubles/${buildingId}/valorisation/${v.id}`}>
-                  <Button aria-label="Suivant" variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-[var(--color-brand-blue)]">
+                <Button asChild aria-label="Suivant" variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-[var(--color-brand-blue)]">
+                  <Link href={`/patrimoine/immeubles/${buildingId}/valorisation/${v.id}`}>
                     <ChevronRight className="h-4 w-4" />
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </div>
             </div>
           </CardContent>

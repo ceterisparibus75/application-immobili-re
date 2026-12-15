@@ -18,6 +18,8 @@ import {
 import { ArrowLeft, Loader2, BookOpen, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 const NATURE_OPTIONS = [
   { value: "RECUPERABLE", label: "Récupérable (refacturée aux locataires)" },
@@ -41,6 +43,9 @@ export default function NouvelleCategorieChargePage() {
   const { activeSociety } = useSociety();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [buildings, setBuildings] = useState<BuildingOption[]>([]);
   const [libraryCategories, setLibraryCategories] = useState<LibraryCat[]>([]);
   const [nature, setNature] = useState("RECUPERABLE");
@@ -85,16 +90,28 @@ export default function NouvelleCategorieChargePage() {
     }
 
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Taux saisi en texte : contrôlé et converti à l'envoi (champ présent seulement pour une charge mixte).
+    const rateError =
+      data.recoverableRate !== undefined
+        ? checkNumberField({ id: "recoverableRate", label: "Taux récupérable", value: data.recoverableRate, required: true, integer: true, min: 0, max: 100 })
+        : null;
+    if (rateError) {
+      setError(rateError.message);
+      setErrorField(rateError.id);
+      return;
+    }
+    setIsLoading(true);
 
     const result = await createChargeCategory(activeSociety.id, {
       buildingId: data.buildingId!,
       name: data.name!,
       nature: data.nature as "PROPRIETAIRE" | "RECUPERABLE" | "MIXTE",
-      recoverableRate: parseFloat(data.recoverableRate ?? "100"),
+      recoverableRate: numberOr(data.recoverableRate ?? "100", 100),
       allocationMethod: data.allocationMethod as
         | "TANTIEME"
         | "SURFACE"
@@ -120,11 +137,11 @@ export default function NouvelleCategorieChargePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/charges">
-          <Button variant="ghost" size="icon">
+        <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
+          <Link href="/charges">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Nouvelle catégorie de charge
@@ -136,7 +153,7 @@ export default function NouvelleCategorieChargePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="category-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -260,10 +277,11 @@ export default function NouvelleCategorieChargePage() {
                 <Input
                   id="recoverableRate"
                   name="recoverableRate"
-                  type="number"
-                  min={0}
-                  max={100}
-                  step={1}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={errorField === "recoverableRate" || undefined}
+                  aria-describedby={errorField === "recoverableRate" ? "category-form-error" : undefined}
                   defaultValue={50}
                   className="w-32"
                 />
@@ -273,11 +291,11 @@ export default function NouvelleCategorieChargePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href="/charges">
-            <Button variant="outline" type="button">
+          <Button asChild variant="outline">
+            <Link href="/charges">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

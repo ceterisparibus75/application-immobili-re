@@ -48,11 +48,11 @@ export default async function ContactDetailPage({
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/contacts">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/contacts">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div className="flex-1">
           <h1 className="text-2xl font-bold tracking-tight">{contact.name}</h1>
           {contact.company && (
@@ -68,12 +68,12 @@ export default async function ContactDetailPage({
           contactEmail={contact.email}
           societyId={societyId}
         />
-        <Link href={`/contacts/${id}/modifier`}>
-          <Button variant="outline" size="sm">
+        <Button asChild variant="outline" size="sm">
+          <Link href={`/contacts/${id}/modifier`}>
             <Pencil className="h-4 w-4" />
             Modifier
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       <div className="grid gap-6 md:grid-cols-2">

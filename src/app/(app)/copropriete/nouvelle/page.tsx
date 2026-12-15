@@ -18,6 +18,8 @@ import {
 import { ArrowLeft, Landmark, Loader2, Save } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 const MONTHS = [
   { value: "1", label: "Janvier" },
@@ -51,6 +53,11 @@ export default function NouvelleCoproprietePage() {
     notes: "",
   });
 
+  // Tantièmes saisis en texte (champ vide possible) : contrôlés et convertis à l'envoi.
+  const [totalTantiemes, setTotalTantiemes] = useState("10000");
+  const [error, setError] = useState("");
+  const errorRef = useScrollToError(error);
+
   function update<K extends keyof CreateCoproprieteInput>(key: K, value: CreateCoproprieteInput[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
@@ -58,9 +65,13 @@ export default function NouvelleCoproprietePage() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!societyId) return;
+    const numberError = checkNumberField({ id: "totalTantiemes", label: "Nombre total de tantièmes", value: totalTantiemes, required: true, integer: true, min: 1 });
+    setError(numberError?.message ?? "");
+    if (numberError) return;
+    const input: CreateCoproprieteInput = { ...form, totalTantiemes: numberOr(totalTantiemes, 0) };
 
     startTransition(async () => {
-      const result = await createCopropriete(societyId, form);
+      const result = await createCopropriete(societyId, input);
       if (result.success && result.data) {
         toast.success("Copropriété créée avec succès");
         router.push(`/copropriete/${result.data.id}`);
@@ -89,6 +100,11 @@ export default function NouvelleCoproprietePage() {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        {error && (
+          <div id="copropriete-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+            {error}
+          </div>
+        )}
         {/* Informations générales */}
         <Card>
           <CardHeader>
@@ -165,10 +181,13 @@ export default function NouvelleCoproprietePage() {
                 <Label htmlFor="totalTantiemes">Nombre total de tantièmes *</Label>
                 <Input
                   id="totalTantiemes"
-                  type="number"
-                  min={1}
-                  value={form.totalTantiemes}
-                  onChange={(e) => update("totalTantiemes", parseInt(e.target.value) || 0)}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "copropriete-form-error" : undefined}
+                  value={totalTantiemes}
+                  onChange={(e) => setTotalTantiemes(e.target.value)}
                   required
                 />
                 <p className="text-xs text-muted-foreground">

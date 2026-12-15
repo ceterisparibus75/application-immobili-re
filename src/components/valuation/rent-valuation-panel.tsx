@@ -170,12 +170,12 @@ export function RentValuationPanel({
               </div>
 
               <div className="flex items-center gap-1 ml-4">
-                <Link href={`/api/valuations/${v.id}/pdf?type=rent`} target="_blank">
-                  <Button aria-label="Télécharger" variant="ghost" size="icon" className="h-8 w-8">
+                <Button asChild aria-label="Télécharger" variant="ghost" size="icon" className="h-8 w-8">
+                  <Link href={`/api/valuations/${v.id}/pdf?type=rent`} target="_blank">
                     <Download className="h-4 w-4" />
-                  </Button>
-                </Link>
-                <Button
+                  </Link>
+                </Button>
+                <Button aria-label="Supprimer l'avis de valeur locative"
                   variant="ghost"
                   size="icon"
                   className="h-8 w-8 text-muted-foreground hover:text-destructive"

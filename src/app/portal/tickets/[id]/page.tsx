@@ -120,9 +120,9 @@ export default function PortalTicketDetailPage() {
     return (
       <div className="text-center py-12">
         <p className="text-muted-foreground">Ticket introuvable</p>
-        <Link href="/portal/tickets">
-          <Button variant="outline" className="mt-4">Retour</Button>
-        </Link>
+        <Button asChild variant="outline" className="mt-4">
+          <Link href="/portal/tickets">Retour</Link>
+        </Button>
       </div>
     );
   }
@@ -133,11 +133,11 @@ export default function PortalTicketDetailPage() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-start gap-4">
-        <Link href="/portal/tickets">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/portal/tickets">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div className="flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-mono text-muted-foreground">

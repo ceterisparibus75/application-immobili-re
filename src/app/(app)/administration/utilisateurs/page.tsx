@@ -56,12 +56,12 @@ export default async function UtilisateursPage() {
             Gérez les utilisateurs et leurs droits sur la société
           </p>
         </div>
-        <Link href="/administration/audit">
-          <Button variant="outline" size="sm" className="gap-2">
+        <Button asChild variant="outline" size="sm" className="gap-2">
+          <Link href="/administration/audit">
             <ScrollText className="h-4 w-4" />
             Journal d&apos;audit
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* Plan & usage */}

@@ -23,11 +23,11 @@ export default async function OrphelinesPage() {
   return (
     <div className="space-y-6 max-w-5xl">
       <div className="flex items-center gap-3">
-        <Link href="/comptabilite">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/comptabilite">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
             <AlertTriangle className="h-6 w-6 text-warning" />
