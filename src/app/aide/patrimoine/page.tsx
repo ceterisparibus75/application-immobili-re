@@ -35,6 +35,9 @@ export default function PatrimoinePage() {
         <InfoBox type="tip">
           Un indicateur d'alerte s'affiche si un bail expire dans les 90 prochains jours sur l'un de vos immeubles. Les rendements sont colorés : vert &ge; 5%, orange 3-5%, rouge &lt; 3%.
         </InfoBox>
+        <InfoBox type="info">
+          À la création d'un immeuble, l'<strong>import intelligent</strong> lit l'acte d'acquisition (PDF) et préremplit le formulaire : nom, adresse, type, année de construction, surface, date et prix d'acquisition (repris aussi comme valeur comptable nette). Le prix alimente aussitôt le coût d'acquisition et la valeur vénale. Une valeur que l'IA n'a pas pu lire clairement (année hors bornes, montant illisible, date impossible) est laissée vide : complétez-la avant d'enregistrer. Un récapitulatif vous est présenté avant la création.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="fiche-immeuble" title="Fiche immeuble détaillée">
