@@ -22,6 +22,7 @@ import {
   type BankReconciliationSuggestion,
 } from "@/actions/bank-reconciliation";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { formatDate, formatCurrency } from "@/lib/utils";
 
 type Transaction = {
@@ -176,6 +177,7 @@ export default function ReconciliationClient({
 }: ReconciliationClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const confirm = useConfirm();
   const [reconcileTargetId, setReconcileTargetId] = useState<string | null>(
     null
   );
@@ -191,8 +193,13 @@ export default function ReconciliationClient({
     setSelectedTxId((p) => (p === id ? null : id));
   }
 
-  function handleCreditSurplus(transactionId: string, tenantName: string) {
-    if (!confirm(`Clôturer ce virement en créditant le reste au compte de ${tenantName} (reprise de solde) ?`)) return;
+  async function handleCreditSurplus(transactionId: string, tenantName: string) {
+    const ok = await confirm({
+      title: "Clôturer ce virement ?",
+      description: `Le reste sera crédité au compte de ${tenantName} (reprise de solde).`,
+      confirmLabel: "Clôturer",
+    });
+    if (!ok) return;
     setOperationNotice({ type: "info", message: "Clôture en cours..." });
     startTransition(() => {
       void (async () => {

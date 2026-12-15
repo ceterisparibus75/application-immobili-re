@@ -21,6 +21,7 @@ import {
   listOpenFiscalYears,
 } from "@/actions/orphan-journal-entries";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface Props {
   societyId: string;
@@ -55,6 +56,7 @@ export function OrphanGroupCard({
   const [loadingFys, setLoadingFys] = useState(false);
   const [selectedFyId, setSelectedFyId] = useState("");
   const [isPending, startTransition] = useTransition();
+  const confirm = useConfirm();
 
   async function loadFiscalYears() {
     if (fiscalYears !== null) return;
@@ -75,15 +77,16 @@ export function OrphanGroupCard({
     setLoadingFys(false);
   }
 
-  function handleAttach() {
+  async function handleAttach() {
     if (!selectedFyId) {
       toast.error("Sélectionnez un exercice");
       return;
     }
     if (
-      !confirm(
-        `Rattacher les ${count} orphelines de ${societyName} à l'exercice sélectionné ?`,
-      )
+      !(await confirm({
+        title: `Rattacher les ${count} orphelines de ${societyName} à l'exercice sélectionné ?`,
+        confirmLabel: "Rattacher",
+      }))
     )
       return;
     startTransition(async () => {
@@ -97,11 +100,13 @@ export function OrphanGroupCard({
     });
   }
 
-  function handleCreateCovering() {
+  async function handleCreateCovering() {
     if (
-      !confirm(
-        `Créer un nouvel exercice couvrant du ${formattedMinDate} au ${formattedMaxDate}, et y rattacher les ${count} orphelines ?`,
-      )
+      !(await confirm({
+        title: "Créer un exercice couvrant ?",
+        description: `Un nouvel exercice du ${formattedMinDate} au ${formattedMaxDate} sera créé et les ${count} orphelines y seront rattachées.`,
+        confirmLabel: "Créer et rattacher",
+      }))
     )
       return;
     startTransition(async () => {
