@@ -93,11 +93,15 @@ describe("detectPendingRevisions", () => {
         details: expect.objectContaining({ source: "CRON", newRentHT: 1040 }),
       }),
     )
-    expect(prismaMock.notification.create).toHaveBeenCalledTimes(2)
-    expect(prismaMock.lease.update).toHaveBeenCalledWith({
-      where: { id: "lease-1" },
+    expect(prismaMock.notification.createMany).toHaveBeenCalledTimes(1)
+    const notifications = prismaMock.notification.createMany.mock.calls[0][0]!.data as Array<{ userId: string; type: string }>
+    expect(notifications.map((n) => n.userId)).toEqual(["user-1", "user-2"])
+    expect(notifications.every((n) => n.type === "RENT_REVISION")).toBe(true)
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["lease-1"] } },
       data: { lastRevisionCheckAt: NOW, lastRevisionCheckError: null },
     })
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
   })
 
   it("lit les indices une seule fois par type (cache)", async () => {
@@ -126,7 +130,7 @@ describe("detectPendingRevisions", () => {
       where: { id: "lease-1" },
       data: { baseIndexValue: 100, baseIndexQuarter: "T1 2024" },
     })
-    expect(prismaMock.notification.create).not.toHaveBeenCalled()
+    expect(prismaMock.notification.createMany).not.toHaveBeenCalled()
   })
 
   it("I16 : motif de blocage enregistré sur le bail (trimestre manquant)", async () => {
@@ -134,8 +138,8 @@ describe("detectPendingRevisions", () => {
     const r = await detectPendingRevisions({ now: NOW })
     expect(r.blocked).toBe(1)
     expect(prismaMock.rentRevision.create).not.toHaveBeenCalled()
-    expect(prismaMock.lease.update).toHaveBeenCalledWith({
-      where: { id: "lease-1" },
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["lease-1"] } },
       data: { lastRevisionCheckAt: NOW, lastRevisionCheckError: expect.stringContaining("BASE_QUARTER_MISSING") },
     })
   })
@@ -164,8 +168,8 @@ describe("detectPendingRevisions", () => {
     const r = await detectPendingRevisions({ now: d(2024, 3, 1) })
     expect(r.created).toBe(0)
     expect(r.blocked).toBe(0)
-    expect(prismaMock.lease.update).toHaveBeenCalledWith({
-      where: { id: "lease-1" },
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["lease-1"] } },
       data: { lastRevisionCheckAt: d(2024, 3, 1), lastRevisionCheckError: null },
     })
   })
@@ -234,10 +238,63 @@ describe("detectPendingRevisions", () => {
     prismaMock.rentRevision.create.mockRejectedValue(new Error("DB down"))
     const r = await detectPendingRevisions({ now: NOW })
     expect(r.errors).toEqual(["Bail lease-1 : DB down"])
-    expect(prismaMock.lease.update).toHaveBeenLastCalledWith({
-      where: { id: "lease-1" },
+    expect(prismaMock.lease.updateMany).toHaveBeenLastCalledWith({
+      where: { id: { in: ["lease-1"] } },
       data: { lastRevisionCheckAt: NOW, lastRevisionCheckError: "ERROR: DB down" },
     })
+  })
+
+  it("un bail en échec n'empêche pas les autres d'être traités", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      detectionLease({ id: "lease-1" }),
+      detectionLease({ id: "lease-2" }),
+      detectionLease({ id: "lease-3" }),
+    ] as never)
+    prismaMock.rentRevision.create
+      .mockResolvedValueOnce({ id: "rev-1" } as never)
+      .mockRejectedValueOnce(new Error("DB down"))
+      .mockResolvedValueOnce({ id: "rev-3" } as never)
+    const r = await detectPendingRevisions({ now: NOW })
+    expect(r.created).toBe(2)
+    expect(r.errors).toEqual(["Bail lease-2 : DB down"])
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["lease-1", "lease-3"] } },
+      data: { lastRevisionCheckAt: NOW, lastRevisionCheckError: null },
+    })
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["lease-2"] } },
+      data: { lastRevisionCheckAt: NOW, lastRevisionCheckError: "ERROR: DB down" },
+    })
+  })
+
+  it("écritures groupées : un lot de baux sans échéance = une seule écriture de contrôle", async () => {
+    const page = Array.from({ length: 150 }, (_, i) => detectionLease({ id: `lease-${i}` }))
+    prismaMock.lease.findMany.mockResolvedValue(page as never)
+    const r = await detectPendingRevisions({ now: d(2024, 3, 1) })
+    expect(r.errors).toEqual([])
+    // Avant : 150 lease.update ; désormais un updateMany pour le lot.
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledTimes(1)
+    expect(prismaMock.lease.updateMany.mock.calls[0][0]!.where).toEqual({ id: { in: page.map((l) => l.id) } })
+  })
+
+  it("écriture groupée en échec : reprise bail par bail, seul le bail fautif est signalé", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      detectionLease({ id: "lease-1" }),
+      detectionLease({ id: "lease-2" }),
+    ] as never)
+    prismaMock.lease.updateMany.mockRejectedValue(new Error("lot refusé"))
+    prismaMock.lease.update.mockImplementation((async (args: { where: { id: string } }) => {
+      if (args.where.id === "lease-2") throw new Error("verrou")
+      return {}
+    }) as never)
+    const r = await detectPendingRevisions({ now: d(2024, 3, 1) })
+    expect(prismaMock.lease.update).toHaveBeenCalledTimes(2)
+    expect(prismaMock.lease.update).toHaveBeenCalledWith({
+      where: { id: "lease-1" },
+      data: { lastRevisionCheckAt: d(2024, 3, 1), lastRevisionCheckError: null },
+    })
+    expect(r.errors).toEqual(["Bail lease-2 : verrou"])
   })
 
   it("capture l'erreur globale", async () => {

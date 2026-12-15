@@ -56,6 +56,52 @@ async function recordCheck(leaseId: string, now: Date, error: string | null): Pr
 }
 
 /**
+ * Contrôles d'un lot, regroupés par motif (`null` = sans erreur) : une écriture `updateMany`
+ * par motif distinct au lieu d'une écriture par bail. Le contrôle est écrit après le
+ * traitement du lot ; l'idempotence repose sur les révisions elles-mêmes (PENDING_EXISTS,
+ * index unique partiel), pas sur `lastRevisionCheckAt`.
+ */
+type PendingChecks = Map<string | null, string[]>;
+
+function queueCheck(checks: PendingChecks, leaseId: string, error: string | null): void {
+  const ids = checks.get(error);
+  if (ids) ids.push(leaseId);
+  else checks.set(error, [leaseId]);
+}
+
+/**
+ * Écrit les contrôles en attente. Si l'écriture groupée d'un motif échoue, ses baux sont
+ * repris un par un : un bail en échec n'empêche pas d'enregistrer les autres.
+ */
+async function flushChecks(
+  checks: PendingChecks,
+  now: Date,
+  results: DetectPendingRevisionsResult,
+  failedLeaseIds: Set<string>,
+): Promise<void> {
+  for (const [error, leaseIds] of checks) {
+    try {
+      await prisma.lease.updateMany({
+        where: { id: { in: leaseIds } },
+        data: { lastRevisionCheckAt: now, lastRevisionCheckError: error },
+      });
+    } catch {
+      for (const leaseId of leaseIds) {
+        try {
+          await recordCheck(leaseId, now, error);
+        } catch (err) {
+          // Bail déjà signalé en erreur : le contrôle n'est simplement pas enregistré.
+          if (failedLeaseIds.has(leaseId)) continue;
+          const msg = err instanceof Error ? err.message : "Erreur inconnue";
+          results.errors.push(`Bail ${leaseId} : ${msg}`);
+        }
+      }
+    }
+  }
+  checks.clear();
+}
+
+/**
  * Révision à 0 % (M4) : l'échéance est enregistrée comme traitée par une
  * révision VALIDEE sans changement de loyer, pour que le calendrier avance.
  * L'indice de base du bail suit la référence (trimestre et valeur identiques).
@@ -137,16 +183,18 @@ async function createProposedRevision(lease: DetectionLease, proposal: RevisionP
 
   const buildingName = lease.lot?.building?.name ?? "—";
   const lotNumber = lease.lot?.number ?? "—";
-  for (const userSociety of lease.society.userSocieties) {
-    await prisma.notification.create({
-      data: {
+  const message = `${buildingName} — Lot ${lotNumber} (${tenantLabel(lease.tenant)}) : révision prévue le ${formatDateFr(data.effectiveDate)}. Nouveau loyer proposé : ${data.newRentHT.toFixed(2)} € HT.`;
+  // Une seule écriture pour tous les gestionnaires de la société.
+  if (lease.society.userSocieties.length > 0) {
+    await prisma.notification.createMany({
+      data: lease.society.userSocieties.map((userSociety) => ({
         userId: userSociety.userId,
         societyId: lease.societyId,
-        type: "RENT_REVISION",
+        type: "RENT_REVISION" as const,
         title: "Révision de loyer à valider",
-        message: `${buildingName} — Lot ${lotNumber} (${tenantLabel(lease.tenant)}) : révision prévue le ${formatDateFr(data.effectiveDate)}. Nouveau loyer proposé : ${data.newRentHT.toFixed(2)} € HT.`,
+        message,
         link: "/baux/revisions",
-      },
+      })),
     });
   }
   return revisionId;
@@ -155,7 +203,8 @@ async function createProposedRevision(lease: DetectionLease, proposal: RevisionP
 /**
  * Parcourt les baux indexés en cours (par lots), calcule la révision via le
  * service unique et crée les propositions dues. Chaque bail reçoit un
- * `lastRevisionCheckAt` et, le cas échéant, le motif de blocage (I16).
+ * `lastRevisionCheckAt` et, le cas échéant, le motif de blocage (I16), écrits
+ * en fin de lot par motif (`updateMany`) plutôt qu'une écriture par bail.
  */
 export async function detectPendingRevisions(options: { now?: Date } = {}): Promise<DetectPendingRevisionsResult> {
   const results: DetectPendingRevisionsResult = {
@@ -168,6 +217,7 @@ export async function detectPendingRevisions(options: { now?: Date } = {}): Prom
   const now = options.now ?? new Date();
   const indexCache: IndexCache = new Map();
   const subscriptionCache = new Map<string, boolean>();
+  const pendingChecks: PendingChecks = new Map();
 
   try {
     let cursor: string | undefined;
@@ -192,6 +242,7 @@ export async function detectPendingRevisions(options: { now?: Date } = {}): Prom
       })) ?? []) as DetectionLease[];
       if (leases.length === 0) break;
 
+      const failedLeaseIds = new Set<string>();
       for (const lease of leases) {
         try {
           let active = subscriptionCache.get(lease.societyId);
@@ -210,31 +261,29 @@ export async function detectPendingRevisions(options: { now?: Date } = {}): Prom
           if (!reason && proposal.isDue) {
             const id = await createProposedRevision(lease, proposal);
             if (id) results.created++;
-            await recordCheck(lease.id, now, null);
+            queueCheck(pendingChecks, lease.id, null);
             continue;
           }
           if (reason?.code === "NO_CHANGE" && proposal.isDue) {
             await recordNoChangeRevision(lease, proposal, now);
             results.autoValidated++;
-            await recordCheck(lease.id, now, null);
+            queueCheck(pendingChecks, lease.id, null);
             continue;
           }
           if (reason && !SILENT_BLOCK_CODES.has(reason.code)) {
             results.blocked++;
-            await recordCheck(lease.id, now, `${reason.code}: ${reason.message}`);
+            queueCheck(pendingChecks, lease.id, `${reason.code}: ${reason.message}`);
             continue;
           }
-          await recordCheck(lease.id, now, null);
+          queueCheck(pendingChecks, lease.id, null);
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Erreur inconnue";
           results.errors.push(`Bail ${lease.id} : ${msg}`);
-          try {
-            await recordCheck(lease.id, now, `ERROR: ${msg}`);
-          } catch {
-            // Contrôle non enregistré : l'erreur est déjà remontée.
-          }
+          failedLeaseIds.add(lease.id);
+          queueCheck(pendingChecks, lease.id, `ERROR: ${msg}`);
         }
       }
+      await flushChecks(pendingChecks, now, results, failedLeaseIds);
 
       if (leases.length < REVISION_DETECTION_BATCH_SIZE) break;
       cursor = leases[leases.length - 1].id;

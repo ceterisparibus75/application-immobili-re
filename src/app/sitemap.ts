@@ -24,7 +24,7 @@ const PAGES: Array<Pick<Entry, "changeFrequency" | "priority"> & { path: string 
   { path: "/dpa", changeFrequency: "yearly", priority: 0.3 },
 ];
 
-/** Guides publics du centre d'aide (src/app/(app)/aide/<guide>). */
+/** Guides publics du centre d'aide (src/app/aide/<guide>). */
 const GUIDES_AIDE = [
   "demarrage",
   "utilisateurs",
