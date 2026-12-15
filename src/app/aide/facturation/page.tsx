@@ -153,6 +153,10 @@ export default function FacturationPage() {
         </HelpStep>
         <HelpStep number={4} title="Importer un historique">
           <p>Utilisez <strong>Importer un relevé</strong> pour reprendre un export CSV/TSV d'un ancien logiciel : date, libellé, débit, crédit, solde après mouvement, référence et période concernée. Ces lignes restent des mouvements historiques, sans numéro de facture MyGestia.</p>
+          <p>Montants acceptés : « 1 200,50 », « 1.200,50 », « 1,200.50 », « 1200.50 », « -1 200,50 », avec ou sans symbole €. Une cellule illisible ou une date inexistante (31/02, par exemple) met la ligne en erreur : l'import reste bloqué tant que le fichier n'est pas corrigé, jamais une valeur n'est lue comme zéro.</p>
+          <p>Un débit négatif est une contre-passation qui diminue la dette (un crédit négatif l'augmente). Une ligne qui porte à la fois un débit et un crédit doit être confirmée dans l'aperçu.</p>
+          <p>Avant l'import, l'aperçu signale un fichier déjà importé pour ce locataire (import refusé, avec un lien vers le lot existant) et les mouvements en double (même date, même montant, même libellé), à confirmer. La colonne « solde » du fichier sert de contrôle : le solde calculé fait foi sur la fiche, le relevé et le décompte PDF, et tout écart est signalé. Si le fichier commence avec un solde déjà existant, une ligne « Solde repris au JJ/MM/AAAA » est proposée.</p>
+          <p>Un lot importé par erreur s'annule en entier depuis <strong>Imports de relevés › Annuler cet import</strong> (après confirmation, annulation journalisée ; refusée si une ligne est rapprochée d'un virement).</p>
         </HelpStep>
         <HelpStep number={5} title="Importer un solde précédent">
           <p>Utilisez <strong>Importer un solde précédent</strong> pour reprendre un montant TTC dû ou créditeur à la date de démarrage. Cette reprise ne génère aucune facture.</p>
