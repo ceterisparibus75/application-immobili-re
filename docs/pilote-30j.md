@@ -142,6 +142,10 @@ Décisions du propriétaire du 15/12/2026 pour le pilote de janvier 2027 (deux m
 
 - **– 30 % sur l'abonnement pendant 12 mois à l'issue du pilote** (décision du 15/12/2026, remplace « tarif préférentiel garanti ») : texte unique `REMISE_APRES_PILOTE` / `REMISE_APRES_PILOTE_COURTE` (`src/lib/pilote.ts`) ; c'est le seul pourcentage autorisé dans les textes du pilote (`src/lib/pilote.test.ts` refuse tout autre). Groupe SCI : la remise s'applique à l'offre choisie librement (Starter, Pro…).
 - Mise en œuvre de la gratuité et de la remise : aucun écran d'administration ne fixe l'offre d'une société ; le paiement Stripe accepte les codes promotionnels (`allow_promotion_codes`, `src/lib/stripe.ts`). Créer dans Stripe un coupon de – 100 % pour la durée du pilote (offre Pro ou Enterprise) puis un coupon de – 30 % « répété 12 mois », et remettre au pilote le code promotionnel correspondant.
+- **Coupons créés le 15/12/2026** (compte Stripe « MTG HOLDING », mode production, métadonnée `campagne: pilote-2027`, limités aux produits MyGestia Pro et Enterprise — jamais Starter) :
+  - `PILOTE2027` → coupon `ETXIrCyK` « Pilote 2027 – 1 mois offert » : – 100 %, 1 mois (la première facture mensuelle, soit les 30 jours du pilote) ;
+  - `PILOTE2027-30` → coupon `Uj3H3ujR` « Pilote 2027 – 30 % pendant 12 mois » : – 30 %, 12 mois, à saisir à la fin du pilote.
+  - Ni date d'expiration ni plafond d'utilisations à la création : codes utilisables par tout client qui les connaît. Ne les remettre qu'aux pilotes retenus ; fixer un plafond (5) ou rattacher un code à chaque client dans Stripe si un code circule.
 
 ### Conservation des candidatures
 
