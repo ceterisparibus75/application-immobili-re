@@ -163,6 +163,23 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect(anonymizeTenant).not.toHaveBeenCalled();
   });
 
+  it("A73 — filtre l'éligibilité en base (au moins un bail), trie par id et limite après filtrage", async () => {
+    // 100 locataires archivés sans bail + 1 éligible : la base ne renvoie que l'éligible.
+    const longAgo = new Date(Date.now() - 6 * 365 * 24 * 60 * 60 * 1000);
+    prismaMock.tenant.findMany.mockResolvedValue([
+      { id: "tenant-eligible", societyId: "soc-1", leases: [{ status: "RESILIE", exitDate: longAgo }] } as never,
+    ]);
+    anonymizeTenant.mockResolvedValue({ tenantId: "tenant-eligible", alreadyAnonymized: false, documentsDeleted: 0, filesDeleted: 0 });
+
+    const body = await (await GET(makeRequest(`Bearer ${CRON_SECRET}`))).json();
+
+    expect(body.anonymized).toBe(1);
+    const args = prismaMock.tenant.findMany.mock.calls[0][0]!;
+    expect((args.where as { leases: { some?: unknown } }).leases.some).toEqual({});
+    expect(args.orderBy).toEqual({ id: "asc" });
+    expect(args.take).toBe(100);
+  });
+
   it("purge les consentements revoques", async () => {
     prismaMock.consent.deleteMany.mockResolvedValue({ count: 5 });
 

@@ -19,6 +19,10 @@
  * - aucune activité depuis 5 ans : facture émise ou créée, paiement, ajustement
  *   de solde, document déposé.
  *
+ * L'éligibilité est entièrement filtrée en base, avec un tri déterministe
+ * (`id` croissant) et la limite appliquée après filtrage : des locataires
+ * archivés sans bail ne bloquent plus chaque passage (audit A73).
+ *
  * Module pur (sans Prisma) : testé seul.
  */
 
@@ -70,6 +74,10 @@ export function tenantRetentionWhere(cutoff: Date) {
   return {
     isActive: false,
     leases: {
+      // Au moins un bail (« every » est vrai pour un locataire sans bail) :
+      // filtré en base, pour que la limite par passage porte sur des
+      // locataires réellement éligibles (audit A73).
+      some: {},
       every: {
         status: "RESILIE" as const,
         exitDate: { not: null, lt: cutoff },

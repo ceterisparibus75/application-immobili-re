@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { AiBadge } from "./ai-badge";
 import { AiReadingError } from "./ai-reading-error";
+import { isAiReadingStalled } from "@/lib/document-ai-retry";
 import { DocumentChat } from "./document-chat";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -773,7 +774,9 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
   const hasAnalysis = display.aiStatus === "done" && (display.aiTags?.length ?? 0) > 0;
   // En erreur, la relance passe par « Relancer la lecture » (AiReadingError).
   const readingFailed = !analyzing && display.aiStatus === "error";
-  const canAnalyze = !analyzing && display.aiStatus !== "pending" && !readingFailed;
+  // « pending » depuis plus de 30 minutes : lecture bloquée, bouton réactivé (audit A66).
+  const readingStalled = !analyzing && isAiReadingStalled(display.aiStatus, doc.createdAt);
+  const canAnalyze = !analyzing && (display.aiStatus !== "pending" || readingStalled) && !readingFailed;
 
   const triggerAnalysis = async () => {
     setAnalyzing(true);
@@ -782,6 +785,9 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
       if (res.ok) {
         const data = await res.json() as { summary?: string; tags?: string[]; category?: string };
         setAnalysisResult(data);
+      } else {
+        // Échec : le document est passé en erreur, la fiche affiche l'encadré de relance.
+        onRefresh();
       }
     } finally {
       setAnalyzing(false);
@@ -862,7 +868,11 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
                 onSettled={onRefresh}
               />
             )}
-            {(display.aiStatus === "pending" || analyzing) ? (
+            {readingStalled ? (
+              <p className="text-sm text-muted-foreground py-2">
+                La lecture n&apos;a pas abouti. Un nouvel essai automatique aura lieu dans l&apos;heure, ou relancez-la ci-dessous.
+              </p>
+            ) : (display.aiStatus === "pending" || analyzing) ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 {analyzing ? "Analyse en cours…" : "Analyse planifiée…"}
