@@ -86,10 +86,11 @@ describe("InvoicePdf rendu end-to-end", () => {
     expect(buffer.length).toBeGreaterThan(1_500);
   }, 20_000);
 
-  it("rend un avoir créditeur (solde négatif) et une facture à solde précédent créditeur", async () => {
+  it("rend un avoir, une facture avec crédit et une quittance", async () => {
     for (const data of [
       invoicePdfData({ invoiceType: "AVOIR", isAvoir: true, totalHT: -300, totalVAT: -60, totalTTC: -360, previousBalance: 0, payments: [] }),
       invoicePdfData({ previousBalance: -2000, payments: [] }),
+      invoicePdfData({ invoiceType: "QUITTANCE", previousBalance: 0 }),
     ]) {
       const buffer = await renderToBuffer(React.createElement(InvoicePdf, { data }) as ReactElement<DocumentProps>);
       expect(buffer.subarray(0, 5).toString("utf-8")).toBe("%PDF-");

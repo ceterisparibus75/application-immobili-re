@@ -269,7 +269,13 @@ export function getScheduleDate(schedule: RevisionScheduleInput, k: number): Dat
   // PREMIER_JANVIER / DATE_PERSONNALISEE : l'ancre est la 1re échéance.
   const offset =
     schedule.revisionDateBasis === "PREMIER_JANVIER" || schedule.revisionDateBasis === "DATE_PERSONNALISEE" ? 0 : 1;
-  return addMonthsClamped(anchor, (k + offset) * schedule.frequencyMonths);
+  const result = addMonthsClamped(anchor, (k + offset) * schedule.frequencyMonths);
+  // Une première échéance au 28 février ne doit pas figer le jour contractuel.
+  if (schedule.revisionDateBasis === "DATE_PERSONNALISEE" && schedule.revisionCustomDay) {
+    const last = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+    result.setDate(Math.min(schedule.revisionCustomDay, last));
+  }
+  return result;
 }
 
 /**

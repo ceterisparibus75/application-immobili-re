@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStripe } from "@/lib/stripe";
+import { invoiceOutstanding } from "@/lib/invoice-outstanding";
+import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
 import { env } from "@/lib/env";
@@ -103,6 +105,7 @@ async function handleCheckoutCompleted(
         id: true,
         societyId: true,
         totalTTC: true,
+        creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
         status: true,
         payments: { select: { amount: true, reference: true } },
         society: { select: { stripeConnectId: true } },
@@ -122,8 +125,7 @@ async function handleCheckoutCompleted(
     // Session déjà enregistrée (nouvelle livraison du même événement) : rien à faire.
     if (invoice.payments.some((payment) => payment.reference === session.id)) return;
 
-    const alreadyPaid = invoice.payments.reduce((sum, payment) => sum + payment.amount, 0);
-    const remaining = invoice.totalTTC - alreadyPaid;
+    const remaining = invoiceOutstanding(invoice, { basis: "locataire" });
 
     // Le montant doit être positif et ne pas dépasser le reste dû.
     if (!(amount > 0) || amount > remaining + 0.01) {
@@ -133,8 +135,7 @@ async function handleCheckoutCompleted(
       return;
     }
 
-    const paidNow = alreadyPaid + amount;
-    const isFullyPaid = paidNow >= invoice.totalTTC - 0.01;
+    const isFullyPaid = amount >= remaining - UNPAID_EPSILON;
 
     await tx.payment.create({
       data: {

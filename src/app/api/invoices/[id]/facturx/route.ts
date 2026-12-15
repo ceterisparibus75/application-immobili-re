@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
+import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
@@ -139,34 +140,9 @@ export async function GET(
     }
 
     // 7. Solde précédent (factures impayées + reprises de solde hors facture)
-    let previousBalance = 0;
-    if (invoice.lease?.id) {
-      const [unpaid, adjustments] = await Promise.all([
-        prisma.invoice.findMany({
-          where: {
-            societyId: context.societyId,
-            leaseId: invoice.lease.id,
-            id: { not: invoice.id },
-            invoiceType: { not: "QUITTANCE" },
-            status: { in: ["EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"] },
-          },
-          select: { totalTTC: true, payments: { select: { amount: true } } },
-        }),
-        prisma.tenantBalanceAdjustment.findMany({
-          where: {
-            societyId: context.societyId,
-            tenantId: invoice.tenantId,
-            dueDate: { lte: invoice.issueDate },
-            OR: [{ leaseId: invoice.lease.id }, { leaseId: null }],
-          },
-          select: { amount: true },
-        }),
-      ]);
-      previousBalance = unpaid.reduce((sum, inv) => {
-        const paid = inv.payments.reduce((a, pp) => a + pp.amount, 0);
-        return sum + (inv.totalTTC - paid);
-      }, adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0));
-    }
+    const previousBalance = await computeInvoicePreviousBalance(
+      context.societyId, invoice.tenantId, { excludeInvoiceId: invoice.id },
+    );
 
     // 8. Construction des données PDF
     const lot = invoice.lease?.lot;

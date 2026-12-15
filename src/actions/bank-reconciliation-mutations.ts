@@ -14,7 +14,7 @@ import type { ActionResult } from "@/actions/society";
 import type { InvoiceStatus } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { runAfterResponse } from "@/lib/after-response";
-import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
 import { invoiceCreditedAmount } from "@/lib/invoice-outstanding";
 import {
   BankEntryConflictError,
@@ -1443,6 +1443,7 @@ export async function reconcileTransactionWithAllocations(
         isThirdPartyManaged: true,
         expectedNetAmount: true,
         status: true,
+        payments: INVOICE_REMAINING_DUE_SELECT.payments,
         creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
     });
@@ -1452,6 +1453,14 @@ export async function reconcileTransactionWithAllocations(
     for (const invoice of invoices) {
       const invoiceError = nonReconcilableInvoiceError(invoice);
       if (invoiceError) return { success: false, error: invoiceError };
+    }
+
+    const amounts = new Map(allocations.map((a) => [a.invoiceId, a.amount]));
+    for (const invoice of invoices) {
+      const remaining = invoiceRemainingDue(invoice);
+      if (amounts.get(invoice.id)! > remaining) {
+        return { success: false, error: "La ventilation dépasse le reste dû (" + remaining.toFixed(2) + " €). Affectez le surplus au crédit du locataire." };
+      }
     }
 
     const uniqueTenants = new Set(invoices.map((i) => i.tenantId));

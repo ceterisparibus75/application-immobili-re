@@ -231,26 +231,30 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
             {data.payments.map((p, i) => (
               <View key={i} style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }}>
                 <Text style={s.paymentText}>Règlement le {fmtDate(p.paidAt)}{p.method ? " (" + p.method + ")" : ""}</Text>
-                <Text style={s.paymentText}>- {fmt(p.amount)}</Text>
+                <Text style={s.paymentText}>{p.amount < 0 ? "+" : "-"} {fmt(Math.abs(p.amount))}</Text>
               </View>
             ))}
           </View>
         ) : null}
 
-        <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginTop: 12, marginBottom: 4 }}>Situation de compte au {fmtDate(data.issueDate)}</Text>
-        <Text style={{ fontSize: 8, color: GRAY, marginBottom: 6 }}>
-          {situation.explanation}
-        </Text>
-        <View style={{ marginBottom: 12 }}>
-          <View style={s.accountRow}><Text style={s.accountCellLeft}>Solde précédent</Text><Text style={s.accountCellRight}>{fmt(data.previousBalance)}</Text></View>
-          <View style={s.accountRow}>
-            <Text style={[s.accountCellLeft, { fontFamily: "Helvetica-Bold" }]}>
-              {situation.label}
-              {situation.showDueDate ? " " + fmtDate(data.dueDate) : ""}
+        {data.invoiceType !== "QUITTANCE" && (
+          <View>
+            <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginTop: 12, marginBottom: 4 }}>Situation de compte</Text>
+            <Text style={{ fontSize: 8, color: GRAY, marginBottom: 6 }}>
+              {situation.explanation}
             </Text>
-            <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(situation.displayAmount)}</Text>
+            <View style={{ marginBottom: 12 }}>
+              <View style={s.accountRow}><Text style={s.accountCellLeft}>Solde précédent</Text><Text style={s.accountCellRight}>{fmt(data.previousBalance)}</Text></View>
+              <View style={s.accountRow}>
+                <Text style={[s.accountCellLeft, { fontFamily: "Helvetica-Bold" }]}>
+                  {situation.label}
+                  {situation.showDueDate ? " " + fmtDate(data.dueDate) : ""}
+                </Text>
+                <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(situation.displayAmount)}</Text>
+              </View>
+            </View>
           </View>
-        </View>
+        )}
 
         {data.note ? (
           <View style={{ marginTop: 10, marginBottom: 8, padding: 8, borderWidth: 1, borderColor: BORDER, borderRadius: 3 }}>

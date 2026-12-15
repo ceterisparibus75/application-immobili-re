@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { validateGocardlessWebhook } from "@/lib/gocardless-sepa";
+import type { InvoiceStatus, SepaPaymentStatus } from "@/generated/prisma/client";
+import { createCustomerPaymentJournalEntry } from "@/lib/accounting-automation";
+import { invoiceOutstanding, invoicePaidAmount, invoiceCreditedAmount } from "@/lib/invoice-outstanding";
+import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { getPayment, validateGocardlessWebhook } from "@/lib/gocardless-sepa";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 
@@ -22,7 +27,12 @@ export async function POST(req: NextRequest) {
   const body = JSON.parse(rawBody.toString()) as { events: GcEvent[] };
 
   for (const event of body.events ?? []) {
-    await handleEvent(event);
+    try {
+      await handleEvent(event);
+    } catch {
+      console.error("Échec du traitement GoCardless", event.id);
+      return NextResponse.json({ error: "Traitement du prélèvement à reprendre" }, { status: 500 });
+    }
   }
 
   return NextResponse.json({ ok: true });
@@ -30,6 +40,7 @@ export async function POST(req: NextRequest) {
 
 interface GcEvent {
   id: string;
+  created_at?: string;
   resource_type: string;
   action: string;
   links: Record<string, string>;
@@ -41,6 +52,7 @@ async function handleEvent(event: GcEvent) {
 
   // ── Mandats ────────────────────────────────────────────────
   if (resource_type === "mandates") {
+    if (!links?.mandate) return;
     const mandate = await prisma.sepaMandate.findFirst({
       where: { gocardlessId: links.mandate },
     });
@@ -63,33 +75,9 @@ async function handleEvent(event: GcEvent) {
 
   // ── Paiements ──────────────────────────────────────────────
   if (resource_type === "payments") {
-    const invoice = await prisma.invoice.findFirst({
-      where: { sepaPaymentId: links.payment },
-    });
+    const invoice = await applyPaymentEvent(event);
     if (!invoice) return;
-
-    const statusMap: Record<string, string> = {
-      submitted: "SUBMITTED",
-      confirmed: "CONFIRMED",
-      paid_out: "PAID_OUT",
-      failed: "FAILED",
-      cancelled: "CANCELLED",
-      customer_approval_denied: "CUSTOMER_APPROVAL_DENIED",
-      charged_back: "CHARGED_BACK",
-    };
-
-    const newStatus = statusMap[action];
-    if (!newStatus) return;
-
-    await prisma.invoice.update({
-      where: { id: invoice.id },
-      data: {
-        sepaStatus: newStatus as import("@/generated/prisma/client").SepaPaymentStatus,
-        ...(action === "confirmed" || action === "paid_out"
-          ? { status: "PAYE" as import("@/generated/prisma/client").InvoiceStatus }
-          : {}),
-      },
-    });
+    revalidateSocietyAnalytics(invoice.societyId);
 
     // Notification propriétaire
     const society = await prisma.society.findUnique({
@@ -108,7 +96,7 @@ async function handleEvent(event: GcEvent) {
           message: `Le prélèvement pour la facture ${invoice.invoiceNumber} a été confirmé.`,
           link: `/facturation/${invoice.id}`,
         });
-      } else if (action === "failed") {
+      } else if (action !== "submitted") {
         await createNotification({
           userId,
           societyId: invoice.societyId,
@@ -120,4 +108,91 @@ async function handleEvent(event: GcEvent) {
       }
     }
   }
+}
+
+const paymentStatuses = new Map<string, SepaPaymentStatus>([
+  ["submitted", "SUBMITTED"], ["confirmed", "CONFIRMED"], ["paid_out", "PAID_OUT"],
+  ["failed", "FAILED"], ["cancelled", "CANCELLED"], ["customer_approval_denied", "CUSTOMER_APPROVAL_DENIED"],
+  ["charged_back", "CHARGED_BACK"],
+]);
+
+async function applyPaymentEvent(event: GcEvent) {
+  const id = event.links?.payment;
+  const next = paymentStatuses.get(event.action);
+  if (!id || !next) return;
+  const reference = "GC:" + id;
+  const reversalRef = "GC-REV:" + id;
+  const success = next === "CONFIRMED" || next === "PAID_OUT";
+  // Un nouveau prélèvement peut avoir remplacé l’identifiant du précédent.
+  const target = await prisma.invoice.findFirst({
+    where: { OR: [{ sepaPaymentId: id }, { payments: { some: { reference, method: "SEPA" } } }] },
+    select: { id: true, sepaPaymentId: true, societyId: true },
+  });
+  if (!target) return;
+
+  // Aucun appel réseau pendant le verrouillage de la facture.
+  const remote = success && target.sepaPaymentId === id ? await getPayment(id) : null;
+  if (remote && (remote.id !== id || remote.currency !== "EUR" || !Number.isSafeInteger(remote.amount)
+    || remote.amount <= 0 || !remote.links?.mandate)) throw new Error("Paiement GoCardless incohérent");
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${target.id} FOR UPDATE`;
+    const inv = await tx.invoice.findUnique({
+      where: { id: target.id, societyId: target.societyId },
+      select: {
+        ...INVOICE_REMAINING_DUE_SELECT, payments: { select: { amount: true, reference: true, method: true } },
+        id: true, societyId: true, tenantId: true, invoiceNumber: true, invoiceType: true,
+        sepaPaymentId: true, sepaStatus: true, status: true, dueDate: true,
+      },
+    });
+    if (!inv || ["QUITTANCE", "AVOIR"].includes(inv.invoiceType)) return;
+    const current = inv.sepaPaymentId === id;
+    const prior = inv.payments.find((p) => p.reference === reference && p.method === "SEPA");
+    if (inv.payments.some((p) => p.reference === reversalRef && p.method === "SEPA")) return;
+    if (!current && (!prior || success || next === "SUBMITTED")) return;
+    if (next === "SUBMITTED") {
+      if (inv.sepaStatus === "PENDING_SUBMISSION") {
+        await tx.invoice.update({ where: { id: inv.id }, data: { sepaStatus: next } });
+      }
+      return;
+    }
+    if (success && prior) {
+      if (next === "PAID_OUT" && inv.sepaStatus === "CONFIRMED") {
+        await tx.invoice.update({ where: { id: inv.id }, data: { sepaStatus: next } });
+      }
+      return;
+    }
+    if (success && inv.sepaStatus && ["FAILED", "CANCELLED", "CUSTOMER_APPROVAL_DENIED", "CHARGED_BACK"].includes(inv.sepaStatus)) return;
+    if (!success && !prior && inv.sepaStatus === next) return;
+    if (success) {
+      if (!remote || !["confirmed", "paid_out"].includes(remote.status)) return;
+      const mandate = await tx.sepaMandate.findFirst({
+        where: { societyId: inv.societyId, tenantId: inv.tenantId, gocardlessId: remote.links.mandate },
+        select: { id: true },
+      });
+      if (!mandate) throw new Error("Mandat incompatible");
+    }
+
+    const amount = success ? remote!.amount / 100 : prior ? -prior.amount : 0;
+    let status: InvoiceStatus | undefined;
+    if (amount) {
+      const paidAt = success ? new Date(remote!.charge_date + "T12:00:00Z") : new Date(event.created_at ?? Date.now());
+      const payment = await tx.payment.create({
+        data: { invoiceId: inv.id, amount, paidAt, method: "SEPA", reference: success ? reference : reversalRef },
+      });
+      await createCustomerPaymentJournalEntry(tx, inv.societyId, payment.id);
+      const updated = { ...inv, payments: [...inv.payments, { amount }] };
+      if (!["ANNULEE", "BROUILLON", "IRRECOUVRABLE"].includes(inv.status)) {
+        if (invoiceOutstanding(updated, { basis: "locataire" }) <= UNPAID_EPSILON) status = "PAYE";
+        else if (inv.status === "LITIGIEUX") status = "LITIGIEUX";
+        else if (invoicePaidAmount(updated) + invoiceCreditedAmount(updated) > 0) status = "PARTIELLEMENT_PAYE";
+        else status = inv.dueDate < new Date() ? "EN_RETARD" : "ENVOYEE";
+      }
+    }
+    await tx.invoice.update({
+      where: { id: inv.id },
+      data: { ...(current ? { sepaStatus: next } : {}), ...(status ? { status } : {}) },
+    });
+    return inv;
+  });
 }

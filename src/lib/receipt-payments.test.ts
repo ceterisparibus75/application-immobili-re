@@ -6,6 +6,7 @@ const P = { periodStart: new Date("2026-11-01T00:00:00Z"), periodEnd: new Date("
 const quittance = (overrides: Record<string, unknown> = {}) => ({
   societyId: "soc-1",
   tenantId: "t-1",
+  leaseId: "bail-1",
   ...P,
   totalTTC: 800,
   dueDate: new Date("2026-11-08T00:00:00Z"),
@@ -18,10 +19,14 @@ describe("rentCallForReceiptWhere", () => {
     expect(rentCallForReceiptWhere(quittance())).toEqual({
       societyId: "soc-1",
       tenantId: "t-1",
+      leaseId: "bail-1",
       invoiceType: "APPEL_LOYER",
       ...P,
       status: { notIn: ["BROUILLON", "ANNULEE"] },
     });
+  });
+  it("ne recherche pas tous les baux si la quittance est sans bail", () => {
+    expect(rentCallForReceiptWhere(quittance({ leaseId: null })).leaseId).toBeNull();
   });
   it("exige une société", () => {
     expect(() => rentCallForReceiptWhere(quittance({ societyId: "" }))).toThrow(/société obligatoire/);

@@ -66,6 +66,8 @@ function makeInvoice(overrides = {}) {
     societyId: SOCIETY_ID,
     tenantId: TENANT_ID,
     invoiceNumber: "FAC-2025-001",
+    status: "ENVOYEE",
+    invoiceType: "APPEL_LOYER",
     totalTTC: 850,
     payments: [],
     ...overrides,
@@ -307,6 +309,26 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
 
     const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
     expect(result).toEqual({ success: false, error: "Le mandat n'appartient pas au locataire de la facture" });
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse une seconde demande pendant un prélèvement en cours", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ sepaStatus: "SUBMITTED" }) as never);
+    const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
+    expect(result.error).toMatch(/déjà en cours/);
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse de prélever la part déjà couverte par un avoir", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
+      payments: [{ amount: 350 }], creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR" }],
+    }) as never);
+    const result = await triggerSepaPayment(SOCIETY_ID, { ...validPaymentInput, amount: 500 });
+    expect(result.error).toMatch(/dépasse le reste dû/);
     expect(prismaMock.invoice.update).not.toHaveBeenCalled();
   });
 
