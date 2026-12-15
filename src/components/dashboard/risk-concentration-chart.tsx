@@ -7,10 +7,10 @@ const HHI_THRESHOLDS = {
   // > 2500 = concentré
 };
 
-function hhiLabel(hhi: number): { text: string; color: string } {
-  if (hhi < HHI_THRESHOLDS.LOW) return { text: "Diversifié", color: "var(--color-success)" };
-  if (hhi < HHI_THRESHOLDS.MEDIUM) return { text: "Modéré", color: "var(--color-warning)" };
-  return { text: "Concentré", color: "var(--color-danger)" };
+function hhiLabel(hhi: number): { text: string; className: string } {
+  if (hhi < HHI_THRESHOLDS.LOW) return { text: "Diversifié", className: "bg-success-soft text-success" };
+  if (hhi < HHI_THRESHOLDS.MEDIUM) return { text: "Modéré", className: "bg-warning-soft text-warning" };
+  return { text: "Concentré", className: "bg-danger-soft text-danger" };
 }
 
 function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: number; pct: number }[]; hhi: number; label: string }) {
@@ -20,7 +20,7 @@ function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: num
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-[var(--color-brand-deep)] uppercase tracking-wide">{label}</span>
-        <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ backgroundColor: hhiInfo.color + "20", color: hhiInfo.color }}>
+        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${hhiInfo.className}`}>
           {hhiInfo.text}
         </span>
       </div>
@@ -52,7 +52,7 @@ function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: num
             </div>
             <div className="flex items-center gap-2 shrink-0 ml-2">
               <span className="text-muted-foreground tabular-nums">{formatCurrency(item.annualRent)}/an</span>
-              <span className="font-semibold tabular-nums w-[42px] text-right" style={{ color: item.pct > 50 ? "var(--color-danger)" : item.pct > 30 ? "var(--color-warning)" : "var(--color-brand-deep)" }}>
+              <span className={`font-semibold tabular-nums w-[42px] text-right ${item.pct > 50 ? "text-danger" : item.pct > 30 ? "text-warning" : "text-brand-deep"}`}>
                 {item.pct}%
               </span>
             </div>

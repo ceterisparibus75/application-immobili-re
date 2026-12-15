@@ -94,15 +94,13 @@ function Section({
       <summary className="flex items-center justify-between cursor-pointer list-none select-none rounded px-0.5 py-1 -mx-0.5 hover:bg-accent/40 transition-colors">
         <div className="flex items-center gap-2">
           <h4
-            className="text-xs font-semibold uppercase tracking-[0.1em] flex items-center gap-1.5"
-            style={{ color: "var(--color-brand-blue)" }}
+            className="text-xs font-semibold uppercase tracking-[0.1em] flex items-center gap-1.5 text-brand-blue"
           >
             {icon} {title}
           </h4>
           {hasAlert && (
             <span
-              className="h-1.5 w-1.5 rounded-full shrink-0"
-              style={{ background: "var(--color-warning)" }}
+              className="h-1.5 w-1.5 rounded-full shrink-0 bg-warning"
             />
           )}
         </div>
@@ -147,8 +145,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
     <Card className="border-0 shadow-brand bg-card rounded-xl">
       <CardHeader className="pb-3">
         <CardTitle
-          className="text-base font-semibold"
-          style={{ color: "var(--color-brand-deep)" }}
+          className="text-base font-semibold text-brand-deep"
         >
           Suivi
         </CardTitle>
@@ -275,13 +272,9 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
             label="Montant impayé"
             value={
               <span
-                className="text-sm font-semibold tabular-nums"
-                style={{
-                  color:
-                    kpis.totalOverdueAmount > 0
-                      ? "var(--color-danger)"
-                      : "var(--color-brand-deep)",
-                }}
+                className={`text-sm font-semibold tabular-nums ${
+                  kpis.totalOverdueAmount > 0 ? "text-danger" : "text-brand-deep"
+                }`}
               >
                 {fmt(kpis.totalOverdueAmount)}
               </span>
@@ -301,13 +294,9 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
             label="Solde disponible"
             value={
               <span
-                className="text-sm font-semibold tabular-nums"
-                style={{
-                  color:
-                    kpis.availableCash >= 0
-                      ? "var(--color-brand-deep)"
-                      : "var(--color-danger)",
-                }}
+                className={`text-sm font-semibold tabular-nums ${
+                  kpis.availableCash >= 0 ? "text-brand-deep" : "text-danger"
+                }`}
               >
                 {fmt(kpis.availableCash)}
               </span>
@@ -356,8 +345,7 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
               label="Capital restant dû"
               value={
                 <span
-                  className="text-sm font-semibold tabular-nums"
-                  style={{ color: "var(--color-danger)" }}
+                  className="text-sm font-semibold tabular-nums text-danger"
                 >
                   {fmt(kpis.totalDebt)}
                 </span>
@@ -373,15 +361,13 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
                 label="LTV"
                 value={
                   <span
-                    className="text-sm font-semibold tabular-nums"
-                    style={{
-                      color:
-                        kpis.ltv > 80
-                          ? "var(--color-danger)"
-                          : kpis.ltv > 60
-                            ? "var(--color-warning)"
-                            : "var(--color-success)",
-                    }}
+                    className={`text-sm font-semibold tabular-nums ${
+                      kpis.ltv > 80
+                        ? "text-danger"
+                        : kpis.ltv > 60
+                          ? "text-warning"
+                          : "text-success"
+                    }`}
                   >
                     {kpis.ltv}%
                   </span>

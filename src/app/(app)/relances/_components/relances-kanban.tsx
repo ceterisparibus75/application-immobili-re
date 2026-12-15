@@ -19,12 +19,14 @@ type OverdueInvoice = {
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
-const COLUMNS: { key: string; label: string; min: number; max: number; color: string; bg: string; fg: string }[] = [
+// Classes de jetons par colonne : `text` (texte), `bg` (fond d'en-tête et de total),
+// `count` (pastille du nombre), `badge` (texte et bordure du badge J+n).
+const COLUMNS: { key: string; label: string; min: number; max: number; text: string; bg: string; count: string; badge: string }[] = [
   // Gradation attention → danger par jetons sémantiques (lisibles en clair et en sombre).
-  { key: "0-30", label: "0 – 30 jours", min: 0, max: 30, color: "var(--color-warning)", bg: "var(--color-warning-soft)", fg: "var(--color-warning-foreground)" },
-  { key: "31-60", label: "31 – 60 jours", min: 31, max: 60, color: "var(--color-warning)", bg: "color-mix(in oklab, var(--color-warning-soft) 70%, var(--color-warning-border))", fg: "var(--color-warning-foreground)" },
-  { key: "61-90", label: "61 – 90 jours", min: 61, max: 90, color: "var(--color-danger)", bg: "var(--color-danger-soft)", fg: "var(--color-danger-foreground)" },
-  { key: "90+", label: "90 jours +", min: 91, max: Infinity, color: "var(--color-danger)", bg: "color-mix(in oklab, var(--color-danger-soft) 70%, var(--color-danger-border))", fg: "var(--color-danger-foreground)" },
+  { key: "0-30", label: "0 – 30 jours", min: 0, max: 30, text: "text-warning", bg: "bg-warning-soft", count: "bg-warning text-warning-foreground", badge: "text-warning border-warning" },
+  { key: "31-60", label: "31 – 60 jours", min: 31, max: 60, text: "text-warning", bg: "bg-[color-mix(in_oklab,var(--color-warning-soft)_70%,var(--color-warning-border))]", count: "bg-warning text-warning-foreground", badge: "text-warning border-warning" },
+  { key: "61-90", label: "61 – 90 jours", min: 61, max: 90, text: "text-danger", bg: "bg-danger-soft", count: "bg-danger text-danger-foreground", badge: "text-danger border-danger" },
+  { key: "90+", label: "90 jours +", min: 91, max: Infinity, text: "text-danger", bg: "bg-[color-mix(in_oklab,var(--color-danger-soft)_70%,var(--color-danger-border))]", count: "bg-danger text-danger-foreground", badge: "text-danger border-danger" },
 ];
 
 function fmt(v: number) {
@@ -67,15 +69,13 @@ export function RelancesKanban({ overdueInvoices }: { overdueInvoices: OverdueIn
           <div key={col.key} className="rounded-xl border bg-card overflow-hidden">
             {/* En-tête colonne */}
             <div
-              className="px-3 py-2.5 flex items-center justify-between"
-              style={{ background: col.bg }}
+              className={`px-3 py-2.5 flex items-center justify-between ${col.bg}`}
             >
-              <span className="text-xs font-semibold" style={{ color: col.color }}>
+              <span className={`text-xs font-semibold ${col.text}`}>
                 {col.label}
               </span>
               <span
-                className="text-xs font-bold px-1.5 py-0.5 rounded-full"
-                style={{ background: col.color, color: col.fg }}
+                className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${col.count}`}
               >
                 {col.invoices.length}
               </span>
@@ -101,8 +101,7 @@ export function RelancesKanban({ overdueInvoices }: { overdueInvoices: OverdueIn
                         <p className="text-sm font-medium truncate">{inv.tenantName}</p>
                         <Badge
                           variant="outline"
-                          className="text-xs shrink-0 font-semibold"
-                          style={{ color: col.color, borderColor: col.color }}
+                          className={`text-xs shrink-0 font-semibold ${col.badge}`}
                         >
                           J+{days}
                         </Badge>
@@ -110,7 +109,7 @@ export function RelancesKanban({ overdueInvoices }: { overdueInvoices: OverdueIn
                       <p className="text-xs text-muted-foreground truncate mb-1.5">
                         {inv.invoiceNumber ?? "—"}
                       </p>
-                      <p className="text-sm font-semibold tabular-nums" style={{ color: col.color }}>
+                      <p className={`text-sm font-semibold tabular-nums ${col.text}`}>
                         {fmt(remaining)}
                       </p>
                       {inv.paid > 0 && (
@@ -127,10 +126,9 @@ export function RelancesKanban({ overdueInvoices }: { overdueInvoices: OverdueIn
             {/* Total colonne */}
             {col.invoices.length > 0 && (
               <div
-                className="px-3 py-2 border-t"
-                style={{ background: col.bg }}
+                className={`px-3 py-2 border-t ${col.bg}`}
               >
-                <p className="text-xs font-semibold tabular-nums" style={{ color: col.color }}>
+                <p className={`text-xs font-semibold tabular-nums ${col.text}`}>
                   Total :{" "}
                   {fmt(col.invoices.reduce((s, inv) => s + (inv.totalTTC - inv.paid), 0))}
                 </p>
