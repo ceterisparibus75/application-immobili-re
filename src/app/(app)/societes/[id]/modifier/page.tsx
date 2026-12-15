@@ -131,11 +131,11 @@ export default function ModifierSocietePage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href={`/societes/${id}`}>
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href={`/societes/${id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Modifier la société</h1>
           <p className="text-muted-foreground">{form.name}</p>
@@ -360,9 +360,9 @@ export default function ModifierSocietePage() {
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Enregistrer
           </Button>
-          <Link href={`/societes/${id}`}>
-            <Button type="button" variant="outline">Annuler</Button>
-          </Link>
+          <Button asChild variant="outline">
+            <Link href={`/societes/${id}`}>Annuler</Link>
+          </Button>
         </div>
       </form>
     </div>

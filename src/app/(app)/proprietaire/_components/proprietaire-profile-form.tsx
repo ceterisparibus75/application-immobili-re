@@ -746,7 +746,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                           <p className="text-sm font-semibold text-muted-foreground">
                             Co-propriétaire {i + 1}
                           </p>
-                          <Button type="button" variant="ghost" size="sm" onClick={() => removeAssocie(i)} className="text-destructive hover:text-destructive">
+                          <Button aria-label="Retirer ce co-propriétaire" type="button" variant="ghost" size="sm" onClick={() => removeAssocie(i)} className="text-destructive hover:text-destructive">
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>

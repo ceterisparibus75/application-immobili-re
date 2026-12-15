@@ -644,7 +644,7 @@ export default function NouveauDecompteGestionPage() {
                     />
                   </div>
                 </div>
-                <Button
+                <Button aria-label="Supprimer la ligne"
                   type="button"
                   variant="ghost"
                   size="icon"

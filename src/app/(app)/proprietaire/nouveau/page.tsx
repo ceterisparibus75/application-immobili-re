@@ -93,11 +93,11 @@ export default function NouveauProprietairePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/proprietaire">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/proprietaire">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouveau propriétaire</h1>
           <p className="text-sm text-muted-foreground">
@@ -308,9 +308,9 @@ export default function NouveauProprietairePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href="/proprietaire">
-            <Button type="button" variant="outline">Annuler</Button>
-          </Link>
+          <Button asChild variant="outline">
+            <Link href="/proprietaire">Annuler</Link>
+          </Button>
           <Button type="submit" disabled={loading}>
             {loading ? (
               <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Création...</>

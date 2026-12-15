@@ -16,11 +16,11 @@ export default async function NouvelleFacturePage() {
   return (
     <div className="space-y-6 max-w-2xl mx-auto">
       <div className="flex items-center gap-4">
-        <Link href="/banque/factures-fournisseurs">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/banque/factures-fournisseurs">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-brand-deep)]">
             Importer des factures fournisseurs

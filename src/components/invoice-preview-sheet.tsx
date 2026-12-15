@@ -116,12 +116,12 @@ export function InvoicePreviewSheet({
 
         {!loading && !error && pdfUrl && (
           <div className="flex items-center justify-end gap-2 px-4 py-2 border-b shrink-0 bg-muted/30">
-            <a href={pdfUrl} target="_blank" rel="noreferrer">
-              <Button variant="outline" size="sm" className="gap-1.5">
+            <Button asChild variant="outline" size="sm" className="gap-1.5">
+              <a href={pdfUrl} target="_blank" rel="noreferrer">
                 <ExternalLink className="h-3.5 w-3.5" />
                 Ouvrir dans un nouvel onglet
-              </Button>
-            </a>
+              </a>
+            </Button>
           </div>
         )}
 
@@ -155,12 +155,12 @@ export function InvoicePreviewSheet({
                   Votre navigateur n&apos;a pas pu afficher l&apos;aperçu PDF ici.
                   Utilisez le bouton ci-dessus pour l&apos;ouvrir dans un nouvel onglet.
                 </p>
-                <a href={pdfUrl} target="_blank" rel="noreferrer">
-                  <Button size="sm" className="gap-1.5">
+                <Button asChild size="sm" className="gap-1.5">
+                  <a href={pdfUrl} target="_blank" rel="noreferrer">
                     <ExternalLink className="h-3.5 w-3.5" />
                     Ouvrir l&apos;aperçu
-                  </Button>
-                </a>
+                  </a>
+                </Button>
               </div>
             </object>
           )}

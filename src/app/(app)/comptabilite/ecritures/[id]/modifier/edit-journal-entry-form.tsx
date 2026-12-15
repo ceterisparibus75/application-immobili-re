@@ -264,7 +264,7 @@ export function EditJournalEntryForm({ initialEntry }: { initialEntry: InitialEn
                       <Input type="number" min="0" step="0.01" value={line.credit} onChange={(event) => setLine(line.id, "credit", event.target.value)} onFocus={() => line.debit && setLine(line.id, "debit", "")} className="text-right font-mono text-sm" />
                     </TableCell>
                     <TableCell>
-                      <Button variant="ghost" size="icon" onClick={() => removeLine(line.id)} disabled={lines.length <= 2} className="h-8 w-8">
+                      <Button aria-label="Supprimer la ligne" variant="ghost" size="icon" onClick={() => removeLine(line.id)} disabled={lines.length <= 2} className="h-8 w-8">
                         <Trash2 className="h-3 w-3" />
                       </Button>
                     </TableCell>

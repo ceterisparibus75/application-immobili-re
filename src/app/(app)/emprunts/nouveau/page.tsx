@@ -434,11 +434,11 @@ function ManualForm({
       </Card>
 
       <div className="flex justify-end gap-3">
-        <Link href="/emprunts">
-          <Button variant="outline" type="button">
+        <Button asChild variant="outline">
+          <Link href="/emprunts">
             Annuler
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <Button type="submit" disabled={isLoading}>
           {isLoading ? (
             <>
@@ -922,11 +922,11 @@ function PdfImportForm({
           ← Recommencer
         </Button>
         <div className="flex gap-3">
-          <Link href="/emprunts">
-            <Button variant="ghost" type="button">
+          <Button asChild variant="ghost">
+            <Link href="/emprunts">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button onClick={handleConfirm} disabled={step === "saving"}>
             {step === "saving" ? (
               <>
@@ -961,11 +961,11 @@ export default function NouvelEmpruntPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href="/emprunts">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/emprunts">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouvel emprunt</h1>
           <p className="text-muted-foreground">Enregistrer un prêt immobilier</p>

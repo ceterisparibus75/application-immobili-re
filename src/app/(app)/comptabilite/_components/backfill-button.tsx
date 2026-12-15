@@ -103,12 +103,12 @@ export function BackfillAdminTools({
                   Rattrapage données — Avoirs
                 </Button>
 
-                <a href="/comptabilite/orphelines">
-                  <Button variant="outline" size="sm" type="button">
+                <Button asChild variant="outline" size="sm">
+                  <a href="/comptabilite/orphelines">
                     <Wrench className="h-3 w-3" />
                     Résoudre les écritures orphelines
-                  </Button>
-                </a>
+                  </a>
+                </Button>
               </>
             )}
           </div>

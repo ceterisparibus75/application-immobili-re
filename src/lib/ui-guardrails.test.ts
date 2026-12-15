@@ -13,6 +13,8 @@ import { describe, expect, it } from "vitest";
  * Boîtes natives du navigateur interdites (`window.confirm`, `prompt`, `alert`) :
  * `useConfirm` (src/components/ui/confirm-dialog.tsx, saisie de confirmation
  * comprise via `requireText`) ou un toast.
+ * Lien présenté en bouton : `<Button asChild><Link …>…</Link></Button>`, jamais
+ * `<Link><Button>` ni `<a><Button>` (bouton dans un lien : HTML invalide, double tabulation).
  */
 
 const SRC = resolve(__dirname, "..");
@@ -95,6 +97,19 @@ function violations(): string[] {
   return resultat;
 }
 
+/** `<Link …>` ou `<a …>` dont le premier enfant est un `<Button` (sur plusieurs lignes). */
+const LIEN_BOUTON = /<(?:Link|a)\b(?:=>|[^>])*>\s*<Button\b/g;
+
+function liensBoutons(): string[] {
+  return RACINES.flatMap(fichiers).flatMap((f) => {
+    const contenu = readFileSync(f, "utf8");
+    return [...contenu.matchAll(LIEN_BOUTON)].map((m) => {
+      const ligne = contenu.slice(0, m.index).split("\n").length;
+      return `${relative(SRC, f)}:${ligne} — bouton dans un lien (utiliser <Button asChild><Link …/></Button>)`;
+    });
+  });
+}
+
 function confirmsNatifs(): string[] {
   return RACINES.flatMap(fichiers)
     .filter((f) => confirmNatifNu(readFileSync(f, "utf8")))
@@ -112,6 +127,10 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
 
   it("aucun confirm() natif (useConfirm à la place)", () => {
     expect(confirmsNatifs()).toEqual([]);
+  });
+
+  it("aucun bouton imbriqué dans un lien (<Button asChild> à la place)", () => {
+    expect(liensBoutons()).toEqual([]);
   });
 
   it("chaque exception documentée sert encore (sinon la retirer)", () => {
@@ -133,6 +152,10 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
     expect(confirmNatifNu('if (!confirm("Supprimer ?")) return;')).toBe(true);
     expect(confirmNatifNu('const confirm = useConfirm(); if (!(await confirm({ title: "x" }))) return;')).toBe(false);
     expect(confirmNatifNu("await deferredPrompt.prompt(); toast.success('ok')")).toBe(false);
+    const imbriques = '<Link href={`/x/${id}`} onClick={() => go()}>\n  <Button variant="ghost">Voir</Button>\n</Link>\n<a href="/f.pdf" download><Button>PDF</Button></a>';
+    expect([...imbriques.matchAll(LIEN_BOUTON)]).toHaveLength(2);
+    const asChild = '<Button asChild variant="ghost">\n  <Link href="/x">Voir</Link>\n</Button>';
+    expect([...asChild.matchAll(LIEN_BOUTON)]).toHaveLength(0);
     const autorises = 'className="text-success bg-warning-soft border-danger-border text-xs text-[13px]" fontSize={12}';
     expect(REGLES.flatMap((r) => [...autorises.matchAll(r.motif)])).toEqual([]);
   });

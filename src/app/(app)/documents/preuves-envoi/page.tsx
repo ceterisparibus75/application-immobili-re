@@ -144,12 +144,12 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
             <CardTitle>Historique récent</CardTitle>
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-sm text-muted-foreground">{proofs.length} résultat{proofs.length > 1 ? "s" : ""}</p>
-              <a href={exportHref}>
-                <Button variant="outline" size="sm" className="gap-2">
+              <Button asChild variant="outline" size="sm" className="gap-2">
+                <a href={exportHref}>
                   <Download className="h-4 w-4" />
                   Exporter CSV
-                </Button>
-              </a>
+                </a>
+              </Button>
             </div>
           </div>
           <form className="grid gap-3 lg:grid-cols-[minmax(220px,1fr)_180px_210px_150px_150px_auto_auto] lg:items-end">
@@ -210,9 +210,9 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
               />
             </label>
             <Button type="submit" className="h-10">Filtrer</Button>
-            <Link href="/documents/preuves-envoi">
-              <Button type="button" variant="outline" className="h-10 w-full">Réinitialiser</Button>
-            </Link>
+            <Button asChild variant="outline" className="h-10 w-full">
+              <Link href="/documents/preuves-envoi">Réinitialiser</Link>
+            </Button>
           </form>
         </CardHeader>
         <CardContent>
@@ -247,20 +247,20 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
-                      <Link href={`/documents/preuves-envoi/${proof.id}`}>
-                        <Button variant="outline" size="sm">Détails</Button>
-                      </Link>
+                      <Button asChild variant="outline" size="sm">
+                        <Link href={`/documents/preuves-envoi/${proof.id}`}>Détails</Link>
+                      </Button>
                       {detailHref && (
-                        <Link href={detailHref}>
-                          <Button variant="outline" size="sm">Voir le document</Button>
-                        </Link>
+                        <Button asChild variant="outline" size="sm">
+                          <Link href={detailHref}>Voir le document</Link>
+                        </Button>
                       )}
-                      <a href={`/api/email-delivery-proofs/${proof.id}/pdf`} target="_blank" rel="noreferrer">
-                        <Button variant="outline" size="sm">
+                      <Button asChild variant="outline" size="sm">
+                        <a href={`/api/email-delivery-proofs/${proof.id}/pdf`} target="_blank" rel="noreferrer">
                           <Download className="h-4 w-4" />
                           Attestation
-                        </Button>
-                      </a>
+                        </a>
+                      </Button>
                     </div>
                   </div>
                 );

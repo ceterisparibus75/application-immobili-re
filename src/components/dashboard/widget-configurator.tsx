@@ -114,7 +114,7 @@ export function WidgetConfigurator({ widgets, onUpdate }: WidgetConfiguratorProp
       <div className="fixed right-4 top-20 z-[55] w-80 rounded-2xl border border-border/40 bg-card shadow-2xl animate-slide-in-left overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b">
           <span className="font-semibold text-sm">Widgets du tableau de bord</span>
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setOpen(false)}>
+          <Button aria-label="Fermer" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setOpen(false)}>
             <X className="h-4 w-4" />
           </Button>
         </div>
@@ -139,6 +139,9 @@ export function WidgetConfigurator({ widgets, onUpdate }: WidgetConfiguratorProp
                 <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
                 <span className="flex-1 text-sm truncate">{widget.label}</span>
                 <button
+                  type="button"
+                  aria-label={widget.visible ? `Masquer « ${widget.label} »` : `Afficher « ${widget.label} »`}
+                  aria-pressed={widget.visible}
                   onClick={() => toggle(widget.id)}
                   className="text-muted-foreground hover:text-foreground transition-colors"
                 >

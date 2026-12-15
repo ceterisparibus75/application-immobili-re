@@ -120,10 +120,14 @@ describe("WidgetConfigurator", () => {
   it("ferme le panel au clic sur X", () => {
     render(<WidgetConfigurator widgets={[makeWidget()]} onUpdate={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /personnaliser/i }));
-    // Plusieurs boutons sans nom accessible — on prend le premier (bouton X dans le header)
-    const closeBtn = screen.getAllByRole("button", { name: "" })[0];
-    fireEvent.click(closeBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
     expect(screen.queryByText("Widgets du tableau de bord")).not.toBeInTheDocument();
+  });
+
+  it("nomme le bouton d'affichage de chaque widget", () => {
+    render(<WidgetConfigurator widgets={[makeWidget({ label: "Mon Widget" })]} onUpdate={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /personnaliser/i }));
+    expect(screen.getByRole("button", { name: "Masquer « Mon Widget »" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("affiche le label du widget dans le panel", () => {

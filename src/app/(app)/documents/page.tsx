@@ -54,18 +54,18 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/dataroom">
-            <Button variant="outline" className="rounded-lg border-border/60 gap-1.5">
+          <Button asChild variant="outline" className="rounded-lg border-border/60 gap-1.5">
+            <Link href="/dataroom">
               <FolderLock className="h-4 w-4" />
               Datarooms
-            </Button>
-          </Link>
-          <Link href={newDocumentHref}>
-            <Button className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+            </Link>
+          </Button>
+          <Button asChild className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+            <Link href={newDocumentHref}>
               <Plus className="h-4 w-4" />
               Ajouter un document
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
       {(expiredCount > 0 || expiringSoonCount > 0) && (

@@ -112,11 +112,11 @@ export default function NouveauComptePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/banque">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/banque">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouveau compte bancaire</h1>
           <p className="text-muted-foreground">Ajout manuel ou connexion Open Banking</p>
@@ -234,9 +234,9 @@ export default function NouveauComptePage() {
           </Card>
 
           <div className="flex justify-end gap-3">
-            <Link href="/banque">
-              <Button variant="outline" type="button">Annuler</Button>
-            </Link>
+            <Button asChild variant="outline">
+              <Link href="/banque">Annuler</Link>
+            </Button>
             <Button type="submit" disabled={isLoading}>
               {isLoading ? (
                 <><Loader2 className="h-4 w-4 animate-spin" />Création...</>
@@ -447,9 +447,9 @@ function QontoConnectForm({
       </Card>
 
       <div className="flex justify-end gap-3">
-        <Link href="/banque">
-          <Button variant="outline" type="button">Annuler</Button>
-        </Link>
+        <Button asChild variant="outline">
+          <Link href="/banque">Annuler</Link>
+        </Button>
         <Button type="submit" disabled={isLoading}>
           {isLoading ? (
             <><Loader2 className="h-4 w-4 animate-spin" />Connexion...</>

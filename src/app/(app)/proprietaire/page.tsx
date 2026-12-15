@@ -1061,12 +1061,12 @@ export default async function ProprietaireDashboardPage({
           <h3 className="text-lg font-semibold text-[var(--color-brand-deep)]">
             Sociétés ({societies.length})
           </h3>
-          <Link href={`/societes/nouvelle${activePid ? `?proprietaireId=${activePid}` : ""}`}>
-            <Button size="sm" className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+          <Button asChild size="sm" className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+            <Link href={`/societes/nouvelle${activePid ? `?proprietaireId=${activePid}` : ""}`}>
               <Plus className="h-4 w-4" />
               Nouvelle société
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
 
         {societies.length === 0 ? (
@@ -1079,12 +1079,12 @@ export default async function ProprietaireDashboardPage({
               <p className="text-sm text-muted-foreground text-center max-w-md mb-4">
                 Créez votre première société propriétaire pour commencer à gérer votre patrimoine immobilier.
               </p>
-              <Link href={`/societes/nouvelle${activePid ? `?proprietaireId=${activePid}` : ""}`}>
-                <Button className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+              <Button asChild className="bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg gap-1.5">
+                <Link href={`/societes/nouvelle${activePid ? `?proprietaireId=${activePid}` : ""}`}>
                   <Plus className="h-4 w-4" />
                   Créer une société
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </CardContent>
           </Card>
         ) : (

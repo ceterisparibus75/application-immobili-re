@@ -352,7 +352,7 @@ export default function NouvelleEcriturePage() {
                         className="text-right font-mono text-sm" placeholder="0,00" />
                     </TableCell>
                     <TableCell>
-                      <Button variant="ghost" size="icon" onClick={() => removeLine(l.id)} disabled={lines.length <= 2} className="h-8 w-8">
+                      <Button aria-label="Supprimer la ligne" variant="ghost" size="icon" onClick={() => removeLine(l.id)} disabled={lines.length <= 2} className="h-8 w-8">
                         <Trash2 className="h-3 w-3" />
                       </Button>
                     </TableCell>

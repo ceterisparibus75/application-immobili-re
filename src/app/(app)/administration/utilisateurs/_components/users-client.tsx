@@ -107,7 +107,7 @@ function ManageUser({
             ))}
           </SelectContent>
         </Select>
-        <Button
+        <Button aria-label="Enregistrer le rôle"
           size="sm"
           variant="ghost"
           className="h-8 w-8 p-0 text-success"
@@ -116,7 +116,7 @@ function ManageUser({
         >
           {isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
         </Button>
-        <Button
+        <Button aria-label="Annuler la modification du rôle"
           size="sm"
           variant="ghost"
           className="h-8 w-8 p-0"
@@ -131,16 +131,16 @@ function ManageUser({
 
   return (
     <div className="flex items-center gap-1 justify-end">
-      <Link href={`/administration/utilisateurs/${userId}/permissions`}>
-        <Button
+      <Button asChild
           variant="ghost"
           size="sm"
           className="h-8 w-8 p-0"
           title="Permissions par module"
         >
+        <Link href={`/administration/utilisateurs/${userId}/permissions`}>
           <ShieldCheck className="h-3 w-3" />
-        </Button>
-      </Link>
+        </Link>
+      </Button>
       <Button
         variant="ghost"
         size="sm"

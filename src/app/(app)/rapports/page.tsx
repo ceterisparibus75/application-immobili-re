@@ -260,12 +260,12 @@ export default function RapportsPage() {
           <h1 className="text-2xl font-bold tracking-tight">Rapports</h1>
           <p className="text-muted-foreground">Générez et téléchargez vos rapports PDF et Excel</p>
         </div>
-        <Link href="/rapports/planification">
-          <Button variant="outline" className="gap-2">
+        <Button asChild variant="outline" className="gap-2">
+          <Link href="/rapports/planification">
             <CalendarClock className="h-4 w-4" />
             Planification
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* Paramètres globaux */}

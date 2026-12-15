@@ -115,7 +115,7 @@ export function DocumentChat({ documentId }: { documentId: string }) {
           className="min-h-[56px] max-h-[120px] resize-none text-sm"
           disabled={loading}
         />
-        <Button
+        <Button aria-label="Envoyer la question"
           onClick={() => void send()}
           disabled={loading || !input.trim()}
           size="icon"

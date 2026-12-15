@@ -348,11 +348,11 @@ export default function NouvelleSocietePage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href="/societes">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/societes">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Nouvelle société
@@ -671,11 +671,11 @@ export default function NouvelleSocietePage() {
 
         {/* Submit */}
         <div className="flex justify-end gap-3">
-          <Link href="/societes">
-            <Button variant="outline" type="button">
+          <Button asChild variant="outline">
+            <Link href="/societes">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>
