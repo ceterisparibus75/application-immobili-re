@@ -13,6 +13,8 @@ import { describe, expect, it } from "vitest";
  * Boîtes natives du navigateur interdites (`window.confirm`, `prompt`, `alert`) :
  * `useConfirm` (src/components/ui/confirm-dialog.tsx, saisie de confirmation
  * comprise via `requireText`) ou un toast.
+ * Saisie numérique : jamais `parseInt(e.target.value)` / `parseFloat(e.target.value)` dans
+ * un gestionnaire (champ impossible à vider, virgule refusée) — src/lib/number-input.ts.
  * Lien présenté en bouton : `<Button asChild><Link …>…</Link></Button>`, jamais
  * `<Link><Button>` ni `<a><Button>` (bouton dans un lien : HTML invalide, double tabulation).
  */
@@ -69,6 +71,10 @@ const REGLES: { nom: string; motif: RegExp }[] = [
   { nom: "fontSize de graphique de moins de 12", motif: /fontSize[=:]\s*\{?\s*(?:[0-9]|1[01])(?![\d.])/g },
   { nom: "boîte native du navigateur (useConfirm ou toast)", motif: /(?<![\w$])window\.(?:confirm|prompt|alert)\(/g },
   { nom: "boîte native du navigateur (useConfirm ou toast)", motif: /(?<![\w$.])(?:prompt|alert)\(/g },
+  {
+    nom: "saisie numérique corrigée pendant la frappe (garder la chaîne, convertir à l'envoi avec src/lib/number-input.ts)",
+    motif: /(?:parseInt|parseFloat)\(\s*(?:e|ev|evt|event)\.target\.value/g,
+  },
 ];
 
 /**
@@ -150,6 +156,8 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
       expect.arrayContaining(["window.confirm(", "prompt(", "alert(", "window.alert("]),
     );
     expect(confirmNatifNu('if (!confirm("Supprimer ?")) return;')).toBe(true);
+    const frappe = 'onChange={(e) => update("capacity", parseInt(e.target.value) || 1)} onInput={(event) => set(parseFloat(event.target.value))}';
+    expect(REGLES.flatMap((r) => [...frappe.matchAll(r.motif)])).toHaveLength(2);
     expect(confirmNatifNu('const confirm = useConfirm(); if (!(await confirm({ title: "x" }))) return;')).toBe(false);
     expect(confirmNatifNu("await deferredPrompt.prompt(); toast.success('ok')")).toBe(false);
     const imbriques = '<Link href={`/x/${id}`} onClick={() => go()}>\n  <Button variant="ghost">Voir</Button>\n</Link>\n<a href="/f.pdf" download><Button>PDF</Button></a>';

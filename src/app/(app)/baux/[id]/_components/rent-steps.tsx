@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { createRentSteps, deleteRentStep, updateRentStep } from "@/actions/lease";
 import { useRouter } from "next/navigation";
+import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 interface RentStepData {
   id: string;
@@ -77,6 +79,9 @@ export function RentSteps({
   const [showForm, setShowForm] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<StepFormData>(emptyStep);
   const [newSteps, setNewSteps] = useState<StepFormData[]>([
@@ -168,14 +173,31 @@ export function RentSteps({
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setErrorField(null);
+
+    // Montants saisis en texte (virgule acceptée) : contrôlés et convertis à l'envoi.
+    const multiple = newSteps.length > 1;
+    const rules: NumberFieldRule[] = newSteps.flatMap((s, i) => {
+      const suffix = multiple ? ` (palier ${i + 1})` : "";
+      return [
+        { id: `new-step-${i}-rentHT`, label: `Loyer HT${suffix}`, value: s.rentHT, required: true, min: 0 },
+        { id: `new-step-${i}-chargesHT`, label: `Charges HT${suffix}`, value: s.chargesHT, min: 0 },
+      ];
+    });
+    const numberError = checkNumberFields(rules);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
     setIsLoading(true);
 
     const stepsData = newSteps.map((s) => ({
       label: s.label,
       startDate: s.startDate,
       endDate: s.endDate || null,
-      rentHT: parseFloat(s.rentHT),
-      chargesHT: s.chargesHT ? parseFloat(s.chargesHT) : null,
+      rentHT: numberOr(s.rentHT, 0),
+      chargesHT: numberOrNull(s.chargesHT),
     }));
 
     // Combiner les paliers existants avec les nouveaux
@@ -209,6 +231,16 @@ export function RentSteps({
     e.preventDefault();
     if (!editingId) return;
     setError("");
+    setErrorField(null);
+    const numberError = checkNumberFields([
+      { id: "edit-step-rentHT", label: "Loyer HT", value: editForm.rentHT, required: true, min: 0 },
+      { id: "edit-step-chargesHT", label: "Charges HT", value: editForm.chargesHT, min: 0 },
+    ]);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
     setIsLoading(true);
 
     const result = await updateRentStep(societyId, {
@@ -216,8 +248,8 @@ export function RentSteps({
       label: editForm.label,
       startDate: editForm.startDate,
       endDate: editForm.endDate || null,
-      rentHT: parseFloat(editForm.rentHT),
-      chargesHT: editForm.chargesHT ? parseFloat(editForm.chargesHT) : null,
+      rentHT: numberOr(editForm.rentHT, 0),
+      chargesHT: numberOrNull(editForm.chargesHT),
     });
 
     if (!result.success) {
@@ -254,7 +286,7 @@ export function RentSteps({
   return (
     <div className="space-y-4">
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
+        <div id="rent-steps-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">{error}</div>
       )}
 
       {periodWarnings.length > 0 && (
@@ -338,22 +370,28 @@ export function RentSteps({
                                 />
                               </div>
                               <div className="space-y-1">
-                                <Label className="text-xs">Loyer HT</Label>
+                                <Label htmlFor="edit-step-rentHT" className="text-xs">Loyer HT</Label>
                                 <Input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
+                                  id="edit-step-rentHT"
+                                  type="text"
+                                  inputMode="decimal"
+                                  autoComplete="off"
+                                  aria-invalid={errorField === "edit-step-rentHT" || undefined}
+                                  aria-describedby={errorField === "edit-step-rentHT" ? "rent-steps-error" : undefined}
                                   value={editForm.rentHT}
                                   onChange={(e) => setEditForm({ ...editForm, rentHT: e.target.value })}
                                   required
                                 />
                               </div>
                               <div className="space-y-1">
-                                <Label className="text-xs">Charges HT</Label>
+                                <Label htmlFor="edit-step-chargesHT" className="text-xs">Charges HT</Label>
                                 <Input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
+                                  id="edit-step-chargesHT"
+                                  type="text"
+                                  inputMode="decimal"
+                                  autoComplete="off"
+                                  aria-invalid={errorField === "edit-step-chargesHT" || undefined}
+                                  aria-describedby={errorField === "edit-step-chargesHT" ? "rent-steps-error" : undefined}
                                   value={editForm.chargesHT}
                                   onChange={(e) => setEditForm({ ...editForm, chargesHT: e.target.value })}
                                 />
@@ -480,11 +518,14 @@ export function RentSteps({
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Loyer HT (€) *</Label>
+                <Label htmlFor={`new-step-${index}-rentHT`} className="text-xs">Loyer HT (€) *</Label>
                 <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                  id={`new-step-${index}-rentHT`}
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === `new-step-${index}-rentHT` || undefined}
+                  aria-describedby={errorField === `new-step-${index}-rentHT` ? "rent-steps-error" : undefined}
                   value={step.rentHT}
                   onChange={(e) => updateNewStep(index, "rentHT", e.target.value)}
                   placeholder="0"
@@ -492,11 +533,14 @@ export function RentSteps({
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Charges HT (€)</Label>
+                <Label htmlFor={`new-step-${index}-chargesHT`} className="text-xs">Charges HT (€)</Label>
                 <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                  id={`new-step-${index}-chargesHT`}
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === `new-step-${index}-chargesHT` || undefined}
+                  aria-describedby={errorField === `new-step-${index}-chargesHT` ? "rent-steps-error" : undefined}
                   value={step.chargesHT}
                   onChange={(e) => updateNewStep(index, "chargesHT", e.target.value)}
                   placeholder="0"

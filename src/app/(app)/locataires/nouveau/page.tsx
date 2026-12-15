@@ -21,6 +21,8 @@ import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { cn } from "@/lib/utils";
 import { LEGAL_FORMS } from "@/lib/constants";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 const RISK_OPTIONS = [
   { value: "VERT", label: "Vert — Aucun risque" },
@@ -37,6 +39,9 @@ export default function NouveauLocatairePage() {
   );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -46,10 +51,22 @@ export default function NouveauLocatairePage() {
     }
 
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Capital saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    if (entityType === "PERSONNE_MORALE") {
+      const capitalError = checkNumberField({ id: "shareCapital", label: "Capital social", value: data.shareCapital ?? "", min: 0 });
+      if (capitalError) {
+        setError(capitalError.message);
+        setErrorField(capitalError.id);
+        return;
+      }
+    }
+
+    setIsLoading(true);
 
     const input =
       entityType === "PERSONNE_MORALE"
@@ -62,7 +79,7 @@ export default function NouveauLocatairePage() {
             codeAPE: data.codeAPE || undefined,
             vatNumber: data.vatNumber || undefined,
             companyAddress: data.companyAddress || undefined,
-            shareCapital: data.shareCapital ? parseFloat(data.shareCapital) : undefined,
+            shareCapital: numberOrNull(data.shareCapital ?? "") ?? undefined,
             legalRepName: data.legalRepName || undefined,
             legalRepTitle: data.legalRepTitle || undefined,
             legalRepEmail: data.legalRepEmail || undefined,
@@ -124,7 +141,7 @@ export default function NouveauLocatairePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="tenant-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -206,9 +223,11 @@ export default function NouveauLocatairePage() {
                     <Input
                       id="shareCapital"
                       name="shareCapital"
-                      type="number"
-                      min={0}
-                      step={0.01}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      aria-invalid={errorField === "shareCapital" || undefined}
+                      aria-describedby={errorField === "shareCapital" ? "tenant-form-error" : undefined}
                     />
                   </div>
                 </div>

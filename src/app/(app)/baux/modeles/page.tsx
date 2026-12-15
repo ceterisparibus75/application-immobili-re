@@ -3,6 +3,7 @@
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
 import { useSociety } from "@/providers/society-provider";
 import {
   createLeaseTemplate,
@@ -86,6 +87,7 @@ export default function ModelesPage() {
   const [creating, setCreating] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [error, setError] = useState("");
+  const [durationInvalid, setDurationInvalid] = useState(false);
   const didMount = useRef(false);
 
   async function refreshTemplates() {
@@ -115,11 +117,28 @@ export default function ModelesPage() {
     e.preventDefault();
     if (!activeSociety) return;
 
-    setCreating(true);
     setError("");
+    setDurationInvalid(false);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Durée saisie en texte : contrôlée et convertie à l'envoi.
+    const durationError = checkNumberField({
+      id: "defaultDurationMonths",
+      label: "Durée par défaut (mois)",
+      value: data.defaultDurationMonths ?? "",
+      integer: true,
+      min: 1,
+    });
+    if (durationError) {
+      setError(durationError.message);
+      setDurationInvalid(true);
+      document.getElementById("defaultDurationMonths")?.focus();
+      return;
+    }
+
+    setCreating(true);
 
     const result = await createLeaseTemplate(activeSociety.id, {
       name: data.name,
@@ -134,7 +153,7 @@ export default function ModelesPage() {
       depositClause: data.depositClause || null,
       specialConditions: data.specialConditions || null,
       signatureClause: data.signatureClause || null,
-      defaultDurationMonths: data.defaultDurationMonths ? parseInt(data.defaultDurationMonths) : null,
+      defaultDurationMonths: numberOrNull(data.defaultDurationMonths ?? ""),
     });
 
     setCreating(false);
@@ -188,7 +207,7 @@ export default function ModelesPage() {
             </DialogHeader>
 
             {error && (
-              <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
+              <div id="lease-template-error" role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
             )}
 
             <form onSubmit={handleCreate} className="space-y-4">
@@ -227,8 +246,17 @@ export default function ModelesPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="defaultDurationMonths">Duree par defaut (mois)</Label>
-                <Input id="defaultDurationMonths" name="defaultDurationMonths" type="number" min={1} placeholder="36" />
+                <Label htmlFor="defaultDurationMonths">Durée par défaut (mois)</Label>
+                <Input
+                  id="defaultDurationMonths"
+                  name="defaultDurationMonths"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="36"
+                  aria-invalid={durationInvalid || undefined}
+                  aria-describedby={durationInvalid ? "lease-template-error" : undefined}
+                />
               </div>
 
               <div className="space-y-4">

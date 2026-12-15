@@ -12,6 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { checkNumberFields, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 type BuildingOption = { id: string; name: string };
 type AccountOption = { id: string; code: string; label: string; type: string };
@@ -111,10 +113,14 @@ export function FixedAssetForm({
   const [depreciableBase, setDepreciableBase] = useState(invoiceBase > 0 ? String(invoiceBase) : "");
   const [residualValue, setResidualValue] = useState("0");
   const [durationMonths, setDurationMonths] = useState(String(initialPreset.defaultDurationMonths));
+  // Erreur de saisie numérique (champ fautif : aria-invalid).
+  const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   const preview = useMemo(() => {
-    const base = Number.parseFloat(depreciableBase) || 0;
-    const duration = Number.parseInt(durationMonths, 10) || 0;
+    const base = numberOr(depreciableBase, 0);
+    const duration = Math.trunc(numberOr(durationMonths, 0));
     return duration > 0 ? base / duration * 12 : 0;
   }, [depreciableBase, durationMonths]);
 
@@ -129,6 +135,19 @@ export function FixedAssetForm({
   }
 
   function handleSubmit() {
+    setError("");
+    setErrorField(null);
+    // Saisies numériques (virgule acceptée) : contrôlées et converties à l'envoi.
+    const numberError = checkNumberFields([
+      { id: "depreciableBase", label: "Base amortissable HT", value: depreciableBase, required: true, min: 0 },
+      { id: "residualValue", label: "Valeur résiduelle", value: residualValue, min: 0 },
+      { id: "durationMonths", label: "Durée d'amortissement", value: durationMonths, required: true, integer: true, min: 1, max: 1200 },
+    ]);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
     if (!name.trim()) { toast.error("Le nom est obligatoire"); return; }
     if (!buildingId) { toast.error("Sélectionnez un immeuble"); return; }
     if (!assetAccountId || !depreciationAccountId || !expenseAccountId) {
@@ -149,9 +168,9 @@ export function FixedAssetForm({
         expenseAccountId,
         acquisitionDate: new Date(acquisitionDate),
         serviceStartDate: new Date(serviceStartDate),
-        depreciableBase: Number.parseFloat(depreciableBase),
-        residualValue: Number.parseFloat(residualValue) || 0,
-        durationMonths: Number.parseInt(durationMonths, 10),
+        depreciableBase: numberOr(depreciableBase, 0),
+        residualValue: numberOr(residualValue, 0),
+        durationMonths: numberOr(durationMonths, 0),
       });
 
       if (result.success) {
@@ -230,15 +249,15 @@ export function FixedAssetForm({
           </div>
           <div>
             <Label htmlFor="depreciableBase">Base amortissable HT *</Label>
-            <Input id="depreciableBase" type="number" min="0" step="0.01" value={depreciableBase} onChange={(event) => setDepreciableBase(event.target.value)} />
+            <Input id="depreciableBase" type="text" inputMode="decimal" autoComplete="off" aria-invalid={errorField === "depreciableBase" || undefined} aria-describedby={errorField === "depreciableBase" ? "fixed-asset-error" : undefined} value={depreciableBase} onChange={(event) => setDepreciableBase(event.target.value)} />
           </div>
           <div>
             <Label htmlFor="residualValue">Valeur résiduelle</Label>
-            <Input id="residualValue" type="number" min="0" step="0.01" value={residualValue} onChange={(event) => setResidualValue(event.target.value)} />
+            <Input id="residualValue" type="text" inputMode="decimal" autoComplete="off" aria-invalid={errorField === "residualValue" || undefined} aria-describedby={errorField === "residualValue" ? "fixed-asset-error" : undefined} value={residualValue} onChange={(event) => setResidualValue(event.target.value)} />
           </div>
           <div>
             <Label htmlFor="durationMonths">Durée d'amortissement (mois) *</Label>
-            <Input id="durationMonths" type="number" min="1" max="1200" value={durationMonths} onChange={(event) => setDurationMonths(event.target.value)} />
+            <Input id="durationMonths" type="text" inputMode="numeric" autoComplete="off" aria-invalid={errorField === "durationMonths" || undefined} aria-describedby={errorField === "durationMonths" ? "fixed-asset-error" : undefined} value={durationMonths} onChange={(event) => setDurationMonths(event.target.value)} />
           </div>
           <div className="rounded-md border bg-muted/40 p-3 text-sm">
             <div className="text-muted-foreground">Dotation annuelle indicative</div>
@@ -288,6 +307,12 @@ export function FixedAssetForm({
           </div>
         </CardContent>
       </Card>
+
+      {error && (
+        <div id="fixed-asset-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+          {error}
+        </div>
+      )}
 
       <div className="flex justify-end gap-2">
         <Button variant="outline" asChild>

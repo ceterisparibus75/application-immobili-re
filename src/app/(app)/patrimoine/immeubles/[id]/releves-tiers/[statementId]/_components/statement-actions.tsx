@@ -8,6 +8,8 @@ import {
 } from "@/actions/third-party-statement";
 import { useSociety } from "@/providers/society-provider";
 import { toast } from "sonner";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,9 +53,12 @@ export function StatementActions({
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
 
   // Champs du formulaire de paiement
+  // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
   const [paymentAmount, setPaymentAmount] = useState(
-    String(totalAmount - paidAmount)
+    (totalAmount - paidAmount).toFixed(2).replace(".", ",")
   );
+  const [amountError, setAmountError] = useState("");
+  const amountErrorRef = useScrollToError<HTMLParagraphElement>(amountError);
   const [paymentDate, setPaymentDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
@@ -78,11 +83,10 @@ export function StatementActions({
     e.preventDefault();
     if (!activeSociety) return;
 
-    const amount = parseFloat(paymentAmount);
-    if (!amount || amount <= 0) {
-      toast.error("Le montant doit être positif");
-      return;
-    }
+    const numberError = checkNumberField({ id: "paymentAmount", label: "Montant", value: paymentAmount, required: true, min: 0.01 });
+    setAmountError(numberError?.message ?? "");
+    if (numberError) return;
+    const amount = numberOr(paymentAmount, 0);
 
     setIsSubmittingPayment(true);
     const result = await recordStatementPayment(activeSociety.id, {
@@ -144,13 +148,21 @@ export function StatementActions({
                   <Label htmlFor="paymentAmount">Montant *</Label>
                   <Input
                     id="paymentAmount"
-                    type="number"
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    aria-invalid={amountError ? true : undefined}
+                    aria-describedby={amountError ? "paymentAmount-error" : undefined}
                     value={paymentAmount}
                     onChange={(e) => setPaymentAmount(e.target.value)}
                     required
                     className="tabular-nums"
                   />
+                  {amountError && (
+                    <p id="paymentAmount-error" ref={amountErrorRef} tabIndex={-1} role="alert" className="text-xs text-destructive outline-none">
+                      {amountError}
+                    </p>
+                  )}
                   <p className="text-xs text-muted-foreground">
                     Reste dû : {((totalAmount - paidAmount).toFixed(2))} EUR
                   </p>

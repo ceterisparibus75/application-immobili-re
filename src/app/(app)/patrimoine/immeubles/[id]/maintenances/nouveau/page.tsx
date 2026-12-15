@@ -17,6 +17,8 @@ import {
 import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 export default function NouvelleMaintenancePage() {
   const router = useRouter();
@@ -24,6 +26,9 @@ export default function NouvelleMaintenancePage() {
   const { activeSociety } = useSociety();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -33,10 +38,19 @@ export default function NouvelleMaintenancePage() {
     }
 
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const costError = checkNumberField({ id: "cost", label: "Montant TTC", value: data.cost ?? "", min: 0 });
+    if (costError) {
+      setError(costError.message);
+      setErrorField(costError.id);
+      return;
+    }
+    setIsLoading(true);
 
     const result = await createMaintenance(activeSociety.id, {
       buildingId: params.id,
@@ -44,7 +58,7 @@ export default function NouvelleMaintenancePage() {
       description: data.description,
       scheduledAt: data.scheduledAt || null,
       completedAt: data.completedAt || null,
-      cost: data.cost ? parseFloat(data.cost) : undefined,
+      cost: numberOrNull(data.cost ?? "") ?? undefined,
       isPaid: data.isPaid === "on",
       notes: data.notes,
       nature:
@@ -80,7 +94,7 @@ export default function NouvelleMaintenancePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -161,10 +175,11 @@ export default function NouvelleMaintenancePage() {
                 <Input
                   id="cost"
                   name="cost"
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "cost" || undefined}
+                  placeholder="0,00"
                 />
               </div>
               <div className="flex items-end pb-1">
