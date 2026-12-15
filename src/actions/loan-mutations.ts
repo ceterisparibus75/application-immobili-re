@@ -3,6 +3,7 @@
 import { isSocietyStoragePath } from "@/lib/society-storage-path";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { assertBuildingInSociety } from "@/lib/society-ownership";
@@ -18,8 +19,67 @@ import {
   budgetLineSchema,
   addMovementSchema,
   generateAmortizationTable,
+  addMonthsClamped,
+  planAmortizationRegeneration,
+  regenerationRefusedMessage,
   type AmortizationInput,
 } from "@/actions/loan-shared";
+
+/** Régénération refusée : des échéances payées ou rapprochées changeraient. */
+class LoanRegenerationRefusedError extends Error {
+  constructor(readonly blockedCount: number) {
+    super(regenerationRefusedMessage(blockedCount));
+  }
+}
+
+/** Échéancier régénéré vide ou incomplet : la transaction est annulée. */
+class EmptyScheduleError extends Error {
+  constructor() {
+    super("L'échéancier régénéré est vide : modification annulée, l'échéancier existant est conservé.");
+  }
+}
+
+type TxClient = Prisma.TransactionClient;
+
+/**
+ * Remplace l'échéancier d'un emprunt dans la transaction fournie.
+ * - Le paiement et le rapprochement ne sont repris que pour une échéance
+ *   strictement inchangée (même date civile, mêmes montants au centime).
+ * - Toute échéance payée ou rapprochée qui changerait fait refuser l'opération
+ *   (LoanRegenerationRefusedError) : rien n'est modifié.
+ * - Un échéancier ne peut jamais rester vide (EmptyScheduleError).
+ */
+async function replaceAmortizationSchedule(
+  tx: TxClient,
+  loanId: string,
+  input: AmortizationInput,
+): Promise<number> {
+  const existingLines = await tx.loanAmortizationLine.findMany({
+    where: { loanId },
+    select: {
+      period: true, dueDate: true,
+      principalPayment: true, interestPayment: true, insurancePayment: true, totalPayment: true,
+      isPaid: true, paidAt: true,
+      principalPaidAt: true, interestPaidAt: true, insurancePaidAt: true,
+      principalBankTransactionId: true, interestBankTransactionId: true, insuranceBankTransactionId: true,
+    },
+  });
+
+  const newLines = generateAmortizationTable(input);
+  if (newLines.length === 0) throw new EmptyScheduleError();
+
+  const plan = planAmortizationRegeneration(existingLines, newLines);
+  if (plan.blockedPeriods.length > 0) {
+    throw new LoanRegenerationRefusedError(plan.blockedPeriods.length);
+  }
+
+  await tx.loanAmortizationLine.deleteMany({ where: { loanId } });
+  const created = await tx.loanAmortizationLine.createMany({
+    data: plan.rows.map((row) => ({ ...row, loanId })),
+  });
+  if (!created || created.count !== newLines.length) throw new EmptyScheduleError();
+  return newLines.length;
+}
 
 /** Retourne un message d'erreur si l'immeuble n'appartient pas à la société. */
 async function checkLoanBuilding(societyId: string, buildingId: string | null | undefined): Promise<string | null> {
@@ -57,8 +117,7 @@ export async function createLoanFromPdf(
     }
 
     const startDate = new Date(d.startDate);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + d.durationMonths);
+    const endDate = addMonthsClamped(startDate, d.durationMonths);
 
     // Convertir le tableau extrait du PDF en lignes d'amortissement
     const amortLines = d.schedule.map((line) => ({
@@ -146,8 +205,7 @@ export async function createLoan(societyId: string, data: unknown) {
     const ownershipError = await checkLoanBuilding(societyId, d.buildingId);
     if (ownershipError) return { error: ownershipError };
     const startDate = new Date(d.startDate);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + d.durationMonths);
+    const endDate = addMonthsClamped(startDate, d.durationMonths);
 
   // Générer le tableau d'amortissement (vide pour COMPTE_COURANT)
   const amortLines = generateAmortizationTable({
@@ -355,8 +413,7 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
 
     const d = parsed.data;
     const startDate = new Date(d.startDate);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + d.durationMonths);
+    const endDate = addMonthsClamped(startDate, d.durationMonths);
 
     const isCC = existing.loanType === "COMPTE_COURANT";
     const needsRegen = !isCC && (
@@ -367,52 +424,35 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
       startDate.getTime() !== new Date(existing.startDate).getTime()
     );
 
-    await prisma.loan.update({
-      where: { id: loanId },
-      data: {
-        label: d.label,
-        lender: d.lender,
-        amount: d.amount,
-        interestRate: d.interestRate,
-        insuranceRate: d.insuranceRate,
-        durationMonths: d.durationMonths,
-        startDate,
-        endDate,
-        purchaseValue: d.purchaseValue ?? null,
-        notes: d.notes ?? null,
-        partnerName: d.partnerName ?? null,
-        partnerShare: d.partnerShare ?? null,
-        maxAmount: d.maxAmount ?? null,
-        conventionDate: d.conventionDate ? new Date(d.conventionDate) : null,
-        nominalValue: d.nominalValue ?? null,
-        bondCount: d.bondCount ?? null,
-        couponFrequency: d.couponFrequency ?? null,
-        issuePrice: d.issuePrice ?? null,
-      },
-    });
-
-    let linesCount: number | null = null;
-
-    if (needsRegen) {
-      const existingLines = await prisma.loanAmortizationLine.findMany({
-        where: { loanId },
-        select: {
-          period: true, isPaid: true, paidAt: true,
-          principalPaidAt: true, interestPaidAt: true, insurancePaidAt: true,
-          principalBankTransactionId: true, interestBankTransactionId: true, insuranceBankTransactionId: true,
+    // Mise à jour de l'emprunt et remplacement de l'échéancier : une seule
+    // transaction. Un échec de création annule tout (l'ancien échéancier reste).
+    const linesCount = await prisma.$transaction(async (tx) => {
+      await tx.loan.update({
+        where: { id: loanId },
+        data: {
+          label: d.label,
+          lender: d.lender,
+          amount: d.amount,
+          interestRate: d.interestRate,
+          insuranceRate: d.insuranceRate,
+          durationMonths: d.durationMonths,
+          startDate,
+          endDate,
+          purchaseValue: d.purchaseValue ?? null,
+          notes: d.notes ?? null,
+          partnerName: d.partnerName ?? null,
+          partnerShare: d.partnerShare ?? null,
+          maxAmount: d.maxAmount ?? null,
+          conventionDate: d.conventionDate ? new Date(d.conventionDate) : null,
+          nominalValue: d.nominalValue ?? null,
+          bondCount: d.bondCount ?? null,
+          couponFrequency: d.couponFrequency ?? null,
+          issuePrice: d.issuePrice ?? null,
         },
       });
 
-      const paidMap = new Map<number, typeof existingLines[number]>();
-      for (const line of existingLines) {
-        if (line.isPaid || line.principalPaidAt || line.interestPaidAt || line.insurancePaidAt) {
-          paidMap.set(line.period, line);
-        }
-      }
-
-      await prisma.loanAmortizationLine.deleteMany({ where: { loanId } });
-
-      const newLines = generateAmortizationTable({
+      if (!needsRegen) return null;
+      return replaceAmortizationSchedule(tx, loanId, {
         amount: d.amount,
         annualRate: d.interestRate,
         annualInsuranceRate: d.insuranceRate,
@@ -420,33 +460,7 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
         startDate,
         loanType: existing.loanType as AmortizationInput["loanType"],
       });
-
-      await prisma.loanAmortizationLine.createMany({
-        data: newLines.map((line) => {
-          const paid = paidMap.get(line.period);
-          return {
-            loanId,
-            period: line.period,
-            dueDate: line.dueDate,
-            principalPayment: line.principalPayment,
-            interestPayment: line.interestPayment,
-            insurancePayment: line.insurancePayment,
-            totalPayment: line.totalPayment,
-            remainingBalance: line.remainingBalance,
-            isPaid: paid?.isPaid ?? false,
-            paidAt: paid?.paidAt ?? null,
-            principalPaidAt: paid?.principalPaidAt ?? null,
-            interestPaidAt: paid?.interestPaidAt ?? null,
-            insurancePaidAt: paid?.insurancePaidAt ?? null,
-            principalBankTransactionId: paid?.principalBankTransactionId ?? null,
-            interestBankTransactionId: paid?.interestBankTransactionId ?? null,
-            insuranceBankTransactionId: paid?.insuranceBankTransactionId ?? null,
-          };
-        }),
-      });
-
-      linesCount = newLines.length;
-    }
+    });
 
     await createAuditLog({
       societyId,
@@ -463,6 +477,9 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    if (error instanceof LoanRegenerationRefusedError || error instanceof EmptyScheduleError) {
+      return { error: error.message };
+    }
     console.error("[updateLoan]", error);
     return { error: "Erreur lors de la mise à jour" };
   }
@@ -512,86 +529,18 @@ export async function regenerateAmortizationTable(societyId: string, loanId: str
   });
   if (!loan) return { error: "Emprunt introuvable" };
 
-  // Récupérer les lignes payées pour préserver leur statut
-  const paidLinesByPeriod = new Map<
-    number,
-    {
-      isPaid: boolean;
-      paidAt: Date | null;
-      principalPaidAt: Date | null;
-      interestPaidAt: Date | null;
-      insurancePaidAt: Date | null;
-      principalBankTransactionId: string | null;
-      interestBankTransactionId: string | null;
-      insuranceBankTransactionId: string | null;
-    }
-  >();
-  const existingLines = await prisma.loanAmortizationLine.findMany({
-    where: { loanId },
-    select: {
-      period: true,
-      isPaid: true,
-      paidAt: true,
-      principalPaidAt: true,
-      interestPaidAt: true,
-      insurancePaidAt: true,
-      principalBankTransactionId: true,
-      interestBankTransactionId: true,
-      insuranceBankTransactionId: true,
-    },
-  });
-  for (const line of existingLines) {
-    if (line.isPaid || line.principalPaidAt || line.interestPaidAt || line.insurancePaidAt) {
-      paidLinesByPeriod.set(line.period, {
-        isPaid: line.isPaid,
-        paidAt: line.paidAt,
-        principalPaidAt: line.principalPaidAt,
-        interestPaidAt: line.interestPaidAt,
-        insurancePaidAt: line.insurancePaidAt,
-        principalBankTransactionId: line.principalBankTransactionId,
-        interestBankTransactionId: line.interestBankTransactionId,
-        insuranceBankTransactionId: line.insuranceBankTransactionId,
-      });
-    }
-  }
-
-  // Supprimer les anciennes lignes
-  await prisma.loanAmortizationLine.deleteMany({ where: { loanId } });
-
-  // Régénérer avec la formule corrigée
-  const newLines = generateAmortizationTable({
-    amount: loan.amount,
-    annualRate: loan.interestRate,
-    annualInsuranceRate: loan.insuranceRate,
-    durationMonths: loan.durationMonths,
-    startDate: new Date(loan.startDate),
-    loanType: loan.loanType as AmortizationInput["loanType"],
-  });
-
-  // Créer les nouvelles lignes en restaurant le statut payé
-  await prisma.loanAmortizationLine.createMany({
-    data: newLines.map((line) => {
-      const paid = paidLinesByPeriod.get(line.period);
-      return {
-        loanId,
-        period: line.period,
-        dueDate: line.dueDate,
-        principalPayment: line.principalPayment,
-        interestPayment: line.interestPayment,
-        insurancePayment: line.insurancePayment,
-        totalPayment: line.totalPayment,
-        remainingBalance: line.remainingBalance,
-        isPaid: paid?.isPaid ?? false,
-        paidAt: paid?.paidAt ?? null,
-        principalPaidAt: paid?.principalPaidAt ?? null,
-        interestPaidAt: paid?.interestPaidAt ?? null,
-        insurancePaidAt: paid?.insurancePaidAt ?? null,
-        principalBankTransactionId: paid?.principalBankTransactionId ?? null,
-        interestBankTransactionId: paid?.interestBankTransactionId ?? null,
-        insuranceBankTransactionId: paid?.insuranceBankTransactionId ?? null,
-      };
+  // Échéancier remplacé dans une transaction ; paiements repris seulement
+  // pour les échéances inchangées, refus si une échéance payée changerait.
+  const linesCount = await prisma.$transaction((tx) =>
+    replaceAmortizationSchedule(tx, loanId, {
+      amount: loan.amount,
+      annualRate: loan.interestRate,
+      annualInsuranceRate: loan.insuranceRate,
+      durationMonths: loan.durationMonths,
+      startDate: new Date(loan.startDate),
+      loanType: loan.loanType as AmortizationInput["loanType"],
     }),
-  });
+  );
 
     await createAuditLog({
       societyId,
@@ -599,14 +548,17 @@ export async function regenerateAmortizationTable(societyId: string, loanId: str
       action: "UPDATE",
       entity: "Loan",
       entityId: loanId,
-      details: { action: "regenerate_amortization", linesCount: newLines.length },
+      details: { action: "regenerate_amortization", linesCount },
     });
 
     revalidatePath(`/emprunts/${loanId}`);
-    return { success: true, data: { linesCount: newLines.length } };
+    return { success: true, data: { linesCount } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    if (error instanceof LoanRegenerationRefusedError || error instanceof EmptyScheduleError) {
+      return { error: error.message };
+    }
     throw error;
   }
 }

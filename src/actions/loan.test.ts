@@ -503,10 +503,12 @@ describe("regenerateAmortizationTable", () => {
     prismaMock.loan.findFirst.mockResolvedValue(loan as never)
 
     // Existing lines: period 1 is paid, period 2 and 3 are not
+    // Lignes en base identiques à la régénération (mêmes dates, mêmes montants)
+    const base = { principalPayment: 4000, interestPayment: 0, insurancePayment: 0, totalPayment: 4000 }
     prismaMock.loanAmortizationLine.findMany.mockResolvedValue([
-      { period: 1, isPaid: true, paidAt: new Date("2025-02-01") },
-      { period: 2, isPaid: false, paidAt: null },
-      { period: 3, isPaid: false, paidAt: null },
+      { ...base, period: 1, dueDate: new Date("2025-02-01"), isPaid: true, paidAt: new Date("2025-02-01") },
+      { ...base, period: 2, dueDate: new Date("2025-03-01"), isPaid: false, paidAt: null },
+      { ...base, period: 3, dueDate: new Date("2025-04-01"), isPaid: false, paidAt: null },
     ] as never)
     prismaMock.loanAmortizationLine.deleteMany.mockResolvedValue({ count: 3 } as never)
     prismaMock.loanAmortizationLine.createMany.mockResolvedValue({ count: 3 } as never)
@@ -1153,5 +1155,206 @@ describe("emprunts — cloisonnement (anti-IDOR)", () => {
     })
     expect(r).toEqual({ error: "Fichier PDF invalide" })
     expect(prismaMock.loan.create).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit du 15/12/2026 — anomalies A21 à A24 du module des emprunts
+// ---------------------------------------------------------------------------
+import { mockDeep } from "vitest-mock-extended"
+import type { PrismaClient } from "@/generated/prisma/client"
+import { generateAmortizationTable, addMonthsClamped } from "@/actions/loan-shared"
+
+const cents = (n: number) => Math.round(n * 100)
+const ymd = (d: Date) => d.toISOString().slice(0, 10)
+
+/** Client de transaction distinct du client principal : rien ne doit passer hors transaction. */
+function useSeparateTransactionClient() {
+  const tx = mockDeep<PrismaClient>()
+  prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never)
+  return tx
+}
+
+const editLoanExisting = {
+  id: "loan-a21",
+  amount: 12000,
+  interestRate: 3,
+  insuranceRate: 0,
+  durationMonths: 12,
+  startDate: new Date("2026-02-03"),
+  loanType: "AMORTISSABLE",
+  label: "Prêt travaux",
+}
+
+const editLoanInput = {
+  label: "Prêt travaux",
+  lender: "Banque",
+  amount: 24000,
+  interestRate: 3,
+  insuranceRate: 0,
+  durationMonths: 12,
+  startDate: "2026-04-15",
+}
+
+/** Lignes existantes telles qu'en base, la 1re échéance payée et rapprochée. */
+function existingRows(paidFirst: boolean) {
+  return generateAmortizationTable({
+    amount: 12000, annualRate: 3, annualInsuranceRate: 0, durationMonths: 12,
+    startDate: new Date("2026-02-03"), loanType: "AMORTISSABLE",
+  }).map((l) => ({
+    ...l,
+    isPaid: paidFirst && l.period === 1,
+    paidAt: paidFirst && l.period === 1 ? new Date("2026-03-03") : null,
+    principalPaidAt: paidFirst && l.period === 1 ? new Date("2026-03-03") : null,
+    interestPaidAt: paidFirst && l.period === 1 ? new Date("2026-03-03") : null,
+    insurancePaidAt: null,
+    principalBankTransactionId: paidFirst && l.period === 1 ? "tx-banque-1" : null,
+    interestBankTransactionId: paidFirst && l.period === 1 ? "tx-banque-1" : null,
+    insuranceBankTransactionId: null,
+  }))
+}
+
+describe("A21 — régénération : paiement repris seulement si l'échéance est inchangée", () => {
+  it("refuse de déplacer une échéance payée et rapprochée (12 000 € → 24 000 €, 03/03 → 15/05)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
+    const tx = useSeparateTransactionClient()
+    tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(true) as never)
+    tx.loanAmortizationLine.createMany.mockResolvedValue({ count: 12 } as never)
+
+    const { updateLoan } = await importActions()
+    const r = await updateLoan("society-1", "loan-a21", editLoanInput)
+
+    expect(r.error).toContain("1 échéance déjà payée ou rapprochée")
+    // Aucune ligne recréée : la transaction bancaire reste attachée à l'échéance d'origine.
+    expect(tx.loanAmortizationLine.deleteMany).not.toHaveBeenCalled()
+    expect(tx.loanAmortizationLine.createMany).not.toHaveBeenCalled()
+  })
+
+  it("régénère librement un échéancier sans échéance payée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
+    const tx = useSeparateTransactionClient()
+    tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
+    tx.loanAmortizationLine.createMany.mockResolvedValue({ count: 12 } as never)
+
+    const { updateLoan } = await importActions()
+    const r = await updateLoan("society-1", "loan-a21", editLoanInput)
+    expect(r.success).toBe(true)
+    const rows = (tx.loanAmortizationLine.createMany.mock.calls[0][0] as { data: Array<{ isPaid: boolean; principalBankTransactionId: string | null }> }).data
+    expect(rows.every((row) => !row.isPaid && row.principalBankTransactionId === null)).toBe(true)
+  })
+
+  it("reprend le rapprochement quand la régénération laisse l'échéance identique", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
+    const tx = useSeparateTransactionClient()
+    tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(true) as never)
+    tx.loanAmortizationLine.createMany.mockResolvedValue({ count: 12 } as never)
+
+    const { regenerateAmortizationTable } = await importActions()
+    const r = await regenerateAmortizationTable("society-1", "loan-a21")
+    expect(r.success).toBe(true)
+    const rows = (tx.loanAmortizationLine.createMany.mock.calls[0][0] as { data: Array<{ period: number; isPaid: boolean; principalBankTransactionId: string | null }> }).data
+    expect(rows[0]).toMatchObject({ period: 1, isPaid: true, principalBankTransactionId: "tx-banque-1" })
+    expect(rows[1].isPaid).toBe(false)
+  })
+})
+
+describe("A22 — modification d'emprunt atomique", () => {
+  it("met à jour l'emprunt et remplace l'échéancier dans une seule transaction", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
+    const tx = useSeparateTransactionClient()
+    tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
+    tx.loanAmortizationLine.createMany.mockResolvedValue({ count: 12 } as never)
+
+    const { updateLoan } = await importActions()
+    const r = await updateLoan("society-1", "loan-a21", editLoanInput)
+
+    expect(r.success).toBe(true)
+    expect(r.data).toEqual({ regenerated: true, linesCount: 12 })
+    expect(tx.loan.update).toHaveBeenCalledTimes(1)
+    expect(tx.loanAmortizationLine.deleteMany).toHaveBeenCalledWith({ where: { loanId: "loan-a21" } })
+    expect(prismaMock.loan.update).not.toHaveBeenCalled()
+    expect(prismaMock.loanAmortizationLine.deleteMany).not.toHaveBeenCalled()
+    expect(prismaMock.loanAmortizationLine.createMany).not.toHaveBeenCalled()
+  })
+
+  it("si la création des échéances échoue, l'erreur annule la transaction", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
+    const tx = useSeparateTransactionClient()
+    tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
+    tx.loanAmortizationLine.createMany.mockRejectedValue(new Error("connexion perdue"))
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const { updateLoan } = await importActions()
+    const r = await updateLoan("society-1", "loan-a21", editLoanInput)
+
+    expect(r.error).toBe("Erreur lors de la mise à jour")
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
+    expect(prismaMock.loanAmortizationLine.deleteMany).not.toHaveBeenCalled()
+    consoleSpy.mockRestore()
+  })
+
+  it("refuse un échéancier régénéré vide (garde : jamais 0 échéance)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
+    const tx = useSeparateTransactionClient()
+    tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
+    tx.loanAmortizationLine.createMany.mockResolvedValue({ count: 0 } as never)
+
+    const { updateLoan } = await importActions()
+    const r = await updateLoan("society-1", "loan-a21", editLoanInput)
+
+    expect(r.error).toContain("L'échéancier régénéré est vide")
+  })
+})
+
+describe("A23 — échéances mensuelles bornées au dernier jour du mois", () => {
+  it("un emprunt démarrant le 31/01/2026 échoit les 28/02, 31/03, 30/04, 31/05", () => {
+    const lines = generateAmortizationTable({
+      amount: 12000, annualRate: 3, annualInsuranceRate: 0, durationMonths: 4,
+      startDate: new Date("2026-01-31"), loanType: "AMORTISSABLE",
+    })
+    expect(lines.map((l) => ymd(l.dueDate))).toEqual(["2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"])
+  })
+
+  it("année bissextile, in fine et bullet suivent la même règle sans dérive", () => {
+    expect(ymd(addMonthsClamped(new Date("2028-01-31"), 1))).toBe("2028-02-29")
+    expect(ymd(addMonthsClamped(new Date("2026-01-31"), 13))).toBe("2027-02-28")
+    const inFine = generateAmortizationTable({
+      amount: 10000, annualRate: 3, annualInsuranceRate: 0, durationMonths: 3,
+      startDate: new Date("2026-01-30"), loanType: "IN_FINE",
+    })
+    expect(inFine.map((l) => ymd(l.dueDate))).toEqual(["2026-02-28", "2026-03-30", "2026-04-30"])
+    const bullet = generateAmortizationTable({
+      amount: 10000, annualRate: 3, annualInsuranceRate: 0, durationMonths: 1,
+      startDate: new Date("2026-01-31"), loanType: "BULLET",
+    })
+    expect(ymd(bullet[0].dueDate)).toBe("2026-02-28")
+  })
+})
+
+describe("A24 — arrondis au centime de l'échéancier", () => {
+  const lines = generateAmortizationTable({
+    amount: 200000, annualRate: 3.5, annualInsuranceRate: 0.25, durationMonths: 240,
+    startDate: new Date("2026-01-15"), loanType: "AMORTISSABLE",
+  })
+
+  it("200 000 € sur 20 ans à 3,5 % : le capital remboursé totalise exactement 200 000,00 €", () => {
+    expect(lines).toHaveLength(240)
+    expect(lines.reduce((s, l) => s + cents(l.principalPayment), 0)).toBe(20000000)
+    expect(lines[239].remainingBalance).toBe(0)
+  })
+
+  it("chaque échéance : total = capital + intérêts + assurance, au centime", () => {
+    for (const l of lines) {
+      expect(cents(l.totalPayment)).toBe(cents(l.principalPayment) + cents(l.interestPayment) + cents(l.insurancePayment))
+      for (const v of [l.principalPayment, l.interestPayment, l.insurancePayment, l.totalPayment, l.remainingBalance]) {
+        expect(Math.abs(v * 100 - Math.round(v * 100))).toBeLessThan(1e-6)
+      }
+    }
   })
 })
