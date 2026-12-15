@@ -63,7 +63,7 @@ import {
 import { env } from "@/lib/env";
 import { createAuditLog } from "@/lib/audit";
 import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
-import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits";
+import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
 
 const SOCIETY_ID = "society-1";
 const BUILDING_ID = "cbuilding01";
@@ -602,7 +602,9 @@ describe("importEntities — lots", () => {
 
   it("résout l'immeuble par nom pour importer des lots sans identifiant technique", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.building.findMany.mockResolvedValue([
+      { id: BUILDING_ID, city: "Paris", postalCode: "75016", addressLine1: "1 avenue Victor Hugo" },
+    ] as never);
 
     const r = await importEntities(SOCIETY_ID, "lots", [{
       "Numéro lot": "C3",
@@ -613,7 +615,7 @@ describe("importEntities — lots", () => {
 
     expect(r.success).toBe(true);
     expect(r.data?.imported).toBe(1);
-    expect(prismaMock.building.findFirst).toHaveBeenCalledWith(
+    expect(prismaMock.building.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           societyId: SOCIETY_ID,
@@ -1163,11 +1165,11 @@ describe("importEntities — subscription et lot limit", () => {
     expect(r).toEqual({ success: false, error: "Abonnement expire" });
   });
 
-  it("erreur si limite de lots atteinte (ligne 598)", async () => {
+  it("erreur si limite de lots atteinte avant l'import", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    vi.mocked(checkLotLimit).mockResolvedValueOnce({ allowed: false, message: "Limite atteinte" } as never);
+    vi.mocked(getLotQuota).mockResolvedValueOnce({ limited: true, maxLots: 20, planName: "Starter", used: 20, remaining: 0 });
     const r = await importEntities(SOCIETY_ID, "lots", [{ reference: "A1", type: "BUREAUX", surface: "50", buildingId: BUILDING_ID }]);
-    expect(r).toEqual({ success: false, error: "Limite atteinte" });
+    expect(r).toEqual({ success: false, error: "Plafond de 20 lots du plan Starter atteint : aucun lot importé. Passez au plan supérieur." });
   });
 });
 

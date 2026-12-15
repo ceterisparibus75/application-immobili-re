@@ -181,6 +181,10 @@ export default function EmpruntsPage() {
             <p>Lors de la création ou modification de l'emprunt, sélectionnez l'immeuble concerné dans le champ dédié. Le ratio LTV sera alors calculé automatiquement.</p>
           </div>
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Comment est calculé le solde d'un compte courant d'associé ?</p>
+            <p>Le solde est la somme des mouvements : apports et intérêts l'augmentent, retraits le diminuent. Les soldes sont recalculés dans l'ordre des dates à chaque ajout ou suppression, même pour un mouvement saisi après coup (un apport de février enregistré après un retrait de mars). Un retrait, une suppression ou une modification qui rendrait le solde négatif, même provisoirement à une date passée, est refusé avec la date et le montant en cause.</p>
+          </div>
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je ajouter une assurance emprunteur ?</p>
             <p>Oui, renseignez le montant mensuel d'assurance lors de la création de l'emprunt. Il sera inclus dans les échéances du tableau d'amortissement.</p>
           </div>

@@ -74,7 +74,7 @@ export default function ImportPage() {
   const expectedColumns: Record<ImportEntityType, string[]> = {
     tenants: ["Type", "Nom", "Prénom", "Raison sociale", "Email", "Téléphone", "SIRET"],
     buildings: ["Nom", "Adresse", "Code postal", "Ville", "Type"],
-    lots: ["Numéro lot", "Type lot", "Surface m²", "Étage", "Immeuble"],
+    lots: ["Numéro lot", "Type lot", "Surface m²", "Étage", "Immeuble", "Ville immeuble", "Code postal immeuble", "Adresse immeuble"],
     contacts: ["Type", "Nom", "Société", "Spécialité", "Email", "Téléphone"],
   };
 
@@ -93,6 +93,8 @@ export default function ImportPage() {
     lots: [
       "Type lot : LOCAL_COMMERCIAL, BUREAUX, LOCAL_ACTIVITE, RESERVE, PARKING, CAVE, TERRASSE, ENTREPOT ou APPARTEMENT.",
       "Renseignez le nom exact de l'immeuble déjà importé dans la colonne Immeuble.",
+      "Si plusieurs immeubles portent le même nom, la ligne est refusée : précisez la colonne Ville immeuble, Code postal immeuble ou Adresse immeuble (ou ID immeuble). Ces colonnes sont facultatives sinon.",
+      "Les lots au-delà du plafond de votre plan ne sont pas importés : les lignes concernées sont signalées.",
     ],
   };
 
@@ -118,7 +120,9 @@ export default function ImportPage() {
       "reference", "ref", "numero", "numerolot", "lot", "type", "typelot", "surface",
       "surfacem2", "m2", "area", "etage", "floor", "buildingid", "immeubleid",
       "idimmeuble", "building", "buildingname", "immeuble", "nomimmeuble", "batiment",
-      "nombatiment",
+      "nombatiment", "villeimmeuble", "immeubleville", "buildingcity", "codepostalimmeuble",
+      "cpimmeuble", "immeublecodepostal", "buildingpostalcode", "adresseimmeuble",
+      "immeubleadresse", "buildingaddress",
     ],
   };
 
@@ -147,8 +151,8 @@ export default function ImportPage() {
       ["Immeuble Haussmann", "12 boulevard Haussmann", "75008", "Paris", "BUREAU"],
     ],
     lots: [
-      ["Numéro lot", "Type lot", "Surface m²", "Étage", "Immeuble"],
-      ["A1", "BUREAUX", "50", "2", "Immeuble Haussmann"],
+      ["Numéro lot", "Type lot", "Surface m²", "Étage", "Immeuble", "Ville immeuble", "Code postal immeuble", "Adresse immeuble"],
+      ["A1", "BUREAUX", "50", "2", "Immeuble Haussmann", "Paris", "75008", "12 boulevard Haussmann"],
     ],
     contacts: [
       ["Type", "Nom", "Société", "Spécialité", "Email", "Téléphone"],
@@ -445,6 +449,11 @@ export default function ImportPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {result.notice && (
+              <p role="alert" className="rounded-md border border-warning-border bg-warning-soft px-4 py-2 text-sm">
+                {result.notice}
+              </p>
+            )}
             <div className="flex gap-4">
               <div className="rounded-md bg-success-soft px-4 py-2">
                 <p className="text-2xl font-bold text-success">
