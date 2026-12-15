@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { DoorOpen, Loader2, Trash2, AlertTriangle, CalendarClock, Wallet } from "lucide-react";
@@ -16,6 +16,7 @@ import {
   canReduceNotice,
   computeDepositRefundDueDate,
   computeNotice,
+  LEASE_EXIT_HASH,
   REDUCED_NOTICE_REASONS,
   type NoticeGivenBy,
   type ReducedNoticeReason,
@@ -116,6 +117,28 @@ export function LeaseExitPanel({
   const [exitDate, setExitDate] = useState(isoDay(summary.notice?.dueDate ?? null));
   const [inventoryConforms, setInventoryConforms] = useState(true);
   const [createFinalInvoice, setCreateFinalInvoice] = useState(true);
+
+  // « Résilier le bail » (carte Situation actuelle, lien #resilier) ouvre la
+  // sortie du locataire : aucune résiliation sans prorata ni dépôt de garantie.
+  useEffect(() => {
+    if (terminated) return;
+    function openFromHash() {
+      if (window.location.hash !== `#${LEASE_EXIT_HASH}`) return;
+      setExitOpen(true);
+      document.getElementById("sortie-du-locataire")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+  }, [terminated]);
+
+  function onExitOpenChange(open: boolean) {
+    setExitOpen(open);
+    // Retire l'ancre pour qu'un nouveau clic sur « Résilier le bail » rouvre la fenêtre.
+    if (!open && window.location.hash === `#${LEASE_EXIT_HASH}`) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }
   const exitPreview = useMemo(() => {
     if (!exitDate) return null;
     const date = new Date(exitDate);
@@ -155,7 +178,7 @@ export function LeaseExitPanel({
   const s = summary.statement;
 
   return (
-    <Card>
+    <Card id="sortie-du-locataire" className="scroll-mt-24">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <DoorOpen className="h-4 w-4" />
@@ -298,7 +321,7 @@ export function LeaseExitPanel({
               </DialogContent>
             </Dialog>
 
-            <Dialog open={exitOpen} onOpenChange={setExitOpen}>
+            <Dialog open={exitOpen} onOpenChange={onExitOpenChange}>
               <DialogTrigger asChild>
                 <Button variant="destructive" size="sm" className="w-full">
                   <DoorOpen className="h-4 w-4" />
@@ -356,7 +379,7 @@ export function LeaseExitPanel({
                   )}
                 </div>
                 <DialogFooter>
-                  <Button variant="outline" onClick={() => setExitOpen(false)}>
+                  <Button variant="outline" onClick={() => onExitOpenChange(false)}>
                     Annuler
                   </Button>
                   <Button
@@ -367,7 +390,7 @@ export function LeaseExitPanel({
                         () => recordLeaseExit(societyId, { leaseId, exitDate, inventoryConforms, createFinalInvoice }),
                         "Sortie enregistrée : bail résilié",
                         (data) => {
-                          setExitOpen(false);
+                          onExitOpenChange(false);
                           for (const w of (data as { warnings?: string[] } | undefined)?.warnings ?? []) {
                             toast.warning(w, { duration: 12000 });
                           }

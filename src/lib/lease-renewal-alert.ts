@@ -1,0 +1,144 @@
+/**
+ * Alerte d'échéance / de renouvellement d'un bail (cron `lease-alerts`).
+ *
+ * Le terme pris en compte est celui de la période en cours, après reconduction
+ * tacite (`getLeaseTermStatus`, `lease-term.ts`). Les délais de congé sont ceux
+ * de `getNoticeRule` (`lease-exit.ts`) — loi du 6 juillet 1989 art. 15 (vide :
+ * bailleur 6 mois, locataire 3 mois) et 25-8 (meublé : 3 mois / 1 mois), code de
+ * commerce L145-4 et L145-9 (6 mois), loi du 23 décembre 1986 art. 57 A (6 mois).
+ *
+ * Règles de prudence (délai le plus long quand la loi ne fixe pas de préavis ou
+ * que le type de bail est ambigu) :
+ * - bail rural : congé au moins dix-huit mois avant l'expiration (art. L411-47
+ *   du code rural) — 18 mois retenus pour les deux parties ;
+ * - bail dérogatoire : pas de préavis légal, mais un bail commercial se forme si
+ *   le locataire reste en place plus d'un mois après le terme (L145-5) — 6 mois ;
+ * - autres baux sans préavis légal (contrat) : 6 mois ;
+ * - location saisonnière : pas d'alerte (durée < 90 jours, fin inhérente).
+ *
+ * L'alerte part un mois avant la date limite du congé le plus long
+ * (terme − délai − 1 mois), pour laisser le temps de le délivrer. Un bail
+ * commercial en tacite prolongation (durée indéterminée) n'a pas de terme :
+ * pas d'alerte. Fonctions pures ; `now` injectable.
+ */
+
+import { addMonthsUtc, getNoticeRule } from "@/lib/lease-exit";
+import { toUtcDay } from "@/lib/lease-exit-prorata";
+import { getLeaseTermStatus, type LeaseTermInput } from "@/lib/lease-term";
+
+/** Marge avant la date limite du congé, en mois. */
+export const RENEWAL_ALERT_MARGIN_MONTHS = 1;
+
+/** Délai par défaut (mois) quand la loi ne fixe pas de préavis. */
+const DEFAULT_NOTICE_MONTHS = 6;
+
+/** Délais imposés (bailleur, locataire), prioritaires sur `getNoticeRule`. */
+const NOTICE_OVERRIDES: Record<string, { landlord: number; tenant: number; basis: string }> = {
+  RURAL: { landlord: 18, tenant: 18, basis: "art. L411-47 du code rural et de la pêche maritime" },
+  DEROGATOIRE: {
+    landlord: 6,
+    tenant: 6,
+    basis: "délai de prudence ; art. L145-5 du code de commerce (bail commercial formé un mois après le terme)",
+  },
+};
+
+const NO_ALERT_TYPES: ReadonlySet<string> = new Set(["SAISONNIER"]);
+
+export type LeaseRenewalAlert = {
+  /** Terme de la période en cours. */
+  termEnd: Date;
+  /** Début de la fenêtre d'alerte (sert aussi à éviter les doublons). */
+  alertFrom: Date;
+  /** Délai de congé du bailleur (mois) ; null = le bailleur ne peut pas donner congé. */
+  landlordNoticeMonths: number | null;
+  /** Délai de congé du locataire (mois). */
+  tenantNoticeMonths: number | null;
+  /** Date limite du congé du bailleur pour le terme ; null si sans objet. */
+  landlordDeadline: Date | null;
+  basis: string;
+  /** Ce qui se passe au terme à défaut de congé. */
+  outcome: string;
+};
+
+function fmt(date: Date): string {
+  return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
+}
+
+function noticeMonths(leaseType: string): { landlord: number | null; tenant: number | null; basis: string } {
+  const override = NOTICE_OVERRIDES[leaseType];
+  if (override) return override;
+  const landlord = getNoticeRule(leaseType, "BAILLEUR");
+  const tenant = getNoticeRule(leaseType, "LOCATAIRE");
+  // Préavis « 0 » = pas de préavis légal (contrat) : délai de prudence.
+  if (landlord.months === 0 && tenant.months === 0) {
+    return { landlord: DEFAULT_NOTICE_MONTHS, tenant: DEFAULT_NOTICE_MONTHS, basis: "délai de prudence (stipulations du contrat)" };
+  }
+  const basis = landlord.basis === tenant.basis ? landlord.basis : `${landlord.basis} ; ${tenant.basis}`;
+  return { landlord: landlord.months, tenant: tenant.months, basis };
+}
+
+function outcomeAtTerm(lease: LeaseTermInput, termEnd: Date): string {
+  if (lease.leaseType === "DEROGATOIRE") {
+    return "Si le locataire reste en place plus d'un mois après le terme, un bail commercial se forme (art. L145-5 du code de commerce).";
+  }
+  const dayAfter = new Date(termEnd.getTime() + 24 * 60 * 60 * 1000);
+  const next = getLeaseTermStatus({ ...lease, endDate: termEnd, exitDate: null }, dayAfter);
+  if (next.regime === "RECONDUCTION") return "À défaut de congé, le bail sera reconduit tacitement.";
+  if (next.regime === "PROLONGATION") {
+    return "À défaut de congé ou de demande de renouvellement, le bail se prolongera tacitement pour une durée indéterminée (art. L145-9 du code de commerce).";
+  }
+  return "Le bail prendra fin à son terme : préparez la sortie du locataire ou un nouveau bail.";
+}
+
+/** Alerte d'échéance à émettre aujourd'hui, ou null. */
+export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date()): LeaseRenewalAlert | null {
+  if (NO_ALERT_TYPES.has(lease.leaseType)) return null;
+  const term = getLeaseTermStatus(lease, now);
+  if (!term.isRunning || !term.currentTermEnd) return null;
+
+  // Jour civil le plus proche : `lease-term` calcule les reconductions en heure
+  // locale, ce qui peut décaler une date stockée à minuit UTC de quelques heures
+  // (changement d'heure).
+  const termEnd = toUtcDay(new Date(term.currentTermEnd.getTime() + 12 * 60 * 60 * 1000));
+  const today = toUtcDay(now);
+  if (termEnd.getTime() < today.getTime()) return null; // terme dépassé (bail échu) : hors périmètre
+
+  const months = noticeMonths(lease.leaseType);
+  const longest = Math.max(months.landlord ?? 0, months.tenant ?? 0);
+  const alertFrom = addMonthsUtc(termEnd, -(longest + RENEWAL_ALERT_MARGIN_MONTHS));
+  if (today.getTime() < alertFrom.getTime()) return null;
+
+  return {
+    termEnd,
+    alertFrom,
+    landlordNoticeMonths: months.landlord,
+    tenantNoticeMonths: months.tenant,
+    landlordDeadline: months.landlord ? addMonthsUtc(termEnd, -months.landlord) : null,
+    basis: months.basis,
+    outcome: outcomeAtTerm(lease, termEnd),
+  };
+}
+
+/** Texte de la notification. */
+export function formatLeaseRenewalAlert(
+  alert: LeaseRenewalAlert,
+  context: { tenantName: string; lotLabel: string },
+  now: Date = new Date(),
+): { title: string; message: string } {
+  const days = Math.round((alert.termEnd.getTime() - toUtcDay(now).getTime()) / (24 * 60 * 60 * 1000));
+  const parts = [`Le bail de ${context.tenantName} (${context.lotLabel}) arrive à échéance le ${fmt(alert.termEnd)}.`];
+  if (alert.landlordDeadline && alert.landlordNoticeMonths) {
+    const passed = alert.landlordDeadline.getTime() < toUtcDay(now).getTime();
+    parts.push(
+      `Congé du bailleur : ${alert.landlordNoticeMonths} mois avant le terme, soit au plus tard le ${fmt(alert.landlordDeadline)}${
+        passed ? " (date dépassée)" : ""
+      }.`,
+    );
+  } else {
+    parts.push("Le bailleur ne peut pas donner congé pour ce type de bail.");
+  }
+  if (alert.tenantNoticeMonths) parts.push(`Préavis du locataire : ${alert.tenantNoticeMonths} mois.`);
+  parts.push(`Base : ${alert.basis}.`);
+  parts.push(alert.outcome);
+  return { title: `Échéance du bail dans ${days} jour${days > 1 ? "s" : ""}`, message: parts.join(" ") };
+}

@@ -12,6 +12,17 @@ import { toUtcDay } from "@/lib/lease-exit-prorata";
 
 export type NoticeGivenBy = "LOCATAIRE" | "BAILLEUR";
 
+/**
+ * Refus d'une résiliation par simple changement de statut : un bail ne se
+ * résilie que par la sortie du locataire (prorata final, dépôt de garantie,
+ * solde de tout compte).
+ */
+export const LEASE_TERMINATION_VIA_EXIT_ERROR =
+  "Pour résilier le bail, utilisez « Résilier / Sortie du locataire » sur la fiche du bail : la dernière échéance est facturée au prorata et la restitution du dépôt de garantie est suivie jusqu'au solde de tout compte.";
+
+/** Ancre de la fiche bail qui ouvre la fenêtre de sortie du locataire. */
+export const LEASE_EXIT_HASH = "resilier";
+
 /** Motifs de préavis réduit à un mois (art. 15 I loi 1989). */
 export const REDUCED_NOTICE_REASONS = {
   ZONE_TENDUE: "Logement situé en zone tendue",
