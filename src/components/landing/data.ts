@@ -260,7 +260,7 @@ export const plans: Plan[] = [
       "Reporting propriétaire consolidé",
       "Support prioritaire",
     ],
-    highlighted: true,
+    highlighted: false,
   },
   {
     name: "Enterprise",
@@ -278,7 +278,8 @@ export const plans: Plan[] = [
       "Accès API & intégrations",
       "Support dédié",
     ],
-    highlighted: false,
+    // Offre mise en avant (décision du propriétaire du 15/12/2026 : priorité aux grands patrimoines multi-sociétés).
+    highlighted: true,
   },
 ];
 
