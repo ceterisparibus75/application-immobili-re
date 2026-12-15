@@ -31,6 +31,14 @@ const STATUS_LABEL: Record<Status, string> = {
   no: "Non disponible",
 };
 
+/** Colonnes comparées, dans l'ordre du tableau (libellés repris par les cartes mobiles). */
+const COLUMNS: { key: "mygestia" | "excel" | "landlordTool" | "proSuite"; label: string }[] = [
+  { key: "mygestia", label: "MyGestia" },
+  { key: "excel", label: "Tableur Excel" },
+  { key: "landlordTool", label: "Outil bailleur" },
+  { key: "proSuite", label: "Suite pro historique" },
+];
+
 /** Icône + libellé textuel (lu par les lecteurs d'écran et les moteurs : le tableau n'est pas vide). */
 function StatusIcon({ status }: { status: Status }) {
   return (
@@ -81,8 +89,33 @@ export function Comparison() {
           </p>
         </div>
 
-        <div className="relative overflow-x-auto rounded-xl border border-border/60 bg-white shadow-brand">
-          {/* Sur mobile : première colonne figée (sticky) et largeur minimale, le reste défile horizontalement. */}
+        {/* Mobile (< 640 px) : une carte par fonctionnalité, statuts écrits en clair (le tableau de 640 px
+            était tronqué dans un écran de 390 px, sans indice de défilement visible). */}
+        <ul className="space-y-3 sm:hidden" aria-label="Comparaison des fonctionnalités de MyGestia avec un tableur, un outil bailleur et une suite professionnelle historique">
+          {rows.map((row) => (
+            <li key={row.feature} className="rounded-xl border border-border/60 bg-white p-4 shadow-brand">
+              <p className="font-medium text-[var(--color-brand-deep)]">{row.feature}</p>
+              <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5">
+                {COLUMNS.map((col) => (
+                  <li key={col.key} className="flex items-center gap-2">
+                    <div className="shrink-0">
+                      <StatusGlyph status={row[col.key]} />
+                    </div>
+                    <div className="min-w-0 leading-tight">
+                      <span className={col.key === "mygestia" ? "block text-xs font-bold text-[var(--color-brand-deep)]" : "block text-xs font-semibold text-muted-foreground"}>
+                        {col.label}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">{STATUS_LABEL[row[col.key]]}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+
+        {/* À partir de 640 px : tableau comparatif (rendu de bureau inchangé). */}
+        <div className="relative hidden overflow-x-auto rounded-xl border border-border/60 bg-white shadow-brand sm:block">
           <table className="w-full min-w-[640px] text-sm">
             <caption className="sr-only">
               Comparaison des fonctionnalités de MyGestia avec un tableur, un outil bailleur et une suite professionnelle historique
@@ -141,9 +174,6 @@ export function Comparison() {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-right text-xs font-medium text-muted-foreground sm:hidden" aria-hidden="true">
-          Faites défiler &rarr;
-        </p>
 
         <div className="flex flex-wrap justify-center gap-6 mt-6 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">

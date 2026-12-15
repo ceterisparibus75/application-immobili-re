@@ -161,7 +161,7 @@ function ConfirmForm() {
 
       <form onSubmit={handleSubmit} className="space-y-5">
         {error && (
-          <div className="rounded-xl bg-destructive/8 border border-destructive/20 p-3 text-sm text-destructive text-center">
+          <div className="rounded-xl bg-danger-soft border border-danger-border p-3 text-sm text-danger text-center">
             {error}
           </div>
         )}
@@ -258,7 +258,7 @@ function ConfirmForm() {
             className="rounded-xl h-11"
           />
           {confirmPassword.length > 0 && !passwordChecks.match && (
-            <p className="text-xs text-destructive mt-1">Les mots de passe ne correspondent pas</p>
+            <p className="text-xs text-danger mt-1">Les mots de passe ne correspondent pas</p>
           )}
         </div>
 

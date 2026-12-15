@@ -85,7 +85,7 @@ export default function UtilisateursPage() {
                 { module: "Relances", sa: "LES", ad: "LES", ge: "LE", co: "LE", le: "L" },
                 { module: "Charges", sa: "LES", ad: "LES", ge: "LE", co: "L", le: "L" },
                 { module: "Documents", sa: "LES", ad: "LES", ge: "LE", co: "L", le: "L" },
-                { module: "Dashboard", sa: "L", ad: "L", ge: "L", co: "L", le: "L" },
+                { module: "Tableau de bord", sa: "L", ad: "L", ge: "L", co: "L", le: "L" },
                 { module: "Utilisateurs", sa: "LES", ad: "LES", ge: "\u2014", co: "\u2014", le: "\u2014" },
                 { module: "Paramètres", sa: "LES", ad: "LE", ge: "\u2014", co: "\u2014", le: "\u2014" },
               ].map((row) => (
@@ -171,7 +171,7 @@ export default function UtilisateursPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment supprimer un utilisateur ?</p>
-            <p>Rendez-vous dans Administration &gt; Utilisateurs, cliquez sur l'utilisateur concerné puis sur le bouton Supprimer. Ses données (logs d'audit, actions passées) restent dans le système pour la traçabilité.</p>
+            <p>Rendez-vous dans Administration &gt; Utilisateurs, cliquez sur l'utilisateur concerné puis sur le bouton Supprimer. Ses données (journal d'audit, actions passées) restent dans le système pour la traçabilité.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Un comptable externe peut-il accéder à l'application ?</p>

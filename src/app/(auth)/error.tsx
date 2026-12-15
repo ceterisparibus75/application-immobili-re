@@ -12,7 +12,7 @@ export default function AuthError({
 }) {
   return (
     <div className="text-center space-y-4">
-      <AlertTriangle className="h-10 w-10 text-destructive mx-auto" />
+      <AlertTriangle className="h-10 w-10 text-danger mx-auto" />
       <h2 className="text-lg font-semibold">Une erreur est survenue</h2>
       <p className="text-sm text-muted-foreground max-w-sm mx-auto">
         Impossible de charger cette page. Veuillez réessayer.

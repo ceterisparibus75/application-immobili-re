@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/card";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { completeTwoFactorLogin } from "@/actions/auth";
+import { LogoMyGestia } from "@/components/layout/logo-mygestia";
 
 export default function TwoFactorPage() {
   const router = useRouter();
@@ -45,14 +46,13 @@ export default function TwoFactorPage() {
   return (
     <>
       <div className="lg:hidden flex items-center justify-center gap-2 mb-8">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo-mygestia.svg" alt="MyGestia" className="h-9" width={140} height={36} />
+        <LogoMyGestia className="h-9" width={140} height={36} />
       </div>
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-primary" />
-            <CardTitle className="text-2xl">Verification 2FA</CardTitle>
+            <CardTitle className="text-2xl">Vérification en deux étapes</CardTitle>
           </div>
           <CardDescription>
             Entrez le code à 6 chiffres de votre application d&rsquo;authentification
@@ -61,7 +61,7 @@ export default function TwoFactorPage() {
         <form onSubmit={handleSubmit}>
           <CardContent className="space-y-4">
             {error && (
-              <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+              <div className="rounded-md bg-danger-soft border border-danger-border p-3 text-sm text-danger">
                 {error}
               </div>
             )}
