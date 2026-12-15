@@ -268,6 +268,8 @@ export async function getTenantAccountStatement(
         periodEnd: true,
         balanceAfter: true,
         source: true,
+        importBatchId: true,
+        createdAt: true,
         isReconciled: true,
         reconciledAt: true,
         reconciledBankTransactionId: true,

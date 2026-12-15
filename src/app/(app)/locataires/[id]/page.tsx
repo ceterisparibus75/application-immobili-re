@@ -366,6 +366,7 @@ export default async function LocataireDetailPage({
               adjustments={accountData.adjustments.map((adjustment) => ({
                 ...adjustment,
                 dueDate: adjustment.dueDate.toISOString(),
+                createdAt: adjustment.createdAt.toISOString(),
                 periodStart: adjustment.periodStart?.toISOString() ?? null,
                 periodEnd: adjustment.periodEnd?.toISOString() ?? null,
                 reconciledAt: adjustment.reconciledAt?.toISOString() ?? null,

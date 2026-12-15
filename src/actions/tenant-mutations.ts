@@ -6,7 +6,7 @@ import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
-import { randomInt, randomUUID } from "crypto";
+import { randomInt } from "crypto";
 import { sendPortalActivationEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import {
@@ -24,8 +24,18 @@ import {
   tenantContactSchema,
   tenantBalanceAdjustmentSchema,
   tenantLedgerImportSchema,
+  tenantLedgerImportCancelSchema,
+  formatLedgerImportIssues,
   type TenantContactInput,
 } from "@/actions/tenant-shared";
+import {
+  analyzeTenantLedgerImport,
+  toLedgerLine,
+  type TenantLedgerImportAnalysis,
+} from "@/lib/tenant-ledger-import-server";
+import { openingBalanceLabel } from "@/lib/tenant-ledger-import";
+import { formatAccountingDate } from "@/lib/accounting-dates";
+import { toCents } from "@/lib/money-cents";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
@@ -670,95 +680,250 @@ export async function createTenantBalanceAdjustment(
   }
 }
 
+class LedgerImportRefusedError extends Error {}
+
+async function resolveLedgerImportContext(societyId: string, input: unknown) {
+  const parsed = tenantLedgerImportSchema.safeParse(input);
+  if (!parsed.success) return { error: formatLedgerImportIssues(parsed.error) } as const;
+
+  const tenant = await prisma.tenant.findFirst({
+    where: { id: parsed.data.tenantId, societyId, deletedAt: null },
+    select: { id: true },
+  });
+  if (!tenant) return { error: "Locataire introuvable" } as const;
+  return { data: parsed.data, lines: parsed.data.lines.map(toLedgerLine) } as const;
+}
+
+function formatExistingBatchMessage(existing: { importedAt: string; lines: number }): string {
+  return `Ce relevé a déjà été importé pour ce locataire le ${formatAccountingDate(existing.importedAt)} `
+    + `(${existing.lines} ligne(s)). Annulez d'abord ce lot si vous voulez le réimporter.`;
+}
+
+/**
+ * Aperçu serveur d'un relevé locataire avant import (A200, A201) : lot déjà
+ * importé (même empreinte), mouvements en double, écarts entre le solde du
+ * fichier et le cumul calculé, solde d'ouverture « Solde repris au … ».
+ */
+export async function previewTenantLedgerImport(
+  societyId: string,
+  input: unknown
+): Promise<ActionResult<TenantLedgerImportAnalysis>> {
+  try {
+    await requireSocietyActionContext(societyId, "COMPTABLE");
+    const resolved = await resolveLedgerImportContext(societyId, input);
+    if ("error" in resolved) return { success: false, error: resolved.error };
+    const analysis = await analyzeTenantLedgerImport(prisma, {
+      societyId,
+      tenantId: resolved.data.tenantId,
+      lines: resolved.lines,
+    });
+    return { success: true, data: analysis };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[previewTenantLedgerImport]", error);
+    return { success: false, error: "Erreur lors de l'analyse du relevé locataire" };
+  }
+}
+
 /**
  * Importe un relevé locataire historique exporté d'un ancien logiciel.
  * Les lignes restent hors facture et ne génèrent aucun numéro.
+ *
+ * Contrôles (audit Codex du 16/12/2026) : schéma serveur strict (dates
+ * réelles, montants lisibles, A203/A204), lignes ambiguës confirmées (A202),
+ * fichier déjà importé refusé et doublons à confirmer (A200, sous verrou
+ * consultatif par locataire), solde d'ouverture explicite (A201).
  */
 export async function importTenantLedgerStatement(
   societyId: string,
   input: unknown
-): Promise<ActionResult<{ imported: number; batchId: string }>> {
+): Promise<ActionResult<{ imported: number; batchId: string; balanceGaps: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
 
-    const parsed = tenantLedgerImportSchema.safeParse(input);
-    if (!parsed.success) {
-      return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+    const resolved = await resolveLedgerImportContext(societyId, input);
+    if ("error" in resolved) return { success: false, error: resolved.error };
+    const { data, lines } = resolved;
+
+    const ambiguous = data.lines
+      .map((line, index) => ({ line, index }))
+      .filter(({ line }) => line.debit !== 0 && line.credit !== 0 && !line.confirmAmbiguous);
+    if (ambiguous.length > 0) {
+      return {
+        success: false,
+        error: ambiguous.slice(0, 10)
+          .map(({ index }) => `Ligne ${index + 1} : un débit et un crédit sont renseignés ; confirmez la ligne avant l'import`)
+          .join(" ; "),
+      };
     }
 
-    const tenant = await prisma.tenant.findFirst({
-      where: { id: parsed.data.tenantId, societyId, deletedAt: null },
-      select: { id: true },
-    });
-    if (!tenant) return { success: false, error: "Locataire introuvable" };
-
-    let leaseId = parsed.data.leaseId ?? null;
+    let leaseId = data.leaseId ?? null;
     if (leaseId) {
       const lease = await prisma.lease.findFirst({
-        where: { id: leaseId, societyId, tenantId: parsed.data.tenantId, deletedAt: null },
+        where: { id: leaseId, societyId, tenantId: data.tenantId, deletedAt: null },
         select: { id: true },
       });
       if (!lease) return { success: false, error: "Bail introuvable pour ce locataire" };
     } else {
       const activeLease = await prisma.lease.findFirst({
-        where: { societyId, tenantId: parsed.data.tenantId, status: "EN_COURS", deletedAt: null },
+        where: { societyId, tenantId: data.tenantId, status: "EN_COURS", deletedAt: null },
         select: { id: true },
       });
       leaseId = activeLease?.id ?? null;
     }
 
-    const batchId = randomUUID();
-    const rows = parsed.data.lines.map((line) => {
-      const amount = Math.round((line.debit - line.credit) * 100) / 100;
-      return {
+    const result = await prisma.$transaction(async (tx) => {
+      // Deux imports simultanés du même fichier : le second attend le premier puis voit son lot.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tenant-ledger-import:${data.tenantId}`}))`;
+      const analysis = await analyzeTenantLedgerImport(tx, { societyId, tenantId: data.tenantId, lines });
+      if (analysis.existingBatch) {
+        throw new LedgerImportRefusedError(formatExistingBatchMessage(analysis.existingBatch));
+      }
+      if (analysis.duplicates.length > 0 && !data.acceptDuplicates) {
+        throw new LedgerImportRefusedError(
+          `${analysis.duplicates.length} mouvement(s) en double (même date, même montant, même libellé) : `
+          + analysis.duplicates.slice(0, 5).map((d) => `ligne ${d.line}`).join(", ")
+          + ". Vérifiez l'aperçu et confirmez l'import des doublons.",
+        );
+      }
+
+      const rows = data.lines.map((line) => ({
         societyId,
-        tenantId: parsed.data.tenantId,
+        tenantId: data.tenantId,
         leaseId,
         label: line.label,
-        amount,
+        amount: (line.debit - line.credit) / 100,
         dueDate: new Date(line.date),
         notes: null,
         reference: line.reference || null,
         periodLabel: line.periodLabel || null,
         periodStart: line.periodStart ? new Date(line.periodStart) : null,
         periodEnd: line.periodEnd ? new Date(line.periodEnd) : null,
-        balanceAfter: line.balanceAfter ?? null,
+        balanceAfter: line.balanceAfter === null ? null : line.balanceAfter / 100,
         source: "LEDGER_IMPORT",
-        importBatchId: batchId,
-      };
-    }).filter((line) => line.amount !== 0);
+        importBatchId: analysis.batchId,
+      })).filter((row) => row.amount !== 0);
 
-    if (rows.length === 0) return { success: false, error: "Aucune ligne avec débit ou crédit à importer" };
+      if (data.includeOpeningBalance && analysis.openingBalance) {
+        rows.unshift({
+          societyId,
+          tenantId: data.tenantId,
+          leaseId,
+          label: openingBalanceLabel(analysis.openingBalance.date),
+          amount: analysis.openingBalance.amount,
+          dueDate: new Date(analysis.openingBalance.date),
+          notes: null,
+          reference: null,
+          periodLabel: null,
+          periodStart: null,
+          periodEnd: null,
+          balanceAfter: analysis.openingBalance.amount,
+          source: "LEDGER_IMPORT",
+          importBatchId: analysis.batchId,
+        });
+      }
+      if (rows.length === 0) throw new LedgerImportRefusedError("Aucune ligne avec débit ou crédit à importer");
 
-    await prisma.tenantBalanceAdjustment.createMany({ data: rows });
+      await tx.tenantBalanceAdjustment.createMany({ data: rows });
+      return { analysis, imported: rows.length };
+    });
 
     await createAuditLog({
       societyId,
       userId: context.userId,
       action: "CREATE",
       entity: "TenantBalanceAdjustment",
-      entityId: batchId,
+      entityId: result.analysis.batchId,
       details: {
         type: "TENANT_LEDGER_IMPORT",
-        tenantId: parsed.data.tenantId,
-        imported: rows.length,
-        batchId,
+        tenantId: data.tenantId,
+        imported: result.imported,
+        batchId: result.analysis.batchId,
+        duplicatesAccepted: result.analysis.duplicates.length,
+        balanceGaps: result.analysis.balanceGaps.length,
+        openingBalance: data.includeOpeningBalance ? result.analysis.openingBalance?.amount ?? null : null,
       },
     });
 
-    revalidatePath(`/locataires/${parsed.data.tenantId}`);
+    revalidatePath(`/locataires/${data.tenantId}`);
     revalidatePath("/facturation");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { imported: rows.length, batchId } };
+    return {
+      success: true,
+      data: { imported: result.imported, batchId: result.analysis.batchId, balanceGaps: result.analysis.balanceGaps.length },
+    };
   } catch (error) {
+    if (error instanceof LedgerImportRefusedError) return { success: false, error: error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[importTenantLedgerStatement]", error);
     return { success: false, error: "Erreur lors de l'import du relevé locataire" };
+  }
+}
+
+/**
+ * Annule un lot d'import de relevé entier (A200) : supprime toutes ses lignes,
+ * y compris « Solde repris au … ». Refusé si une ligne est rapprochée d'un
+ * virement (annuler d'abord le rapprochement). Journalisé.
+ */
+export async function cancelTenantLedgerImport(
+  societyId: string,
+  input: unknown
+): Promise<ActionResult<{ deleted: number }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const parsed = tenantLedgerImportCancelSchema.safeParse(input);
+    if (!parsed.success) return { success: false, error: "Lot d'import invalide" };
+    const { tenantId, batchId } = parsed.data;
+    const where = { societyId, tenantId, importBatchId: batchId, source: "LEDGER_IMPORT" };
+
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tenant-ledger-import:${tenantId}`}))`;
+      const rows = await tx.tenantBalanceAdjustment.findMany({
+        where,
+        select: { id: true, amount: true, isReconciled: true },
+      });
+      if (rows.length === 0) throw new LedgerImportRefusedError("Lot d'import introuvable");
+      const reconciled = rows.filter((r) => r.isReconciled).length;
+      if (reconciled > 0) {
+        throw new LedgerImportRefusedError(
+          `${reconciled} ligne(s) de ce lot sont rapprochées d'un virement : annulez d'abord le rapprochement.`,
+        );
+      }
+      const deleted = await tx.tenantBalanceAdjustment.deleteMany({ where: { ...where, isReconciled: false } });
+      return { deleted: deleted.count, totalCents: rows.reduce((sum, r) => sum + toCents(r.amount), 0) };
+    });
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "DELETE",
+      entity: "TenantBalanceAdjustment",
+      entityId: batchId,
+      details: {
+        type: "TENANT_LEDGER_IMPORT_CANCEL",
+        tenantId,
+        batchId,
+        deleted: outcome.deleted,
+        totalAmount: outcome.totalCents / 100,
+      },
+    });
+
+    revalidatePath(`/locataires/${tenantId}`);
+    revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
+    return { success: true, data: { deleted: outcome.deleted } };
+  } catch (error) {
+    if (error instanceof LedgerImportRefusedError) return { success: false, error: error.message };
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[cancelTenantLedgerImport]", error);
+    return { success: false, error: "Erreur lors de l'annulation de l'import" };
   }
 }
 
