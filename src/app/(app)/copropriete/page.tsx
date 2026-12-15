@@ -51,12 +51,12 @@ export default async function CoproprietePage() {
             Gestion des copropriétés, tantièmes, AG et budgets prévisionnels
           </p>
         </div>
-        <Link href="/copropriete/nouvelle">
-          <Button className="gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white">
+        <Button asChild className="gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white">
+          <Link href="/copropriete/nouvelle">
             <Plus className="h-4 w-4" />
             Nouvelle copropriété
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {coproprietes.length === 0 ? (
@@ -67,12 +67,12 @@ export default async function CoproprietePage() {
             <p className="text-sm text-muted-foreground mb-6">
               Commencez par créer votre première copropriété
             </p>
-            <Link href="/copropriete/nouvelle">
-              <Button className="gap-1.5">
+            <Button asChild className="gap-1.5">
+              <Link href="/copropriete/nouvelle">
                 <Plus className="h-4 w-4" />
                 Créer une copropriété
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </CardContent>
         </Card>
       ) : (

@@ -66,11 +66,11 @@ export default async function TicketDetailPage({
       {/* Header */}
       <div className="flex items-start justify-between">
         <div className="flex items-start gap-4">
-          <Link href="/tickets">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon">
+            <Link href="/tickets">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-sm font-mono text-muted-foreground">
@@ -180,11 +180,11 @@ export default async function TicketDetailPage({
                   {ticket.tenant.phone}
                 </p>
               )}
-              <Link href={`/locataires/${ticket.tenant.id}`}>
-                <Button variant="outline" size="sm" className="mt-2 w-full">
+              <Button asChild variant="outline" size="sm" className="mt-2 w-full">
+                <Link href={`/locataires/${ticket.tenant.id}`}>
                   Voir le locataire
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </CardContent>
           </Card>
 

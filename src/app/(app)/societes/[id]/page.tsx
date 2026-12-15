@@ -41,11 +41,11 @@ export default async function SocieteDetailPage({
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Link href="/societes">
-            <Button aria-label="Retour" variant="ghost" size="icon">
+          <Button asChild aria-label="Retour" variant="ghost" size="icon">
+            <Link href="/societes">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-bold tracking-tight">
@@ -60,12 +60,12 @@ export default async function SocieteDetailPage({
             </p>
           </div>
         </div>
-        <Link href={`/societes/${id}/modifier`}>
-          <Button variant="outline">
+        <Button asChild variant="outline">
+          <Link href={`/societes/${id}/modifier`}>
             <Pencil className="h-4 w-4" />
             Modifier
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* Compteurs */}
@@ -100,12 +100,12 @@ export default async function SocieteDetailPage({
               <Building2 className="h-5 w-5" />
               Immeubles ({society.buildings.length})
             </CardTitle>
-            <Link href="/patrimoine/immeubles/nouveau">
-              <Button variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm">
+              <Link href="/patrimoine/immeubles/nouveau">
                 <Plus className="h-4 w-4" />
                 Ajouter
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </CardHeader>
         <CardContent>

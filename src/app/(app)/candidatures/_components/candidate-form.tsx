@@ -114,7 +114,7 @@ export function CandidateForm({ societyId, lots }: CandidateFormProps) {
   return (
     <form action={submit} className="space-y-6">
       <div className="flex items-center gap-4">
-        <Button type="button" variant="ghost" size="icon" onClick={() => router.back()}>
+        <Button aria-label="Retour" type="button" variant="ghost" size="icon" onClick={() => router.back()}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <div>

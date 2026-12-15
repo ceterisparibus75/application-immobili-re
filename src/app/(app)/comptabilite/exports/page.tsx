@@ -96,11 +96,11 @@ export default function ExportsFecPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/comptabilite">
-          <Button variant="ghost" size="sm">
+        <Button asChild aria-label="Retour à la comptabilité" variant="ghost" size="sm">
+          <Link href="/comptabilite">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Export FEC</h1>
           <p className="text-muted-foreground">
@@ -160,12 +160,19 @@ export default function ExportsFecPage() {
               )}
               {loading ? "Validation..." : "Valider les données"}
             </Button>
-            <a href={downloadUrl} download>
-              <Button disabled={!result || errorCount > 0}>
+            {!result || errorCount > 0 ? (
+              <Button disabled>
                 <Download className="h-4 w-4" />
                 Télécharger le FEC
               </Button>
-            </a>
+            ) : (
+              <Button asChild>
+                <a href={downloadUrl} download>
+                  <Download className="h-4 w-4" />
+                  Télécharger le FEC
+                </a>
+              </Button>
+            )}
           </div>
           {result && errorCount > 0 && (
             <p className="text-xs text-destructive">

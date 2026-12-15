@@ -193,11 +193,11 @@ export default function NouvelleChargePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/charges">
-          <Button variant="ghost" size="icon">
+        <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
+          <Link href="/charges">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouvelle charge</h1>
           <p className="text-muted-foreground">
@@ -272,7 +272,7 @@ export default function NouvelleChargePage() {
                   {aiPrefilled ? "Formulaire pré-rempli — vérifiez et complétez" : "Fichier chargé"}
                 </p>
               </div>
-              <Button
+              <Button aria-label="Retirer le fichier"
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6 shrink-0"
@@ -468,11 +468,11 @@ export default function NouvelleChargePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href="/charges">
-            <Button variant="outline" type="button">
+          <Button asChild variant="outline">
+            <Link href="/charges">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

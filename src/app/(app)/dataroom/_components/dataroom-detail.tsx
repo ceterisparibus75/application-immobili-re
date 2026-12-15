@@ -432,9 +432,9 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
     <div className="space-y-6">
       {/* En-tête */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-        <Link href="/dataroom">
-          <Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4 mr-1" />Retour</Button>
-        </Link>
+        <Button asChild variant="ghost" size="sm">
+          <Link href="/dataroom"><ArrowLeft className="h-4 w-4 mr-1" />Retour</Link>
+        </Button>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight truncate">{dataroom.name}</h1>
@@ -590,14 +590,14 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
                 <p className="text-xs font-medium text-muted-foreground">Lien de partage</p>
                 <div className="flex gap-1">
                   <Input value={shareUrl} readOnly className="text-xs h-8" />
-                  <Button variant="outline" size="sm" className="h-8 shrink-0" onClick={copyLink}>
+                  <Button aria-label="Copier le lien de partage" variant="outline" size="sm" className="h-8 shrink-0" onClick={copyLink}>
                     {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   </Button>
-                  <a href={shareUrl} target="_blank" rel="noopener noreferrer">
-                    <Button variant="outline" size="sm" className="h-8 shrink-0">
+                  <Button asChild aria-label="Ouvrir le lien de partage dans un nouvel onglet" variant="outline" size="sm" className="h-8 shrink-0">
+                    <a href={shareUrl} target="_blank" rel="noopener noreferrer">
                       <ExternalLink className="h-3.5 w-3.5" />
-                    </Button>
-                  </a>
+                    </a>
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -865,11 +865,11 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
                         >
                           <ChevronDown className="h-3.5 w-3.5" />
                         </Button>
-                        <a href={dd.document.fileUrl} target="_blank" rel="noopener noreferrer">
-                          <Button aria-label="Ouvrir" variant="ghost" size="icon" className="h-7 w-7" title="Ouvrir">
+                        <Button asChild aria-label="Ouvrir" variant="ghost" size="icon" className="h-7 w-7" title="Ouvrir">
+                          <a href={dd.document.fileUrl} target="_blank" rel="noopener noreferrer">
                             <ExternalLink className="h-3.5 w-3.5" />
-                          </Button>
-                        </a>
+                          </a>
+                        </Button>
                         <Button
                           variant="ghost" size="icon" className="h-7 w-7"
                           onClick={() => openDocumentSettings(dd)}

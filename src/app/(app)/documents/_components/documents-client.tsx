@@ -480,9 +480,9 @@ function PreviewContent({ doc }: { doc: DocumentItem }) {
     <div className="flex flex-col items-center justify-center h-full gap-3 text-center p-6">
       <FileTypeIcon mimeType={doc.mimeType} className="h-10 w-10 text-muted-foreground" />
       <p className="text-sm text-muted-foreground">Prévisualisation non disponible pour ce type de fichier.</p>
-      <a href={viewUrl} download={doc.fileName} target="_blank" rel="noopener noreferrer">
-        <Button size="sm" variant="outline"><Download className="h-4 w-4 mr-1.5" />Télécharger</Button>
-      </a>
+      <Button asChild size="sm" variant="outline">
+        <a href={viewUrl} download={doc.fileName} target="_blank" rel="noopener noreferrer"><Download className="h-4 w-4 mr-1.5" />Télécharger</a>
+      </Button>
     </div>
   );
 }
@@ -562,7 +562,7 @@ function EditForm({ doc, societyId, onSuccess }: { doc: DocumentItem; societyId:
           <Input ref={tagInputRef} value={tagInput} onChange={e => setTagInput(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addTag(); } }}
             placeholder="Ajouter un tag…" className="text-sm h-8" disabled={userTags.length >= 10} />
-          <Button size="sm" variant="outline" onClick={addTag} disabled={!tagInput.trim() || userTags.length >= 10} className="h-8 px-2">+</Button>
+          <Button aria-label="Ajouter le tag" size="sm" variant="outline" onClick={addTag} disabled={!tagInput.trim() || userTags.length >= 10} className="h-8 px-2">+</Button>
         </div>
       </div>
       <Button onClick={handleSave} disabled={saving} size="sm" className="w-full gap-1.5">
@@ -619,9 +619,9 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
             <div className="flex items-center gap-2 flex-shrink-0">
               <span className="text-xs text-muted-foreground">v{v.versionNumber}</span>
               <span className="text-xs text-muted-foreground">{new Date(v.createdAt).toLocaleDateString("fr-FR")}</span>
-              <a href={v.storagePath ? `/api/storage/view?path=${encodeURIComponent(v.storagePath)}&dl=1` : v.fileUrl} download={v.fileName} target="_blank" rel="noopener noreferrer">
-                <Button aria-label="Télécharger" size="icon" variant="ghost" className="h-6 w-6"><Download className="h-3.5 w-3.5" /></Button>
-              </a>
+              <Button asChild aria-label="Télécharger" size="icon" variant="ghost" className="h-6 w-6">
+                <a href={v.storagePath ? `/api/storage/view?path=${encodeURIComponent(v.storagePath)}&dl=1` : v.fileUrl} download={v.fileName} target="_blank" rel="noopener noreferrer"><Download className="h-3.5 w-3.5" /></a>
+              </Button>
             </div>
           </div>
         ))}
@@ -915,9 +915,9 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
         {tab === "edit" && <EditForm doc={doc} societyId={societyId} onSuccess={onRefresh} />}
       </div>
       <div className="flex items-center gap-2 px-4 py-2 border-t flex-shrink-0 flex-wrap">
-        <a href={doc.storagePath ? `/api/storage/view?path=${encodeURIComponent(doc.storagePath)}&dl=1` : doc.fileUrl} download={doc.fileName} target="_blank" rel="noopener noreferrer" className="flex-shrink-0">
-          <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs"><Download className="h-3 w-3" />Télécharger</Button>
-        </a>
+        <Button asChild size="sm" variant="outline" className="gap-1.5 h-7 text-xs">
+          <a href={doc.storagePath ? `/api/storage/view?path=${encodeURIComponent(doc.storagePath)}&dl=1` : doc.fileUrl} download={doc.fileName} target="_blank" rel="noopener noreferrer" className="flex-shrink-0"><Download className="h-3 w-3" />Télécharger</a>
+        </Button>
         {datarooms.length > 0 && (
           <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs" onClick={() => setDataroomOpen(true)}>
             <Database className="h-3 w-3" />Dataroom
@@ -1083,8 +1083,8 @@ export function DocumentsClient({ initialDocuments, societyId, datarooms, buildi
           <NativeSelect options={[{ value: "all", label: "Toutes catégories" }, ...CATEGORIES_OPTIONS]}
             value={category} onChange={e => setCategory(e.target.value)} className="w-44 h-8 text-sm" />
           <div className="flex items-center gap-1">
-            <Button size="icon" variant={viewMode === "list" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("list")}><List className="h-4 w-4" /></Button>
-            <Button size="icon" variant={viewMode === "grid" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("grid")}><Grid3X3 className="h-4 w-4" /></Button>
+            <Button aria-label="Affichage en liste" size="icon" variant={viewMode === "list" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("list")}><List className="h-4 w-4" /></Button>
+            <Button aria-label="Affichage en grille" size="icon" variant={viewMode === "grid" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("grid")}><Grid3X3 className="h-4 w-4" /></Button>
           </div>
           <Button size="sm" variant="outline" onClick={exportCsv} className="gap-1.5 h-8 text-xs hidden sm:flex"><FileDown className="h-3.5 w-3.5" />CSV</Button>
         </div>

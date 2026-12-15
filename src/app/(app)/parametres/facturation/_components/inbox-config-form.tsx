@@ -309,7 +309,7 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
                   <div className="flex-1 h-9 rounded-md border border-border/60 bg-background px-3 flex items-center font-mono text-sm overflow-hidden">
                     {showSecret ? rawSecret : "•".repeat(Math.min(rawSecret.length, 40))}
                   </div>
-                  <Button
+                  <Button aria-label={showSecret ? "Masquer le secret" : "Afficher le secret"}
                     variant="ghost"
                     size="icon"
                     className="h-9 w-9 shrink-0"

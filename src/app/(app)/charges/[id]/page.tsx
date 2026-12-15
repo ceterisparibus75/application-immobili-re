@@ -45,11 +45,11 @@ export default async function ChargeDetailPage({
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/charges">
-          <Button variant="ghost" size="icon">
+        <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
+          <Link href="/charges">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div className="flex-1">
           <h1 className="text-2xl font-bold tracking-tight">{charge.description}</h1>
           <p className="text-muted-foreground">
@@ -59,12 +59,12 @@ export default async function ChargeDetailPage({
         <Badge variant={charge.isPaid ? "default" : "secondary"}>
           {charge.isPaid ? "Réglée" : "Non réglée"}
         </Badge>
-        <Link href={`/charges/${id}/modifier`}>
-          <Button variant="outline" size="sm">
+        <Button asChild variant="outline" size="sm">
+          <Link href={`/charges/${id}/modifier`}>
             <Pencil className="h-4 w-4" />
             Modifier
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       <Card>
@@ -130,11 +130,11 @@ export default async function ChargeDetailPage({
       {charge.invoiceUrl && (
         <Card>
           <CardContent className="pt-6">
-            <a href={charge.invoiceUrl} target="_blank" rel="noopener noreferrer">
-              <Button variant="outline" className="w-full">
+            <Button asChild variant="outline" className="w-full">
+              <a href={charge.invoiceUrl} target="_blank" rel="noopener noreferrer">
                 Voir la facture fournisseur
-              </Button>
-            </a>
+              </a>
+            </Button>
           </CardContent>
         </Card>
       )}

@@ -120,11 +120,11 @@ export default function NouvelleCategorieChargePage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/charges">
-          <Button variant="ghost" size="icon">
+        <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
+          <Link href="/charges">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Nouvelle catégorie de charge
@@ -273,11 +273,11 @@ export default function NouvelleCategorieChargePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href="/charges">
-            <Button variant="outline" type="button">
+          <Button asChild variant="outline">
+            <Link href="/charges">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

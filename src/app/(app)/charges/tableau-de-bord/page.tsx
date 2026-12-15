@@ -49,11 +49,11 @@ export default async function ChargeDashboardPage({ searchParams }: PageProps) {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/charges">
-          <Button variant="ghost" size="icon">
+        <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
+          <Link href="/charges">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Tableau de bord des charges</h1>
           <p className="text-muted-foreground">Vue consolidée par immeuble et par mois</p>
@@ -66,11 +66,11 @@ export default async function ChargeDashboardPage({ searchParams }: PageProps) {
           <span className="text-sm text-muted-foreground">Exercice :</span>
           <div className="flex gap-1">
             {years.map((y) => (
-              <Link key={y} href={buildUrl(y, buildingId)}>
-                <Button variant={y === year ? "default" : "outline"} size="sm" className="min-w-[60px]">
+              <Button key={y} asChild variant={y === year ? "default" : "outline"} size="sm" className="min-w-[60px]">
+                <Link href={buildUrl(y, buildingId)}>
                   {y}
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             ))}
           </div>
         </div>
@@ -78,13 +78,13 @@ export default async function ChargeDashboardPage({ searchParams }: PageProps) {
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground">Immeuble :</span>
             <div className="flex flex-wrap gap-1">
-              <Link href={buildUrl(year, null)}>
-                <Button variant={!buildingId ? "default" : "outline"} size="sm">Tous</Button>
-              </Link>
+              <Button asChild variant={!buildingId ? "default" : "outline"} size="sm">
+                <Link href={buildUrl(year, null)}>Tous</Link>
+              </Button>
               {buildings.map((b) => (
-                <Link key={b.id} href={buildUrl(year, b.id)}>
-                  <Button variant={buildingId === b.id ? "default" : "outline"} size="sm">{b.name}</Button>
-                </Link>
+                <Button key={b.id} asChild variant={buildingId === b.id ? "default" : "outline"} size="sm">
+                  <Link href={buildUrl(year, b.id)}>{b.name}</Link>
+                </Button>
               ))}
             </div>
           </div>

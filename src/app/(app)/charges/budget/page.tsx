@@ -55,11 +55,11 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/charges">
-          <Button variant="ghost" size="icon">
+        <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
+          <Link href="/charges">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Budget prévisionnel des charges</h1>
           <p className="text-muted-foreground">Provisions collectées vs charges récupérables par immeuble</p>
@@ -72,11 +72,11 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
           <span className="text-sm text-muted-foreground">Exercice :</span>
           <div className="flex gap-1">
             {years.map((y) => (
-              <Link key={y} href={buildUrl(y, buildingId)}>
-                <Button variant={y === year ? "default" : "outline"} size="sm" className="min-w-[60px]">
+              <Button key={y} asChild variant={y === year ? "default" : "outline"} size="sm" className="min-w-[60px]">
+                <Link href={buildUrl(y, buildingId)}>
                   {y}
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             ))}
           </div>
         </div>
@@ -85,13 +85,13 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground">Immeuble :</span>
             <div className="flex flex-wrap gap-1">
-              <Link href={buildUrl(year, null)}>
-                <Button variant={!buildingId ? "default" : "outline"} size="sm">Tous</Button>
-              </Link>
+              <Button asChild variant={!buildingId ? "default" : "outline"} size="sm">
+                <Link href={buildUrl(year, null)}>Tous</Link>
+              </Button>
               {buildings.map((b) => (
-                <Link key={b.id} href={buildUrl(year, b.id)}>
-                  <Button variant={buildingId === b.id ? "default" : "outline"} size="sm">{b.name}</Button>
-                </Link>
+                <Button key={b.id} asChild variant={buildingId === b.id ? "default" : "outline"} size="sm">
+                  <Link href={buildUrl(year, b.id)}>{b.name}</Link>
+                </Button>
               ))}
             </div>
           </div>
@@ -194,11 +194,11 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                               )}
                             </td>
                             <td className="py-3 pl-2">
-                              <Link href={`/charges/categories?buildingId=${row.buildingId}`}>
-                                <Button variant="ghost" size="icon" title="Gérer les clés de répartition">
+                              <Button asChild variant="ghost" size="icon" title="Gérer les clés de répartition">
+                                <Link href={`/charges/categories?buildingId=${row.buildingId}`}>
                                   <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
-                                </Button>
-                              </Link>
+                                </Link>
+                              </Button>
                             </td>
                           </tr>
                         );
@@ -232,12 +232,12 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                 <CardTitle className="text-base">
                   Locataires — {selectedBuilding.name}
                 </CardTitle>
-                <Link href={`/charges/categories?buildingId=${buildingId}`}>
-                  <Button variant="outline" size="sm">
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/charges/categories?buildingId=${buildingId}`}>
                     <SlidersHorizontal className="h-4 w-4" />
                     Clés de répartition
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </CardHeader>
               <CardContent>
                 {tenants.length === 0 ? (
@@ -283,11 +283,11 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                                   )}
                                 </Badge>
                               ) : (
-                                <Link href={`/charges/comptes-rendus`}>
-                                  <Button variant="ghost" size="sm" className="h-6 text-xs text-muted-foreground">
+                                <Button asChild variant="ghost" size="sm" className="h-6 text-xs text-muted-foreground">
+                                  <Link href={`/charges/comptes-rendus`}>
                                     Générer
-                                  </Button>
-                                </Link>
+                                  </Link>
+                                </Button>
                               )}
                             </td>
                           </tr>

@@ -68,21 +68,21 @@ export default async function ChargesPage({ searchParams }: PageProps) {
             building: c.building.name,
             isPaid: c.isPaid,
           }))} />
-          <Link href="/charges/bibliotheque">
-            <Button variant="outline" size="sm"><BookOpen className="h-4 w-4" />Bibliothèque</Button>
-          </Link>
-          <Link href="/charges/tableau-de-bord">
-            <Button variant="outline" size="sm"><LayoutDashboard className="h-4 w-4" />Tableau de bord</Button>
-          </Link>
-          <Link href="/charges/budget">
-            <Button variant="outline" size="sm"><BarChart3 className="h-4 w-4" />Budget</Button>
-          </Link>
-          <Link href="/charges/comptes-rendus">
-            <Button variant="outline" size="sm"><FileBarChart2 className="h-4 w-4" />Comptes rendus</Button>
-          </Link>
-          <Link href="/charges/nouvelle">
-            <Button><Plus className="h-4 w-4" />Nouvelle charge</Button>
-          </Link>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/charges/bibliotheque"><BookOpen className="h-4 w-4" />Bibliothèque</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/charges/tableau-de-bord"><LayoutDashboard className="h-4 w-4" />Tableau de bord</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/charges/budget"><BarChart3 className="h-4 w-4" />Budget</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/charges/comptes-rendus"><FileBarChart2 className="h-4 w-4" />Comptes rendus</Link>
+          </Button>
+          <Button asChild>
+            <Link href="/charges/nouvelle"><Plus className="h-4 w-4" />Nouvelle charge</Link>
+          </Button>
         </div>
       </div>
 

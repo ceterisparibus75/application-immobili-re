@@ -81,12 +81,12 @@ export default async function RgpdPage() {
             Registre des traitements, droits des personnes et consentements
           </p>
         </div>
-        <Link href="/rgpd/demandes/nouvelle">
-          <Button size="sm">
+        <Button asChild size="sm">
+          <Link href="/rgpd/demandes/nouvelle">
             <Plus className="h-4 w-4" />
             Enregistrer une demande
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {/* KPIs */}

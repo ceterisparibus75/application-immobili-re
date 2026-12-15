@@ -70,11 +70,11 @@ export default function NouveauContactPage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/contacts">
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button asChild aria-label="Retour" variant="ghost" size="icon">
+          <Link href="/contacts">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouveau contact</h1>
           <p className="text-muted-foreground">Prestataire, notaire, expert...</p>
@@ -186,11 +186,11 @@ export default function NouveauContactPage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href="/contacts">
-            <Button variant="outline" type="button">
+          <Button asChild variant="outline">
+            <Link href="/contacts">
               Annuler
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>

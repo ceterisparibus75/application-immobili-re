@@ -57,9 +57,9 @@ export default function NouvelleBiblioCategoryPage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
-        <Link href="/charges/bibliotheque">
-          <Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button>
-        </Link>
+        <Button asChild aria-label="Retour à la bibliothèque" variant="ghost" size="icon">
+          <Link href="/charges/bibliotheque"><ArrowLeft className="h-4 w-4" /></Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Nouvelle catégorie</h1>
           <p className="text-muted-foreground">Ajouter à la bibliothèque de charges de la société</p>
@@ -126,9 +126,9 @@ export default function NouvelleBiblioCategoryPage() {
           </CardContent>
         </Card>
         <div className="flex justify-end gap-3">
-          <Link href="/charges/bibliotheque">
-            <Button variant="outline" type="button">Annuler</Button>
-          </Link>
+          <Button asChild variant="outline">
+            <Link href="/charges/bibliotheque">Annuler</Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <><Loader2 className="h-4 w-4 animate-spin" />Création...</>

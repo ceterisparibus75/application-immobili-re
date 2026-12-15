@@ -373,7 +373,7 @@ export default function ImportPage() {
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-start gap-4">
-        <Button variant="ghost" size="icon" onClick={() => router.back()}>
+        <Button aria-label="Retour" variant="ghost" size="icon" onClick={() => router.back()}>
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <div>
@@ -607,27 +607,27 @@ export default function ImportPage() {
                 </p>
               </div>
               <div className="flex flex-wrap gap-3 mt-2">
-                <Link href={`/patrimoine/immeubles/${result.buildingId}`}>
-                  <Button variant="outline" size="sm">
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/patrimoine/immeubles/${result.buildingId}`}>
                     <Building2 className="h-4 w-4" />
                     Voir l&apos;immeuble
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
-                <Link href={`/locataires/${result.tenantId}`}>
-                  <Button variant="outline" size="sm">
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/locataires/${result.tenantId}`}>
                     <Users className="h-4 w-4" />
                     Voir le locataire
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
-                <Link href={`/baux/${result.leaseId}`}>
-                  <Button size="sm">
+                  </Link>
+                </Button>
+                <Button asChild size="sm">
+                  <Link href={`/baux/${result.leaseId}`}>
                     <ScrollText className="h-4 w-4" />
                     Voir le bail
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </div>
               <Button
                 variant="ghost"
