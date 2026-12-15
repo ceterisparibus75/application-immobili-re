@@ -1,5 +1,8 @@
 ﻿export const maxDuration = 30;
 
+import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
+import { computeAccountSituation } from "@/lib/invoice-pdf-format";
+import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { loadReceiptPayments } from "@/lib/receipt-payments";
 import { getInvoiceById } from "@/actions/invoice";
 import { LATE_PAYMENT_MENTION, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
@@ -104,7 +107,6 @@ export default async function FactureDetailPage({
   // Identifiant de flux PA (les chemins « invoices/… » sont des XML stockés, pas des flux transmis).
   const einvoiceFlowId =
     invoice.einvoiceXmlUrl && !invoice.einvoiceXmlUrl.startsWith("invoices/") ? invoice.einvoiceXmlUrl : null;
-  const leaseId = invoice.lease?.id;
 
   const [buildingsForLink, ownershipAtIssue, previousBalance, existingQuittance, receiptPayments] = await Promise.all([
     // Immeubles disponibles pour rattachement (seulement si la facture n'est pas déjà liée via un bail)
@@ -119,40 +121,14 @@ export default async function FactureDetailPage({
     invoice.lease?.lot.id
       ? resolveActiveOwnership(societyId, invoice.lease.lot.id, invoice.issueDate)
       : null,
-    leaseId
-      ? Promise.all([
-          prisma.invoice.findMany({
-            where: {
-              societyId,
-              leaseId,
-              id: { not: invoice.id },
-              // Une quittance n'est pas une dette : elle n'a plus de paiement propre (15/12/2026).
-              invoiceType: { not: "QUITTANCE" },
-              status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
-            },
-            select: { totalTTC: true, payments: { select: { amount: true } } },
-          }),
-          prisma.tenantBalanceAdjustment.findMany({
-            where: {
-              societyId,
-              tenantId: invoice.tenantId,
-              dueDate: { lte: invoice.issueDate },
-              OR: [{ leaseId }, { leaseId: null }],
-            },
-            select: { amount: true },
-          }),
-        ]).then(([unpaid, adjustments]) =>
-          unpaid.reduce((sum, inv) => {
-            const paid = inv.payments.reduce((s, p) => s + p.amount, 0);
-            return sum + (inv.totalTTC - paid);
-          }, adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0))
-        )
-      : 0,
+    isReceipt ? 0 : computeInvoicePreviousBalance(societyId, invoice.tenantId, { excludeInvoiceId: invoice.id }),
     // Appel de loyer payé sans quittance pour la période → bouton de rattrapage.
     invoice.invoiceType === "APPEL_LOYER" && isPaid
       ? prisma.invoice.findFirst({
           where: {
             societyId,
+            leaseId: invoice.leaseId ?? null,
+            status: { notIn: ["BROUILLON", "ANNULEE"] },
             tenantId: invoice.tenantId,
             invoiceType: "QUITTANCE",
             periodStart: invoice.periodStart,
@@ -168,8 +144,14 @@ export default async function FactureDetailPage({
     ? receiptPayments.map((p, index) => ({ id: `reglement-${index}`, paidAt: p.paidAt, method: p.method, reference: null as string | null, amount: p.amount }))
     : invoice.payments;
   const totalPaid = shownPayments.reduce((s, p) => s + p.amount, 0);
-  const remaining = isReceipt ? 0 : invoice.totalTTC - totalPaid;
-  const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && !existingQuittance;
+  const situation = computeAccountSituation({
+    invoiceType: invoice.invoiceType, isAvoir: invoice.invoiceType === "AVOIR",
+    previousBalance, totalTTC: invoice.totalTTC, payments: shownPayments,
+  });
+  const remaining = isReceipt ? 0 : invoice.invoiceType === "AVOIR"
+    ? invoice.totalTTC - totalPaid
+    : invoiceOutstanding(invoice, { basis: "locataire" });
+  const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && totalPaid > 0 && !existingQuittance;
 
   return (
     <div className="space-y-6">
@@ -255,8 +237,8 @@ export default async function FactureDetailPage({
               invoice.society.stripeConnectId &&
               invoice.society.stripeConnectStatus === "active" &&
               !["BROUILLON", "ANNULEE", "PAYE"].includes(invoice.status) &&
-              invoice.invoiceType !== "AVOIR"
-                ? { initialUrl: invoice.stripePaymentUrl ?? null }
+              remaining > 0.01 && !["AVOIR", "QUITTANCE"].includes(invoice.invoiceType)
+                ? { initialUrl: null }
                 : null
             }
             showDuplicate={invoice.invoiceType !== "AVOIR" && !["BROUILLON", "ANNULEE"].includes(invoice.status)}
@@ -373,7 +355,7 @@ export default async function FactureDetailPage({
                 <p className="text-sm text-muted-foreground">Aucun paiement enregistré</p>
               )}
 
-              {!isPaid && (
+              {!isPaid && remaining > 0.01 && (
                 <>
                   <Separator />
                   <div className="flex justify-between text-sm font-medium">
@@ -463,7 +445,7 @@ export default async function FactureDetailPage({
           </Card>
 
           {/* Situation du compte */}
-          {(previousBalance > 0 || !isPaid) && (
+          {!isReceipt && (previousBalance !== 0 || !isPaid) && (
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-sm">
@@ -471,17 +453,17 @@ export default async function FactureDetailPage({
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                {previousBalance > 0 && (
+                {previousBalance !== 0 && (
                   <div className="flex justify-between text-muted-foreground">
                     <span>Solde précédent</span>
-                    <span className="text-destructive font-medium">
+                    <span className={previousBalance < 0 ? "text-success" : "text-destructive"}>
                       {previousBalance.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between text-muted-foreground">
-                  <span>Cette facture</span>
-                  <span>{invoice.totalTTC.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
+                  <span>{invoice.invoiceType === "AVOIR" ? "Cet avoir" : "Cette facture"}</span>
+                  <span>{(invoice.invoiceType === "AVOIR" ? -Math.abs(invoice.totalTTC) : invoice.totalTTC).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
                 </div>
                 {totalPaid > 0 && (
                   <div className="flex justify-between text-muted-foreground">
@@ -490,9 +472,9 @@ export default async function FactureDetailPage({
                   </div>
                 )}
                 <div className="flex justify-between font-semibold border-t pt-2 mt-1">
-                  <span>Total dû</span>
-                  <span className={Math.max(0, previousBalance + remaining) > 0 ? "text-destructive" : "text-success"}>
-                    {Math.max(0, previousBalance + remaining).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                  <span>{situation.balance < 0 ? "Crédit du locataire" : "Total dû"}</span>
+                  <span className={situation.balance > 0 ? "text-destructive" : "text-success"}>
+                    {situation.displayAmount.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                   </span>
                 </div>
               </CardContent>

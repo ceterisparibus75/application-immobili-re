@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma";
  * Une quittance est un reçu : elle ne porte plus de paiement propre (l'ancienne
  * copie du paiement de l'appel de loyer doublait toute somme brute des
  * paiements). Montant et date de règlement se lisent sur l'appel de loyer
- * qu'elle constate — même société, même locataire, même période (`periodStart`
+ * qu'elle constate — même société, même locataire, même bail, même période (`periodStart`
  * / `periodEnd`), type `APPEL_LOYER`, ni brouillon ni annulé.
  *
  * Fenêtre de transition : tant que `scripts/20261216_quittances_sans_paiement.sql`
@@ -24,6 +24,7 @@ type PaymentLike = { paidAt: Date | string; method?: string | null; amount: numb
 export type ReceiptLike = {
   societyId: string;
   tenantId: string;
+  leaseId: string | null;
   periodStart: Date | null;
   periodEnd: Date | null;
   totalTTC: number;
@@ -33,11 +34,12 @@ export type ReceiptLike = {
 };
 
 /** Filtre de l'appel de loyer constaté par une quittance (société obligatoire). */
-export function rentCallForReceiptWhere(receipt: Pick<ReceiptLike, "societyId" | "tenantId" | "periodStart" | "periodEnd">): Prisma.InvoiceWhereInput {
+export function rentCallForReceiptWhere(receipt: Pick<ReceiptLike, "societyId" | "tenantId" | "leaseId" | "periodStart" | "periodEnd">): Prisma.InvoiceWhereInput {
   if (!receipt.societyId) throw new Error("rentCallForReceiptWhere : société obligatoire");
   return {
     societyId: receipt.societyId,
     tenantId: receipt.tenantId,
+    leaseId: receipt.leaseId ?? null,
     invoiceType: "APPEL_LOYER",
     periodStart: receipt.periodStart,
     periodEnd: receipt.periodEnd,

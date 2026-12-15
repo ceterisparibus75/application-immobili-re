@@ -114,13 +114,13 @@ export async function sendManualReminder(
 
     // Générer / réutiliser un lien de paiement Stripe si la société est
     // connectée. Une facture déjà payée en ligne n'a plus de lien affiché.
-    let paymentUrl: string | null = invoice.stripePaymentUrl ?? null;
+    let paymentUrl: string | null = null;
     const canOfferOnlinePayment =
       invoice.lease.society?.stripeConnectId &&
       invoice.lease.society?.stripeConnectStatus === "active" &&
       !invoice.stripePaymentPaidAt &&
       remaining > 0;
-    if (canOfferOnlinePayment && !paymentUrl) {
+    if (canOfferOnlinePayment) {
       try {
         const { createInvoicePaymentLink } = await import("@/actions/tenant-payment");
         const res = await createInvoicePaymentLink(societyId, invoiceId);

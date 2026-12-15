@@ -1,5 +1,6 @@
 "use server";
 
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -98,7 +99,7 @@ export async function triggerSepaPayment(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: parsed.data.invoiceId, societyId },
-      include: { payments: { select: { amount: true } } },
+      include: { payments: INVOICE_REMAINING_DUE_SELECT.payments, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     // Une quittance n'a plus de paiement propre (15/12/2026) : son reste dû apparent n'est pas une dette.
@@ -112,9 +113,12 @@ export async function triggerSepaPayment(
       return { success: false, error: "Le mandat n'appartient pas au locataire de la facture" };
     }
 
+    if (invoice.sepaStatus === "PENDING_SUBMISSION" || invoice.sepaStatus === "SUBMITTED") {
+      return { success: false, error: "Un prélèvement est déjà en cours pour cette facture." };
+    }
+
     // Le montant prélevé ne peut pas dépasser le reste dû.
-    const alreadyPaid = (invoice.payments ?? []).reduce((sum, p) => sum + p.amount, 0);
-    const remainingDue = Math.round((invoice.totalTTC - alreadyPaid) * 100) / 100;
+    const remainingDue = invoiceRemainingDue(invoice, { basis: "locataire" });
     if (remainingDue <= 0) {
       return { success: false, error: "Cette facture est déjà réglée" };
     }

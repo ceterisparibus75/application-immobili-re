@@ -578,8 +578,19 @@ export async function runBuildingRegularization(params: {
   });
 
   const leaseById = new Map(occupying.map((l) => [l.id, l]));
+  const finalized = await prisma.chargeRegularization.findMany({
+    where: { societyId, fiscalYear, leaseId: { in: results.map((r) => r.leaseId) }, isFinalized: true },
+    select: { leaseId: true },
+  });
+  const protectedLeases = new Set(finalized.map((r) => r.leaseId));
+  let created = 0;
   let totalBalance = 0;
   for (const result of results) {
+    if (protectedLeases.has(result.leaseId)) {
+      warnings.push("Décompte déjà finalisé et conservé pour " + tenantNameOf(leaseById.get(result.leaseId)!) + ".");
+      continue;
+    }
+    created++;
     const lease = leaseById.get(result.leaseId)!;
     totalBalance += result.balance;
     const details = {
@@ -609,11 +620,12 @@ export async function runBuildingRegularization(params: {
       isFinalized: false,
     };
     await prisma.chargeRegularization.upsert({
-      where: { leaseId_fiscalYear: { leaseId: result.leaseId, fiscalYear } },
+      // En cas de finalisation concurrente, la clé unique empêche aussi une recréation.
+      where: { leaseId_fiscalYear: { leaseId: result.leaseId, fiscalYear }, societyId, isFinalized: false },
       update: data,
       create: { ...data, leaseId: result.leaseId, fiscalYear },
     });
   }
 
-  return { ok: true, created: results.length, totalBalance: roundMoney(totalBalance), warnings };
+  return { ok: true, created, totalBalance: roundMoney(totalBalance), warnings };
 }

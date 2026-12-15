@@ -50,11 +50,21 @@ export type AccountSituation = {
  * est un crédit en faveur du locataire et s'affiche comme tel.
  */
 export function computeAccountSituation(data: {
+  invoiceType?: string;
   isAvoir: boolean;
   totalTTC: number;
   previousBalance: number;
   payments: Array<{ amount: number }>;
 }): AccountSituation {
+  if (data.invoiceType === "QUITTANCE") {
+    return {
+      balance: data.previousBalance,
+      displayAmount: Math.abs(data.previousBalance),
+      label: data.previousBalance < 0 ? "Solde en votre faveur" : "Solde du compte",
+      showDueDate: false,
+      explanation: "Cette quittance constate un règlement déjà comptabilisé. Elle ne modifie pas le solde.",
+    };
+  }
   const paid = data.payments.reduce((sum, p) => sum + p.amount, 0);
   const signedTotal = data.isAvoir ? -Math.abs(data.totalTTC) : data.totalTTC;
   const balance = Math.round((data.previousBalance + signedTotal - paid) * 100) / 100;

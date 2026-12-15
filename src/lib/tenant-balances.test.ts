@@ -53,3 +53,19 @@ describe("tenant-balances — hors frontière \"use server\"", () => {
     expect(await computeInvoicePreviousBalance("society-1", "t-1")).toBe(400);
   });
 });
+
+it("une ventilation de 1 500 € entre deux factures ne déduit pas le paiement courant deux fois", async () => {
+  const invoices = [
+    { id: "A", totalTTC: 1000, invoiceType: "APPEL_LOYER", payments: [{ id: "pa", amount: 1000 }] },
+    { id: "B", totalTTC: 500, invoiceType: "APPEL_LOYER", payments: [{ id: "pb", amount: 500 }] },
+  ];
+  prismaMock.invoice.findMany.mockResolvedValue(invoices as never);
+  prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([]);
+  prismaMock.bankReconciliation.findMany.mockResolvedValue([
+    { paymentId: "pa", transaction: { id: "v", amount: 1500 } },
+    { paymentId: "pb", transaction: { id: "v", amount: 1500 } },
+  ] as never);
+  const previous = await computeInvoicePreviousBalance("s", "t", { excludeInvoiceId: "A" });
+  expect(prismaMock.invoice.findMany.mock.calls[0][0]?.where?.id).toBeUndefined();
+  expect(previous).toBe(0);
+});

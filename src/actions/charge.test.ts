@@ -839,6 +839,7 @@ function makeCalledInvoice(amountHT: number, periodStart: string, periodEnd: str
 
 // Régularisation : immeuble de la société, un lot loué, aucun appel par défaut.
 beforeEach(() => {
+  prismaMock.chargeRegularization.findMany.mockResolvedValue([])
   prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never)
   prismaMock.lot.findMany.mockResolvedValue([makeLot()] as never)
   prismaMock.invoice.findMany.mockResolvedValue([] as never)
@@ -1927,4 +1928,15 @@ describe("charges — identifiants d'une autre société refusés", () => {
     )
     expect(prismaMock.charge.update).not.toHaveBeenCalled()
   })
+})
+
+it("préserve une régularisation finalisée lors du recalcul annuel", async () => {
+  mockAuthSession(UserRole.GESTIONNAIRE)
+  prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
+  prismaMock.lease.findMany.mockResolvedValue([makeLease()] as never)
+  prismaMock.chargeRegularization.findMany.mockResolvedValue([{ leaseId: LEASE_ID, isFinalized: true }] as never)
+  const result = await generateAnnualChargeReport(SOCIETY_ID, BUILDING_ID, 2024)
+  expect(prismaMock.chargeRegularization.upsert).not.toHaveBeenCalled()
+  expect(result.data?.created).toBe(0)
+  expect(result.data?.warnings.join(" ")).toMatch(/finalisé/)
 })

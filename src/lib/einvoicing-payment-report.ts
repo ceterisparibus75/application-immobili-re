@@ -1,3 +1,4 @@
+import { invoicePaidAmount } from "@/lib/invoice-outstanding";
 import { prisma } from "@/lib/prisma";
 import { getPAClient, PAClientError } from "@/lib/pa-client";
 import { getSocietyAccessToken } from "@/lib/pa-oauth";
@@ -24,19 +25,37 @@ export async function reportCollectedInvoices(now: Date = new Date()): Promise<{
   const pa = getPAClient();
   if (!pa) return { reported: 0, refused: 0, failed: 0 };
 
-  const invoices = await prisma.invoice.findMany({
+  // Le statut PAYE peut provenir d'un avoir. Le 212 sans détail représente
+  // le TTC entier. Parcourir les pages pour ne pas bloquer les factures suivantes.
+  const page = (cursor?: string) => prisma.invoice.findMany({
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     where: {
       status: "PAYE",
+      totalTTC: { gt: 0 },
+      payments: { some: { amount: { gt: 0 } } },
       einvoiceXmlUrl: { not: null },
       NOT: [{ einvoiceXmlUrl: { startsWith: "invoices/" } }],
       invoiceType: { notIn: [...NON_ENCAISSABLES] },
       einvoicePaymentReportedAt: null,
       einvoicePaymentReportError: null,
     },
-    select: { id: true, societyId: true, einvoiceXmlUrl: true, invoiceNumber: true },
-    orderBy: { issueDate: "asc" },
+    select: { id: true, societyId: true, einvoiceXmlUrl: true, invoiceNumber: true,
+      totalTTC: true, payments: { select: { amount: true } } },
+    orderBy: [{ issueDate: "asc" }, { id: "asc" }],
     take: PAYMENT_REPORT_BATCH,
   });
+
+  const invoices: Awaited<ReturnType<typeof page>> = [];
+  let cursor: string | undefined;
+  while (invoices.length < PAYMENT_REPORT_BATCH) {
+    const rows = await page(cursor);
+    for (const row of rows) {
+      if (row.totalTTC > 0 && invoicePaidAmount(row) >= row.totalTTC) invoices.push(row);
+      if (invoices.length === PAYMENT_REPORT_BATCH) break;
+    }
+    if (rows.length < PAYMENT_REPORT_BATCH) break;
+    cursor = rows[rows.length - 1].id;
+  }
 
   const tokens = new Map<string, string | null>();
   let reported = 0;

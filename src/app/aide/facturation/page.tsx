@@ -117,8 +117,12 @@ export default function FacturationPage() {
       </HelpSection>
 
       <HelpSection id="paiements" title="Enregistrement des paiements">
+        <p>Le reste à payer concerne uniquement la facture ouverte. La situation du compte tient compte de tous les baux de ce locataire dans la société, y compris les avoirs et les virements répartis entre plusieurs factures. Le solde est recalculé à la génération du PDF.</p>
         <p>
           Lorsqu'un locataire paie son loyer, vous enregistrez le paiement dans {APP_NAME}. L'application gère les paiements totaux, partiels et multi-factures.
+        </p>
+        <p>
+          Le reste à payer tient compte des avoirs émis sur la facture. Avant de renvoyer un lien de paiement, générez-le depuis la fiche pour vérifier son montant. Si le solde a changé, le lien ouvert est remplacé.
         </p>
         <HelpStep number={1} title="Paiement total">
           <p>Depuis la fiche facture, cliquez sur <strong>Enregistrer un paiement</strong>. Sélectionnez le mode de paiement (virement, chèque, espèces, prélèvement) et la date. Le montant est pré-rempli avec le solde dû.</p>
@@ -179,6 +183,7 @@ export default function FacturationPage() {
       </HelpSection>
 
       <HelpSection id="quittances" title="Quittances de loyer">
+        <p>Si un locataire a plusieurs baux sur la même période, chaque bail a sa propre quittance. Le rattrapage vérifie chaque bail séparément.</p>
         <p>
           Une quittance est un reçu officiel attestant que le locataire a bien payé son loyer. Elle est générée uniquement pour les factures dont le paiement est complet.
         </p>
@@ -212,6 +217,7 @@ export default function FacturationPage() {
       </HelpSection>
 
       <HelpSection id="sepa" title="Prélèvement SEPA">
+        <p>Avec GoCardless, un prélèvement partiel laisse le solde restant à payer. Attendez la confirmation ou le rejet avant de demander un autre prélèvement. Un rejet après confirmation est enregistré séparément et le solde est recalculé.</p>
         <p>
           Le module SEPA vous permet de générer des mandats de prélèvement et des fichiers de prélèvement à transmettre à votre banque.
         </p>
