@@ -411,11 +411,14 @@ export async function checkCoveredByOwnerSubscription(societyId: string): Promis
  * C'est le cas si l'une de ses societes a un plan ENTERPRISE actif.
  */
 export async function requiresTwoFactor(userId: string): Promise<boolean> {
+  // Lecture ciblée (appelée par le gabarit de chaque page tant que le 2FA n'est pas
+  // activé) : seuls le rôle et l'abonnement servent, pas la fiche société entière.
   const memberships = await prisma.userSociety.findMany({
     where: { userId },
-    include: {
+    select: {
+      role: true,
       society: {
-        include: {
+        select: {
           subscription: { select: { planId: true, status: true } },
         },
       },
