@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
@@ -57,13 +57,13 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect(body.anonymized).toBe(0);
   });
 
-  it("anonymise les locataires archives eligibles (> 5 ans)", async () => {
-    const fiveYearsAgo = new Date(Date.now() - 5 * 365 * 24 * 60 * 60 * 1000 - 1000);
+  it("anonymise les locataires archives eligibles (sortie effective > 5 ans)", async () => {
+    const longAgo = new Date(Date.now() - 5 * 365 * 24 * 60 * 60 * 1000 - 1000);
     prismaMock.tenant.findMany.mockResolvedValue([
       {
         id: "tenant-old",
         societyId: "soc-1",
-        leases: [{ endDate: fiveYearsAgo }],
+        leases: [{ status: "RESILIE", exitDate: longAgo }],
       } as never,
     ]);
     anonymizeTenant.mockResolvedValue({ tenantId: "tenant-old", alreadyAnonymized: false, documentsDeleted: 0, filesDeleted: 0 });
@@ -75,6 +75,68 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect(body.anonymized).toBe(1);
     // Même anonymisation que la route des demandes RGPD (préfixe unique, données liées)
     expect(anonymizeTenant).toHaveBeenCalledWith("soc-1", "tenant-old");
+  });
+
+  describe("A63 — date de référence = dernière sortie effective", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-15T03:00:00Z"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("n'anonymise pas un locataire resté dans les lieux après la fin contractuelle (fin 30/06/2020, sortie 01/03/2026)", async () => {
+      prismaMock.tenant.findMany.mockResolvedValue([
+        {
+          id: "tenant-reste",
+          societyId: "soc-1",
+          leases: [
+            { status: "RESILIE", endDate: new Date("2020-06-30"), exitDate: new Date("2026-03-01") },
+          ],
+        } as never,
+      ]);
+
+      const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
+      const body = await res.json();
+
+      expect(body.anonymized).toBe(0);
+      expect(anonymizeTenant).not.toHaveBeenCalled();
+    });
+
+    it("n'anonymise pas un bail en tacite reconduction (actif, fin passée, sans sortie)", async () => {
+      prismaMock.tenant.findMany.mockResolvedValue([
+        {
+          id: "tenant-tacite",
+          societyId: "soc-1",
+          leases: [{ status: "EN_COURS", endDate: new Date("2020-06-30"), exitDate: null }],
+        } as never,
+      ]);
+
+      const body = await (await GET(makeRequest(`Bearer ${CRON_SECRET}`))).json();
+
+      expect(body.anonymized).toBe(0);
+      expect(anonymizeTenant).not.toHaveBeenCalled();
+    });
+
+    it("filtre en base sur la sortie effective, les procédures, les impayés et l'activité récente", async () => {
+      await GET(makeRequest(`Bearer ${CRON_SECRET}`));
+
+      const cutoff = new Date(new Date("2026-12-15T03:00:00Z").getTime() - 5 * 365 * 24 * 60 * 60 * 1000);
+      const where = prismaMock.tenant.findMany.mock.calls[0][0]!.where as Record<string, unknown>;
+      expect(where.isActive).toBe(false);
+      expect(where.leases).toMatchObject({
+        every: {
+          status: "RESILIE",
+          exitDate: { not: null, lt: cutoff },
+          legalEvents: { none: { status: { in: ["OUVERT", "EN_COURS"] } } },
+        },
+      });
+      expect(JSON.stringify(where.leases)).not.toContain("endDate");
+      expect(where.invoices).toBeDefined();
+      expect(where.balanceAdjustments).toBeDefined();
+      expect(where.documents).toEqual({ none: { createdAt: { gte: cutoff } } });
+    });
   });
 
   it("exclut les locataires déjà anonymisés (nouveau et ancien préfixe)", async () => {
