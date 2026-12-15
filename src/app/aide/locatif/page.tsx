@@ -236,6 +236,7 @@ export default function LocatifPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment s'organise la page « Modifier le bail » ?</p>
             <p>Les champs sont répartis en onglets : <strong>Général</strong> (type, statut, destination), <strong>Durée et dates</strong>, <strong>Loyer</strong> (montants, fréquence, terme, TVA), <strong>Indexation</strong>, <strong>Clauses</strong> et <strong>Gestion tiers</strong>. Un seul bouton <strong>Enregistrer les modifications</strong> enregistre tous les onglets. Si une saisie est incorrecte, l'onglet concerné porte une pastille rouge et s'ouvre automatiquement à l'enregistrement.</p>
+            <p className="mt-2">Le <strong>plancher</strong> et le <strong>plafond de variation par révision</strong> (onglet Indexation, et aussi à la création d'un bail complet) sont facultatifs : laissés vides, aucune borne ne s'applique. S'ils sont remplis, ils doivent être des pourcentages entre -50 et 50 (virgule acceptée) et le plancher ne peut pas dépasser le plafond ; sinon l'enregistrement est bloqué et le champ fautif signalé.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment fonctionne la révision automatique de loyer ?</p>

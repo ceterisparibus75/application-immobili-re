@@ -1,6 +1,6 @@
 import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
+import { getBillingDiagnostic } from "@/actions/billing-diagnostic";
 import {
   Card,
   CardContent,
@@ -26,45 +26,6 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<{ month?: string; societyId?: string }>;
 
-type DiagRow = {
-  leaseId: string;
-  societyName: string;
-  tenantName: string;
-  tenantEmail: string | null;
-  tenantBillingEmail: string | null;
-  lotLabel: string;
-  expectedRentHT: number;
-  invoice: {
-    id: string;
-    invoiceNumber: string | null;
-    status: string;
-    sentAt: Date | null;
-    sentBy: string | null;
-    totalTTC: number;
-    emailDeliveryStatus: string | null;
-    resendEmailId: string | null;
-  } | null;
-  proofs: {
-    status: string;
-    recipientEmail: string;
-    sentAt: Date;
-  }[];
-  reminders: number;
-};
-
-function monthRange(monthStr: string): { start: Date; end: Date } {
-  const [y, m] = monthStr.split("-").map(Number);
-  return {
-    start: new Date(y, m - 1, 1),
-    end: new Date(y, m, 0, 23, 59, 59, 999),
-  };
-}
-
-function currentMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
 const STATUS_LABEL: Record<string, string> = {
   BROUILLON: "Brouillon",
   VALIDEE: "Validée",
@@ -73,152 +34,37 @@ const STATUS_LABEL: Record<string, string> = {
   EN_RETARD: "En retard",
   RELANCEE: "Relancée",
   PARTIELLEMENT_PAYE: "Partiellement payée",
-  PAYEE: "Payée",
+  PAYE: "Payée",
+  IRRECOUVRABLE: "Irrécouvrable",
+  LITIGIEUX: "Litigieuse",
   ANNULEE: "Annulée",
 };
 
 export default async function DiagnosticFacturationPage(props: { searchParams: SearchParams }) {
   const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
-  const userId = session.user.id;
 
   const params = await props.searchParams;
-  const monthStr = params.month ?? currentMonth();
-  const filterSocietyId = params.societyId ?? null;
-
-  // Sociétés accessibles au user (propriétaire direct OU via Proprietaire)
-  const accessibleSocieties = await prisma.society.findMany({
-    where: {
-      OR: [
-        { ownerId: userId },
-        { proprietaire: { userId } },
-        { userSocieties: { some: { userId } } },
-      ],
-      ...(filterSocietyId ? { id: filterSocietyId } : {}),
-    },
-    select: { id: true, name: true },
-    orderBy: { name: "asc" },
-  });
-  const societyIds = accessibleSocieties.map((s) => s.id);
-  if (societyIds.length === 0) {
+  // Lecture seule, réservée aux administrateurs (ADMIN_SOCIETE / SUPER_ADMIN),
+  // rôle revérifié société par société : src/actions/billing-diagnostic.ts.
+  const result = await getBillingDiagnostic({ month: params.month, societyId: params.societyId });
+  if (!result.success || !result.data) {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-semibold">Diagnostic facturation</h1>
-        <p className="text-muted-foreground">Aucune société accessible.</p>
+        <p className="text-danger">{result.error ?? "Erreur lors du diagnostic de la facturation"}</p>
       </div>
     );
   }
-
-  const { start, end } = monthRange(monthStr);
-
-  // Baux EN_COURS sur la période (au moins partiellement)
-  const leases = await prisma.lease.findMany({
-    where: {
-      societyId: { in: societyIds },
-      status: "EN_COURS",
-      startDate: { lte: end },
-      // Pas de filtre sur endDate : un bail EN_COURS dont le terme est dépassé
-      // est reconduit / prolongé tacitement (art. 10 loi 1989, L145-9 C. com.).
-      // La sortie effective (exitDate) borne seule la période facturable.
-      OR: [{ exitDate: null }, { exitDate: { gte: start } }],
-    },
-    select: {
-      id: true,
-      societyId: true,
-      currentRentHT: true,
-      paymentFrequency: true,
-      isThirdPartyManaged: true,
-      society: { select: { name: true } },
-      tenant: {
-        select: {
-          firstName: true,
-          lastName: true,
-          companyName: true,
-          entityType: true,
-          email: true,
-          billingEmail: true,
-        },
-      },
-      lot: { select: { number: true, building: { select: { name: true } } } },
-    },
-    orderBy: [{ society: { name: "asc" } }],
-  });
-
-  // Toutes les invoices APPEL_LOYER de la période pour les sociétés
-  const invoices = await prisma.invoice.findMany({
-    where: {
-      societyId: { in: societyIds },
-      invoiceType: "APPEL_LOYER",
-      OR: [
-        { periodStart: { gte: start, lte: end } },
-        {
-          periodStart: null,
-          issueDate: { gte: start, lte: end },
-        },
-      ],
-    },
-    select: {
-      id: true,
-      leaseId: true,
-      invoiceNumber: true,
-      status: true,
-      sentAt: true,
-      sentBy: true,
-      totalTTC: true,
-      emailDeliveryStatus: true,
-      resendEmailId: true,
-    },
-  });
-  const invoiceByLease = new Map(invoices.map((i) => [i.leaseId ?? "", i]));
-
-  // Preuves d'envoi associées aux factures
-  const invoiceIds = invoices.map((i) => i.id);
-  const proofs = invoiceIds.length > 0
-    ? await prisma.emailDeliveryProof.findMany({
-        where: { invoiceId: { in: invoiceIds } },
-        select: { invoiceId: true, status: true, recipientEmail: true, sentAt: true },
-      })
-    : [];
-  const proofsByInvoice = new Map<string, typeof proofs>();
-  for (const p of proofs) {
-    if (!p.invoiceId) continue;
-    const arr = proofsByInvoice.get(p.invoiceId) ?? [];
-    arr.push(p);
-    proofsByInvoice.set(p.invoiceId, arr);
+  const { month: monthStr, societies: accessibleSocieties, societyId: filterSocietyId, rows } = result.data;
+  if (accessibleSocieties.length === 0) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-semibold">Diagnostic facturation</h1>
+        <p className="text-muted-foreground">Aucune société dont vous êtes administrateur.</p>
+      </div>
+    );
   }
-
-  // Relances sur la période, comptées par leaseId
-  const reminders = await prisma.reminder.findMany({
-    where: {
-      lease: { societyId: { in: societyIds } },
-      sentAt: { gte: start, lte: end },
-    },
-    select: { leaseId: true },
-  });
-  const reminderCountByLease = new Map<string, number>();
-  for (const r of reminders) {
-    reminderCountByLease.set(r.leaseId, (reminderCountByLease.get(r.leaseId) ?? 0) + 1);
-  }
-
-  const rows: DiagRow[] = leases.map((l) => {
-    const tenantName =
-      l.tenant.entityType === "PERSONNE_MORALE"
-        ? l.tenant.companyName ?? "—"
-        : `${l.tenant.firstName ?? ""} ${l.tenant.lastName ?? ""}`.trim() || "—";
-    const inv = invoiceByLease.get(l.id) ?? null;
-    return {
-      leaseId: l.id,
-      societyName: l.society.name,
-      tenantName,
-      tenantEmail: l.tenant.email,
-      tenantBillingEmail: l.tenant.billingEmail,
-      lotLabel: l.lot ? `${l.lot.building.name} — Lot ${l.lot.number}` : "—",
-      expectedRentHT: l.currentRentHT,
-      invoice: inv,
-      proofs: inv ? proofsByInvoice.get(inv.id) ?? [] : [],
-      reminders: reminderCountByLease.get(l.id) ?? 0,
-    };
-  });
 
   // Indicateurs synthétiques
   const totalLeases = rows.length;
@@ -430,7 +276,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                           <Badge
                             variant="outline"
                             className={`text-xs ${
-                              r.invoice.status === "PAYEE"
+                              r.invoice.status === "PAYE"
                                 ? "bg-success-soft text-success border-success-border"
                                 : r.invoice.status === "BROUILLON"
                                   ? "bg-warning-soft text-warning border-warning-border"

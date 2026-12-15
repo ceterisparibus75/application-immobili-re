@@ -1160,7 +1160,7 @@ export async function reconcileWithInvoice(
 
     if (newStatus === "PAYE" && invoice.invoiceType === "APPEL_LOYER") {
       runAfterResponse("reconcileWithInvoice.quittance", () =>
-        generateAndSendQuittance(societyId, invoiceId, transaction.transactionDate)
+        generateAndSendQuittance(societyId, invoiceId, transaction.transactionDate, context.userId)
       );
     }
 
@@ -1562,7 +1562,7 @@ export async function reconcileTransactionWithAllocations(
     // l'existence d'une quittance pour la période avant d'en créer une.
     for (const invoiceId of invoicesNewlyPaid) {
       runAfterResponse("reconcileTransactionWithAllocations.quittance", () =>
-        generateAndSendQuittance(societyId, invoiceId, transaction.transactionDate)
+        generateAndSendQuittance(societyId, invoiceId, transaction.transactionDate, context.userId)
       );
     }
 

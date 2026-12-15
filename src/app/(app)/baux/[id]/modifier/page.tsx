@@ -21,6 +21,7 @@ import { useSociety } from "@/providers/society-provider";
 import { toast } from "sonner";
 import { BILLING_TERM_LABEL } from "@/lib/labels/lease-status";
 import { checkNumberField, numberOr, numberOrNull, type NumberFieldError, type NumberFieldRule } from "@/lib/number-input";
+import { checkIndexationClauseInput } from "@/lib/indexation-clause-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
 import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
@@ -320,6 +321,9 @@ export default function ModifierBailPage() {
     const errors = sortErrorsByTab([
       ...requiredDates,
       ...numberRules.map(checkNumberField).filter((err): err is NumberFieldError => err !== null),
+      // Plancher / plafond d'indexation (affichés seulement avec un indice) :
+      // saisie illisible ou plancher > plafond bloquent l'envoi (champ vide permis).
+      ...(indexType ? checkIndexationClauseInput(indexationFloorPct, indexationCapPct) : []),
     ]);
     if (errors.length > 0) {
       const fields = errors.map((err) => err.id);

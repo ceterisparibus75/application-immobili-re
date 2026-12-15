@@ -99,9 +99,12 @@ describe("updatePortalTenantContact", () => {
         action: "UPDATE",
         entity: "Tenant",
         entityId: "tenant-1",
+        // Le locataire n'a pas de compte User : userId vide (clé étrangère), identifié dans les détails.
+        userId: undefined,
         details: expect.objectContaining({
           event: "PORTAL_TENANT_CONTACT_UPDATE",
           source: "portal_locataire",
+          tenantId: "tenant-1",
           before: expect.objectContaining({ phone: "0100000000" }),
           after: expect.objectContaining({ phone: "0612345678" }),
         }),
