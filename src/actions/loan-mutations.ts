@@ -18,12 +18,21 @@ import {
   updateAmortizationLineSchema,
   budgetLineSchema,
   addMovementSchema,
+  updateMovementSchema,
   generateAmortizationTable,
   addMonthsClamped,
   planAmortizationRegeneration,
   regenerationRefusedMessage,
   type AmortizationInput,
 } from "@/actions/loan-shared";
+import {
+  firstWorsenedAboveCap,
+  firstWorsenedNegative,
+  negativeBalanceMessage,
+  replayMovementBalances,
+  type MovementForBalance,
+  type ReplayedBalances,
+} from "@/lib/loan-movement-balances";
 
 /** Régénération refusée : des échéances payées ou rapprochées changeraient. */
 class LoanRegenerationRefusedError extends Error {
@@ -618,6 +627,92 @@ export async function upsertBudgetLine(societyId: string, data: unknown) {
 // ============================================================
 
 
+/** Opération sur un compte courant refusée (solde négatif, plafond, introuvable). */
+class CurrentAccountRefusedError extends Error {}
+
+type LockedCurrentAccount = { id: string; maxAmount: number | null };
+
+/**
+ * Verrouille la ligne du compte courant jusqu'à la fin de la transaction
+ * (A79) : deux opérations simultanées sur le même compte sont sérialisées, la
+ * seconde relit les mouvements après l'écriture de la première.
+ */
+async function lockCurrentAccount(
+  tx: TxClient,
+  societyId: string,
+  loanId: string,
+): Promise<LockedCurrentAccount | null> {
+  const rows = await tx.$queryRaw<LockedCurrentAccount[]>`
+    SELECT "id", "maxAmount" FROM "Loan"
+    WHERE "id" = ${loanId} AND "societyId" = ${societyId} AND "loanType"::text = 'COMPTE_COURANT'
+    FOR UPDATE`;
+  return rows?.[0] ?? null;
+}
+
+const MOVEMENT_BALANCE_SELECT = {
+  id: true, date: true, createdAt: true, type: true, amount: true, balanceAfter: true,
+} as const;
+
+type StoredMovement = MovementForBalance & { balanceAfter: number };
+
+async function readMovements(tx: TxClient, loanId: string): Promise<StoredMovement[]> {
+  return (await tx.loanMovement.findMany({
+    where: { loanId },
+    select: MOVEMENT_BALANCE_SELECT,
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  })) as StoredMovement[];
+}
+
+/**
+ * Contrôle puis enregistre les soldes successifs après une opération (A80, A81) :
+ * refus si un solde intermédiaire ou final devient négatif, plafond contrôlé
+ * pour un apport, puis réécriture des `balanceAfter` modifiés et du solde du
+ * compte. Les mouvements de `skipIds` (création, suppression) sont écrits par
+ * l'appelant.
+ */
+async function applyReplay(
+  tx: TxClient,
+  params: {
+    loanId: string;
+    stored: StoredMovement[];
+    after: MovementForBalance[];
+    refusalPrefix: string;
+    cap: { maxAmount: number } | null;
+    skipIds: Set<string>;
+  },
+): Promise<ReplayedBalances> {
+  const before = replayMovementBalances(params.stored);
+  const replay = replayMovementBalances(params.after);
+
+  const negative = firstWorsenedNegative(before, replay);
+  if (negative) throw new CurrentAccountRefusedError(negativeBalanceMessage(params.refusalPrefix, negative));
+
+  if (params.cap && firstWorsenedAboveCap(before, replay, params.cap.maxAmount)) {
+    throw new CurrentAccountRefusedError(
+      `Le plafond de ${params.cap.maxAmount.toLocaleString("fr-FR")} € serait dépassé`,
+    );
+  }
+
+  const storedBalance = new Map(params.stored.map((m) => [m.id, m.balanceAfter]));
+  for (const row of replay.rows) {
+    if (params.skipIds.has(row.id)) continue;
+    const previous = storedBalance.get(row.id);
+    if (previous !== undefined && Math.abs(previous - row.balanceAfter) < 0.005) continue;
+    await tx.loanMovement.update({ where: { id: row.id }, data: { balanceAfter: row.balanceAfter } });
+  }
+  await tx.loan.update({ where: { id: params.loanId }, data: { currentBalance: replay.finalBalance } });
+  return replay;
+}
+
+function currentAccountErrorResult(error: unknown): { error: string } | null {
+  if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
+  if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+  if (error instanceof CurrentAccountRefusedError) return { error: error.message };
+  return null;
+}
+
+const NEW_MOVEMENT_ID = "__nouveau-mouvement__";
+
 export async function addLoanMovement(societyId: string, data: unknown) {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -626,53 +721,39 @@ export async function addLoanMovement(societyId: string, data: unknown) {
     if (!parsed.success) {
       return { error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
+    const d = parsed.data;
+    const date = new Date(d.date);
 
-  const d = parsed.data;
+    // Verrou, relecture, contrôle et écriture dans une seule transaction (A79).
+    const { movement, newBalance } = await prisma.$transaction(async (tx) => {
+      const loan = await lockCurrentAccount(tx, societyId, d.loanId);
+      if (!loan) throw new CurrentAccountRefusedError("Compte courant introuvable");
 
-  // Vérifier que l'emprunt est un compte courant
-  const loan = await prisma.loan.findFirst({
-    where: { id: d.loanId, societyId, loanType: "COMPTE_COURANT" },
-    select: { id: true, currentBalance: true, maxAmount: true, label: true },
-  });
-  if (!loan) return { error: "Compte courant introuvable" };
-
-  const currentBalance = loan.currentBalance ?? 0;
-  let newBalance: number;
-
-  if (d.type === "APPORT") {
-    newBalance = currentBalance + d.amount;
-    // Vérifier le plafond si défini
-    if (loan.maxAmount && newBalance > loan.maxAmount) {
-      return { error: `Le plafond de ${loan.maxAmount.toLocaleString("fr-FR")} € serait dépassé` };
-    }
-  } else if (d.type === "RETRAIT") {
-    newBalance = currentBalance - d.amount;
-    if (newBalance < 0) {
-      return { error: "Solde insuffisant pour ce retrait" };
-    }
-  } else {
-    // INTERETS — les intérêts augmentent le solde (dus à l'associé)
-    newBalance = currentBalance + d.amount;
-  }
-
-  newBalance = Math.round(newBalance * 100) / 100;
-
-  const movement = await prisma.loanMovement.create({
-    data: {
-      loanId: d.loanId,
-      date: new Date(d.date),
-      type: d.type,
-      amount: d.amount,
-      balanceAfter: newBalance,
-      description: d.description ?? null,
-    },
-  });
-
-  // Mettre à jour le solde courant
-  await prisma.loan.update({
-    where: { id: d.loanId },
-    data: { currentBalance: newBalance },
-  });
+      const stored = await readMovements(tx, d.loanId);
+      const createdAt = new Date();
+      const candidate: MovementForBalance = { id: NEW_MOVEMENT_ID, date, createdAt, type: d.type, amount: d.amount };
+      const replay = await applyReplay(tx, {
+        loanId: d.loanId,
+        stored,
+        after: [...stored, candidate],
+        refusalPrefix: d.type === "RETRAIT" ? "Solde insuffisant pour ce retrait" : "Mouvement refusé",
+        cap: d.type === "APPORT" && loan.maxAmount ? { maxAmount: loan.maxAmount } : null,
+        skipIds: new Set([NEW_MOVEMENT_ID]),
+      });
+      const balanceAfter = replay.rows.find((r) => r.id === NEW_MOVEMENT_ID)?.balanceAfter ?? replay.finalBalance;
+      const created = await tx.loanMovement.create({
+        data: {
+          loanId: d.loanId,
+          date,
+          createdAt,
+          type: d.type,
+          amount: d.amount,
+          balanceAfter,
+          description: d.description ?? null,
+        },
+      });
+      return { movement: created, newBalance: replay.finalBalance };
+    });
 
     await createAuditLog({
       societyId,
@@ -686,52 +767,100 @@ export async function addLoanMovement(societyId: string, data: unknown) {
     revalidatePath(`/emprunts/${d.loanId}`);
     return { data: movement };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
-    if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    const handled = currentAccountErrorResult(error);
+    if (handled) return { error: handled.error };
     throw error;
   }
 }
 
+/** Modification d'un mouvement : mêmes contrôles que l'ajout (A81). */
+export async function updateLoanMovement(societyId: string, movementId: string, data: unknown) {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    const parsed = updateMovementSchema.safeParse(data);
+    if (!parsed.success) {
+      return { error: parsed.error.errors.map((e) => e.message).join(", ") };
+    }
+    const d = parsed.data;
+
+    const target = await prisma.loanMovement.findFirst({
+      where: { id: movementId, loan: { societyId } },
+      select: { id: true, loanId: true },
+    });
+    if (!target) return { error: "Mouvement introuvable" };
+
+    const { movement, newBalance } = await prisma.$transaction(async (tx) => {
+      const loan = await lockCurrentAccount(tx, societyId, target.loanId);
+      if (!loan) throw new CurrentAccountRefusedError("Compte courant introuvable");
+
+      const stored = await readMovements(tx, target.loanId);
+      const current = stored.find((m) => m.id === movementId);
+      if (!current) throw new CurrentAccountRefusedError("Mouvement introuvable");
+
+      const date = new Date(d.date);
+      const replay = await applyReplay(tx, {
+        loanId: target.loanId,
+        stored,
+        after: stored.map((m) => (m.id === movementId ? { ...m, date, type: d.type, amount: d.amount } : m)),
+        refusalPrefix: "Modification refusée",
+        cap: d.type === "APPORT" && loan.maxAmount ? { maxAmount: loan.maxAmount } : null,
+        skipIds: new Set([movementId]),
+      });
+      const balanceAfter = replay.rows.find((r) => r.id === movementId)?.balanceAfter ?? replay.finalBalance;
+      const updated = await tx.loanMovement.update({
+        where: { id: movementId },
+        data: { date, type: d.type, amount: d.amount, balanceAfter, description: d.description ?? null },
+      });
+      return { movement: updated, newBalance: replay.finalBalance };
+    });
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "LoanMovement",
+      entityId: movementId,
+      details: { loanId: target.loanId, type: d.type, amount: d.amount, newBalance },
+    });
+
+    revalidatePath(`/emprunts/${target.loanId}`);
+    return { data: movement };
+  } catch (error) {
+    const handled = currentAccountErrorResult(error);
+    if (handled) return { error: handled.error };
+    throw error;
+  }
+}
 
 export async function deleteLoanMovement(societyId: string, movementId: string) {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-  const movement = await prisma.loanMovement.findFirst({
-    where: { id: movementId, loan: { societyId } },
-    include: { loan: { select: { id: true, loanType: true } } },
-  });
-  if (!movement) return { error: "Mouvement introuvable" };
-
-  // Recalculer le solde en rejouant tous les mouvements sauf celui supprimé
-  const allMovements = await prisma.loanMovement.findMany({
-    where: { loanId: movement.loanId, id: { not: movementId } },
-    orderBy: { date: "asc" },
-  });
-
-  let balance = 0;
-  for (const m of allMovements) {
-    if (m.type === "RETRAIT") {
-      balance -= m.amount;
-    } else {
-      balance += m.amount;
-    }
-    balance = Math.round(balance * 100) / 100;
-    // Mettre à jour le balanceAfter de chaque mouvement restant
-    await prisma.loanMovement.update({
-      where: { id: m.id },
-      data: { balanceAfter: balance },
+    const movement = await prisma.loanMovement.findFirst({
+      where: { id: movementId, loan: { societyId } },
+      select: { id: true, loanId: true, type: true, amount: true },
     });
-  }
+    if (!movement) return { error: "Mouvement introuvable" };
 
-  // Supprimer le mouvement
-  await prisma.loanMovement.delete({ where: { id: movementId } });
+    // Soldes rejoués sans le mouvement supprimé, sous verrou (A79-A81).
+    await prisma.$transaction(async (tx) => {
+      const loan = await lockCurrentAccount(tx, societyId, movement.loanId);
+      if (!loan) throw new CurrentAccountRefusedError("Compte courant introuvable");
 
-  // Mettre à jour le solde du compte courant
-  await prisma.loan.update({
-    where: { id: movement.loanId },
-    data: { currentBalance: balance },
-  });
+      const stored = await readMovements(tx, movement.loanId);
+      if (!stored.some((m) => m.id === movementId)) throw new CurrentAccountRefusedError("Mouvement introuvable");
+
+      await applyReplay(tx, {
+        loanId: movement.loanId,
+        stored,
+        after: stored.filter((m) => m.id !== movementId),
+        refusalPrefix: "Suppression refusée",
+        cap: null,
+        skipIds: new Set([movementId]),
+      });
+      await tx.loanMovement.delete({ where: { id: movementId } });
+    });
 
     await createAuditLog({
       societyId,
@@ -745,9 +874,8 @@ export async function deleteLoanMovement(societyId: string, movementId: string) 
     revalidatePath(`/emprunts/${movement.loanId}`);
     return { success: true };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
-    if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    const handled = currentAccountErrorResult(error);
+    if (handled) return { error: handled.error };
     throw error;
   }
 }
-

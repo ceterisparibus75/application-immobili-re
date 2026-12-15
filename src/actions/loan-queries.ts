@@ -83,7 +83,8 @@ export async function getLoanMovements(societyId: string, loanId: string) {
 
   return prisma.loanMovement.findMany({
     where: { loanId, loan: { societyId } },
-    orderBy: { date: "desc" },
+    // Même ordre que le calcul des soldes (date, puis création), inversé.
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
   });
 }
 

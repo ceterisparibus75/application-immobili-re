@@ -22,9 +22,7 @@ const validLoanInput = {
 
 // Lazy imports to ensure mocks are in place
 import {
-  addLoanMovement,
   getLoanMovements,
-  deleteLoanMovement,
   getBudgetLines,
   upsertBudgetLine,
 } from "./loan"
@@ -577,90 +575,7 @@ describe("regenerateAmortizationTable", () => {
 const SOCIETY_ID = "society-1"
 const LOAN_ID = "clh3x2z4k0001qh8g7z1y2v3t"
 
-// ─── addLoanMovement ──────────────────────────────────────────────────────────
-
-describe("addLoanMovement", () => {
-  const validMovement = {
-    loanId: LOAN_ID,
-    date: "2025-03-15",
-    type: "APPORT",
-    amount: 5000,
-  }
-
-  beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID)
-    prismaMock.loan.findFirst.mockResolvedValue({ id: LOAN_ID, currentBalance: 10000, maxAmount: null, label: "CCA" } as never)
-    prismaMock.loanMovement.create.mockResolvedValue({ id: "mv-1" } as never)
-    prismaMock.loan.update.mockResolvedValue({} as never)
-  })
-
-  it("erreur si non authentifié", async () => {
-    mockUnauthenticated()
-    const r = await addLoanMovement(SOCIETY_ID, validMovement)
-    expect(r.error).toBeTruthy()
-  })
-
-  it("erreur si le compte courant est introuvable", async () => {
-    prismaMock.loan.findFirst.mockResolvedValue(null as never)
-    const r = await addLoanMovement(SOCIETY_ID, validMovement)
-    expect(r.error).toContain("introuvable")
-  })
-
-  it("additionne l'apport au solde courant", async () => {
-    const r = await addLoanMovement(SOCIETY_ID, validMovement)
-    expect(r.data).toBeTruthy()
-    expect(prismaMock.loan.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { currentBalance: 15000 } })
-    )
-  })
-
-  it("bloque un retrait si le solde serait négatif", async () => {
-    const r = await addLoanMovement(SOCIETY_ID, { ...validMovement, type: "RETRAIT", amount: 20000 })
-    expect(r.error).toContain("insuffisant")
-    expect(prismaMock.loanMovement.create).not.toHaveBeenCalled()
-  })
-
-  it("effectue un retrait réussi — false branch ligne 669 (newBalance >= 0)", async () => {
-    const r = await addLoanMovement(SOCIETY_ID, { ...validMovement, type: "RETRAIT", amount: 3000 })
-    expect(r.data).toBeTruthy()
-    expect(prismaMock.loan.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { currentBalance: 7000 } })
-    )
-  })
-
-  it("currentBalance null → ?? 0 — ligne 658 (right branch)", async () => {
-    prismaMock.loan.findFirst.mockResolvedValue({ id: LOAN_ID, currentBalance: null, maxAmount: null, label: "CCA" } as never)
-    const r = await addLoanMovement(SOCIETY_ID, { ...validMovement, type: "APPORT", amount: 5000 })
-    expect(r.data).toBeTruthy()
-    expect(prismaMock.loan.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { currentBalance: 5000 } })
-    )
-  })
-
-  it("bloque un apport si le plafond serait dépassé", async () => {
-    prismaMock.loan.findFirst.mockResolvedValue({ id: LOAN_ID, currentBalance: 9000, maxAmount: 10000, label: "CCA" } as never)
-    const r = await addLoanMovement(SOCIETY_ID, { ...validMovement, amount: 5000 })
-    expect(r.error).toContain("plafond")
-  })
-
-  it("relance l'erreur si la BDD échoue de façon inattendue", async () => {
-    prismaMock.loanMovement.create.mockRejectedValue(new Error("DB unexpected"))
-    await expect(addLoanMovement(SOCIETY_ID, validMovement)).rejects.toThrow("DB unexpected")
-  })
-
-  it("retourne une erreur si les données sont invalides (Zod)", async () => {
-    const r = await addLoanMovement(SOCIETY_ID, { ...validMovement, amount: -5 })
-    expect(r.error).toBeTruthy()
-  })
-
-  it("additionne les intérêts au solde courant (type INTERETS)", async () => {
-    const r = await addLoanMovement(SOCIETY_ID, { ...validMovement, type: "INTERETS", amount: 200 })
-    expect(r.data).toBeTruthy()
-    expect(prismaMock.loan.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { currentBalance: 10200 } })
-    )
-  })
-})
+// addLoanMovement / updateLoanMovement / deleteLoanMovement : voir loan-movements.test.ts
 
 // ─── getLoanMovements ─────────────────────────────────────────────────────────
 
@@ -679,76 +594,6 @@ describe("getLoanMovements", () => {
     ] as never)
     const r = await getLoanMovements(SOCIETY_ID, LOAN_ID)
     expect(r).toHaveLength(2)
-  })
-})
-
-// ─── deleteLoanMovement ───────────────────────────────────────────────────────
-
-describe("deleteLoanMovement", () => {
-  beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID)
-  })
-
-  it("erreur si non authentifié", async () => {
-    mockUnauthenticated()
-    const r = await deleteLoanMovement(SOCIETY_ID, "mv-1")
-    expect(r.error).toBeTruthy()
-  })
-
-  it("erreur si mouvement introuvable", async () => {
-    prismaMock.loanMovement.findFirst.mockResolvedValue(null as never)
-    const r = await deleteLoanMovement(SOCIETY_ID, "mv-inexistant")
-    expect(r.error).toContain("introuvable")
-  })
-
-  it("supprime le mouvement et recalcule le solde", async () => {
-    prismaMock.loanMovement.findFirst.mockResolvedValue({
-      id: "mv-1", loanId: LOAN_ID, type: "APPORT", amount: 3000,
-      loan: { id: LOAN_ID, loanType: "COMPTE_COURANT" },
-    } as never)
-    prismaMock.loanMovement.findMany.mockResolvedValue([
-      { id: "mv-2", type: "APPORT", amount: 5000, balanceAfter: 5000 },
-    ] as never)
-    prismaMock.loanMovement.update.mockResolvedValue({} as never)
-    prismaMock.loanMovement.delete.mockResolvedValue({} as never)
-    prismaMock.loan.update.mockResolvedValue({} as never)
-
-    const r = await deleteLoanMovement(SOCIETY_ID, "mv-1")
-    expect(r.success).toBe(true)
-    expect(prismaMock.loanMovement.delete).toHaveBeenCalledWith({ where: { id: "mv-1" } })
-    expect(prismaMock.loan.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { currentBalance: 5000 } })
-    )
-  })
-
-  it("recalcule correctement si des mouvements RETRAIT subsistent", async () => {
-    prismaMock.loanMovement.findFirst.mockResolvedValue({
-      id: "mv-1", loanId: LOAN_ID, type: "APPORT", amount: 3000,
-      loan: { id: LOAN_ID, loanType: "COMPTE_COURANT" },
-    } as never)
-    prismaMock.loanMovement.findMany.mockResolvedValue([
-      { id: "mv-2", type: "RETRAIT", amount: 1000, balanceAfter: -1000 },
-    ] as never)
-    prismaMock.loanMovement.update.mockResolvedValue({} as never)
-    prismaMock.loanMovement.delete.mockResolvedValue({} as never)
-    prismaMock.loan.update.mockResolvedValue({} as never)
-
-    const r = await deleteLoanMovement(SOCIETY_ID, "mv-1")
-    expect(r.success).toBe(true)
-    expect(prismaMock.loan.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { currentBalance: -1000 } })
-    )
-  })
-
-  it("retourne une erreur si rôle insuffisant", async () => {
-    mockAuthSession(UserRole.LECTURE)
-    const r = await deleteLoanMovement(SOCIETY_ID, "mv-1")
-    expect(r.error).toMatch(/refus/i)
-  })
-
-  it("relance l'erreur si la BDD échoue de façon inattendue", async () => {
-    prismaMock.loanMovement.findFirst.mockRejectedValue(new Error("DB unexpected"))
-    await expect(deleteLoanMovement(SOCIETY_ID, "mv-1")).rejects.toThrow("DB unexpected")
   })
 })
 
@@ -1092,18 +937,6 @@ describe("regenerateAmortizationTable — DB error", () => {
     prismaMock.loan.findFirst.mockResolvedValue(loan as never)
     prismaMock.loanAmortizationLine.findMany.mockRejectedValue(new Error("DB unexpected"))
     await expect(regenerateAmortizationTable("society-1", "loan-1")).rejects.toThrow("DB unexpected")
-  })
-})
-
-// ─── addLoanMovement — ForbiddenError (ligne 709) ────────────────────────────
-
-describe("addLoanMovement — ForbiddenError", () => {
-  it("retourne une erreur si rôle LECTURE (ligne 709)", async () => {
-    mockAuthSession(UserRole.LECTURE)
-    const r = await addLoanMovement(SOCIETY_ID, {
-      loanId: LOAN_ID, date: "2025-01-01", type: "APPORT", amount: 1000,
-    })
-    expect(r.error).toBe("Accès refusé")
   })
 })
 
