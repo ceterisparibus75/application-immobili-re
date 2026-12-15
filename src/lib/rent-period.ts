@@ -6,9 +6,10 @@
 //
 // Principe : le loyer d'une période est déterminé par la DATE de la période,
 // jamais par l'état courant du bail. `lease.currentRentHT` est mis à jour dès
-// la validation d'une révision, y compris quand celle-ci prend effet plus tard
-// (ex. effet 01/01 validée en décembre) : il ne doit donc être utilisé que
-// pour les périodes postérieures à la dernière révision validée.
+// la validation d'une révision ou la saisie d'un avenant de loyer, y compris
+// quand ceux-ci prennent effet plus tard (ex. effet 01/01 validé en
+// décembre) : il ne doit donc être utilisé que pour les périodes postérieures
+// au dernier changement de loyer (`rentHistory`).
 //
 // Dates : comparaisons en jours calendaires Europe/Paris (M3, src/lib/paris-date.ts).
 
@@ -21,7 +22,52 @@ export type ValidatedRevisionLike = {
   effectiveDate: Date;
   previousRentHT: number;
   newRentHT: number;
+  /** Origine du changement de loyer : révision (défaut) ou avenant. */
+  source?: "REVISION" | "AVENANT";
 };
+
+/**
+ * Avenant au bail modifiant le loyer (A14, 17/12/2026). `createLeaseAmendment`
+ * reporte le nouveau loyer sur `Lease.currentRentHT` dès la saisie, même si
+ * l'avenant prend effet plus tard : comme pour une révision validée, le loyer
+ * d'une période se déduit donc de l'historique (`rentHistory`).
+ */
+export type RentAmendmentLike = {
+  effectiveDate: Date;
+  previousRentHT: number | null;
+  newRentHT: number | null;
+};
+
+/** Sélection Prisma des avenants de loyer : `amendments: rentAmendmentsSelect`. */
+export const rentAmendmentsSelect = {
+  where: { newRentHT: { not: null }, previousRentHT: { not: null } },
+  orderBy: { effectiveDate: "asc" as const },
+  select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
+};
+
+/**
+ * Historique complet des changements de loyer d'un bail : révisions validées
+ * et avenants de loyer, triés par date d'effet. Seul point de fusion, utilisé
+ * par la facturation (`computeProratedPeriodRent`, prorata en cours de
+ * période) et le loyer en vigueur hors facturation.
+ */
+export function rentHistory(
+  revisions: ValidatedRevisionLike[] | null | undefined,
+  amendments: RentAmendmentLike[] | null | undefined
+): ValidatedRevisionLike[] {
+  const changes: ValidatedRevisionLike[] = [...(revisions ?? [])];
+  for (const amendment of amendments ?? []) {
+    if (amendment.previousRentHT == null || amendment.newRentHT == null) continue;
+    if (amendment.previousRentHT === amendment.newRentHT) continue;
+    changes.push({
+      effectiveDate: amendment.effectiveDate,
+      previousRentHT: amendment.previousRentHT,
+      newRentHT: amendment.newRentHT,
+      source: "AVENANT",
+    });
+  }
+  return changes.sort((a, b) => new Date(a.effectiveDate).getTime() - new Date(b.effectiveDate).getTime());
+}
 
 export type RevisionProrataLine = {
   label: string;
@@ -182,6 +228,7 @@ export function computeRevisionProrata(
 
   if (daysBefore <= 0 || daysAfter <= 0) return null;
 
+  const byAmendment = revision.source === "AVENANT";
   const oldRentHT = Math.round(revision.previousRentHT * daysBefore / totalDays * 100) / 100;
   const newRentHT = Math.round(revision.newRentHT * daysAfter / totalDays * 100) / 100;
   const oldVAT = Math.round(oldRentHT * vatRate / 100 * 100) / 100;
@@ -192,12 +239,12 @@ export function computeRevisionProrata(
     rentHT: oldRentHT + newRentHT,
     lines: [
       {
-        label: `Loyer ${lotLabel} ${separator} ${periodLabel} (avant révision, ${daysBefore}/${totalDays} j.)`,
+        label: `Loyer ${lotLabel} ${separator} ${periodLabel} (avant ${byAmendment ? "avenant" : "révision"}, ${daysBefore}/${totalDays} j.)`,
         quantity: 1, unitPrice: oldRentHT, vatRate,
         totalHT: oldRentHT, totalVAT: oldVAT, totalTTC: oldRentHT + oldVAT,
       },
       {
-        label: `Loyer ${lotLabel} ${separator} ${periodLabel} (révisé au ${effDateStr}, ${daysAfter}/${totalDays} j.)`,
+        label: `Loyer ${lotLabel} ${separator} ${periodLabel} (${byAmendment ? "avenant au" : "révisé au"} ${effDateStr}, ${daysAfter}/${totalDays} j.)`,
         quantity: 1, unitPrice: newRentHT, vatRate,
         totalHT: newRentHT, totalVAT: newVAT, totalTTC: newRentHT + newVAT,
       },
@@ -206,7 +253,8 @@ export function computeRevisionProrata(
 }
 
 /**
- * Variante qui charge la révision validée de la période depuis la base.
+ * Variante qui charge depuis la base la révision validée ou l'avenant de
+ * loyer prenant effet dans la période (le plus ancien des deux).
  */
 export async function buildRevisionProrataLines(
   leaseId: string,
@@ -217,18 +265,30 @@ export async function buildRevisionProrataLines(
   periodLabel: string,
   separator: string = "—"
 ): Promise<RevisionProrataResult | null> {
-  const revision = await prisma.rentRevision.findFirst({
-    where: {
-      leaseId,
-      isValidated: true,
-      effectiveDate: { gt: periodStart, lte: periodEnd },
-    },
-    orderBy: { effectiveDate: "asc" },
-    select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
-  });
+  const [revision, amendment] = await Promise.all([
+    prisma.rentRevision.findFirst({
+      where: {
+        leaseId,
+        isValidated: true,
+        effectiveDate: { gt: periodStart, lte: periodEnd },
+      },
+      orderBy: { effectiveDate: "asc" },
+      select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
+    }),
+    prisma.leaseAmendment.findFirst({
+      where: {
+        leaseId,
+        ...rentAmendmentsSelect.where,
+        effectiveDate: { gt: periodStart, lte: periodEnd },
+      },
+      orderBy: { effectiveDate: "asc" },
+      select: rentAmendmentsSelect.select,
+    }),
+  ]);
 
-  if (!revision) return null;
-  return computeRevisionProrata([revision], periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator);
+  const changes = rentHistory(revision ? [revision] : [], amendment ? [amendment] : []);
+  if (changes.length === 0) return null;
+  return computeRevisionProrata(changes, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator);
 }
 
 /** Sélection Prisma des révisions validées nécessaires à computeRentForPeriod. */
@@ -329,6 +389,8 @@ export type ProratedPeriodRentInput = {
     rentFreeMonths?: number | null;
     rentSteps?: RentStepLike[] | null;
     rentRevisions?: ValidatedRevisionLike[] | null;
+    /** Avenants de loyer (`rentAmendmentsSelect`), fusionnés aux révisions. */
+    amendments?: RentAmendmentLike[] | null;
   };
 };
 
@@ -381,7 +443,7 @@ export function computeProratedPeriodRent({ periodStart, periodEnd, lease }: Pro
   }
 
   // Loyer en vigueur au premier jour payant de la période (paliers, loyer
-  // progressif, chaîne des révisions).
+  // progressif, chaîne des révisions et des avenants de loyer).
   const fullPeriodRentHT = computeRentForPeriod(
     lease.startDate,
     lease.currentRentHT,
@@ -390,7 +452,7 @@ export function computeProratedPeriodRent({ periodStart, periodEnd, lease }: Pro
     lease.rentSteps,
     lease.entryDate,
     paidStart,
-    lease.rentRevisions
+    rentHistory(lease.rentRevisions, lease.amendments)
   );
   const rentHT = paidDays === occupancy.totalDays
     ? fullPeriodRentHT
