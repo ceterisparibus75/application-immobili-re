@@ -239,10 +239,10 @@ describe("getNextInvoiceNumber", () => {
   const currentYear = new Date().getFullYear();
 
   it("génère un numéro avec le préfixe et l'année courante", async () => {
-    // La fonction est désormais atomique via $queryRaw (UPDATE ... RETURNING)
-    // qui gère reset/increment en 1 round-trip. On mocke la réponse directe.
+    // Attribution atomique via $queryRaw (INSERT … ON CONFLICT DO UPDATE …
+    // RETURNING, table InvoiceNumberSequence). On mocke la réponse directe.
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 5, invoicePrefix: "FAC" },
+      { lastValue: 5, invoicePrefix: "FAC" },
     ] as never);
 
     const num = await getNextInvoiceNumber("society-1", prismaMock as never);
@@ -251,7 +251,7 @@ describe("getNextInvoiceNumber", () => {
 
   it("repart à 1 si l'année a changé", async () => {
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 1, invoicePrefix: "INV" },
+      { lastValue: 1, invoicePrefix: "INV" },
     ] as never);
 
     const num = await getNextInvoiceNumber("society-1", prismaMock as never);
@@ -260,7 +260,7 @@ describe("getNextInvoiceNumber", () => {
 
   it("utilise le préfixe FAC si aucun préfixe défini", async () => {
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 1, invoicePrefix: null },
+      { lastValue: 1, invoicePrefix: null },
     ] as never);
 
     const num = await getNextInvoiceNumber("society-1", prismaMock as never);

@@ -375,7 +375,7 @@ describe("validateInvoice", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 1, nextCreditNoteNumber: 1, nextReceiptNumber: 1, invoicePrefix: "FAC" },
+      { lastValue: 1, invoicePrefix: "FAC" },
     ] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAC-2026-0001" } as never);
 
@@ -395,7 +395,7 @@ describe("validateInvoice", () => {
       .mockResolvedValueOnce({ id: "orig-1", status: "EN_RETARD", totalTTC: 800, payments: [] } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
-    prismaMock.$queryRaw.mockResolvedValue([{ nextCreditNoteNumber: 3, invoicePrefix: "FAC" }] as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 3, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0003" } as never);
 
     const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
@@ -413,7 +413,7 @@ describe("validateInvoice", () => {
       .mockResolvedValueOnce({ id: "orig-1", status: "PARTIELLEMENT_PAYE", totalTTC: 800, payments: [{ amount: 300 }] } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
-    prismaMock.$queryRaw.mockResolvedValue([{ nextCreditNoteNumber: 4, invoicePrefix: "FAC" }] as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 4, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0004" } as never);
 
     const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
@@ -431,7 +431,7 @@ describe("validateInvoice", () => {
       .mockResolvedValueOnce({ id: "orig-1", status: "PAYE", totalTTC: 800, payments: [{ amount: 800 }] } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
-    prismaMock.$queryRaw.mockResolvedValue([{ nextCreditNoteNumber: 5, invoicePrefix: "FAC" }] as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 5, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0005" } as never);
 
     const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
@@ -535,7 +535,7 @@ describe("validateBatchInvoices", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 1, nextCreditNoteNumber: 1, nextReceiptNumber: 1, invoicePrefix: "FAC" },
+      { lastValue: 1, invoicePrefix: "FAC" },
     ] as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -817,7 +817,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(null as never);
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 5, nextCreditNoteNumber: 5, nextReceiptNumber: 5, invoicePrefix: "FAC" },
+      { lastValue: 5, invoicePrefix: "FAC" },
     ] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
@@ -850,7 +850,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makeFullQuittance(QUITTANCE_ID) as never);
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 2, nextCreditNoteNumber: 2, nextReceiptNumber: 2, invoicePrefix: "QIT" },
+      { lastValue: 2, invoicePrefix: "QIT" },
     ] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: "payment-1" } as never);
@@ -879,7 +879,7 @@ describe("generateAndSendQuittance", () => {
         .mockResolvedValueOnce(quittanceWithLogo as never);
       prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
       prismaMock.$queryRaw.mockResolvedValue([
-        { nextInvoiceNumber: 2, nextCreditNoteNumber: 2, nextReceiptNumber: 2, invoicePrefix: "QIT" },
+        { lastValue: 2, invoicePrefix: "QIT" },
       ] as never);
       prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
       prismaMock.payment.create.mockResolvedValue({ id: "payment-1" } as never);
@@ -910,7 +910,7 @@ describe("generateAndSendQuittance", () => {
         .mockResolvedValueOnce(makeFullQuittance(QUITTANCE_ID) as never);
       prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
       prismaMock.$queryRaw.mockResolvedValue([
-        { nextInvoiceNumber: 2, nextCreditNoteNumber: 2, nextReceiptNumber: 2, invoicePrefix: "QIT" },
+        { lastValue: 2, invoicePrefix: "QIT" },
       ] as never);
       prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
       prismaMock.payment.create.mockResolvedValue({ id: "payment-1" } as never);
@@ -954,7 +954,7 @@ describe("generateAndSendQuittance", () => {
         .mockResolvedValueOnce(quittanceWithLogo as never);
       prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
       prismaMock.$queryRaw.mockResolvedValue([
-        { nextInvoiceNumber: 2, nextCreditNoteNumber: 2, nextReceiptNumber: 2, invoicePrefix: "QIT" },
+        { lastValue: 2, invoicePrefix: "QIT" },
       ] as never);
       prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
       prismaMock.payment.create.mockResolvedValue({ id: "payment-1" } as never);
@@ -992,7 +992,7 @@ describe("generateAndSendQuittance", () => {
         .mockResolvedValueOnce(quittanceWithLogo as never);
       prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
       prismaMock.$queryRaw.mockResolvedValue([
-        { nextInvoiceNumber: 2, nextCreditNoteNumber: 2, nextReceiptNumber: 2, invoicePrefix: "QIT" },
+        { lastValue: 2, invoicePrefix: "QIT" },
       ] as never);
       prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
       prismaMock.payment.create.mockResolvedValue({ id: "payment-1" } as never);
@@ -1021,7 +1021,7 @@ describe("generateAndSendQuittance", () => {
 
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 2, nextCreditNoteNumber: 2, nextReceiptNumber: 2, invoicePrefix: "QIT" },
+      { lastValue: 2, invoicePrefix: "QIT" },
     ] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);

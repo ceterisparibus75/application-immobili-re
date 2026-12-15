@@ -74,7 +74,7 @@ describe("validateInvoice", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([
-      { nextInvoiceNumber: 1, nextCreditNoteNumber: 1, nextReceiptNumber: 1, invoicePrefix: "FAC" },
+      { lastValue: 1, invoicePrefix: "FAC" },
     ] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAC-2025-0001" } as never);
     const r = await validateInvoice("society-1", VALID_CUID);

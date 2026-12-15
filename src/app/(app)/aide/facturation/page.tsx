@@ -64,7 +64,7 @@ export default function FacturationPage() {
           <p>Les factures générées ont le statut <strong>Brouillon</strong>. Consultez-les dans l'onglet Brouillons pour vérifier les montants (loyer + charges + taxes).</p>
         </HelpStep>
         <HelpStep number={2} title="Validez les factures">
-          <p>Cliquez sur <strong>Valider</strong> pour chaque facture. La facture passe au statut <strong>Validée</strong> et un numéro de facture séquentiel lui est attribué.</p>
+          <p>Cliquez sur <strong>Valider</strong> pour chaque facture. La facture passe au statut <strong>Validée</strong> et reçoit à ce moment son numéro (par exemple SCI1-2026-0042). La numérotation est continue, sans trou ni doublon, même si plusieurs factures sont validées en même temps ; elle repart à 1 chaque année. Les avoirs et les quittances ont chacun leur propre suite. Un brouillon n'a pas de numéro.</p>
         </HelpStep>
         <HelpStep number={3} title="Envoyez par email">
           <p>Depuis <strong>À traiter</strong>, utilisez la section <strong>Factures à envoyer</strong> pour transmettre les factures validées en masse. Un PDF est généré automatiquement avec votre logo, les coordonnées bancaires et le détail des lignes.</p>

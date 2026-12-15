@@ -473,13 +473,8 @@ describe("confirmManagementReport", () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.managementReport.findFirst.mockResolvedValue(makeReportWithLease() as never);
 
-    // Pour getNextInvoiceNumber
-    prismaMock.society.findUnique.mockResolvedValue({
-      invoiceNumberYear: new Date().getFullYear(),
-      nextInvoiceNumber: 5,
-      invoicePrefix: "FAC",
-    } as never);
-    prismaMock.society.update.mockResolvedValue({ nextInvoiceNumber: 6, invoicePrefix: "FAC" } as never);
+    // Numérotation : table de compteurs (INSERT … ON CONFLICT … RETURNING)
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 6, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
@@ -523,12 +518,8 @@ describe("confirmManagementReport", () => {
       makeReportWithLease({ chargesAmount: 200 }) as never
     );
 
-    prismaMock.society.findUnique.mockResolvedValue({
-      invoiceNumberYear: new Date().getFullYear(),
-      nextInvoiceNumber: 10,
-      invoicePrefix: "FAC",
-    } as never);
-    prismaMock.society.update.mockResolvedValue({ nextInvoiceNumber: 11, invoicePrefix: "FAC" } as never);
+    // Numérotation : table de compteurs (INSERT … ON CONFLICT … RETURNING)
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 11, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
@@ -551,12 +542,8 @@ describe("confirmManagementReport", () => {
     prismaMock.managementReport.findFirst.mockResolvedValue(
       makeReportWithLease({ lease: makeLease({ vatRate: null }) }) as never
     );
-    prismaMock.society.findUnique.mockResolvedValue({
-      invoiceNumberYear: new Date().getFullYear(),
-      nextInvoiceNumber: 5,
-      invoicePrefix: "FAC",
-    } as never);
-    prismaMock.society.update.mockResolvedValue({ nextInvoiceNumber: 6, invoicePrefix: "FAC" } as never);
+    // Numérotation : table de compteurs (INSERT … ON CONFLICT … RETURNING)
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 6, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
@@ -570,11 +557,10 @@ describe("confirmManagementReport", () => {
     expect((invoiceCreateCall.data.lines as any).create[0].vatRate).toBe(20);
   });
 
-  it("applique yearChanged=true quand society.findUnique retourne null (B1 arm0, B2 arm1)", async () => {
+  it("numérote la facture par la suite partagée des factures de la société (table de compteurs)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.managementReport.findFirst.mockResolvedValue(makeReportWithLease() as never);
-    prismaMock.society.findUnique.mockResolvedValue(null as never);
-    prismaMock.society.update.mockResolvedValue({ nextInvoiceNumber: 1, invoicePrefix: null } as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 1, invoicePrefix: null }] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
@@ -583,9 +569,12 @@ describe("confirmManagementReport", () => {
 
     const result = await confirmManagementReport(SOCIETY_ID, REPORT_ID);
     expect(result.success).toBe(true);
-    expect(prismaMock.society.update).toHaveBeenCalledWith(
+    // Plus de « lecture puis mise à jour » de la société (non atomique).
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prismaMock.society.update).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ invoiceNumberYear: expect.any(Number), nextInvoiceNumber: 1 }),
+        data: expect.objectContaining({ invoiceNumber: `FAC-${new Date().getFullYear()}-0001` }),
       })
     );
   });
