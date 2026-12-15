@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Download } from "lucide-react";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { PortalPaymentStatusBadge } from "@/components/ui/status-badge";
+import { QuittancesArchiveButton } from "./quittances-archive-button";
 
 const CATEGORY_LABELS: Record<string, string> = {
   bail: "Bail", avenant: "Avenant", diagnostic: "Diagnostic",
@@ -34,6 +35,8 @@ type Props = {
   standaloneGedDocs: GedDoc[];
   appelLoyer: Invoice[];
   quittances: Invoice[];
+  /** Quittances téléchargeables en archive (toutes, pas seulement celles listées). */
+  quittanceArchive?: { count: number; years: number[] };
 };
 
 function TabCount({ n }: { n: number }) {
@@ -45,7 +48,12 @@ function TabCount({ n }: { n: number }) {
   );
 }
 
-export default function DocumentsTabs({ leases, standaloneGedDocs, appelLoyer, quittances }: Props) {
+export default function DocumentsTabs({ leases, standaloneGedDocs, appelLoyer, quittances, quittanceArchive }: Props) {
+  const withFile = quittances.filter((q) => q.fileUrl);
+  const archive = quittanceArchive ?? {
+    count: withFile.length,
+    years: Array.from(new Set(withFile.map((q) => new Date(q.issueDate).getUTCFullYear()))).sort((a, b) => b - a),
+  };
   return (
     <Tabs defaultValue="baux">
       <TabsList className="flex h-auto flex-wrap gap-1 bg-transparent p-0 border-b rounded-none pb-0">
@@ -169,16 +177,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, appelLoyer, q
           <p className="text-sm font-semibold text-muted-foreground">
             {quittances.length} quittance{quittances.length !== 1 ? "s" : ""}
           </p>
-          {quittances.some((q) => q.fileUrl) && (
-            <a
-              href="/api/portal/quittances/archive"
-              download
-              className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-primary hover:bg-accent transition-colors"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Télécharger tout
-            </a>
-          )}
+          {archive.count > 0 && <QuittancesArchiveButton count={archive.count} years={archive.years} />}
         </div>
         {quittances.length === 0 ? (
           <p className="p-6 text-sm text-muted-foreground">Aucune quittance disponible.</p>
