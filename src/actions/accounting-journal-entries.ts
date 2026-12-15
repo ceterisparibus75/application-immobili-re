@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -99,12 +100,12 @@ export async function createJournalEntry(
         documentId: linkedDocument?.id ?? null,
         status: "BROUILLON",
         lines: {
-          create: parsed.data.lines.map((l) => ({
+          create: balancedLines(parsed.data.lines.map((l) => ({
             accountId: l.accountId,
             label: l.label,
             debit: l.debit,
             credit: l.credit,
-          })),
+          }))),
         },
       },
     });

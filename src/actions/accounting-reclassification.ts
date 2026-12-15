@@ -16,6 +16,7 @@ import { createAuditLog } from "@/lib/audit";
 import { getFullSession } from "@/lib/auth-session";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 
 import type { ActionResult } from "@/actions/society";
 
@@ -138,7 +139,7 @@ export async function createRevenueReclassification(
           reference,
           status: "BROUILLON",
           isValidated: false,
-          lines: { create: lines },
+          lines: { create: balancedLines(lines) },
         },
         select: { id: true },
       });
