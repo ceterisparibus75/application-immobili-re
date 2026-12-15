@@ -22,9 +22,17 @@ import {
   EMAIL_DELIVERY_PROOF_STATUS_TONES,
 } from "@/lib/labels/email-delivery-proof-status";
 import { GDPR_REQUEST_STATUS_LABELS, GDPR_REQUEST_STATUS_TONES } from "@/lib/labels/gdpr-request-status";
+import { LEGAL_EVENT_STATUS_LABELS, LEGAL_EVENT_STATUS_TONES } from "@/lib/labels/legal-event-status";
 import { PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES } from "@/lib/labels/portal-payment-status";
 import { CALENDAR_STATUS_LABELS, CALENDAR_STATUS_TONES } from "@/lib/labels/revision-calendar-status";
 import { SEASONAL_BOOKING_STATUS_LABELS, SEASONAL_BOOKING_STATUS_TONES } from "@/lib/labels/seasonal-booking-status";
+import {
+  SENDER_DNS_RECORD_STATUS_LABELS,
+  SENDER_DNS_RECORD_STATUS_TONES,
+  SENDER_STATUS_LABELS,
+  SENDER_STATUS_TONES,
+} from "@/lib/labels/sender-domain-status";
+import { STRIPE_CONNECT_STATUS_LABELS, STRIPE_CONNECT_STATUS_TONES } from "@/lib/labels/stripe-connect-status";
 import { SUBSCRIPTION_STATUS_LABELS, SUBSCRIPTION_STATUS_TONES } from "@/lib/labels/subscription-status";
 import {
   SUPPLIER_INVOICE_STATUS_LABELS,
@@ -36,6 +44,7 @@ import {
   TICKET_STATUS_LABELS,
   TICKET_STATUS_TONES,
 } from "@/lib/labels/ticket-status";
+import { VALUATION_STATUS_LABELS, VALUATION_STATUS_TONES } from "@/lib/labels/valuation-status";
 
 type StatusBadgeProps = {
   tone: StatusTone;
@@ -85,10 +94,20 @@ export function StatementStatusBadge({ status, className }: { status: StatementS
  * réponse d'API) : un statut inconnu s'affiche tel quel en ton neutre.
  */
 function makeStringStatusBadge<K extends string>(labels: Record<K, string>, tones: Record<K, StatusTone>) {
-  return function ModuleStatusBadge({ status, className }: { status: string; className?: string }) {
+  return function ModuleStatusBadge({
+    status,
+    className,
+    icon,
+  }: {
+    status: string;
+    className?: string;
+    /** Icône facultative placée avant le libellé (ex. coche d'un statut vérifié). */
+    icon?: React.ReactNode;
+  }) {
     const { label, tone } = statusDisplay(labels, tones, status);
     return (
       <StatusBadge tone={tone} className={className}>
+        {icon}
         {label}
       </StatusBadge>
     );
@@ -116,3 +135,12 @@ export const RevisionCalendarStatusBadge = makeStringStatusBadge(CALENDAR_STATUS
 export const EInvoicePaStatusBadge = makeStringStatusBadge(EINVOICE_PA_STATUS_LABELS, EINVOICE_PA_STATUS_TONES);
 /** Appels de loyer et quittances vus par le locataire (portail). */
 export const PortalPaymentStatusBadge = makeStringStatusBadge(PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES);
+/** Avis de valeur d'un immeuble et évaluations de loyer d'un bail. */
+export const ValuationStatusBadge = makeStringStatusBadge(VALUATION_STATUS_LABELS, VALUATION_STATUS_TONES);
+/** Événements juridiques d'un bail (historique de la fiche bail). */
+export const LegalEventStatusBadge = makeStringStatusBadge(LEGAL_EVENT_STATUS_LABELS, LEGAL_EVENT_STATUS_TONES);
+/** Domaine d'envoi personnalisé (statut Resend) et enregistrements DNS à poser. */
+export const SenderStatusBadge = makeStringStatusBadge(SENDER_STATUS_LABELS, SENDER_STATUS_TONES);
+export const SenderDnsRecordStatusBadge = makeStringStatusBadge(SENDER_DNS_RECORD_STATUS_LABELS, SENDER_DNS_RECORD_STATUS_TONES);
+/** Paiement en ligne des locataires (Stripe Connect). */
+export const StripeConnectStatusBadge = makeStringStatusBadge(STRIPE_CONNECT_STATUS_LABELS, STRIPE_CONNECT_STATUS_TONES);
