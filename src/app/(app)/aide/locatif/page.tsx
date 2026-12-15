@@ -172,7 +172,7 @@ export default function LocatifPage() {
           </p>
         </div>
         <InfoBox type="tip">
-          Les indices sont mis à jour automatiquement le 1er de chaque mois via l'API INSEE. Consultez-les dans <strong>Révisions</strong>, onglet <strong>Indices INSEE</strong>. Si vous avez oublié une révision, utilisez le bouton &laquo; Rattraper &raquo; pour recalculer les années manquées.
+          Les indices sont mis à jour automatiquement le 1er de chaque mois via l'API INSEE. Consultez-les dans <strong>Révisions</strong>, onglet <strong>Indices INSEE</strong>. Si une révision a été oubliée, la prochaine révision proposée couvre la dernière échéance passée et absorbe les précédentes.
         </InfoBox>
       </HelpSection>
 
@@ -243,7 +243,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment faire un rattrapage de révisions en retard ?</p>
-            <p>Rendez-vous dans <strong>Révisions</strong> et cliquez sur le bouton <strong>Rattraper</strong>. L'application calculera année par année les révisions manquées et vous proposera de les appliquer.</p>
+            <p>Ouvrez la fiche du bail, bloc <strong>Indexation</strong>, puis cliquez sur <strong>Préparer la révision</strong>. L'application calcule une seule révision sur la dernière échéance passée, avec l'indice correspondant : les échéances plus anciennes non traitées sont absorbées, sans rappel rétroactif année par année. Vous validez ensuite la révision depuis <strong>Révisions</strong>.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment ajouter un avenant au bail ?</p>
