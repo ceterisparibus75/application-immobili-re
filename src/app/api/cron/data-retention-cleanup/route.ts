@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { anonymizeTenant, NOT_ANONYMIZED_TENANT_FILTER } from "@/lib/rgpd-anonymize";
+import {
+  isOccupationRetentionExpired,
+  TENANT_RETENTION_BATCH_SIZE,
+  tenantRetentionCutoff,
+  tenantRetentionWhere,
+} from "@/lib/tenant-retention";
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -25,7 +31,6 @@ async function runDataRetentionCleanup() {
   const now = new Date();
   const oneYearAgo = new Date(now.getTime() - 1 * YEAR_MS);
   const threeYearsAgo = new Date(now.getTime() - 3 * YEAR_MS);
-  const fiveYearsAgo = new Date(now.getTime() - 5 * YEAR_MS);
 
   // 1. AuditLog > 1 an — suppression définitive (RGPD : durée 1 an)
   const { count: auditDeleted } = await prisma.auditLog.deleteMany({
@@ -57,30 +62,31 @@ async function runDataRetentionCleanup() {
     },
   });
 
-  // 5. Anonymisation des locataires archivés > 5 ans après fin de dernier bail
-  //    Condition : isActive = false ET tous les baux terminés il y a > 5 ans
+  // 5. Anonymisation des locataires archivés 5 ans après leur DERNIÈRE sortie
+  //    effective (tous baux confondus), sans impayé, procédure ni activité
+  //    récente — règles dans src/lib/tenant-retention.ts. La date de fin
+  //    contractuelle ne compte pas (locataire resté dans les lieux).
+  const retentionCutoff = tenantRetentionCutoff(now);
   const tenantsToAnonymize = await prisma.tenant.findMany({
     where: {
-      isActive: false,
-      leases: {
-        every: {
-          endDate: { lt: fiveYearsAgo },
-        },
-      },
+      ...tenantRetentionWhere(retentionCutoff),
       // Exclure ceux déjà anonymisés (préfixe actuel et ancien préfixe de la route)
       ...NOT_ANONYMIZED_TENANT_FILTER,
     },
     select: {
       id: true,
       societyId: true,
-      leases: { select: { endDate: true } },
+      leases: { select: { status: true, exitDate: true } },
     },
-    take: 100, // traiter par batch pour éviter les timeouts
+    // Tri déterministe ; la limite porte sur des locataires déjà filtrés.
+    orderBy: { id: "asc" },
+    take: TENANT_RETENTION_BATCH_SIZE, // traiter par batch pour éviter les timeouts
   });
 
-  // Ne traiter que les locataires qui ont au moins un bail (sinon pas de date de fin)
-  const eligibleTenants = tenantsToAnonymize.filter(
-    (t) => t.leases.length > 0 && t.leases.every((l) => l.endDate && l.endDate < fiveYearsAgo)
+  // Double contrôle : au moins un bail, et dernière sortie effective établie
+  // et antérieure de plus de 5 ans (sinon on n'anonymise pas).
+  const eligibleTenants = tenantsToAnonymize.filter((t) =>
+    isOccupationRetentionExpired(t.leases, retentionCutoff)
   );
 
   let anonymized = 0;

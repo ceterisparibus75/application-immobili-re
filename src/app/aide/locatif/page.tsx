@@ -266,7 +266,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment archiver un locataire qui est parti ?</p>
-            <p>Le locataire est automatiquement archivé lorsque son dernier bail est résilié. Conformément au RGPD, ses données personnelles sont conservées pendant 5 ans après la fin de la relation contractuelle, puis supprimées.</p>
+            <p>Le locataire est automatiquement archivé lorsque son dernier bail est résilié. Conformément au RGPD, ses données personnelles sont conservées pendant 5 ans après sa dernière sortie effective (remise des clés), tous baux confondus, puis anonymisées. Un bail encore actif ou poursuivi après son terme, une facture non soldée, une procédure ou un dépôt de garantie non restitué, ou une activité récente (facture, paiement, document) reportent l'anonymisation.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer les charges récupérables ?</p>

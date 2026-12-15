@@ -101,7 +101,7 @@ export default function SecuritePage() {
             </thead>
             <tbody className="divide-y">
               <tr><td className="px-4 py-2">Locataire actif</td><td className="px-4 py-2">Durée du bail</td></tr>
-              <tr><td className="px-4 py-2">Locataire archivé</td><td className="px-4 py-2">5 ans après fin de bail</td></tr>
+              <tr><td className="px-4 py-2">Locataire archivé</td><td className="px-4 py-2">5 ans après la dernière sortie effective (remise des clés)</td></tr>
               <tr><td className="px-4 py-2">Pièces d'identité</td><td className="px-4 py-2">3 ans après fin de relation</td></tr>
               <tr><td className="px-4 py-2">Données bancaires</td><td className="px-4 py-2">10 ans (obligation légale)</td></tr>
               <tr><td className="px-4 py-2">Journal d'activité</td><td className="px-4 py-2">1 an</td></tr>
@@ -192,7 +192,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Combien de temps mes données sont-elles conservées ?</p>
-            <p>Locataire actif : durée du bail. Locataire archivé : 5 ans après fin de bail. Données bancaires : 10 ans (obligation légale comptable). Journal d'activité : 1 an. Consentements : 3 ans après révocation.</p>
+            <p>Locataire actif : durée du bail. Locataire archivé : 5 ans après sa dernière sortie effective, tous baux confondus (la date de fin prévue au bail ne compte pas), sauf impayé, procédure ou activité récente. Données bancaires : 10 ans (obligation légale comptable). Journal d'activité : 1 an. Consentements : 3 ans après révocation.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">L'application est-elle conforme RGPD ?</p>

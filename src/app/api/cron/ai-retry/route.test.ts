@@ -73,7 +73,7 @@ describe("GET /api/cron/ai-retry", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("ne reprend que les documents en erreur essayés moins de 3 fois, les moins essayés d'abord", async () => {
+  it("reprend les documents en erreur (ou « pending » bloqués) essayés moins de 3 fois, les moins essayés d'abord", async () => {
     prismaMock.document.findMany.mockResolvedValue([]);
     await GET(
       new Request("http://localhost/api/cron/ai-retry", {
@@ -82,7 +82,11 @@ describe("GET /api/cron/ai-retry", () => {
     );
     expect(prismaMock.document.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ aiStatus: "error", aiRetryCount: { lt: 3 }, deletedAt: null }),
+        where: expect.objectContaining({
+          OR: expect.arrayContaining([{ aiStatus: "error" }, expect.objectContaining({ aiStatus: "pending" })]),
+          aiRetryCount: { lt: 3 },
+          deletedAt: null,
+        }),
         orderBy: expect.arrayContaining([{ aiRetryCount: "asc" }]),
         take: 20,
       })
