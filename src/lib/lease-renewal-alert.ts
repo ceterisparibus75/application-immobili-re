@@ -17,7 +17,9 @@
  * - location saisonnière : pas d'alerte (durée < 90 jours, fin inhérente).
  *
  * L'alerte part un mois avant la date limite du congé le plus long
- * (terme − délai − 1 mois), pour laisser le temps de le délivrer. Un bail
+ * (terme − délai − 1 mois), pour laisser le temps de le délivrer. Un rappel
+ * part 15 jours avant la date limite du congé du bailleur, tant qu'elle n'est
+ * pas dépassée (`stage` = "RAPPEL", dédoublonné depuis `dedupeFrom`). Un bail
  * commercial en tacite prolongation (durée indéterminée) n'a pas de terme :
  * pas d'alerte. Fonctions pures ; `now` injectable.
  */
@@ -28,6 +30,9 @@ import { getLeaseTermStatus, type LeaseTermInput } from "@/lib/lease-term";
 
 /** Marge avant la date limite du congé, en mois. */
 export const RENEWAL_ALERT_MARGIN_MONTHS = 1;
+
+/** Rappel avant la date limite du congé du bailleur, en jours. */
+export const RENEWAL_REMINDER_DAYS = 15;
 
 /** Délai par défaut (mois) quand la loi ne fixe pas de préavis. */
 const DEFAULT_NOTICE_MONTHS = 6;
@@ -47,8 +52,12 @@ const NO_ALERT_TYPES: ReadonlySet<string> = new Set(["SAISONNIER"]);
 export type LeaseRenewalAlert = {
   /** Terme de la période en cours. */
   termEnd: Date;
-  /** Début de la fenêtre d'alerte (sert aussi à éviter les doublons). */
+  /** Début de la fenêtre d'alerte. */
   alertFrom: Date;
+  /** Première alerte, ou rappel avant la date limite du congé du bailleur. */
+  stage: "ALERTE" | "RAPPEL";
+  /** Une notification créée depuis cette date vaut pour l'étape en cours (pas de doublon). */
+  dedupeFrom: Date;
   /** Délai de congé du bailleur (mois) ; null = le bailleur ne peut pas donner congé. */
   landlordNoticeMonths: number | null;
   /** Délai de congé du locataire (mois). */
@@ -108,12 +117,25 @@ export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date
   const alertFrom = addMonthsUtc(termEnd, -(longest + RENEWAL_ALERT_MARGIN_MONTHS));
   if (today.getTime() < alertFrom.getTime()) return null;
 
+  const landlordDeadline = months.landlord ? addMonthsUtc(termEnd, -months.landlord) : null;
+  const reminderFrom = landlordDeadline
+    ? new Date(landlordDeadline.getTime() - RENEWAL_REMINDER_DAYS * 24 * 60 * 60 * 1000)
+    : null;
+  const isReminder =
+    !!reminderFrom &&
+    !!landlordDeadline &&
+    reminderFrom.getTime() > alertFrom.getTime() &&
+    today.getTime() >= reminderFrom.getTime() &&
+    today.getTime() <= landlordDeadline.getTime();
+
   return {
     termEnd,
     alertFrom,
+    stage: isReminder ? "RAPPEL" : "ALERTE",
+    dedupeFrom: isReminder ? reminderFrom! : alertFrom,
     landlordNoticeMonths: months.landlord,
     tenantNoticeMonths: months.tenant,
-    landlordDeadline: months.landlord ? addMonthsUtc(termEnd, -months.landlord) : null,
+    landlordDeadline,
     basis: months.basis,
     outcome: outcomeAtTerm(lease, termEnd),
   };
@@ -140,5 +162,12 @@ export function formatLeaseRenewalAlert(
   if (alert.tenantNoticeMonths) parts.push(`Préavis du locataire : ${alert.tenantNoticeMonths} mois.`);
   parts.push(`Base : ${alert.basis}.`);
   parts.push(alert.outcome);
+  if (alert.stage === "RAPPEL" && alert.landlordDeadline) {
+    const left = Math.round((alert.landlordDeadline.getTime() - toUtcDay(now).getTime()) / (24 * 60 * 60 * 1000));
+    return {
+      title: `Rappel : congé du bailleur à délivrer ${left === 0 ? "aujourd'hui" : `dans ${left} jour${left > 1 ? "s" : ""}`}`,
+      message: parts.join(" "),
+    };
+  }
   return { title: `Échéance du bail dans ${days} jour${days > 1 ? "s" : ""}`, message: parts.join(" ") };
 }

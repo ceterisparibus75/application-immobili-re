@@ -59,15 +59,16 @@ export async function GET(req: NextRequest) {
       if (!alert) continue;
       expiringLeases++;
 
-      // Une seule alerte par bail et par échéance : toute notification créée
-      // depuis l'ouverture de la fenêtre d'alerte suffit (pas de doublon d'un
-      // jour sur l'autre ; nouvelle alerte après reconduction).
+      // Une notification par bail, par échéance et par étape (alerte, puis rappel
+      // 15 jours avant la date limite du congé du bailleur) : toute notification
+      // créée depuis le début de l'étape suffit (pas de doublon d'un jour sur
+      // l'autre ; nouvelle alerte après reconduction).
       const existing = await prisma.notification.findFirst({
         where: {
           societyId: lease.societyId,
           type: "BAIL_EXPIRING",
           link: `/baux/${lease.id}`,
-          createdAt: { gte: alert.alertFrom },
+          createdAt: { gte: alert.dedupeFrom },
         },
         select: { id: true },
       });
