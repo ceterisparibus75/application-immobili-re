@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { logNonBlocking } from "@/lib/non-blocking-log";
 import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
+import { allocateInvoiceNumber } from "@/lib/invoice-numbering";
 import {
   computeRentForPeriod,
   buildRevisionProrataLines,
@@ -133,88 +134,38 @@ export function computeLines(
 }
 
 /**
- * Numérotation atomique — incrément en 1 round-trip SQL pour éviter la race
- * condition « findUnique puis update » : deux validations simultanées
- * pouvaient toutes deux voir l'ancien état et chacune reset à 1 (ou renvoyer
- * le même increment) → doublon de numéro. Le CASE ... WHEN à l'intérieur du
- * UPDATE verrouille la ligne et bascule reset / increment de manière atomique.
+ * Numérotation à l'émission — table de compteurs "InvoiceNumberSequence"
+ * (décision du 14/12/2026, src/lib/invoice-numbering.ts) : une suite par
+ * société, série (factures, avoirs, quittances) et année, attribuée par
+ * INSERT … ON CONFLICT DO UPDATE … RETURNING dans la transaction d'émission.
+ * Continue, sans trou ni doublon, même en émission simultanée.
  */
 export async function getNextInvoiceNumber(
   societyId: string,
   tx: Prisma.TransactionClient
 ): Promise<string> {
-  const currentYear = new Date().getFullYear();
-
-  const rows = await tx.$queryRaw<Array<{ nextInvoiceNumber: number; invoicePrefix: string | null }>>`
-    UPDATE "Society"
-    SET
-      "invoiceNumberYear" = ${currentYear},
-      "nextInvoiceNumber" = CASE
-        WHEN "invoiceNumberYear" = ${currentYear} THEN "nextInvoiceNumber" + 1
-        ELSE 1
-      END
-    WHERE id = ${societyId}
-    RETURNING "nextInvoiceNumber", "invoicePrefix"
-  `;
-  if (!rows || rows.length === 0) throw new Error("Société introuvable pour la numérotation");
-  const { nextInvoiceNumber, invoicePrefix } = rows[0];
-
-  const prefix = (invoicePrefix?.toUpperCase() || "FAC");
-  return `${prefix}-${currentYear}-${String(nextInvoiceNumber).padStart(4, "0")}`;
+  return allocateInvoiceNumber(tx, societyId, "FACTURE");
 }
 
-/** Numérotation atomique des quittances de loyer — séquence séparée des factures.
+/** Numérotation des quittances de loyer — suite séparée des factures.
  *  Les quittances sont des reçus de paiement, pas des titres de créance : elles
- *  ne doivent pas consommer la séquence facture. Préfixe fixe "QIT" (indépendant
+ *  ne doivent pas consommer la suite facture. Préfixe fixe "QIT" (indépendant
  *  du préfixe société) pour rester lisible dans la liste consolidée. */
 export async function getNextReceiptNumber(
   societyId: string,
   tx: Prisma.TransactionClient
 ): Promise<string> {
-  const currentYear = new Date().getFullYear();
-
-  const rows = await tx.$queryRaw<Array<{ nextReceiptNumber: number }>>`
-    UPDATE "Society"
-    SET
-      "receiptNumberYear" = ${currentYear},
-      "nextReceiptNumber" = CASE
-        WHEN "receiptNumberYear" = ${currentYear} THEN "nextReceiptNumber" + 1
-        ELSE 1
-      END
-    WHERE id = ${societyId}
-    RETURNING "nextReceiptNumber"
-  `;
-  if (!rows || rows.length === 0) throw new Error("Société introuvable pour la numérotation");
-  return `QIT-${currentYear}-${String(rows[0].nextReceiptNumber).padStart(4, "0")}`;
+  return allocateInvoiceNumber(tx, societyId, "QUITTANCE");
 }
 
-/** Numérotation atomique des avoirs — séquence séparée des factures. */
+/** Numérotation des avoirs — suite séparée des factures, préfixe dérivé « …AV ». */
 export async function getNextCreditNoteNumber(
   societyId: string,
   tx: Prisma.TransactionClient
 ): Promise<string> {
-  const currentYear = new Date().getFullYear();
-
-  const rows = await tx.$queryRaw<Array<{ nextCreditNoteNumber: number; invoicePrefix: string | null }>>`
-    UPDATE "Society"
-    SET
-      "creditNoteNumberYear" = ${currentYear},
-      "nextCreditNoteNumber" = CASE
-        WHEN "creditNoteNumberYear" = ${currentYear} THEN "nextCreditNoteNumber" + 1
-        ELSE 1
-      END
-    WHERE id = ${societyId}
-    RETURNING "nextCreditNoteNumber", "invoicePrefix"
-  `;
-  if (!rows || rows.length === 0) throw new Error("Société introuvable pour la numérotation");
-  const { nextCreditNoteNumber, invoicePrefix } = rows[0];
-
-  // Dériver le préfixe avoir : remplacer les 2 derniers caractères par "AV"
-  // Ex : MTGOI → MTGAV, FAC → FAV
-  const prefix = invoicePrefix?.toUpperCase() ?? "FAC";
-  const avoirPrefix = prefix.length >= 2 ? prefix.slice(0, -2) + "AV" : prefix + "AV";
-  return `${avoirPrefix}-${currentYear}-${String(nextCreditNoteNumber).padStart(4, "0")}`;
+  return allocateInvoiceNumber(tx, societyId, "AVOIR");
 }
+
 /** Calcule les dates de début/fin d'une période à partir d'un mois (ex: "2025-01").
  *  Pour ANNUEL avec un billingAnchor (date contractuelle d'échéance non
  *  alignée sur l'année civile, ex: 1er juillet), la période est calée sur
