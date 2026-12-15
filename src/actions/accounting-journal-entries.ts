@@ -23,6 +23,12 @@ import {
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
 import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
+import {
+  assertEntriesNotLettered,
+  carryLetteringToNewLines,
+  LetteredLineError,
+  lockEntryLines,
+} from "@/lib/lettering-guards";
 
 // ─── Écritures ────────────────────────────────────────────────────────────────
 
@@ -198,6 +204,29 @@ export async function updateJournalEntry(
     const linkedDocument = documentResolution.document;
 
     await prisma.$transaction(async (tx) => {
+      // A136 (audit Codex du 15/12/2026) : une ligne lettrée garde son compte
+      // et son montant ; elle est recréée avec son code de lettrage.
+      await lockEntryLines(tx, [entryId]);
+      const existingLines = (await tx.journalEntryLine.findMany({
+        where: { journalEntryId: entryId },
+        select: {
+          accountId: true,
+          debit: true,
+          credit: true,
+          letteringCode: true,
+          lettrage: true,
+          letteredAt: true,
+        },
+      })) ?? [];
+      const nextLines = carryLetteringToNewLines(
+        existingLines,
+        parsed.data.lines.map((line) => ({
+          accountId: line.accountId,
+          label: line.label,
+          debit: line.debit,
+          credit: line.credit,
+        }))
+      );
       await tx.journalEntryLine.deleteMany({ where: { journalEntryId: entryId } });
       await tx.journalEntry.update({
         where: { id: entryId },
@@ -209,14 +238,7 @@ export async function updateJournalEntry(
           // fiscalYear est garanti non-null par les guards ci-dessus.
           fiscalYearId: fiscalYear.id,
           documentId: linkedDocument?.id ?? null,
-          lines: {
-            create: parsed.data.lines.map((line) => ({
-              accountId: line.accountId,
-              label: line.label,
-              debit: line.debit,
-              credit: line.credit,
-            })),
-          },
+          lines: { create: nextLines },
         },
       });
     });
@@ -235,6 +257,7 @@ export async function updateJournalEntry(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof LetteredLineError) return { success: false, error: error.message };
     console.error("[updateJournalEntry]", error);
     return { success: false, error: "Erreur lors de la modification de l'écriture" };
   }
@@ -320,7 +343,13 @@ export async function deleteJournalEntry(
       return { success: false, error: "Seules les écritures en brouillon peuvent être supprimées" };
     }
 
-    await prisma.journalEntry.delete({ where: { id: entryId } });
+    // A136 : une écriture dont une ligne est lettrée ne se supprime pas
+    // (verrou des lignes : un lettrage concurrent attend).
+    await prisma.$transaction(async (tx) => {
+      await lockEntryLines(tx, [entryId]);
+      await assertEntriesNotLettered(tx, [entryId]);
+      await tx.journalEntry.delete({ where: { id: entryId } });
+    });
 
     await createAuditLog({
       societyId,
@@ -336,6 +365,7 @@ export async function deleteJournalEntry(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof LetteredLineError) return { success: false, error: error.message };
     console.error("[deleteJournalEntry]", error);
     return { success: false, error: "Erreur lors de la suppression de l'écriture" };
   }

@@ -4,6 +4,8 @@
 import { prisma } from "@/lib/prisma";
 import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
 import type { Prisma } from "@/generated/prisma/client";
+import { letteredLinesMessage } from "@/lib/lettering-balance";
+import { findLetteringCodesOfEntries } from "@/lib/lettering-guards";
 import {
   resolveAccountForCategory,
   loadMappingsForSociety,
@@ -499,6 +501,11 @@ export async function resolvePaymentReconciliationJournalEntry(
           "La transaction a déjà une écriture de banque validée et le paiement a sa propre écriture d'encaissement : contre-passez l'une des deux avant de rapprocher"
         );
       }
+      // A136 (audit Codex du 15/12/2026) : une écriture lettrée ne se supprime pas.
+      const letteringCodes = await findLetteringCodesOfEntries(client, [transactionEntry.id]);
+      if (letteringCodes.length > 0) {
+        throw new BankEntryConflictError(letteredLinesMessage(letteringCodes));
+      }
       await client.bankTransaction.update({
         where: { id: transaction.id },
         data: { journalEntryId: null },
@@ -514,7 +521,13 @@ export async function resolvePaymentReconciliationJournalEntry(
       buildBankAccountFallback(transaction.bankAccount)
     );
     await client.journalEntryLine.updateMany({
-      where: { journalEntryId: ownEntry.id, account: { code: { startsWith: "512" } } },
+      // Une ligne lettrée garde son compte (A136).
+      where: {
+        journalEntryId: ownEntry.id,
+        account: { code: { startsWith: "512" } },
+        letteringCode: null,
+        lettrage: null,
+      },
       data: { accountId: bankAccount.id },
     });
   }

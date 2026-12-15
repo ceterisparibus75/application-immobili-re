@@ -212,17 +212,18 @@ describe("letterEntries", () => {
     expect(result).toEqual({ success: false, error: "Erreur lors du lettrage" });
   });
 
-  it("retourne une erreur si getNextLetteringCode échoue (ligne 141)", async () => {
+  it("retourne une erreur si le code de lettrage ne peut pas être alloué (société introuvable)", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
-    prismaMock.journalEntryLine.findMany
-      .mockResolvedValueOnce([
-        makeLine({ debit: 500, credit: 0 }),
-        makeLine({ id: LINE_ID_2, debit: 0, credit: 500 }),
-      ] as never)
-      .mockRejectedValueOnce(new Error("DB error"));
+    prismaMock.journalEntryLine.findMany.mockResolvedValueOnce([
+      makeLine({ debit: 500, credit: 0 }),
+      makeLine({ id: LINE_ID_2, debit: 0, credit: 500 }),
+    ] as never);
+    // Verrou des lignes puis UPDATE "Society" sans résultat.
+    prismaMock.$queryRaw.mockResolvedValue([] as never);
     const result = await letterEntries(SOCIETY_ID, [LINE_ID_1, LINE_ID_2]);
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/Impossible de generer/);
+    expect(result.error).toMatch(/Societe introuvable/);
+    expect(prismaMock.journalEntryLine.updateMany).not.toHaveBeenCalled();
   });
 
   it("refuse un lettrage avec écart si allowImbalance n'est pas activé", async () => {
@@ -298,7 +299,7 @@ describe("letterEntries", () => {
     // Les 3 lignes (2 originales + contrepartie) sont lettrées.
     expect(prismaMock.journalEntryLine.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: { in: [LINE_ID_1, LINE_ID_2, COUNTERPART_LINE_ID] } },
+        where: { id: { in: [LINE_ID_1, LINE_ID_2, COUNTERPART_LINE_ID] }, letteringCode: null, lettrage: null },
       })
     );
   });
