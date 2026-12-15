@@ -5,6 +5,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefi
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
+import { computeAccountMovementFingerprints } from "@/lib/account-review-fingerprint";
 import {
   getFiscalYears,
   createFiscalYear,
@@ -32,6 +33,18 @@ const ACCOUNT_ID_2 = "clh3x2z4k0003qh8g7z1y2v3w";
 const ENTRY_ID = "clh3x2z4k0004qh8g7z1y2v3x";
 const ENTRY_ID_2 = "clh3x2z4k0005qh8g7z1y2v3y";
 const DOCUMENT_ID = "clh3x2z4k0006qh8g7z1y2v3z";
+
+const MOVED_ENTRY = { entryDate: new Date("2025-03-01T10:00:00.000Z"), updatedAt: new Date("2025-03-01T10:00:00.000Z") };
+
+function movedLine(id: string, accountId: string, debit: number, credit: number) {
+  return { id, accountId, debit, credit, journalEntry: MOVED_ENTRY };
+}
+
+/** Révisions validées dont l'empreinte correspond aux mouvements fournis (A161). */
+function validatedReviews(lines: ReturnType<typeof movedLine>[], accountIds: string[]) {
+  const fingerprints = computeAccountMovementFingerprints(lines);
+  return accountIds.map((accountId) => ({ accountId, reviewedFingerprint: fingerprints.get(accountId) }));
+}
 
 function makeFiscalYear(overrides = {}) {
   return {
@@ -214,12 +227,10 @@ describe("closeFiscalYear", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue(makeFiscalYear() as never);
     prismaMock.journalEntry.count.mockResolvedValue(0 as never);
-    prismaMock.journalEntryLine.findMany.mockResolvedValue([
-      { debit: 1000, credit: 1000, accountId: ACCOUNT_ID_1 },
-    ] as never);
-    prismaMock.accountReview.count
-      .mockResolvedValueOnce(1 as never)
-      .mockResolvedValueOnce(0 as never);
+    const lines = [movedLine("l1", ACCOUNT_ID_1, 1000, 1000)];
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(lines as never);
+    prismaMock.accountReview.findMany.mockResolvedValue(validatedReviews(lines, [ACCOUNT_ID_1]) as never);
+    prismaMock.accountReview.count.mockResolvedValue(0 as never);
     prismaMock.fiscalYear.update.mockResolvedValue({} as never);
     prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 5 } as never);
 
@@ -250,11 +261,10 @@ describe("getFiscalYearCloseChecklist", () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue(makeFiscalYear() as never);
     prismaMock.journalEntry.count.mockResolvedValue(0);
-    prismaMock.journalEntryLine.findMany.mockResolvedValue([
-      { debit: 100, credit: 0, accountId: ACCOUNT_ID_1 },
-      { debit: 0, credit: 100, accountId: ACCOUNT_ID_2 },
-    ] as never);
-    prismaMock.accountReview.count.mockResolvedValueOnce(2).mockResolvedValueOnce(0);
+    const lines = [movedLine("l1", ACCOUNT_ID_1, 100, 0), movedLine("l2", ACCOUNT_ID_2, 0, 100)];
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(lines as never);
+    prismaMock.accountReview.findMany.mockResolvedValue(validatedReviews(lines, [ACCOUNT_ID_1, ACCOUNT_ID_2]) as never);
+    prismaMock.accountReview.count.mockResolvedValue(0);
 
     const result = await getFiscalYearCloseChecklist(SOCIETY_ID, FISCAL_YEAR_ID);
 

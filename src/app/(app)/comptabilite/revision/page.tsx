@@ -35,6 +35,16 @@ function parseStatus(value: string): AccountReviewRow["status"] | null {
   return option?.value ?? null;
 }
 
+/** Motif affiché sous une révision validée qui n'est plus valable (A161). */
+function reviewFreshnessMessage(row: AccountReviewRow): string {
+  if (row.freshness === "MOVEMENTS_CHANGED") {
+    return row.reviewedAt
+      ? `Mouvements modifiés depuis la révision du ${formatDate(row.reviewedAt)}`
+      : "Mouvements modifiés depuis la révision";
+  }
+  return "Révision antérieure au contrôle des mouvements : à revalider";
+}
+
 export default function AccountRevisionPage() {
   const { activeSociety } = useSociety();
   const [isPending, startTransition] = useTransition();
@@ -117,6 +127,8 @@ export default function AccountRevisionPage() {
         accountId,
         status: nextStatus,
         note: nextNote,
+        // Mouvements affichés : la validation est refusée s'ils ont changé entre-temps (A161).
+        movementsHash: row.movementsHash,
       });
       if (result.success) {
         toast.success("Révision mise à jour");
@@ -172,12 +184,13 @@ export default function AccountRevisionPage() {
 
       {board && (
         <>
-          <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
+          <div className="grid gap-4 md:grid-cols-4 xl:grid-cols-7">
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Comptes</p><p className="text-2xl font-bold">{board.stats.total}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">À justifier</p><p className="text-2xl font-bold">{board.stats.todo}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">En cours</p><p className="text-2xl font-bold">{board.stats.inProgress}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Justifiés</p><p className="text-2xl font-bold">{board.stats.justified}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Anomalies</p><p className="text-2xl font-bold">{board.stats.issue}</p></CardContent></Card>
+            <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">À revoir</p><p className={board.stats.toRevisit > 0 ? "text-2xl font-bold text-warning" : "text-2xl font-bold"}>{board.stats.toRevisit}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Avancement</p><p className="text-2xl font-bold">{board.stats.completionRate} %</p></CardContent></Card>
           </div>
 
@@ -288,6 +301,20 @@ export default function AccountRevisionPage() {
                         <TableCell>
                           <div className="space-y-2">
                             <AccountReviewStatusBadge status={row.status} />
+                            {row.status === "REVIEWED" && row.freshness !== "CURRENT" && (
+                              <div className="space-y-1 rounded-md border border-warning-border bg-warning-soft p-2 text-xs text-warning" role="status">
+                                <p>{reviewFreshnessMessage(row)}</p>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7"
+                                  onClick={() => updateRow(row.accountId, { status: "REVIEWED" })}
+                                  disabled={isPending}
+                                >
+                                  Revalider
+                                </Button>
+                              </div>
+                            )}
                             <select
                               value={row.status}
                               onChange={(event) => {
