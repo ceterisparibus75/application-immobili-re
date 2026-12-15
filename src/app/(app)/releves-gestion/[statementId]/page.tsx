@@ -1,3 +1,6 @@
+import type { StatementStatus } from "@/generated/prisma/client";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { STATEMENT_STATUS_LABELS, STATEMENT_STATUS_TONES } from "@/lib/labels/statement-status";
 import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
@@ -20,12 +23,10 @@ interface Props {
   params: Promise<{ statementId: string }>;
 }
 
-const STATUS_CONFIG: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: typeof CheckCircle }> = {
-  BROUILLON: { label: "Brouillon", variant: "secondary", icon: FileText },
-  VALIDE: { label: "Validé", variant: "default", icon: CheckCircle },
-  VERIFIE: { label: "Vérifié", variant: "outline", icon: Info },
-  CONFORME: { label: "Conforme", variant: "default", icon: CheckCircle },
-  LITIGE: { label: "Litige", variant: "destructive", icon: AlertTriangle },
+const STATUS_ICON: Partial<Record<StatementStatus, typeof CheckCircle>> = {
+  BROUILLON: FileText,
+  VERIFIE: Info,
+  LITIGE: AlertTriangle,
 };
 
 const LINE_STATUS_ICON: Record<string, { icon: typeof CheckCircle; color: string }> = {
@@ -58,8 +59,9 @@ export default async function DecompteGestionDetailPage({ params }: Props) {
     ? s.leases.map((sl: { lease: unknown }) => sl.lease)
     : s.lease ? [s.lease] : [];
 
-  const statusCfg = STATUS_CONFIG[s.status] ?? STATUS_CONFIG.BROUILLON;
-  const StatusIcon = statusCfg.icon;
+  // `s` est typé any (relevé chargé avec ses relations) : le statut provient de l'enum StatementStatus.
+  const status = s.status as StatementStatus;
+  const StatusIcon = STATUS_ICON[status] ?? CheckCircle;
 
   // Vérification par bail
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,10 +81,10 @@ export default async function DecompteGestionDetailPage({ params }: Props) {
               <FileText className="h-5 w-5 text-[var(--color-brand-blue)]" />
               {s.thirdPartyName}
             </h1>
-            <Badge variant={statusCfg.variant} className="gap-1">
+            <StatusBadge tone={STATEMENT_STATUS_TONES[status]} className="gap-1">
               <StatusIcon className="h-3 w-3" />
-              {statusCfg.label}
-            </Badge>
+              {STATEMENT_STATUS_LABELS[status]}
+            </StatusBadge>
           </div>
           <p className="text-sm text-muted-foreground mt-0.5">
             {s.periodLabel ?? `${formatDate(s.periodStart)} — ${formatDate(s.periodEnd)}`}
