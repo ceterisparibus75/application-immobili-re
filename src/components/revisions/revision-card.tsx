@@ -16,7 +16,7 @@ function variationLabel(prev: number, next: number): string {
 
 /**
  * Révision de loyer (tous statuts) avec ses actions — utilisée par l'onglet
- * Loyer de la fiche bail, par /baux/revisions et par le suivi de /indices.
+ * Loyer de la fiche bail, par /baux/revisions et par le suivi des révisions.
  */
 export function RevisionCard({
   revision,

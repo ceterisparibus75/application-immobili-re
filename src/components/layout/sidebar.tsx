@@ -36,7 +36,7 @@ const navigation = [
     title: "Baux",
     items: [
       { name: "Liste des baux", href: "/baux", icon: FileText },
-      { name: "Révisions / Indices", href: "/indices", icon: TrendingUp },
+      { name: "Révisions", href: "/baux/revisions", icon: TrendingUp },
     ],
   },
   {

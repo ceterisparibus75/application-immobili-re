@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createInvoice } from "@/actions/invoice";
 import { getTenantById } from "@/actions/tenant-queries";
@@ -19,6 +19,8 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { useSociety } from "@/providers/society-provider";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import { useFormDraft, useUnsavedChangesGuard } from "@/hooks/use-auto-save";
+import { DraftBanner } from "@/components/ui/draft-banner";
 import {
   InvoiceLinesEditor,
   computeInvoiceLineTotals,
@@ -77,6 +79,17 @@ const DEFAULT_DUE_INPUT = toDateInputValue(
   new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
 );
 
+/** Saisie conservée en brouillon local (aucune donnée bancaire dans ce formulaire). */
+type InvoiceDraft = {
+  tenantId: string;
+  leaseId: string;
+  invoiceType: string;
+  dueDate: string;
+  periodStart: string;
+  periodEnd: string;
+  lines: InvoiceLineDraft[];
+};
+
 // ── Composant ─────────────────────────────────────────────────────────────
 
 export default function NouvelleFacturePage() {
@@ -90,10 +103,49 @@ export default function NouvelleFacturePage() {
   const [leases, setLeases] = useState<LeaseOption[]>([]);
   const [selectedLeaseId, setSelectedLeaseId] = useState("");
   const [lines, setLines] = useState<InvoiceLineDraft[]>([emptyInvoiceLine()]);
+  const [invoiceType, setInvoiceType] = useState("REFACTURATION");
+  const [dueDate, setDueDate] = useState(DEFAULT_DUE_INPUT);
+  const [periodStart, setPeriodStart] = useState("");
+  const [periodEnd, setPeriodEnd] = useState("");
+  // Bail du brouillon repris : réappliqué une fois les baux du locataire chargés.
+  const restoredLeaseIdRef = useRef<string | null>(null);
+  // Bail choisi par l'utilisateur (la présélection automatique d'un bail unique
+  // ne compte pas comme une saisie : elle ne crée ni brouillon ni garde de sortie).
+  const [leaseTouched, setLeaseTouched] = useState(false);
   const [lineError, setLineError] = useState<InvoiceLineError | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState("");
   const errorRef = useScrollToError(error);
+
+  const draft = useFormDraft<InvoiceDraft>({
+    formId: "facture-ponctuelle",
+    data: {
+      tenantId: selectedTenantId,
+      leaseId: leaseTouched ? selectedLeaseId : "",
+      invoiceType,
+      dueDate,
+      periodStart,
+      periodEnd,
+      lines,
+    },
+  });
+  useUnsavedChangesGuard(draft.isDirty && !isCreating);
+
+  function restoreDraft() {
+    const d = draft.restore();
+    if (!d) return;
+    restoredLeaseIdRef.current = d.leaseId || null;
+    setSelectedTenantId(d.tenantId);
+    setSelectedLeaseId(d.leaseId);
+    setLeaseTouched(Boolean(d.leaseId));
+    setInvoiceType(d.invoiceType);
+    setDueDate(d.dueDate);
+    setPeriodStart(d.periodStart);
+    setPeriodEnd(d.periodEnd);
+    setLines(d.lines.length > 0 ? d.lines : [emptyInvoiceLine()]);
+    setLineError(null);
+    setError("");
+  }
 
   // Chargement des locataires actifs
   useEffect(() => {
@@ -121,7 +173,10 @@ export default function NouvelleFacturePage() {
         buildingName: l.lot.building.name,
       }));
       setLeases(opts);
-      setSelectedLeaseId(opts.length === 1 ? opts[0].id : "");
+      const restored = restoredLeaseIdRef.current;
+      restoredLeaseIdRef.current = null;
+      if (restored && opts.some((o) => o.id === restored)) setSelectedLeaseId(restored);
+      else setSelectedLeaseId(opts.length === 1 ? opts[0].id : "");
     }
     void loadLeases();
   }, [activeSociety, selectedTenantId]);
@@ -168,6 +223,7 @@ export default function NouvelleFacturePage() {
     setIsCreating(false);
 
     if (result.success && result.data) {
+      draft.markSaved();
       toast.success("Facture créée");
       router.push(`/facturation/${result.data.id}`);
     } else {
@@ -191,6 +247,14 @@ export default function NouvelleFacturePage() {
           </p>
         </div>
       </div>
+
+      {draft.pendingDraft && (
+        <DraftBanner
+          savedAt={draft.pendingDraft.savedAt}
+          onRestore={restoreDraft}
+          onDiscard={draft.discard}
+        />
+      )}
 
       <form onSubmit={handleManualSubmit} className="space-y-6">
           {error && (
@@ -229,7 +293,8 @@ export default function NouvelleFacturePage() {
                     id="invoiceType"
                     name="invoiceType"
                     options={INVOICE_TYPES}
-                    defaultValue="REFACTURATION"
+                    value={invoiceType}
+                    onChange={(e) => setInvoiceType(e.target.value)}
                     required
                   />
                 </div>
@@ -242,7 +307,8 @@ export default function NouvelleFacturePage() {
                     id="dueDate"
                     name="dueDate"
                     type="date"
-                    defaultValue={DEFAULT_DUE_INPUT}
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
                     min={TODAY_INPUT}
                     required
                   />
@@ -257,7 +323,7 @@ export default function NouvelleFacturePage() {
                       id="leaseId"
                       name="leaseId"
                       value={selectedLeaseId}
-                      onChange={(e) => setSelectedLeaseId(e.target.value)}
+                      onChange={(e) => { setSelectedLeaseId(e.target.value); setLeaseTouched(true); }}
                       className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <option value="">Aucun bail (facture sans bail)</option>
@@ -274,11 +340,11 @@ export default function NouvelleFacturePage() {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="periodStart">Début de période</Label>
-                  <Input id="periodStart" name="periodStart" type="date" />
+                  <Input id="periodStart" name="periodStart" type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="periodEnd">Fin de période</Label>
-                  <Input id="periodEnd" name="periodEnd" type="date" />
+                  <Input id="periodEnd" name="periodEnd" type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
                 </div>
               </div>
             </CardContent>

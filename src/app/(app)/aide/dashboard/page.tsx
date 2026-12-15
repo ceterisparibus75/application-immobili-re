@@ -107,6 +107,9 @@ export default function DashboardPage() {
         <p>
           Chaque tâche est cliquable et vous redirige vers l'écran correspondant pour agir immédiatement.
         </p>
+        <p>
+          Sur téléphone, les blocs <strong>Actions du jour</strong> et <strong>Échéances</strong> s'affichent en premier, avant les graphiques ; sur ordinateur, ils restent dans la colonne de droite.
+        </p>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">

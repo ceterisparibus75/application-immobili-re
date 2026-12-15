@@ -10,7 +10,7 @@ export const BREADCRUMB_LABELS: Record<string, string> = {
   lots: "Lots", baux: "Baux", locataires: "Locataires", facturation: "Facturation",
   charges: "Charges", comptabilite: "Comptabilité", cashflow: "Cash-flow",
   banque: "Banque", emprunts: "Emprunts", relances: "Relances", contacts: "Contacts",
-  documents: "Documents", indices: "Indices", rgpd: "RGPD", parametres: "Paramètres",
+  documents: "Documents", rgpd: "RGPD", parametres: "Paramètres",
   administration: "Administration", utilisateurs: "Utilisateurs", fusions: "Fusions",
   audit: "Audit", societes: "Sociétés", notifications: "Notifications",
   rapports: "Rapports", import: "Import", nouveau: "Nouveau", nouvelle: "Nouveau",

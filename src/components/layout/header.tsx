@@ -10,6 +10,7 @@ import { useSociety } from "@/providers/society-provider";
 import { GlobalSearch } from "@/components/global-search";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import Link from "next/link";
+import { clearAllDrafts } from "@/lib/form-draft";
 import type { NavigationFeatureFlags } from "./navigation-config";
 
 const ROLE_LABELS: Record<string, string> = {
@@ -195,7 +196,7 @@ export function Header({
                       Centre d&apos;aide
                     </Link>
                     <button
-                      onClick={() => { setProfileOpen(false); signOut({ redirectTo: "/login" }); }}
+                      onClick={() => { setProfileOpen(false); clearAllDrafts(window.localStorage); signOut({ redirectTo: "/login" }); }}
                       className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
                     >
                       <LogOut className="h-4 w-4" />

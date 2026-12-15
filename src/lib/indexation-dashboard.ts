@@ -1,4 +1,4 @@
-// Données de la page /indices et de l'export du calendrier — pas de "use server".
+// Données du suivi de /baux/revisions et de l'export du calendrier — pas de "use server".
 // Chaque ligne provient du service unique computeRevisionProposal (I15),
 // avec un cache d'indices partagé entre tous les baux.
 
