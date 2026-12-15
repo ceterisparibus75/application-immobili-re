@@ -4,6 +4,7 @@ import { AlertTriangle, Info } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { parseNumberInput } from "@/lib/number-input";
 import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
 
 export type ComparisonIndexModeValue = "PUBLIE_A_ECHEANCE" | "MEME_TRIMESTRE_A_PARUTION";
@@ -41,7 +42,10 @@ const UP_ONLY_CASE_LAW_SHORT = "Cass. 3e civ., 14/01/2016 et 29/11/2018";
  * contractuels de variation par révision. Utilisable en mode contrôlé
  * (`onUpOnlyChange`…) ou non contrôlé (`default*`, lecture via FormData : les
  * champs portent les noms `indexationUpOnly`, `indexationFloorPct`,
- * `indexationCapPct`).
+ * `indexationCapPct`). Plancher et plafond sont saisis en texte (virgule
+ * acceptée) : l'appelant les convertit à l'envoi avec `numberOrNull`
+ * (src/lib/number-input.ts) — en non contrôlé, la valeur lue dans le FormData
+ * peut contenir une virgule.
  */
 export function IndexationSpecialClauseFields({
   regime,
@@ -71,8 +75,13 @@ export function IndexationSpecialClauseFields({
   const upOnlyValue = controlled ? Boolean(upOnly) : Boolean(defaultUpOnly);
   const floorValue = controlled ? floorPct ?? "" : defaultFloorPct != null ? String(defaultFloorPct) : "";
   const capValue = controlled ? capPct ?? "" : defaultCapPct != null ? String(defaultCapPct) : "";
-  const floorNum = floorValue.trim() === "" ? null : Number(floorValue);
-  const capNum = capValue.trim() === "" ? null : Number(capValue);
+  const floorParsed = parseNumberInput(floorValue);
+  const capParsed = parseNumberInput(capValue);
+  // Saisie illisible (« 2a ») ou hors bornes : signalée sous le champ.
+  const floorInvalid = floorParsed !== null && (Number.isNaN(floorParsed) || floorParsed < -50 || floorParsed > 50);
+  const capInvalid = capParsed !== null && (Number.isNaN(capParsed) || capParsed < -50 || capParsed > 50);
+  const floorNum = floorParsed === null || Number.isNaN(floorParsed) ? null : floorParsed;
+  const capNum = capParsed === null || Number.isNaN(capParsed) ? null : capParsed;
   const isHabitation = regime === "LOI_1989";
   const isCommercial = regime === "ECHELLE_MOBILE" || regime === "REVISION_TRIENNALE";
   const upOnlyRisk = isCommercial && controlled && (upOnlyValue || (floorNum !== null && floorNum >= 0));
@@ -112,11 +121,12 @@ export function IndexationSpecialClauseFields({
           <Input
             id="indexationFloorPct"
             name="indexationFloorPct"
-            type="number"
-            step={0.01}
-            min={-50}
-            max={50}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
             placeholder="Ex : -2"
+            aria-invalid={floorInvalid || undefined}
+            aria-describedby={floorInvalid ? "indexationFloorPct-error" : undefined}
             {...(controlled
               ? { value: floorValue, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onFloorPctChange?.(e.target.value) }
               : { defaultValue: floorValue })}
@@ -126,22 +136,33 @@ export function IndexationSpecialClauseFields({
               ? "Ignoré en habitation : le loyer suit la variation de l'IRL."
               : "Variation minimale à chaque révision (négatif : baisse limitée). Jamais au-delà d'un plafond légal."}
           </p>
+          {floorInvalid && (
+            <p id="indexationFloorPct-error" className="text-xs text-destructive">
+              Saisissez un pourcentage entre -50 et 50 (ex. -2 ou -1,5).
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="indexationCapPct">Plafond de variation par révision (%)</Label>
           <Input
             id="indexationCapPct"
             name="indexationCapPct"
-            type="number"
-            step={0.01}
-            min={-50}
-            max={50}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
             placeholder="Ex : 3"
+            aria-invalid={capInvalid || undefined}
+            aria-describedby={capInvalid ? "indexationCapPct-error" : undefined}
             {...(controlled
               ? { value: capValue, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onCapPctChange?.(e.target.value) }
               : { defaultValue: capValue })}
           />
           <p className="text-xs text-muted-foreground">Variation maximale à chaque révision (tous régimes).</p>
+          {capInvalid && (
+            <p id="indexationCapPct-error" className="text-xs text-destructive">
+              Saisissez un pourcentage entre -50 et 50 (ex. 3 ou 2,5).
+            </p>
+          )}
         </div>
       </div>
       {floorAboveCap && (

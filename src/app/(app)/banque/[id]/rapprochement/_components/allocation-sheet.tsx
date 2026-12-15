@@ -23,6 +23,8 @@ import {
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { CheckCircle2, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { checkNumberFields, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 interface Props {
   societyId: string;
@@ -32,7 +34,8 @@ interface Props {
 
 interface LineSelection {
   selected: boolean;
-  amount: number; // montant alloué pour cette ligne
+  /** Montant alloué pour cette ligne, tel que saisi (virgule acceptée, champ effaçable). */
+  amount: string;
 }
 
 const EPSILON = 0.01;
@@ -45,6 +48,10 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
   const [selections, setSelections] = useState<Map<string, LineSelection>>(new Map());
   const [creditExcess, setCreditExcess] = useState(true);
   const [isPending, startTransition] = useTransition();
+  // Erreur de saisie d'un montant (champ fautif : aria-invalid).
+  const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   useEffect(() => {
     if (!transactionId) {
@@ -80,7 +87,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
       const selected = !!exact && exact.invoiceIds.includes(inv.id);
       map.set(inv.id, {
         selected,
-        amount: selected ? inv.remaining : inv.remaining,
+        amount: String(inv.remaining).replace(".", ","),
       });
     }
     setSelections(map);
@@ -100,11 +107,9 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
   }
 
   function updateLineAmount(invoiceId: string, value: string) {
-    const num = parseFloat(value.replace(",", "."));
-    if (Number.isNaN(num)) return;
     const next = new Map(selections);
     const current = next.get(invoiceId);
-    if (current) next.set(invoiceId, { ...current, amount: num });
+    if (current) next.set(invoiceId, { ...current, amount: value });
     setSelections(next);
   }
 
@@ -113,7 +118,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
     ? activeGroup.invoices.filter((inv) => selections.get(inv.id)?.selected)
     : [];
   const totalAllocated = selectedLines.reduce(
-    (s, inv) => s + (selections.get(inv.id)?.amount ?? 0),
+    (s, inv) => s + numberOr(selections.get(inv.id)?.amount ?? "", 0),
     0,
   );
   const txAmount = ctx?.remaining ?? 0;
@@ -125,8 +130,25 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
 
   function handleSubmit() {
     if (!transactionId || !activeGroup) return;
+    setError("");
+    setErrorField(null);
     if (selectedLines.length === 0) {
       toast.error("Sélectionnez au moins une facture");
+      return;
+    }
+    // Montants saisis en texte : contrôlés à l'envoi, l'erreur pointe la ligne fautive.
+    const amountError = checkNumberFields(
+      selectedLines.map((inv) => ({
+        id: `allocation-${inv.id}`,
+        label: `Montant alloué à ${inv.invoiceNumber ?? "la facture brouillon"}`,
+        value: selections.get(inv.id)?.amount ?? "",
+        required: true,
+        min: 0,
+      })),
+    );
+    if (amountError) {
+      setError(amountError.message);
+      setErrorField(amountError.id);
       return;
     }
     if (isOver) {
@@ -138,7 +160,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
 
     const allocations = selectedLines.map((inv) => ({
       invoiceId: inv.id,
-      amount: selections.get(inv.id)!.amount,
+      amount: numberOr(selections.get(inv.id)!.amount, 0),
     }));
 
     startTransition(async () => {
@@ -283,10 +305,13 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                             </div>
                             {sel?.selected && (
                               <Input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                max={inv.remaining}
+                                id={`allocation-${inv.id}`}
+                                type="text"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                aria-label={`Montant alloué à ${inv.invoiceNumber ?? "la facture brouillon"}`}
+                                aria-invalid={errorField === `allocation-${inv.id}` || undefined}
+                                aria-describedby={errorField === `allocation-${inv.id}` ? "allocation-error" : undefined}
                                 value={sel.amount}
                                 onChange={(e) => updateLineAmount(inv.id, e.target.value)}
                                 className="w-28 text-right"
@@ -347,6 +372,12 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {error && (
+          <div id="allocation-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+            {error}
           </div>
         )}
 

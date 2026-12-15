@@ -15,6 +15,8 @@ import {
 import { ArrowLeft, Loader2, FileUp, Sparkles, CheckCircle2, X } from "lucide-react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { cn } from "@/lib/utils";
 
 type BuildingOption = { id: string; name: string; city: string };
@@ -39,6 +41,9 @@ export default function NouvelleChargePage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [buildings, setBuildings] = useState<BuildingOption[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [selectedBuildingId, setSelectedBuildingId] = useState(
@@ -167,13 +172,22 @@ export default function NouvelleChargePage() {
     }
 
     setError("");
+    setErrorField(null);
+
+    // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const amountError = checkNumberField({ id: "amount", label: "Montant TTC", value: amount, required: true, min: 0 });
+    if (amountError) {
+      setError(amountError.message);
+      setErrorField(amountError.id);
+      return;
+    }
     setIsLoading(true);
 
     const result = await createCharge(activeSociety.id, {
       buildingId: selectedBuildingId,
       categoryId,
       description,
-      amount: parseFloat(amount),
+      amount: numberOr(amount, 0),
       date,
       periodStart,
       periodEnd,
@@ -296,7 +310,7 @@ export default function NouvelleChargePage() {
       </Card>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="charge-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -396,10 +410,12 @@ export default function NouvelleChargePage() {
                 <Input
                   id="amount"
                   name="amount"
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={errorField === "amount" || undefined}
+                  aria-describedby={errorField === "amount" ? "charge-form-error" : undefined}
+                  placeholder="0,00"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   required

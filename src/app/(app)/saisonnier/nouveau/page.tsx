@@ -18,6 +18,10 @@ import {
 import { ArrowLeft, Home, Loader2, Save } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
+import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
+
+type NumberKey = "area" | "capacity" | "bedrooms" | "bathrooms" | "minStay";
 
 const PROPERTY_TYPES = [
   { value: "APARTMENT", label: "Appartement" },
@@ -52,6 +56,23 @@ export default function NouveauSaisonnierPage() {
     minStay: 1,
   });
 
+  // Saisies numériques gardées en texte (champ vide possible, virgule acceptée),
+  // contrôlées et converties seulement à l'envoi.
+  const [numbers, setNumbers] = useState<Record<NumberKey, string>>({
+    area: "",
+    capacity: "2",
+    bedrooms: "1",
+    bathrooms: "1",
+    minStay: "1",
+  });
+  const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
+
+  function updateNumber(key: NumberKey, value: string) {
+    setNumbers((prev) => ({ ...prev, [key]: value }));
+  }
+
   function update<K extends keyof CreateSeasonalPropertyInput>(key: K, value: CreateSeasonalPropertyInput[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
@@ -59,9 +80,33 @@ export default function NouveauSaisonnierPage() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!societyId) return;
+    setError("");
+    setErrorField(null);
+
+    const rules: NumberFieldRule[] = [
+      { id: "area", label: "Surface", value: numbers.area, min: 1 },
+      { id: "capacity", label: "Capacité", value: numbers.capacity, required: true, integer: true, min: 1 },
+      { id: "bedrooms", label: "Chambres", value: numbers.bedrooms, integer: true, min: 0 },
+      { id: "bathrooms", label: "Salles de bain", value: numbers.bathrooms, integer: true, min: 0 },
+      { id: "minStay", label: "Séjour minimum", value: numbers.minStay, integer: true, min: 1 },
+    ];
+    const numberError = checkNumberFields(rules);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
+    const input: CreateSeasonalPropertyInput = {
+      ...form,
+      area: numberOrNull(numbers.area) ?? undefined,
+      capacity: numberOr(numbers.capacity, 1),
+      bedrooms: numberOr(numbers.bedrooms, 0),
+      bathrooms: numberOr(numbers.bathrooms, 0),
+      minStay: numberOr(numbers.minStay, 1),
+    };
 
     startTransition(async () => {
-      const result = await createSeasonalProperty(societyId, form);
+      const result = await createSeasonalProperty(societyId, input);
       if (result.success && result.data) {
         toast.success("Bien saisonnier créé avec succès");
         router.push(`/saisonnier/${result.data.id}`);
@@ -89,6 +134,11 @@ export default function NouveauSaisonnierPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        {error && (
+          <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+            {error}
+          </div>
+        )}
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Informations générales</CardTitle>
@@ -121,11 +171,13 @@ export default function NouveauSaisonnierPage() {
                 <Label htmlFor="area">Surface (m²)</Label>
                 <Input
                   id="area"
-                  type="number"
-                  min={1}
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   placeholder="35"
-                  value={form.area ?? ""}
-                  onChange={(e) => update("area", e.target.value ? parseFloat(e.target.value) : undefined)}
+                  aria-invalid={errorField === "area" || undefined}
+                  value={numbers.area}
+                  onChange={(e) => updateNumber("area", e.target.value)}
                 />
               </div>
             </div>
@@ -195,10 +247,12 @@ export default function NouveauSaisonnierPage() {
                 <Label htmlFor="capacity">Capacité (pers.) *</Label>
                 <Input
                   id="capacity"
-                  type="number"
-                  min={1}
-                  value={form.capacity}
-                  onChange={(e) => update("capacity", parseInt(e.target.value) || 1)}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={errorField === "capacity" || undefined}
+                  value={numbers.capacity}
+                  onChange={(e) => updateNumber("capacity", e.target.value)}
                   required
                 />
               </div>
@@ -206,20 +260,24 @@ export default function NouveauSaisonnierPage() {
                 <Label htmlFor="bedrooms">Chambres</Label>
                 <Input
                   id="bedrooms"
-                  type="number"
-                  min={0}
-                  value={form.bedrooms}
-                  onChange={(e) => update("bedrooms", parseInt(e.target.value) || 0)}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={errorField === "bedrooms" || undefined}
+                  value={numbers.bedrooms}
+                  onChange={(e) => updateNumber("bedrooms", e.target.value)}
                 />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="bathrooms">Salles de bain</Label>
                 <Input
                   id="bathrooms"
-                  type="number"
-                  min={0}
-                  value={form.bathrooms}
-                  onChange={(e) => update("bathrooms", parseInt(e.target.value) || 0)}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={errorField === "bathrooms" || undefined}
+                  value={numbers.bathrooms}
+                  onChange={(e) => updateNumber("bathrooms", e.target.value)}
                 />
               </div>
             </div>
@@ -247,10 +305,12 @@ export default function NouveauSaisonnierPage() {
                 <Label htmlFor="minStay">Séjour minimum (nuits)</Label>
                 <Input
                   id="minStay"
-                  type="number"
-                  min={1}
-                  value={form.minStay}
-                  onChange={(e) => update("minStay", parseInt(e.target.value) || 1)}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-invalid={errorField === "minStay" || undefined}
+                  value={numbers.minStay}
+                  onChange={(e) => updateNumber("minStay", e.target.value)}
                 />
               </div>
             </div>

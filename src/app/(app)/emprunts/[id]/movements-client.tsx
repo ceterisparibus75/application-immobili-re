@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { addLoanMovement, deleteLoanMovement } from "@/actions/loan";
 import { useRouter } from "next/navigation";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 interface Movement {
   id: string;
@@ -57,6 +59,9 @@ export function MovementsClient({
   const [showForm, setShowForm] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [type, setType] = useState<string>("APPORT");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
@@ -66,13 +71,22 @@ export function MovementsClient({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
+    // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const amountError = checkNumberField({ id: "movement-amount", label: "Montant", value: amount, required: true, min: 0.01 });
+    if (amountError) {
+      setError(amountError.message);
+      setErrorField(amountError.id);
+      return;
+    }
+
+    setIsLoading(true);
     const result = await addLoanMovement(societyId, {
       loanId,
       date,
       type,
-      amount: parseFloat(amount),
+      amount: numberOr(amount, 0),
       description: description || null,
     });
 
@@ -128,12 +142,13 @@ export function MovementsClient({
       {showForm && (
         <form onSubmit={handleSubmit} className="rounded-md border p-4 space-y-4 bg-muted/30">
           {error && (
-            <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
+            <div id="movement-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">{error}</div>
           )}
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-2">
-              <Label>Type de mouvement</Label>
+              <Label htmlFor="movement-type">Type de mouvement</Label>
               <select
+                id="movement-type"
                 value={type}
                 onChange={(e) => setType(e.target.value)}
                 className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -144,11 +159,14 @@ export function MovementsClient({
               </select>
             </div>
             <div className="space-y-2">
-              <Label>Montant (€)</Label>
+              <Label htmlFor="movement-amount">Montant (€)</Label>
               <Input
-                type="number"
-                step="0.01"
-                min="0.01"
+                id="movement-amount"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={errorField === "movement-amount" || undefined}
+                aria-describedby={errorField === "movement-amount" ? "movement-form-error" : undefined}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="10000"
@@ -156,8 +174,9 @@ export function MovementsClient({
               />
             </div>
             <div className="space-y-2">
-              <Label>Date</Label>
+              <Label htmlFor="movement-date">Date</Label>
               <Input
+                id="movement-date"
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
@@ -166,8 +185,9 @@ export function MovementsClient({
             </div>
           </div>
           <div className="space-y-2">
-            <Label>Description (optionnel)</Label>
+            <Label htmlFor="movement-description">Description (optionnel)</Label>
             <Input
+              id="movement-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Apport complémentaire Q2 2025…"

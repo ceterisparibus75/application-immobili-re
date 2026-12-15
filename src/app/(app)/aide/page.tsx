@@ -249,6 +249,8 @@ const faqs = [
   // Import / Export
   { q: "Puis-je importer mes données depuis un autre logiciel ?", a: "Oui, Import données permet d'importer des locataires, contacts, immeubles et lots depuis un fichier CSV ou Excel. L'import IA (Enterprise) peut aussi extraire les données directement depuis un PDF de bail et préparer immeuble, lot, locataire et bail." },
   { q: "Comment exporter mes données en CSV ?", a: "Chaque page de données (locataires, baux, factures, charges, transactions…) dispose d'un bouton d'export en haut à droite. Le fichier CSV est compatible avec Excel (format français, séparateur point-virgule)." },
+  // Saisie
+  { q: "Comment saisir un montant ou un nombre dans un formulaire ?", a: "Tapez le montant comme vous l'écrivez : la virgule et le point sont acceptés (« 1 234,56 » ou « 1234.56 »), les espaces sont ignorés. Vous pouvez effacer un champ pour retaper une valeur : rien n'est corrigé pendant la frappe. La saisie est vérifiée à l'enregistrement ; si un nombre est illisible ou hors des limites, un message l'indique et le champ concerné est entouré de rouge." },
   // Rapports
   { q: "Quels rapports puis-je générer ?", a: "10 types de rapports sont disponibles : balance âgée, cash-flow annuel, compte-rendu de gestion, état des impayés, rentabilité par lot, récap charges locataire, situation locative, suivi mensuel, suivi travaux et vacance locative. Vous pouvez aussi planifier des envois automatiques." },
   // Sécurité et RGPD

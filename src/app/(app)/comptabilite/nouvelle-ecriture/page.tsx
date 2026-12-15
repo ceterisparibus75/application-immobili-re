@@ -22,6 +22,8 @@ import {
   type JournalEntryTemplate,
 } from "@/lib/journal-entry-templates";
 import Link from "next/link";
+import { checkNumberFields, numberOr, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 const JOURNALS = CANONICAL_ACCOUNTING_JOURNAL_TYPES.map((value) => ({
   value,
@@ -53,6 +55,10 @@ export default function NouvelleEcriturePage() {
   const [templateId, setTemplateId] = useState<string>("none");
   const [ttcAmount, setTtcAmount] = useState<string>("");
   const [missingTemplateCodes, setMissingTemplateCodes] = useState<string[]>([]);
+  // Erreur de saisie d'un montant (champ fautif : aria-invalid).
+  const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   useEffect(() => {
     if (!activeSociety?.id) return;
@@ -74,7 +80,10 @@ export default function NouvelleEcriturePage() {
     });
   }, [activeSociety?.id, journal]);
 
-  const totals = calculateJournalEntryTotals(lines);
+  // Montants saisis en texte (virgule, espaces) : convertis pour l'aperçu des totaux.
+  const totals = calculateJournalEntryTotals(
+    lines.map((l) => ({ debit: numberOr(l.debit, 0), credit: numberOr(l.credit, 0) })),
+  );
   const { totalDebit, totalCredit, isBalanced } = totals;
   const diff = totals.difference;
 
@@ -123,7 +132,7 @@ export default function NouvelleEcriturePage() {
     const template = getJournalEntryTemplate(nextTemplateId);
     if (!template) return;
     setJournal(template.journalType);
-    const ttc = parseFloat(ttcAmount) || 0;
+    const ttc = numberOr(ttcAmount, 0);
     const { lines: nextLines, missing } = buildLinesFromTemplate(template, ttc);
     setLines(nextLines);
     setMissingTemplateCodes(missing);
@@ -133,7 +142,7 @@ export default function NouvelleEcriturePage() {
     setTtcAmount(value);
     const template = getJournalEntryTemplate(templateId);
     if (!template) return;
-    const ttc = parseFloat(value) || 0;
+    const ttc = numberOr(value, 0);
     const { lines: nextLines, missing } = buildLinesFromTemplate(template, ttc);
     setLines(nextLines);
     setMissingTemplateCodes(missing);
@@ -155,9 +164,22 @@ export default function NouvelleEcriturePage() {
 
   function handleSubmit() {
     if (!activeSociety?.id) return;
+    setError("");
+    setErrorField(null);
+    // Montants contrôlés à l'envoi : un montant illisible est signalé sur son champ.
+    const amountRules: NumberFieldRule[] = lines.flatMap((l, i) => [
+      { id: `debit-${l.id}`, label: `Débit de la ligne ${i + 1}`, value: l.debit, min: 0 },
+      { id: `credit-${l.id}`, label: `Crédit de la ligne ${i + 1}`, value: l.credit, min: 0 },
+    ]);
+    const amountError = checkNumberFields(amountRules);
+    if (amountError) {
+      setError(amountError.message);
+      setErrorField(amountError.id);
+      return;
+    }
     if (!label.trim()) { toast.error("Le libellé est obligatoire"); return; }
     if (!isBalanced) { toast.error("L’écriture doit être équilibrée"); return; }
-    const validLines = lines.filter(l => l.accountId && (parseFloat(l.debit) > 0 || parseFloat(l.credit) > 0));
+    const validLines = lines.filter(l => l.accountId && (numberOr(l.debit, 0) > 0 || numberOr(l.credit, 0) > 0));
     if (validLines.length < 2) { toast.error("Au minimum 2 lignes avec compte et montant"); return; }
 
     startTransition(async () => {
@@ -171,8 +193,8 @@ export default function NouvelleEcriturePage() {
         lines: validLines.map(l => ({
           accountId: l.accountId,
           label: l.label || undefined,
-          debit: parseFloat(l.debit) || 0,
-          credit: parseFloat(l.credit) || 0,
+          debit: numberOr(l.debit, 0),
+          credit: numberOr(l.credit, 0),
         })),
       });
       if (res.success) {
@@ -217,9 +239,9 @@ export default function NouvelleEcriturePage() {
           <div>
             <Label>Montant TTC (€)</Label>
             <Input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
               value={ttcAmount}
               onChange={(e) => handleTtcChange(e.target.value)}
               placeholder="0,00"
@@ -315,7 +337,7 @@ export default function NouvelleEcriturePage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {lines.map(l => (
+                {lines.map((l, i) => (
                   <TableRow key={l.id}>
                     <TableCell>
                       <select
@@ -340,13 +362,19 @@ export default function NouvelleEcriturePage() {
                       <Input value={l.label} onChange={e => setLine(l.id, "label", e.target.value)} placeholder="Libellé (optionnel)" className="text-sm" />
                     </TableCell>
                     <TableCell>
-                      <Input type="number" min="0" step="0.01" value={l.debit}
+                      <Input type="text" inputMode="decimal" autoComplete="off" value={l.debit}
+                        id={`debit-${l.id}`} aria-label={`Débit de la ligne ${i + 1}`}
+                        aria-invalid={errorField === `debit-${l.id}` || undefined}
+                        aria-describedby={errorField === `debit-${l.id}` ? "journal-entry-error" : undefined}
                         onChange={e => setLine(l.id, "debit", e.target.value)}
                         onFocus={() => l.credit && setLine(l.id, "credit", "")}
                         className="text-right font-mono text-sm" placeholder="0,00" />
                     </TableCell>
                     <TableCell>
-                      <Input type="number" min="0" step="0.01" value={l.credit}
+                      <Input type="text" inputMode="decimal" autoComplete="off" value={l.credit}
+                        id={`credit-${l.id}`} aria-label={`Crédit de la ligne ${i + 1}`}
+                        aria-invalid={errorField === `credit-${l.id}` || undefined}
+                        aria-describedby={errorField === `credit-${l.id}` ? "journal-entry-error" : undefined}
                         onChange={e => setLine(l.id, "credit", e.target.value)}
                         onFocus={() => l.debit && setLine(l.id, "debit", "")}
                         className="text-right font-mono text-sm" placeholder="0,00" />
@@ -376,6 +404,12 @@ export default function NouvelleEcriturePage() {
           </div>
         </CardContent>
       </Card>
+
+      {error && (
+        <div id="journal-entry-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+          {error}
+        </div>
+      )}
 
       <div className="flex gap-3">
         <Button onClick={handleSubmit} disabled={isPending || !isBalanced || !label.trim()} size="lg">

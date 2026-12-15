@@ -19,6 +19,7 @@ import { ArrowRight, FileSearch, FileText, Loader2, Plus, Sparkles } from "lucid
 import { toast } from "sonner";
 import { createLeaseAmendment } from "@/actions/lease-amendment";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
 
 const AMENDMENT_TYPES = [
   { value: "RENOUVELLEMENT", label: "Renouvellement" },
@@ -150,6 +151,20 @@ export function LeaseAmendments({
   const [amendmentType, setAmendmentType] = useState<AmendmentType>("AVENANT_LOYER");
   const [effectiveDate, setEffectiveDate] = useState("");
   const [newRentHT, setNewRentHT] = useState("");
+  // Nouveau loyer saisi en texte (virgule acceptée) : message sous le champ s'il est illisible.
+  const [rentError, setRentError] = useState<string | null>(null);
+
+  /** Contrôle le nouveau loyer à l'envoi ; faux (et message affiché) s'il est illisible. */
+  function checkNewRent(fieldId: string): boolean {
+    const err = checkNumberField({ id: fieldId, label: "Nouveau loyer HT", value: newRentHT, min: 0 });
+    setRentError(err?.message ?? null);
+    if (err) {
+      toast.error(err.message);
+      document.getElementById(fieldId)?.focus();
+      return false;
+    }
+    return true;
+  }
   const [newEndDate, setNewEndDate] = useState("");
   const [description, setDescription] = useState("");
   const [selectedDocId, setSelectedDocId] = useState("");
@@ -174,6 +189,7 @@ export function LeaseAmendments({
     setAmendmentType("AVENANT_LOYER");
     setEffectiveDate("");
     setNewRentHT("");
+    setRentError(null);
     setNewEndDate("");
     setDescription("");
     setSelectedDocId("");
@@ -301,13 +317,14 @@ export function LeaseAmendments({
   async function handleManualSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!effectiveDate || !description) { toast.error("Veuillez remplir les champs obligatoires"); return; }
+    if (!checkNewRent("amendment-new-rent")) return;
     setLoading(true);
     const result = await createLeaseAmendment(societyId, {
       leaseId,
       effectiveDate,
       description,
       amendmentType,
-      newRentHT: newRentHT ? parseFloat(newRentHT) : undefined,
+      newRentHT: numberOrNull(newRentHT) ?? undefined,
       newEndDate: newEndDate || undefined,
       documentId: selectedDocId || undefined,
     });
@@ -326,13 +343,14 @@ export function LeaseAmendments({
     event.preventDefault();
     if (!signedPdfFile) { toast.error("Ajoutez le PDF signé de l'avenant"); return; }
     if (!effectiveDate || !description) { toast.error("Veuillez remplir les champs obligatoires"); return; }
+    if (!checkNewRent("signed-amendment-new-rent")) return;
     setSignedLoading(true);
     const result = await createLeaseAmendment(societyId, {
       leaseId,
       effectiveDate,
       description,
       amendmentType,
-      newRentHT: newRentHT ? parseFloat(newRentHT) : undefined,
+      newRentHT: numberOrNull(newRentHT) ?? undefined,
       newEndDate: newEndDate || undefined,
       documentId: signedDocId || undefined,
     });
@@ -420,8 +438,21 @@ export function LeaseAmendments({
                   </div>
                   {showRent && (
                     <div>
-                      <Label>Nouveau loyer HT (actuel : {formatCurrency(currentRentHT)})</Label>
-                      <Input type="number" step="0.01" placeholder={String(currentRentHT)} value={newRentHT} onChange={(e) => setNewRentHT(e.target.value)} />
+                      <Label htmlFor="amendment-new-rent">Nouveau loyer HT (actuel : {formatCurrency(currentRentHT)})</Label>
+                      <Input
+                        id="amendment-new-rent"
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder={String(currentRentHT).replace(".", ",")}
+                        value={newRentHT}
+                        onChange={(e) => setNewRentHT(e.target.value)}
+                        aria-invalid={rentError ? true : undefined}
+                        aria-describedby={rentError ? "amendment-new-rent-error" : undefined}
+                      />
+                      {rentError && (
+                        <p id="amendment-new-rent-error" role="alert" className="mt-1 text-xs text-destructive">{rentError}</p>
+                      )}
                     </div>
                   )}
                   {showEndDate && (
@@ -476,8 +507,21 @@ export function LeaseAmendments({
                   </div>
                   {showRent && (
                     <div>
-                      <Label>Nouveau loyer HT (actuel : {formatCurrency(currentRentHT)})</Label>
-                      <Input type="number" step="0.01" placeholder={String(currentRentHT)} value={newRentHT} onChange={(e) => setNewRentHT(e.target.value)} />
+                      <Label htmlFor="signed-amendment-new-rent">Nouveau loyer HT (actuel : {formatCurrency(currentRentHT)})</Label>
+                      <Input
+                        id="signed-amendment-new-rent"
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder={String(currentRentHT).replace(".", ",")}
+                        value={newRentHT}
+                        onChange={(e) => setNewRentHT(e.target.value)}
+                        aria-invalid={rentError ? true : undefined}
+                        aria-describedby={rentError ? "signed-amendment-new-rent-error" : undefined}
+                      />
+                      {rentError && (
+                        <p id="signed-amendment-new-rent-error" role="alert" className="mt-1 text-xs text-destructive">{rentError}</p>
+                      )}
                     </div>
                   )}
                   {showEndDate && (

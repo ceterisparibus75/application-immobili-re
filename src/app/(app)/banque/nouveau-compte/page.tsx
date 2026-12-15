@@ -18,6 +18,8 @@ import { ArrowLeft, Building2, ExternalLink, Loader2, Lock, Search, Wifi } from 
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { toast } from "sonner";
+import { checkNumberField, numberOr } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import type { PowensConnector as GocardlessInstitution } from "@/lib/powens";
 
 type Tab = "manuel" | "openbanking" | "qonto";
@@ -28,6 +30,9 @@ export default function NouveauComptePage() {
   const [tab, setTab] = useState<Tab>("manuel");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   // ─── Onglet Manuel ────────────────────────────────────────────────────────
 
@@ -36,16 +41,26 @@ export default function NouveauComptePage() {
     if (!activeSociety) { setError("Aucune société sélectionnée"); return; }
 
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
+
+    // Solde saisi en texte (virgule et signe moins acceptés) : vide = 0.
+    const balanceError = checkNumberField({ id: "initialBalance", label: "Solde initial", value: data.initialBalance ?? "" });
+    if (balanceError) {
+      setError(balanceError.message);
+      setErrorField(balanceError.id);
+      return;
+    }
+
+    setIsLoading(true);
 
     const result = await createBankAccount(activeSociety.id, {
       bankName: data.bankName!,
       accountName: data.accountName!,
       iban: data.iban!,
-      initialBalance: parseFloat(data.initialBalance ?? "0") || 0,
+      initialBalance: numberOr(data.initialBalance ?? "", 0),
     });
 
     setIsLoading(false);
@@ -164,7 +179,7 @@ export default function NouveauComptePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="bank-account-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -221,10 +236,13 @@ export default function NouveauComptePage() {
                 <Input
                   id="initialBalance"
                   name="initialBalance"
-                  type="number"
-                  step={0.01}
-                  defaultValue={0}
-                  placeholder="0.00"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  defaultValue="0"
+                  placeholder="0,00"
+                  aria-invalid={errorField === "initialBalance" || undefined}
+                  aria-describedby={errorField === "initialBalance" ? "bank-account-error" : undefined}
                 />
                 <p className="text-xs text-muted-foreground">
                   Solde au moment de l&apos;ouverture du suivi

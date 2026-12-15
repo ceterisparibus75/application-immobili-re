@@ -21,6 +21,8 @@ import { LEGAL_FORMS, TAX_REGIMES, VAT_REGIMES, FISCAL_REGIMES } from "@/lib/con
 import type { CreateSocietyInput } from "@/validations/society";
 import { ArrowLeft, Loader2, Check, Search, Sparkles } from "lucide-react";
 import Link from "next/link";
+import { checkNumberField, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 interface SiretResult {
   siret: string;
@@ -44,6 +46,9 @@ export default function NouvelleSocietePage() {
   );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   // SIRET search state
   const [siretQuery, setSiretQuery] = useState("");
@@ -304,11 +309,20 @@ export default function NouvelleSocietePage() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
-    setIsLoading(true);
+    setErrorField(null);
 
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
 
+    // Capital saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
+    const capitalError = checkNumberField({ id: "shareCapital", label: "Capital social", value: data.shareCapital ?? "", min: 0 });
+    if (capitalError) {
+      setError(capitalError.message);
+      setErrorField(capitalError.id);
+      return;
+    }
+
+    setIsLoading(true);
     const result = await createSociety({
       name: data.name,
       legalForm: data.legalForm as CreateSocietyInput["legalForm"],
@@ -330,7 +344,7 @@ export default function NouvelleSocietePage() {
       accountantPhone: data.accountantPhone,
       invoicePrefix: data.invoicePrefix,
       legalMentions: data.legalMentions,
-      shareCapital: data.shareCapital ? parseFloat(data.shareCapital) : undefined,
+      shareCapital: numberOrNull(data.shareCapital ?? "") ?? undefined,
       signatoryName: data.signatoryName,
       proprietaireId: proprietaireIdParam || undefined,
     });
@@ -364,7 +378,7 @@ export default function NouvelleSocietePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+        <div id="society-form-error" ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
           {error}
         </div>
       )}
@@ -488,10 +502,12 @@ export default function NouvelleSocietePage() {
                 <Input
                   id="shareCapital"
                   name="shareCapital"
-                  type="number"
-                  min={0}
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   placeholder="1000"
+                  aria-invalid={errorField === "shareCapital" || undefined}
+                  aria-describedby={errorField === "shareCapital" ? "society-form-error" : undefined}
                 />
               </div>
               <div className="space-y-2">

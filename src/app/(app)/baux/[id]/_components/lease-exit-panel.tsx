@@ -21,6 +21,7 @@ import {
   type NoticeGivenBy,
   type ReducedNoticeReason,
 } from "@/lib/lease-exit";
+import { checkNumberField, numberOr, type NumberFieldError } from "@/lib/number-input";
 import { buildExitInvoiceLines, type ExitBillingFrequency } from "@/lib/lease-exit-prorata";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -159,7 +160,22 @@ export function LeaseExitPanel({
   // ── Dépôt ────────────────────────────────────────────────────────────────
   const [retentionReason, setRetentionReason] = useState("");
   const [retentionAmount, setRetentionAmount] = useState("");
-  const [refundAmount, setRefundAmount] = useState(String(summary.statement.remainingToRefund || ""));
+  const [refundAmount, setRefundAmount] = useState(
+    summary.statement.remainingToRefund ? summary.statement.remainingToRefund.toFixed(2).replace(".", ",") : "",
+  );
+  // Montants saisis en texte (virgule acceptée) : erreur affichée sous le champ fautif.
+  const [amountError, setAmountError] = useState<NumberFieldError | null>(null);
+
+  /** Contrôle un montant à l'envoi ; renvoie le nombre, ou null après avoir affiché l'erreur. */
+  function checkedAmount(id: string, label: string, value: string): number | null {
+    const err = checkNumberField({ id, label, value, required: true, min: 0 });
+    setAmountError(err);
+    if (err) {
+      document.getElementById(id)?.focus();
+      return null;
+    }
+    return numberOr(value, 0);
+  }
   const [refundDate, setRefundDate] = useState(todayIso());
 
   function run<T>(action: () => Promise<{ success: boolean; error?: string; data?: T }>, ok: string, after?: (data?: T) => void) {
@@ -490,32 +506,42 @@ export function LeaseExitPanel({
                   </Label>
                   <Input
                     id="retention-amount"
-                    type="number"
-                    min={0}
-                    step={0.01}
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="0,00"
                     value={retentionAmount}
                     onChange={(e) => setRetentionAmount(e.target.value)}
+                    aria-invalid={amountError?.id === "retention-amount" || undefined}
+                    aria-describedby={amountError?.id === "retention-amount" ? "retention-amount-error" : undefined}
                   />
+                  {amountError?.id === "retention-amount" && (
+                    <p id="retention-amount-error" role="alert" className="text-xs text-destructive">
+                      {amountError.message}
+                    </p>
+                  )}
                 </div>
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={isPending || !retentionReason || !retentionAmount}
-                  onClick={() =>
+                  onClick={() => {
+                    const amount = checkedAmount("retention-amount", "Montant de la retenue", retentionAmount);
+                    if (amount === null) return;
                     run(
                       () =>
                         addDepositRetention(societyId, {
                           leaseId,
                           reason: retentionReason,
-                          amount: parseFloat(retentionAmount),
+                          amount,
                         }),
                       "Retenue enregistrée",
                       () => {
                         setRetentionReason("");
                         setRetentionAmount("");
                       },
-                    )
-                  }
+                    );
+                  }}
                 >
                   Ajouter
                 </Button>
@@ -577,12 +603,20 @@ export function LeaseExitPanel({
                   </Label>
                   <Input
                     id="refund-amount"
-                    type="number"
-                    min={0}
-                    step={0.01}
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="0,00"
                     value={refundAmount}
                     onChange={(e) => setRefundAmount(e.target.value)}
+                    aria-invalid={amountError?.id === "refund-amount" || undefined}
+                    aria-describedby={amountError?.id === "refund-amount" ? "refund-amount-error" : undefined}
                   />
+                  {amountError?.id === "refund-amount" && (
+                    <p id="refund-amount-error" role="alert" className="text-xs text-destructive">
+                      {amountError.message}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="refund-date" className="text-xs">
@@ -593,12 +627,14 @@ export function LeaseExitPanel({
                 <Button
                   size="sm"
                   disabled={isPending || !refundAmount || !refundDate}
-                  onClick={() =>
+                  onClick={() => {
+                    const amount = checkedAmount("refund-amount", "Montant restitué", refundAmount);
+                    if (amount === null) return;
                     run(
-                      () => recordDepositRefund(societyId, { leaseId, amount: parseFloat(refundAmount), refundedAt: refundDate }),
+                      () => recordDepositRefund(societyId, { leaseId, amount, refundedAt: refundDate }),
                       "Restitution enregistrée",
-                    )
-                  }
+                    );
+                  }}
                 >
                   Restituer
                 </Button>

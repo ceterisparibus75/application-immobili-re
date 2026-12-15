@@ -19,6 +19,8 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, FileText, Loader2, Plus, Save, Trash2, Users, Building2, Upload, Sparkles, AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
+import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { formatCurrency } from "@/lib/utils";
 
 interface ManagedLease {
@@ -80,7 +82,13 @@ export default function NouveauDecompteGestionPage() {
   const [periodEnd, setPeriodEnd] = useState("");
   const [periodLabel, setPeriodLabel] = useState("");
   const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
-  const [netAmount, setNetAmount] = useState<number | undefined>();
+  // Saisies numériques gardées en texte (virgule acceptée), contrôlées à l'envoi.
+  const [netAmount, setNetAmount] = useState("");
+  // Montant tapé de chaque ligne (clé de ligne → texte) ; line.amount en garde la valeur convertie.
+  const [amountTexts, setAmountTexts] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<(StatementLineInput & { key: string })[]>([]);
 
@@ -127,7 +135,7 @@ export default function NouveauDecompteGestionPage() {
       if (data.periodStart) setPeriodStart(data.periodStart);
       if (data.periodEnd) setPeriodEnd(data.periodEnd);
       if (data.periodLabel) setPeriodLabel(data.periodLabel);
-      if (data.netAmount) setNetAmount(data.netAmount);
+      if (data.netAmount) setNetAmount(String(data.netAmount));
 
       // Auto-détection du locataire concerné
       if (data.tenantName && leases.length > 0) {
@@ -244,6 +252,16 @@ export default function NouveauDecompteGestionPage() {
     );
   }
 
+  function updateLineAmount(key: string, text: string) {
+    setAmountTexts((prev) => ({ ...prev, [key]: text }));
+    // Valeur convertie pour le total affiché ; le champ garde la chaîne tapée.
+    updateLine(key, "amount", numberOr(text, 0));
+  }
+
+  function lineAmountText(line: { key: string; amount: number }) {
+    return amountTexts[line.key] ?? (line.amount ? String(line.amount) : "");
+  }
+
   function removeLine(key: string) {
     setLines((prev) => prev.filter((l) => l.key !== key));
   }
@@ -261,6 +279,18 @@ export default function NouveauDecompteGestionPage() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!societyId || selectedLeaseIds.length === 0) return;
+    setError("");
+    setErrorField(null);
+    const rules: NumberFieldRule[] = [
+      { id: "netAmount", label: "Net reversé", value: netAmount },
+      ...lines.map((l, i) => ({ id: `line-amount-${l.key}`, label: `Montant de la ligne ${i + 1}`, value: lineAmountText(l) })),
+    ];
+    const numberError = checkNumberFields(rules);
+    if (numberError) {
+      setError(numberError.message);
+      setErrorField(numberError.id);
+      return;
+    }
 
     startTransition(async () => {
       const result = await createStatement(societyId, {
@@ -274,7 +304,7 @@ export default function NouveauDecompteGestionPage() {
         periodLabel: periodLabel || undefined,
         receivedDate,
         totalAmount,
-        netAmount,
+        netAmount: numberOrNull(netAmount) ?? undefined,
         notes: notes || undefined,
         lines: lines.map((l) => ({
           lineType: l.lineType,
@@ -329,6 +359,11 @@ export default function NouveauDecompteGestionPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        {error && (
+          <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+            {error}
+          </div>
+        )}
         {/* Sélection des baux */}
         <Card>
           <CardHeader>
@@ -559,11 +594,13 @@ export default function NouveauDecompteGestionPage() {
                 <Label htmlFor="netAmount">Net reversé</Label>
                 <Input
                   id="netAmount"
-                  type="number"
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   placeholder="Montant net reçu"
-                  value={netAmount ?? ""}
-                  onChange={(e) => setNetAmount(e.target.value ? parseFloat(e.target.value) : undefined)}
+                  aria-invalid={errorField === "netAmount" || undefined}
+                  value={netAmount}
+                  onChange={(e) => setNetAmount(e.target.value)}
                 />
               </div>
             </div>
@@ -634,13 +671,16 @@ export default function NouveauDecompteGestionPage() {
                     />
                   </div>
                   <div className="col-span-2">
-                    <Label className="text-xs">Montant</Label>
+                    <Label htmlFor={`line-amount-${line.key}`} className="text-xs">Montant</Label>
                     <Input
+                      id={`line-amount-${line.key}`}
                       className="h-8 text-xs text-right"
-                      type="number"
-                      step="0.01"
-                      value={line.amount || ""}
-                      onChange={(e) => updateLine(line.key, "amount", parseFloat(e.target.value) || 0)}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      aria-invalid={errorField === `line-amount-${line.key}` || undefined}
+                      value={lineAmountText(line)}
+                      onChange={(e) => updateLineAmount(line.key, e.target.value)}
                     />
                   </div>
                 </div>

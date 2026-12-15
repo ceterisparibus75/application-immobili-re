@@ -38,6 +38,8 @@ import {
   initiateQontoPayment,
 } from "@/actions/supplier-invoice";
 import { toast } from "sonner";
+import { checkNumberFields, numberOrNull } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { parseSupplierInvoiceAnalyzeResponse } from "@/lib/supplier-invoice-analysis";
 
 interface Building {
@@ -157,10 +159,14 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   const [invoiceNumber, setInvoiceNumber] = useState(invoice.invoiceNumber ?? "");
   const [invoiceDate, setInvoiceDate] = useState(toDateInput(invoice.invoiceDate));
   const [dueDate, setDueDate] = useState(toDateInput(invoice.dueDate));
-  const [amountHT, setAmountHT] = useState(invoice.amountHT?.toString() ?? "");
+  // Montants saisis en texte (virgule acceptée) : contrôlés et convertis à l'enregistrement.
+  const [amountHT, setAmountHT] = useState(invoice.amountHT?.toString().replace(".", ",") ?? "");
   const [amountVAT] = useState(invoice.amountVAT?.toString() ?? "");
-  const [amountTTC, setAmountTTC] = useState(invoice.amountTTC?.toString() ?? "");
-  const [vatRate, setVatRate] = useState(invoice.vatRate?.toString() ?? "");
+  const [amountTTC, setAmountTTC] = useState(invoice.amountTTC?.toString().replace(".", ",") ?? "");
+  const [vatRate, setVatRate] = useState(invoice.vatRate?.toString().replace(".", ",") ?? "");
+  const [amountError, setAmountError] = useState("");
+  const [amountErrorField, setAmountErrorField] = useState<string | null>(null);
+  const amountErrorRef = useScrollToError<HTMLParagraphElement>(amountError);
   const [description, setDescription] = useState(invoice.description ?? "");
   const [periodStart, setPeriodStart] = useState(toDateInput(invoice.periodStart));
   const [periodEnd, setPeriodEnd] = useState(toDateInput(invoice.periodEnd));
@@ -186,6 +192,14 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   const isFixedAssetAccount = selectedAccountingAccount?.code.startsWith("2") ?? false;
 
   function handleSave() {
+    const numberError = checkNumberFields([
+      { id: "amountHT", label: "Montant HT", value: amountHT, min: 0 },
+      { id: "vatRate", label: "TVA (%)", value: vatRate, min: 0, max: 100 },
+      { id: "amountTTC", label: "Montant TTC", value: amountTTC, min: 0 },
+    ]);
+    setAmountError(numberError?.message ?? "");
+    setAmountErrorField(numberError?.id ?? null);
+    if (numberError) return;
     startSave(async () => {
       const result = await updateSupplierInvoiceData(societyId, {
         id: invoice.id,
@@ -195,10 +209,10 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
         invoiceNumber: invoiceNumber || null,
         invoiceDate: invoiceDate || null,
         dueDate: dueDate || null,
-        amountHT: amountHT ? parseFloat(amountHT) : null,
+        amountHT: numberOrNull(amountHT),
         amountVAT: amountVAT ? parseFloat(amountVAT) : null,
-        amountTTC: amountTTC ? parseFloat(amountTTC) : null,
-        vatRate: vatRate ? parseFloat(vatRate) : null,
+        amountTTC: numberOrNull(amountTTC),
+        vatRate: numberOrNull(vatRate),
         description: description || null,
         periodStart: periodStart || null,
         periodEnd: periodEnd || null,
@@ -494,13 +508,15 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 <Label htmlFor="amountHT" className="text-xs">Montant HT (€)</Label>
                 <Input
                   id="amountHT"
-                  type="number"
-                  step="0.01"
-                  min="0"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={amountErrorField === "amountHT" || undefined}
+                  aria-describedby={amountErrorField === "amountHT" ? "supplier-amount-error" : undefined}
                   value={amountHT}
                   onChange={(e) => setAmountHT(e.target.value)}
                   disabled={isReadonly}
-                  placeholder="0.00"
+                  placeholder="0,00"
                   className="mt-1 h-8 text-sm"
                 />
               </div>
@@ -508,10 +524,11 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 <Label htmlFor="vatRate" className="text-xs">TVA (%)</Label>
                 <Input
                   id="vatRate"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="100"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={amountErrorField === "vatRate" || undefined}
+                  aria-describedby={amountErrorField === "vatRate" ? "supplier-amount-error" : undefined}
                   value={vatRate}
                   onChange={(e) => setVatRate(e.target.value)}
                   disabled={isReadonly}
@@ -523,17 +540,24 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 <Label htmlFor="amountTTC" className="text-xs">Montant TTC (€) *</Label>
                 <Input
                   id="amountTTC"
-                  type="number"
-                  step="0.01"
-                  min="0"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={amountErrorField === "amountTTC" || undefined}
+                  aria-describedby={amountErrorField === "amountTTC" ? "supplier-amount-error" : undefined}
                   value={amountTTC}
                   onChange={(e) => setAmountTTC(e.target.value)}
                   disabled={isReadonly}
-                  placeholder="0.00"
+                  placeholder="0,00"
                   className="mt-1 h-8 text-sm font-semibold"
                 />
               </div>
             </div>
+            {amountError && (
+              <p id="supplier-amount-error" ref={amountErrorRef} tabIndex={-1} role="alert" className="text-xs text-destructive outline-none">
+                {amountError}
+              </p>
+            )}
 
             <div>
               <Label htmlFor="description" className="text-xs">Description</Label>
