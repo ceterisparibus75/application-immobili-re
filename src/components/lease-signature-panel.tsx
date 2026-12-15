@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES } from "@/lib/labels/signature-status";
+import { statusDisplay } from "@/lib/labels/status-tone";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -24,12 +26,13 @@ type SignatureRequest = {
   voidedAt?: string | null;
 };
 
-const STATUS_CONFIG: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: React.ElementType }> = {
-  SENT: { label: "Envoyé", variant: "default", icon: Send },
-  DELIVERED: { label: "Remis", variant: "default", icon: Clock },
-  COMPLETED: { label: "Signe", variant: "secondary", icon: CheckCircle2 },
-  DECLINED: { label: "Refuse", variant: "destructive", icon: XCircle },
-  VOIDED: { label: "Annulé", variant: "outline", icon: Ban },
+/** Icône par statut ; libellé et couleur viennent de src/lib/labels/signature-status.ts. */
+const STATUS_ICONS: Record<string, React.ElementType> = {
+  SENT: Send,
+  DELIVERED: Clock,
+  COMPLETED: CheckCircle2,
+  DECLINED: XCircle,
+  VOIDED: Ban,
 };
 
 export function LeaseSignaturePanel({
@@ -86,8 +89,8 @@ export function LeaseSignaturePanel({
         ) : (
           <div className="space-y-3">
             {signatureRequests.map((sr) => {
-              const config = STATUS_CONFIG[sr.status] ?? STATUS_CONFIG.SENT;
-              const Icon = config.icon;
+              const { label, tone } = statusDisplay(SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES, sr.status);
+              const Icon = STATUS_ICONS[sr.status] ?? Send;
               return (
                 <div
                   key={sr.id}
@@ -100,10 +103,10 @@ export function LeaseSignaturePanel({
                       {new Date(sr.createdAt).toLocaleDateString("fr-FR")}
                     </p>
                   </div>
-                  <Badge variant={config.variant} className="flex items-center gap-1">
-                    <Icon className="h-3 w-3" />
-                    {config.label}
-                  </Badge>
+                  <StatusBadge tone={tone} className="flex items-center gap-1">
+                    <Icon className="h-3 w-3" aria-hidden="true" />
+                    {label}
+                  </StatusBadge>
                 </div>
               );
             })}

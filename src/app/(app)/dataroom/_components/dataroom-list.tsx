@@ -4,7 +4,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Badge } from "@/components/ui/badge";
+import { DataroomStatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -60,15 +60,6 @@ type DataroomItem = {
   _count: { documents: number; accesses: number };
 };
 
-function StatusBadge({ status }: { status: string }) {
-  const config: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
-    BROUILLON: { label: "Brouillon", variant: "secondary" },
-    ACTIF: { label: "Actif", variant: "default" },
-    ARCHIVE: { label: "Archivé", variant: "outline" },
-  };
-  const c = config[status] ?? { label: status, variant: "outline" };
-  return <Badge variant={c.variant}>{c.label}</Badge>;
-}
 
 export function DataroomList({ societyId, datarooms }: { societyId: string; datarooms: DataroomItem[] }) {
   const router = useRouter();
@@ -407,7 +398,7 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                   <Link href={"/dataroom/" + dr.id} className="flex-1 min-w-0">
                     <CardTitle className="text-base truncate hover:text-primary transition-colors">{dr.name}</CardTitle>
                   </Link>
-                  <StatusBadge status={dr.status} />
+                  <DataroomStatusBadge status={dr.status} />
                 </div>
                 {dr.description && (
                   <CardDescription className="line-clamp-2 text-xs">{dr.description}</CardDescription>

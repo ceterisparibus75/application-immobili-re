@@ -1,4 +1,5 @@
 import { getStatementById } from "@/actions/third-party-statement";
+import { StatementStatusBadge } from "@/components/ui/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,31 +36,6 @@ import { VerificationActions } from "./verification-actions";
 export const metadata = { title: "Détail décompte de gestion" };
 
 /* ─── Labels ──────────────────────────────────────────────────────── */
-
-const STATUS_LABELS: Record<string, string> = {
-  BROUILLON: "Brouillon",
-  VALIDE: "Valide",
-  VERIFIE: "Vérifié",
-  CONFORME: "Conforme",
-  LITIGE: "Litige",
-  PAYE: "Paye",
-  PARTIELLEMENT_PAYE: "Part. paye",
-  REGULARISE: "Regularise",
-};
-
-const STATUS_VARIANTS: Record<
-  string,
-  "default" | "secondary" | "success" | "warning" | "destructive" | "outline"
-> = {
-  BROUILLON: "secondary",
-  VALIDE: "default",
-  VERIFIE: "default",
-  CONFORME: "success",
-  LITIGE: "destructive",
-  PAYE: "success",
-  PARTIELLEMENT_PAYE: "warning",
-  REGULARISE: "outline",
-};
 
 /* ─── Verification line types ─────────────────────────────────────── */
 
@@ -237,11 +213,7 @@ export default async function DetailDecompteGestionPage({
               <h1 className="text-2xl font-bold tracking-tight">
                 {periodLabel}
               </h1>
-              <Badge
-                variant={STATUS_VARIANTS[statement.status] ?? "outline"}
-              >
-                {STATUS_LABELS[statement.status] ?? statement.status}
-              </Badge>
+              <StatementStatusBadge status={statement.status} />
             </div>
             <p className="text-muted-foreground">
               {statement.thirdPartyName}

@@ -18,7 +18,8 @@ import Link from "next/link";
 import { ROLE_LABELS } from "@/lib/permissions";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_TONES } from "@/lib/labels/lease-status";
 import { STATUS_TONE_BADGE_CLASSES } from "@/lib/labels/status-tone";
-import type { UserRole, BuildingType, LeaseStatus, LeaseType, LeaseDestination, LoanStatus } from "@/generated/prisma/client";
+import type { UserRole, BuildingType, LeaseStatus, LeaseType, LeaseDestination } from "@/generated/prisma/client";
+import { LoanStatusBadge } from "@/components/ui/status-badge";
 import { Suspense } from "react";
 import { ClaimSocietyDialog } from "./_components/claim-society-dialog";
 import { ProprietaireTabs } from "./_components/proprietaire-tabs";
@@ -64,12 +65,6 @@ const DESTINATION_LABELS: Record<LeaseDestination, string> = {
   ENTREPOT: "Entrepôt", INDUSTRIEL: "Industriel", PROFESSIONNEL: "Professionnel",
   MIXTE: "Mixte", PARKING: "Parking", TERRAIN: "Terrain", AGRICOLE: "Agricole",
   HOTELLERIE: "Hôtellerie", EQUIPEMENT: "Équipement", AUTRE: "Autre",
-};
-
-const LOAN_STATUS_LABELS: Record<LoanStatus, { label: string; color: string }> = {
-  EN_COURS: { label: "En cours", color: "bg-success-soft text-success" },
-  TERMINE: { label: "Terminé", color: "bg-muted text-muted-foreground" },
-  REMBOURSE_ANTICIPE: { label: "Remboursé", color: "bg-info/10 text-info" },
 };
 
 const LOAN_TYPE_LABELS: Record<string, string> = {
@@ -1021,18 +1016,14 @@ export default async function ProprietaireDashboardPage({
                       </div>
                     </div>
                     <div className="flex justify-center">
-                      <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${LOAN_STATUS_LABELS[loan.status as LoanStatus]?.color ?? "bg-muted text-muted-foreground"}`}>
-                        {LOAN_STATUS_LABELS[loan.status as LoanStatus]?.label ?? loan.status}
-                      </span>
+                      <LoanStatusBadge status={loan.status} />
                     </div>
                   </div>
                   {/* Mobile */}
                   <div className="md:hidden px-4 py-3">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium truncate">{loan.label}</span>
-                      <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${LOAN_STATUS_LABELS[loan.status as LoanStatus]?.color ?? "bg-muted text-muted-foreground"}`}>
-                        {LOAN_STATUS_LABELS[loan.status as LoanStatus]?.label ?? loan.status}
-                      </span>
+                      <LoanStatusBadge status={loan.status} />
                     </div>
                     <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
                       <span>{loan.societyName}</span>

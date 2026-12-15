@@ -1,4 +1,5 @@
 import { getLeaseById } from "@/actions/lease";
+import { StatementStatusBadge } from "@/components/ui/status-badge";
 import { getStatements } from "@/actions/third-party-statement";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,31 +35,6 @@ import type { TenantEntityType } from "@/generated/prisma/client";
 export const metadata = { title: "Décomptes de gestion" };
 
 /* ─── Labels de statut ────────────────────────────────────────────── */
-
-const STATUS_LABELS: Record<string, string> = {
-  BROUILLON: "Brouillon",
-  VALIDE: "Valide",
-  VERIFIE: "Vérifié",
-  CONFORME: "Conforme",
-  LITIGE: "Litige",
-  PAYE: "Paye",
-  PARTIELLEMENT_PAYE: "Part. paye",
-  REGULARISE: "Regularise",
-};
-
-const STATUS_VARIANTS: Record<
-  string,
-  "default" | "secondary" | "success" | "warning" | "destructive" | "outline"
-> = {
-  BROUILLON: "secondary",
-  VALIDE: "default",
-  VERIFIE: "default",
-  CONFORME: "success",
-  LITIGE: "destructive",
-  PAYE: "success",
-  PARTIELLEMENT_PAYE: "warning",
-  REGULARISE: "outline",
-};
 
 const VERIFICATION_LABELS: Record<string, string> = {
   CONFORME: "Conforme",
@@ -291,14 +267,7 @@ export default async function RelevesGestionPage({
                           : "—"}
                       </TableCell>
                       <TableCell className="text-center">
-                        <Badge
-                          variant={
-                            STATUS_VARIANTS[stmt.status] ?? "outline"
-                          }
-                          className="text-xs"
-                        >
-                          {STATUS_LABELS[stmt.status] ?? stmt.status}
-                        </Badge>
+                        <StatementStatusBadge status={stmt.status} className="text-xs" />
                       </TableCell>
                       <TableCell className="text-center">
                         {stmt.verificationStatus ? (

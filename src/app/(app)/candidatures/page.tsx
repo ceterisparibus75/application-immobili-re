@@ -8,25 +8,16 @@ import { Plus, UserPlus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import type { CandidateStatus } from "@/generated/prisma/client";
+import { CANDIDATE_STATUS_LABELS, CANDIDATE_STATUS_TONES } from "@/lib/labels/candidate-status";
+import { STATUS_TONE_PANEL_CLASSES, STATUS_TONE_TEXT_CLASSES } from "@/lib/labels/status-tone";
 import { CandidaturesEmptyState } from "./_components/candidatures-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata: Metadata = { title: "Candidatures" };
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; bgColor: string }> = {
-  NEW: { label: "Nouveau", color: "text-info", bgColor: "bg-info-soft border-info-border" },
-  CONTACTED: { label: "Contacté", color: "text-info", bgColor: "bg-info-soft border-info-border" },
-  VISIT_SCHEDULED: { label: "Visite prévue", color: "text-highlight", bgColor: "bg-highlight-soft border-highlight-border" },
-  VISIT_DONE: { label: "Visite faite", color: "text-info", bgColor: "bg-info-soft border-info-border" },
-  DOSSIER_RECEIVED: { label: "Dossier reçu", color: "text-warning", bgColor: "bg-warning-soft border-warning-border" },
-  DOSSIER_VALIDATED: { label: "Dossier validé", color: "text-success", bgColor: "bg-success-soft border-success-border" },
-  ACCEPTED: { label: "Accepté", color: "text-success", bgColor: "bg-success-soft border-success-border" },
-  REJECTED: { label: "Refusé", color: "text-danger", bgColor: "bg-danger-soft border-danger-border" },
-  WITHDRAWN: { label: "Désisté", color: "text-foreground", bgColor: "bg-muted border-border" },
-};
-
 // Visual pipeline columns (excludes terminal states from board)
-const PIPELINE_STAGES = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED", "ACCEPTED"];
+const PIPELINE_STAGES: CandidateStatus[] = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED", "ACCEPTED"];
 
 export default async function CandidaturesPage() {
   const session = await getFullSession();
@@ -99,15 +90,15 @@ export default async function CandidaturesPage() {
         <div className="overflow-x-auto pb-4">
           <div className="flex gap-4 min-w-max">
             {PIPELINE_STAGES.map((stage) => {
-              const config = STATUS_CONFIG[stage];
+              const tone = CANDIDATE_STATUS_TONES[stage];
               const stageCards = grouped.get(stage) ?? [];
 
               return (
                 <div key={stage} className="w-72 shrink-0">
                   {/* Column header */}
-                  <div className={cn("rounded-t-lg px-3 py-2 border-b-2 flex items-center justify-between", config.bgColor)}>
-                    <span className={cn("text-sm font-semibold", config.color)}>
-                      {config.label}
+                  <div className={cn("rounded-t-lg px-3 py-2 border-b-2 flex items-center justify-between", STATUS_TONE_PANEL_CLASSES[tone])}>
+                    <span className={cn("text-sm font-semibold", STATUS_TONE_TEXT_CLASSES[tone])}>
+                      {CANDIDATE_STATUS_LABELS[stage]}
                     </span>
                     <Badge variant="outline" className="text-xs tabular-nums">
                       {stageCards.length}

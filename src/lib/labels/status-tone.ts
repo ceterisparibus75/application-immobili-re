@@ -32,3 +32,28 @@ export const STATUS_TONE_TEXT_CLASSES: Record<StatusTone, string> = {
   neutral: "text-neutral",
   highlight: "text-highlight",
 };
+
+/** Bandeau doux (fond + bordure du ton) : en-tête de colonne d'un tableau en étapes, encadré. */
+export const STATUS_TONE_PANEL_CLASSES: Record<StatusTone, string> = {
+  success: "bg-success-soft border-success-border",
+  warning: "bg-warning-soft border-warning-border",
+  danger: "bg-danger-soft border-danger-border",
+  info: "bg-info-soft border-info-border",
+  neutral: "bg-neutral-soft border-neutral-border",
+  highlight: "bg-highlight-soft border-highlight-border",
+};
+
+/**
+ * Libellé et ton d'un statut lu en chaîne (colonne `String` en base, réponse d'API) :
+ * un statut inconnu s'affiche tel quel, en ton neutre.
+ */
+export function statusDisplay<K extends string>(
+  labels: Record<K, string>,
+  tones: Record<K, StatusTone>,
+  status: string,
+): { label: string; tone: StatusTone } {
+  if (Object.prototype.hasOwnProperty.call(labels, status)) {
+    return { label: labels[status as K], tone: tones[status as K] };
+  }
+  return { label: status, tone: "neutral" };
+}

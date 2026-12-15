@@ -1,4 +1,5 @@
 import { getBuildingById } from "@/actions/building";
+import { LOT_STATUS_LABELS, LOT_STATUS_TONES } from "@/lib/labels/lot-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,7 +32,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import type { BuildingType, LotStatus, LotType, PaymentFrequency } from "@/generated/prisma/client";
+import type { BuildingType, LotType, PaymentFrequency } from "@/generated/prisma/client";
 
 const FREQUENCY_SHORT: Record<PaymentFrequency, string> = {
   MENSUEL: "€/mois",
@@ -63,23 +64,6 @@ const LOT_TYPE_LABELS: Record<LotType, string> = {
   APPARTEMENT: "Appartement",
   MAISON: "Maison",
   STUDIO: "Studio",
-};
-
-const LOT_STATUS_VARIANTS: Record<
-  LotStatus,
-  "success" | "secondary" | "warning" | "destructive"
-> = {
-  VACANT: "secondary",
-  OCCUPE: "success",
-  EN_TRAVAUX: "warning",
-  RESERVE: "outline" as "secondary",
-};
-
-const LOT_STATUS_LABELS: Record<LotStatus, string> = {
-  VACANT: "Vacant",
-  OCCUPE: "Occupé",
-  EN_TRAVAUX: "En travaux",
-  RESERVE: "Réservé",
 };
 
 export default async function ImmeubleDetailPage({
@@ -386,7 +370,7 @@ export default async function ImmeubleDetailPage({
                         {lot.floor ? `Ét. ${lot.floor}` : "RDC"}
                       </span>
                       <div className="flex justify-center">
-                        <Badge variant={LOT_STATUS_VARIANTS[lot.status]} className="text-xs">
+                        <Badge variant={LOT_STATUS_TONES[lot.status]} className="text-xs">
                           {LOT_STATUS_LABELS[lot.status]}
                         </Badge>
                       </div>
@@ -418,7 +402,7 @@ export default async function ImmeubleDetailPage({
                       </div>
                       <div className="flex items-center gap-2 shrink-0 ml-2">
                         <div className="text-right">
-                          <Badge variant={LOT_STATUS_VARIANTS[lot.status]} className="text-xs">
+                          <Badge variant={LOT_STATUS_TONES[lot.status]} className="text-xs">
                             {LOT_STATUS_LABELS[lot.status]}
                           </Badge>
                           {activeLease?.currentRentHT && (
