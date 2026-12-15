@@ -33,7 +33,7 @@ import {
 import { buildExitInvoiceLines, toUtcDay } from "@/lib/lease-exit-prorata";
 import { getLeaseTermStatus } from "@/lib/lease-term";
 import { monthlyRentFromPeriodRent } from "@/validations/lease-legal";
-import { computeRentForPeriod, validatedRevisionsSelect } from "@/lib/rent-period";
+import { computeRentForPeriod, rentAmendmentsSelect, rentHistory, validatedRevisionsSelect } from "@/lib/rent-period";
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
@@ -170,6 +170,7 @@ export async function recordLeaseExit(
         },
         rentSteps: { select: { startDate: true, endDate: true, rentHT: true } },
         rentRevisions: validatedRevisionsSelect,
+        amendments: rentAmendmentsSelect,
       },
     });
     if (!lease) return { success: false, error: "Bail introuvable" };
@@ -216,7 +217,7 @@ export async function recordLeaseExit(
         lease.rentSteps,
         lease.entryDate,
         probe.periodStart,
-        lease.rentRevisions,
+        rentHistory(lease.rentRevisions, lease.amendments),
       );
       const vatRate = lease.vatApplicable ? lease.vatRate : 0;
       const charges = lease.chargeProvisions.filter(

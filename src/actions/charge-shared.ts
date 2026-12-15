@@ -1,6 +1,7 @@
 // Helpers de calcul + types — pas de "use server".
 
 import { prisma } from "@/lib/prisma";
+import { addParisDays, toParisDay } from "@/lib/paris-date";
 import { computePeriodOccupancy, leaseOccupancyEnd, leaseOccupancyStart } from "@/lib/rent-period";
 
 export const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -36,8 +37,15 @@ export type AllocationLeaseLike = {
 
 export type ChargeNatureLike = "PROPRIETAIRE" | "RECUPERABLE" | "MIXTE" | string;
 
+/**
+ * Jour civil Europe/Paris de `date` (A13, 17/12/2026). Les getters locaux du
+ * processus (UTC en production) lisaient une charge datée du 01/07 à 00:00
+ * heure de Paris (30/06 22:00 UTC) au 30/06 : elle était imputée au
+ * locataire sorti le 30/06. Même convention que `toParisDay` (minuit local
+ * portant le jour parisien), donc les calculs de jours restent inchangés.
+ */
 export function dayStart(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  return toParisDay(date);
 }
 
 export function inclusiveDays(start: Date, end: Date): number {
@@ -271,8 +279,7 @@ export function leaseOccupancyInPeriod(
   periodStart: Date,
   periodEnd: Date
 ): { start: Date; end: Date; days: number } | null {
-  // Bornes ramenées au jour (une fin d'exercice « 31/12 23:59:59 » lue en UTC
-  // tomberait le 01/01 à Paris).
+  // Bornes ramenées au jour civil parisien.
   const occupancy = computePeriodOccupancy(dayStart(periodStart), dayStart(periodEnd), leaseOccupancyStart(lease), leaseOccupancyEnd(lease));
   if (!occupancy.occupiedStart || !occupancy.occupiedEnd) return null;
   return { start: occupancy.occupiedStart, end: occupancy.occupiedEnd, days: occupancy.occupiedDays };
@@ -375,6 +382,72 @@ export function computeBuildingRegularization(input: {
   return { results, warnings };
 }
 
+// ─── Bail portant sur plusieurs immeubles (A12, 17/12/2026) ───────────────────
+
+export type BuildingRegularizationShare = {
+  buildingId: string;
+  buildingName: string | null;
+  /** Résultat du bail calculé sur cet immeuble (charges de l'immeuble seules). */
+  result: LeaseRegularizationResult;
+};
+
+export type ConsolidatedLeaseRegularization = LeaseRegularizationResult & {
+  /** Détail par immeuble, présent seulement si le bail porte sur plusieurs immeubles. */
+  buildings: Array<{
+    buildingId: string;
+    buildingName: string | null;
+    totalCharges: number;
+    lotShares: number;
+    totalShares: number;
+    shareRatio: number;
+    categories: RegularizationCategoryDetail[];
+  }> | null;
+};
+
+/**
+ * Régularisation consolidée d'un bail : la base n'en garde qu'une par bail et
+ * par exercice (`@@unique([leaseId, fiscalYear])`), alors que le calcul se
+ * fait immeuble par immeuble. Les charges de chaque immeuble s'additionnent ;
+ * les provisions appelées (celles du bail, tous lots confondus) ne sont
+ * déduites qu'une fois. Le premier élément est l'immeuble d'où la
+ * régularisation est lancée ; les provisions sont lues sur lui.
+ */
+export function consolidateLeaseRegularization(shares: BuildingRegularizationShare[]): ConsolidatedLeaseRegularization {
+  const [primary] = shares;
+  if (!primary) throw new Error("consolidateLeaseRegularization : aucun immeuble");
+  if (shares.length === 1) return { ...primary.result, buildings: null };
+
+  const ordered = [...shares].sort((a, b) =>
+    (a.buildingName ?? a.buildingId).localeCompare(b.buildingName ?? b.buildingId, "fr") || a.buildingId.localeCompare(b.buildingId)
+  );
+  const totalCharges = roundMoney(ordered.reduce((s, share) => s + share.result.totalCharges, 0));
+  const totalProvisions = primary.result.totalProvisions;
+  const label = (share: BuildingRegularizationShare) => share.buildingName ?? "autre immeuble";
+  return {
+    ...primary.result,
+    totalCharges,
+    totalProvisions,
+    balance: roundMoney(totalCharges - totalProvisions),
+    // Quote-part globale non significative sur plusieurs immeubles : voir `buildings`.
+    shareRatio: 0,
+    lotShares: ordered.reduce((s, share) => s + share.result.lotShares, 0),
+    totalShares: ordered.reduce((s, share) => s + share.result.totalShares, 0),
+    categories: ordered.flatMap((share) =>
+      share.result.categories.map((category) => ({ ...category, categoryName: `${category.categoryName} — ${label(share)}` }))
+    ),
+    warnings: [...new Set(ordered.flatMap((share) => share.result.warnings))],
+    buildings: ordered.map((share) => ({
+      buildingId: share.buildingId,
+      buildingName: share.buildingName,
+      totalCharges: share.result.totalCharges,
+      lotShares: share.result.lotShares,
+      totalShares: share.result.totalShares,
+      shareRatio: share.result.shareRatio,
+      categories: share.result.categories,
+    })),
+  };
+}
+
 // ─── Provisions réellement appelées ───────────────────────────────────────────
 
 export type CalledInvoiceLike = {
@@ -436,26 +509,16 @@ export type RunBuildingRegularizationResult =
   | { ok: true; created: number; totalBalance: number; warnings: string[] }
   | { ok: false; error: string };
 
-/**
- * Charge les données d'un immeuble, calcule (`computeBuildingRegularization`)
- * et enregistre une `ChargeRegularization` par bail occupant sur la période.
- * Implémentation unique appelée par les deux actions serveur.
- */
-export async function runBuildingRegularization(params: {
-  societyId: string;
-  buildingId: string;
-  fiscalYear: number;
-  periodStart: Date;
-  periodEnd: Date;
-}): Promise<RunBuildingRegularizationResult> {
-  const { societyId, buildingId, fiscalYear, periodStart, periodEnd } = params;
-
-  const charges = await prisma.charge.findMany({
+function regularizationChargesQuery(societyId: string, buildingId: string | { in: string[] }, periodStart: Date, periodEnd: Date) {
+  return prisma.charge.findMany({
     where: {
       societyId,
       buildingId,
-      periodStart: { lte: periodEnd },
-      periodEnd: { gte: periodStart },
+      // Bornes élargies d'un jour (instants stockés à minuit Paris ou UTC) :
+      // le calcul en jours civils parisiens (`chargeAmountForPeriod`) écarte
+      // ensuite ce qui tombe hors de l'exercice.
+      periodStart: { lte: addParisDays(periodEnd, 1) },
+      periodEnd: { gte: addParisDays(periodStart, -1) },
     },
     include: {
       category: {
@@ -467,12 +530,13 @@ export async function runBuildingRegularization(params: {
       },
     },
   });
+}
 
-  if (charges.length === 0) {
-    return { ok: false, error: "Aucune charge trouvée pour cet immeuble sur cette période" };
-  }
+type RegularizationChargeRow = Awaited<ReturnType<typeof regularizationChargesQuery>>[number];
 
-  const categoriesWithoutExplicitKey = [
+/** Catégories récupérables à clé explicite (compteur, personnalisée) sans clé saisie. */
+function categoriesMissingKey(charges: RegularizationChargeRow[]): string[] {
+  return [
     ...new Set(
       charges
         .filter((charge) => {
@@ -483,6 +547,36 @@ export async function runBuildingRegularization(params: {
         .map((charge) => charge.category.name)
     ),
   ];
+}
+
+/**
+ * Charge les données d'un immeuble, calcule (`computeBuildingRegularization`)
+ * et enregistre une `ChargeRegularization` par bail occupant sur la période.
+ * Implémentation unique appelée par les deux actions serveur.
+ *
+ * Bail portant aussi sur des lots d'autres immeubles (A12, 17/12/2026) : ses
+ * charges sont calculées sur chacun de ses immeubles et additionnées, et ses
+ * provisions appelées ne sont déduites qu'une fois
+ * (`consolidateLeaseRegularization`). Lancée depuis n'importe lequel de ses
+ * immeubles, la régularisation du bail est la même ; le détail par immeuble
+ * est conservé dans `details.buildings`.
+ */
+export async function runBuildingRegularization(params: {
+  societyId: string;
+  buildingId: string;
+  fiscalYear: number;
+  periodStart: Date;
+  periodEnd: Date;
+}): Promise<RunBuildingRegularizationResult> {
+  const { societyId, buildingId, fiscalYear, periodStart, periodEnd } = params;
+
+  const charges = await regularizationChargesQuery(societyId, buildingId, periodStart, periodEnd);
+
+  if (charges.length === 0) {
+    return { ok: false, error: "Aucune charge trouvée pour cet immeuble sur cette période" };
+  }
+
+  const categoriesWithoutExplicitKey = categoriesMissingKey(charges);
   if (categoriesWithoutExplicitKey.length > 0) {
     return { ok: false, error: `Clé de répartition requise pour : ${categoriesWithoutExplicitKey.join(", ")}` };
   }
@@ -514,8 +608,8 @@ export async function runBuildingRegularization(params: {
       endDate: true,
       exitDate: true,
       lotId: true,
-      lot: { select: { number: true } },
-      leaseLots: { select: { lotId: true } },
+      lot: { select: { number: true, buildingId: true } },
+      leaseLots: { select: { lotId: true, lot: { select: { buildingId: true } } } },
       tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
       chargeProvisions: { select: { label: true } },
     },
@@ -553,29 +647,90 @@ export async function runBuildingRegularization(params: {
       ? (lease.tenant.companyName ?? "Locataire")
       : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim();
 
+  const lotIdsOf = (lease: (typeof occupying)[number]) => [lease.lotId, ...(lease.leaseLots ?? []).map((ll) => ll.lotId)];
+  const toRegularizationLease = (lease: (typeof occupying)[number], calledProvisions: number): RegularizationLease => ({
+    id: lease.id,
+    leaseType: lease.leaseType,
+    status: lease.status,
+    startDate: lease.startDate,
+    entryDate: lease.entryDate,
+    endDate: lease.endDate,
+    exitDate: lease.exitDate,
+    lotIds: lotIdsOf(lease),
+    calledProvisions,
+    tenantLabel: tenantNameOf(lease) || "le locataire",
+  });
+
   const { results, warnings } = computeBuildingRegularization({
     periodStart,
     periodEnd,
     charges,
     buildingLots,
-    leases: occupying.map((lease) => ({
-      id: lease.id,
-      leaseType: lease.leaseType,
-      status: lease.status,
-      startDate: lease.startDate,
-      entryDate: lease.entryDate,
-      endDate: lease.endDate,
-      exitDate: lease.exitDate,
-      lotIds: [lease.lotId, ...(lease.leaseLots ?? []).map((ll) => ll.lotId)],
-      calledProvisions: sumCalledProvisions(
-        (invoices ?? []).filter((inv) => inv.leaseId === lease.id),
-        (lease.chargeProvisions ?? []).map((p) => p.label),
-        periodStart,
-        periodEnd
-      ),
-      tenantLabel: tenantNameOf(lease) || "le locataire",
-    })),
+    leases: occupying.map((lease) =>
+      toRegularizationLease(
+        lease,
+        sumCalledProvisions(
+          (invoices ?? []).filter((inv) => inv.leaseId === lease.id),
+          (lease.chargeProvisions ?? []).map((p) => p.label),
+          periodStart,
+          periodEnd
+        )
+      )
+    ),
   });
+
+  // ── Autres immeubles des baux multi-immeubles (A12) ──
+  const otherBuildingsOf = new Map<string, Set<string>>();
+  for (const lease of occupying) {
+    const ids = new Set(
+      [lease.lot?.buildingId, ...(lease.leaseLots ?? []).map((ll) => ll.lot?.buildingId)].filter(
+        (id): id is string => typeof id === "string" && id.length > 0 && id !== buildingId
+      )
+    );
+    if (ids.size > 0) otherBuildingsOf.set(lease.id, ids);
+  }
+  const otherBuildingIds = [...new Set([...otherBuildingsOf.values()].flatMap((ids) => [...ids]))];
+  const buildingNames = new Map<string, string | null>();
+  const otherResults = new Map<string, BuildingRegularizationShare[]>();
+  if (otherBuildingIds.length > 0) {
+    const [otherCharges, otherLots, buildings] = await Promise.all([
+      regularizationChargesQuery(societyId, { in: otherBuildingIds }, periodStart, periodEnd),
+      prisma.lot.findMany({
+        where: { buildingId: { in: otherBuildingIds }, building: { societyId } },
+        select: { id: true, area: true, commonShares: true, number: true, buildingId: true },
+      }),
+      prisma.building.findMany({
+        where: { id: { in: [buildingId, ...otherBuildingIds] }, societyId },
+        select: { id: true, name: true },
+      }),
+    ]);
+    for (const b of buildings ?? []) buildingNames.set(b.id, b.name);
+
+    const otherMissingKey = categoriesMissingKey(otherCharges);
+    if (otherMissingKey.length > 0) {
+      return {
+        ok: false,
+        error: `Clé de répartition requise pour : ${otherMissingKey.join(", ")} (autre immeuble d'un bail régularisé ici)`,
+      };
+    }
+
+    for (const otherId of otherBuildingIds) {
+      const leasesHere = occupying.filter((lease) => otherBuildingsOf.get(lease.id)?.has(otherId));
+      const { results: here } = computeBuildingRegularization({
+        periodStart,
+        periodEnd,
+        charges: otherCharges.filter((c) => c.buildingId === otherId),
+        buildingLots: otherLots.filter((l) => l.buildingId === otherId),
+        // Provisions déduites une seule fois, sur l'immeuble de lancement.
+        leases: leasesHere.map((lease) => toRegularizationLease(lease, 0)),
+      });
+      for (const result of here) {
+        const list = otherResults.get(result.leaseId) ?? [];
+        list.push({ buildingId: otherId, buildingName: buildingNames.get(otherId) ?? null, result });
+        otherResults.set(result.leaseId, list);
+      }
+    }
+  }
 
   const leaseById = new Map(occupying.map((l) => [l.id, l]));
   const finalized = await prisma.chargeRegularization.findMany({
@@ -585,11 +740,16 @@ export async function runBuildingRegularization(params: {
   const protectedLeases = new Set(finalized.map((r) => r.leaseId));
   let created = 0;
   let totalBalance = 0;
-  for (const result of results) {
-    if (protectedLeases.has(result.leaseId)) {
-      warnings.push("Décompte déjà finalisé et conservé pour " + tenantNameOf(leaseById.get(result.leaseId)!) + ".");
+  for (const buildingResult of results) {
+    if (protectedLeases.has(buildingResult.leaseId)) {
+      warnings.push("Décompte déjà finalisé et conservé pour " + tenantNameOf(leaseById.get(buildingResult.leaseId)!) + ".");
       continue;
     }
+    const result = consolidateLeaseRegularization([
+      { buildingId, buildingName: buildingNames.get(buildingId) ?? null, result: buildingResult },
+      ...(otherResults.get(buildingResult.leaseId) ?? []),
+    ]);
+    for (const warning of result.warnings) if (!warnings.includes(warning)) warnings.push(warning);
     created++;
     const lease = leaseById.get(result.leaseId)!;
     totalBalance += result.balance;
@@ -607,6 +767,7 @@ export async function runBuildingRegularization(params: {
       provisionsSource: "APPELS_VALIDES",
       categories: result.categories,
       totalRecoverableAllocated: result.totalCharges,
+      ...(result.buildings ? { buildings: result.buildings } : {}),
       ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
     };
     const data = {

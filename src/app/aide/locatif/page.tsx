@@ -231,7 +231,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment modifier le loyer d'un bail ?</p>
-            <p>Le loyer peut être modifié de deux façons : via une révision de loyer automatique basée sur les indices INSEE (IRL, ILC, ILAT), ou via un avenant au bail pour toute modification contractuelle.</p>
+            <p>Le loyer peut être modifié de deux façons : via une révision de loyer automatique basée sur les indices INSEE (IRL, ILC, ILAT), ou via un avenant au bail pour toute modification contractuelle. Un avenant de loyer peut être saisi avant sa date d'effet : les appels de loyer des périodes antérieures restent à l'ancien loyer, et une période qui contient la date d'effet est facturée au prorata des jours (ancien loyer avant, nouveau loyer ensuite), comme pour une révision.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment s'organise la page « Modifier le bail » ?</p>

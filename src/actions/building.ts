@@ -1,7 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
@@ -234,7 +234,7 @@ const BUILDING_INCLUDE = {
           currentRentHT: true,
           paymentFrequency: true,
           endDate: true,
-          rentRevisions: rentRevisionsInForceSelect,
+          rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect,
         },
         take: 1,
       },

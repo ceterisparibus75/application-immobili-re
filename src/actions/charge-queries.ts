@@ -175,7 +175,9 @@ export async function generateAnnualChargeReport(
       buildingId,
       fiscalYear: year,
       periodStart: new Date(year, 0, 1),
-      periodEnd: new Date(year, 11, 31, 23, 59, 59),
+      // Jour civil du 31/12 (A13) : « 31/12 23:59:59 » sur un serveur en UTC
+      // tombe le 01/01 à Paris et ajoutait un jour à l'exercice.
+      periodEnd: new Date(year, 11, 31),
     });
     if (!run.ok) return { success: false, error: run.error };
     const { created, warnings } = run;
