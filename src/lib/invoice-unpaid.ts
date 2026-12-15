@@ -150,3 +150,17 @@ export function isInvoiceOverdue(invoice: UnpaidCandidate, now: Date = new Date(
   if (!invoice.dueDate) return false;
   return new Date(invoice.dueDate).getTime() < now.getTime() && isInvoiceUnpaid(invoice, options);
 }
+
+/**
+ * Reprises de solde encore dues (règle du 17/12/2026, anomalie A11) : débitrices
+ * (montant positif), échues et NON rapprochées. Une reprise rapprochée d'un
+ * virement est réglée : elle compte 0 € dans le compte locataire et ne doit
+ * figurer ni dans l'état des impayés ni dans la balance âgée.
+ */
+export function unpaidBalanceAdjustmentWhere(
+  societyId: string,
+  overdueAt: Date,
+): Prisma.TenantBalanceAdjustmentWhereInput {
+  if (!societyId) throw new Error("unpaidBalanceAdjustmentWhere : société obligatoire");
+  return { societyId, dueDate: { lt: overdueAt }, amount: { gt: 0 }, isReconciled: false };
+}
