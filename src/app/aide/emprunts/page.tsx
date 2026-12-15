@@ -92,7 +92,7 @@ export default function EmpruntsPage() {
           <p>Liez l'emprunt à un immeuble pour calculer automatiquement le ratio LTV (Loan-to-Value) et suivre l'endettement par bien.</p>
         </HelpStep>
         <HelpStep number={4} title="Consultez le tableau d'amortissement">
-          <p>Une fois créé, {APP_NAME} génère automatiquement le tableau d'amortissement complet : pour chaque échéance, vous voyez le capital remboursé, les intérêts, l'assurance et le capital restant dû.</p>
+          <p>Une fois créé, {APP_NAME} génère automatiquement le tableau d'amortissement complet : pour chaque échéance, vous voyez le capital remboursé, les intérêts, l'assurance et le capital restant dû. Les montants sont arrondis au centime : le total de chaque échéance est la somme exacte de ses composantes et la dernière échéance ajuste le capital pour que le total remboursé soit égal au capital emprunté. Les échéances tombent le même jour chaque mois, ramené au dernier jour du mois quand il n'existe pas (prêt débloqué le 31 janvier : 28 février, 31 mars, 30 avril…).</p>
         </HelpStep>
       </HelpSection>
 
@@ -159,7 +159,7 @@ export default function EmpruntsPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment modifier un emprunt existant ?</p>
-            <p>Depuis la fiche de l'emprunt, cliquez sur le bouton Modifier. Vous pouvez ajuster le taux, la durée ou le montant de l'assurance.</p>
+            <p>Depuis la fiche de l'emprunt, cliquez sur le bouton Modifier. Vous pouvez ajuster le taux, la durée ou le montant de l'assurance. Si le tableau d'amortissement doit être recalculé, les échéances déjà payées ou rapprochées doivent rester identiques (même date, même montant) : sinon la modification est refusée et le nombre d'échéances concernées est indiqué. Décochez d'abord « Payée » sur les échéances réglées manuellement ; une échéance rapprochée d'une opération bancaire ne peut pas être modifiée.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment suivre le remboursement de mes emprunts ?</p>
