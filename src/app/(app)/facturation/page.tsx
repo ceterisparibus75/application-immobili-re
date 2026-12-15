@@ -2,7 +2,7 @@
 export const maxDuration = 120;
 
 import { Suspense } from "react";
-import { getInvoices } from "@/actions/invoice";
+import { getFacturationOverview, getInvoiceList } from "@/actions/invoice";
 import { Button } from "@/components/ui/button";
 import {
   AlertTriangle,
@@ -19,13 +19,18 @@ import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { FacturationTabs } from "./_components/facturation-tabs";
-import { ExportFactures } from "@/components/exports/export-factures";
 import { getInvoicesWithFailedDelivery } from "@/lib/failed-deliveries";
+import { formatCurrencyAmountFr } from "@/lib/invoice-kpis";
 import {
-  formatCurrencyAmountFr,
-  isIssuedInvoiceForBillingKpi,
-  sumInvoiceTotalTTC,
-} from "@/lib/invoice-kpis";
+  buildListHref,
+  flattenSearchParams,
+  hasActiveListFilters,
+  periodPresets,
+} from "@/lib/list-query";
+import { INVOICE_QUEUE_LIMIT, parseInvoiceListQuery, type InvoiceRegister } from "@/lib/lists/invoice-list";
+import { InvoicesList } from "./_components/invoices-list";
+import { InvoiceRegisterToolbar } from "./_components/invoice-register-toolbar";
+import { ListPagination } from "@/components/lists/list-pagination";
 
 export const metadata = { title: "Facturation" };
 
@@ -90,27 +95,39 @@ export default async function FacturationPage({ searchParams }: PageProps) {
 
   await requireSocietyAccess(session.user.id, societyId);
 
-  const [invoices, overdueInvoices, failedDeliveries, invoiceCount] = await Promise.all([
-    getInvoices(societyId),
-    getOverdueInvoices(societyId),
-    getInvoicesWithFailedDelivery(societyId),
-    prisma.invoice.count({ where: { societyId } }),
-  ]);
-  // getInvoices est plafonné (500 factures les plus récentes par échéance) :
-  // au-delà, la liste et les totaux ne portent que sur ces factures.
-  const hiddenInvoiceCount = Math.max(0, invoiceCount - invoices.length);
+  const resolvedSearchParams = (await searchParams) ?? {};
+  const initialTab = parseFacturationTab(resolvedSearchParams.tab);
+  const register: InvoiceRegister | null =
+    initialTab === "factures" || initialTab === "quittances" ? initialTab : null;
+  const listQuery = parseInvoiceListQuery(resolvedSearchParams);
+  const current = flattenSearchParams(resolvedSearchParams);
 
-  const issuedInvoices = invoices.filter(isIssuedInvoiceForBillingKpi);
-  const totalTTC = sumInvoiceTotalTTC(issuedInvoices);
-  const brouillons = invoices.filter((i) => i.status === "BROUILLON");
-  // "À envoyer" : factures billables validées ou en attente, non transmises.
-  // Même filtre que la file de masse de l'onglet "À traiter".
-  const invoicesToSend = issuedInvoices.filter(
-    (i) =>
-      i.invoiceType !== "QUITTANCE" &&
-      (i.status === "VALIDEE" || i.status === "EN_ATTENTE") &&
-      !i.sentAt
-  );
+  const [overview, overdueInvoices, failedDeliveries, registerList, registerUnfilteredCount, buildings] =
+    await Promise.all([
+      getFacturationOverview(societyId),
+      getOverdueInvoices(societyId),
+      getInvoicesWithFailedDelivery(societyId),
+      register ? getInvoiceList(societyId, register, listQuery) : null,
+      register
+        ? prisma.invoice.count({
+            where: {
+              societyId,
+              status: { not: "BROUILLON" },
+              invoiceType: register === "quittances" ? "QUITTANCE" : { not: "QUITTANCE" },
+            },
+          })
+        : 0,
+      register
+        ? prisma.building.findMany({
+            where: { societyId },
+            select: { id: true, name: true },
+            orderBy: { name: "asc" },
+          })
+        : [],
+    ]);
+  if (!overview) redirect("/societes");
+
+  const { invoiceCount, totalTTC, drafts: brouillons, draftsCount, toSend, toSendCount, toSendKpiCount } = overview;
   // "Impayés" : aligné sur overdueInvoices (même source que l'onglet Relances).
   // Restant dû = totalTTC − paiements reçus (déduit les paiements partiels).
   const overdueTotal = overdueInvoices.reduce(
@@ -120,8 +137,45 @@ export default async function FacturationPage({ searchParams }: PageProps) {
       invoice.payments.reduce((paid, payment) => paid + payment.amount, 0),
     0
   );
-  const resolvedSearchParams = (await searchParams) ?? {};
-  const initialTab = parseFacturationTab(resolvedSearchParams.tab);
+
+  const registerHasFilters = hasActiveListFilters(current, ["tab"]);
+  const registerContent =
+    register && registerList ? (
+      <InvoicesList
+        invoices={registerList.data}
+        title={register === "factures" ? "Registre des factures" : "Registre des quittances"}
+        itemLabel={register === "factures" ? "facture" : "quittance"}
+        itemLabelPlural={register === "factures" ? "factures" : "quittances"}
+        enableBulkDownload
+        creditNoteSocietyId={register === "factures" ? societyId : undefined}
+        server={{
+          total: registerList.total,
+          totalTTC: registerList.totalTTC,
+          hasFilters: registerHasFilters,
+          resetHref: buildListHref("/facturation", { tab: register }, {}),
+          toolbar: (
+            <InvoiceRegisterToolbar
+              societyId={societyId}
+              register={register}
+              current={current}
+              buildings={buildings.map((b) => ({ value: b.id, label: b.name }))}
+              periodPresets={periodPresets()}
+            />
+          ),
+          pagination: (
+            <ListPagination
+              pathname="/facturation"
+              current={current}
+              total={registerList.total}
+              page={registerList.page}
+              pageSize={registerList.pageSize}
+              itemLabel={register === "factures" ? "facture" : "quittance"}
+              itemLabelPlural={register === "factures" ? "factures" : "quittances"}
+            />
+          ),
+        }}
+      />
+    ) : null;
 
   return (
     <div className="space-y-6 max-w-7xl">
@@ -133,23 +187,6 @@ export default async function FacturationPage({ searchParams }: PageProps) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ExportFactures data={invoices.map((inv) => {
-            const tenantName = inv.tenant
-              ? inv.tenant.entityType === "PERSONNE_MORALE"
-                ? (inv.tenant.companyName ?? "—")
-                : `${inv.tenant.firstName ?? ""} ${inv.tenant.lastName ?? ""}`.trim() || "—"
-              : "—";
-            return {
-              invoiceNumber: inv.invoiceNumber,
-              status: inv.status,
-              tenantName,
-              building: inv.lease?.lot?.building?.name ?? "—",
-              issueDate: new Date(inv.issueDate).toLocaleDateString("fr-FR"),
-              dueDate: new Date(inv.dueDate).toLocaleDateString("fr-FR"),
-              totalHT: inv.totalHT,
-              totalTTC: inv.totalTTC,
-            };
-          })} />
           <Button asChild>
             <Link href="/facturation/generer">
               <Zap className="h-4 w-4" />
@@ -199,7 +236,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
         <Link
           href="/facturation#a-envoyer"
           className={`rounded-xl border border-border/60 bg-gradient-to-br from-amber-50/80 to-card p-5 shadow-sm transition-colors ${
-            invoicesToSend.length > 0 ? "hover:bg-accent/30" : "opacity-60"
+            toSendKpiCount > 0 ? "hover:bg-accent/30" : "opacity-60"
           } dark:from-amber-950/20 dark:to-card`}
         >
           <div className="flex items-center gap-3">
@@ -207,7 +244,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
               <Mail className="h-5 w-5 text-amber-600 dark:text-amber-400" />
             </div>
             <div>
-              <p className="text-2xl font-bold tabular-nums">{invoicesToSend.length}</p>
+              <p className="text-2xl font-bold tabular-nums">{toSendKpiCount}</p>
               <p className="text-xs text-muted-foreground">À envoyer (validées)</p>
             </div>
           </div>
@@ -221,24 +258,22 @@ export default async function FacturationPage({ searchParams }: PageProps) {
               <Clock className="h-5 w-5 text-violet-600 dark:text-violet-400" />
             </div>
             <div>
-              <p className="text-2xl font-bold tabular-nums">{brouillons.length}</p>
+              <p className="text-2xl font-bold tabular-nums">{draftsCount}</p>
               <p className="text-xs text-muted-foreground">Brouillons à valider</p>
             </div>
           </div>
         </Link>
       </div>
 
-      {hiddenInvoiceCount > 0 && (
+      {(draftsCount > brouillons.length || toSendCount > toSend.length) && (
         <div
           role="status"
           className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <p>
-            {hiddenInvoiceCount} facture{hiddenInvoiceCount > 1 ? "s" : ""} non affichée
-            {hiddenInvoiceCount > 1 ? "s" : ""} : seules les {invoices.length} dernières (par
-            échéance) sont listées et comptées dans les indicateurs. Pour une facture
-            plus ancienne, passez par la fiche du locataire concerné.
+            Files de travail volumineuses : seules les {INVOICE_QUEUE_LIMIT} premières factures de chaque file
+            (brouillons, à envoyer) sont chargées ici. Traitez-les par lots ; les compteurs portent sur la totalité.
           </p>
         </div>
       )}
@@ -247,8 +282,12 @@ export default async function FacturationPage({ searchParams }: PageProps) {
       <Suspense fallback={<div className="h-96 animate-pulse rounded-lg bg-muted" />}>
         <FacturationTabs
           initialTab={initialTab}
-          invoices={invoices}
+          invoicesToSend={toSend}
+          invoicesToSendCount={toSendCount}
           brouillons={brouillons}
+          brouillonsCount={draftsCount}
+          register={registerContent}
+          registerUnfilteredCount={registerUnfilteredCount}
           overdueInvoices={overdueInvoices}
           societyId={societyId}
           overdueCount={overdueInvoices.length}
