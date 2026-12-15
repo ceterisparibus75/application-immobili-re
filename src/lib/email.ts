@@ -425,6 +425,8 @@ interface ReminderEmailParams {
   bcc?: string | string[];
   /** Lien Stripe Checkout pour paiement en ligne (optionnel). */
   paymentUrl?: string | null;
+  /** Preuve d'envoi (EmailDeliveryProof) : utilisée par les relances automatiques. */
+  proofContext?: EmailDeliveryProofContext;
 }
 
 const REMINDER_LABELS = { 1: "Rappel amiable", 2: "Relance formelle", 3: "Mise en demeure" };
@@ -464,7 +466,8 @@ export async function sendReminderEmail(params: ReminderEmailParams): Promise<Em
     baseTemplate(`${label} — Loyer impayé`, content, { societyName: params.societyName, borderLeftColor: BRAND.deep }),
     undefined,
     undefined,
-    params.bcc
+    params.bcc,
+    params.proofContext
   );
 }
 

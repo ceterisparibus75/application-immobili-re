@@ -193,7 +193,16 @@ export function RelancesHistory({
                       className="flex items-center gap-3 text-sm py-1.5 px-2 rounded bg-muted/20"
                     >
                       {/* Statut envoi */}
-                      <div className="shrink-0">
+                      <div
+                        className="shrink-0"
+                        title={
+                          r.isSent
+                            ? "Envoyée"
+                            : r.emailStatus === "no_email"
+                              ? "Non envoyée : le locataire n'a pas d'adresse électronique"
+                              : "Non envoyée : l'envoi du courriel a échoué"
+                        }
+                      >
                         {r.isSent ? (
                           <CheckCircle2 className="h-3.5 w-3.5 text-success" />
                         ) : (

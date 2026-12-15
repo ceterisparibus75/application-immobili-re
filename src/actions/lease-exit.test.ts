@@ -171,7 +171,11 @@ describe("dépôt de garantie", () => {
 
   it("addDepositRetention crée une retenue motivée", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
-    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID, tenantId: "tenant-1" } as never)
+    prismaMock.lease.findFirst.mockResolvedValue({
+      id: LEASE_ID, tenantId: "tenant-1", leaseType: "HABITATION", currentRentHT: 900, paymentFrequency: "MENSUEL",
+      depositAmount: 900, depositMovements: [], legalEvents: [],
+    } as never)
+    prismaMock.invoice.findMany.mockResolvedValue([])
     prismaMock.depositMovement.create.mockResolvedValue({ id: "mv-1" } as never)
     const r = await addDepositRetention("society-1", { leaseId: LEASE_ID, reason: "Peinture", amount: 200 })
     expect(r.success).toBe(true)
@@ -227,5 +231,127 @@ describe("getLeaseExitSummary", () => {
     expect(summary!.depositOverdue).toBe(true)
     expect(summary!.latePenalty.amount).toBeGreaterThan(0)
     expect(summary!.statement.remainingToRefund).toBe(280 + summary!.latePenalty.amount)
+  })
+})
+
+describe("A27 — état du dépôt recalculé à chaque mouvement", () => {
+  // Dépôt de 1 000 €, restitution de 400 € (01/02) puis de 600 € (10/02) : dossier résolu.
+  // Échéance de restitution au 15/02/2026, solde locataire nul, aucune facture en brouillon.
+  const refund400 = { id: "mv-400", type: "RESTITUTION_PARTIELLE", amount: 400, reason: null, createdAt: d("2026-02-01") }
+  const refund600 = { id: "mv-600", type: "RESTITUTION_TOTALE", amount: 600, reason: null, createdAt: d("2026-02-10") }
+  const exitEvent = { id: "evt-exit", type: "AUTRE", title: "Sortie du locataire", eventDate: d("2026-01-15"), dueDate: d("2026-02-15"), description: null, status: "RESOLU" }
+  const leaseWith = (movements: unknown[]) => ({
+    id: LEASE_ID, tenantId: "tenant-1", leaseType: "HABITATION", status: "RESILIE", exitDate: d("2026-01-15"),
+    currentRentHT: 900, paymentFrequency: "MENSUEL", depositAmount: 1000,
+    depositMovements: movements,
+    legalEvents: [exitEvent],
+  })
+
+  let inTransaction = false
+  const writesInTransaction: string[] = []
+  const writesOutside: string[] = []
+  const track = (name: string) => () => {
+    ;(inTransaction ? writesInTransaction : writesOutside).push(name)
+    return Promise.resolve({ count: 1 }) as never
+  }
+
+  beforeEach(async () => {
+    const { computeTenantBalances } = await import("@/lib/tenant-balances")
+    vi.mocked(computeTenantBalances).mockResolvedValue(new Map([["tenant-1", 0]]))
+    inTransaction = false
+    writesInTransaction.length = 0
+    writesOutside.length = 0
+    prismaMock.$transaction.mockImplementation((async (callback: (tx: typeof prismaMock) => unknown) => {
+      inTransaction = true
+      try {
+        return await callback(prismaMock)
+      } finally {
+        inTransaction = false
+      }
+    }) as never)
+    prismaMock.depositMovement.delete.mockImplementation(track("depositMovement.delete"))
+    prismaMock.lease.updateMany.mockImplementation(track("lease.updateMany"))
+    prismaMock.legalEvent.updateMany.mockImplementation(track("legalEvent.updateMany"))
+    prismaMock.depositMovement.updateMany.mockImplementation(track("depositMovement.updateMany"))
+    prismaMock.invoice.findMany.mockResolvedValue([])
+  })
+
+  it("supprimer la restitution de 400 € rouvre le dossier, remonte le reste dû et réactive le retard", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    prismaMock.depositMovement.findFirst.mockResolvedValue({ ...refund400, leaseId: LEASE_ID, lease: { tenantId: "tenant-1" } } as never)
+    prismaMock.lease.findFirst.mockResolvedValue(leaseWith([refund600]) as never)
+
+    const r = await deleteDepositMovement("society-1", "mv-400")
+    expect(r).toEqual({ success: true })
+
+    // Dossier rouvert : plus résolu tant que le reste à restituer n'est pas nul.
+    expect(prismaMock.legalEvent.updateMany).toHaveBeenCalledWith({
+      where: { id: "evt-exit", societyId: "society-1" },
+      data: { status: "EN_COURS", resolvedAt: null, resolvedNote: null },
+    })
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith({
+      where: { id: LEASE_ID, societyId: "society-1" },
+      data: { depositReturnAmount: 600, depositReturnedAt: null },
+    })
+    // La restitution de 600 € ne solde plus le dépôt : elle redevient partielle.
+    expect(prismaMock.depositMovement.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["mv-600"] }, leaseId: LEASE_ID },
+      data: { type: "RESTITUTION_PARTIELLE" },
+    })
+    // Suppression et recalcul dans la même transaction.
+    expect(writesOutside).toEqual([])
+    expect(writesInTransaction).toEqual(expect.arrayContaining(["depositMovement.delete", "legalEvent.updateMany", "lease.updateMany"]))
+
+    // Synthèse : reste dû de 400 € (+ majoration) et indicateur de retard actif.
+    mockAuthSession(UserRole.LECTURE, "society-1")
+    prismaMock.lease.findFirst.mockResolvedValue(leaseWith([refund600]) as never)
+    const summary = await getLeaseExitSummary("society-1", LEASE_ID)
+    expect(summary!.statement.remainingToRefund).toBe(400 + summary!.latePenalty.amount)
+    expect(summary!.depositOverdue).toBe(true)
+  })
+
+  it("supprimer les deux restitutions rouvre aussi le dossier et efface la date de restitution", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    prismaMock.depositMovement.findFirst.mockResolvedValue({ ...refund600, leaseId: LEASE_ID, lease: { tenantId: "tenant-1" } } as never)
+    prismaMock.lease.findFirst.mockResolvedValue(leaseWith([]) as never)
+
+    const r = await deleteDepositMovement("society-1", "mv-600")
+    expect(r).toEqual({ success: true })
+    expect(prismaMock.legalEvent.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "EN_COURS", resolvedAt: null, resolvedNote: null } }),
+    )
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { depositReturnAmount: null, depositReturnedAt: null } }),
+    )
+
+    mockAuthSession(UserRole.LECTURE, "society-1")
+    prismaMock.lease.findFirst.mockResolvedValue(leaseWith([]) as never)
+    const summary = await getLeaseExitSummary("society-1", LEASE_ID)
+    expect(summary!.statement.remainingToRefund).toBe(1000 + summary!.latePenalty.amount)
+    expect(summary!.depositOverdue).toBe(true)
+  })
+
+  it("une restitution qui solde le dépôt résout le dossier dans la même transaction", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    prismaMock.lease.findFirst
+      // loadExitSummary avant la restitution : seule la restitution de 400 € existe
+      .mockResolvedValueOnce({ ...leaseWith([refund400]), legalEvents: [{ ...exitEvent, status: "EN_COURS" }] } as never)
+      // recalcul dans la transaction, après création de la restitution de 600 €
+      .mockResolvedValueOnce({ ...leaseWith([refund400, { ...refund600 }]), legalEvents: [{ ...exitEvent, status: "EN_COURS" }] } as never)
+    prismaMock.depositMovement.create.mockImplementation((() => {
+      ;(inTransaction ? writesInTransaction : writesOutside).push("depositMovement.create")
+      return Promise.resolve({ id: "mv-600" })
+    }) as never)
+
+    const r = await recordDepositRefund("society-1", { leaseId: LEASE_ID, amount: 600, refundedAt: "2026-02-10" })
+    expect(r.success).toBe(true)
+    expect(prismaMock.legalEvent.updateMany).toHaveBeenCalledWith({
+      where: { id: "evt-exit", societyId: "society-1" },
+      data: { status: "RESOLU", resolvedAt: d("2026-02-10"), resolvedNote: "Dépôt de garantie restitué le 10/02/2026" },
+    })
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { depositReturnAmount: 1000, depositReturnedAt: d("2026-02-10") } }),
+    )
+    expect(writesOutside).toEqual([])
   })
 })
