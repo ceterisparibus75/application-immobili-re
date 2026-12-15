@@ -3,7 +3,7 @@
 import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
-import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
@@ -158,7 +158,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
     select: {
       currentRentHT: true,
-      rentRevisions: rentRevisionsInForceSelect,
+      rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect,
       paymentFrequency: true,
       tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
       lot: { select: { building: { select: { name: true } } } },
@@ -183,7 +183,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   });
   const activeLeasesForRentPromise = prisma.lease.findMany({
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
-    select: { currentRentHT: true, rentRevisions: rentRevisionsInForceSelect },
+    select: { currentRentHT: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
   });
   const recoverableChargesAggPromise = prisma.charge.aggregate({
     where: {

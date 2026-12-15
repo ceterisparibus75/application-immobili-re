@@ -14,8 +14,11 @@ import {
   computeRevisionProrata,
   computeProratedPeriodRent,
   proratedProvisionHT,
+  rentAmendmentsSelect,
+  rentHistory,
   validatedRevisionsSelect,
   type ProratedPeriodRent,
+  type RentAmendmentLike,
   type RevisionProrataResult,
   type ValidatedRevisionLike,
 } from "@/lib/rent-period";
@@ -281,14 +284,15 @@ export function computeManagementFee(
 }
 
 /**
- * Lignes de loyer ventilées avant / après une révision validée prenant effet
- * dans la période. Période entièrement payée : lecture en base (comportement
- * historique) ou révisions déjà chargées (`revisionsFromLease`, cron).
- * Période partiellement occupée ou en franchise : ventilation sur les seuls
- * jours payants, rapportés à la période entière.
+ * Lignes de loyer ventilées avant / après une révision validée ou un avenant
+ * de loyer (A14) prenant effet dans la période. Période entièrement payée :
+ * lecture en base (comportement historique) ou historique déjà chargé
+ * (`revisionsFromLease`, cron). Période partiellement occupée ou en
+ * franchise : ventilation sur les seuls jours payants, rapportés à la
+ * période entière.
  */
 async function revisionProrataForPeriod(
-  lease: { id: string; rentRevisions?: ValidatedRevisionLike[] | null },
+  lease: { id: string; rentRevisions?: ValidatedRevisionLike[] | null; amendments?: RentAmendmentLike[] | null },
   prorated: ProratedPeriodRent,
   periodStart: Date,
   periodEnd: Date,
@@ -299,13 +303,14 @@ async function revisionProrataForPeriod(
   revisionsFromLease: boolean,
 ): Promise<RevisionProrataResult | null> {
   if (prorated.paidDays === 0 || !prorated.paidStart || !prorated.occupancy.occupiedEnd) return null;
+  const history = rentHistory(lease.rentRevisions, lease.amendments);
   if (prorated.paidDays === prorated.occupancy.totalDays) {
     return revisionsFromLease
-      ? computeRevisionProrata(lease.rentRevisions, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator)
+      ? computeRevisionProrata(history, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator)
       : buildRevisionProrataLines(lease.id, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator);
   }
   return computeRevisionProrata(
-    lease.rentRevisions, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator,
+    history, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator,
     { start: prorated.paidStart, end: prorated.occupancy.occupiedEnd },
   );
 }
@@ -323,6 +328,7 @@ export type RentCallLease = {
   vatApplicable: boolean;
   vatRate: number | null;
   rentRevisions?: ValidatedRevisionLike[] | null;
+  amendments?: RentAmendmentLike[] | null;
   chargeProvisions: Array<{ monthlyAmount: number; vatRate: number; label: string }>;
 };
 
@@ -435,6 +441,7 @@ export async function computeInvoicePreview(
         select: { startDate: true, endDate: true, rentHT: true },
       },
       rentRevisions: validatedRevisionsSelect,
+      amendments: rentAmendmentsSelect,
       chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true, vatRate: true, label: true } },
       tenant: {
         select: {
@@ -753,6 +760,7 @@ export async function computeRentInvoiceDraft(
         select: { startDate: true, endDate: true, rentHT: true },
       },
       rentRevisions: validatedRevisionsSelect,
+      amendments: rentAmendmentsSelect,
       isThirdPartyManaged: true,
       managementFeeType: true,
       managementFeeValue: true,

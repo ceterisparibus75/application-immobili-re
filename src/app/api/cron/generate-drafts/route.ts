@@ -1,7 +1,7 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import { computeProratedPeriodRent, validatedRevisionsSelect } from "@/lib/rent-period";
+import { computeProratedPeriodRent, rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { buildRentCallLines, rentCallDisplayStart } from "@/actions/invoice-shared";
 
 export async function GET(req: NextRequest) {
@@ -65,6 +65,7 @@ async function generateDraftInvoices() {
         select: { startDate: true, endDate: true, rentHT: true },
       },
       rentRevisions: validatedRevisionsSelect,
+      amendments: rentAmendmentsSelect,
       chargeProvisions: {
         where: { isActive: true },
         select: { monthlyAmount: true, vatRate: true, label: true },
