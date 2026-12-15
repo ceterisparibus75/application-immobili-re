@@ -11,6 +11,7 @@ import { GlobalSearch } from "@/components/global-search";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import Link from "next/link";
 import { clearAllDrafts } from "@/lib/form-draft";
+import { clearAllSearchHistory } from "@/lib/search-history";
 import type { NavigationFeatureFlags } from "./navigation-config";
 
 const ROLE_LABELS: Record<string, string> = {
@@ -64,7 +65,7 @@ export function Header({
         )}
 
         <div className="hidden lg:flex flex-1 items-center">
-          <GlobalSearch />
+          <GlobalSearch userId={session?.user?.id} societyId={activeSociety?.id} />
         </div>
 
         <div className="flex items-center gap-2">
@@ -196,7 +197,7 @@ export function Header({
                       Centre d&apos;aide
                     </Link>
                     <button
-                      onClick={() => { setProfileOpen(false); clearAllDrafts(window.localStorage); signOut({ redirectTo: "/login" }); }}
+                      onClick={() => { setProfileOpen(false); clearAllDrafts(window.localStorage); clearAllSearchHistory(window.localStorage); signOut({ redirectTo: "/login" }); }}
                       className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
                     >
                       <LogOut className="h-4 w-4" />
@@ -218,7 +219,7 @@ export function Header({
 
       {mobileSearchOpen && (
         <div className="lg:hidden">
-          <GlobalSearch initiallyOpen onClose={() => setMobileSearchOpen(false)} />
+          <GlobalSearch initiallyOpen onClose={() => setMobileSearchOpen(false)} userId={session?.user?.id} societyId={activeSociety?.id} />
         </div>
       )}
     </>
