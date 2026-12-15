@@ -12,7 +12,7 @@ const expectedBusinessCrons = new Map([
   ["/api/cron/invoice-reminder", "0 8 * * 1"],
   ["/api/cron/lease-alerts", "30 9 * * *"],
   ["/api/cron/rent-revisions", "15 7 * * *"],
-  ["/api/cron/run-workflows", "0 2 * * *"],
+  ["/api/cron/run-workflows", "* * * * *"],
   ["/api/cron/send-reports", "0 8 * * *"],
   ["/api/cron/sync-bank", "0 6 * * *"],
   ["/api/cron/sync-einvoices", "0 * * * *"],

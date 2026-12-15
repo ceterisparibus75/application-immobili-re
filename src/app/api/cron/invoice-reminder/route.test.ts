@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
+vi.mock("@/lib/workflow-engine", () => ({ triggerEventWorkflows: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@/lib/email", () => ({ sendReminderEmail: vi.fn() }));
 vi.mock("@/lib/email-copy", () => ({ getAllEmailCopyBcc: vi.fn() }));
@@ -18,12 +19,14 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-04-26T10:00:00.000Z"));
   process.env.CRON_SECRET = "cron-secret";
   prismaMock.invoice.updateMany.mockResolvedValue({ count: 0 } as never);
+  prismaMock.invoice.updateManyAndReturn.mockResolvedValue(Array.from({ length: 0 }, (_, i) => ({ id: "inv-" + (i + 1) })) as never);
   prismaMock.invoice.findMany.mockResolvedValue([]);
   vi.mocked(sendReminderEmail).mockResolvedValue({ success: true, emailId: "re_123" });
   vi.mocked(getAllEmailCopyBcc).mockResolvedValue(["copie@bailleur.test"]);
   vi.mocked(getMandataireBccEmails).mockResolvedValue([]);
 });
 
+import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { GET } from "./route";
 
 describe("GET /api/cron/invoice-reminder", () => {
@@ -41,6 +44,7 @@ describe("GET /api/cron/invoice-reminder", () => {
 
   it("marque les factures en retard et retourne le compte sans reminders si liste vide", async () => {
     prismaMock.invoice.updateMany.mockResolvedValue({ count: 3 } as never);
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue(Array.from({ length: 3 }, (_, i) => ({ id: "inv-" + (i + 1) })) as never);
 
     const response = await GET(
       new Request("http://localhost/api/cron/invoice-reminder", {
@@ -56,7 +60,7 @@ describe("GET /api/cron/invoice-reminder", () => {
       remindersFailed: 0,
       remindersWithoutEmail: 0,
     });
-    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
+    expect(prismaMock.invoice.updateManyAndReturn).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           status: {
@@ -69,6 +73,7 @@ describe("GET /api/cron/invoice-reminder", () => {
 
   it("crée une relance si le scénario s'applique", async () => {
     prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue(Array.from({ length: 1 }, (_, i) => ({ id: "inv-" + (i + 1) })) as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       {
         id: "inv-1",
@@ -112,11 +117,14 @@ describe("GET /api/cron/invoice-reminder", () => {
       remindersFailed: 0,
       remindersWithoutEmail: 0,
     });
+    expect(triggerEventWorkflows).toHaveBeenCalledWith("invoice.overdue",
+      expect.objectContaining({ societyId: "soc-1", entityId: "inv-1" }));
     expect(prismaMock.reminder.create).toHaveBeenCalledOnce();
   });
 
   it("ne relance pas une facture déjà couverte par un avoir émis non lettré", async () => {
     prismaMock.invoice.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue(Array.from({ length: 0 }, (_, i) => ({ id: "inv-" + (i + 1) })) as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       {
         id: "inv-2",
@@ -149,6 +157,7 @@ describe("GET /api/cron/invoice-reminder", () => {
 
   it("saute la relance si le scénario exige une validation manuelle", async () => {
     prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue(Array.from({ length: 1 }, (_, i) => ({ id: "inv-" + (i + 1) })) as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       {
         id: "inv-2",

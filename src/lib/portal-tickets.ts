@@ -1,3 +1,4 @@
+import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { prisma } from "@/lib/prisma";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
 import {
@@ -20,21 +21,6 @@ import type { ActionResult } from "@/actions/society";
  */
 
 // ── Generation numero de ticket ─────────────────────────────────
-
-async function generateTicketNumber(societyId: string): Promise<string> {
-  const currentYear = new Date().getFullYear();
-  const count = await prisma.ticket.count({
-    where: {
-      societyId,
-      createdAt: {
-        gte: new Date(`${currentYear}-01-01`),
-        lt: new Date(`${currentYear + 1}-01-01`),
-      },
-    },
-  });
-  const paddedNumber = String(count + 1).padStart(4, "0");
-  return `TK-${currentYear}-${paddedNumber}`;
-}
 
 // ── Creation ticket depuis le portail locataire ──────────────────
 
@@ -70,52 +56,73 @@ export async function createTicketFromPortal(
       if (leasesOnLot === 0) return { success: false, error: "Lot introuvable" };
     }
 
-    const ticketNumber = await generateTicketNumber(societyId);
-
-    const ticket = await prisma.ticket.create({
-      data: {
-        societyId,
-        tenantId,
-        ticketNumber,
-        subject: data.subject,
-        description: data.description,
-        category: data.category,
-        priority: data.priority ?? "NORMALE",
-        lotId: data.lotId ?? null,
-        location: data.location ?? null,
-      },
-    });
-
-    // Creer le premier message automatique
     const tenantName = tenant.entityType === "PERSONNE_MORALE"
       ? (tenant.companyName ?? tenant.email ?? "Locataire")
       : (`${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || (tenant.email ?? "Locataire"));
 
-    await prisma.ticketMessage.create({
-      data: {
-        ticketId: ticket.id,
-        authorType: "TENANT",
-        authorId: tenantId,
-        authorName: tenantName,
-        content: data.description,
-      },
-    });
-
-    // Notifier les gestionnaires de la societe
-    const managers = await prisma.userSociety.findMany({
-      where: { societyId, role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
-      select: { userId: true },
-    });
-
-    for (const manager of managers) {
-      await createNotification({
-        societyId,
-        userId: manager.userId,
-        type: "TICKET_CREATED",
-        title: `Nouveau ticket : ${data.subject}`,
-        message: `${tenantName} a cree le ticket ${ticketNumber}`,
-        link: `/tickets/${ticket.id}`,
+    const year = new Date().getUTCFullYear();
+    const { ticket, ticketNumber } = await prisma.$transaction(async (tx) => {
+      // Numéro unique toutes sociétés confondues. Le verrou est libéré au commit.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(74144, ${year}::int)`;
+      const pattern = "^TK-" + year + "-[0-9]+$";
+      const [row] = await tx.$queryRaw<{ next: bigint }[]>`
+        SELECT COALESCE(MAX(substring("ticketNumber" FROM 9)::bigint), 0) + 1 AS next
+        FROM "Ticket" WHERE "ticketNumber" ~ ${pattern}
+      `;
+      const ticketNumber = "TK-" + year + "-" + String(row.next).padStart(4, "0");
+      const ticket = await tx.ticket.create({
+        data: {
+          societyId,
+          tenantId,
+          ticketNumber,
+          subject: data.subject,
+          description: data.description,
+          category: data.category,
+          priority: data.priority ?? "NORMALE",
+          lotId: data.lotId ?? null,
+          location: data.location ?? null,
+        },
       });
+
+      // Creer le premier message automatique
+      await tx.ticketMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorType: "TENANT",
+          authorId: tenantId,
+          authorName: tenantName,
+          content: data.description,
+        },
+      });
+
+      return { ticket, ticketNumber };
+    });
+
+    await triggerEventWorkflows("ticket.created", {
+      societyId, entityType: "Ticket", entityId: ticket.id,
+      entityData: { priority: data.priority, category: data.category },
+    });
+
+    try {
+      // Notifier les gestionnaires de la societe
+      const managers = await prisma.userSociety.findMany({
+        where: { societyId, role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
+        select: { userId: true },
+      });
+
+      for (const manager of managers) {
+        await createNotification({
+          societyId,
+          userId: manager.userId,
+          type: "TICKET_CREATED",
+          title: `Nouveau ticket : ${data.subject}`,
+          message: `${tenantName} a cree le ticket ${ticketNumber}`,
+          link: `/tickets/${ticket.id}`,
+        });
+      }
+
+    } catch (error) {
+      console.error("[ticket notifications]", error);
     }
 
     revalidatePath("/tickets");
@@ -163,7 +170,7 @@ export async function addTicketMessageFromPortal(
     if (ticket.status === "EN_ATTENTE" || ticket.status === "RESOLU") {
       await prisma.ticket.update({
         where: { id: ticket.id },
-        data: { status: "EN_COURS" },
+        data: { status: "EN_COURS", resolvedAt: null, resolvedBy: null },
       });
     }
 

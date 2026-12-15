@@ -90,6 +90,21 @@ describe("GET /api/cron/run-workflows", () => {
     expect(body.executed).toBe(0);
   });
 
+  it("ignore les autres créneaux", async () => {
+    vi.setSystemTime(new Date("2026-04-26T02:01:00Z"));
+    prismaMock.workflow.findMany.mockResolvedValue([SCHEDULED_WORKFLOW] as never);
+    await GET(new Request("http://localhost", { headers: { Authorization: "Bearer cron-secret" } }));
+    expect(prismaMock.workflowRun.create).not.toHaveBeenCalled();
+  });
+
+  it("ne rejoue pas un créneau réservé par un autre processus", async () => {
+    prismaMock.workflow.findMany.mockResolvedValue([SCHEDULED_WORKFLOW] as never);
+    prismaMock.workflowRun.create.mockRejectedValueOnce({ code: "P2002" });
+    const res = await GET(new Request("http://localhost", { headers: { Authorization: "Bearer cron-secret" } }));
+    expect(await res.json()).toMatchObject({ executed: 0, failed: 0 });
+    expect(executeWorkflowSteps).not.toHaveBeenCalled();
+  });
+
   it("exécute un workflow planifié avec succès", async () => {
     prismaMock.workflow.findMany.mockResolvedValue([SCHEDULED_WORKFLOW] as never);
     executeWorkflowSteps.mockResolvedValue([{ status: "success" }]);

@@ -3,6 +3,7 @@ import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
 
+vi.mock("@/lib/email-quota", () => ({ consumeEmailQuota: vi.fn().mockResolvedValue(null) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/email", () => ({
@@ -12,6 +13,8 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.example.com" } }));
 
 import {
+  addDataroomQuestion,
+  answerDataroomQuestion,
   createDataroom,
   updateDataroom,
   deleteDataroom,
@@ -287,13 +290,9 @@ describe("archiveDataroom", () => {
 describe("addDocumentToDataroom", () => {
   beforeEach(() => {
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
-    prismaMock.document.findFirst.mockResolvedValue({
-      id: DOC_ID,
-      fileName: "bail.pdf",
-      societyId: SOCIETY_ID,
-    } as never);
+    prismaMock.document.findMany.mockResolvedValue([{ id: DOC_ID, fileName: "bail.pdf" }] as never);
     prismaMock.dataroomDocument.count.mockResolvedValue(0);
-    prismaMock.dataroomDocument.upsert.mockResolvedValue({ id: "dd-1" } as never);
+    prismaMock.dataroomDocument.createManyAndReturn.mockResolvedValue([{ documentId: DOC_ID, sortOrder: 3 }] as never);
   });
 
   it("erreur si non authentifié", async () => {
@@ -304,23 +303,32 @@ describe("addDocumentToDataroom", () => {
 
   it("erreur si document introuvable", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.document.findFirst.mockResolvedValue(null);
+    prismaMock.document.findMany.mockResolvedValue([]);
     const r = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
     expect(r.success).toBe(false);
     expect(r.error).toBe("Document introuvable");
   });
 
-  it("ajoute le document avec sortOrder basé sur le count", async () => {
+  it("ajoute après la position maximale même après un retrait", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.dataroomDocument.count.mockResolvedValue(3);
-
+    prismaMock.dataroomDocument.findFirst.mockResolvedValue({ sortOrder: 2 } as never);
+    prismaMock.dataroomDocument.count.mockResolvedValue(2);
     const r = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
     expect(r.success).toBe(true);
-    expect(prismaMock.dataroomDocument.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({ sortOrder: 3 }),
-      })
+    expect(prismaMock.dataroomDocument.createManyAndReturn).toHaveBeenCalledWith(
+      expect.objectContaining({ data: [{ dataroomId: DATAROOM_ID, documentId: DOC_ID, sortOrder: 3 }] })
     );
+  });
+
+  it("ne consomme aucun quota pour une pièce déjà présente", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const { consumeEmailQuota } = await import("@/lib/email-quota");
+    vi.mocked(consumeEmailQuota).mockClear();
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ status: "ACTIF", recipientEmail: "a@example.org" }) as never);
+    prismaMock.dataroomDocument.createManyAndReturn.mockResolvedValue([]);
+    const r = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
+    expect(r.data?.added).toBe(0);
+    expect(consumeEmailQuota).not.toHaveBeenCalled();
   });
 });
 
@@ -334,7 +342,10 @@ describe("addDocumentsToDataroom", () => {
       { id: "doc-2", fileName: "dpe.pdf" },
     ] as never);
     prismaMock.dataroomDocument.count.mockResolvedValue(4);
-    prismaMock.dataroomDocument.createMany.mockResolvedValue({ count: 2 } as never);
+    prismaMock.dataroomDocument.findFirst.mockResolvedValue({ sortOrder: 3 } as never);
+    prismaMock.dataroomDocument.createManyAndReturn.mockResolvedValue([
+      { documentId: "doc-2", sortOrder: 5 }, { documentId: "doc-1", sortOrder: 4 },
+    ] as never);
   });
 
   it("erreur si non authentifié", async () => {
@@ -349,21 +360,22 @@ describe("addDocumentsToDataroom", () => {
     const r = await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, ["doc-1", "doc-autre"]);
     expect(r).toEqual({ success: false, error: "Document introuvable" });
     expect(prismaMock.document.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: { in: ["doc-1", "doc-autre"] }, societyId: SOCIETY_ID } })
+      expect.objectContaining({ where: { id: { in: ["doc-1", "doc-autre"] }, societyId: SOCIETY_ID, deletedAt: null } })
     );
-    expect(prismaMock.dataroomDocument.createMany).not.toHaveBeenCalled();
+    expect(prismaMock.dataroomDocument.createManyAndReturn).not.toHaveBeenCalled();
   });
 
   it("ajoute toute la sélection en une écriture, ordre conservé, doublons ignorés", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, ["doc-2", "doc-1", "doc-2"]);
     expect(r).toEqual({ success: true, data: { added: 2 } });
-    expect(prismaMock.dataroomDocument.createMany).toHaveBeenCalledWith({
+    expect(prismaMock.dataroomDocument.createManyAndReturn).toHaveBeenCalledWith({
       data: [
         { dataroomId: DATAROOM_ID, documentId: "doc-2", sortOrder: 4 },
         { dataroomId: DATAROOM_ID, documentId: "doc-1", sortOrder: 5 },
       ],
       skipDuplicates: true,
+      select: { documentId: true, sortOrder: true },
     });
   });
 
@@ -373,10 +385,19 @@ describe("addDocumentsToDataroom", () => {
     expect(r.success).toBe(false);
   });
 
+  it("annonce uniquement les pièces effectivement ajoutées", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const { sendDataroomDocumentAddedEmail } = await import("@/lib/email");
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ status: "ACTIF", recipientEmail: "a@example.org" }) as never);
+    prismaMock.dataroomDocument.createManyAndReturn.mockResolvedValue([{ documentId: "doc-2", sortOrder: 5 }] as never);
+    await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, ["doc-1", "doc-2"]);
+    expect(sendDataroomDocumentAddedEmail).toHaveBeenLastCalledWith(expect.objectContaining({ documentName: "dpe.pdf" }));
+  });
+
   it("un seul courriel au destinataire externe pour toute la sélection", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.dataroom.findFirst.mockResolvedValue(
-      buildDataroom({ recipientEmail: "contact@example.com", shareToken: SHARE_TOKEN }) as never
+      buildDataroom({ status: "ACTIF", recipientEmail: "contact@example.com", shareToken: SHARE_TOKEN }) as never
     );
     const { sendDataroomDocumentAddedEmail } = await import("@/lib/email");
     vi.mocked(sendDataroomDocumentAddedEmail).mockClear();
@@ -439,7 +460,6 @@ describe("reorderDocument", () => {
   beforeEach(() => {
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
     prismaMock.dataroomDocument.findMany.mockResolvedValue(docs as never);
-    prismaMock.$transaction.mockResolvedValue([] as never);
     prismaMock.dataroomDocument.update.mockResolvedValue({} as never);
   });
 
@@ -453,7 +473,7 @@ describe("reorderDocument", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await reorderDocument(SOCIETY_ID, DATAROOM_ID, "doc-a", "up");
     expect(r.success).toBe(true);
-    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.dataroomDocument.update).not.toHaveBeenCalled();
   });
 
   it("swap les sortOrder lors d'un déplacement vers le haut", async () => {
@@ -649,12 +669,12 @@ describe("addDocumentToDataroom — branches manquantes", () => {
   it("envoie une notification email si recipientEmail est défini (lignes 235-237,245)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
     prismaMock.dataroom.findFirst.mockResolvedValue(
-      buildDataroom({ recipientEmail: "contact@example.com", shareToken: SHARE_TOKEN }) as never
+      buildDataroom({ status: "ACTIF", recipientEmail: "contact@example.com", shareToken: SHARE_TOKEN }) as never
     );
-    prismaMock.document.findFirst.mockResolvedValue({ id: DOC_ID, fileName: "contrat.pdf" } as never);
+    prismaMock.document.findMany.mockResolvedValue([{ id: DOC_ID, fileName: "contrat.pdf" }] as never);
     prismaMock.user.findUnique.mockResolvedValue({ name: "Maxime Langet", email: "maxime@example.com" } as never);
     prismaMock.dataroomDocument.count.mockResolvedValue(1 as never);
-    prismaMock.dataroomDocument.upsert.mockResolvedValue({} as never);
+    prismaMock.dataroomDocument.createManyAndReturn.mockResolvedValue([{ documentId: DOC_ID, sortOrder: 3 }] as never);
     const { sendDataroomDocumentAddedEmail } = await import("@/lib/email");
     const r = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
     expect(r.success).toBe(true);
@@ -672,11 +692,11 @@ describe("addDocumentToDataroom — branches manquantes", () => {
   it("log l'erreur si l'envoi d'email échoue silencieusement (ligne 245 catch)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
     prismaMock.dataroom.findFirst.mockResolvedValue(
-      buildDataroom({ recipientEmail: "contact@example.com", shareToken: SHARE_TOKEN }) as never
+      buildDataroom({ status: "ACTIF", recipientEmail: "contact@example.com", shareToken: SHARE_TOKEN }) as never
     );
-    prismaMock.document.findFirst.mockResolvedValue({ id: DOC_ID, fileName: "contrat.pdf" } as never);
+    prismaMock.document.findMany.mockResolvedValue([{ id: DOC_ID, fileName: "contrat.pdf" }] as never);
     prismaMock.dataroomDocument.count.mockResolvedValue(1 as never);
-    prismaMock.dataroomDocument.upsert.mockResolvedValue({} as never);
+    prismaMock.dataroomDocument.createManyAndReturn.mockResolvedValue([{ documentId: DOC_ID, sortOrder: 3 }] as never);
     const emailMod = await import("@/lib/email");
     vi.mocked(emailMod.sendDataroomDocumentAddedEmail).mockRejectedValueOnce(new Error("email KO"));
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -848,3 +868,48 @@ describe("addDocumentToDataroom — ForbiddenError", () => {
   });
 });
 
+
+describe("Modifications simultanées et expiration", () => {
+  beforeEach(() => {
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
+  });
+
+  it("répare deux rangs égaux lors du déplacement", async () => {
+    prismaMock.dataroomDocument.findMany.mockResolvedValue([
+      { id: "a", documentId: "a", sortOrder: 2 }, { id: "b", documentId: "b", sortOrder: 2 },
+    ] as never);
+    expect((await reorderDocument(SOCIETY_ID, DATAROOM_ID, "b", "up")).success).toBe(true);
+    expect(prismaMock.dataroomDocument.update).toHaveBeenCalledWith({ where: { id: "a" }, data: { sortOrder: 3 } });
+  });
+
+  it("verrouille le dossier avant lecture et préserve les questions antérieures", async () => {
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ qna: [{ id: "q_1" }] }) as never);
+    const result = await addDataroomQuestion(SOCIETY_ID, DATAROOM_ID, { question: "Quand ?" });
+    expect(result.success).toBe(true);
+    expect(prismaMock.$queryRaw).toHaveBeenCalledBefore(prismaMock.dataroom.findFirst);
+    expect(prismaMock.dataroom.update.mock.calls[0][0].data.qna).toEqual([
+      expect.objectContaining({ question: "Quand ?" }), { id: "q_1" },
+    ]);
+  });
+
+  it("refuse une réponse sans question et ne touche pas à la liste", async () => {
+    const result = await answerDataroomQuestion(SOCIETY_ID, DATAROOM_ID, "absente", "Demain");
+    expect(result.success).toBe(false);
+    expect(prismaMock.dataroom.update).not.toHaveBeenCalled();
+  });
+
+  it("refuse les deux chemins d’activation après expiration", async () => {
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ expiresAt: new Date(0) }) as never);
+    expect((await activateDataroom(SOCIETY_ID, DATAROOM_ID)).success).toBe(false);
+    const stale = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
+    expect(stale.error).toContain("expiration");
+    expect(prismaMock.dataroomDocument.createManyAndReturn).not.toHaveBeenCalled();
+    expect((await updateDataroom(SOCIETY_ID, DATAROOM_ID, { status: "ACTIF" })).success).toBe(false);
+    expect(prismaMock.dataroom.update).not.toHaveBeenCalled();
+    await getDataroomsForDocument(SOCIETY_ID);
+    expect(prismaMock.dataroom.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }] }),
+    }));
+  });
+});

@@ -114,7 +114,15 @@ export async function updateTicket(
     const updateData: Record<string, unknown> = {};
     if (data.status !== undefined) {
       updateData.status = data.status;
-      if (data.status === "RESOLU") {
+      if (data.status !== "FERME") {
+        updateData.closedAt = null;
+        updateData.closedBy = null;
+        if (data.status !== "RESOLU") {
+          updateData.resolvedAt = null;
+          updateData.resolvedBy = null;
+        }
+      }
+      if (data.status === "RESOLU" && ticket.status !== "RESOLU") {
         updateData.resolvedAt = new Date();
         updateData.resolvedBy = context.userId;
       }
