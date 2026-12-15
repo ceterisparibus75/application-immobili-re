@@ -58,6 +58,7 @@ export default function BanquePage() {
           <p>Sélectionnez une transaction et la facture correspondante, puis cliquez sur <strong>Rapprocher</strong>. L'application suggère automatiquement les correspondances possibles (basées sur le montant et la date).</p>
         </HelpStep>
         <HelpStep number={3} title="Vérifiez les écarts">
+          <p>Chaque montant ventilé est limité au solde de la facture après paiements et avoirs. Le surplus peut être porté au crédit du locataire.</p>
           <p>Si un écart existe entre le montant de la transaction et celui de la facture, un avertissement s'affiche. Vous pouvez créer une écriture d'ajustement.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">

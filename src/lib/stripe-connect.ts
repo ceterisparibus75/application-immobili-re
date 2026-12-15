@@ -78,12 +78,25 @@ export async function retrieveConnectAccount(stripeAccountId: string): Promise<S
   return getStripe().accounts.retrieve(stripeAccountId);
 }
 
-/**
- * Crée une Checkout Session PaymentIntent sur le compte connecté du bailleur.
- * Les fonds arrivent chez le bailleur, MyGestia ne prélève aucun fee ici.
- *
- * `stripeAccount` dans les options → l'API agit "au nom de" ce compte connecté.
- */
+/** Contrôle le montant sur le compte connecté avant de rediffuser un lien. */
+export async function reuseInvoiceCheckout(
+  account: string, sessionId: string, invoiceId: string, amountCents: number,
+): Promise<string | null> {
+  const sessions = getStripe().checkout.sessions;
+  const options = { stripeAccount: account };
+  const session = await sessions.retrieve(sessionId, {}, options);
+  if (session.metadata?.mygestia_invoice_id !== invoiceId || session.status === "complete") {
+    throw new Error("Session de paiement à vérifier avant de générer un nouveau lien.");
+  }
+  if (session.status === "expired") return null;
+  if (session.status !== "open") throw new Error("État de session inconnu.");
+  if (amountCents > 0 && session.amount_total === amountCents && session.currency === "eur" && session.url) {
+    return session.url;
+  }
+  await sessions.expire(sessionId, {}, options);
+  return null;
+}
+
 export async function createInvoiceCheckoutSession(params: {
   stripeAccountId: string;
   invoiceId: string;

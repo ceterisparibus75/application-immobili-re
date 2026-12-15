@@ -62,6 +62,16 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
     prismaMock.$queryRaw.mockResolvedValue([] as never);
   });
 
+  it("solde la facture lorsque la carte couvre le reste après avoir et virement", async () => {
+    mockInvoice({
+      totalTTC: 1000, payments: [{ amount: 300, reference: "vir" }],
+      creditNotes: [{ invoiceType: "AVOIR", status: "PAYE", totalTTC: -200 }],
+    });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 50000 }));
+    await POST(webhookRequest());
+    expect(prismaMock.invoice.update.mock.calls[0][0].data.status).toBe("PAYE");
+  });
+
   it("enregistre le paiement quand le compte et le montant correspondent", async () => {
     mockInvoice();
     constructEvent.mockReturnValue(checkoutEvent("acct_bailleur"));

@@ -1,5 +1,6 @@
 ﻿export const maxDuration = 30;
 
+import { invoiceCreditedAmount, invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { loadReceiptPayments } from "@/lib/receipt-payments";
 import { getInvoiceById } from "@/actions/invoice";
 import { LATE_PAYMENT_MENTION, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
@@ -168,7 +169,10 @@ export default async function FactureDetailPage({
     ? receiptPayments.map((p, index) => ({ id: `reglement-${index}`, paidAt: p.paidAt, method: p.method, reference: null as string | null, amount: p.amount }))
     : invoice.payments;
   const totalPaid = shownPayments.reduce((s, p) => s + p.amount, 0);
-  const remaining = isReceipt ? 0 : invoice.totalTTC - totalPaid;
+  const credited = invoiceCreditedAmount(invoice);
+  const remaining = isReceipt ? 0 : invoice.invoiceType === "AVOIR"
+    ? invoice.totalTTC - totalPaid
+    : invoiceOutstanding(invoice, { basis: "locataire" });
   const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && !existingQuittance;
 
   return (
@@ -255,8 +259,8 @@ export default async function FactureDetailPage({
               invoice.society.stripeConnectId &&
               invoice.society.stripeConnectStatus === "active" &&
               !["BROUILLON", "ANNULEE", "PAYE"].includes(invoice.status) &&
-              invoice.invoiceType !== "AVOIR"
-                ? { initialUrl: invoice.stripePaymentUrl ?? null }
+              remaining > 0.01 && !["AVOIR", "QUITTANCE"].includes(invoice.invoiceType)
+                ? { initialUrl: null }
                 : null
             }
             showDuplicate={invoice.invoiceType !== "AVOIR" && !["BROUILLON", "ANNULEE"].includes(invoice.status)}
@@ -373,7 +377,7 @@ export default async function FactureDetailPage({
                 <p className="text-sm text-muted-foreground">Aucun paiement enregistré</p>
               )}
 
-              {!isPaid && (
+              {!isPaid && remaining > 0.01 && (
                 <>
                   <Separator />
                   <div className="flex justify-between text-sm font-medium">
@@ -483,6 +487,12 @@ export default async function FactureDetailPage({
                   <span>Cette facture</span>
                   <span>{invoice.totalTTC.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
                 </div>
+                {credited > 0 && (
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Avoirs émis</span>
+                    <span className="text-success">− {credited.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
+                  </div>
+                )}
                 {totalPaid > 0 && (
                   <div className="flex justify-between text-muted-foreground">
                     <span>Paiements reçus</span>

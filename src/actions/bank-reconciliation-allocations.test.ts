@@ -298,3 +298,20 @@ describe("reconcileTransactionWithAllocations — factures non encaissables", ()
     expect(txMock.payment.create).not.toHaveBeenCalled();
   });
 });
+
+it("refuse de ventiler plus que le solde net des paiements et des avoirs", async () => {
+  mockAuthSession(UserRole.COMPTABLE);
+  mockTransaction(700);
+  prismaMock.invoice.findMany.mockResolvedValue([{
+    id: INVOICE_A, tenantId: TENANT_ID, invoiceType: "APPEL_LOYER",
+    totalTTC: 1000, status: "PARTIELLEMENT_PAYE",
+    payments: [{ amount: 300 }], creditNotes: [{ totalTTC: -200, status: "PAYE", invoiceType: "AVOIR" }],
+  }] as never);
+  const { txMock } = mockTxScope();
+  const result = await reconcileTransactionWithAllocations(SOCIETY_ID, TX_ID, [
+    { invoiceId: INVOICE_A, amount: 700 },
+  ]);
+  expect(result.success).toBe(false);
+  expect(result.error).toContain("500.00");
+  expect(txMock.payment.create).not.toHaveBeenCalled();
+});
