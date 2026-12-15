@@ -18,6 +18,7 @@
 import { prisma } from "@/lib/prisma";
 import { EXIT_EVENT_TITLE } from "@/lib/lease-exit";
 import { toParisDayKey } from "@/lib/paris-date";
+import { legalEventResolutionFields } from "@/lib/legal-event-status";
 import type { Prisma } from "@/generated/prisma/client";
 
 function fmt(date: Date): string {
@@ -61,7 +62,7 @@ export async function applyLeaseTermination(
   });
   await tx.legalEvent.updateMany({
     where: { societyId, leaseId, type: "CONGE", status: { in: ["OUVERT", "EN_COURS"] } },
-    data: { status: "RESOLU", resolvedAt: new Date(), resolvedNote: `Sortie effective le ${fmt(exitDate)}` },
+    data: { status: "RESOLU", ...legalEventResolutionFields("RESOLU", { note: `Sortie effective le ${fmt(exitDate)}` }) },
   });
   return true;
 }

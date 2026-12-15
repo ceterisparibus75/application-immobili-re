@@ -118,6 +118,9 @@ export default function LocatifPage() {
             La société Alpha cède son fonds de commerce à la société Beta le 01/05/2026. Vous ouvrez le bail commercial, onglet Vie du bail, cliquez sur Changer le locataire, choisissez Beta et renseignez la date d'effet. Le bail reste le même, mais l'historique indique Alpha jusqu'au 01/05/2026 puis Beta comme titulaire actuel.
           </p>
         </div>
+        <p>
+          Un événement juridique résolu ou classé porte toujours sa date de résolution : posée au moment où il passe à ce statut (ou dès sa création s&apos;il est créé résolu), elle est conservée si vous corrigez ensuite son commentaire. Un événement rouvert (ouvert ou en cours) perd sa date et son commentaire de résolution. L&apos;événement « Sortie du locataire » suit la même règle : il est résolu à la date où le dépôt de garantie est entièrement restitué et rouvert si un reste à restituer réapparaît.
+        </p>
         <InfoBox type="warning">
           Les factures déjà émises restent attachées à l'ancien locataire. Les nouveaux appels générés après changement de titulaire sont rattachés au nouveau locataire.
         </InfoBox>
