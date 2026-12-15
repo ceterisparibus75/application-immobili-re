@@ -197,7 +197,7 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 - **RGPD** : purge automatique des données périmées (cron `/api/cron/data-retention-cleanup` hebdomadaire le dimanche 3h), traçabilité des consentements, export des données personnelles (`/rgpd`)
 - **Facturation électronique** : Chorus Pro (B2G) + Plateforme Agréée (B2B, réforme sept. 2026), norme EN 16931 / Factur-X
-- **Durées de conservation** : 5 ans locataires archivés, 10 ans données bancaires, 1 an audit logs, 3 ans consentements
+- **Durées de conservation** : 5 ans locataires archivés (après la dernière sortie effective, tous baux confondus, sans impayé, procédure ni activité récente — `src/lib/tenant-retention.ts`), 10 ans données bancaires, 1 an audit logs, 3 ans consentements
 
 ---
 

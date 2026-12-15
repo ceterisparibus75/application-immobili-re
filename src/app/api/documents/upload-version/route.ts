@@ -7,6 +7,15 @@ import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { validateDocumentUploadMetadata } from "@/lib/document-upload-security";
 
+/** Le document parent a disparu (supprimé) entre la lecture et le verrou. */
+class ParentDocumentGoneError extends Error {}
+
+/**
+ * Dépôt d'une nouvelle version d'un document. Le numéro de version est calculé
+ * et la ligne créée dans une même transaction, après verrouillage de la ligne
+ * du document parent (`SELECT … FOR UPDATE`) : deux dépôts simultanés sont
+ * sérialisés et obtiennent V2 puis V3 (audit A67, 15/12/2026).
+ */
 export async function POST(req: NextRequest) {
   try {
     const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
@@ -22,7 +31,6 @@ export async function POST(req: NextRequest) {
 
     const parent = await prisma.document.findFirst({
       where: { id: parentDocumentId, societyId: context.societyId, deletedAt: null, versionOf: null },
-      include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
     });
     if (!parent) return NextResponse.json({ error: "Document parent introuvable" }, { status: 404 });
 
@@ -53,27 +61,58 @@ export async function POST(req: NextRequest) {
     const { data: signedData } = await supabase.storage.from(bucket).createSignedUrl(storagePath, 24 * 3600);
     const fileUrl = signedData?.signedUrl ?? storagePath;
 
-    const latestVersion = parent.versions[0]?.versionNumber ?? parent.versionNumber;
-    const nextVersion = latestVersion + 1;
+    let version: { id: string; versionNumber: number };
+    try {
+      version = await prisma.$transaction(async (tx) => {
+        // Verrou de ligne sur le parent : un second dépôt attend la fin du premier.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "Document"
+          WHERE "id" = ${parentDocumentId} AND "societyId" = ${context.societyId} AND "deletedAt" IS NULL
+          FOR UPDATE`;
+        if (locked.length === 0) throw new ParentDocumentGoneError();
 
-    const version = await prisma.document.create({
-      data: {
-        societyId: context.societyId,
-        versionOf: parentDocumentId,
-        versionNumber: nextVersion,
-        fileName: file.name,
-        fileUrl,
-        storagePath,
-        fileSize: file.size,
-        mimeType: meta.mimeType,
-        category: parent.category ?? "autre",
-        description: parent.description,
-        buildingId: parent.buildingId,
-        lotId: parent.lotId,
-        leaseId: parent.leaseId,
-        tenantId: parent.tenantId,
-      },
-    });
+        const latest = await tx.document.aggregate({
+          where: { versionOf: parentDocumentId },
+          _max: { versionNumber: true },
+        });
+        const nextVersion = Math.max(latest._max.versionNumber ?? 0, parent.versionNumber) + 1;
+
+        return tx.document.create({
+          data: {
+            societyId: context.societyId,
+            versionOf: parentDocumentId,
+            versionNumber: nextVersion,
+            fileName: file.name,
+            fileUrl,
+            storagePath,
+            fileSize: file.size,
+            mimeType: meta.mimeType,
+            category: parent.category ?? "autre",
+            description: parent.description,
+            buildingId: parent.buildingId,
+            lotId: parent.lotId,
+            leaseId: parent.leaseId,
+            tenantId: parent.tenantId,
+          },
+          select: { id: true, versionNumber: true },
+        });
+      });
+    } catch (error) {
+      // Fichier déposé mais version non créée : on le retire du stockage.
+      await supabase.storage.from(bucket).remove([storagePath]).catch(() => undefined);
+      if (error instanceof ParentDocumentGoneError) {
+        return NextResponse.json({ error: "Document parent introuvable" }, { status: 404 });
+      }
+      // Index unique (parent, numéro de version) : filet de sécurité si le verrou manquait.
+      if ((error as { code?: string } | null)?.code === "P2002") {
+        return NextResponse.json(
+          { error: "Une autre version de ce document vient d'être déposée. Réessayez." },
+          { status: 409 }
+        );
+      }
+      throw error;
+    }
+    const nextVersion = version.versionNumber;
 
     await createAuditLog({
       societyId: context.societyId,

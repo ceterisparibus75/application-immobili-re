@@ -17,6 +17,7 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 
 import { runDocumentAiReading } from "./document-ai-reading";
+import { env } from "@/lib/env";
 
 describe("lecture IA d'un document : compteur d'essais", () => {
   beforeEach(() => {
@@ -63,11 +64,48 @@ describe("lecture IA d'un document : compteur d'essais", () => {
     expect(analyzeDocument).not.toHaveBeenCalled();
   });
 
-  it("quota atteint : ni lecture ni essai compté", async () => {
+  it("A66 — quota atteint (429) : le document passe en erreur datée, sans lecture ni essai compté", async () => {
     consumeAiQuota.mockResolvedValue("Quota atteint");
     const result = await runDocumentAiReading("doc-1", "soc-1");
     expect(result).toMatchObject({ ok: false, status: 429, code: "AI_QUOTA_EXCEEDED" });
-    expect(prismaMock.document.update).not.toHaveBeenCalled();
+    expect(analyzeDocument).not.toHaveBeenCalled();
+    expect(prismaMock.document.update).toHaveBeenCalledTimes(1);
+    expect(prismaMock.document.update).toHaveBeenLastCalledWith({
+      where: { id: "doc-1" },
+      data: { aiStatus: "error", aiLastErrorAt: expect.any(Date) },
+    });
+  });
+
+  it("A66 — stockage indisponible (500) : le document ne reste pas « pending » et le quota n'est pas consommé", async () => {
+    const mutableEnv = env as unknown as Record<string, string | undefined>;
+    const saved = mutableEnv.SUPABASE_SERVICE_ROLE_KEY;
+    mutableEnv.SUPABASE_SERVICE_ROLE_KEY = undefined;
+    try {
+      const result = await runDocumentAiReading("doc-1");
+      expect(result).toMatchObject({ ok: false, status: 500, error: "Stockage non configuré" });
+      expect(consumeAiQuota).not.toHaveBeenCalled();
+      expect(prismaMock.document.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: { aiStatus: "pending" } })
+      );
+      expect(prismaMock.document.update).toHaveBeenLastCalledWith({
+        where: { id: "doc-1" },
+        data: { aiStatus: "error", aiLastErrorAt: expect.any(Date) },
+      });
+    } finally {
+      mutableEnv.SUPABASE_SERVICE_ROLE_KEY = saved;
+    }
+  });
+
+  it("chemin de fichier manquant : erreur, essai compté", async () => {
+    prismaMock.document.findFirst.mockResolvedValue({
+      id: "doc-1", societyId: "soc-1", storagePath: null, mimeType: "application/pdf", category: null,
+    } as never);
+    const result = await runDocumentAiReading("doc-1");
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(prismaMock.document.update).toHaveBeenLastCalledWith({
+      where: { id: "doc-1" },
+      data: { aiStatus: "error", aiRetryCount: { increment: 1 }, aiLastErrorAt: expect.any(Date) },
+    });
   });
 
   it("restreint la recherche à la société de l'utilisateur", async () => {
