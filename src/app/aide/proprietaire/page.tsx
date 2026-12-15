@@ -39,7 +39,7 @@ export default function ProprietairePage() {
 
       <HelpSection id="dashboard" title="Tableau de bord consolidé">
         <p>
-          L'onglet <strong>Tableau de bord</strong> de la vue Propriétaire affiche des KPI agrégés sur toutes les sociétés du propriétaire sélectionné :
+          L'onglet <strong>Tableau de bord</strong> de la vue Propriétaire affiche des indicateurs clés agrégés sur toutes les sociétés du propriétaire sélectionné :
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {[
@@ -57,7 +57,7 @@ export default function ProprietairePage() {
 
         <p className="font-semibold text-foreground mt-6 mb-2">Tableau de performance par société :</p>
         <p>
-          Sous les KPI, un tableau compare les performances de chaque société : revenus mensuels, trésorerie, taux d'occupation. Cela permet d'identifier rapidement les sociétés qui performent et celles qui nécessitent une attention particulière.
+          Sous les indicateurs, un tableau compare les performances de chaque société : revenus mensuels, trésorerie, taux d'occupation. Cela permet d'identifier rapidement les sociétés qui performent et celles qui nécessitent une attention particulière.
         </p>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
@@ -166,7 +166,7 @@ export default function ProprietairePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Le tableau de bord propriétaire consolide-t-il toutes les sociétés ?</p>
-            <p>Oui, les KPI (revenus, taux d'occupation, impayés, trésorerie) sont agrégés sur toutes les sociétés rattachées au propriétaire sélectionné.</p>
+            <p>Oui, les indicateurs (revenus, taux d'occupation, impayés, trésorerie) sont agrégés sur toutes les sociétés rattachées au propriétaire sélectionné.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment envoyer un rapport consolidé au propriétaire ?</p>

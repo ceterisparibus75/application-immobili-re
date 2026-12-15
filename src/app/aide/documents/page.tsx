@@ -13,7 +13,7 @@ export default function DocumentsPage() {
     <HelpPageLayout
       slug="documents"
       icon={<FolderLock className="h-6 w-6" />}
-      title="Documents, Dataroom, preuves d'envoi et signatures"
+      title="Documents, salle de données, preuves d'envoi et signatures"
       description="Stockez, organisez, partagez, prouvez vos envois et faites signer vos documents en toute sécurité."
     >
       <HelpSection id="stockage" title="Stockage sécurisé des documents">
@@ -42,20 +42,20 @@ export default function DocumentsPage() {
         <HelpStep number={1} title="Choisissez l'entité">
           <p>Depuis la fiche d'un immeuble, d'un bail ou d'un locataire, accédez à la section <strong>Documents</strong>. Sur une fiche locataire, le bouton <strong>Ajouter un document</strong> ouvre le formulaire avec le locataire déjà sélectionné.</p>
         </HelpStep>
-        <HelpStep number={2} title="Uploadez le fichier">
+        <HelpStep number={2} title="Déposez le fichier">
           <p>Cliquez sur <strong>Ajouter un document</strong>. Sélectionnez le fichier sur votre ordinateur (PDF, JPG, PNG, DOCX acceptés). La taille maximale est de 20 Mo par fichier.</p>
         </HelpStep>
         <HelpStep number={3} title="Renseignez les métadonnées">
-          <p>Donnez un nom au document, sélectionnez la catégorie groupée et, si applicable, la date d'expiration. Vous pouvez aussi ajouter des tags pour faciliter la recherche. Les documents avec date d'expiration déclenchent des alertes automatiques.</p>
+          <p>Donnez un nom au document, sélectionnez la catégorie groupée et, si applicable, la date d'expiration. Vous pouvez aussi ajouter des étiquettes (champ <strong>Tags</strong>) pour faciliter la recherche. Les documents avec date d'expiration déclenchent des alertes automatiques.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Vous recevez le DPE de l'immeuble &laquo; Résidence les Acacias &raquo; au format PDF. Depuis la fiche immeuble &gt; Documents, cliquez sur Ajouter, uploadez le fichier &laquo; DPE_Acacias_2026.pdf &raquo;, catégorie &laquo; Diagnostic &raquo;, date d'expiration 15/04/2036. Le document est stocké, un badge vert &laquo; Valide &raquo; s'affiche. Dans 9 ans et 9 mois, un badge orange &laquo; Expire bientôt &raquo; vous alertera.
+            Vous recevez le DPE de l'immeuble &laquo; Résidence les Acacias &raquo; au format PDF. Depuis la fiche immeuble &gt; Documents, cliquez sur Ajouter, déposez le fichier &laquo; DPE_Acacias_2026.pdf &raquo;, catégorie &laquo; Diagnostic &raquo;, date d'expiration 15/04/2036. Le document est stocké, un badge vert &laquo; Valide &raquo; s'affiche. Dans 9 ans et 9 mois, un badge orange &laquo; Expire bientôt &raquo; vous alertera.
           </p>
         </div>
         <InfoBox type="tip">
-          Les documents sont uploadés via des URLs signées (upload direct vers le stockage sécurisé), ce qui garantit que le fichier ne transite jamais par nos serveurs applicatifs.
+          Les documents sont déposés via des adresses signées (envoi direct vers le stockage sécurisé), ce qui garantit que le fichier ne transite jamais par nos serveurs applicatifs.
         </InfoBox>
       </HelpSection>
 
@@ -76,13 +76,13 @@ export default function DocumentsPage() {
           <p>Vous pouvez exporter une attestation PDF pour un envoi précis, un export JSON complet avec les données techniques ou un export CSV filtré pour un audit global.</p>
         </HelpStep>
         <InfoBox type="info">
-          Les payloads webhook Resend sont conservés avec leur propre empreinte. Cela permet de prouver que le statut affiché provient bien d'un événement reçu et horodaté.
+          Les notifications reçues de Resend (webhooks) sont conservées avec leur propre empreinte. Cela permet de prouver que le statut affiché provient bien d'un événement reçu et horodaté.
         </InfoBox>
       </HelpSection>
 
       <HelpSection id="dataroom" title="Dataroom partagée">
         <p>
-          La <strong>Dataroom</strong> est un espace de partage sécurisé destiné à vos partenaires externes : banques, notaires, acquéreurs potentiels, experts-comptables.
+          La salle de données (module <strong>Dataroom</strong>) est un espace de partage sécurisé destiné à vos partenaires externes : banques, notaires, acquéreurs potentiels, experts-comptables.
         </p>
         <HelpStep number={1} title="Créez un lien de partage">
           <p>Depuis les documents d'un immeuble ou d'une société, sélectionnez les documents à partager et cliquez sur <strong>Créer un lien Dataroom</strong>.</p>
@@ -94,7 +94,7 @@ export default function DocumentsPage() {
           <p>Copiez le lien et envoyez-le à votre interlocuteur par email ou messagerie. Vous pouvez révoquer l'accès à tout moment.</p>
         </HelpStep>
         <InfoBox type="warning">
-          Le destinataire de la Dataroom n'a accès qu'aux documents que vous avez explicitement sélectionnés. Il ne peut pas naviguer dans l'application ni voir d'autres données.
+          Le destinataire de la salle de données n'a accès qu'aux documents que vous avez explicitement sélectionnés. Il ne peut pas naviguer dans l'application ni voir d'autres données.
         </InfoBox>
       </HelpSection>
 
@@ -103,7 +103,7 @@ export default function DocumentsPage() {
           {APP_NAME} intègre un module de signature électronique pour faire signer vos documents directement dans l'application : baux, avenants, mandats SEPA, états des lieux, etc.
         </p>
         <HelpStep number={1} title="Préparez le document">
-          <p>Uploadez le document à signer (PDF). Indiquez les zones de signature pour chaque signataire.</p>
+          <p>Déposez le document à signer (PDF). Indiquez les zones de signature pour chaque signataire.</p>
         </HelpStep>
         <HelpStep number={2} title="Envoyez pour signature">
           <p>Renseignez l'email des signataires. Chaque personne reçoit un lien sécurisé pour signer le document depuis son navigateur, sans créer de compte.</p>
@@ -121,7 +121,7 @@ export default function DocumentsPage() {
           <li><strong>Par entité</strong> : depuis la fiche d'un immeuble, bail ou locataire, section Documents</li>
           <li><strong>Par locataire</strong> : depuis la fiche locataire, cliquez sur <strong>Voir les documents</strong> pour ouvrir la GED filtrée sur ce locataire</li>
           <li><strong>Par catégorie</strong> : filtrez par thème puis par type de document (diagnostic, bail, facture, assurance, etc.)</li>
-          <li><strong>Par recherche</strong> : utilisez la barre de recherche globale ou la recherche plein texte pour retrouver un document par son nom, ses tags ou son contenu indexé</li>
+          <li><strong>Par recherche</strong> : utilisez la barre de recherche globale ou la recherche plein texte pour retrouver un document par son nom, ses étiquettes ou son contenu indexé</li>
           <li><strong>Par expiration</strong> : les documents arrivant à expiration sont signalés par un badge orange ou rouge</li>
           <li><strong>Par version</strong> : remplacez un fichier tout en conservant l'historique des versions précédentes</li>
           <li><strong>Par sélection multiple</strong> : appliquez des actions de masse aux documents cochés</li>
@@ -136,9 +136,9 @@ export default function DocumentsPage() {
           <li><strong>Stockage chiffré</strong> : les fichiers sont stockés sur une infrastructure européenne sécurisée (Supabase Frankfurt)</li>
           <li><strong>URLs signées</strong> : les liens de téléchargement expirent après 5 minutes pour empêcher le partage non autorisé</li>
           <li><strong>Contrôle d'accès</strong> : seuls les utilisateurs ayant accès à la société peuvent voir les documents</li>
-          <li><strong>Audit trail</strong> : chaque consultation, téléchargement et preuve d'envoi est enregistré dans les logs d'activité</li>
-          <li><strong>Empreintes cryptographiques</strong> : les preuves d'envoi conservent les empreintes SHA-256 des contenus envoyés et des payloads webhook reçus</li>
-          <li><strong>Dataroom isolée</strong> : les partenaires externes ne voient que les documents explicitement partagés</li>
+          <li><strong>Traçabilité</strong> : chaque consultation, téléchargement et preuve d'envoi est enregistré dans le journal d'activité</li>
+          <li><strong>Empreintes cryptographiques</strong> : les preuves d'envoi conservent les empreintes SHA-256 des contenus envoyés et des notifications reçues (webhooks)</li>
+          <li><strong>Salle de données isolée</strong> : les partenaires externes ne voient que les documents explicitement partagés</li>
         </ul>
       </HelpSection>
 
@@ -150,11 +150,11 @@ export default function DocumentsPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment partager des documents avec un notaire ou une banque ?</p>
-            <p>Créez un lien Dataroom avec les documents sélectionnés. Le lien peut avoir un mot de passe et une durée de validité limitée. Le destinataire consulte les fichiers sans se connecter à {APP_NAME}.</p>
+            <p>Depuis le module Dataroom, créez un lien de partage avec les documents sélectionnés. Le lien peut avoir un mot de passe et une durée de validité limitée. Le destinataire consulte les fichiers sans se connecter à {APP_NAME}.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment fonctionne la signature électronique ?</p>
-            <p>Uploadez un PDF, définissez les zones de signature pour chaque signataire, puis envoyez-le par email. Les signataires signent directement depuis leur navigateur sans créer de compte.</p>
+            <p>Déposez un PDF, définissez les zones de signature pour chaque signataire, puis envoyez-le par email. Les signataires signent directement depuis leur navigateur sans créer de compte.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">La signature électronique a-t-elle une valeur légale ?</p>
@@ -173,12 +173,12 @@ export default function DocumentsPage() {
             <p>Oui, ils sont stockés sur une infrastructure européenne sécurisée (Supabase Frankfurt) avec redondance. Aucune sauvegarde manuelle n'est nécessaire.</p>
           </div>
           <div className="rounded-lg border p-4">
-            <p className="font-semibold text-foreground mb-1">Comment révoquer l'accès à une Dataroom ?</p>
+            <p className="font-semibold text-foreground mb-1">Comment révoquer l'accès à une salle de données ?</p>
             <p>Depuis la page Dataroom, cliquez sur le lien de partage et supprimez-le. L'accès est immédiatement révoqué pour le destinataire.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je classer automatiquement mes documents ?</p>
-            <p>Oui, l'analyse IA (plan Enterprise) catégorise automatiquement les documents uploadés en 9 catégories : bail, avenant, quittance, facture, diagnostic, assurance, titre de propriété, contrat et état des lieux.</p>
+            <p>Oui, l'analyse IA (plan Enterprise) catégorise automatiquement les documents déposés en 9 catégories : bail, avenant, quittance, facture, diagnostic, assurance, titre de propriété, contrat et état des lieux.</p>
           </div>
         </div>
       </HelpSection>

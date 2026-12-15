@@ -42,7 +42,7 @@ export default function DemarragePage() {
           <p>Remplissez le formulaire : nom de la société, forme juridique (SCI, SARL, SAS, EURL, personne physique...), numéro SIRET (14 chiffres), adresse du siège social. Les champs marqués d'un astérisque (*) sont obligatoires.</p>
         </HelpStep>
         <HelpStep number={3} title="Ajoutez votre logo (optionnel)">
-          <p>Uploadez le logo de votre société (formats acceptés : PNG, JPG, WEBP, max 20 Mo). Il apparaîtra automatiquement sur vos factures, quittances, courriers et rapports PDF.</p>
+          <p>Déposez le logo de votre société (formats acceptés : PNG, JPG, WEBP, max 20 Mo). Il apparaîtra automatiquement sur vos factures, quittances, courriers et rapports PDF.</p>
         </HelpStep>
         <HelpStep number={4} title="Configurez votre compte bancaire">
           <p>Renseignez l'IBAN et le BIC de votre compte principal. Ces informations sont chiffrées en AES-256-GCM et apparaîtront sur vos factures et mandats SEPA.</p>
@@ -50,7 +50,7 @@ export default function DemarragePage() {
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Vous créez la SCI Soleil, SIRET 123 456 789 01234, siège au 12 rue de la Paix, 75001 Paris. Vous uploadez votre logo et renseignez l'IBAN FR76 3000 6000 0112 3456 7890 189. Votre société est prête — vous pouvez maintenant ajouter des immeubles.
+            Vous créez la SCI Soleil, SIRET 123 456 789 01234, siège au 12 rue de la Paix, 75001 Paris. Vous déposez votre logo et renseignez l'IBAN FR76 3000 6000 0112 3456 7890 189. Votre société est prête — vous pouvez maintenant ajouter des immeubles.
           </p>
         </div>
         <InfoBox type="info">
@@ -111,7 +111,7 @@ export default function DemarragePage() {
           <p>Allez dans <strong>Documents et réglages › Import données</strong>, puis choisissez <strong>Migration par PDF</strong> ou <strong>Import CSV / Excel</strong>.</p>
         </HelpStep>
         <HelpStep number={2} title="Choisissez votre source">
-          <p>Uploadez un fichier CSV, Excel (.xlsx) ou un PDF de bail. L'assistant affiche un aperçu avant création pour que vous puissiez corriger les données.</p>
+          <p>Déposez un fichier CSV, Excel (.xlsx) ou un PDF de bail. L'assistant affiche un aperçu avant création pour que vous puissiez corriger les données.</p>
         </HelpStep>
         <HelpStep number={3} title="Vérifiez et validez">
           <p>Vérifiez les colonnes détectées, corrigez si nécessaire, puis lancez l'import. Le tableur peut créer les immeubles, lots, locataires et contacts ; le PDF de bail prépare aussi le bail.</p>
@@ -120,12 +120,12 @@ export default function DemarragePage() {
           <p>Depuis la fiche d'un locataire, utilisez <strong>Importer un relevé</strong> pour intégrer l'historique d'un ancien logiciel ou <strong>Importer un solde précédent</strong> pour saisir le montant TTC dû à la date de bascule. Ces mouvements ne créent pas de factures.</p>
         </HelpStep>
         <InfoBox type="tip">
-          <strong>Import IA (Enterprise) :</strong> Uploadez directement un PDF de bail — l'IA extrait automatiquement les informations (locataire, lot, loyer, dates) et pré-remplit le formulaire de création.
+          <strong>Import IA (Enterprise) :</strong> Déposez directement un PDF de bail — l'IA extrait automatiquement les informations (locataire, lot, loyer, dates) et pré-remplit le formulaire de création.
         </InfoBox>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Vous avez un fichier Excel avec 15 locataires, 12 prestataires et 20 lots. Uploadez-le dans Import : l'application détecte les colonnes &laquo; Nom &raquo;, &laquo; Prénom &raquo;, &laquo; Immeuble &raquo; ou &laquo; Spécialité &raquo;. Validez, cliquez sur Importer — les fiches sont créées en quelques secondes.
+            Vous avez un fichier Excel avec 15 locataires, 12 prestataires et 20 lots. Déposez-le dans Import : l'application détecte les colonnes &laquo; Nom &raquo;, &laquo; Prénom &raquo;, &laquo; Immeuble &raquo; ou &laquo; Spécialité &raquo;. Validez, cliquez sur Importer — les fiches sont créées en quelques secondes.
           </p>
         </div>
       </HelpSection>
@@ -158,13 +158,13 @@ export default function DemarragePage() {
         </div>
       </HelpSection>
 
-      <HelpSection id="checklist" title="Checklist de démarrage">
+      <HelpSection id="checklist" title="Étapes de démarrage">
         <div className="rounded-lg border p-5 bg-muted/20">
           <ul className="space-y-3">
             {[
               "Créer votre société (nom, forme juridique, SIRET)",
               "Renseigner votre IBAN/BIC pour les factures",
-              "Uploader votre logo (optionnel mais recommandé)",
+              "Déposer votre logo (optionnel mais recommandé)",
               "Ajouter votre premier immeuble",
               "Créer les lots de cet immeuble (ou importer depuis Excel)",
               "Enregistrer vos locataires",
@@ -220,7 +220,7 @@ export default function DemarragePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment ajouter mon logo sur les factures ?</p>
-            <p>Depuis la fiche de votre société, section Logo, uploadez votre image (PNG, JPG ou WEBP). Le logo apparaîtra automatiquement sur les factures PDF, quittances, courriers et rapports.</p>
+            <p>Depuis la fiche de votre société, section Logo, déposez votre image (PNG, JPG ou WEBP). Le logo apparaîtra automatiquement sur les factures PDF, quittances, courriers et rapports.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je tester toutes les fonctionnalités pendant l'essai ?</p>

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { HelpSearch } from "./_components/help-search";
+import { HelpHeader } from "./_components/help-header";
 import { FaqAccordion } from "./_components/faq-accordion";
 
 import { APP_NAME } from "@/lib/constants";
@@ -49,10 +50,10 @@ const searchableGuides = [
   { slug: "banque", title: "Banque, comptabilité et cash-flow", description: "Comptes bancaires, rapprochement, cash-flow par catégorie, écritures comptables et export FEC." },
   { slug: "proprietaire", title: "Vue Propriétaire", description: "Tableau de bord consolidé multi-sociétés et gestion des propriétaires." },
   { slug: "emprunts", title: "Évaluations IA et emprunts", description: "Estimation du patrimoine par IA, emprunts et tableaux d'amortissement." },
-  { slug: "documents", title: "Documents, Dataroom, preuves et signatures", description: "Stockage sécurisé, partage, preuves d'envoi et signatures électroniques." },
-  { slug: "dashboard", title: "Tableau de bord et rapports", description: "KPI en temps réel, graphiques interactifs et rapports exportables." },
+  { slug: "documents", title: "Documents, salle de données, preuves et signatures", description: "Stockage sécurisé, partage, preuves d'envoi et signatures électroniques." },
+  { slug: "dashboard", title: "Tableau de bord et rapports", description: "Indicateurs clés en temps réel, graphiques interactifs et rapports exportables." },
   { slug: "securite", title: "Sécurité et confidentialité", description: "Protection des données, RGPD, 2FA et portail locataire." },
-  { slug: "candidatures", title: "Candidatures locataires", description: "Pipeline de sélection, scoring des dossiers et suivi des visites étape par étape." },
+  { slug: "candidatures", title: "Candidatures locataires", description: "Suivi de la sélection, notation des dossiers et suivi des visites étape par étape." },
   { slug: "saisonnier", title: "Location saisonnière", description: "Gestion des biens saisonniers, réservations, tarification et revenus par nuitée." },
   { slug: "copropriete", title: "Copropriété", description: "Tantièmes, assemblées générales, budgets prévisionnels et gestion des lots en copropriété." },
   { slug: "courriers-relances", title: "Courriers et relances", description: "Modèles de lettres conformes, relances automatiques à 3 niveaux et génération de courriers IA." },
@@ -128,14 +129,14 @@ const guides = [
     slug: "documents",
     icon: <FolderLock className="h-5 w-5" />,
     title: "Documents, preuves et signatures",
-    description: "GED, dataroom, preuves d'envoi et signatures électroniques.",
+    description: "GED, salle de données, preuves d'envoi et signatures électroniques.",
     color: "bg-success/10 text-success",
   },
   {
     slug: "dashboard",
     icon: <BarChart3 className="h-5 w-5" />,
     title: "Tableau de bord et rapports",
-    description: "KPI en temps réel, graphiques et 10 types de rapports.",
+    description: "Indicateurs clés en temps réel, graphiques et 10 types de rapports.",
     color: "bg-highlight/10 text-highlight",
   },
   {
@@ -149,7 +150,7 @@ const guides = [
     slug: "candidatures",
     icon: <CalendarCheck className="h-5 w-5" />,
     title: "Candidatures locataires",
-    description: "Pipeline Kanban, scoring des dossiers et suivi des visites.",
+    description: "Tableau de suivi en colonnes, notation des dossiers et suivi des visites.",
     color: "bg-success/10 text-success",
   },
   {
@@ -239,7 +240,7 @@ const faqs = [
   { q: "Ma banque n'apparaît pas dans la connexion bancaire, que faire ?", a: "L'intégration Open Banking couvre la majorité des banques françaises et européennes. Si votre banque n'apparaît pas, vous pouvez ajouter vos transactions manuellement ou via import CSV. Contactez le support pour demander l'ajout de votre établissement." },
   // Documents et portail
   { q: "Quels formats de fichiers sont acceptés ?", a: "L'application accepte les formats PDF, JPG, PNG et WEBP. La taille maximale par fichier est de 20 Mo. Les documents sont stockés de manière sécurisée dans un espace de stockage chiffré en Europe (Supabase Frankfurt)." },
-  { q: "Comment partager des documents via la Dataroom ?", a: "Allez dans Documents > Dataroom. Créez un espace de partage, sélectionnez les documents à inclure et générez un lien sécurisé. Ce lien peut être envoyé à un tiers (acquéreur, notaire, comptable) avec une date d'expiration configurable." },
+  { q: "Comment partager des documents via une salle de données ?", a: "Allez dans Documents > Dataroom. Créez un espace de partage, sélectionnez les documents à inclure et générez un lien sécurisé. Ce lien peut être envoyé à un tiers (acquéreur, notaire, comptable) avec une date d'expiration configurable." },
   { q: "Comment prouver l'envoi d'un email important ?", a: "Allez dans Documents > Preuves d'envoi. Filtrez par destinataire, statut, période ou type de document, puis ouvrez la preuve pour télécharger une attestation PDF ou un export JSON avec les empreintes HTML, PDF et webhook." },
   { q: "Comment activer le portail pour un locataire ?", a: "Allez dans Locataires, ouvrez la fiche du locataire et cliquez sur « Activer le portail ». Un email d'invitation est envoyé automatiquement avec un lien d'accès sécurisé à son espace personnel." },
   { q: "Que peut faire le locataire sur son portail ?", a: "Le locataire peut consulter ses quittances et factures, télécharger ses documents (bail, courriers), suivre l'état de ses charges, mettre à jour son attestation d'assurance et créer des tickets de demande (maintenance, question, etc.)." },
@@ -258,7 +259,7 @@ const faqs = [
   { q: "Que couvre la conformité RGPD ?", a: "La section RGPD permet de consulter, exporter et supprimer les données personnelles des locataires. Les durées de conservation légales sont respectées automatiquement et un registre des traitements est accessible." },
   // Technique
   { q: "L'application est lente, que faire ?", a: "Videz le cache de votre navigateur (Ctrl+Shift+Suppr), rechargez la page (Ctrl+F5) et essayez un autre navigateur (Chrome, Firefox, Edge). Si le problème persiste après ces étapes, consultez la page de dépannage ou contactez le support." },
-  { q: "Je ne reçois pas les emails de l'application", a: "Vérifiez votre dossier spam. Ajoutez contact@mygestia.immo et noreply@mygestia.immo à vos contacts ou à votre liste blanche. Vérifiez également que votre adresse email est correcte dans Mon compte > Profil." },
+  { q: "Je ne reçois pas les emails de l'application", a: "Vérifiez votre dossier de courrier indésirable. Ajoutez contact@mygestia.immo et noreply@mygestia.immo à vos contacts ou à votre liste blanche. Vérifiez également que votre adresse email est correcte dans Mon compte > Profil." },
   // IA et automatisation
   { q: "Que peut faire l'assistant IA ?", a: "L'assistant IA (plan Enterprise) offre 3 fonctionnalités : (1) Chatbot contextuel — posez des questions en langage naturel sur vos locataires, impayés ou revenus. (2) Générateur de courriers — rédaction automatique de lettres conformes. (3) Prédiction d'impayés — analyse du comportement de paiement sur 12 mois avec score de risque." },
   { q: "Comment fonctionnent les indices INSEE (IRL, ILC, ILAT, ICC) ?", a: "Les 4 indices sont synchronisés automatiquement le 1er de chaque mois depuis l'API INSEE. L'IRL (habitation) est publié ~45 jours après la fin du trimestre, les indices commerciaux ~90 jours. L'application calcule automatiquement les révisions de loyer dues à partir de ces indices." },
@@ -305,6 +306,7 @@ const quickPaths = [
 export default function AidePage() {
   return (
     <div className="min-h-screen bg-background">
+      <HelpHeader />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
 
         {/* ── Hero ─────────────────────────────────────────────────────────── */}
@@ -353,7 +355,7 @@ export default function AidePage() {
                 <span className={path.iconColor}>{path.icon}</span>
                 <div className="min-w-0">
                   <p className="font-medium text-sm">{path.label}</p>
-                  <p className="text-xs text-muted-foreground truncate">{path.description}</p>
+                  <p className="text-xs text-muted-foreground">{path.description}</p>
                 </div>
               </Link>
             ))}
