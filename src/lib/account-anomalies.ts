@@ -22,6 +22,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 export type AccountAnomalyType =
   | "UNLETTERED_LINES"
@@ -77,7 +78,8 @@ export async function detectAccountAnomalies(
 
   if (!account || !fiscalYear) return [];
 
-  const dateFilter = { gte: fiscalYear.startDate, lte: fiscalYear.endDate };
+  // Journée de clôture incluse en entier (A17, audit du 17/12/2026).
+  const dateFilter = fiscalYearDateRange(fiscalYear);
   const isClass4 = account.code.startsWith("4");
   const isBalanceSheet = isBalanceSheetAccount(account.code);
 

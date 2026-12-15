@@ -4,7 +4,8 @@ import { useState, useTransition, useEffect } from "react";
 import { useSociety } from "@/providers/society-provider";
 import { getGrandLivre, getFiscalYears, getAccounts } from "@/actions/accounting";
 import type { GrandLivreRow, FiscalYearRow, AccountRow } from "@/actions/accounting";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
+import { formatAccountingDate } from "@/lib/accounting-dates";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ import { BookOpen, Download, FileText, Filter, Link2, TrendingDown, TrendingUp, 
 import Link from "next/link";
 import { toast } from "sonner";
 import {
+  fetchAllGrandLivreRows,
   grandLivreExportFilename,
   grandLivreRowsToAccountingText,
   grandLivreRowsToDelimited,
@@ -37,7 +39,6 @@ function getJournalLabel(journalType: string): string {
 }
 
 const PAGE_SIZE = 100;
-const EXPORT_PAGE_SIZE = 10000;
 
 export default function GrandLivrePage() {
   const { activeSociety } = useSociety();
@@ -97,24 +98,34 @@ export default function GrandLivrePage() {
     load(1);
   }
 
+  // Les exports parcourent toutes les pages du serveur (plafonné à 1 000 lignes
+  // par appel) et s'arrêtent en erreur s'il manque une ligne : jamais
+  // d'export tronqué en silence.
   async function fetchAllRows(): Promise<GrandLivreRow[] | null> {
     if (!activeSociety?.id) return null;
-    const res = await getGrandLivre(activeSociety.id, {
-      accountId: accountId === "all" ? undefined : accountId,
-      fiscalYearId: fiscalYearId === "all" ? undefined : fiscalYearId,
-      journalType: journalType === "all" ? undefined : journalType,
-      dateFrom: dateFrom || undefined,
-      dateTo: dateTo || undefined,
-      letteringStatus,
-      letteringCode: letteringCode || undefined,
-      page: 1,
-      pageSize: EXPORT_PAGE_SIZE,
-    });
-    if (!res.success || !res.data) {
-      toast.error(res.error ?? "Erreur lors de la récupération complète");
+    const societyId = activeSociety.id;
+    try {
+      return await fetchAllGrandLivreRows(async (pageNumber, pageSize) => {
+        const res = await getGrandLivre(societyId, {
+          accountId: accountId === "all" ? undefined : accountId,
+          fiscalYearId: fiscalYearId === "all" ? undefined : fiscalYearId,
+          journalType: journalType === "all" ? undefined : journalType,
+          dateFrom: dateFrom || undefined,
+          dateTo: dateTo || undefined,
+          letteringStatus,
+          letteringCode: letteringCode || undefined,
+          page: pageNumber,
+          pageSize,
+        });
+        if (!res.success || !res.data) {
+          throw new Error(res.error ?? "Erreur lors de la récupération complète");
+        }
+        return res.data;
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erreur lors de la récupération complète");
       return null;
     }
-    return res.data.data;
   }
 
   function toExportRows(source: GrandLivreRow[]): GrandLivreExportRow[] {
@@ -137,10 +148,10 @@ export default function GrandLivrePage() {
   function getPeriodLabel(): string {
     const selectedFiscalYear = fiscalYears.find((fy) => fy.id === fiscalYearId);
     if (selectedFiscalYear) {
-      return `Du ${formatDate(selectedFiscalYear.startDate)} au ${formatDate(selectedFiscalYear.endDate)}`;
+      return `Du ${formatAccountingDate(selectedFiscalYear.startDate)} au ${formatAccountingDate(selectedFiscalYear.endDate)}`;
     }
     if (dateFrom || dateTo) {
-      return `Du ${dateFrom ? formatDate(new Date(dateFrom)) : "début"} au ${dateTo ? formatDate(new Date(dateTo)) : "fin"}`;
+      return `Du ${dateFrom ? formatAccountingDate(new Date(dateFrom)) : "début"} au ${dateTo ? formatAccountingDate(new Date(dateTo)) : "fin"}`;
     }
     return "Toutes périodes";
   }
@@ -348,7 +359,7 @@ export default function GrandLivrePage() {
               {total.toLocaleString("fr-FR")} (page {page} / {pageCount})
               {pageCount > 1 && (
                 <span className="ml-2 text-xs">
-                  — Le solde est cumulé sur la page. Pour un solde absolu, exportez le PDF ou le CSV.
+                  — Le solde cumulé tient compte des pages précédentes.
                 </span>
               )}
             </div>
@@ -425,7 +436,7 @@ export default function GrandLivrePage() {
                   <TableBody>
                     {lines.map(l => (
                       <TableRow key={l.id}>
-                        <TableCell className="font-mono text-xs">{formatDate(l.date)}</TableCell>
+                        <TableCell className="font-mono text-xs">{formatAccountingDate(l.date)}</TableCell>
                         <TableCell className="font-mono text-xs">{l.piece ?? "—"}</TableCell>
                         <TableCell><Badge variant="outline" className="text-xs">{getJournalLabel(l.journalType)}</Badge></TableCell>
                         <TableCell className="text-sm">{l.label}</TableCell>

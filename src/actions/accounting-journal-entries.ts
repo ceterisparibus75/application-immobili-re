@@ -22,6 +22,7 @@ import {
   roundCents,
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
+import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
 
 // ─── Écritures ────────────────────────────────────────────────────────────────
 
@@ -64,8 +65,7 @@ export async function createJournalEntry(
       : await prisma.fiscalYear.findFirst({
           where: {
             societyId,
-            startDate: { lte: entryDate },
-            endDate: { gte: entryDate },
+            ...fiscalYearCoversDateWhere(entryDate),
           },
           select: { id: true, isClosed: true },
         });
@@ -176,8 +176,7 @@ export async function updateJournalEntry(
       : await prisma.fiscalYear.findFirst({
           where: {
             societyId,
-            startDate: { lte: entryDate },
-            endDate: { gte: entryDate },
+            ...fiscalYearCoversDateWhere(entryDate),
           },
           select: { id: true, isClosed: true },
         });

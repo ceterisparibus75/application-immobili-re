@@ -120,11 +120,17 @@ export default function BanquePage() {
         <HelpStep number={3} title="Téléchargez le fichier">
           <p>Cliquez sur <strong>Exporter</strong>. Le fichier est généré au format réglementaire (TXT tabulé) et téléchargé automatiquement.</p>
         </HelpStep>
+        <p>
+          Les dates sont celles du calendrier français : une écriture du 1er avril porte la date du 1er avril dans le FEC comme dans le grand livre. Chaque numéro d'écriture n'apparaît qu'une fois. Si deux écritures portent le même numéro, l'export est bloqué : exportez un seul exercice à la fois.
+        </p>
       </HelpSection>
 
       <HelpSection id="exercices" title="Exercices comptables">
         <p>
           Un exercice comptable correspond généralement à une année civile (du 1er janvier au 31 décembre). Vous pouvez créer, ouvrir et clôturer des exercices.
+        </p>
+        <p>
+          Le dernier jour de l'exercice est inclus en entier : une écriture du 31 décembre, quelle que soit son heure, appartient à l'exercice clos le 31 décembre, dans le FEC, le grand livre, la balance et les états annuels.
         </p>
         <p>
           La clôture d'un exercice fige toutes les écritures et génère les à-nouveaux pour l'exercice suivant. Cette opération est irréversible : vérifiez bien que tous les brouillons sont validés avant de clôturer.
@@ -224,7 +230,7 @@ export default function BanquePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment consulter le grand livre ?</p>
-            <p>Allez dans <strong>Comptabilité &gt; Grand Livre</strong>. Vous y trouverez toutes les écritures classées par compte comptable, avec le solde de chaque compte.</p>
+            <p>Allez dans <strong>Comptabilité &gt; Grand Livre</strong>. Vous y trouverez toutes les écritures classées par compte comptable, avec le solde de chaque compte. Le solde cumulé tient compte des pages précédentes, et les exports CSV, TXT et PDF contiennent toutes les lignes filtrées. S'il manque une ligne, l'export s'arrête avec un message au lieu de livrer un fichier incomplet.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Qu'est-ce que la balance comptable ?</p>

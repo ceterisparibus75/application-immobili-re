@@ -13,10 +13,12 @@ import {
   isAccountingJournalType,
 } from "@/lib/accounting-journals";
 import { roundCents, type BalanceRow, type GrandLivreRow } from "@/actions/accounting-shared";
+import { dateInputEndExclusive, dateInputStart } from "@/lib/accounting-dates";
+import { GRAND_LIVRE_MAX_PAGE_SIZE } from "@/lib/grand-livre-export";
 
-// Bornes de pagination pour le Grand Livre.
+// Bornes de pagination pour le Grand Livre. Le plafond par appel est partagé
+// avec l'export (`fetchAllGrandLivreRows`), qui parcourt toutes les pages.
 const GRAND_LIVRE_DEFAULT_PAGE_SIZE = 100;
-const GRAND_LIVRE_MAX_PAGE_SIZE = 1000;
 
 export type GrandLivrePage = {
   data: GrandLivreRow[];
@@ -42,11 +44,15 @@ export async function getBalance(
     const fyClause = filters.fiscalYearId
       ? Prisma.sql`AND je."fiscalYearId" = ${filters.fiscalYearId}`
       : Prisma.empty;
-    const dateFromClause = filters.dateFrom
-      ? Prisma.sql`AND je."entryDate" >= ${new Date(filters.dateFrom)}`
+    // Jours comptables entiers (Europe/Paris) : la date de fin est incluse
+    // jusqu'au lendemain 00:00 exclu (A17, audit du 17/12/2026).
+    const dateFrom = filters.dateFrom ? dateInputStart(filters.dateFrom) : null;
+    const dateToExclusive = filters.dateTo ? dateInputEndExclusive(filters.dateTo) : null;
+    const dateFromClause = dateFrom
+      ? Prisma.sql`AND je."entryDate" >= ${dateFrom}`
       : Prisma.empty;
-    const dateToClause = filters.dateTo
-      ? Prisma.sql`AND je."entryDate" <= ${new Date(filters.dateTo)}`
+    const dateToClause = dateToExclusive
+      ? Prisma.sql`AND je."entryDate" < ${dateToExclusive}`
       : Prisma.empty;
 
     const rows = await prisma.$queryRaw<Array<{
@@ -138,13 +144,18 @@ export async function getGrandLivre(
         ? { in: getAccountingJournalTypeAliases(filters.journalType) as JournalType[] }
         : filters.journalType as JournalType
       : undefined;
+    // Jours comptables entiers (Europe/Paris) : la date de fin est incluse
+    // jusqu'au lendemain 00:00 exclu (A17, audit du 17/12/2026).
+    const dateFrom = filters.dateFrom ? dateInputStart(filters.dateFrom) : null;
+    const dateToExclusive = filters.dateTo ? dateInputEndExclusive(filters.dateTo) : null;
+    const entryDateFilter: Prisma.DateTimeFilter | undefined =
+      dateFrom || dateToExclusive
+        ? { ...(dateFrom ? { gte: dateFrom } : {}), ...(dateToExclusive ? { lt: dateToExclusive } : {}) }
+        : undefined;
     const journalEntryWhere: Prisma.JournalEntryWhereInput = {
       ...(filters.fiscalYearId ? { fiscalYearId: filters.fiscalYearId } : {}),
       ...(journalTypeFilter ? { journalType: journalTypeFilter } : {}),
-      ...(filters.dateFrom ? { entryDate: { gte: new Date(filters.dateFrom) } } : {}),
-      ...(filters.dateTo
-        ? { entryDate: { ...(filters.dateFrom ? { gte: new Date(filters.dateFrom) } : {}), lte: new Date(filters.dateTo) } }
-        : {}),
+      ...(entryDateFilter ? { entryDate: entryDateFilter } : {}),
     };
     const letteringCode = filters.letteringCode?.trim() || undefined;
     const letteringFilter: Prisma.JournalEntryLineWhereInput =
@@ -163,13 +174,10 @@ export async function getGrandLivre(
       journalEntry: journalEntryWhere,
     };
 
-    // Pagination serveur : limite max 1000 lignes par appel pour éviter
-    // d'exploser la mémoire sur de gros grands livres. L'UI expose
-    // prev/next ; les exports CSV/PDF demandent explicitement un pageSize
-    // élevé (ex. 10000) pour tout récupérer.
-    // NB : le solde cumulé est calculé par compte à l'intérieur de la page.
-    // Pour un solde absolu depuis le début de l'exercice, demander la page
-    // complète via un pageSize suffisamment grand.
+    // Pagination serveur : au plus GRAND_LIVRE_MAX_PAGE_SIZE lignes par appel
+    // pour ménager la mémoire. L'UI expose précédent / suivant ; les exports
+    // CSV, TXT et PDF parcourent TOUTES les pages (fetchAllGrandLivreRows) et
+    // échouent explicitement s'il manque une ligne (A15, audit du 17/12/2026).
     const [lines, total] = await Promise.all([
       prisma.journalEntryLine.findMany({
         where: whereClause,
@@ -186,8 +194,40 @@ export async function getGrandLivre(
       prisma.journalEntryLine.count({ where: whereClause }),
     ]);
 
-    // Calcul du solde cumulé indépendant par compte (sur la page courante).
+    // Solde d'ouverture de la page, par compte : somme des mouvements filtrés
+    // qui précèdent la première ligne de la page dans l'ordre (date, id),
+    // calculée par agrégat côté base. Sans lui, le solde cumulé repartait de
+    // zéro à chaque page (A16, audit du 17/12/2026).
     const soldesByAccount = new Map<string, number>();
+    const firstLine = lines[0];
+    if (skip > 0 && firstLine) {
+      const firstDate = firstLine.journalEntry.entryDate;
+      const accountIds = [...new Set(lines.map((line) => line.accountId))];
+      const priorSums = await prisma.journalEntryLine.groupBy({
+        by: ["accountId"],
+        where: {
+          AND: [
+            whereClause,
+            { accountId: { in: accountIds } },
+            {
+              OR: [
+                { journalEntry: { entryDate: { lt: firstDate } } },
+                { journalEntry: { entryDate: firstDate }, id: { lt: firstLine.id } },
+              ],
+            },
+          ],
+        },
+        _sum: { debit: true, credit: true },
+      });
+      for (const row of priorSums ?? []) {
+        soldesByAccount.set(
+          row.accountId,
+          roundCents((row._sum.debit ?? 0) - (row._sum.credit ?? 0))
+        );
+      }
+    }
+
+    // Solde cumulé par compte, à partir du solde d'ouverture de la page.
     const data: GrandLivreRow[] = lines.map((line) => {
       const previousSolde = soldesByAccount.get(line.accountId) ?? 0;
       const solde = roundCents(previousSolde + line.debit - line.credit);
