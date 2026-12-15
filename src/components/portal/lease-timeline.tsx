@@ -85,7 +85,7 @@ export function LeaseTimeline({ events }: { events: TimelineEvent[] }) {
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground/60 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   {format(new Date(event.date), "dd MMM yyyy", { locale: fr })}
                   {" · "}
                   {formatDistanceToNow(new Date(event.date), { addSuffix: true, locale: fr })}

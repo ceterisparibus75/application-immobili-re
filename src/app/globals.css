@@ -316,6 +316,17 @@
 .bg-brand-gradient-soft {
   background: linear-gradient(135deg, var(--color-brand-blue) 0%, var(--color-brand-cyan) 100%);
 }
+/* Mode sombre : les jetons --color-brand-* s'éclaircissent (texte lisible sur fond sombre),
+   mais ces dégradés portent du texte blanc (barre du portail locataire, bandeau d'accueil,
+   boutons « Nouveau… ») : ils gardent donc les teintes foncées de la marque.
+   Blanc sur #0C2340 = 15,6:1, sur #1B4F8A = 8,3:1, sur #0E7490 = 5,4:1 (AA).
+   Placé avant les règles .site-vitrine, qui l'emportent (site toujours en clair). */
+.dark .bg-brand-gradient {
+  background: linear-gradient(135deg, #0C2340 0%, #1B4F8A 50%, #0E7490 100%);
+}
+.dark .bg-brand-gradient-soft {
+  background: linear-gradient(135deg, #1B4F8A 0%, #0E7490 100%);
+}
 .text-brand-gradient {
   background: linear-gradient(135deg, var(--color-brand-deep) 0%, var(--color-brand-blue) 50%, var(--color-brand-cyan) 100%);
   -webkit-background-clip: text;
