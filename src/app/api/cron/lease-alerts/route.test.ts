@@ -43,61 +43,149 @@ describe("GET /api/cron/lease-alerts", () => {
     });
   });
 
-  it("crée une notification pour un bail expirant dans 60 jours", async () => {
+  const tenant = { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null };
+  const lot = { number: "A1", building: { name: "Résidence des Lilas" } };
+  const authorized = () =>
+    new Request("http://localhost/api/cron/lease-alerts", {
+      headers: { Authorization: "Bearer cron-secret" },
+    }) as never;
+
+  it("ne lit que les baux en cours, non sortis et non supprimés", async () => {
+    await GET(authorized());
+    expect(prismaMock.lease.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { deletedAt: null, exitDate: null, status: { not: "RESILIE" } },
+      })
+    );
+  });
+
+  it("alerte un bail commercial six mois (plus un mois de marge) avant son terme", async () => {
     prismaMock.lease.findMany.mockResolvedValue([
       {
         id: "lease-1",
         societyId: "soc-1",
-        endDate: new Date("2026-06-25T00:00:00.000Z"),
-        tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
-        lot: { number: "A1", building: { name: "Résidence des Lilas" } },
+        leaseType: "COMMERCIAL_369",
+        status: "EN_COURS",
+        startDate: new Date("2017-10-26T00:00:00.000Z"),
+        endDate: new Date("2026-10-25T00:00:00.000Z"),
+        durationMonths: 108,
+        exitDate: null,
+        tenant,
+        lot,
+      },
+    ] as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }, { userId: "user-2" }] as never);
+    prismaMock.notification.findFirst.mockResolvedValue(null);
+    prismaMock.notification.create.mockResolvedValue({} as never);
+
+    const response = await GET(authorized());
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.expiringLeases).toBe(1);
+    expect(body.notificationsCreated).toBe(1);
+    expect(prismaMock.notification.create).toHaveBeenCalledTimes(2);
+    const data = prismaMock.notification.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({ type: "BAIL_EXPIRING", societyId: "soc-1", userId: "user-1", link: "/baux/lease-1" });
+    expect(data.title).toBe("Échéance du bail dans 182 jours");
+    expect(data.message).toContain("25/10/2026");
+    expect(data.message).toContain("au plus tard le 25/04/2026 (date dépassée)");
+    expect(data.message).toContain("L145-9");
+    // Anti-doublon : recherche depuis l'ouverture de la fenêtre d'alerte (terme − 7 mois).
+    expect(prismaMock.notification.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          type: "BAIL_EXPIRING",
+          link: "/baux/lease-1",
+          createdAt: { gte: new Date("2026-03-25T00:00:00.000Z") },
+        }),
+      })
+    );
+  });
+
+  it("n'envoie pas de doublon le lendemain (notification déjà créée pour cette échéance)", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        id: "lease-1",
+        societyId: "soc-1",
+        leaseType: "COMMERCIAL_369",
+        status: "EN_COURS",
+        startDate: new Date("2017-10-26T00:00:00.000Z"),
+        endDate: new Date("2026-10-25T00:00:00.000Z"),
+        durationMonths: 108,
+        exitDate: null,
+        tenant,
+        lot,
+      },
+    ] as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
+    prismaMock.notification.findFirst.mockResolvedValue({ id: "notif-existing" } as never);
+
+    const body = await (await GET(authorized())).json();
+    expect(body.expiringLeases).toBe(1);
+    expect(body.notificationsCreated).toBe(0);
+    expect(prismaMock.notification.create).not.toHaveBeenCalled();
+  });
+
+  it("alerte un bail d'habitation reconduit tacitement, sur le terme de la période en cours", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        id: "lease-2",
+        societyId: "soc-1",
+        leaseType: "HABITATION",
+        status: "EN_COURS",
+        startDate: new Date("2020-10-15T00:00:00.000Z"),
+        endDate: new Date("2023-10-15T00:00:00.000Z"),
+        durationMonths: 36,
+        exitDate: null,
+        tenant,
+        lot,
       },
     ] as never);
     prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
     prismaMock.notification.findFirst.mockResolvedValue(null);
     prismaMock.notification.create.mockResolvedValue({} as never);
 
-    const response = await GET(
-      new Request("http://localhost/api/cron/lease-alerts", {
-        headers: { Authorization: "Bearer cron-secret" },
-      }) as never
-    );
-    const body = await response.json();
-    expect(response.status).toBe(200);
-    expect(body.expiringLeases).toBe(1);
+    const body = await (await GET(authorized())).json();
     expect(body.notificationsCreated).toBe(1);
-    expect(prismaMock.notification.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          type: "BAIL_EXPIRING",
-          societyId: "soc-1",
-          userId: "user-1",
-        }),
-      })
-    );
+    const data = prismaMock.notification.create.mock.calls[0][0].data;
+    expect(data.message).toContain("15/10/2026");
+    expect(data.message).toContain("Congé du bailleur : 6 mois");
+    expect(data.message).toContain("Préavis du locataire : 3 mois");
+    expect(data.message).toContain("reconduit tacitement");
   });
 
-  it("ne crée pas de notification si elle existe déjà ce mois", async () => {
+  it("n'alerte ni un bail d'habitation encore loin du terme ni un bail commercial en tacite prolongation", async () => {
     prismaMock.lease.findMany.mockResolvedValue([
       {
-        id: "lease-1",
+        id: "lease-3",
         societyId: "soc-1",
-        endDate: new Date("2026-06-25T00:00:00.000Z"),
-        tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
-        lot: { number: "A1", building: { name: "Résidence des Lilas" } },
+        leaseType: "HABITATION",
+        status: "EN_COURS",
+        startDate: new Date("2024-01-01T00:00:00.000Z"),
+        endDate: new Date("2026-12-31T00:00:00.000Z"),
+        durationMonths: 36,
+        exitDate: null,
+        tenant,
+        lot,
+      },
+      {
+        id: "lease-4",
+        societyId: "soc-1",
+        leaseType: "COMMERCIAL_369",
+        status: "EN_COURS",
+        startDate: new Date("2015-01-01T00:00:00.000Z"),
+        endDate: new Date("2024-01-01T00:00:00.000Z"),
+        durationMonths: 108,
+        exitDate: null,
+        tenant,
+        lot,
       },
     ] as never);
-    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
-    prismaMock.notification.findFirst.mockResolvedValue({ id: "notif-existing" } as never);
 
-    const response = await GET(
-      new Request("http://localhost/api/cron/lease-alerts", {
-        headers: { Authorization: "Bearer cron-secret" },
-      }) as never
-    );
-    const body = await response.json();
+    const body = await (await GET(authorized())).json();
+    expect(body.expiringLeases).toBe(0);
     expect(body.notificationsCreated).toBe(0);
-    expect(prismaMock.notification.create).not.toHaveBeenCalled();
+    expect(prismaMock.notification.findFirst).not.toHaveBeenCalled();
   });
 
   it("crée une notification pour un diagnostic expirant dans 20 jours", async () => {
