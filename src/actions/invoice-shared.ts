@@ -21,6 +21,8 @@ import {
   type RevisionProrataResult,
   type ValidatedRevisionLike,
 } from "@/lib/rent-period";
+import { computeManagementFee } from "@/lib/management-fees";
+import { monthsPerPeriod } from "@/lib/lease-periodicity";
 import type { PaymentFrequency, BillingTerm, Prisma } from "@/generated/prisma/client";
 import {
   chargeProvisionsBillingSelect,
@@ -264,39 +266,9 @@ export function computeIssueDueDate(
 // dans src/lib/rent-period.ts (partagée avec le cron generate-drafts).
 export { computeRentForPeriod, buildRevisionProrataLines };
 
-/** Calcule les honoraires de gestion tiers */
-export function computeManagementFee(
-  lease: {
-    managementFeeType: string | null;
-    managementFeeValue: number | null;
-    managementFeeBasis: string | null;
-    managementFeeVatRate: number | null;
-  },
-  rentHT: number,
-  chargesHT: number,
-  totalTTC: number
-): { feeHT: number; feeVAT: number; feeTTC: number } {
-  if (!lease.managementFeeType || !lease.managementFeeValue) {
-    return { feeHT: 0, feeVAT: 0, feeTTC: 0 };
-  }
-
-  let feeHT: number;
-  if (lease.managementFeeType === "FORFAIT") {
-    feeHT = lease.managementFeeValue;
-  } else {
-    const base =
-      lease.managementFeeBasis === "LOYER_HT"
-        ? rentHT
-        : lease.managementFeeBasis === "LOYER_CHARGES_HT"
-          ? rentHT + chargesHT
-          : totalTTC;
-    feeHT = Math.round(base * (lease.managementFeeValue / 100) * 100) / 100;
-  }
-
-  const vatRate = lease.managementFeeVatRate ?? 20;
-  const feeVAT = Math.round(feeHT * (vatRate / 100) * 100) / 100;
-  return { feeHT, feeVAT, feeTTC: Math.round((feeHT + feeVAT) * 100) / 100 };
-}
+// Honoraires de gestion tiers : règle unique dans src/lib/management-fees.ts
+// (partagée avec la vérification des décomptes de gestion déléguée).
+export { computeManagementFee };
 
 /**
  * Lignes de loyer ventilées avant / après une révision validée ou un avenant
@@ -330,12 +302,8 @@ async function revisionProrataForPeriod(
   );
 }
 
-const FREQUENCY_MONTHS: Record<string, number> = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 };
-
-/** Nombre de mois couverts par une période de la périodicité donnée. */
-export function monthsPerPeriod(frequency: string): number {
-  return FREQUENCY_MONTHS[frequency] ?? 1;
-}
+// Nombre de mois d'une échéance : règle unique dans src/lib/lease-periodicity.ts.
+export { monthsPerPeriod };
 
 export type RentCallLease = {
   id: string;

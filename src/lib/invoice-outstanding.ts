@@ -35,8 +35,20 @@ export type OutstandingInvoice = {
 
 export type OutstandingBasis = "bailleur" | "locataire";
 
+/** Statuts d'un document (facture ou avoir) non émis : brouillon ou annulé. */
+export const INVOICE_NOT_EMITTED_STATUSES = ["BROUILLON", "ANNULEE"] as const;
+
 /** Statuts d'avoir qui ne réduisent jamais le reste dû de la facture d'origine. */
-export const CREDIT_NOTE_NOT_EMITTED_STATUSES = ["BROUILLON", "ANNULEE"] as const;
+export const CREDIT_NOTE_NOT_EMITTED_STATUSES = INVOICE_NOT_EMITTED_STATUSES;
+
+/**
+ * Document émis (ni brouillon ni annulé) : seul un document émis compte comme
+ * facturé ou crédité (reste dû, rappels d'indexation). Un statut absent est
+ * réputé émis (données partielles des appelants historiques).
+ */
+export function isInvoiceEmitted(status: string | null | undefined): boolean {
+  return status == null || !(INVOICE_NOT_EMITTED_STATUSES as readonly string[]).includes(status);
+}
 
 function round2(amount: number): number {
   return Math.round(amount * 100) / 100;

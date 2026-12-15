@@ -32,3 +32,51 @@ describe("buildLinearDepreciationSchedule", () => {
     expect(schedule[0].netBookValue).toBe(1000);
   });
 });
+
+describe("buildLinearDepreciationSchedule — arrondis en centimes (A120)", () => {
+  it("1 005 € sur 600 mois mis en service en février 2026 : ni VNC ni dotation négative, somme exacte", () => {
+    const schedule = buildLinearDepreciationSchedule({
+      depreciableBase: 1005,
+      serviceStartDate: new Date("2026-02-01T00:00:00.000Z"),
+      durationMonths: 600,
+    });
+
+    // 600 mois de février 2026 à janvier 2076 inclus.
+    expect(schedule[0].fiscalYear).toBe(2026);
+    expect(schedule.at(-1)?.fiscalYear).toBe(2076);
+    for (const line of schedule) {
+      expect(line.amount).toBeGreaterThanOrEqual(0);
+      expect(line.netBookValue).toBeGreaterThanOrEqual(0);
+      expect(Number.isInteger(Math.round(line.amount * 100))).toBe(true);
+    }
+    const totalCents = schedule.reduce((sum, line) => sum + Math.round(line.amount * 100), 0);
+    expect(totalCents).toBe(100500);
+    expect(schedule.at(-1)?.accumulatedAmount).toBe(1005);
+    expect(schedule.at(-1)?.netBookValue).toBe(0);
+    // L'audit relevait une VNC de −1,32 € fin 2075 puis une dotation de −1,32 € en 2076.
+    expect(schedule.find((line) => line.fiscalYear === 2075)?.netBookValue).toBeGreaterThan(0);
+  });
+
+  it("une dotation ne dépasse jamais la VNC restante (valeur résiduelle préservée)", () => {
+    const schedule = buildLinearDepreciationSchedule({
+      depreciableBase: 1000.01,
+      residualValue: 0.02,
+      serviceStartDate: new Date("2026-07-15T00:00:00.000Z"),
+      durationMonths: 7,
+    });
+    const totalCents = schedule.reduce((sum, line) => sum + Math.round(line.amount * 100), 0);
+    expect(totalCents).toBe(99999);
+    expect(schedule.at(-1)?.netBookValue).toBe(0.02);
+    for (const line of schedule) expect(line.netBookValue).toBeGreaterThanOrEqual(0.02);
+  });
+});
+
+describe("depreciationEntryDate (A117)", () => {
+  it("date la dotation au jour civil de fin de période", async () => {
+    const { depreciationEntryDate } = await import("./fixed-assets");
+    const { formatAccountingDate } = await import("./accounting-dates");
+    const entryDate = depreciationEntryDate(new Date("2026-12-31T23:59:59.999Z"));
+    expect(entryDate.toISOString()).toBe("2026-12-31T00:00:00.000Z");
+    expect(formatAccountingDate(entryDate)).toBe("31/12/2026");
+  });
+});

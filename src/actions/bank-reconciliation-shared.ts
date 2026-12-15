@@ -2,7 +2,9 @@
 // (importé par bank-reconciliation-queries / -mutations).
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
+import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   resolveAccountForCategory,
@@ -15,6 +17,15 @@ import { getCategoryLabel } from "@/lib/cashflow-categories";
 // TYPES
 // ============================================================
 
+/**
+ * Marqueur explicite (Payment.notes) d'un paiement créé par le rapprochement
+ * bancaire lui-même (« Rapprocher avec une facture », ventilation) — règle du
+ * 17/12/2026, anomalie A09. Seul un paiement portant ce marqueur peut être
+ * supprimé quand on annule son rapprochement ; tout autre paiement (carte,
+ * chèque, saisie manuelle, historique sans marqueur) est seulement détaché.
+ */
+export const RECONCILIATION_PAYMENT_NOTE = "Paiement créé par le rapprochement bancaire";
+
 export type AccountFallback = AccountingAccountFallback;
 
 export type AccountingJournalClient = Pick<
@@ -23,7 +34,7 @@ export type AccountingJournalClient = Pick<
 >;
 
 export type PaymentReconciliationJournalClient = AccountingJournalClient &
-  Pick<Prisma.TransactionClient, "journalEntryLine">;
+  Pick<Prisma.TransactionClient, "journalEntryLine" | "fixedAssetDepreciationLine" | "fixedAsset">;
 
 export type BankJournalTransaction = {
   id: string;
@@ -177,10 +188,14 @@ export function isPositiveAccountingAmount(value: number): boolean {
   return roundCents(value) > 0.01;
 }
 
+/**
+ * Égalité au centime près (anomalie A20, 17/12/2026). L'ancienne tolérance de
+ * 2 % acceptait un débit de 985 € pour une échéance d'emprunt de 1 000 € et
+ * préparait une écriture débit 1 000 € / crédit 985 € : l'échéance n'est
+ * rapprochée (et proposée) que si le montant est exact.
+ */
 export function amountMatches(actual: number, expected: number): boolean {
-  const expectedRounded = roundCents(expected);
-  const tolerance = Math.max(0.01, expectedRounded * 0.02);
-  return Math.abs(roundCents(actual) - expectedRounded) <= tolerance;
+  return Math.abs(roundCents(actual) - roundCents(expected)) < 0.005;
 }
 
 export function findLoanComponentMatch(
@@ -326,7 +341,7 @@ export async function createBankJournalEntryForTransaction(
   transaction: BankJournalTransaction,
   options: { linkTransaction?: boolean } = {}
 ): Promise<string> {
-  const amount = Math.abs(transaction.amount);
+  const amount = roundCents(Math.abs(transaction.amount));
   const isIncome = transaction.amount > 0;
   const hasInvoice = transaction.reconciliations.length > 0;
   const mappings = hasInvoice ? [] : await loadMappingsForSociety(societyId);
@@ -394,7 +409,7 @@ export async function createBankJournalEntryForTransaction(
       entryDate: transaction.transactionDate,
       label: transaction.label,
       reference: transaction.reference ?? undefined,
-      lines: { create: journalLines },
+      lines: { create: balancedLines(journalLines) },
     },
   });
 
@@ -503,6 +518,8 @@ export async function resolvePaymentReconciliationJournalEntry(
         where: { id: transaction.id },
         data: { journalEntryId: null },
       });
+      // Filet A118 : une dotation d'amortissement liée ne reste jamais « POSTED » sans écriture.
+      await releaseDepreciationLinesForEntries(client, [transactionEntry.id]);
       await client.journalEntry.delete({ where: { id: transactionEntry.id } });
     }
   }

@@ -173,14 +173,54 @@ describe("inspection actions", () => {
     expect(list[0].id).toBe(INSPECTION_ID);
   });
 
+  it("A125 — affiche le locataire et le lot du jour de l'état des lieux, pas ceux du bail actuel", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    const tenantA = { id: "tenant-a", entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Alice", lastName: "A" };
+    const tenantB = { id: "tenant-b", entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Bruno", lastName: "B" };
+    const lot1 = { id: "lot-1", number: "1", building: { name: "Résidence", city: "Lyon" } };
+    const lot2 = { id: "lot-2", number: "2", building: { name: "Résidence", city: "Lyon" } };
+    prismaMock.inspection.findFirst.mockResolvedValue({
+      id: INSPECTION_ID,
+      leaseId: LEASE_ID,
+      type: "ENTREE",
+      performedAt: new Date("2025-01-01"),
+      rooms: [],
+      lease: { id: LEASE_ID, tenant: tenantB, lot: lot2 },
+    } as never);
+    prismaMock.leaseTenantHistory.findMany.mockResolvedValue([
+      { startDate: new Date("2025-01-01"), endDate: new Date("2026-02-01"), tenant: tenantA },
+      { startDate: new Date("2026-02-01"), endDate: null, tenant: tenantB },
+    ] as never);
+    prismaMock.leaseAmendment.findMany.mockResolvedValue([
+      { effectiveDate: new Date("2026-03-01"), createdAt: new Date("2026-03-01"), otherChanges: { previousPrimaryLot: "lot-1", newPrimaryLot: "lot-2" } },
+    ] as never);
+    prismaMock.lot.findFirst.mockResolvedValue(lot1 as never);
+
+    const item = await getInspectionById(SOCIETY_ID, INSPECTION_ID);
+
+    expect(item?.tenantAtDate).toEqual(tenantA);
+    expect(item?.lotAtDate).toEqual(lot1);
+    expect(prismaMock.lot.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "lot-1", building: { societyId: SOCIETY_ID } } })
+    );
+  });
+
   it("retourne une inspection par son ID", async () => {
     mockAuthSession(UserRole.LECTURE);
     prismaMock.inspection.findFirst.mockResolvedValue({
       id: INSPECTION_ID,
       leaseId: LEASE_ID,
       type: "SORTIE",
+      performedAt: new Date("2026-04-20"),
       rooms: [],
+      lease: {
+        id: LEASE_ID,
+        tenant: { id: "tenant-1", entityType: "PERSONNE_MORALE", companyName: "SARL", firstName: null, lastName: null },
+        lot: { id: "lot-1", number: "1", building: { name: "Immeuble", city: "Paris" } },
+      },
     } as never);
+    prismaMock.leaseTenantHistory.findMany.mockResolvedValue([] as never);
+    prismaMock.leaseAmendment.findMany.mockResolvedValue([] as never);
 
     const item = await getInspectionById(SOCIETY_ID, INSPECTION_ID);
 

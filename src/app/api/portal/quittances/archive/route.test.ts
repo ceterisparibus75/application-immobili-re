@@ -13,7 +13,18 @@ vi.mock("@/lib/portal-auth", () => ({ requirePortalAuth }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@supabase/supabase-js", () => ({ createClient: mockCreateClient }));
 
+import JSZip from "jszip";
 import { GET } from "./route";
+
+const TENANT_ROW = { id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] };
+/** n quittances mensuelles, de la plus récente à la plus ancienne. */
+function monthlyQuittances(n: number) {
+  return Array.from({ length: n }, (_, i) => {
+    const issueDate = new Date(Date.UTC(2026, 11 - i, 1));
+    const num = `QUI-${String(n - i).padStart(3, "0")}`;
+    return { invoiceNumber: num, fileUrl: `quittances/${num}.pdf`, issueDate };
+  });
+}
 
 function getRequest() {
   return new Request("http://localhost/api/portal/quittances/archive") as never;
@@ -77,7 +88,7 @@ describe("GET /api/portal/quittances/archive", () => {
     expect(buffer.byteLength).toBeGreaterThan(0);
   });
 
-  it("ignore les quittances dont le telechargement Supabase echoue", async () => {
+  it("répond par une erreur explicite si aucune quittance ne peut être récupérée", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: "invoices/2024/QUI-001.pdf", issueDate: new Date("2024-01-01") },
@@ -86,8 +97,9 @@ describe("GET /api/portal/quittances/archive", () => {
 
     const response = await GET(getRequest());
 
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("application/zip");
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.error).toContain("Aucune quittance n'a pu être récupérée");
   });
 
   it("retourne 404 si le locataire n'est pas trouve (isolation securite)", async () => {
@@ -135,5 +147,78 @@ describe("GET /api/portal/quittances/archive — cloisonnement", () => {
         where: expect.objectContaining({ tenantId: "tenant-1", societyId: "society-1" }),
       })
     );
+  });
+});
+
+describe("A28 — « Télécharger tout » sans plafond silencieux", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
+    process.env.SUPABASE_STORAGE_BUCKET = "documents";
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
+  });
+
+  it("61 quittances dont une indisponible : 60 PDF et un LISEZMOI.txt qui nomme la manquante", async () => {
+    const rows = monthlyQuittances(61);
+    prismaMock.invoice.findMany.mockResolvedValue(rows as never);
+    const missingPath = rows[30].fileUrl;
+    mockDownload.mockImplementation(async (path: string) =>
+      path === missingPath
+        ? { data: null, error: new Error("Object not found") }
+        : { data: new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])]), error: null }
+    );
+
+    const response = await GET(getRequest());
+
+    expect(response.status).toBe(200);
+    // Plus de plafond à 60 : toutes les quittances sont demandées.
+    expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(expect.not.objectContaining({ take: expect.anything() }));
+    expect(mockDownload).toHaveBeenCalledTimes(61);
+    expect(response.headers.get("X-Quittances-Total")).toBe("61");
+    expect(response.headers.get("X-Quittances-Incluses")).toBe("60");
+    expect(response.headers.get("X-Quittances-Manquantes")).toBe("1");
+
+    const zip = await JSZip.loadAsync(await response.arrayBuffer());
+    const pdfs = Object.keys(zip.files).filter((name) => name.endsWith(".pdf"));
+    expect(pdfs).toHaveLength(60);
+    const readme = await zip.file("LISEZMOI.txt")!.async("string");
+    expect(readme).toContain("1 quittance n'a pas pu être récupérée");
+    expect(readme).toContain(`${rows[30].invoiceNumber} (émise le 01/06/2024)`);
+  });
+
+  it("au-delà de la limite, l'archive annonce les quittances non incluses", async () => {
+    const rows = monthlyQuittances(242);
+    prismaMock.invoice.findMany.mockResolvedValue(rows as never);
+    mockDownload.mockResolvedValue({ data: new Blob([new Uint8Array([1])]), error: null });
+
+    const response = await GET(getRequest());
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-Quittances-Hors-Archive")).toBe("2");
+    const zip = await JSZip.loadAsync(await response.arrayBuffer());
+    const readme = await zip.file("LISEZMOI.txt")!.async("string");
+    expect(readme).toContain("240 quittances les plus récentes");
+    expect(readme).toContain("téléchargez-les par année");
+  });
+
+  it("archive d'une année : filtre sur la date d'émission", async () => {
+    prismaMock.invoice.findMany.mockResolvedValue([]);
+    const response = await GET(new Request("http://localhost/api/portal/quittances/archive?annee=2025") as never);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Disposition")).toContain("quittances-2025.zip");
+    expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          issueDate: { gte: new Date("2025-01-01T00:00:00.000Z"), lt: new Date("2026-01-01T00:00:00.000Z") },
+        }),
+      })
+    );
+  });
+
+  it("refuse une année mal formée", async () => {
+    const response = await GET(new Request("http://localhost/api/portal/quittances/archive?annee=20xx") as never);
+    expect(response.status).toBe(400);
   });
 });

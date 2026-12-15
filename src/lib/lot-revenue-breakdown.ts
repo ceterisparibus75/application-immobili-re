@@ -3,8 +3,13 @@
  * effectifs en fonction du régime de propriété **à la date de chaque flux**.
  *
  * - Pour les paiements : on utilise `paidAt` pour résoudre l'usufruitier actif.
- * - Pour les factures non soldées : on utilise `issueDate` comme fallback de la
- *   date d'imputation, faute d'une notion d'encaissement effectif.
+ * - Pour le quittancement : règle unique du périmètre revenu
+ *   (`src/lib/invoice-revenue-scope.ts`) — factures de revenu émises dont la
+ *   période facturée (à défaut la date d'émission) tombe DANS l'exercice, bornes
+ *   inférieure et supérieure, nettes des avoirs émis ; imputé à cette date.
+ * - Pour les factures non soldées : reste dû selon la règle unique des impayés
+ *   (`invoiceRemainingDue`, paiements ET avoirs émis déduits), imputé à
+ *   `issueDate` faute d'une notion d'encaissement effectif.
  *
  * Si un lot change de régime entre l'émission de la facture et l'encaissement,
  * le paiement va au bénéficiaire actif au moment du paiement (cohérent avec la
@@ -16,8 +21,15 @@ import { allocateAmount, snapshotOwnership, type OwnershipShare } from "@/lib/ow
 import {
   REPORT_ACTIVE_INVOICE_STATUSES,
   REPORT_REVENUE_INVOICE_TYPES,
-  getOutstandingAmount,
 } from "@/lib/reports/invoice-metrics";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
+import {
+  INVOICE_REVENUE_SELECT,
+  invoiceRevenueAmount,
+  invoiceRevenueDate,
+  invoiceRevenueWhere,
+  type RevenuePeriod,
+} from "@/lib/invoice-revenue-scope";
 
 export interface BeneficiaryLine {
   proprietaireId: string;
@@ -25,7 +37,7 @@ export interface BeneficiaryLine {
   role: "PLEIN_PROPRIETAIRE" | "USUFRUITIER" | "NU_PROPRIETAIRE";
   /** Loyers encaissés (paiements imputés à ce bénéficiaire selon date d'encaissement). */
   encaisse: number;
-  /** Quittancement total (somme TTC des factures émises au profit de ce bénéficiaire). */
+  /** Quittancement de la période (TTC des factures de revenu émises, net des avoirs émis). */
   quittance: number;
   /** Solde restant dû (factures non soldées). */
   outstanding: number;
@@ -53,6 +65,7 @@ export async function buildLotRevenueBreakdown(
   from: Date,
   to: Date,
 ): Promise<LotRevenueBreakdown> {
+  const period: RevenuePeriod = { from, to };
   const [ownershipRows, invoices] = await Promise.all([
     prisma.lotOwnership.findMany({
       where: { societyId, lotId },
@@ -61,17 +74,23 @@ export async function buildLotRevenueBreakdown(
     prisma.invoice.findMany({
       where: {
         societyId,
-        invoiceType: { in: [...REPORT_REVENUE_INVOICE_TYPES] },
-        status: { in: [...REPORT_ACTIVE_INVOICE_STATUSES] },
-        issueDate: { lte: to },
         lease: { lotId },
+        OR: [
+          // Quittancement de l'exercice (périmètre revenu, avoirs compris).
+          invoiceRevenueWhere({ societyId, period }),
+          // Factures émises jusqu'à la fin de l'exercice : encaissements de la période
+          // (une facture de décembre réglée en janvier) et reste à percevoir.
+          {
+            invoiceType: { in: [...REPORT_REVENUE_INVOICE_TYPES] },
+            status: { in: [...REPORT_ACTIVE_INVOICE_STATUSES] },
+            issueDate: { lte: to },
+          },
+        ],
       },
       select: {
+        ...INVOICE_REMAINING_DUE_SELECT,
+        ...INVOICE_REVENUE_SELECT,
         id: true,
-        issueDate: true,
-        totalTTC: true,
-        isThirdPartyManaged: true,
-        expectedNetAmount: true,
         payments: { select: { amount: true, paidAt: true } },
       },
     }),
@@ -120,8 +139,16 @@ export async function buildLotRevenueBreakdown(
     }
   }
 
+  const revenueTypes: readonly string[] = REPORT_REVENUE_INVOICE_TYPES;
+  const activeStatuses: readonly string[] = REPORT_ACTIVE_INVOICE_STATUSES;
   for (const invoice of invoices) {
-    addAllocation("quittance", invoice.totalTTC, invoice.issueDate);
+    // Quittancement : seulement l'exercice (bornes incluses), net des avoirs émis.
+    const billed = invoiceRevenueAmount(invoice, period);
+    if (billed !== 0) addAllocation("quittance", billed, invoiceRevenueDate(invoice) ?? invoice.issueDate);
+
+    // Encaissements et reste dû : factures de revenu émises jusqu'à la fin de l'exercice.
+    if (!revenueTypes.includes(invoice.invoiceType) || !activeStatuses.includes(invoice.status)) continue;
+    if (new Date(invoice.issueDate) > to) continue;
 
     for (const payment of invoice.payments) {
       if (!payment.paidAt) continue;
@@ -130,12 +157,8 @@ export async function buildLotRevenueBreakdown(
       addAllocation("encaisse", payment.amount ?? 0, paidAt);
     }
 
-    const outstanding = getOutstandingAmount({
-      totalTTC: invoice.totalTTC,
-      isThirdPartyManaged: invoice.isThirdPartyManaged,
-      expectedNetAmount: invoice.expectedNetAmount,
-      payments: invoice.payments,
-    });
+    // Règle unique des impayés : paiements ET avoirs émis (lettrés ou non) déduits.
+    const outstanding = invoiceRemainingDue(invoice);
     if (outstanding > 0) {
       addAllocation("outstanding", outstanding, invoice.issueDate);
     }

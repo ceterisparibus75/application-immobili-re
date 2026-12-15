@@ -497,7 +497,7 @@ describe("getOwnerAnalytics", () => {
     expect(r.data?.grossYield).toBeNull();
   });
 
-  it("calcule les agrégats consolidés avec une société et des données", async () => {
+  it("A47 : loyer mensuel HT consolidé ramené au mois (bail trimestriel de 3 000 € → 1 000 €)", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
 
     prismaMock.society.findMany.mockResolvedValue([
@@ -534,6 +534,62 @@ describe("getOwnerAnalytics", () => {
       },
     ] as never);
     prismaMock.invoice.findMany.mockResolvedValue([] as never); // allOverdue
+    prismaMock.lease.findMany
+      .mockResolvedValueOnce([] as never) // expiringLeasesRaw
+      .mockResolvedValueOnce([
+        { societyId: "soc-1", currentRentHT: 3000, paymentFrequency: "TRIMESTRIEL", rentRevisions: [] },
+        { societyId: "soc-1", currentRentHT: 500, paymentFrequency: "MENSUEL", rentRevisions: [] },
+      ] as never); // rentLeases
+    prismaMock.charge.findMany.mockResolvedValue([
+      { amount: 500 },
+    ] as never);
+
+    const r = await getOwnerAnalytics();
+
+    expect(r.success).toBe(true);
+    expect(r.data?.totalMonthlyRentHT).toBe(1500);
+    expect(r.data?.societies[0].monthlyRentHT).toBe(1500);
+  });
+
+  it("calcule les agrégats consolidés avec une société et des données", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+
+    prismaMock.society.findMany.mockResolvedValue([
+      { id: "soc-1", name: "SCI Test", legalForm: "SCI", city: "Lyon", logoUrl: null },
+    ] as never);
+
+    // Promise.all order: building, lot, lease.groupBy(activeLeases), invoice.groupBy(monthRev),
+    //   invoice.groupBy(overdue), bankAccount, loan, invoice.findMany(allOverdue),
+    //   lease.findMany(expiring), lease.findMany(rent en vigueur), charge.findMany
+    prismaMock.building.findMany.mockResolvedValue([
+      {
+        societyId: "soc-1",
+        acquisitionPrice: 200000, acquisitionFees: 10000, acquisitionTaxes: 5000,
+        acquisitionOtherCosts: 0, worksCost: 5000,
+        additionalAcquisitions: [],
+      },
+    ] as never);
+    prismaMock.lot.findMany.mockResolvedValue([
+      { status: "OCCUPE", building: { societyId: "soc-1" } },
+      { status: "VACANT", building: { societyId: "soc-1" } },
+    ] as never);
+    (prismaMock.lease.groupBy as unknown as GroupByMock)
+      .mockResolvedValueOnce([{ societyId: "soc-1", _count: { id: 1 } }] as never); // activeLeases
+    prismaMock.bankAccount.findMany.mockResolvedValue([
+      { societyId: "soc-1", currentBalance: 5000 },
+    ] as never);
+    prismaMock.loan.findMany.mockResolvedValue([
+      {
+        societyId: "soc-1", lender: "BNP", amount: 150000, purchaseValue: null,
+        amortizationLines: [{ remainingBalance: 120000, totalPayment: 700 }],
+      },
+    ] as never);
+    const thisMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    prismaMock.invoice.findMany
+      .mockResolvedValueOnce([
+        { societyId: "soc-1", invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 900, periodStart: thisMonth, issueDate: thisMonth, creditNoteFor: null },
+      ] as never) // revenus du mois (périmètre revenu)
+      .mockResolvedValueOnce([] as never); // allOverdue
     prismaMock.lease.findMany
       .mockResolvedValueOnce([] as never) // expiringLeasesRaw
       .mockResolvedValueOnce([
@@ -1253,3 +1309,42 @@ describe("getConsolidatedBuildings — avec proprietaireId (ligne 593 TRUE branc
   });
 });
 
+
+describe("getOwnerAnalytics — revenus du mois (périmètre revenu, audit du 17/12/2026)", () => {
+  it("A46 — brouillon, facture annulée, quittance et période future exclus, avoirs déduits (1 000 € et non 2 900 €)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.society.findMany.mockResolvedValue([
+      { id: "soc-1", name: "SCI Test", legalForm: "SCI", city: "Lyon", logoUrl: null },
+    ] as never);
+    prismaMock.building.findMany.mockResolvedValue([] as never);
+    prismaMock.lot.findMany.mockResolvedValue([] as never);
+    (prismaMock.lease.groupBy as unknown as GroupByMock).mockResolvedValueOnce([] as never);
+    prismaMock.bankAccount.findMany.mockResolvedValue([] as never);
+    prismaMock.loan.findMany.mockResolvedValue([] as never);
+    const now = new Date();
+    const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const inv = (over: Record<string, unknown>) => ({
+      societyId: "soc-1", invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 0, periodStart: thisMonth, issueDate: thisMonth, creditNoteFor: null, ...over,
+    });
+    prismaMock.invoice.findMany
+      .mockResolvedValueOnce([
+        inv({ totalTTC: 1000 }),
+        inv({ totalTTC: 300, status: "BROUILLON" }),
+        inv({ totalTTC: 400, status: "ANNULEE" }),
+        inv({ totalTTC: 1200, status: "ENVOYEE", periodStart: nextMonth }),
+        inv({ totalTTC: 1000, invoiceType: "QUITTANCE" }),
+      ] as never)
+      .mockResolvedValueOnce([] as never);
+    prismaMock.lease.findMany.mockResolvedValue([] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+
+    const r = await getOwnerAnalytics();
+
+    expect(r.data?.societies[0].currentMonthRevenue).toBe(1000);
+    expect(r.data?.totalMonthRevenue).toBe(1000);
+    const where = prismaMock.invoice.findMany.mock.calls[0]![0]!.where as Record<string, unknown>;
+    expect(where.status).toEqual({ notIn: ["BROUILLON", "ANNULEE"] });
+    expect(JSON.stringify(where)).toContain('"lte"');
+  });
+});

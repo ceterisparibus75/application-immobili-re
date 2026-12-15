@@ -121,7 +121,7 @@ export default function PatrimoinePage() {
           Suivez toutes les interventions techniques sur vos immeubles : plomberie, électricité, toiture, ravalement, etc. Chaque intervention comporte un titre, une description, une date planifiée, un coût estimé et un statut d'avancement.
         </p>
         <HelpStep number={1} title="Planifier une intervention">
-          <p>Depuis la fiche immeuble, section <strong>Interventions</strong>, cliquez sur <strong>Nouvelle intervention</strong>.</p>
+          <p>Depuis la fiche immeuble, section <strong>Interventions</strong>, cliquez sur <strong>Nouvelle intervention</strong>. Le champ <strong>Lot concerné</strong> vaut <strong>Tout l&apos;immeuble</strong> par défaut ; choisissez un lot pour que l&apos;intervention entre dans la synthèse fiscale de ce lot.</p>
         </HelpStep>
         <HelpStep number={2} title="Suivre l'avancement">
           <p>Mettez à jour le statut au fur et à mesure : planifiée, en cours, terminée, annulée. Vous pouvez ajouter le coût réel une fois l'intervention terminée.</p>
@@ -134,6 +134,12 @@ export default function PatrimoinePage() {
         </p>
         <p>
           Pour chaque état des lieux, vous renseignez la date, la personne ayant réalisé la visite, et les observations pièce par pièce. Vous pouvez joindre des photos et le document PDF signé.
+        </p>
+        <p>
+          Un modèle de pièces adapté au type de bail est proposé. Tant que rien n&apos;est saisi, <strong>Appliquer le modèle</strong> remplace les pièces affichées. Une fois la saisie commencée (observation, état modifié, pièce ajoutée), deux choix s&apos;offrent à vous : <strong>Ajouter les pièces manquantes du modèle</strong>, qui conserve votre saisie, ou <strong>Remplacer par le modèle</strong>, qui demande une confirmation car la saisie est alors perdue.
+        </p>
+        <p>
+          La fiche d&apos;un état des lieux indique le locataire et le lot du jour de sa réalisation : une cession du bail ou un changement de lot principal intervenus ensuite ne la modifient pas.
         </p>
       </HelpSection>
 

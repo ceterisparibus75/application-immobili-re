@@ -1,7 +1,17 @@
 import { PDFDocument } from "pdf-lib";
 import { generateReport } from "./index";
 import { isPdfCompatibleReportType } from "./format-support";
+import { reportError } from "@/lib/non-blocking-log";
 import type { ReportResult } from "./types";
+import { addMonthsClamped, startOfMonth } from "@/lib/date-months";
+
+/** Rapport consolidé : sections réellement incluses et sections en échec (A71, 17/12/2026). */
+export type ConsolidatedReportResult = ReportResult & {
+  /** Types de rapports dont les pages figurent dans le PDF. */
+  includedTypes: string[];
+  /** Types de rapports dont la génération a échoué (absents du PDF). */
+  failedTypes: string[];
+};
 
 /** Labels pour les types de rapports */
 const REPORT_LABELS: Record<string, string> = {
@@ -40,8 +50,10 @@ export async function generateConsolidatedReport(
   societyId: string,
   reportTypes: string[],
   year?: number
-): Promise<ReportResult> {
+): Promise<ConsolidatedReportResult> {
   const mergedPdf = await PDFDocument.create();
+  const includedTypes: string[] = [];
+  const failedTypes: string[] = [];
 
   for (const type of reportTypes) {
     if (!isPdfCompatibleReportType(type)) {
@@ -62,14 +74,20 @@ export async function generateConsolidatedReport(
       for (const page of pages) {
         mergedPdf.addPage(page);
       }
+      includedTypes.push(type);
     } catch (error) {
-      console.error(`[consolidated] Erreur génération ${type}:`, error);
-      // Continue avec les autres rapports même si l'un échoue
+      // Continue avec les autres rapports ; la section en échec est signalée dans le courriel.
+      failedTypes.push(type);
+      reportError("reports/consolidated.section-failed", error, { societyId, type, year });
     }
   }
 
-  if (mergedPdf.getPageCount() === 0) {
-    throw new Error("Aucun rapport n'a pu être généré");
+  if (includedTypes.length === 0 || mergedPdf.getPageCount() === 0) {
+    throw new Error(
+      failedTypes.length > 0
+        ? `Aucune section du rapport n'a pu être générée (${failedTypes.map(getReportLabel).join(", ")})`
+        : "Aucun rapport n'a pu être généré"
+    );
   }
 
   const ds = new Date().toISOString().slice(0, 10);
@@ -79,42 +97,35 @@ export async function generateConsolidatedReport(
     buffer,
     filename: `rapport-consolide-${ds}.pdf`,
     contentType: "application/pdf",
+    includedTypes,
+    failedTypes,
   };
 }
 
+/** Nombre de mois jusqu'au prochain début de période, depuis le mois `month` (0-11). */
+function monthsToNextPeriod(frequency: string, month: number): number {
+  switch (frequency) {
+    case "TRIMESTRIEL":
+      return 3 - (month % 3); // prochain début de trimestre (jan, avr, jul, oct)
+    case "SEMESTRIEL":
+      return 6 - (month % 6); // prochain début de semestre (jan, jul)
+    case "ANNUEL":
+      return 12 - month; // 1er janvier suivant
+    case "MENSUEL":
+    default:
+      return 1;
+  }
+}
+
 /**
- * Calcule la prochaine date d'exécution selon la fréquence.
+ * Calcule la prochaine date d'exécution selon la fréquence : 1er jour de la période suivante, 8 h.
+ * A72 (17/12/2026) : calcul depuis le 1er du mois avec un ajout de mois borné
+ * (`addMonthsClamped`) — `setMonth(+1)` sur un 31/01 débordait au 03/03 puis donnait le 01/03.
  */
 export function computeNextRunAt(frequency: string, fromDate?: Date): Date {
   const now = fromDate ?? new Date();
-  const next = new Date(now);
-
-  switch (frequency) {
-    case "MENSUEL":
-      next.setMonth(next.getMonth() + 1);
-      next.setDate(1);
-      break;
-    case "TRIMESTRIEL":
-      // Prochain début de trimestre (jan, avr, jul, oct)
-      next.setMonth(next.getMonth() + 3 - (next.getMonth() % 3));
-      next.setDate(1);
-      break;
-    case "SEMESTRIEL":
-      // Prochain début de semestre (jan, jul)
-      next.setMonth(next.getMonth() + 6 - (next.getMonth() % 6));
-      next.setDate(1);
-      break;
-    case "ANNUEL":
-      next.setFullYear(next.getFullYear() + 1);
-      next.setMonth(0);
-      next.setDate(1);
-      break;
-    default:
-      next.setMonth(next.getMonth() + 1);
-      next.setDate(1);
-  }
-
-  // Envoi à 8h00 UTC
+  const next = addMonthsClamped(startOfMonth(now), monthsToNextPeriod(frequency, now.getMonth()));
+  // Envoi à 8h00 (heure du serveur, UTC en production)
   next.setHours(8, 0, 0, 0);
   return next;
 }

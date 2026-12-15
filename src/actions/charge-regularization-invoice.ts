@@ -22,7 +22,7 @@ import { formatDateFr } from "@/lib/paris-date";
 export async function generateInvoiceFromRegularization(
   societyId: string,
   regularizationId: string
-): Promise<ActionResult<{ invoiceId: string; invoiceType: "REGULARISATION_CHARGES" | "AVOIR" }>> {
+): Promise<ActionResult<{ invoiceId: string; invoiceType: "REGULARISATION_CHARGES" | "AVOIR"; alreadyExists?: boolean }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -64,28 +64,6 @@ export async function generateInvoiceFromRegularization(
     const isRefund = reg.balance < 0;
     const invoiceType = isRefund ? "AVOIR" : "REGULARISATION_CHARGES";
 
-    const existing = await prisma.invoice.findFirst({
-      where: {
-        societyId,
-        leaseId: reg.leaseId,
-        periodStart: reg.periodStart,
-        periodEnd: reg.periodEnd,
-        status: { not: "ANNULEE" },
-        OR: [
-          { invoiceType: "REGULARISATION_CHARGES" },
-          { invoiceType: "AVOIR", creditNoteForId: null, note: { startsWith: "Régularisation des charges" } },
-        ],
-      },
-    });
-    if (existing) {
-      return {
-        success: false,
-        error: existing.invoiceType === "AVOIR"
-          ? "Un avoir de régularisation existe déjà pour cette période"
-          : "Une facture de régularisation existe déjà pour cette période",
-      };
-    }
-
     // Débiteur ou bénéficiaire = titulaire(s) de la période régularisée (A89),
     // au prorata de leurs jours de titularité sur l'occupation de la période.
     // Une reprise contractuelle des soldes par le cessionnaire n'est pas
@@ -105,48 +83,85 @@ export async function generateInvoiceFromRegularization(
       }
     }
 
-    const createdIds: string[] = [];
-    for (const { share, amounts } of prepared) {
-      const holderNote = shares.length > 1 || share.tenantId !== reg.lease.tenantId
-        ? `Titulaire de la période : ${share.tenantName} (du ${formatDateFr(share.start)} au ${formatDateFr(share.end)}${shares.length > 1 ? `, ${share.days} j. sur ${shares.reduce((s, x) => s + x.days, 0)}` : ""}).`
-        : null;
-      const refundNote = isRefund
-        ? `Régularisation des charges ${reg.fiscalYear} : provisions appelées supérieures aux charges réelles, montant à rembourser au locataire ou à imputer sur sa prochaine échéance.`
-        : null;
-      const note = [refundNote, holderNote].filter(Boolean).join(" ") || null;
-
-      const invoice = await prisma.invoice.create({
-        data: {
+    // A97 (17/12/2026) : deux demandes simultanées créaient deux brouillons.
+    // Verrou de ligne sur la régularisation, puis recherche du document
+    // existant et création (un document par titulaire, A89) dans la même
+    // transaction : la seconde demande attend la première et retrouve son document.
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "ChargeRegularization" WHERE "id" = ${reg.id} FOR UPDATE`;
+      const existing = await tx.invoice.findFirst({
+        where: {
           societyId,
-          tenantId: share.tenantId,
           leaseId: reg.leaseId,
-          invoiceType,
-          status: "BROUILLON",
-          issueDate: new Date(),
-          dueDate: new Date(),
           periodStart: reg.periodStart,
           periodEnd: reg.periodEnd,
-          totalHT: amounts.totalHT,
-          totalVAT: amounts.totalVAT,
-          totalTTC: amounts.totalTTC,
-          ...(note ? { note } : {}),
-          lines: {
-            create: [
-              {
-                label,
-                quantity: 1,
-                unitPrice: amounts.totalHT,
-                vatRate: amounts.vatRate,
-                totalHT: amounts.totalHT,
-                totalVAT: amounts.totalVAT,
-                totalTTC: amounts.totalTTC,
-              },
-            ],
-          },
+          status: { not: "ANNULEE" },
+          OR: [
+            { invoiceType: "REGULARISATION_CHARGES" },
+            { invoiceType: "AVOIR", creditNoteForId: null, note: { startsWith: "Régularisation des charges" } },
+          ],
         },
+        select: { id: true, invoiceType: true },
       });
-      createdIds.push(invoice.id);
+      if (existing) return { existing };
+
+      const createdIds: string[] = [];
+      for (const { share, amounts } of prepared) {
+        const holderNote = shares.length > 1 || share.tenantId !== reg.lease.tenantId
+          ? `Titulaire de la période : ${share.tenantName} (du ${formatDateFr(share.start)} au ${formatDateFr(share.end)}${shares.length > 1 ? `, ${share.days} j. sur ${shares.reduce((s, x) => s + x.days, 0)}` : ""}).`
+          : null;
+        const refundNote = isRefund
+          ? `Régularisation des charges ${reg.fiscalYear} : provisions appelées supérieures aux charges réelles, montant à rembourser au locataire ou à imputer sur sa prochaine échéance.`
+          : null;
+        const note = [refundNote, holderNote].filter(Boolean).join(" ") || null;
+
+        const invoice = await tx.invoice.create({
+          data: {
+            societyId,
+            tenantId: share.tenantId,
+            leaseId: reg.leaseId,
+            invoiceType,
+            status: "BROUILLON",
+            issueDate: new Date(),
+            dueDate: new Date(),
+            periodStart: reg.periodStart,
+            periodEnd: reg.periodEnd,
+            totalHT: amounts.totalHT,
+            totalVAT: amounts.totalVAT,
+            totalTTC: amounts.totalTTC,
+            ...(note ? { note } : {}),
+            lines: {
+              create: [
+                {
+                  label,
+                  quantity: 1,
+                  unitPrice: amounts.totalHT,
+                  vatRate: amounts.vatRate,
+                  totalHT: amounts.totalHT,
+                  totalVAT: amounts.totalVAT,
+                  totalTTC: amounts.totalTTC,
+                },
+              ],
+            },
+          },
+        });
+        createdIds.push(invoice.id);
+      }
+      return { createdIds };
+    });
+
+    if ("existing" in outcome && outcome.existing) {
+      const existing = outcome.existing;
+      const existingType = existing.invoiceType === "AVOIR" ? "AVOIR" : "REGULARISATION_CHARGES";
+      return {
+        success: false,
+        error: existingType === "AVOIR"
+          ? "Un avoir de régularisation existe déjà pour cette période : ouverture du document existant."
+          : "Une facture de régularisation existe déjà pour cette période : ouverture du document existant.",
+        data: { invoiceId: existing.id, invoiceType: existingType, alreadyExists: true },
+      };
     }
+    const createdIds = outcome.createdIds!;
     const invoice = { id: createdIds[0]! };
     const amounts = prepared[0]!.amounts;
 

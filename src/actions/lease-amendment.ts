@@ -229,6 +229,10 @@ async function persistLeaseAmendment(
       const otherChanges = {
         ...(input.otherChanges ?? {}),
         ...lotChangesRecord(lotsToAdd, lotsToRemove),
+        // Changement de lot principal tracé par le serveur (lu par `primaryLotIdAt`, A125).
+        ...(input.newPrimaryLotId && input.newPrimaryLotId !== lease.lotId
+          ? { newPrimaryLot: input.newPrimaryLotId, previousPrimaryLot: lease.lotId }
+          : {}),
         ...(signedDocument ? { signedPdfSha256: signedDocument.sha256 } : {}),
       };
 

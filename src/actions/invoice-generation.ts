@@ -515,6 +515,12 @@ export async function generateBatchInvoices(
           alreadyIssued++;
           continue;
         }
+        // Période entièrement hors occupation (sortie programmée passée) : rien à facturer.
+        const billable = pending.filter((part) => part.prorated.occupancy.occupiedDays > 0);
+        if (billable.length === 0) {
+          skipped++;
+          continue;
+        }
 
         if (findPeriodExclusion(existingExclusions, { leaseId: lease.id, periodStart: cyclePeriodStart, periodEnd })) {
           skipped++;
@@ -525,7 +531,7 @@ export async function generateBatchInvoices(
           ? `${lease.lot.building.name} – Lot ${lease.lot.number}`
           : "Lot non précisé";
 
-        for (const part of pending) {
+        for (const part of billable) {
           const periodStart = part.periodStart;
           const partEnd = part.periodEnd;
           const { issueDate, dueDate } = computeIssueDueDate(periodStart, partEnd, lease.billingTerm);

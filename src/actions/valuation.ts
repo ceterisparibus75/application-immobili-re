@@ -104,7 +104,7 @@ export async function runAiAnalysis(
   societyId: string,
   valuationId: string,
   input: RunAiAnalysisInput
-): Promise<ActionResult<{ analysisCount: number }>> {
+): Promise<ActionResult<{ analysisCount: number; partial?: boolean; warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -143,10 +143,12 @@ export async function runAiAnalysis(
           radiusKm: 5,
           periodYears: 3,
         });
-        // Supprimer les anciens DVF puis insérer les frais
-        await prisma.comparableSale.deleteMany({ where: { valuationId, source: "DVF" } });
+        // Remplacer les DVF de CETTE évaluation seulement si la recherche a rendu des
+        // résultats : le service DVF rend [] en cas de panne, les anciens sont alors gardés.
+        // Les comparables saisis à la main (source ≠ DVF) ne sont jamais touchés.
         const toInsert = transactions.slice(0, 50);
         if (toInsert.length > 0) {
+          await prisma.comparableSale.deleteMany({ where: { valuationId, source: "DVF" } });
           await prisma.comparableSale.createMany({
             data: toInsert.map((t) => ({
               valuationId,
@@ -190,6 +192,10 @@ export async function runAiAnalysis(
 
     const results = await Promise.allSettled(promises);
     let analysisCount = 0;
+    // Analyses de CETTE campagne uniquement (audit A53) : une relance ne mélange
+    // jamais ses résultats avec ceux des campagnes précédentes de l'évaluation.
+    const campaignAnalyses: AggregatableAnalysis[] = [];
+    const failedProviders: string[] = [];
 
     for (const settled of results) {
       if (settled.status === "fulfilled") {
@@ -222,49 +228,58 @@ export async function runAiAnalysis(
             tokenCount,
           },
         });
+        campaignAnalyses.push({
+          estimatedValue: result.summary.estimatedValueMid,
+          rentalValue: result.summary.rentalValue,
+          pricePerSqm: result.summary.pricePerSqm,
+          capRate: result.summary.capitalizationRate,
+        });
         analysisCount++;
       } else {
         const reason = settled.reason instanceof Error ? settled.reason.message : String(settled.reason);
         console.error("[runAiAnalysis] Provider failed:", reason, settled.reason);
+        failedProviders.push(PROVIDER_LABELS[providerAt(providers, results.indexOf(settled))]);
       }
     }
 
-    // Mettre à jour les valeurs synthétiques si au moins une analyse a réussi
-    if (analysisCount > 0) {
-      const analyses = await prisma.aiValuationAnalysis.findMany({
-        where: { valuationId },
-        select: {
-          estimatedValue: true,
-          rentalValue: true,
-          pricePerSqm: true,
-          capRate: true,
-        },
+    const aggregate = aggregateCampaign(campaignAnalyses);
+
+    // Aucune analyse exploitable (audit A52) : l'évaluation ne reste pas « En cours »,
+    // elle repasse en brouillon (pas de statut d'échec dans ValuationStatus) et
+    // l'action renvoie une erreur ; la valeur de marché de l'immeuble est conservée.
+    if (!aggregate) {
+      await prisma.propertyValuation.update({
+        where: { id: valuationId },
+        data: { status: "DRAFT" },
       });
-
-      const values = analyses.filter((a) => a.estimatedValue != null).map((a) => a.estimatedValue!);
-      if (values.length > 0) {
-        const estimatedValueMid = values.reduce((a, b) => a + b, 0) / values.length;
-
-        await prisma.propertyValuation.update({
-          where: { id: valuationId },
-          data: {
-            status: "COMPLETED",
-            estimatedValueLow: Math.min(...values),
-            estimatedValueMid,
-            estimatedValueHigh: Math.max(...values),
-            estimatedRentalValue: average(analyses.map((a) => a.rentalValue)),
-            pricePerSqm: average(analyses.map((a) => a.pricePerSqm)),
-            capitalizationRate: average(analyses.map((a) => a.capRate)),
-          },
-        });
-
-        // Mettre à jour la valeur vénale de l'immeuble (impacte LTV et ratios financiers)
-        await prisma.building.update({
-          where: { id: valuation.buildingId },
-          data: { marketValue: estimatedValueMid },
-        });
-      }
+      await createAuditLog({
+        societyId,
+        userId: context.userId,
+        action: "CREATE",
+        entity: "AiValuationAnalysis",
+        entityId: valuationId,
+        details: { providers: parsed.data.providers, analysisCount, failedProviders },
+      });
+      revalidatePath(`/patrimoine/immeubles/${valuation.buildingId}/valorisation`);
+      return {
+        success: false,
+        error:
+          analysisCount === 0
+            ? `Aucune analyse IA n'a abouti (${failedProviders.join(" et ")} indisponible${failedProviders.length > 1 ? "s" : ""}). L'évaluation reste en brouillon et la valeur de marché de l'immeuble est inchangée. Réessayez plus tard.`
+            : "Les analyses IA n'ont fourni aucune valeur exploitable. L'évaluation reste en brouillon et la valeur de marché de l'immeuble est inchangée.",
+      };
     }
+
+    await prisma.propertyValuation.update({
+      where: { id: valuationId },
+      data: { status: "COMPLETED", ...aggregate },
+    });
+
+    // Mettre à jour la valeur vénale de l'immeuble (impacte LTV et ratios financiers)
+    await prisma.building.update({
+      where: { id: valuation.buildingId },
+      data: { marketValue: aggregate.estimatedValueMid },
+    });
 
     await createAuditLog({
       societyId,
@@ -272,7 +287,9 @@ export async function runAiAnalysis(
       action: "CREATE",
       entity: "AiValuationAnalysis",
       entityId: valuationId,
-      details: { providers: parsed.data.providers, analysisCount },
+      details: failedProviders.length > 0
+        ? { providers: parsed.data.providers, analysisCount, failedProviders }
+        : { providers: parsed.data.providers, analysisCount },
     });
 
     revalidatePath(`/patrimoine/immeubles/${valuation.buildingId}/valorisation`);
@@ -280,7 +297,11 @@ export async function runAiAnalysis(
     revalidatePath("/dashboard");
     revalidatePath("/proprietaire");
     revalidateSocietyAnalytics(societyId);
-    return { success: true, data: { analysisCount } };
+    // Succès partiel (une seule IA sur deux) : signalé à l'utilisateur
+    const warning = failedProviders.length > 0
+      ? `Évaluation partielle : ${failedProviders.join(" et ")} n'a pas répondu, résultat établi sur ${analysisCount} analyse${analysisCount > 1 ? "s" : ""}.`
+      : undefined;
+    return { success: true, data: warning ? { analysisCount, partial: true, warning } : { analysisCount } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -419,11 +440,6 @@ export async function searchComparables(
     });
     if (!valuation) return { success: false, error: "Évaluation introuvable" };
 
-    // Supprimer les anciens comparables DVF pour cette évaluation
-    await prisma.comparableSale.deleteMany({
-      where: { valuationId, source: "DVF" },
-    });
-
     const transactions = await searchDvfTransactions({
       postalCode: valuation.building.postalCode,
       city: valuation.building.city,
@@ -434,9 +450,14 @@ export async function searchComparables(
       propertyTypes: parsed.data.propertyTypes,
     });
 
-    // Insérer les résultats (max 50)
+    // Remplacer les comparables DVF de cette évaluation (max 50) seulement après une
+    // recherche fructueuse : une panne DVF (résultat vide ou erreur) garde les anciens.
+    // Les comparables saisis à la main (source ≠ DVF) ne sont jamais touchés.
     const toInsert = transactions.slice(0, 50);
     if (toInsert.length > 0) {
+      await prisma.comparableSale.deleteMany({
+        where: { valuationId, source: "DVF" },
+      });
       await prisma.comparableSale.createMany({
         data: toInsert.map((t) => ({
           valuationId,
@@ -568,8 +589,12 @@ export async function batchCreatePropertyValuations(
           data: { buildingId, societyId, createdBy: context.userId, status: "DRAFT" },
         });
 
-        // Lancer l'analyse IA automatiquement
-        await runAiAnalysis(societyId, valuation.id, { providers: ["CLAUDE", "OPENAI"] });
+        // Lancer l'analyse IA automatiquement ; un échec (aucune IA) est compté (A52)
+        const analysis = await runAiAnalysis(societyId, valuation.id, { providers: ["CLAUDE", "OPENAI"] });
+        if (!analysis.success) {
+          errors.push(`${building.name} : ${analysis.error ?? "analyse IA en échec"}`);
+          continue;
+        }
         created++;
       } catch (err) {
         console.error(`[batchValuation] ${buildingId}:`, err);
@@ -660,6 +685,38 @@ export async function deleteValuation(
 // Helpers
 // ============================================================
 
+const PROVIDER_LABELS: Record<"CLAUDE" | "OPENAI", string> = { CLAUDE: "Claude", OPENAI: "OpenAI" };
+
+/** Fournisseur de la i-ème promesse lancée (ordre : Claude puis OpenAI, s'ils sont demandés). */
+function providerAt(providers: readonly string[], index: number): "CLAUDE" | "OPENAI" {
+  const launched = (["CLAUDE", "OPENAI"] as const).filter((p) => providers.includes(p));
+  return launched[index] ?? "CLAUDE";
+}
+
+type AggregatableAnalysis = {
+  estimatedValue: number | null;
+  rentalValue: number | null;
+  pricePerSqm: number | null;
+  capRate: number | null;
+};
+
+/**
+ * Valeurs synthétiques d'une campagne d'analyses (fourchette basse/haute,
+ * moyenne). `null` si aucune analyse ne fournit de valeur vénale.
+ */
+function aggregateCampaign(analyses: AggregatableAnalysis[]) {
+  const values = analyses.filter((a) => a.estimatedValue != null).map((a) => a.estimatedValue!);
+  if (values.length === 0) return null;
+  return {
+    estimatedValueLow: Math.min(...values),
+    estimatedValueMid: values.reduce((a, b) => a + b, 0) / values.length,
+    estimatedValueHigh: Math.max(...values),
+    estimatedRentalValue: average(analyses.map((a) => a.rentalValue)),
+    pricePerSqm: average(analyses.map((a) => a.pricePerSqm)),
+    capitalizationRate: average(analyses.map((a) => a.capRate)),
+  };
+}
+
 function average(values: (number | null)[]): number | null {
   const valid = values.filter((v): v is number => v != null);
   if (valid.length === 0) return null;
@@ -669,8 +726,30 @@ function average(values: (number | null)[]): number | null {
 // ============================================================
 // Relancer les évaluations IA pour tous les immeubles
 // ============================================================
+//
+// Réservé au super-administrateur. Ne supprime RIEN (audit A51, 17/12/2026) :
+// chaque immeuble reçoit une NOUVELLE évaluation ; les évaluations antérieures,
+// leurs analyses IA, rapports d'experts, comparables et rapports consolidés
+// restent intacts (historique). La valeur de marché de l'immeuble n'est mise à
+// jour qu'après le succès de sa nouvelle évaluation ; en cas d'échec, elle est
+// conservée et l'évaluation créée reste en brouillon (DRAFT), comptée en échec.
 
-export async function rerunAllValuations(): Promise<ActionResult<{ created: number; errors: string[] }>> {
+export type RerunAllValuationsResult = {
+  /** Immeubles dont la nouvelle évaluation a abouti (valeur de marché mise à jour). */
+  created: number;
+  /** Immeubles en échec (valeur de marché conservée). */
+  failed: number;
+  /** Détail des échecs : « Nom de l'immeuble : raison ». */
+  errors: string[];
+  /** Bilan lisible : « 3 biens réévalués, 2 en échec : … ». */
+  message: string;
+};
+
+function pluralBiens(n: number): string {
+  return `${n} bien${n > 1 ? "s" : ""}`;
+}
+
+export async function rerunAllValuations(): Promise<ActionResult<RerunAllValuationsResult>> {
   try {
     const context = await requireAuthenticatedActionContext();
 
@@ -683,18 +762,7 @@ export async function rerunAllValuations(): Promise<ActionResult<{ created: numb
     });
     const societyIds = userSocieties.map((us) => us.societyId);
 
-    // 2. Supprimer toutes les évaluations existantes (cascade supprime analyses, comparables, rapports)
-    await prisma.propertyValuation.deleteMany({
-      where: { societyId: { in: societyIds } },
-    });
-
-    // Réinitialiser la valeur de marché sur les immeubles
-    await prisma.building.updateMany({
-      where: { societyId: { in: societyIds } },
-      data: { marketValue: null },
-    });
-
-    // 3. Récupérer tous les immeubles
+    // 2. Récupérer tous les immeubles (aucune suppression, aucune remise à zéro)
     const buildings = await prisma.building.findMany({
       where: { societyId: { in: societyIds } },
       select: { id: true, societyId: true, name: true },
@@ -703,8 +771,9 @@ export async function rerunAllValuations(): Promise<ActionResult<{ created: numb
     let created = 0;
     const errors: string[] = [];
 
-    // 4. Pour chaque immeuble, créer une évaluation + lancer l'analyse IA
+    // 3. Pour chaque immeuble, créer une NOUVELLE évaluation + lancer l'analyse IA
     for (const building of buildings) {
+      let valuationId: string | null = null;
       try {
         const valuation = await prisma.propertyValuation.create({
           data: {
@@ -714,8 +783,9 @@ export async function rerunAllValuations(): Promise<ActionResult<{ created: numb
             status: "IN_PROGRESS",
           },
         });
+        valuationId = valuation.id;
 
-        // Recherche DVF
+        // Recherche DVF (non bloquante) : comparables rattachés à la nouvelle évaluation
         try {
           const buildingFull = await prisma.building.findFirst({
             where: { id: building.id },
@@ -734,14 +804,24 @@ export async function rerunAllValuations(): Promise<ActionResult<{ created: numb
               await prisma.comparableSale.createMany({
                 data: toInsert.map((t) => ({
                   valuationId: valuation.id,
-                  ...t,
                   source: "DVF",
+                  sourceReference: t.id,
+                  address: t.address,
+                  city: t.city,
+                  postalCode: t.postalCode,
+                  saleDate: new Date(t.saleDate),
+                  salePrice: t.salePrice,
+                  builtArea: t.builtArea,
+                  landArea: t.landArea,
+                  pricePerSqm: t.pricePerSqm,
+                  propertyType: t.propertyType,
+                  distanceKm: t.distanceKm,
                 })),
               });
             }
           }
-        } catch {
-          // DVF non bloquant
+        } catch (error) {
+          console.error("[rerunAllValuations] Recherche DVF échouée (non bloquante) :", error);
         }
 
         // Collecter les données et lancer les analyses
@@ -752,7 +832,9 @@ export async function rerunAllValuations(): Promise<ActionResult<{ created: numb
         ];
 
         const results = await Promise.allSettled(promises);
-        const analyses: { estimatedValue: number | null; rentalValue: number | null; pricePerSqm: number | null; capRate: number | null }[] = [];
+        // Seules les analyses de CETTE campagne sont agrégées (jamais l'historique)
+        const analyses: AggregatableAnalysis[] = [];
+        const providerErrors: string[] = [];
 
         for (const settled of results) {
           if (settled.status === "fulfilled") {
@@ -789,47 +871,61 @@ export async function rerunAllValuations(): Promise<ActionResult<{ created: numb
               pricePerSqm: result.summary.pricePerSqm,
               capRate: result.summary.capitalizationRate,
             });
+          } else {
+            const reason = settled.reason instanceof Error ? settled.reason.message : String(settled.reason);
+            console.error("[rerunAllValuations] Fournisseur IA en échec :", reason);
+            providerErrors.push(reason);
           }
         }
 
         // Agréger les résultats
-        const values = analyses.filter((a) => a.estimatedValue != null).map((a) => a.estimatedValue!);
-        if (values.length > 0) {
-          const estimatedValueMid = values.reduce((a, b) => a + b, 0) / values.length;
+        const aggregate = aggregateCampaign(analyses);
+        if (aggregate) {
           await prisma.propertyValuation.update({
             where: { id: valuation.id },
-            data: {
-              status: "COMPLETED",
-              estimatedValueLow: Math.min(...values),
-              estimatedValueMid,
-              estimatedValueHigh: Math.max(...values),
-              estimatedRentalValue: average(analyses.map((a) => a.rentalValue)),
-              pricePerSqm: average(analyses.map((a) => a.pricePerSqm)),
-              capitalizationRate: average(analyses.map((a) => a.capRate)),
-            },
+            data: { status: "COMPLETED", ...aggregate },
           });
+          // Valeur de marché mise à jour seulement après le succès de la nouvelle évaluation
           await prisma.building.update({
             where: { id: building.id },
-            data: { marketValue: estimatedValueMid },
+            data: { marketValue: aggregate.estimatedValueMid },
           });
+          created++;
         } else {
           await prisma.propertyValuation.update({
             where: { id: valuation.id },
             data: { status: "DRAFT" },
           });
+          errors.push(
+            `${building.name} : aucune analyse IA n'a abouti${providerErrors.length > 0 ? ` (${providerErrors.join(" ; ")})` : ""}, valeur de marché conservée`
+          );
         }
-
-        created++;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        errors.push(`${building.name}: ${msg}`);
+        console.error(`[rerunAllValuations] ${building.id}:`, err);
+        // Une évaluation créée mais interrompue ne doit pas rester « En cours »
+        if (valuationId) {
+          await prisma.propertyValuation
+            .update({ where: { id: valuationId }, data: { status: "DRAFT" } })
+            .catch(() => undefined);
+        }
+        errors.push(`${building.name} : ${msg}, valeur de marché conservée`);
       }
     }
+
+    const failed = errors.length;
+    const message =
+      `${pluralBiens(created)} réévalué${created > 1 ? "s" : ""}` +
+      (failed > 0 ? `, ${failed} en échec : ${errors.join(" ; ")}` : "");
 
     revalidatePath("/proprietaire");
     revalidatePath("/patrimoine/immeubles");
     societyIds.forEach(revalidateSocietyAnalytics);
-    return { success: true, data: { created, errors } };
+
+    if (created === 0 && failed > 0) {
+      return { success: false, error: message, data: { created, failed, errors, message } };
+    }
+    return { success: true, data: { created, failed, errors, message } };
   } catch (error) {
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[rerunAllValuations]", error);

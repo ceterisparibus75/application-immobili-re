@@ -235,7 +235,8 @@ export type ChargeProvisionInForceLike = {
   monthlyAmount: number;
   vatRate: number;
   label: string;
-  startDate: Date;
+  /** Date d'effet ; absente ou illisible = pas de borne (données anciennes). */
+  startDate?: Date | null;
   endDate?: Date | null;
 };
 
@@ -342,4 +343,59 @@ export function leaseStateAt(lease: LeaseStateSource, date: Date): LeaseStateAt 
     ),
     provisions: (lease.chargeProvisions ?? []).filter((p) => provisionInForceOn(p, date)),
   };
+}
+
+// ─── Lecture pour les états des lieux (A125, fusion du 16/12/2026) ───────────
+//
+// Titulaire et lot principal d'un bail à la date d'un état des lieux, repris
+// de `inspection-lease-state.ts` (chantier travaux-edl), qui réexporte
+// désormais ces fonctions. Lot principal : avenants `AVENANT_LOT` dont
+// `otherChanges` porte `newPrimaryLot` / `previousPrimaryLot` (écran des lots,
+// et serveur depuis la fusion), défaits du plus récent au plus ancien.
+// Particularité de l'état des lieux : un état des lieux d'entrée antérieur à
+// la prise d'effet retient le premier titulaire.
+
+export type HolderPeriod<T> = { startDate: Date; endDate: Date | null; tenant: T };
+
+/** Titulaire du bail à la date `at` (repli : titulaire actuel ; avant le premier titulaire : celui-ci). */
+export function holderAt<T>(periods: readonly HolderPeriod<T>[], at: Date, current: T): T {
+  const time = at.getTime();
+  const match = periods.find(
+    (p) => p.startDate.getTime() <= time && (p.endDate === null || time < p.endDate.getTime())
+  );
+  if (match) return match.tenant;
+  const sorted = [...periods].sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
+  // État des lieux d'entrée réalisé avant la prise d'effet : premier titulaire.
+  if (sorted[0] && time < sorted[0].startDate.getTime()) return sorted[0].tenant;
+  return current;
+}
+
+export type LotAmendment = { effectiveDate: Date; createdAt?: Date | null; otherChanges: unknown };
+
+function lotChange(otherChanges: unknown): { next?: string; previous?: string } {
+  if (!otherChanges || typeof otherChanges !== "object") return {};
+  const o = otherChanges as Record<string, unknown>;
+  return {
+    next: typeof o.newPrimaryLot === "string" ? o.newPrimaryLot : undefined,
+    previous: typeof o.previousPrimaryLot === "string" ? o.previousPrimaryLot : undefined,
+  };
+}
+
+/** Lot principal du bail à la date `at`, à partir du lot actuel et des avenants de lot. */
+export function primaryLotIdAt(currentLotId: string, amendments: readonly LotAmendment[], at: Date): string {
+  const time = at.getTime();
+  const changes = amendments
+    .filter((a) => lotChange(a.otherChanges).next)
+    .sort(
+      (a, b) =>
+        b.effectiveDate.getTime() - a.effectiveDate.getTime() ||
+        (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
+    );
+  let lotId = currentLotId;
+  for (const a of changes) {
+    if (a.effectiveDate.getTime() <= time) break;
+    const { previous } = lotChange(a.otherChanges);
+    if (previous) lotId = previous;
+  }
+  return lotId;
 }

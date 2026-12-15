@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -277,7 +278,7 @@ export async function generateOpeningEntries(
         label: `À-nouveaux ${target.year}`,
         reference,
         status: "BROUILLON",
-        lines: { create: openingLines },
+        lines: { create: balancedLines(openingLines) },
       },
       select: { id: true },
     });

@@ -48,7 +48,7 @@ import { generateSuiviTravaux } from "./suivi-travaux";
 const SOCIETY_ID = "society-1";
 
 function makeMaintenance(overrides: Record<string, unknown> = {}) {
-  return {
+  const m = {
     id: "maint-1",
     title: "Remplacement chaudière",
     description: "Chaudière HS depuis 2 semaines",
@@ -59,7 +59,9 @@ function makeMaintenance(overrides: Record<string, unknown> = {}) {
     createdAt: new Date("2025-03-01"),
     building: { name: "Immeuble A" },
     ...overrides,
-  };
+  } as Record<string, unknown> & { building: { name: string } };
+  // Identifiant d'immeuble déduit du nom quand le test ne le précise pas.
+  return { buildingId: `building-${m.building.name}`, ...m };
 }
 
 describe("generateSuiviTravaux", () => {

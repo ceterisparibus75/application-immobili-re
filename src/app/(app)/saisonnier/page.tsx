@@ -13,6 +13,12 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { calendarYearDateRange } from "@/lib/accounting-dates";
+import {
+  computeSeasonalYearStats,
+  currentSeasonalYear,
+  INACTIVE_SEASONAL_BOOKING_STATUSES,
+} from "@/lib/seasonal-stats";
 
 const PROPERTY_TYPE_LABELS: Record<string, string> = {
   APARTMENT: "Appartement",
@@ -32,13 +38,17 @@ export default async function SaisonnierPage() {
   const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/");
 
+  // Réservations actives dont le départ tombe dans l'année en cours ou après :
+  // les prochaines arrivées peuvent tomber l'année suivante. Les indicateurs
+  // annuels, eux, ne comptent que les nuitées de l'année civile (A114).
+  const year = currentSeasonalYear();
   const properties = await prisma.seasonalProperty.findMany({
     where: { societyId },
     include: {
       bookings: {
         where: {
-          status: { notIn: ["CANCELLED", "NO_SHOW"] },
-          checkOut: { gte: new Date(new Date().getFullYear(), 0, 1) },
+          status: { notIn: [...INACTIVE_SEASONAL_BOOKING_STATUSES] },
+          checkOut: { gt: calendarYearDateRange(year).gte },
         },
         select: { id: true, totalPrice: true, netRevenue: true, nights: true, checkIn: true, checkOut: true, status: true },
       },
@@ -51,15 +61,14 @@ export default async function SaisonnierPage() {
     orderBy: { name: "asc" },
   });
 
-  // Calculate stats
-  const totalRevenue = properties.reduce(
-    (s, p) => s + p.bookings.reduce((bs, b) => bs + b.netRevenue, 0),
-    0
+  // Indicateurs de l'année civile [1er janvier, 1er janvier suivant[ : une
+  // réservation à cheval sur deux années compte au prorata de ses nuitées.
+  const yearStats = computeSeasonalYearStats(
+    properties.flatMap((p) => p.bookings),
+    year
   );
-  const totalNights = properties.reduce(
-    (s, p) => s + p.bookings.reduce((bs, b) => bs + b.nights, 0),
-    0
-  );
+  const totalRevenue = yearStats.netRevenue;
+  const totalNights = yearStats.nights;
   const activeBookings = properties.reduce(
     (s, p) => s + p.bookings.filter((b) => b.status === "CONFIRMED" || b.status === "CHECKED_IN").length,
     0
@@ -188,9 +197,10 @@ export default async function SaisonnierPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {properties.map((prop) => {
-            const yearRevenue = prop.bookings.reduce((s, b) => s + b.netRevenue, 0);
-            const yearNights = prop.bookings.reduce((s, b) => s + b.nights, 0);
-            const occupancyRate = Math.round((yearNights / 365) * 100);
+            const propertyYearStats = computeSeasonalYearStats(prop.bookings, year);
+            const yearRevenue = propertyYearStats.netRevenue;
+            const yearNights = propertyYearStats.nights;
+            const occupancyRate = propertyYearStats.occupancyRate;
             const basePrice = prop.pricing[0]?.pricePerNight;
             const currentBooking = prop.bookings.find(
               (b) => (b.status === "CONFIRMED" || b.status === "CHECKED_IN") &&

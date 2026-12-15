@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines, JournalBalanceError } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { bankReconciliationSchema, type BankReconciliationInput } from "@/validations/bank";
@@ -10,6 +11,7 @@ import {
   requireOpenFiscalYearIdForDate,
 } from "@/lib/accounting-period";
 import { revalidatePath } from "next/cache";
+import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { ActionResult } from "@/actions/society";
 import type { InvoiceStatus } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
@@ -26,10 +28,17 @@ import {
   findOwnPaymentJournalEntry,
   resolvePaymentReconciliationJournalEntry,
   isLoanLineFullyPaidAfterMatch,
+  RECONCILIATION_PAYMENT_NOTE,
   roundCents,
   tenantDisplayName,
   upsertAccountingAccount,
 } from "@/actions/bank-reconciliation-shared";
+import {
+  bankTransactionConsumed,
+  lockBankTransaction,
+  lockInvoices,
+  PaymentConflictError,
+} from "@/lib/payment-locks";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -222,6 +231,8 @@ export async function autoReconcile(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[autoReconcile]", error);
     return { success: false, error: "Erreur lors du rapprochement automatique" };
   }
@@ -279,6 +290,13 @@ export async function manualReconcile(
     }
 
     await prisma.$transaction(async (tx) => {
+      // Verrou + reste relu sous verrou (anomalies A03/A05, 17/12/2026).
+      const locked = await lockBankTransaction(tx, parsed.data.transactionId);
+      if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
+      const consumed = await bankTransactionConsumed(tx, parsed.data.transactionId);
+      if (consumed + payment.amount > locked.amount + 0.01) {
+        throw new PaymentConflictError("Cette transaction a déjà été affectée entre-temps : rechargez la page.");
+      }
       await tx.bankReconciliation.create({
         data: {
           transactionId: parsed.data.transactionId,
@@ -337,6 +355,8 @@ export async function manualReconcile(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     if (error instanceof BankEntryConflictError) return { success: false, error: error.message };
     console.error("[manualReconcile]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
@@ -372,6 +392,7 @@ export async function unreconcile(
           select: {
             id: true,
             createdAt: true,
+            notes: true,
             invoice: {
               select: {
                 id: true,
@@ -393,19 +414,22 @@ export async function unreconcile(
     if (!reconciliation) return { success: false, error: "Rapprochement introuvable" };
 
     // Paiement créé par le rapprochement lui-même (« Rapprocher avec une
-    // facture » / ventilation) : il n'a pas d'écriture client propre
-    // (payment:<id>) et a été créé en même temps que le lien. L'annulation
-    // doit alors le supprimer, sinon la facture reste considérée comme payée.
-    // Un paiement saisi à la main puis rapproché est conservé.
+    // facture » / ventilation) : l'annulation le supprime, sinon la facture
+    // resterait considérée comme payée. L'origine est EXPLICITE (anomalie A09,
+    // 17/12/2026) : marqueur RECONCILIATION_PAYMENT_NOTE posé à la création,
+    // jamais déduite d'un écart de temps (un paiement carte rapproché une
+    // minute après sa création était supprimé). Sans marqueur (paiement carte,
+    // chèque, saisie manuelle, paiement historique), le paiement est seulement
+    // détaché de la transaction.
     const payment = reconciliation.payment;
     const ownPaymentEntry = await prisma.journalEntry.findFirst({
       where: { societyId, reference: `payment:${payment.id}` },
       select: { id: true },
     });
-    const createdWithReconciliation =
-      Math.abs(payment.createdAt.getTime() - reconciliation.createdAt.getTime()) < 120_000;
     const deleteAutoPayment =
-      !ownPaymentEntry && createdWithReconciliation && payment.reconciliations.length <= 1;
+      !ownPaymentEntry
+      && payment.notes === RECONCILIATION_PAYMENT_NOTE
+      && payment.reconciliations.length <= 1;
 
     const linkedJournalEntry = reconciliation.transaction.journalEntry;
     // Écriture propre du paiement rattachée à la transaction (paiement saisi à
@@ -426,11 +450,11 @@ export async function unreconcile(
       }
     }
 
-    // S'il reste d'autres réconciliations sur la transaction (cas ventilé),
-    // on ne supprime que ce lien et on garde la transaction rapprochée.
-    const hasOtherReconciliations = reconciliation.transaction.reconciliations.length > 1;
-
     await prisma.$transaction(async (tx) => {
+      const locked = await lockBankTransaction(tx, reconciliation.transactionId);
+      if ((locked.journalEntryId ?? null) !== (reconciliation.transaction.journalEntryId ?? null)) {
+        throw new PaymentConflictError("La transaction a été modifiée entre-temps : rechargez la page.");
+      }
       await tx.bankReconciliation.delete({ where: { id: reconciliationId } });
       if (deleteAutoPayment) {
         await tx.payment.delete({ where: { id: payment.id } });
@@ -464,15 +488,42 @@ export async function unreconcile(
         });
       }
 
-      if (!hasOtherReconciliations) {
+      // Statut recalculé d'après ce qui reste affecté (anomalie A10,
+      // 17/12/2026) : un virement ventilé dont on retire une affectation n'est
+      // plus « intégralement rapproché » et revient dans la file à traiter. Les
+      // trop-perçus explicites (reprises BANK_RECONCILIATION) sont retirés avec
+      // la clôture : ils seront recalculés à la prochaine clôture.
+      const [reconciledLeft, adjustmentsLeft] = await Promise.all([
+        tx.bankReconciliation.aggregate({
+          where: { transactionId: reconciliation.transactionId },
+          _sum: { amount: true },
+        }),
+        tx.tenantBalanceAdjustment.findMany({
+          where: {
+            reconciledBankTransactionId: reconciliation.transactionId,
+            isReconciled: true,
+            source: { not: "BANK_RECONCILIATION" },
+          },
+          select: { amount: true },
+        }),
+      ]);
+      const stillAllocated = roundCents(
+        Number(reconciledLeft?._sum?.amount ?? 0)
+          + (adjustmentsLeft ?? []).reduce((sum, a) => sum + Math.abs(Number(a.amount)), 0),
+      );
+      const stillFull = stillAllocated >= Math.abs(locked.amount) - 0.01;
+
+      if (!stillFull || linkedIsOwnPaymentEntry) {
         await tx.bankTransaction.update({
           where: { id: reconciliation.transactionId },
           data: { isReconciled: false, journalEntryId: null },
         });
-        if (reconciliation.transaction.journalEntryId && !linkedIsOwnPaymentEntry) {
-          await tx.journalEntry.delete({ where: { id: reconciliation.transaction.journalEntryId } });
+        if (locked.journalEntryId && !linkedIsOwnPaymentEntry) {
+          // Filet A118 : une dotation d'amortissement liée ne reste jamais « POSTED » sans écriture.
+          await releaseDepreciationLinesForEntries(tx, [locked.journalEntryId]);
+          await tx.journalEntry.delete({ where: { id: locked.journalEntryId } });
         }
-        // Si la suppression annule un trop-perçu, ré-ouvrir l'éventuel ajustement
+        // Si la suppression annule un trop-perçu, retirer l'éventuel ajustement
         await tx.tenantBalanceAdjustment.deleteMany({
           where: {
             reconciledBankTransactionId: reconciliation.transactionId,
@@ -508,6 +559,8 @@ export async function unreconcile(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[unreconcile]", error);
     return { success: false, error: "Erreur lors de l'annulation" };
   }
@@ -595,6 +648,8 @@ export async function generateJournalEntry(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[generateJournalEntry]", error);
     return { success: false, error: "Erreur lors de la génération de l'écriture" };
   }
@@ -674,6 +729,8 @@ export async function generateMissingBankJournalEntries(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[generateMissingBankJournalEntries]", error);
     return { success: false, error: "Erreur lors de la génération des écritures BQUE manquantes" };
   }
@@ -759,7 +816,7 @@ export async function reconcileWithSupplierInvoice(
             reference: transaction.reference ?? undefined,
             status: "BROUILLON",
             lines: {
-              create: [
+              create: balancedLines([
                 {
                   accountId: compte401.id,
                   debit: amount,
@@ -772,7 +829,7 @@ export async function reconcileWithSupplierInvoice(
                   credit: amount,
                   label: transaction.label,
                 },
-              ],
+              ]),
             },
           },
         });
@@ -827,6 +884,8 @@ export async function reconcileWithSupplierInvoice(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithSupplierInvoice]", error);
     return { success: false, error: "Erreur lors du rapprochement fournisseur" };
   }
@@ -881,9 +940,25 @@ export async function reconcileWithBalanceAdjustment(
         error: `Solde restant de la transaction (${txRemaining.toFixed(2)} €) insuffisant pour cette reprise (${adjustment.amount.toFixed(2)} €).`,
       };
     }
-    const fullyConsumesTx = adjustment.amount >= txRemaining - 0.01;
-
     await prisma.$transaction(async (tx) => {
+      // Verrou de la transaction, reste disponible relu sous verrou
+      // (anomalies A03/A05, 17/12/2026) : rapprochements de factures et autres
+      // reprises enregistrés entre-temps sont pris en compte.
+      const locked = await lockBankTransaction(tx, transactionId);
+      if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
+      const stillOpen = await tx.tenantBalanceAdjustment.findFirst({
+        where: { id: adjustmentId, societyId, isReconciled: false },
+        select: { id: true },
+      });
+      if (!stillOpen) throw new PaymentConflictError("Reprise de solde introuvable ou déjà rapprochée");
+      const consumed = await bankTransactionConsumed(tx, transactionId, { excludeAdjustmentId: adjustmentId });
+      const remainingLocked = roundCents(locked.amount - consumed);
+      if (remainingLocked < adjustment.amount - 0.01) {
+        throw new PaymentConflictError(
+          `Solde restant de la transaction (${remainingLocked.toFixed(2)} €) insuffisant pour cette reprise (${adjustment.amount.toFixed(2)} €).`,
+        );
+      }
+      const fullyConsumesTx = adjustment.amount >= remainingLocked - 0.01;
       // Le journal BQUE n'est créé que si la transaction est entièrement
       // consommée (sinon on aurait plusieurs écritures partielles pour la
       // même tx, cf. reconcileWithInvoice).
@@ -917,10 +992,10 @@ export async function reconcileWithBalanceAdjustment(
             label: `${adjustment.label} - ${name}`,
             reference: transaction.reference ?? undefined,
             lines: {
-              create: [
+              create: balancedLines([
                 { accountId: compte512.id, debit: amount, credit: 0, label: transaction.label },
                 { accountId: compte411.id, debit: 0, credit: amount, label: name },
-              ],
+              ]),
             },
           },
         });
@@ -964,6 +1039,8 @@ export async function reconcileWithBalanceAdjustment(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithBalanceAdjustment]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
   }
@@ -1046,6 +1123,8 @@ export async function reconcileWithJournalEntry(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithJournalEntry]", error);
     return { success: false, error: "Erreur lors du rapprochement avec l'écriture BQUE" };
   }
@@ -1064,7 +1143,10 @@ export async function reconcileWithInvoice(
     const [transaction, invoice, paidAgg] = await Promise.all([
       prisma.bankTransaction.findFirst({
         where: { id: transactionId, bankAccount: { societyId }, isReconciled: false },
-        include: { reconciliations: { select: { amount: true } } },
+        include: {
+          reconciliations: { select: { amount: true } },
+          bankAccount: { select: { id: true, bankName: true, accountName: true } },
+        },
       }),
       prisma.invoice.findFirst({ where: { id: invoiceId, societyId }, include: { creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes } }),
       prisma.payment.aggregate({ where: { invoiceId, invoice: { societyId } }, _sum: { amount: true } }),
@@ -1078,27 +1160,50 @@ export async function reconcileWithInvoice(
     }
 
     const paidSoFar = paidAgg._sum.amount ?? 0;
-    // Montant attendu net des avoirs émis rattachés (règle unique, src/lib/invoice-unpaid.ts).
-    const targetAmount = (invoice.isThirdPartyManaged && invoice.expectedNetAmount
+    // Contrôle rapide avant verrou (refait sous verrou ci-dessous).
+    const targetAmountBeforeLock = (invoice.isThirdPartyManaged && invoice.expectedNetAmount
       ? invoice.expectedNetAmount
       : invoice.totalTTC) - invoiceCreditedAmount(invoice);
-    const invoiceUnpaid = Math.max(0, targetAmount - paidSoFar);
-    if (invoiceUnpaid <= 0.01) {
+    if (Math.max(0, targetAmountBeforeLock - paidSoFar) <= 0.01) {
       return { success: false, error: "Cette facture est déjà soldée" };
     }
-    // Reste à allouer sur la transaction (peut être < transaction.amount si déjà ventilée).
+    // Reste à allouer sur la transaction (peut être < transaction.amount si déjà
+    // ventilée) : rapprochements ET reprises de solde déjà soldées par ce
+    // virement (anomalie A05 — une reprise de 400 € rapprochée consomme 400 €).
     const alreadyAllocatedOnTx = (transaction.reconciliations ?? []).reduce((s, r) => s + r.amount, 0);
-    const txRemaining = round2(transaction.amount - alreadyAllocatedOnTx);
-    if (txRemaining <= 0.01) {
+    const txRemainingBeforeLock = round2(transaction.amount - alreadyAllocatedOnTx);
+    if (txRemainingBeforeLock <= 0.01) {
       return { success: false, error: "Cette transaction est déjà entièrement ventilée" };
     }
-    // On ne surpaye jamais la facture, on n'alloue jamais plus que ce qu'il reste sur la tx.
-    const allocAmount = round2(Math.min(txRemaining, invoiceUnpaid));
-    const newInvoiceTotalPaid = paidSoFar + allocAmount;
-    const newStatus = newInvoiceTotalPaid >= targetAmount - 0.01 ? "PAYE" : "PARTIELLEMENT_PAYE";
-    const fullyConsumesTx = allocAmount >= txRemaining - 0.01;
 
-    await prisma.$transaction(async (tx) => {
+    // Verrou de la transaction puis de la facture, reste disponible et reste dû
+    // relus sous verrou (anomalies A03/A05, 17/12/2026).
+    const { newStatus } = await prisma.$transaction(async (tx) => {
+      const locked = await lockBankTransaction(tx, transactionId);
+      if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
+      await lockInvoices(tx, [invoiceId]);
+      const consumed = await bankTransactionConsumed(tx, transactionId);
+      const txRemaining = round2(locked.amount - consumed);
+      if (txRemaining <= 0.01) throw new PaymentConflictError("Cette transaction est déjà entièrement ventilée");
+      const fresh = await tx.invoice.findFirst({
+        where: { id: invoiceId, societyId },
+        select: { ...INVOICE_REMAINING_DUE_SELECT, invoiceType: true, status: true },
+      });
+      if (!fresh) throw new PaymentConflictError("Facture introuvable");
+      const freshError = nonReconcilableInvoiceError(fresh);
+      if (freshError) throw new PaymentConflictError(freshError);
+      const paidSoFar = (fresh.payments ?? []).reduce((sum, p) => sum + (p.amount ?? 0), 0);
+      // Montant attendu net des avoirs émis rattachés (règle unique, src/lib/invoice-unpaid.ts).
+      const targetAmount = (fresh.isThirdPartyManaged && fresh.expectedNetAmount
+        ? fresh.expectedNetAmount
+        : fresh.totalTTC) - invoiceCreditedAmount(fresh);
+      const invoiceUnpaid = Math.max(0, targetAmount - paidSoFar);
+      if (invoiceUnpaid <= 0.01) throw new PaymentConflictError("Cette facture est déjà soldée");
+      // On ne surpaye jamais la facture, on n'alloue jamais plus que ce qu'il reste sur la tx.
+      const allocAmount = round2(Math.min(txRemaining, invoiceUnpaid));
+      const status = paidSoFar + allocAmount >= targetAmount - 0.01 ? "PAYE" : "PARTIELLEMENT_PAYE";
+      const fullyConsumesTx = allocAmount >= txRemaining - 0.01;
+
       const payment = await tx.payment.create({
         data: {
           invoiceId,
@@ -1106,10 +1211,11 @@ export async function reconcileWithInvoice(
           paidAt: transaction.transactionDate,
           method: "virement",
           reference: transaction.reference ?? undefined,
+          notes: RECONCILIATION_PAYMENT_NOTE,
           isReconciled: true,
         },
       });
-      await tx.invoice.update({ where: { id: invoiceId }, data: { status: newStatus } });
+      await tx.invoice.update({ where: { id: invoiceId }, data: { status } });
       await tx.bankReconciliation.create({
         data: {
           transactionId,
@@ -1123,7 +1229,7 @@ export async function reconcileWithInvoice(
       // Journal BQUE : créé uniquement quand la tx est totalement ventilée
       // (sinon on aurait une écriture partielle puis une autre — pas propre).
       if (fullyConsumesTx) {
-        const journalEntryId = await createBankJournalEntryForTransaction(
+        const journalEntryId = locked.journalEntryId ?? await createBankJournalEntryForTransaction(
           tx,
           societyId,
           {
@@ -1137,6 +1243,7 @@ export async function reconcileWithInvoice(
           data: { isReconciled: true, journalEntryId },
         });
       }
+      return { newStatus: status };
     });
 
     await createAuditLog({
@@ -1170,6 +1277,8 @@ export async function reconcileWithInvoice(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithInvoice]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
   }
@@ -1290,7 +1399,7 @@ export async function reconcileWithLoanLine(
               label: transaction.label,
               reference: transaction.reference ?? undefined,
               lines: {
-                create: journalLines,
+                create: balancedLines(journalLines),
               },
             },
           });
@@ -1361,6 +1470,8 @@ export async function reconcileWithLoanLine(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithLoanLine]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
   }
@@ -1416,6 +1527,7 @@ export async function reconcileTransactionWithAllocations(
       where: { id: transactionId, bankAccount: { societyId } },
       include: {
         reconciliations: { select: { amount: true } },
+        bankAccount: { select: { id: true, bankName: true, accountName: true } },
       },
     });
     if (!transaction) return { success: false, error: "Transaction introuvable" };
@@ -1473,7 +1585,6 @@ export async function reconcileTransactionWithAllocations(
     const excess = round2(transaction.amount - alreadyAllocated - totalAllocated);
     const creditExcess = options?.creditExcessToTenant !== false; // défaut: true
     const willCreditExcess = excess > 0.01 && creditExcess;
-    const willFullyReconcile = willCreditExcess || Math.abs(excess) <= 0.01;
 
     // Collecte les factures APPEL_LOYER qui basculent à PAYE pour déclencher
     // la génération de quittance (en dehors de la transaction pour éviter
@@ -1481,6 +1592,43 @@ export async function reconcileTransactionWithAllocations(
     const invoicesNewlyPaid: string[] = [];
 
     const created = await prisma.$transaction(async (tx) => {
+      // Verrou de la transaction puis des factures ; reste disponible et restes
+      // dus relus sous verrou (anomalies A03/A05, 17/12/2026) : deux
+      // ventilations simultanées de 600 € sur un virement de 1 000 € ne peuvent
+      // plus passer toutes les deux.
+      const locked = await lockBankTransaction(tx, transactionId);
+      await lockInvoices(tx, allocations.map((a) => a.invoiceId));
+      const consumed = await bankTransactionConsumed(tx, transactionId);
+      const available = round2(locked.amount - consumed);
+      if (totalAllocated > available + 0.01) {
+        throw new PaymentConflictError(
+          `Ventilation (${round2(totalAllocated).toFixed(2)} €) supérieure au reste disponible du virement (${Math.max(0, available).toFixed(2)} €) : il a été affecté entre-temps. Rechargez la page.`,
+        );
+      }
+      const freshInvoices = await tx.invoice.findMany({
+        where: { id: { in: allocations.map((a) => a.invoiceId) }, societyId },
+        select: {
+          id: true,
+          invoiceType: true,
+          status: true,
+          ...INVOICE_REMAINING_DUE_SELECT,
+        },
+      });
+      for (const allocation of allocations) {
+        const fresh = (freshInvoices ?? []).find((i) => i.id === allocation.invoiceId);
+        if (!fresh) throw new PaymentConflictError("Une ou plusieurs factures sont introuvables pour cette société");
+        const freshError = nonReconcilableInvoiceError(fresh);
+        if (freshError) throw new PaymentConflictError(freshError);
+        const remaining = invoiceRemainingDue(fresh);
+        if (allocation.amount > remaining + 0.005) {
+          throw new PaymentConflictError(
+            "La ventilation dépasse le reste dû (" + remaining.toFixed(2) + " €). Affectez le surplus au crédit du locataire.",
+          );
+        }
+      }
+      const excessUnderLock = round2(locked.amount - consumed - totalAllocated);
+      const fullyReconcile = (excessUnderLock > 0.01 && creditExcess) || Math.abs(excessUnderLock) <= 0.01;
+
       const paymentIds: string[] = [];
 
       for (const allocation of allocations) {
@@ -1492,6 +1640,7 @@ export async function reconcileTransactionWithAllocations(
             paidAt: transaction.transactionDate,
             method: "virement",
             reference: transaction.reference ?? undefined,
+            notes: RECONCILIATION_PAYMENT_NOTE,
             isReconciled: true,
           },
         });
@@ -1531,17 +1680,27 @@ export async function reconcileTransactionWithAllocations(
         }
       }
 
-      // Pas d'écriture « Avoir — trop-perçu » créée en base : la ligne du
-      // virement affiche déjà son montant intégral (874,97 €) en crédit sur le
-      // compte locataire et seules les factures effectivement ventilées
-      // apparaissent en débit. Créer en plus une TenantBalanceAdjustment
-      // de -excess doublerait le crédit (balance −2 × excess au lieu de −excess).
-      // Le flag `isReconciled = true` reste posé quand la ventilation couvre
-      // bien l'intégralité du virement (surplus compris).
-      if (willFullyReconcile) {
+      // Pas d'écriture « Avoir — trop-perçu » créée en base : le surplus d'un
+      // virement dont ce locataire est le seul bénéficiaire lui revient
+      // implicitement (src/lib/tenant-bank-share.ts). Créer en plus une
+      // TenantBalanceAdjustment de -excess doublerait le crédit.
+      // Clôture = écriture BQUE dans la même opération (anomalie A07,
+      // 17/12/2026) : une transaction intégralement ventilée n'est jamais
+      // marquée rapprochée sans son écriture. Si l'écriture échoue (exercice
+      // clôturé…), toute la ventilation est annulée.
+      if (fullyReconcile) {
+        const journalEntryId = locked.journalEntryId ?? await createBankJournalEntryForTransaction(
+          tx,
+          societyId,
+          {
+            ...transaction,
+            reconciliations: invoices.map((invoice) => ({ payment: { invoice } })),
+          },
+          { linkTransaction: false },
+        );
         await tx.bankTransaction.update({
           where: { id: transactionId },
-          data: { isReconciled: true },
+          data: { isReconciled: true, journalEntryId },
         });
       }
 
@@ -1589,6 +1748,8 @@ export async function reconcileTransactionWithAllocations(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileTransactionWithAllocations]", error);
     return { success: false, error: "Erreur lors de la ventilation du virement" };
   }
@@ -1618,12 +1779,15 @@ export async function closeTransactionWithSurplusCredit(
     const transaction = await prisma.bankTransaction.findFirst({
       where: { id: transactionId, bankAccount: { societyId } },
       include: {
+        bankAccount: { select: { id: true, bankName: true, accountName: true } },
         reconciliations: {
           select: {
             amount: true,
             payment: {
               select: {
-                invoice: { select: { tenantId: true, leaseId: true } },
+                invoice: {
+                  select: { tenantId: true, leaseId: true, isThirdPartyManaged: true, managementFeeTTC: true },
+                },
               },
             },
           },
@@ -1638,38 +1802,23 @@ export async function closeTransactionWithSurplusCredit(
       return { success: false, error: "Un crédit locataire nécessite une transaction entrante" };
     }
 
-    const alreadyAllocated = transaction.reconciliations.reduce((s, r) => s + r.amount, 0);
-    const remaining = round2(transaction.amount - alreadyAllocated);
-    if (remaining <= 0.005) {
-      return { success: false, error: "Aucun reste à créditer sur cette transaction" };
+    // Bénéficiaires déjà présents sur la transaction (factures rapprochées).
+    const tenantIds = new Set<string>();
+    const leaseIds = new Set<string>();
+    for (const r of transaction.reconciliations) {
+      if (r.payment?.invoice?.tenantId) tenantIds.add(r.payment.invoice.tenantId);
+      if (r.payment?.invoice?.leaseId) leaseIds.add(r.payment.invoice.leaseId);
     }
 
     // Déterminer le locataire bénéficiaire
-    let tenantId = tenantIdOverride ?? null;
-    let leaseId: string | null = null;
+    const tenantId = tenantIdOverride ?? (tenantIds.size === 1 ? Array.from(tenantIds)[0] : null);
     if (!tenantId) {
-      const tenantIds = new Set<string>();
-      const leaseIds = new Set<string>();
-      for (const r of transaction.reconciliations) {
-        if (r.payment?.invoice?.tenantId) tenantIds.add(r.payment.invoice.tenantId);
-        if (r.payment?.invoice?.leaseId) leaseIds.add(r.payment.invoice.leaseId);
-      }
-      if (tenantIds.size === 0) {
-        return {
-          success: false,
-          error:
-            "Impossible de déterminer le locataire — aucune facture rapprochée. Précisez le locataire explicitement.",
-        };
-      }
-      if (tenantIds.size > 1) {
-        return {
-          success: false,
-          error:
-            "Plusieurs locataires sont rapprochés sur cette transaction. Précisez explicitement à qui créditer le surplus.",
-        };
-      }
-      tenantId = Array.from(tenantIds)[0];
-      if (leaseIds.size === 1) leaseId = Array.from(leaseIds)[0];
+      return {
+        success: false,
+        error: tenantIds.size === 0
+          ? "Impossible de déterminer le locataire — aucune facture rapprochée. Précisez le locataire explicitement."
+          : "Plusieurs locataires sont rapprochés sur cette transaction. Précisez explicitement à qui créditer le surplus.",
+      };
     }
 
     // Vérifier que le locataire appartient bien à la société
@@ -1679,15 +1828,64 @@ export async function closeTransactionWithSurplusCredit(
     });
     if (!tenant) return { success: false, error: "Locataire introuvable" };
 
-    // Pas de TenantBalanceAdjustment créée pour matérialiser le reste : le
-     // virement complet apparaît déjà en crédit sur la fiche locataire et seule
-     // la facture effectivement rapprochée est en débit, donc la balance
-     // reflète naturellement le trop-perçu. Un adjustment supplémentaire
-     // doublerait ce crédit. On marque simplement la BankTransaction comme
-     // réconciliée pour qu'elle sorte de la file d'attente.
-    await prisma.bankTransaction.update({
-      where: { id: transactionId },
-      data: { isReconciled: true },
+    const remaining = await prisma.$transaction(async (tx) => {
+      const locked = await lockBankTransaction(tx, transactionId);
+      if (locked.isReconciled) throw new PaymentConflictError("Cette transaction est déjà entièrement rapprochée");
+      // Reste relu sous verrou : rapprochements ET reprises déjà soldées (A05).
+      const consumed = await bankTransactionConsumed(tx, transactionId);
+      const rest = round2(locked.amount - consumed);
+      if (rest <= 0.005) throw new PaymentConflictError("Aucun reste à créditer sur cette transaction");
+
+      // Anomalie A08 (17/12/2026) : le surplus d'un virement ne revient
+      // implicitement qu'à son SEUL bénéficiaire (src/lib/tenant-bank-share.ts).
+      // Si le locataire désigné n'est pas ce bénéficiaire unique (autre
+      // locataire, plusieurs locataires, aucune facture rapprochée), le crédit
+      // est inscrit explicitement dans son compte : reprise créditrice
+      // rattachée au virement (source BANK_RECONCILIATION, supprimée si le
+      // rapprochement est annulé).
+      const adjustments = await tx.tenantBalanceAdjustment.findMany({
+        where: { reconciledBankTransactionId: transactionId, isReconciled: true },
+        select: { tenantId: true },
+      });
+      const beneficiaries = new Set([...tenantIds, ...(adjustments ?? []).map((a) => a.tenantId)]);
+      const implicit = beneficiaries.size === 1 && beneficiaries.has(tenantId);
+      if (!implicit) {
+        await tx.tenantBalanceAdjustment.create({
+          data: {
+            societyId,
+            tenantId,
+            leaseId: tenantIds.size === 1 && tenantIds.has(tenantId) && leaseIds.size === 1 ? Array.from(leaseIds)[0] : null,
+            label: `Trop-perçu sur virement du ${transaction.transactionDate.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`,
+            amount: -rest,
+            dueDate: transaction.transactionDate,
+            reference: transaction.reference ?? null,
+            source: "BANK_RECONCILIATION",
+            isReconciled: true,
+            reconciledAt: new Date(),
+            reconciledBankTransactionId: transactionId,
+          },
+        });
+      }
+
+      // Clôture = écriture BQUE dans la même opération (anomalie A07) : si
+      // l'écriture échoue (exercice clôturé…), la clôture échoue aussi.
+      const journalEntryId = locked.journalEntryId ?? await createBankJournalEntryForTransaction(
+        tx,
+        societyId,
+        {
+          ...transaction,
+          reconciliations: transaction.reconciliations.length
+            ? transaction.reconciliations.map((r) => ({ payment: { invoice: r.payment?.invoice ?? null } }))
+            // Encaissement locataire sans facture : contrepartie 411 (pas le compte de catégorie).
+            : [{ payment: { invoice: null } }],
+        },
+        { linkTransaction: false },
+      );
+      await tx.bankTransaction.update({
+        where: { id: transactionId },
+        data: { isReconciled: true, journalEntryId },
+      });
+      return rest;
     });
 
     await createAuditLog({
@@ -1718,6 +1916,8 @@ export async function closeTransactionWithSurplusCredit(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[closeTransactionWithSurplusCredit]", error);
     return { success: false, error: "Erreur lors de la clôture du virement" };
   }

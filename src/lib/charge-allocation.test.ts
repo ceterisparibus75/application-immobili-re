@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   allocateChargeToLot,
+  distributeCents,
+  lotsMissingFromKey,
+  normalizePercentages,
   lotShareForChargeCategory,
   ownerBornAmount,
   type ChargeCategoryForAllocation,
@@ -118,5 +121,44 @@ describe("allocateChargeToLot", () => {
   it("charge MIXTE 50 % récupérable + TANTIEME 60/40 → 300 sur lot A", () => {
     const c = cat({ nature: "MIXTE", recoverableRate: 50, allocationMethod: "TANTIEME" });
     expect(allocateChargeToLot({ amount: 1000 }, c, "a", LOTS)).toBe(300);
+  });
+});
+
+describe("A95 — répartition au centime et normalisation", () => {
+  it("distributeCents : la somme des parts égale le montant", () => {
+    const parts = distributeCents(100, [1 / 3, 1 / 3, 1 / 3]);
+    expect(parts).toEqual([33.34, 33.33, 33.33]);
+    expect(distributeCents(-10, [0.5, 0.5])).toEqual([-5, -5]);
+  });
+
+  it("normalizePercentages : 50,2 + 50,2 → 50 + 50 ; 33,3 × 3 → 100,00 exactement", () => {
+    expect(normalizePercentages([50.2, 50.2])).toEqual([50, 50]);
+    const thirds = normalizePercentages([33.3, 33.3, 33.3]);
+    expect(Math.round(thirds.reduce((s, v) => s + v, 0) * 100)).toBe(10000);
+  });
+
+  it("clé personnalisée à 100,4 % : parts normalisées, somme des lots = charge", () => {
+    const c = cat({
+      allocationMethod: "PERSONNALISE",
+      allocationKeys: [{ entries: [{ lotId: "a", percentage: 50.2 }, { lotId: "b", percentage: 50.2 }] }],
+    });
+    const a = allocateChargeToLot({ amount: 10000 }, c, "a", LOTS);
+    const b = allocateChargeToLot({ amount: 10000 }, c, "b", LOTS);
+    expect(a + b).toBe(10000);
+  });
+
+  it("tantièmes en tiers : la somme des lots égale la charge (aucun centime créé)", () => {
+    const lots = [
+      { id: "x", area: 1, commonShares: 1 },
+      { id: "y", area: 1, commonShares: 1 },
+      { id: "z", area: 1, commonShares: 1 },
+    ];
+    const c = cat({ allocationMethod: "TANTIEME" });
+    const sum = ["x", "y", "z"].reduce((s, id) => s + allocateChargeToLot({ amount: 100 }, c, id, lots), 0);
+    expect(Math.round(sum * 100)).toBe(10000);
+  });
+
+  it("lotsMissingFromKey : signale les lots absents de la clé", () => {
+    expect(lotsMissingFromKey([{ lotId: "a" }], ["a", "b"])).toEqual(["b"]);
   });
 });

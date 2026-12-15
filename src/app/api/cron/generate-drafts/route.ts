@@ -1,14 +1,14 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import { computeProratedPeriodRent, rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
+import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { buildRentCallLines, findBlockingRentCallForPart, rentCallHistorySelect, rentCallParts } from "@/actions/invoice-shared";
 import {
   findPeriodExclusion,
   INVOICE_GENERATION_EXCLUSION_SELECT,
   invoiceGenerationExclusionWhere,
 } from "@/lib/invoice-generation-exclusion";
-import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallGuardWhere } from "@/lib/rent-call-guard";
+import { RENT_CALL_GUARD_SELECT, rentCallGuardWhere } from "@/lib/rent-call-guard";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -147,6 +147,15 @@ async function generateDraftInvoices() {
         continue;
       }
 
+      // Sortie programmée (A77) : aucune facture pour une période entièrement
+      // postérieure à la date de sortie ; la dernière période est proratisée
+      // jusqu'à la sortie par computeProratedPeriodRent (exitDate).
+      const billable = pending.filter((part) => part.prorated.occupancy.occupiedDays > 0);
+      if (billable.length === 0) {
+        skipped++;
+        continue;
+      }
+
       // Période « facturée ailleurs » : même prédicat que la génération manuelle (A92).
       const exclusions = await prisma.invoiceGenerationExclusion.findMany({
         where: invoiceGenerationExclusionWhere(lease.societyId, lease.id, { from: cyclePeriodStart, to: periodEnd }),
@@ -162,7 +171,7 @@ async function generateDraftInvoices() {
         ? `${lease.lot.building.name} - Lot ${lease.lot.number}`
         : "Lot";
 
-      for (const part of pending) {
+      for (const part of billable) {
         // Loyer et provisions proratisés aux jours réellement occupés (entrée /
         // sortie en cours de période, toute périodicité) : mêmes lignes que
         // l'aperçu et la génération manuelle (buildRentCallLines).
