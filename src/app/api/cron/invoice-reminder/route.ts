@@ -24,6 +24,16 @@ export async function GET(req: NextRequest) {
       data: { status: "VALIDEE" },
     });
 
+    // 0 bis. Un avoir n'est jamais « en retard » ni relancé : il est dû par le bailleur
+    // (remboursement ou imputation), pas par le locataire (15/12/2026).
+    await prisma.invoice.updateMany({
+      where: {
+        invoiceType: "AVOIR",
+        status: { in: ["EN_RETARD", "RELANCEE"] },
+      },
+      data: { status: "ENVOYEE" },
+    });
+
     // 1. Passer en EN_RETARD les factures dont l'échéance est dépassée (hors quittances).
     // ⚠️ sentAt: { not: null } est obligatoire : une facture jamais envoyée au
     // locataire ne peut pas être "en retard" — on relancerait pour un appel
@@ -31,7 +41,7 @@ export async function GET(req: NextRequest) {
     const overdueResult = await prisma.invoice.updateMany({
       where: {
         status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "PARTIELLEMENT_PAYE"] },
-        invoiceType: { not: "QUITTANCE" },
+        invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
         dueDate: { lt: now },
         sentAt: { not: null },
       },
@@ -44,7 +54,7 @@ export async function GET(req: NextRequest) {
     const overdueInvoices = await prisma.invoice.findMany({
       where: {
         status: { in: ["EN_RETARD", "RELANCEE"] },
-        invoiceType: { not: "QUITTANCE" },
+        invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
         dueDate: { lt: now },
         sentAt: { not: null }, // Safety belt : ne jamais relancer un appel jamais envoyé
       },
