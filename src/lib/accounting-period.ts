@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { fiscalYearCoversDateWhere, formatAccountingDate } from "@/lib/accounting-dates";
 
 type FiscalYearClient = Pick<Prisma.TransactionClient, "fiscalYear">;
 
@@ -19,7 +20,9 @@ export class ClosedFiscalYearError extends Error {
  */
 export class NoOpenFiscalYearError extends Error {
   constructor(public readonly entryDate: Date) {
-    const dateStr = entryDate.toLocaleDateString("fr-FR");
+    // Jour comptable parisien (A117) : le même jour que celui recherché par
+    // fiscalYearCoversDateWhere, quel que soit le fuseau du serveur.
+    const dateStr = formatAccountingDate(entryDate);
     super(
       `Aucun exercice fiscal n'est ouvert pour la date ${dateStr}. Créez l'exercice avant de passer cette écriture.`
     );
@@ -35,8 +38,8 @@ export async function resolveOpenFiscalYearIdForDate(
   const fiscalYear = await client.fiscalYear.findFirst({
     where: {
       societyId,
-      startDate: { lte: entryDate },
-      endDate: { gte: entryDate },
+      // Jour de clôture inclus en entier (A17, audit du 17/12/2026).
+      ...fiscalYearCoversDateWhere(entryDate),
     },
     select: { id: true, isClosed: true },
   });

@@ -53,6 +53,7 @@ describe("supplier invoice routes", () => {
     prismaMock.supplierInvoice.findUnique.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
+      status: "PENDING_REVIEW",
       storagePath: "documents/soc-1/supplier-invoices/inv.pdf",
       mimeType: "application/pdf",
       supplierName: null,
@@ -79,6 +80,7 @@ describe("supplier invoice routes", () => {
     prismaMock.supplierInvoice.findUnique.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
+      status: "PENDING_REVIEW",
       storagePath: "documents/soc-1/supplier-invoices/inv.pdf",
       mimeType: "application/pdf",
       supplierName: null,
@@ -120,6 +122,7 @@ describe("supplier invoice routes", () => {
     prismaMock.supplierInvoice.findUnique.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
+      status: "PENDING_REVIEW",
       storagePath: "supplier-invoices/inv.pdf",
       mimeType: "application/pdf",
       supplierName: null,
@@ -174,6 +177,7 @@ describe("supplier invoice routes", () => {
     prismaMock.supplierInvoice.findUnique.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
+      status: "PENDING_REVIEW",
       storagePath: "supplier-invoices/inv.pdf",
       mimeType: "application/pdf",
       supplierName: null,
@@ -211,6 +215,7 @@ describe("supplier invoice routes", () => {
       },
     ] as never);
 
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 } as never);
     const response = await analyzeRoute(
       new Request("http://localhost/api/supplier-invoices/inv-1/analyze", {
         method: "POST",
@@ -220,8 +225,8 @@ describe("supplier invoice routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(prismaMock.supplierInvoice.update).toHaveBeenLastCalledWith({
-      where: { id: "inv-1" },
+    expect(prismaMock.supplierInvoice.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "inv-1", status: { in: ["PENDING_REVIEW", "REJECTED"] } },
       data: expect.objectContaining({
         supplierName: "SQUARE HABITAT NORD DE FRANCE",
         buildingId: "building-lens",
@@ -229,5 +234,75 @@ describe("supplier invoice routes", () => {
         accountingAccountId: "account-614",
       }),
     });
+  });
+
+  it("A65 — n'écrase pas une facture validée pendant l'analyse (240 € lus par l'IA, 120 € validés)", async () => {
+    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+      id: "inv-1",
+      societyId: "soc-1",
+      status: "PENDING_REVIEW",
+      storagePath: "supplier-invoices/inv.pdf",
+      mimeType: "application/pdf",
+      supplierName: null,
+      amountTTC: null,
+    } as never);
+    const download = vi.fn().mockResolvedValue({
+      data: new Blob([new TextEncoder().encode("%PDF-1.7")], { type: "application/pdf" }),
+      error: null,
+    });
+    createClient.mockReturnValue({ storage: { from: vi.fn(() => ({ download })) } });
+    analyzeSupplierInvoice.mockResolvedValue({
+      supplierName: "SQUARE HABITAT NORD DE FRANCE",
+      supplierSiret: null,
+      supplierAddress: null,
+      supplierIban: null,
+      supplierBic: null,
+      invoiceNumber: "S.7071.00001",
+      invoiceDate: "2026-01-01",
+      dueDate: null,
+      amountHT: null,
+      amountVAT: null,
+      amountTTC: 240,
+      vatRate: null,
+      currency: "EUR",
+      description: "Appel de provisions Bureaux Bollaert",
+      periodStart: null,
+      periodEnd: null,
+      confidence: 0.69,
+    });
+    prismaMock.supplierInvoice.findMany.mockResolvedValue([
+      {
+        buildingId: "building-lens",
+        categoryId: "cat-copro",
+        accountingAccountId: "account-614",
+      },
+    ] as never);
+
+    // La validation a eu lieu pendant l'analyse : plus aucun statut éditable.
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.supplierInvoice.update.mockResolvedValue({} as never);
+
+    const response = await analyzeRoute(
+      new Request("http://localhost/api/supplier-invoices/inv-1/analyze", {
+        method: "POST",
+        headers: { "x-society-id": "soc-1" },
+      }) as never,
+      { params: Promise.resolve({ id: "inv-1" }) }
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: "La facture a été validée pendant l'analyse : résultats non appliqués",
+    });
+    expect(prismaMock.supplierInvoice.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "inv-1", status: { in: ["PENDING_REVIEW", "REJECTED"] } },
+        data: expect.objectContaining({ amountTTC: 240 }),
+      })
+    );
+    // Aucune écriture inconditionnelle des montants : seul l'état de l'analyse change.
+    for (const call of prismaMock.supplierInvoice.update.mock.calls) {
+      expect(call[0].data).not.toHaveProperty("amountTTC");
+    }
   });
 });

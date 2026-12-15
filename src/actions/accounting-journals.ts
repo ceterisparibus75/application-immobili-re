@@ -12,6 +12,7 @@ import {
   isAccountingJournalType,
   normalizeAccountingJournalType,
 } from "@/lib/accounting-journals";
+import { dateInputEndExclusive, dateInputStart, fiscalYearDateRange } from "@/lib/accounting-dates";
 
 export type JournalSummaryFilters = {
   fiscalYearId?: string;
@@ -60,11 +61,13 @@ export async function getJournalSummary(
         select: { startDate: true, endDate: true },
       });
       if (!fiscalYear) return { success: false, error: "Exercice introuvable" };
-      where.entryDate = { gte: fiscalYear.startDate, lte: fiscalYear.endDate };
+      where.entryDate = fiscalYearDateRange(fiscalYear);
     } else if (filters.dateFrom || filters.dateTo) {
+      const dateFrom = filters.dateFrom ? dateInputStart(filters.dateFrom) : null;
+      const dateToExclusive = filters.dateTo ? dateInputEndExclusive(filters.dateTo) : null;
       where.entryDate = {
-        ...(filters.dateFrom ? { gte: new Date(filters.dateFrom) } : {}),
-        ...(filters.dateTo ? { lte: new Date(filters.dateTo) } : {}),
+        ...(dateFrom ? { gte: dateFrom } : {}),
+        ...(dateToExclusive ? { lt: dateToExclusive } : {}),
       };
     }
 

@@ -18,7 +18,8 @@ import {
   importContactRowSchema,
   type ImportEntityType,
 } from "@/validations/import";
-import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits";
+import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
+import type { Prisma } from "@/generated/prisma/client";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export type ParsedFileResult = {
@@ -71,7 +72,91 @@ export async function parseImportFileAction(
 export type BulkImportResult = {
   imported: number;
   errors: { row: number; message: string }[];
+  /** Avertissement d'ensemble (ex. plafond de lots du plan atteint en cours d'import). */
+  notice?: string;
 };
+
+/** « ligne 3 », « lignes 3 et 4 », « lignes 3, 4 et 5 ». */
+function formatRowList(rows: number[]): string {
+  if (rows.length === 1) return `ligne ${rows[0]}`;
+  return `lignes ${rows.slice(0, -1).join(", ")} et ${rows[rows.length - 1]}`;
+}
+
+/**
+ * Crée un lot sans dépasser le plafond du plan (A86). Le contrôle et la
+ * création se font dans une transaction sous verrou consultatif propre à la
+ * société : deux imports simultanés sont sérialisés et le second recompte les
+ * lots créés par le premier. `maxLots` null : plan illimité, pas de contrôle.
+ */
+async function createLotUnderPlanLimit(
+  societyId: string,
+  maxLots: number | null,
+  data: Prisma.LotUncheckedCreateInput,
+): Promise<"created" | "limit"> {
+  if (maxLots === null) {
+    await prisma.lot.create({ data });
+    return "created";
+  }
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`lot-limit:${societyId}`}))`;
+    const count = await tx.lot.count({ where: { building: { societyId } } });
+    if (count >= maxLots) return "limit";
+    await tx.lot.create({ data });
+    return "created";
+  });
+}
+
+const normalizeForMatch = (value: string | null | undefined) =>
+  (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+type BuildingCandidate = { id: string; city: string; postalCode: string; addressLine1: string };
+
+/**
+ * Immeuble d'une ligne de lots identifiée par son nom (A85). Les colonnes
+ * Ville, Code postal et Adresse de l'immeuble départagent les homonymes ; si
+ * plusieurs immeubles correspondent encore, la ligne est refusée.
+ */
+async function resolveBuildingByName(
+  societyId: string,
+  row: { buildingName: string; buildingCity: string; buildingPostalCode: string; buildingAddress: string },
+): Promise<{ id: string } | { error: string }> {
+  const name = row.buildingName.trim();
+  const candidates: BuildingCandidate[] = await prisma.building.findMany({
+    where: { societyId, name: { equals: name, mode: "insensitive" } },
+    select: { id: true, city: true, postalCode: true, addressLine1: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (candidates.length === 0) return { error: "Immeuble introuvable dans cette societe" };
+
+  const city = normalizeForMatch(row.buildingCity);
+  const postalCode = row.buildingPostalCode.replace(/\s+/g, "");
+  const address = normalizeForMatch(row.buildingAddress);
+  const matching = candidates.filter(
+    (b) =>
+      (!city || normalizeForMatch(b.city) === city) &&
+      (!postalCode || b.postalCode.replace(/\s+/g, "") === postalCode) &&
+      (!address || normalizeForMatch(b.addressLine1) === address),
+  );
+
+  if (matching.length === 1) return { id: matching[0].id };
+  if (matching.length === 0) {
+    return {
+      error: `Aucun immeuble « ${name} » ne correspond à la ville, au code postal ou à l'adresse indiqués`,
+    };
+  }
+  const places = matching.map((b) => `${b.addressLine1}, ${b.postalCode} ${b.city}`.trim()).join(" ; ");
+  return {
+    error:
+      `Plusieurs immeubles portent le nom « ${name} » (${places}) : précisez l'identifiant de l'immeuble ` +
+      `(colonne « ID immeuble ») ou sa ville, son code postal ou son adresse ` +
+      `(colonnes « Ville immeuble », « Code postal immeuble », « Adresse immeuble »)`,
+  };
+}
 
 function normalizeImportHeader(header: string): string {
   return header
@@ -150,6 +235,16 @@ const IMPORT_COLUMN_ALIASES: Record<ImportEntityType, Record<string, string>> = 
     nomimmeuble: "buildingName",
     batiment: "buildingName",
     nombatiment: "buildingName",
+    villeimmeuble: "buildingCity",
+    immeubleville: "buildingCity",
+    buildingcity: "buildingCity",
+    codepostalimmeuble: "buildingPostalCode",
+    cpimmeuble: "buildingPostalCode",
+    immeublecodepostal: "buildingPostalCode",
+    buildingpostalcode: "buildingPostalCode",
+    adresseimmeuble: "buildingAddress",
+    immeubleadresse: "buildingAddress",
+    buildingaddress: "buildingAddress",
   },
   contacts: {
     type: "contactType",
@@ -219,6 +314,7 @@ export async function importEntities(
 
     let imported = 0;
     const errors: { row: number; message: string }[] = [];
+    let notice: string | undefined;
 
     if (entityType === "tenants") {
       const seenTenantEmails = new Set<string>();
@@ -367,8 +463,14 @@ export async function importEntities(
         }
       }
     } else if (entityType === "lots") {
-      const lotCheck = await checkLotLimit(societyId);
-      if (!lotCheck.allowed) return { success: false, error: lotCheck.message };
+      // Places restantes calculées avant l'import, puis recontrôlées à chaque
+      // création sous verrou (A86) : les lignes au-delà du plafond sont refusées.
+      const quota = await getLotQuota(societyId);
+      const limitLabel = quota.limited ? `Plafond de ${quota.maxLots} lots du plan ${quota.planName} atteint` : "";
+      if (quota.limited && quota.remaining <= 0) {
+        return { success: false, error: `${limitLabel} : aucun lot importé. Passez au plan supérieur.` };
+      }
+      const limitRows: number[] = [];
       const seenLots = new Set<string>();
 
       for (let i = 0; i < data.length; i++) {
@@ -382,19 +484,22 @@ export async function importEntities(
           continue;
         }
         // Verify building belongs to this society. Prefer the technical id when present,
-        // but accept the building name to match real-world Excel exports.
-        const building = parsed.data.buildingId.trim()
-          ? await prisma.building.findFirst({
-              where: { id: parsed.data.buildingId, societyId },
-              select: { id: true },
-            })
-          : await prisma.building.findFirst({
-              where: {
-                societyId,
-                name: { equals: parsed.data.buildingName.trim(), mode: "insensitive" },
-              },
-              select: { id: true },
-            });
+        // but accept the building name to match real-world Excel exports
+        // (homonymes départagés par ville, code postal ou adresse — A85).
+        let building: { id: string } | null;
+        if (parsed.data.buildingId.trim()) {
+          building = await prisma.building.findFirst({
+            where: { id: parsed.data.buildingId, societyId },
+            select: { id: true },
+          });
+        } else {
+          const resolved = await resolveBuildingByName(societyId, parsed.data);
+          if ("error" in resolved) {
+            errors.push({ row: i + 2, message: resolved.error });
+            continue;
+          }
+          building = resolved;
+        }
         if (!building) {
           errors.push({ row: i + 2, message: "Immeuble introuvable dans cette societe" });
           continue;
@@ -422,17 +527,26 @@ export async function importEntities(
           continue;
         }
 
+        if (limitRows.length > 0) {
+          limitRows.push(i + 2);
+          errors.push({ row: i + 2, message: `${limitLabel} : lot non importé. Passez au plan supérieur.` });
+          continue;
+        }
+
         try {
-          await prisma.lot.create({
-            data: {
-              buildingId: building.id,
-              number: parsed.data.reference,
-              lotType: parsed.data.type,
-              area: parsed.data.surface,
-              floor: parsed.data.etage || null,
-              status: "VACANT",
-            },
+          const outcome = await createLotUnderPlanLimit(societyId, quota.limited ? quota.maxLots : null, {
+            buildingId: building.id,
+            number: parsed.data.reference,
+            lotType: parsed.data.type,
+            area: parsed.data.surface,
+            floor: parsed.data.etage || null,
+            status: "VACANT",
           });
+          if (outcome === "limit") {
+            limitRows.push(i + 2);
+            errors.push({ row: i + 2, message: `${limitLabel} : lot non importé. Passez au plan supérieur.` });
+            continue;
+          }
           imported++;
         } catch (err) {
           errors.push({
@@ -440,6 +554,9 @@ export async function importEntities(
             message: err instanceof Error ? err.message : "Erreur d'insertion",
           });
         }
+      }
+      if (limitRows.length > 0) {
+        notice = `${limitLabel} : ${formatRowList(limitRows)} non importée${limitRows.length > 1 ? "s" : ""}. Passez au plan supérieur pour importer les autres lots.`;
       }
     } else if (entityType === "contacts") {
       const seenContactEmails = new Set<string>();
@@ -565,7 +682,7 @@ export async function importEntities(
     revalidatePath("/dashboard");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { imported, errors } };
+    return { success: true, data: { imported, errors, ...(notice ? { notice } : {}) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

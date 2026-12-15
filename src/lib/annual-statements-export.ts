@@ -1,4 +1,5 @@
 import type { AnnualStatementLine, AnnualStatements } from "@/actions/annual-statements";
+import { toAccountingDateKey } from "@/lib/accounting-dates";
 
 function escapeCsvValue(value: string | number): string {
   const text = String(value);
@@ -10,8 +11,10 @@ function formatCsvAmount(amount: number): string {
   return amount.toFixed(2).replace(".", ",");
 }
 
+// Jour comptable Europe/Paris (AAAA-MM-JJ), comme le FEC et le grand livre
+// (A19, audit du 17/12/2026) : toISOString lisait le jour UTC.
 function formatCsvDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  return toAccountingDateKey(date);
 }
 
 function pushSection(rows: string[][], section: string, lines: AnnualStatementLine[], total: number): void {

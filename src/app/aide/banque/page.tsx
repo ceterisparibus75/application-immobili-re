@@ -47,6 +47,15 @@ export default function BanquePage() {
         </p>
       </HelpSection>
 
+      <HelpSection id="import-releve" title="Importer un relevé">
+        <p>
+          Depuis la fiche d'un compte, <strong>Importer un relevé</strong> accepte un fichier CSV, Excel ou PDF. Les dates doivent exister au calendrier (JJ/MM/AAAA ou AAAA-MM-JJ) : une ligne datée du 31/02 est refusée et son numéro de ligne vous est indiqué, au lieu d'être enregistrée à une autre date.
+        </p>
+        <p>
+          Une opération déjà présente (même référence bancaire, ou même date, même montant et même libellé) est écartée. Deux opérations aux références différentes sont toujours importées. Une opération de même montant et de même libellé qu'une autre à un jour près est importée et signalée « doublon possible » : vérifiez-la et supprimez-la si c'est bien un doublon. Le solde du compte est mis à jour en même temps que les opérations : un import interrompu puis relancé ne fausse pas le solde.
+        </p>
+      </HelpSection>
+
       <HelpSection id="rapprochement" title="Rapprochement bancaire">
         <p>
           Le rapprochement bancaire consiste à associer chaque transaction bancaire à la facture ou l'écriture comptable correspondante. Cela garantit la cohérence entre votre banque et votre comptabilité.
@@ -60,6 +69,9 @@ export default function BanquePage() {
         <HelpStep number={3} title="Vérifiez les écarts">
           <p>Chaque montant ventilé est limité au solde de la facture après paiements et avoirs. Le surplus peut être porté au crédit du locataire.</p>
           <p>Si un écart existe entre le montant de la transaction et celui de la facture, un avertissement s'affiche. Vous pouvez créer une écriture d'ajustement.</p>
+          <p>Un virement réparti entre plusieurs locataires n'est compté, dans le compte de chacun, que pour la part qui lui a été affectée. Le surplus d'un virement ne revient d'office qu'à son seul locataire ; s'ils sont plusieurs, désignez celui à qui créditer le reste : le crédit apparaît alors dans son compte.</p>
+          <p>Une transaction n'est marquée rapprochée qu'avec son écriture de banque : si l'exercice comptable est clôturé, l'opération est refusée et rien n'est enregistré. Une échéance d'emprunt n'est rapprochée que d'un débit du montant exact, au centime près.</p>
+          <p>Annuler un rapprochement ne supprime que le paiement créé par le rapprochement lui-même ; un paiement par carte, chèque ou saisi à la main est conservé et seulement détaché. Si le virement n'est plus entièrement affecté, il revient dans les opérations à traiter.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
@@ -120,11 +132,17 @@ export default function BanquePage() {
         <HelpStep number={3} title="Téléchargez le fichier">
           <p>Cliquez sur <strong>Exporter</strong>. Le fichier est généré au format réglementaire (TXT tabulé) et téléchargé automatiquement.</p>
         </HelpStep>
+        <p>
+          Les dates sont celles du calendrier français : une écriture du 1er avril porte la date du 1er avril dans le FEC comme dans le grand livre. Chaque numéro d'écriture n'apparaît qu'une fois. Si deux écritures portent le même numéro, l'export est bloqué : exportez un seul exercice à la fois.
+        </p>
       </HelpSection>
 
       <HelpSection id="exercices" title="Exercices comptables">
         <p>
           Un exercice comptable correspond généralement à une année civile (du 1er janvier au 31 décembre). Vous pouvez créer, ouvrir et clôturer des exercices.
+        </p>
+        <p>
+          Le dernier jour de l'exercice est inclus en entier : une écriture du 31 décembre, quelle que soit son heure, appartient à l'exercice clos le 31 décembre, dans le FEC, le grand livre, la balance et les états annuels.
         </p>
         <p>
           La clôture d'un exercice fige toutes les écritures et génère les à-nouveaux pour l'exercice suivant. Cette opération est irréversible : vérifiez bien que tous les brouillons sont validés avant de clôturer.
@@ -150,6 +168,10 @@ export default function BanquePage() {
             </div>
           ))}
         </div>
+
+        <p className="text-sm mb-4">
+          La projection reprend le loyer de chaque bail en cours au mois de son échéance, comme la facturation : chaque mois pour un loyer mensuel ; janvier, avril, juillet et octobre pour un loyer trimestriel ; janvier et juillet pour un loyer semestriel ; le mois d&apos;échéance du bail pour un loyer annuel. Un bail trimestriel de 3 000 € compte donc 12 000 € sur l&apos;année, comme les échéances d&apos;emprunt placées à leur date.
+        </p>
 
         <p className="font-semibold text-foreground mt-4 mb-2">Graphique avec 3 vues :</p>
         <ul className="list-disc pl-5 space-y-1 text-sm mb-4">
@@ -224,7 +246,7 @@ export default function BanquePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment consulter le grand livre ?</p>
-            <p>Allez dans <strong>Comptabilité &gt; Grand Livre</strong>. Vous y trouverez toutes les écritures classées par compte comptable, avec le solde de chaque compte.</p>
+            <p>Allez dans <strong>Comptabilité &gt; Grand Livre</strong>. Vous y trouverez toutes les écritures classées par compte comptable, avec le solde de chaque compte. Le solde cumulé tient compte des pages précédentes, et les exports CSV, TXT et PDF contiennent toutes les lignes filtrées. S'il manque une ligne, l'export s'arrête avec un message au lieu de livrer un fichier incomplet.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Qu'est-ce que la balance comptable ?</p>
@@ -240,7 +262,7 @@ export default function BanquePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir le prévisionnel de trésorerie ?</p>
-            <p>Accédez au module <strong>Prévisionnel</strong> dans le menu. Vous y trouverez une vue des flux entrants (loyers attendus) et sortants (charges, échéances d'emprunts) sur les mois à venir, pour anticiper votre trésorerie.</p>
+            <p>Accédez au module <strong>Prévisionnel</strong> dans le menu. Vous y trouverez une vue des flux entrants (loyers attendus) et sortants (charges, échéances d'emprunts) sur les mois à venir, dernier mois affiché compris, pour anticiper votre trésorerie.</p>
           </div>
         </div>
       </HelpSection>

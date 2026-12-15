@@ -26,6 +26,8 @@ vi.mock("@/lib/email", () => ({
   sendConsolidatedReportEmail,
 }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
+const { reportError } = vi.hoisted(() => ({ reportError: vi.fn() }));
+vi.mock("@/lib/non-blocking-log", () => ({ reportError, logNonBlocking: vi.fn() }));
 
 import { GET } from "./route";
 
@@ -39,7 +41,12 @@ beforeEach(() => {
   computeNextRunAt.mockReturnValue(new Date("2026-05-26T08:00:00.000Z"));
   getReportLabel.mockReturnValue("Suivi mensuel");
   getFrequencyLabel.mockReturnValue("Mensuel");
-  generateConsolidatedReport.mockResolvedValue({ filename: "rapport.pdf", buffer: Buffer.from("pdf") });
+  generateConsolidatedReport.mockResolvedValue({
+    filename: "rapport.pdf",
+    buffer: Buffer.from("pdf"),
+    includedTypes: ["suivi-mensuel"],
+    failedTypes: [],
+  });
   sendConsolidatedReportEmail.mockResolvedValue({ success: true });
 });
 
@@ -88,7 +95,7 @@ describe("GET /api/cron/send-reports", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, total: 1, sent: 1, errors: 0 });
+    expect(body).toEqual({ success: true, total: 1, sent: 1, errors: 0, emailsSent: 1, emailsFailed: 0 });
     expect(computeReportYear).toHaveBeenCalledWith("MONTHLY", new Date("2026-04-26T08:00:00.000Z"));
     expect(generateConsolidatedReport).toHaveBeenCalledWith("soc-1", ["suivi-mensuel"], 2026);
     expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(
@@ -102,7 +109,7 @@ describe("GET /api/cron/send-reports", () => {
     );
   });
 
-  it("avance nextRunAt même si la génération échoue", async () => {
+  it("n'avance pas nextRunAt si la génération échoue : retentée au prochain passage", async () => {
     prismaMock.reportSchedule.findMany.mockResolvedValue([
       {
         id: "sched-fail",
@@ -123,9 +130,71 @@ describe("GET /api/cron/send-reports", () => {
       }) as never
     );
     const body = await response.json();
-    expect(body).toEqual({ success: true, total: 1, sent: 0, errors: 1 });
-    expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "sched-fail" } })
+    expect(body).toEqual({ success: true, total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 0 });
+    expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
+    expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-failed", expect.any(Error), expect.any(Object));
+  });
+
+  const schedule = (recipients: string[]) => ({
+    id: "sched-1",
+    name: "Rapport mensuel",
+    societyId: "soc-1",
+    frequency: "MENSUEL",
+    reportTypes: ["SUIVI_MENSUEL", "ETAT_IMPAYES"],
+    recipients,
+    society: { name: "SCI Test" },
+  });
+  const run = async () =>
+    (await GET(
+      new Request("http://localhost/api/cron/send-reports", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    )).json();
+
+  it("A70 — tous les destinataires en échec : lastSentAt et nextRunAt inchangés", async () => {
+    prismaMock.reportSchedule.findMany.mockResolvedValue([schedule(["a@test.fr", "b@test.fr"])] as never);
+    sendConsolidatedReportEmail.mockResolvedValue({ success: false, error: "Refusé" });
+
+    const body = await run();
+
+    expect(body).toEqual({ success: true, total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 2 });
+    expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
+    expect(reportError).toHaveBeenCalledTimes(2);
+  });
+
+  it("A70 — échec partiel : planification avancée, échec journalisé", async () => {
+    prismaMock.reportSchedule.findMany.mockResolvedValue([schedule(["a@test.fr", "b@test.fr"])] as never);
+    prismaMock.reportSchedule.update.mockResolvedValue({} as never);
+    sendConsolidatedReportEmail
+      .mockResolvedValueOnce({ success: false, error: "Refusé" })
+      .mockResolvedValueOnce({ success: true, emailId: "re_1" });
+
+    const body = await run();
+
+    expect(body).toMatchObject({ sent: 1, errors: 0, emailsSent: 1, emailsFailed: 1 });
+    expect(prismaMock.reportSchedule.update).toHaveBeenCalledOnce();
+    expect(reportError).toHaveBeenCalledWith(
+      "cron/send-reports.send-failed",
+      expect.any(Error),
+      expect.objectContaining({ recipient: "a@test.fr" })
+    );
+  });
+
+  it("A71 — le courriel ne liste que les sections générées et signale celle en échec", async () => {
+    prismaMock.reportSchedule.findMany.mockResolvedValue([schedule(["a@test.fr"])] as never);
+    prismaMock.reportSchedule.update.mockResolvedValue({} as never);
+    getReportLabel.mockImplementation((t: string) => ({ SUIVI_MENSUEL: "Suivi mensuel", ETAT_IMPAYES: "État des impayés" })[t] ?? t);
+    generateConsolidatedReport.mockResolvedValue({
+      filename: "rapport.pdf",
+      buffer: Buffer.from("pdf"),
+      includedTypes: ["SUIVI_MENSUEL"],
+      failedTypes: ["ETAT_IMPAYES"],
+    });
+
+    await run();
+
+    expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ reportLabels: ["Suivi mensuel"], failedReportLabels: ["État des impayés"] })
     );
   });
 

@@ -13,6 +13,14 @@ import {
   normalizeAccountingJournalType,
 } from "@/lib/accounting-journals";
 import type { JournalType } from "@/generated/prisma/client";
+import {
+  calendarYearDateRange,
+  fiscalYearDateRange,
+  formatFecDate,
+  startOfAccountingDay,
+  startOfNextAccountingDay,
+} from "@/lib/accounting-dates";
+import { formatFecEcritureNum } from "@/lib/fec-numbering";
 
 const FEC_JOURNAL_CODES: Record<CanonicalAccountingJournalType, string> = {
   AN: "AN",
@@ -31,11 +39,11 @@ const FEC_HEADER = [
   "ValidDate", "Montantdevise", "Idevise",
 ].join("\t");
 
+// Jour comptable Europe/Paris (AAAAMMJJ), identique au grand livre : les
+// getters locaux d'un serveur UTC lisaient une écriture du 01/04 à 00:00 Paris
+// « 20260331 » (A19, audit du 17/12/2026).
 function fmtDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}${m}${day}`;
+  return formatFecDate(d);
 }
 
 function fmtAmount(n: number): string {
@@ -171,20 +179,17 @@ export async function generateFec(
     where.isValidated = true;
   }
 
+  // Bornes en jours comptables entiers (Europe/Paris), fin exclusive au
+  // lendemain 00:00 : la journée de clôture est incluse en entier, même si la
+  // date de fin d'exercice est stockée à minuit (A17, audit du 17/12/2026).
   if (fiscalYear) {
-    where.entryDate = {
-      gte: fiscalYear.startDate,
-      lte: fiscalYear.endDate,
-    };
+    where.entryDate = fiscalYearDateRange(fiscalYear);
   } else if (options.year) {
-    where.entryDate = {
-      gte: new Date(`${options.year}-01-01T00:00:00.000Z`),
-      lt: new Date(`${options.year + 1}-01-01T00:00:00.000Z`),
-    };
+    where.entryDate = calendarYearDateRange(options.year);
   } else if (options.dateFrom || options.dateTo) {
     where.entryDate = {
-      ...(options.dateFrom ? { gte: options.dateFrom } : {}),
-      ...(options.dateTo ? { lte: options.dateTo } : {}),
+      ...(options.dateFrom ? { gte: startOfAccountingDay(options.dateFrom) } : {}),
+      ...(options.dateTo ? { lt: startOfNextAccountingDay(options.dateTo) } : {}),
     };
   }
 
@@ -280,7 +285,20 @@ export async function generateFec(
   // fecEcritureNum persiste (exercice non clos ou ligne historique anterieure
   // a l'introduction du champ). Si au moins une entry utilise ce fallback, le
   // mode global passe en "provisional".
+  // Il part APRES le plus grand numero persiste de l'export et saute tout
+  // numero deja pris : avant, il repartait a 1 et produisait des doublons
+  // (00000001 deux fois) dans un export mixte (A18, audit du 17/12/2026).
+  const usedEcritureNums = new Set<string>();
   let provisionalCounter = 0;
+  for (const entry of entries) {
+    if (!entry.fecEcritureNum) continue;
+    usedEcritureNums.add(entry.fecEcritureNum);
+    if (/^\d+$/.test(entry.fecEcritureNum)) {
+      provisionalCounter = Math.max(provisionalCounter, Number(entry.fecEcritureNum));
+    }
+  }
+  // Controle d'unicite : chaque EcritureNum n'apparait qu'une fois.
+  const seenEcritureNums = new Set<string>();
   let hasProvisional = false;
   let totalDebit = 0;
   let totalCredit = 0;
@@ -303,10 +321,23 @@ export async function generateFec(
     if (entry.fecEcritureNum) {
       ecritureNum = entry.fecEcritureNum;
     } else {
-      provisionalCounter += 1;
-      ecritureNum = String(provisionalCounter).padStart(8, "0");
+      do {
+        provisionalCounter += 1;
+        ecritureNum = formatFecEcritureNum(provisionalCounter);
+      } while (usedEcritureNums.has(ecritureNum));
+      usedEcritureNums.add(ecritureNum);
       hasProvisional = true;
     }
+
+    if (seenEcritureNums.has(ecritureNum)) {
+      anomalies.push({
+        entryId: entry.id,
+        piece: entry.piece,
+        message: `Numero d'ecriture ${ecritureNum} attribue a plusieurs ecritures : exportez un seul exercice a la fois ou corrigez la numerotation`,
+        severity: "error",
+      });
+    }
+    seenEcritureNums.add(ecritureNum);
 
     if (entry.lines.length === 0) {
       anomalies.push({

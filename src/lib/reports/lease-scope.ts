@@ -26,3 +26,31 @@ export function getLeaseOverlapWhere(from: Date, to: Date): Prisma.LeaseWhereInp
     ],
   };
 }
+export type LeaseOccupancyFields = {
+  status: string;
+  startDate: Date | string;
+  endDate?: Date | string | null;
+  exitDate?: Date | string | null;
+  deletedAt?: Date | string | null;
+};
+
+/**
+ * Le bail occupe-t-il le lot à la date de référence `asOf` ?
+ * - jamais un bail supprimé ou pas encore commencé ;
+ * - jamais après la sortie effective du locataire (`exitDate`) ;
+ * - bail résilié : occupe jusqu'à sa sortie (`exitDate`, à défaut `endDate`) ;
+ * - bail en cours, renouvelé ou en contentieux : occupe tant qu'il n'y a pas de
+ *   sortie (tacite reconduction au-delà de `endDate`) ;
+ * - bail en négociation : n'occupe pas.
+ */
+export function isLeaseOccupyingAt(lease: LeaseOccupancyFields, asOf: Date): boolean {
+  if (lease.deletedAt) return false;
+  const t = asOf.getTime();
+  if (new Date(lease.startDate).getTime() > t) return false;
+  if (lease.exitDate && new Date(lease.exitDate).getTime() < t) return false;
+  if (lease.status === "RESILIE") {
+    const end = lease.exitDate ?? lease.endDate;
+    return end != null && new Date(end).getTime() >= t;
+  }
+  return lease.status === "EN_COURS" || lease.status === "RENOUVELE" || lease.status === "CONTENTIEUX";
+}

@@ -26,6 +26,7 @@ describe("GET /api/cron/generate-drafts", () => {
     process.env.CRON_SECRET = "cron-secret";
     getNextInvoiceNumber.mockResolvedValue("AJHOLD-2026-0007");
     prismaMock.invoice.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
     prismaMock.rentRevision.findFirst.mockResolvedValue(null);
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
       fn(prismaMock)
@@ -94,6 +95,49 @@ describe("GET /api/cron/generate-drafts", () => {
         totalVAT: 0,
         totalTTC: 1000,
       }),
+    });
+  });
+
+  describe("A77 : sortie programmée", () => {
+    const scheduledLease = (exitDate: string) => ({
+      id: "lease-1",
+      societyId: "society-1",
+      tenantId: "tenant-1",
+      startDate: new Date("2024-01-01T00:00:00.000Z"),
+      endDate: null,
+      exitDate: new Date(`${exitDate}T00:00:00.000Z`),
+      status: "EN_COURS",
+      paymentFrequency: "MENSUEL",
+      billingTerm: "A_ECHOIR",
+      currentRentHT: 3100,
+      vatApplicable: false,
+      vatRate: 20,
+      rentFreeMonths: 0,
+      progressiveRent: null,
+      rentSteps: [],
+      rentRevisions: [],
+      amendments: [],
+      chargeProvisions: [],
+      lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } },
+      tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
+    });
+    const authorized = () =>
+      new Request("http://localhost/api/cron/generate-drafts", { headers: { Authorization: "Bearer cron-secret" } }) as never;
+
+    it("facture la dernière période au prorata jusqu'à la sortie (10/05 : 10/31 j. de 3 100 €)", async () => {
+      prismaMock.lease.findMany.mockResolvedValue([scheduledLease("2026-05-10")] as never);
+      const body = await (await GET(authorized())).json();
+      expect(body).toMatchObject({ created: 1, skipped: 0 });
+      expect(prismaMock.invoice.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ status: "BROUILLON", totalHT: 1000 }),
+      });
+    });
+
+    it("ne facture aucune période postérieure à la sortie", async () => {
+      prismaMock.lease.findMany.mockResolvedValue([scheduledLease("2026-04-28")] as never);
+      const body = await (await GET(authorized())).json();
+      expect(body).toMatchObject({ created: 0, skipped: 1 });
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled();
     });
   });
 

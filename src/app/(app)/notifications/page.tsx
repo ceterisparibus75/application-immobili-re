@@ -1,16 +1,15 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useEffect } from "react";
 import { Bell, Check, CheckCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { useSociety } from "@/providers/society-provider";
+import { MAX_NOTIFICATIONS_LIMIT, useNotifications } from "@/providers/notifications-provider";
 import { formatDistanceToNow, format } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
-import type { Notification } from "@/generated/prisma/client";
 
 const TYPE_LABELS: Record<string, string> = {
   BAIL_EXPIRING: "Bail",
@@ -36,48 +35,18 @@ const TYPE_COLORS: Record<string, string> = {
   INSURANCE_EXPIRING: "bg-warning-soft text-warning",
 };
 
+const PAGE_LIMIT = MAX_NOTIFICATIONS_LIMIT;
+
 export default function NotificationsPage() {
-  const { activeSociety } = useSociety();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  // Même liste que la cloche (une seule lecture, un seul flux temps réel) : la page demande
+  // simplement plus d'éléments, et ce qui est marqué lu ici l'est aussi dans la cloche.
+  const { notifications, unreadCount, loadedLimit, requestLimit, markRead, markAllRead } = useNotifications();
 
-  const load = useCallback(async () => {
-    if (!activeSociety?.id) return;
-    setLoading(true);
-    try {
-      const res = await fetch("/api/notifications?limit=100");
-      if (!res.ok) return;
-      const json = await res.json() as { data: Notification[]; meta: { unreadCount: number } };
-      setNotifications(json.data);
-      setUnreadCount(json.meta.unreadCount);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeSociety?.id]);
+  useEffect(() => { requestLimit(PAGE_LIMIT); }, [requestLimit]);
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { load(); }, [load]);
-
-  const markAllRead = async () => {
-    await fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_all_read" }),
-    });
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    setUnreadCount(0);
-  };
-
-  const markRead = async (id: string) => {
-    await fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_read", ids: [id] }),
-    });
-    setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, isRead: true } : n));
-    setUnreadCount((c) => Math.max(0, c - 1));
-  };
+  // Chargement tant que la liste n'a pas été lue, ou qu'elle l'a été avec une limite plus
+  // basse (celle de la cloche) et qu'il peut rester des notifications à afficher.
+  const loading = loadedLimit === 0 || (loadedLimit < PAGE_LIMIT && notifications.length >= loadedLimit);
 
   return (
     <div className="space-y-6 p-6">

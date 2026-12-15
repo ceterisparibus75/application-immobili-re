@@ -13,7 +13,11 @@ import type { ActionResult } from "@/actions/society";
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import {
+  APPEL_DOUBLE_SELECT,
   APPEL_POUR_QUITTANCE_SELECT,
+  appelsDoublesWhere,
+  appelsEmisWhere,
+  detectAppelsEnDouble,
   appelsPourQuittancesWhere,
   AVOIRS_NON_LETTRES_SELECT,
   AVOIRS_POSITIFS_SELECT,
@@ -55,6 +59,7 @@ const ORDER: BillingAnomalyKind[] = [
   "PAYEE_NON_COUVERTE",
   "NON_SOLDEE_COUVERTE",
   "QUITTANCE_APPEL_NON_PAYE",
+  "APPEL_LOYER_DOUBLE",
 ];
 
 async function checkSociety(societyId: string): Promise<BillingConsistencyCheck[]> {
@@ -70,12 +75,24 @@ async function checkSociety(societyId: string): Promise<BillingConsistencyCheck[
     ? await prisma.invoice.findMany({ where: appelsPourQuittancesWhere(societyId, tenantIds), select: APPEL_POUR_QUITTANCE_SELECT })
     : [];
 
+  // Appels de loyer en double : regroupement bail + période côté base, puis
+  // chargement des seuls groupes de deux appels ou plus.
+  const groupesDoubles = (await prisma.invoice.groupBy({
+    by: ["leaseId", "periodStart", "periodEnd"],
+    where: appelsEmisWhere(societyId),
+    having: { id: { _count: { gt: 1 } } },
+  })) ?? [];
+  const appelsDoubles = groupesDoubles.length
+    ? await prisma.invoice.findMany({ where: appelsDoublesWhere(societyId, groupesDoubles), select: APPEL_DOUBLE_SELECT })
+    : [];
+
   const byKind: Record<BillingAnomalyKind, BillingAnomaly[]> = {
     AVOIR_NON_LETTRE: detectAvoirsNonLettres(avoirsNonLettres),
     AVOIR_POSITIF: detectAvoirsPositifs(avoirsPositifs),
     PAYEE_NON_COUVERTE: detectPayeesNonCouvertes(payees),
     NON_SOLDEE_COUVERTE: detectNonSoldeesCouvertes(nonSoldees),
     QUITTANCE_APPEL_NON_PAYE: detectQuittancesAppelNonPaye(quittances, appels),
+    APPEL_LOYER_DOUBLE: detectAppelsEnDouble(appelsDoubles),
   };
   return ORDER.map((kind) => ({ kind, count: byKind[kind].length, rows: byKind[kind].slice(0, MAX_ROWS_PER_CHECK) }));
 }

@@ -154,6 +154,7 @@ export default function GenererFacturesPage() {
   const [result, setResult] = useState<{
     created: number;
     skipped: number;
+    alreadyIssued?: number;
     errors: string[];
   } | null>(null);
 
@@ -275,9 +276,14 @@ export default function GenererFacturesPage() {
                 {result.created} brouillon{result.created !== 1 ? "s" : ""} créé{result.created !== 1 ? "s" : ""}
               </p>
             </div>
-            {result.skipped > 0 && (
+            {(result.alreadyIssued ?? 0) > 0 && (
               <p className="text-sm text-muted-foreground">
-                {result.skipped} {result.skipped > 1 ? "baux" : "bail"} ignoré{result.skipped > 1 ? "s" : ""} (facture déjà existante)
+                {result.alreadyIssued} appel{result.alreadyIssued! > 1 ? "s" : ""} déjà émis pour la période : {result.alreadyIssued! > 1 ? "baux ignorés" : "bail ignoré"}
+              </p>
+            )}
+            {result.skipped - (result.alreadyIssued ?? 0) > 0 && (
+              <p className="text-sm text-muted-foreground">
+                {result.skipped - (result.alreadyIssued ?? 0)} {result.skipped - (result.alreadyIssued ?? 0) > 1 ? "baux ignorés" : "bail ignoré"} (marqué{result.skipped - (result.alreadyIssued ?? 0) > 1 ? "s" : ""} « facturé ailleurs » pour la période)
               </p>
             )}
             {result.errors.length > 0 && (

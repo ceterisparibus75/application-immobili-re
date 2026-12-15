@@ -1,4 +1,6 @@
-﻿export type LoanForProfile = {
+﻿import { loanOutstandingAt } from "@/lib/loan-outstanding";
+
+export type LoanForProfile = {
   id: string;
   label: string;
   lender: string | null;
@@ -56,7 +58,6 @@ function monthDiff(from: Date, to: Date): number {
 
 export function buildDebtProfile(loans: LoanForProfile[], today: Date = new Date()): DebtProfile {
   const todayMonthStart = startOfMonth(today);
-  const nextMonthStart = addMonths(todayMonthStart, 1);
 
   const activeLoans = loans.filter(
     (l) => l.status === "EN_COURS" && l.loanType !== "COMPTE_COURANT"
@@ -66,12 +67,9 @@ export function buildDebtProfile(loans: LoanForProfile[], today: Date = new Date
 
   // --- Timeline ---
   const timeline: LoanTimelineItem[] = activeLoans.map((loan) => {
-    // Derniere ligne dont la dueDate est dans le mois courant ou avant
-    const pastLines = loan.amortizationLines
-      .filter((l) => new Date(l.dueDate) < nextMonthStart)
-      .sort((a, b) => b.period - a.period);
-
-    const currentCrd = pastLines.length > 0 ? pastLines[0].remainingBalance : loan.amount;
+    // Capital restant dû À LA DATE DU JOUR, même règle que la liste des emprunts et
+    // l'évaluation IA (audit A55) : l'échéance du 25 n'est pas déduite avant le 25.
+    const currentCrd = loanOutstandingAt(loan, today).remainingBalance;
 
     const endDate = new Date(loan.endDate);
     const monthsRemaining = Math.max(0, monthDiff(todayMonthStart, startOfMonth(endDate)));
@@ -99,6 +97,9 @@ export function buildDebtProfile(loans: LoanForProfile[], today: Date = new Date
   });
 
   // --- Extinction curve ---
+  // Convention voulue : chaque point est l'encours EN FIN DE MOIS, après les
+  // échéances du mois (le point du mois courant anticipe donc l'échéance à venir
+  // du mois) ; l'interface l'affiche comme tel (« Encours en fin de mois »).
   // Plage : mois courant → mois de fin du dernier emprunt
   const maxEndDate = activeLoans.reduce((max, l) => {
     const ed = startOfMonth(new Date(l.endDate));

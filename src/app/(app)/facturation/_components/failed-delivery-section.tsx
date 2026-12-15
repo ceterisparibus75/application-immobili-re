@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { AlertOctagon, Mail, Pencil } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { EmailDeliveryProofStatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/utils";
 
+/** Statut de remise : libellés et tons de `email-delivery-proof-status.ts` (rejeté, plainte, échec = danger). */
 export type FailedInvoiceDeliveryItem = {
   invoiceId: string;
   invoiceNumber: string | null;
@@ -18,12 +19,6 @@ export type FailedInvoiceDeliveryItem = {
   tenantId: string | null;
   tenantName: string;
   buildingName: string | null;
-};
-
-const STATUS_LABELS: Record<FailedInvoiceDeliveryItem["status"], string> = {
-  BOUNCED: "Rejeté",
-  COMPLAINED: "Plainte",
-  FAILED: "Échec",
 };
 
 export function FailedDeliverySection({ items }: { items: FailedInvoiceDeliveryItem[] }) {
@@ -47,7 +42,7 @@ export function FailedDeliverySection({ items }: { items: FailedInvoiceDeliveryI
             <div key={item.invoiceId} className="flex flex-col gap-3 py-3 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="destructive">{STATUS_LABELS[item.status]}</Badge>
+                  <EmailDeliveryProofStatusBadge status={item.status} />
                   <span className="text-sm font-medium">
                     {item.invoiceNumber ?? "Sans numéro"}
                     {item.buildingName && (

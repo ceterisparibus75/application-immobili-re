@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -19,6 +20,7 @@ import {
   type OpeningEntryLine,
 } from "@/actions/accounting-shared";
 import { assignFecNumbersToFiscalYear } from "@/actions/accounting-fec-numbering";
+import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 // ─── Exercices fiscaux ────────────────────────────────────────────────────────
 
@@ -201,7 +203,7 @@ export async function generateOpeningEntries(
       where: {
         account: { societyId },
         journalEntry: {
-          entryDate: { gte: source.startDate, lte: source.endDate },
+          entryDate: fiscalYearDateRange(source),
         },
       },
       select: {
@@ -276,7 +278,7 @@ export async function generateOpeningEntries(
         label: `À-nouveaux ${target.year}`,
         reference,
         status: "BROUILLON",
-        lines: { create: openingLines },
+        lines: { create: balancedLines(openingLines) },
       },
       select: { id: true },
     });

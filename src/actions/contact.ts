@@ -96,7 +96,8 @@ export async function updateContact(
 
     await prisma.contact.update({
       where: { id },
-      data: { ...rest, email: email || null },
+      // Absent = inchangé ; null ou vide = courriel retiré.
+      data: { ...rest, ...(email !== undefined ? { email: email || null } : {}) },
     });
 
     await createAuditLog({

@@ -1,6 +1,7 @@
 // Types + helpers partagés — pas de "use server" (importé par les modules accounting-*).
 
 import { prisma } from "@/lib/prisma";
+import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -200,7 +201,19 @@ export async function buildFiscalYearCloseChecklist(
     where: {
       status: "PLANNED",
       fixedAsset: { societyId },
-      periodStart: { gte: fy.startDate, lte: fy.endDate },
+      periodStart: fiscalYearDateRange(fy),
+    },
+  }) ?? 0;
+
+  // Dotations « POSTED » dont l'écriture n'existe plus (A118 : écriture
+  // supprimée avant le correctif). La charge manque dans les comptes : la
+  // clôture est bloquée tant qu'elles ne sont pas régénérées.
+  const orphanDepreciations = await prisma.fixedAssetDepreciationLine.count({
+    where: {
+      status: "POSTED",
+      journalEntryId: null,
+      fixedAsset: { societyId },
+      periodStart: fiscalYearDateRange(fy),
     },
   }) ?? 0;
 
@@ -244,10 +257,13 @@ export async function buildFiscalYearCloseChecklist(
     {
       key: "depreciation",
       label: "Amortissements postés",
-      status: unpostedDepreciations === 0 ? "PASS" : "WARNING",
-      detail: unpostedDepreciations === 0
-        ? "Toutes les dotations d'amortissement de l'exercice sont postées"
-        : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`,
+      status: orphanDepreciations > 0 ? "BLOCKING" : unpostedDepreciations === 0 ? "PASS" : "WARNING",
+      detail: orphanDepreciations > 0
+        ? `${orphanDepreciations} dotation(s) marquée(s) comptabilisée(s) sans écriture : régénérez-les via Immobilisations`
+          + (unpostedDepreciations > 0 ? `, et ${unpostedDepreciations} amortissement(s) restent à poster` : "")
+        : unpostedDepreciations === 0
+          ? "Toutes les dotations d'amortissement de l'exercice sont postées"
+          : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`,
     },
   ];
 

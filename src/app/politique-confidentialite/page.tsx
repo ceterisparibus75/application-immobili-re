@@ -2,6 +2,7 @@ import { PUBLISHER, PUBLISHER_LEGAL_IDENTITY, publicPageMetadata } from "@/lib/s
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
 import { SiteVitrine } from "@/components/landing/site-vitrine";
+import { ManageCookiesButton } from "@/components/landing/manage-cookies-button";
 
 export const metadata = publicPageMetadata({
   title: "Politique de confidentialité",
@@ -42,7 +43,11 @@ export default function PolitiqueConfidentialitePage() {
                 <li><strong className="text-foreground">Messagerie d&apos;assistance Zendesk</strong> : dépose le cookie <strong className="text-foreground">AWSALBCORS</strong> (domaine zopim.com, répartition de charge du service, 7 jours) et des éléments de stockage local (<strong className="text-foreground">ZD-suid</strong>, <strong className="text-foreground">ZD-buid</strong>, <strong className="text-foreground">ZD-store</strong>, <strong className="text-foreground">__zlcstore</strong>) qui conservent la conversation.</li>
                 <li><strong className="text-foreground">Mesure d&apos;audience et de performance</strong> (Vercel Web Analytics et Speed Insights) : statistiques agrégées, sans cookie ni identifiant conservé sur votre appareil.</li>
               </ul>
-              <p>Si vous refusez, aucun de ces outils n&apos;est chargé. Pour revenir sur votre choix, effacez les données du site dans votre navigateur : le bandeau s&apos;affiche de nouveau.</p>
+              <p>Si vous refusez, aucun de ces outils n&apos;est chargé.</p>
+              <p>
+                <strong className="text-foreground">Revenir sur votre choix</strong> à tout moment :{" "}
+                <ManageCookiesButton className="underline text-foreground" /> (aussi dans le pied de page de chaque page du site) rouvre le bandeau. Si vous retirez votre accord, la messagerie Zendesk est masquée tout de suite et n&apos;est plus chargée aux pages suivantes, et ce qu&apos;elle a écrit dans le stockage local de votre navigateur (ZD-…, __zlcstore) est effacé. Le cookie AWSALBCORS, déposé par Zendesk sur le domaine zopim.com, ne peut pas être effacé depuis notre site : il expire au bout de 7 jours, ou vous pouvez le supprimer dans les réglages de votre navigateur. La mesure d&apos;audience s&apos;arrête dès le retrait de votre accord.
+              </p>
             </div>
           </section>
 

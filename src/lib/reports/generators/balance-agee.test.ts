@@ -399,4 +399,24 @@ describe("generateBalanceAgee", () => {
     expect(result.contentType).toBe("application/pdf");
     expect(pdfCtx.np).toHaveBeenCalledTimes(4); // initial + 3 page breaks
   });
+
+  it("A11 — une reprise de 400 € entièrement rapprochée ne figure pas dans la balance âgée", async () => {
+    const today = new Date();
+    const rows = [{
+      tenantId: "tenant-1", amount: 400, isReconciled: true,
+      dueDate: new Date(today.getTime() - 40 * 86400000),
+      tenant: { entityType: "PERSONNE_MORALE", companyName: "REPRISE SOLDEE", firstName: null, lastName: null },
+      lease: { lot: { number: "A1", building: { name: "Immeuble A" } } },
+    }];
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    // Simule le filtre de la base : une reprise rapprochée n'est pas renvoyée si la requête l'exclut.
+    prismaMock.tenantBalanceAdjustment.findMany.mockImplementation((async (args: { where: { isReconciled?: boolean } }) =>
+      rows.filter((row) => args.where.isReconciled !== false || !row.isReconciled)) as never);
+
+    await generateBalanceAgee({ societyId: "society-1", type: "BALANCE_AGEE" });
+
+    expect(prismaMock.tenantBalanceAdjustment.findMany.mock.calls[0][0]?.where).toMatchObject({ isReconciled: false, amount: { gt: 0 } });
+    const printed = JSON.stringify(helperMocks.drawTableRow.mock.calls.map((call) => (call as unknown[])[3]));
+    expect(printed).not.toContain("REPRISE SOLDEE");
+  });
 });

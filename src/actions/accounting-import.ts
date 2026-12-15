@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { assertBalancedEntry } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -247,6 +248,10 @@ export async function bulkImportJournalEntries(
           recordSkipped(entry, "Écriture non équilibrée");
           continue;
         }
+        // Contrôle unique (journal-balance.ts) ; seule exception : l'import d'un
+        // grand livre ligne à ligne (`allowUnbalancedEntries`), dont les écritures
+        // arrivent en brouillon pour révision par le comptable.
+        if (!options.allowUnbalancedEntries) assertBalancedEntry(resolvedLines);
 
         await prisma.journalEntry.create({
           data: {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -8,6 +9,7 @@ import {
   type AccountingJournalType,
 } from "@/lib/accounting-journals";
 import { z } from "zod";
+import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
 
 function validateDebitCreditLines(lines: Array<{ debit: number; credit: number }>): string | null {
   const invalidLine = lines.find((line) => {
@@ -133,8 +135,7 @@ export async function POST(req: NextRequest) {
   const fiscalYear = await prisma.fiscalYear.findFirst({
     where: {
       societyId: context.societyId,
-      startDate: { lte: entryDate },
-      endDate: { gte: entryDate },
+      ...fiscalYearCoversDateWhere(entryDate),
     },
     select: { id: true, isClosed: true },
   });
@@ -165,12 +166,12 @@ export async function POST(req: NextRequest) {
       isValidated: false,
       status: "BROUILLON",
       lines: {
-        create: parsed.data.lines.map((l) => ({
+        create: balancedLines(parsed.data.lines.map((l) => ({
           accountId: l.accountId,
           label: l.label ?? null,
           debit: l.debit,
           credit: l.credit,
-        })),
+        }))),
       },
     },
   });

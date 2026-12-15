@@ -8,6 +8,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { TimelineSection } from "./timeline-section";
+import { PORTAL_UNPAID_INVOICE_SELECT, portalAmountDue, portalUnpaidInvoiceWhere } from "@/lib/portal-amount-due";
 
 export default async function PortalDashboardPage() {
   let session;
@@ -46,27 +47,13 @@ export default async function PortalDashboardPage() {
 
   const tenantIds = tenants.map((t: { id: string }) => t.id);
 
-  const unpaidInvoices = await prisma.invoice.findMany({
-    where: {
-      tenantId: { in: tenantIds },
-      societyId: portal.societyId,
-      status: { in: ["EN_ATTENTE", "EN_RETARD", "VALIDEE", "ENVOYEE", "RELANCEE", "PARTIELLEMENT_PAYE"] },
-      invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
-    },
-    select: {
-      id: true,
-      totalTTC: true,
-      dueDate: true,
-      payments: { select: { amount: true } },
-    },
+  // Montant dû : règle unique des impayés, paiements ET avoirs émis déduits (A99).
+  const unpaidCandidates = await prisma.invoice.findMany({
+    where: portalUnpaidInvoiceWhere(portal.societyId, tenantIds),
+    select: PORTAL_UNPAID_INVOICE_SELECT,
     orderBy: { dueDate: "asc" },
   });
-  // Restant dû = total TTC − paiements déjà reçus (paiements partiels déduits).
-  const amountDue = unpaidInvoices.reduce(
-    (sum, inv) => sum + Math.max(0, inv.totalTTC - inv.payments.reduce((paid, p) => paid + p.amount, 0)),
-    0
-  );
-  const nextDueDate = unpaidInvoices[0]?.dueDate ?? null;
+  const { amountDue, invoiceCount: unpaidInvoiceCount, nextDueDate } = portalAmountDue(unpaidCandidates);
 
   const firstTenant = tenants[0];
   const tenantName =
@@ -145,7 +132,7 @@ export default async function PortalDashboardPage() {
               <p className="text-2xl font-bold tabular-nums">{formatCurrency(amountDue)}</p>
               {amountDue > 0.005 ? (
                 <p className="text-xs text-danger">
-                  {unpaidInvoices.length} facture{unpaidInvoices.length > 1 ? "s" : ""} en attente de règlement
+                  {unpaidInvoiceCount} facture{unpaidInvoiceCount > 1 ? "s" : ""} en attente de règlement
                   {nextDueDate ? ` — prochaine échéance le ${formatDate(nextDueDate)}` : ""}
                 </p>
               ) : (

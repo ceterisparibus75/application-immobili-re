@@ -3,6 +3,7 @@ import { Shield, Lock, Globe, Linkedin, Youtube, MapPin } from "lucide-react";
 import { APP_NAME, SOCIAL_LINKS } from "./data";
 import { SEO_LANDINGS, SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 import { PUBLISHER_LEGAL_IDENTITY } from "@/lib/seo";
+import { ManageCookiesButton } from "./manage-cookies-button";
 
 const SOCIALS = [
   { ...SOCIAL_LINKS.linkedin, icon: Linkedin },
@@ -111,6 +112,7 @@ export function Footer() {
               <Link href="/dpa" className="block hover:text-foreground transition-colors">
                 DPA / RGPD
               </Link>
+              <ManageCookiesButton className="block" />
             </div>
           </div>
         </div>

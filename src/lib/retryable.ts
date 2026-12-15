@@ -217,8 +217,12 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
 }
 
 /**
- * Routes et actions sans `maxDuration` déclaré : la durée par défaut de la
- * plateforme s'applique ; les nouveaux essais la prennent à 60 s par prudence.
+ * Repli pour une route ou une action sans `maxDuration` déclaré : la durée par
+ * défaut de la plateforme s'applique ; les nouveaux essais la prennent à 60 s par
+ * prudence. Plus aucun appel IA ne s'en sert au 15/12/2026 : chaque route déclare
+ * son `maxDuration` et le passe à `routeRetryOptions`, chaque action serveur passe
+ * la durée de la page qui la porte (`src/lib/server-action-durations.ts`). À garder
+ * pour un nouvel appel dont la durée n'est pas encore fixée.
  */
 export const UNDECLARED_ROUTE_DURATION_S = 60;
 

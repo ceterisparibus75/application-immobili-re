@@ -448,33 +448,27 @@ describe("valuation actions", () => {
 
     expect(result).toEqual({
       success: true,
-      data: { created: 1, errors: [] },
+      data: { created: 1, failed: 0, errors: [], message: "1 bien réévalué" },
     });
-    expect(prismaMock.propertyValuation.deleteMany).toHaveBeenCalledWith({
-      where: { societyId: { in: [SOCIETY_ID] } },
-    });
-    expect(prismaMock.building.updateMany).toHaveBeenCalledWith({
-      where: { societyId: { in: [SOCIETY_ID] } },
-      data: { marketValue: null },
-    });
+    // A51 : plus aucune suppression ni remise à zéro de la valeur de marché
+    expect(prismaMock.propertyValuation.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.building.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.comparableSale.createMany).toHaveBeenCalledWith({
       data: [
         {
           valuationId: VALUATION_ID,
-          id: "dvf-1",
+          source: "DVF",
+          sourceReference: "dvf-1",
           address: "1 rue de la Paix",
           city: "Lyon",
           postalCode: "69001",
-          saleDate: "2025-01-15",
+          saleDate: new Date("2025-01-15"),
           salePrice: 320000,
           builtArea: 80,
           landArea: null,
           pricePerSqm: 4000,
           propertyType: "APPARTEMENT",
-          latitude: null,
-          longitude: null,
           distanceKm: 0.8,
-          source: "DVF",
         },
       ],
     });
@@ -496,7 +490,7 @@ describe("valuation actions", () => {
     });
   });
 
-  it("passe le statut à DRAFT si aucune analyse IA ne réussit (rerunAllValuations)", async () => {
+  it("A51 — IA indisponibles : rien n'est supprimé, la valeur de marché est conservée et l'échec est compté", async () => {
     mockAuthSession(UserRole.SUPER_ADMIN, SOCIETY_ID);
     prismaMock.userSociety.findMany
       .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "SUPER_ADMIN" }] as never) // requireSuperAdmin
@@ -513,8 +507,21 @@ describe("valuation actions", () => {
 
     const result = await rerunAllValuations();
 
-    expect(result.success).toBe(true);
-    expect(result.data?.created).toBe(1);
+    expect(result.success).toBe(false);
+    expect(result.data?.created).toBe(0);
+    expect(result.data?.failed).toBe(1);
+    expect(result.error).toContain("0 bien réévalué, 1 en échec : Bâtiment A : aucune analyse IA n'a abouti");
+    expect(result.error).toContain("valeur de marché conservée");
+    // Aucune suppression (les cascades emporteraient analyses, rapports d'experts, comparables)
+    expect(prismaMock.propertyValuation.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.propertyValuation.delete).not.toHaveBeenCalled();
+    expect(prismaMock.comparableSale.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.expertReport.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.aiValuationAnalysis.deleteMany).not.toHaveBeenCalled();
+    // Valeur de marché ni vidée ni remplacée
+    expect(prismaMock.building.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.building.update).not.toHaveBeenCalled();
+    // La nouvelle évaluation ne reste pas « En cours »
     expect(prismaMock.propertyValuation.update).toHaveBeenCalledWith({
       where: { id: VALUATION_ID },
       data: { status: "DRAFT" },
@@ -591,8 +598,11 @@ describe("batchCreatePropertyValuations", () => {
 
     const r = await batchCreatePropertyValuations(SOCIETY_ID, [BUILDING_ID]);
     expect(r.success).toBe(true);
-    expect(r.data?.created).toBe(1);
+    // A52 : IA indisponibles → l'évaluation n'est pas comptée comme réussie
+    expect(r.data?.created).toBe(0);
     expect(r.data?.skipped).toBe(0);
+    expect(r.data?.errors).toHaveLength(1);
+    expect(r.data?.errors[0]).toContain("Aucune analyse IA n'a abouti");
   });
 });
 
@@ -766,8 +776,8 @@ describe("runAiAnalysis — branches manquantes", () => {
     callClaude.mockRejectedValue(new Error("no key"));
     callOpenAI.mockRejectedValue(new Error("no key"));
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE", "OPENAI"] });
-    expect(result.success).toBe(true);
-    expect(result.data?.analysisCount).toBe(0);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("Aucune analyse IA n'a abouti");
   });
 
   it("renvoie ForbiddenError si le rôle est insuffisant (lignes 280-281)", async () => {
@@ -989,7 +999,8 @@ describe("rerunAllValuations — branches manquantes", () => {
     ] as never);
     prismaMock.propertyValuation.create.mockRejectedValue(new Error("valuation create crash"));
     const result = await rerunAllValuations();
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.data?.failed).toBe(1);
     expect(result.data?.errors).toHaveLength(1);
     expect(result.data?.errors[0]).toContain("Immeuble Cassé");
   });
@@ -999,7 +1010,7 @@ describe("rerunAllValuations — branches manquantes", () => {
     prismaMock.userSociety.findMany
       .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "SUPER_ADMIN" }] as never)
       .mockResolvedValueOnce([{ societyId: SOCIETY_ID }] as never);
-    prismaMock.propertyValuation.deleteMany.mockRejectedValue(new Error("deleteMany crash"));
+    prismaMock.building.findMany.mockRejectedValue(new Error("findMany crash"));
     const result = await rerunAllValuations();
     expect(result).toEqual({ success: false, error: "Erreur lors de la réévaluation" });
   });
@@ -1027,7 +1038,7 @@ describe("runAiAnalysis — branches manquantes (suite)", () => {
     callClaude.mockRejectedValue(new Error("no key"));
     callOpenAI.mockRejectedValue(new Error("no key"));
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE", "OPENAI"] });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
     expect(searchDvfTransactions).not.toHaveBeenCalled();
   });
 
@@ -1039,8 +1050,9 @@ describe("runAiAnalysis — branches manquantes (suite)", () => {
     callClaude.mockRejectedValue(new Error("no key"));
     callOpenAI.mockRejectedValue(new Error("no key"));
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE", "OPENAI"] });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
     expect(prismaMock.comparableSale.createMany).not.toHaveBeenCalled();
+    expect(prismaMock.comparableSale.deleteMany).not.toHaveBeenCalled();
   });
 
   it("n'appelle pas CLAUDE si absent des providers → B10 arm1 L176", async () => {
@@ -1049,7 +1061,8 @@ describe("runAiAnalysis — branches manquantes (suite)", () => {
     prismaMock.building.findFirst.mockResolvedValue(null);
     callOpenAI.mockRejectedValue(new Error("no key"));
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["OPENAI"] });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("(OpenAI indisponible)");
     expect(callClaude).not.toHaveBeenCalled();
   });
 
@@ -1059,7 +1072,7 @@ describe("runAiAnalysis — branches manquantes (suite)", () => {
     prismaMock.building.findFirst.mockResolvedValue(null);
     callClaude.mockRejectedValue(new Error("no key"));
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE"] });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
     expect(callOpenAI).not.toHaveBeenCalled();
   });
 
@@ -1092,22 +1105,27 @@ describe("runAiAnalysis — branches manquantes (suite)", () => {
     prismaMock.building.findFirst.mockResolvedValue(null);
     callClaude.mockRejectedValueOnce("rate limit" as never);
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE"] });
-    expect(result.success).toBe(true);
-    expect(result.data?.analysisCount).toBe(0);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("Aucune analyse IA n'a abouti (Claude indisponible)");
   });
 
-  it("ne met pas à jour la valuation si toutes estimatedValue sont null → B19 arm1 L241", async () => {
+  it("repasse l’évaluation en brouillon si aucune valeur vénale n’est fournie (A52)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
     prismaMock.propertyValuation.findFirst.mockResolvedValue({ id: VALUATION_ID, buildingId: BUILDING_ID } as never);
     prismaMock.building.findFirst.mockResolvedValue(null);
-    callClaude.mockResolvedValueOnce({ result: makeAiValuationResult(450000), rawResponse: "{}", durationMs: 100, tokenCount: 50 });
-    prismaMock.aiValuationAnalysis.findMany.mockResolvedValue([
-      { estimatedValue: null, rentalValue: null, pricePerSqm: null, capRate: null },
-    ] as never);
+    const noValue = makeAiValuationResult(450000);
+    callClaude.mockResolvedValueOnce({
+      result: { ...noValue, summary: { ...noValue.summary, estimatedValueMid: null } },
+      rawResponse: "{}",
+      durationMs: 100,
+      tokenCount: 50,
+    });
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE"] });
-    expect(result.success).toBe(true);
-    expect(prismaMock.propertyValuation.update).toHaveBeenCalledTimes(1);
-    expect(prismaMock.propertyValuation.update).toHaveBeenCalledWith({ where: { id: VALUATION_ID }, data: { status: "IN_PROGRESS" } });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("aucune valeur exploitable");
+    expect(prismaMock.propertyValuation.update).toHaveBeenCalledTimes(2);
+    expect(prismaMock.propertyValuation.update).toHaveBeenLastCalledWith({ where: { id: VALUATION_ID }, data: { status: "DRAFT" } });
+    expect(prismaMock.building.update).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur si non authentifié → B20 arm0 L280", async () => {
@@ -1120,10 +1138,13 @@ describe("runAiAnalysis — branches manquantes (suite)", () => {
     mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
     prismaMock.propertyValuation.findFirst.mockResolvedValue({ id: VALUATION_ID, buildingId: BUILDING_ID } as never);
     prismaMock.building.findFirst.mockResolvedValue(null);
-    callClaude.mockResolvedValueOnce({ result: makeAiValuationResult(450000), rawResponse: "{}", durationMs: 100, tokenCount: 50 });
-    prismaMock.aiValuationAnalysis.findMany.mockResolvedValue([
-      { estimatedValue: 450000, rentalValue: null, pricePerSqm: null, capRate: null },
-    ] as never);
+    const partial = makeAiValuationResult(450000);
+    callClaude.mockResolvedValueOnce({
+      result: { ...partial, summary: { ...partial.summary, rentalValue: null, pricePerSqm: null, capitalizationRate: null } },
+      rawResponse: "{}",
+      durationMs: 100,
+      tokenCount: 50,
+    });
     const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE"] });
     expect(result.success).toBe(true);
     expect(prismaMock.propertyValuation.update).toHaveBeenCalledWith(
@@ -1301,7 +1322,7 @@ describe("rerunAllValuations — branches supplémentaires", () => {
     callClaude.mockRejectedValue(new Error("no key"));
     callOpenAI.mockRejectedValue(new Error("no key"));
     const result = await rerunAllValuations();
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
     expect(prismaMock.comparableSale.createMany).not.toHaveBeenCalled();
   });
 
@@ -1338,8 +1359,143 @@ describe("rerunAllValuations — branches supplémentaires", () => {
     prismaMock.building.findMany.mockResolvedValue([{ id: BUILDING_ID, societyId: SOCIETY_ID, name: "Crash Building" }] as never);
     prismaMock.propertyValuation.create.mockRejectedValueOnce("non-Error string" as never);
     const result = await rerunAllValuations();
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
     expect(result.data?.errors).toHaveLength(1);
     expect(result.data?.errors[0]).toContain("Crash Building");
+  });
+});
+
+// ── A51 (audit du 17/12/2026) — réévaluation sans perte de données ────────────
+
+describe("A51 — réévaluation de tous les biens sans suppression", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    collectBuildingData.mockResolvedValue({});
+    prismaMock.building.findFirst.mockResolvedValue(null);
+  });
+
+  it("met à jour la valeur de marché du seul bien réussi et compte l'échec de l'autre", async () => {
+    mockAuthSession(UserRole.SUPER_ADMIN, SOCIETY_ID);
+    prismaMock.userSociety.findMany
+      .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "SUPER_ADMIN" }] as never)
+      .mockResolvedValueOnce([{ societyId: SOCIETY_ID }] as never);
+    prismaMock.building.findMany.mockResolvedValue([
+      { id: "b-ok", societyId: SOCIETY_ID, name: "Atlas" },
+      { id: "b-ko", societyId: SOCIETY_ID, name: "Borée" },
+    ] as never);
+    prismaMock.propertyValuation.create
+      .mockResolvedValueOnce({ id: "v-ok" } as never)
+      .mockResolvedValueOnce({ id: "v-ko" } as never);
+    callClaude
+      .mockResolvedValueOnce({ result: makeAiValuationResult(400000), rawResponse: "{}", durationMs: 1, tokenCount: 1 })
+      .mockRejectedValueOnce(new Error("Claude indisponible"));
+    callOpenAI
+      .mockResolvedValueOnce({ result: makeAiValuationResult(400000), rawResponse: "{}", durationMs: 1, tokenCount: 1 })
+      .mockRejectedValueOnce(new Error("OpenAI indisponible"));
+
+    const result = await rerunAllValuations();
+
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({ created: 1, failed: 1 });
+    expect(result.data?.message).toBe(
+      "1 bien réévalué, 1 en échec : Borée : aucune analyse IA n'a abouti (Claude indisponible ; OpenAI indisponible), valeur de marché conservée"
+    );
+    expect(prismaMock.building.update).toHaveBeenCalledTimes(1);
+    expect(prismaMock.building.update).toHaveBeenCalledWith({ where: { id: "b-ok" }, data: { marketValue: 400000 } });
+    expect(prismaMock.propertyValuation.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.building.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.propertyValuation.update).toHaveBeenCalledWith({ where: { id: "v-ko" }, data: { status: "DRAFT" } });
+  });
+
+  it("garde les comparables DVF existants quand la recherche ne rend rien (panne DVF)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    prismaMock.propertyValuation.findFirst.mockResolvedValue({
+      id: VALUATION_ID,
+      buildingId: BUILDING_ID,
+      building: { postalCode: "69001", city: "Lyon", latitude: null, longitude: null },
+    } as never);
+    searchDvfTransactions.mockResolvedValue([]);
+
+    const result = await searchComparables(SOCIETY_ID, VALUATION_ID, { radiusKm: 5, periodYears: 3, propertyTypes: [] });
+
+    expect(result).toEqual({ success: true, data: { count: 0 } });
+    expect(prismaMock.comparableSale.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.comparableSale.createMany).not.toHaveBeenCalled();
+  });
+});
+
+// ── A52 / A53 (audit du 17/12/2026) — échec des IA et agrégation par campagne ─
+
+describe("runAiAnalysis — A52 et A53", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    prismaMock.propertyValuation.findFirst.mockResolvedValue({ id: VALUATION_ID, buildingId: BUILDING_ID } as never);
+    prismaMock.building.findFirst.mockResolvedValue(null);
+    collectBuildingData.mockResolvedValue({});
+  });
+
+  it("A52 — Claude et OpenAI en échec : erreur en français, évaluation repassée en brouillon, valeur conservée", async () => {
+    callClaude.mockRejectedValue(new Error("Claude KO"));
+    callOpenAI.mockRejectedValue(new Error("OpenAI KO"));
+
+    const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE", "OPENAI"] });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("Aucune analyse IA n'a abouti (Claude et OpenAI indisponibles)");
+    expect(prismaMock.propertyValuation.update).toHaveBeenLastCalledWith({
+      where: { id: VALUATION_ID },
+      data: { status: "DRAFT" },
+    });
+    expect(prismaMock.propertyValuation.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "COMPLETED" }) })
+    );
+    expect(prismaMock.building.update).not.toHaveBeenCalled();
+  });
+
+  it("A52 — une seule IA répond : succès partiel signalé", async () => {
+    callClaude.mockResolvedValue({ result: makeAiValuationResult(420000), rawResponse: "{}", durationMs: 1, tokenCount: 1 });
+    callOpenAI.mockRejectedValue(new Error("OpenAI KO"));
+
+    const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE", "OPENAI"] });
+
+    expect(result).toEqual({
+      success: true,
+      data: {
+        analysisCount: 1,
+        partial: true,
+        warning: "Évaluation partielle : OpenAI n'a pas répondu, résultat établi sur 1 analyse.",
+      },
+    });
+    expect(prismaMock.building.update).toHaveBeenCalledWith({ where: { id: BUILDING_ID }, data: { marketValue: 420000 } });
+  });
+
+  it("A53 — une relance n'agrège que les analyses de la campagne en cours (400 000 €, pas 350 000 €)", async () => {
+    // Historique de l'évaluation : deux anciennes analyses à 300 000 €
+    prismaMock.aiValuationAnalysis.findMany.mockResolvedValue([
+      { estimatedValue: 300000, rentalValue: 30000, pricePerSqm: 3000, capRate: 6 },
+      { estimatedValue: 300000, rentalValue: 30000, pricePerSqm: 3000, capRate: 6 },
+      { estimatedValue: 400000, rentalValue: 36000, pricePerSqm: 4200, capRate: 5.2 },
+      { estimatedValue: 400000, rentalValue: 36000, pricePerSqm: 4200, capRate: 5.2 },
+    ] as never);
+    callClaude.mockResolvedValue({ result: makeAiValuationResult(400000), rawResponse: "{}", durationMs: 1, tokenCount: 1 });
+    callOpenAI.mockResolvedValue({ result: makeAiValuationResult(400000), rawResponse: "{}", durationMs: 1, tokenCount: 1 });
+
+    const result = await runAiAnalysis(SOCIETY_ID, VALUATION_ID, { providers: ["CLAUDE", "OPENAI"] });
+
+    expect(result).toEqual({ success: true, data: { analysisCount: 2 } });
+    expect(prismaMock.propertyValuation.update).toHaveBeenLastCalledWith({
+      where: { id: VALUATION_ID },
+      data: {
+        status: "COMPLETED",
+        estimatedValueLow: 400000,
+        estimatedValueMid: 400000,
+        estimatedValueHigh: 400000,
+        estimatedRentalValue: 36000,
+        pricePerSqm: 4200,
+        capitalizationRate: 5.2,
+      },
+    });
+    expect(prismaMock.building.update).toHaveBeenCalledWith({ where: { id: BUILDING_ID }, data: { marketValue: 400000 } });
   });
 });

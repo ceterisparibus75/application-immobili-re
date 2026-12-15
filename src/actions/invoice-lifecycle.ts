@@ -9,7 +9,9 @@ import {
 } from "@/lib/credit-note-guards";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
+import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 import { prisma } from "@/lib/prisma";
+import { lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -58,41 +60,68 @@ export async function recordPayment(
       };
     }
 
-    const invoice = await prisma.invoice.findFirst({
-      where: { id: parsed.data.invoiceId, societyId },
-      include: { payments: true, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
-    });
-    if (!invoice) return { success: false, error: "Facture introuvable" };
-    if (["BROUILLON", "ANNULEE"].includes(invoice.status)) {
-      return { success: false, error: "Impossible d'enregistrer un paiement sur une facture en brouillon ou annulée" };
+    // Paiement, écriture d'encaissement et statut de la facture dans une seule
+    // transaction (anomalie A04, 17/12/2026) : si l'écriture comptable échoue
+    // (exercice clôturé ou absent), rien n'est enregistré et un nouvel essai ne
+    // crée pas de second paiement. La facture est verrouillée pendant l'opération.
+    const paidAt = new Date(parsed.data.paidAt);
+    let recorded: { paymentId: string; newStatus: InvoiceStatus; tenantId: string | null; invoiceType: string };
+    try {
+      recorded = await prisma.$transaction(async (tx) => {
+        await lockInvoices(tx, [parsed.data.invoiceId]);
+        const invoice = await tx.invoice.findFirst({
+          where: { id: parsed.data.invoiceId, societyId },
+          include: { payments: true, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
+        });
+        if (!invoice) throw new PaymentConflictError("Facture introuvable");
+        if (["BROUILLON", "ANNULEE"].includes(invoice.status)) {
+          throw new PaymentConflictError("Impossible d'enregistrer un paiement sur une facture en brouillon ou annulée");
+        }
+        // Une quittance est un reçu : le paiement s'enregistre sur l'appel de loyer qu'elle constate (15/12/2026).
+        if (invoice.invoiceType === "QUITTANCE") {
+          throw new PaymentConflictError("Une quittance ne reçoit pas de paiement : enregistrez-le sur l'appel de loyer correspondant");
+        }
+
+        const payment = await tx.payment.create({
+          data: {
+            invoiceId: parsed.data.invoiceId,
+            amount: parsed.data.amount,
+            paidAt,
+            method: parsed.data.method ?? null,
+            reference: parsed.data.reference ?? null,
+            notes: parsed.data.notes ?? null,
+          },
+        });
+        await createCustomerPaymentJournalEntry(tx, societyId, payment.id);
+
+        const remaining = invoiceOutstanding({
+          ...invoice,
+          payments: [...invoice.payments, { amount: parsed.data.amount }],
+        });
+        const newStatus: InvoiceStatus = remaining <= UNPAID_EPSILON ? "PAYE" : "PARTIELLEMENT_PAYE";
+
+        await tx.invoice.update({
+          where: { id: parsed.data.invoiceId },
+          data: { status: newStatus },
+        });
+        return { paymentId: payment.id, newStatus, tenantId: invoice.tenantId, invoiceType: invoice.invoiceType };
+      });
+    } catch (error) {
+      if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+      if (error instanceof ClosedFiscalYearError) {
+        return {
+          success: false,
+          error: `L'exercice comptable du ${paidAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })} est clôturé : le paiement n'a pas été enregistré.`,
+        };
+      }
+      if (error instanceof NoOpenFiscalYearError) {
+        return { success: false, error: `${error.message} Le paiement n'a pas été enregistré.` };
+      }
+      throw error;
     }
-    // Une quittance est un reçu : le paiement s'enregistre sur l'appel de loyer qu'elle constate (15/12/2026).
-    if (invoice.invoiceType === "QUITTANCE") {
-      return { success: false, error: "Une quittance ne reçoit pas de paiement : enregistrez-le sur l'appel de loyer correspondant" };
-    }
-
-    const payment = await prisma.payment.create({
-      data: {
-        invoiceId: parsed.data.invoiceId,
-        amount: parsed.data.amount,
-        paidAt: new Date(parsed.data.paidAt),
-        method: parsed.data.method ?? null,
-        reference: parsed.data.reference ?? null,
-        notes: parsed.data.notes ?? null,
-      },
-    });
-    await createCustomerPaymentJournalEntry(prisma, societyId, payment.id);
-
-    const remaining = invoiceOutstanding({
-      ...invoice,
-      payments: [...invoice.payments, { amount: parsed.data.amount }],
-    });
-    const newStatus: InvoiceStatus = remaining <= UNPAID_EPSILON ? "PAYE" : "PARTIELLEMENT_PAYE";
-
-    await prisma.invoice.update({
-      where: { id: parsed.data.invoiceId },
-      data: { status: newStatus },
-    });
+    const { newStatus } = recorded;
+    const invoice = { tenantId: recorded.tenantId, invoiceType: recorded.invoiceType };
+    const payment = { id: recorded.paymentId };
 
     await createAuditLog({
       societyId,
@@ -112,7 +141,6 @@ export async function recordPayment(
     }
 
     if (newStatus === "PAYE" && invoice.invoiceType === "APPEL_LOYER") {
-      const paidAt = new Date(parsed.data.paidAt);
       runAfterResponse("recordPayment.quittance", () =>
         generateAndSendQuittance(societyId, parsed.data.invoiceId, paidAt, context.userId)
       );
@@ -403,6 +431,37 @@ async function controlerAvoirAvantValidation(
   return { surplus: { ...surplus, message: creditNoteSurplusMessage(surplus, origin.invoiceNumber) } };
 }
 
+/**
+ * Garde « un seul appel de loyer par bail et par période » à la validation
+ * (src/lib/rent-call-guard.ts) : refus si un appel émis (ni brouillon ni annulé),
+ * non neutralisé par un avoir total, existe pour le même bail et la même période.
+ * Couvre les brouillons dupliqués ou saisis à la main. `dejaValides` : appels
+ * validés plus tôt dans le même lot (clé bail + période).
+ */
+async function controlerDoublonAppelAvantValidation(
+  societyId: string,
+  draft: { id: string; invoiceType: string; leaseId?: string | null; periodStart?: Date | null; periodEnd?: Date | null },
+  dejaValides?: Set<string>,
+): Promise<string | null> {
+  if (draft.invoiceType !== "APPEL_LOYER" || !draft.leaseId || !draft.periodStart || !draft.periodEnd) return null;
+  const cle = `${draft.leaseId}|${new Date(draft.periodStart).getTime()}|${new Date(draft.periodEnd).getTime()}`;
+  if (dejaValides?.has(cle)) {
+    return "Un autre appel de loyer du même bail et de la même période est validé dans ce lot : celui-ci est écarté.";
+  }
+  const candidats = await prisma.invoice.findMany({
+    where: rentCallGuardWhere(societyId, draft.leaseId, { from: draft.periodStart, to: draft.periodEnd }, { emittedOnly: true }),
+    select: RENT_CALL_GUARD_SELECT,
+  });
+  const existant = findBlockingRentCall(
+    candidats,
+    { periodStart: draft.periodStart, periodEnd: draft.periodEnd, excludeId: draft.id },
+    "exact",
+  );
+  if (existant) return rentCallDuplicateMessage(existant);
+  dejaValides?.add(cle);
+  return null;
+}
+
 export type AvoirSurplusWarning = CreditNoteSurplus & { message: string };
 
 export async function validateInvoice(
@@ -415,13 +474,15 @@ export async function validateInvoice(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, status: "BROUILLON" },
-      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true },
+      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable ou déjà validée" };
 
     // Garde-fous des avoirs : montant négatif ; surplus sur la facture d'origine confirmé explicitement.
     const controle = await controlerAvoirAvantValidation(societyId, invoice);
     if ("error" in controle) return { success: false, error: controle.error };
+    const doublon = await controlerDoublonAppelAvantValidation(societyId, invoice);
+    if (doublon) return { success: false, error: doublon };
     if (controle.surplus && !options.confirmerSurplusAvoir) {
       return {
         success: false,
@@ -554,7 +615,7 @@ export async function validateBatchInvoices(
 
     const drafts = await prisma.invoice.findMany({
       where: { id: { in: invoiceIds }, societyId, status: "BROUILLON" },
-      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true },
+      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
       // Numéros attribués dans l'ordre de création des brouillons (ordre stable et lisible).
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
@@ -563,9 +624,12 @@ export async function validateBatchInvoices(
     // est écarté du lot (motif rendu) ; il se valide depuis sa fiche, après confirmation.
     const ecartes: { id: string; motif: string }[] = [];
     const aValider: typeof drafts = [];
+    const appelsValides = new Set<string>();
     for (const draft of drafts) {
       const controle = await controlerAvoirAvantValidation(societyId, draft);
+      const doublon = "error" in controle || controle.surplus ? null : await controlerDoublonAppelAvantValidation(societyId, draft, appelsValides);
       if ("error" in controle) ecartes.push({ id: draft.id, motif: controle.error });
+      else if (doublon) ecartes.push({ id: draft.id, motif: doublon });
       else if (controle.surplus) ecartes.push({ id: draft.id, motif: `${controle.surplus.message} À valider depuis la fiche de l'avoir, après confirmation.` });
       else aValider.push(draft);
     }

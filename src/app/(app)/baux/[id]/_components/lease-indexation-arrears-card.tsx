@@ -6,24 +6,13 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
 import type { ArrearsPeriodStatus, SerializedIndexationArrears } from "@/lib/indexation-arrears";
+import { ARREARS_PERIOD_STATUS_LABELS, ARREARS_PERIOD_STATUS_TONES } from "@/lib/labels/indexation-arrears-status";
+import { STATUS_TONE_TEXT_CLASSES } from "@/lib/labels/status-tone";
 
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
 
-const STATUS_LABELS: Record<ArrearsPeriodStatus, string> = {
-  OK: "Conforme",
-  UNDER_BILLED: "Sous-facturé",
-  OVER_BILLED: "Sur-facturé",
-  EXCLUDED: "Hors indexation",
-  UNKNOWN: "Non calculable",
-};
-
-const STATUS_CLASSES: Record<ArrearsPeriodStatus, string> = {
-  OK: "text-muted-foreground",
-  UNDER_BILLED: "text-warning",
-  OVER_BILLED: "text-danger",
-  EXCLUDED: "text-muted-foreground",
-  UNKNOWN: "text-muted-foreground",
-};
+// Couleur de l'écart et du statut de chaque période : ton de la table commune.
+const statusTextClass = (status: ArrearsPeriodStatus) => STATUS_TONE_TEXT_CLASSES[ARREARS_PERIOD_STATUS_TONES[status]];
 
 /**
  * Carte repliable « Rappels d'indexation non facturés (information) » de la
@@ -141,13 +130,13 @@ export function LeaseIndexationArrearsCard({ arrears }: { arrears: SerializedInd
                           <td className="py-2 text-right tabular-nums">
                             {p.theoreticalRentHT !== null ? formatCurrency(p.theoreticalRentHT) : "—"}
                           </td>
-                          <td className={`py-2 text-right tabular-nums ${STATUS_CLASSES[p.status]}`}>
+                          <td className={`py-2 text-right tabular-nums ${statusTextClass(p.status)}`}>
                             {p.differenceHT !== null
                               ? `${p.differenceHT > 0 ? "+" : ""}${formatCurrency(p.differenceHT)}`
                               : "—"}
                           </td>
-                          <td className={`hidden py-2 pl-3 text-xs md:table-cell ${STATUS_CLASSES[p.status]}`}>
-                            {STATUS_LABELS[p.status]}
+                          <td className={`hidden py-2 pl-3 text-xs md:table-cell ${statusTextClass(p.status)}`}>
+                            {ARREARS_PERIOD_STATUS_LABELS[p.status]}
                           </td>
                         </tr>
                       ))}

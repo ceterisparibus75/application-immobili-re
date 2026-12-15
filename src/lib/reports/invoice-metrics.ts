@@ -1,11 +1,9 @@
 import { invoiceOutstanding, type OutstandingCreditNote } from "@/lib/invoice-outstanding";
 import { UNPAID_INVOICE_STATUSES } from "@/lib/invoice-unpaid";
+import { REVENUE_INVOICE_TYPES } from "@/lib/invoice-revenue-scope";
 
-export const REPORT_REVENUE_INVOICE_TYPES = [
-  "APPEL_LOYER",
-  "REGULARISATION_CHARGES",
-  "REFACTURATION",
-] as const;
+/** Types de revenus : règle unique du périmètre revenu (src/lib/invoice-revenue-scope.ts). */
+export const REPORT_REVENUE_INVOICE_TYPES = REVENUE_INVOICE_TYPES;
 
 export const REPORT_ACTIVE_INVOICE_STATUSES = [
   "VALIDEE",

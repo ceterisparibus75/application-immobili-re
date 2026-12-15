@@ -47,7 +47,7 @@ export default function EmpruntsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {[
             { title: "Capital emprunté", desc: "Montant total initial de tous vos prêts" },
-            { title: "Capital restant dû", desc: "Montant qu'il vous reste à rembourser (affiché en rouge)" },
+            { title: "Capital restant dû", desc: "Montant qu'il vous reste à rembourser à ce jour, après la dernière échéance passée (affiché en rouge)" },
             { title: "Capital remboursé", desc: "Montant déjà remboursé (affiché en vert)" },
             { title: "Mensualité totale", desc: "Somme de toutes vos mensualités en cours (affiché en bleu)" },
           ].map((kpi) => (
@@ -59,6 +59,9 @@ export default function EmpruntsPage() {
         </div>
         <p>
           Les emprunts sont regroupés par <strong>prêteur</strong> (banque ou organisme). Pour chaque prêteur, vous voyez le total du capital restant dû, la mensualité globale et le nombre de prêts. Une barre de progression indique visuellement le taux de remboursement.
+        </p>
+        <p>
+          Le capital restant dû est le même partout — liste des emprunts, frise « Durée résiduelle » et évaluation IA de l&apos;immeuble : c&apos;est celui de la dernière échéance passée (le capital emprunté si aucune échéance n&apos;est encore tombée). Seule la courbe « Extinction de la dette » montre l&apos;encours <strong>en fin de mois</strong>, après les échéances du mois : son point du mois en cours déduit déjà l&apos;échéance qui reste à payer. Exemple : 20 000 € restant dus le 15 décembre, 10 000 € sur la courbe de décembre si une échéance de 10 000 € tombe le 25.
         </p>
       </HelpSection>
 
@@ -92,7 +95,7 @@ export default function EmpruntsPage() {
           <p>Liez l'emprunt à un immeuble pour calculer automatiquement le ratio LTV (Loan-to-Value) et suivre l'endettement par bien.</p>
         </HelpStep>
         <HelpStep number={4} title="Consultez le tableau d'amortissement">
-          <p>Une fois créé, {APP_NAME} génère automatiquement le tableau d'amortissement complet : pour chaque échéance, vous voyez le capital remboursé, les intérêts, l'assurance et le capital restant dû.</p>
+          <p>Une fois créé, {APP_NAME} génère automatiquement le tableau d'amortissement complet : pour chaque échéance, vous voyez le capital remboursé, les intérêts, l'assurance et le capital restant dû. Les montants sont arrondis au centime : le total de chaque échéance est la somme exacte de ses composantes et la dernière échéance ajuste le capital pour que le total remboursé soit égal au capital emprunté. Les échéances tombent le même jour chaque mois, ramené au dernier jour du mois quand il n'existe pas (prêt débloqué le 31 janvier : 28 février, 31 mars, 30 avril…).</p>
         </HelpStep>
       </HelpSection>
 
@@ -159,7 +162,7 @@ export default function EmpruntsPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment modifier un emprunt existant ?</p>
-            <p>Depuis la fiche de l'emprunt, cliquez sur le bouton Modifier. Vous pouvez ajuster le taux, la durée ou le montant de l'assurance.</p>
+            <p>Depuis la fiche de l'emprunt, cliquez sur le bouton Modifier. Vous pouvez ajuster le taux, la durée ou le montant de l'assurance. Si le tableau d'amortissement doit être recalculé, les échéances déjà payées ou rapprochées doivent rester identiques (même date, même montant) : sinon la modification est refusée et le nombre d'échéances concernées est indiqué. Décochez d'abord « Payée » sur les échéances réglées manuellement ; une échéance rapprochée d'une opération bancaire ne peut pas être modifiée.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment suivre le remboursement de mes emprunts ?</p>
@@ -176,6 +179,10 @@ export default function EmpruntsPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment associer un emprunt à un immeuble ?</p>
             <p>Lors de la création ou modification de l'emprunt, sélectionnez l'immeuble concerné dans le champ dédié. Le ratio LTV sera alors calculé automatiquement.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Comment est calculé le solde d'un compte courant d'associé ?</p>
+            <p>Le solde est la somme des mouvements : apports et intérêts l'augmentent, retraits le diminuent. Les soldes sont recalculés dans l'ordre des dates à chaque ajout ou suppression, même pour un mouvement saisi après coup (un apport de février enregistré après un retrait de mars). Un retrait, une suppression ou une modification qui rendrait le solde négatif, même provisoirement à une date passée, est refusé avec la date et le montant en cause.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je ajouter une assurance emprunteur ?</p>

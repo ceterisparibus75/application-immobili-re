@@ -178,6 +178,16 @@ describe("updateBuilding", () => {
     expect(prismaMock.building.update).toHaveBeenCalledOnce()
   })
 
+  it("A59 — une modification partielle ne vide pas les champs absents", async () => {
+    mockAuthSession()
+    const building = buildBuilding()
+    prismaMock.building.findFirst.mockResolvedValue(building as never)
+    prismaMock.building.update.mockResolvedValue(building as never)
+    await updateBuilding("society-1", { id: VALID_CUID, name: "Nouveau nom", yearBuilt: null, totalArea: undefined, description: undefined })
+    const call = prismaMock.building.update.mock.calls[0][0]
+    expect(call.data).toEqual({ name: "Nouveau nom", yearBuilt: null })
+  })
+
   it("convertit les champs vides en null et acquisitionDate en Date", async () => {
     mockAuthSession()
     const building = buildBuilding()

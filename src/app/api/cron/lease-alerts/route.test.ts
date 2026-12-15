@@ -37,6 +37,7 @@ describe("GET /api/cron/lease-alerts", () => {
     expect(response.status).toBe(200);
     expect(body).toEqual({
       success: true,
+      scheduledExitsFinalized: 0,
       expiringLeases: 0,
       expiringDiagnostics: 0,
       notificationsCreated: 0,

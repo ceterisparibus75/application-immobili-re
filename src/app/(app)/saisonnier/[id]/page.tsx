@@ -13,14 +13,32 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { SeasonalPropertyActions } from "../_components/seasonal-property-actions";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { SeasonalBookingStatusBadge } from "@/components/ui/status-badge";
-import { SEASONAL_BOOKING_STATUS_LABELS } from "@/lib/labels/seasonal-booking-status";
+import { CancelBookingButton } from "../_components/cancel-booking-button";
+import { ListPagination } from "@/components/lists/list-pagination";
+import {
+  clampPage,
+  flattenSearchParams,
+  pageWindow,
+  parseListQuery,
+  type RawSearchParams,
+} from "@/lib/list-query";
+import {
+  computeSeasonalYearStats,
+  currentSeasonalYear,
+  seasonalBookingsInYearWhere,
+} from "@/lib/seasonal-stats";
 
 interface PageProps {
   params: Promise<{ id: string }>;
+  searchParams: Promise<RawSearchParams>;
 }
 
-export default async function SeasonalPropertyDetailPage({ params }: PageProps) {
+/** Statuts d'une réservation encore annulable depuis la fiche. */
+const CANCELLABLE_STATUSES = new Set(["PENDING", "CONFIRMED"]);
+
+export default async function SeasonalPropertyDetailPage({ params, searchParams }: PageProps) {
   const { id } = await params;
+  const rawParams = await searchParams;
   const session = await getFullSession();
   if (!session?.user) redirect("/login");
 
@@ -31,7 +49,6 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
   const property = await prisma.seasonalProperty.findUnique({
     where: { id, societyId },
     include: {
-      bookings: { orderBy: { checkIn: "desc" }, take: 20 },
       pricing: { orderBy: { startDate: "asc" } },
       blockedDates: { orderBy: { startDate: "asc" } },
     },
@@ -39,22 +56,38 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
 
   if (!property) notFound();
 
+  // Liste des réservations paginée côté serveur (mécanisme commun des listes :
+  // paramètres « page » et « taille ») ; chaque réservation annulable porte son
+  // bouton, quelle que soit sa page (A116).
+  const query = parseListQuery(rawParams, {
+    sorts: ["arrivee"] as const,
+    defaultSort: "arrivee",
+    defaultOrder: "desc",
+    defaultPageSize: 10,
+    filters: {},
+  });
+  const year = currentSeasonalYear();
+  const [bookingCount, yearBookings] = await Promise.all([
+    prisma.seasonalBooking.count({ where: { propertyId: property.id } }),
+    // Indicateurs sur TOUTES les réservations actives de l'année civile, sans
+    // limite de nombre (A115 : le calcul portait sur les 20 dernières).
+    prisma.seasonalBooking.findMany({
+      where: { propertyId: property.id, ...seasonalBookingsInYearWhere(year) },
+      select: { checkIn: true, checkOut: true, netRevenue: true },
+    }),
+  ]);
+  const page = clampPage(query.page, bookingCount, query.pageSize);
+  const bookings = await prisma.seasonalBooking.findMany({
+    where: { propertyId: property.id },
+    orderBy: [{ checkIn: query.order }, { id: query.order }],
+    ...pageWindow(page, query.pageSize),
+  });
+
   const amenities = (property.amenities as string[]) ?? [];
-  const yearBookings = property.bookings.filter(
-    (b) => b.status !== "CANCELLED" && b.status !== "NO_SHOW" &&
-      b.checkOut >= new Date(new Date().getFullYear(), 0, 1)
-  );
-  const totalRevenue = yearBookings.reduce((s, b) => s + b.netRevenue, 0);
-  const totalNights = yearBookings.reduce((s, b) => s + b.nights, 0);
-  const avgNightRate = totalNights > 0 ? totalRevenue / totalNights : 0;
-  const cancellableBookings = property.bookings
-    .filter((booking) => booking.status === "PENDING" || booking.status === "CONFIRMED")
-    .slice(0, 6)
-    .map((booking) => ({
-      id: booking.id,
-      guestName: booking.guestName,
-      status: SEASONAL_BOOKING_STATUS_LABELS[booking.status] ?? booking.status,
-    }));
+  const yearStats = computeSeasonalYearStats(yearBookings, year);
+  const totalRevenue = yearStats.netRevenue;
+  const totalNights = yearStats.nights;
+  const avgNightRate = yearStats.averageNightRate;
 
   return (
     <div className="space-y-6">
@@ -113,7 +146,7 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
           <CardContent className="pt-4 pb-3 px-4 text-center">
             <CreditCard className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
             <p className="text-lg font-bold tabular-nums">{formatCurrency(totalRevenue)}</p>
-            <p className="text-xs text-muted-foreground">Revenus nets</p>
+            <p className="text-xs text-muted-foreground">Revenus nets (année)</p>
           </CardContent>
         </Card>
       </div>
@@ -132,7 +165,6 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
         propertyId={property.id}
         capacity={property.capacity}
         minStay={property.minStay}
-        bookings={cancellableBookings}
       />
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -141,15 +173,15 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <Calendar className="h-4 w-4" />
-              Réservations récentes
+              Réservations
             </CardTitle>
           </CardHeader>
-          <CardContent>
-            {property.bookings.length === 0 ? (
+          <CardContent className="space-y-3">
+            {bookings.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-6">Aucune réservation</p>
             ) : (
               <div className="space-y-2">
-                {property.bookings.map((booking) => (
+                {bookings.map((booking) => (
                   <div key={booking.id} className="flex items-center justify-between p-3 rounded-lg border hover:bg-accent/30 transition-colors">
                     <div>
                       <p className="text-sm font-medium">{booking.guestName}</p>
@@ -160,13 +192,33 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
                         <Badge variant="outline" className="text-xs mt-1">{booking.source}</Badge>
                       )}
                     </div>
-                    <div className="text-right">
-                      <p className="text-sm font-mono tabular-nums font-semibold">{formatCurrency(booking.totalPrice)}</p>
-                      <SeasonalBookingStatusBadge status={booking.status} className="text-xs" />
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <p className="text-sm font-mono tabular-nums font-semibold">{formatCurrency(booking.totalPrice)}</p>
+                        <SeasonalBookingStatusBadge status={booking.status} className="text-xs" />
+                      </div>
+                      {CANCELLABLE_STATUSES.has(booking.status) && (
+                        <CancelBookingButton
+                          societyId={societyId}
+                          bookingId={booking.id}
+                          guestName={booking.guestName}
+                        />
+                      )}
                     </div>
                   </div>
                 ))}
               </div>
+            )}
+            {bookingCount > 0 && (
+              <ListPagination
+                pathname={`/saisonnier/${property.id}`}
+                current={flattenSearchParams(rawParams)}
+                total={bookingCount}
+                page={page}
+                pageSize={query.pageSize}
+                itemLabel="réservation"
+                itemLabelPlural="réservations"
+              />
             )}
           </CardContent>
         </Card>

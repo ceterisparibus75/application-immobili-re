@@ -289,7 +289,7 @@ async function generateDashboardPdf(
       p = newPage();
       y = PH - 80;
     }
-    y = sectionHeader(p, y, "Top 5 locataires (volume de facturation)");
+    y = sectionHeader(p, y, "Top 5 locataires (facturation des 12 derniers mois)");
     const tenWs = [CW * 0.6, CW * 0.4];
     y = tableRow(p, y, ["Locataire", "Total facture"], tenWs, true);
     for (const t of topTenants) {
