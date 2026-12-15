@@ -118,6 +118,17 @@ export default function DashboardPage() {
         </div>
       </HelpSection>
 
+      <HelpSection id="digest-quotidien" title="Digest quotidien par email">
+        <p>
+          Chaque matin, le <strong>digest quotidien</strong> (activable dans <strong>Paramètres</strong>) résume ce qui est à traiter sur vos sociétés : brouillons à valider, impayés échus, révisions, baux qui arrivent à échéance, documents à renouveler et emails non livrés. Rien à signaler, pas d'email.
+        </p>
+        <ul className="list-disc pl-5 space-y-2">
+          <li><strong>Un seul digest par jour</strong> : même si l'envoi est relancé, vous ne recevez pas deux fois le digest du même jour. Si l'envoi échoue, il pourra être repris le jour même.</li>
+          <li><strong>Baux qui arrivent à échéance</strong> : comptés d'après le terme de la période en cours, après reconduction tacite — la même échéance que les alertes des baux. Un meublé arrivé à son terme le 31/12/2025 et reconduit jusqu'au 31/12/2026 est signalé dans les 30 jours qui précèdent le 31/12/2026.</li>
+          <li><strong>Emails non livrés</strong> : rejets et échecs d'envoi survenus depuis le digest précédent (24 heures), d'après la date du rejet et non celle de l'envoi : un rejet arrivé aujourd'hui pour un email envoyé il y a deux jours est signalé. Le lien ouvre les preuves d'envoi filtrées sur ces mêmes statuts (rejetés ou en échec).</li>
+        </ul>
+      </HelpSection>
+
       <HelpSection id="rapports" title="Rapports et exports">
         <p>
           Depuis le module <strong>Rapports</strong>, vous pouvez générer des rapports détaillés sur différents aspects de votre gestion :

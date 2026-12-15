@@ -67,7 +67,7 @@ export default function DocumentsPage() {
           Chaque preuve conserve le destinataire, le sujet, la date d'envoi, l'identifiant Resend, le statut de livraison, l'empreinte du contenu HTML envoyé et, lorsqu'une pièce jointe existe, l'empreinte du PDF envoyé.
         </p>
         <HelpStep number={1} title="Suivre le statut">
-          <p>Les cartes de synthèse indiquent les emails envoyés, livrés, retardés, rejetés, en plainte ou échoués. Les filtres permettent d'isoler un statut, un module métier, un destinataire ou une période.</p>
+          <p>Les cartes de synthèse indiquent les emails envoyés, livrés, retardés, rejetés, en plainte ou échoués. Les filtres permettent d'isoler un statut (ou l'ensemble des échecs de livraison : rejetés ou en échec, comme dans le lien du digest quotidien), un module métier, un destinataire ou une période.</p>
         </HelpStep>
         <HelpStep number={2} title="Consulter une preuve">
           <p>La page détail affiche l'historique complet des événements Resend, les horodatages, les empreintes SHA-256, le contexte métier lié et les preuves associées au même document ou au même destinataire.</p>
