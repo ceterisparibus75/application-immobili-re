@@ -134,6 +134,22 @@ describe("accounting automation", () => {
     );
   });
 
+  it("contre-passe le rejet SEPA au débit locataire et au crédit banque", async () => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findFirst.mockResolvedValue({
+      amount: -300, paidAt: new Date("2026-01-05"), reference: "GC-REV:PM1", method: "SEPA",
+      invoice: { invoiceNumber: "F1", tenant: { firstName: "Test" } },
+    } as never);
+    prismaMock.accountingAccount.findFirst.mockResolvedValueOnce({ id: "411" } as never)
+      .mockResolvedValueOnce({ id: "512" } as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "rejet" } as never);
+    await createCustomerPaymentJournalEntry(prismaMock as never, SOCIETY_ID, PAYMENT_ID);
+    expect(prismaMock.journalEntry.create.mock.calls[0][0].data.lines?.create).toMatchObject([
+      { accountId: "512", debit: 0, credit: 300 },
+      { accountId: "411", debit: 300, credit: 0 },
+    ]);
+  });
+
   it("ne duplique pas une écriture déjà créée", async () => {
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-entry" } as never);
 

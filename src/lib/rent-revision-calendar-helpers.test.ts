@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { addMonthsClamped, getApplicableIndexYear } from "./rent-revision-proposal"
+import { getScheduleDate, addMonthsClamped, getApplicableIndexYear } from "./rent-revision-proposal"
 
 // Tests repris de l'ancien rent-revision-shared.test.ts (helpers de calendrier
 // désormais exposés directement par le service de proposition).
@@ -28,4 +28,14 @@ describe("getApplicableIndexYear — dernier trimestre publié à l'échéance",
     expect(getApplicableIndexYear("IRL", 2, d(2026, 12, 5))).toBe(2026)
     expect(getApplicableIndexYear("IRL", 4, d(2026, 1, 10))).toBe(2024)
   })
+})
+
+it("rétablit le 29 février après une première échéance non bissextile", () => {
+  const schedule = {
+    startDate: d(2025, 1, 1), frequencyMonths: 12, revisionDateBasis: "DATE_PERSONNALISEE",
+    revisionCustomMonth: 2, revisionCustomDay: 29,
+  }
+  expect(getScheduleDate(schedule, 0)).toEqual(d(2025, 2, 28))
+  expect(getScheduleDate(schedule, 3)).toEqual(d(2028, 2, 29))
+  expect(getScheduleDate(schedule, 4)).toEqual(d(2029, 2, 28))
 })

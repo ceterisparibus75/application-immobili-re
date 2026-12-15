@@ -10,7 +10,7 @@
 -- Ce que fait le script :
 --   1. supprime les paiements portés par une facture de type QUITTANCE,
 --      UNIQUEMENT si l'appel de loyer correspondant (même société, même
---      locataire, même période, type APPEL_LOYER, ni brouillon ni annulé) a
+--      locataire, même bail, même période, type APPEL_LOYER, ni brouillon ni annulé) a
 --      lui-même des paiements couvrant le montant du paiement supprimé ;
 --   2. ne supprime JAMAIS un paiement rattaché à un rapprochement bancaire
 --      (« BankReconciliation », seule clé étrangère vers « Payment », en
@@ -37,7 +37,7 @@
 -- À examiner à la main ; doit être vide au 15/12/2026.
 WITH paiements_quittance AS (
   SELECT p.id AS payment_id, p.amount, p."paidAt", q.id AS quittance_id, q."invoiceNumber" AS quittance,
-         q."societyId", q."tenantId", q."periodStart", q."periodEnd"
+         q."societyId", q."tenantId", q."leaseId", q."periodStart", q."periodEnd"
   FROM "Payment" p
   JOIN "Invoice" q ON q.id = p."invoiceId" AND q."invoiceType" = 'QUITTANCE'
 )
@@ -47,7 +47,7 @@ SELECT s.name AS societe, pq.quittance, pq.amount, pq."paidAt",
        (SELECT string_agg(a."invoiceNumber" || ' (' || a.status || ', payé ' ||
                 COALESCE((SELECT sum(ap.amount) FROM "Payment" ap WHERE ap."invoiceId" = a.id), 0) || ')', ', ')
           FROM "Invoice" a
-         WHERE a."societyId" = pq."societyId" AND a."tenantId" = pq."tenantId" AND a."invoiceType" = 'APPEL_LOYER'
+         WHERE a."societyId" = pq."societyId" AND a."tenantId" = pq."tenantId" AND a."leaseId" IS NOT DISTINCT FROM pq."leaseId" AND a."invoiceType" = 'APPEL_LOYER'
            AND a."periodStart" IS NOT DISTINCT FROM pq."periodStart" AND a."periodEnd" IS NOT DISTINCT FROM pq."periodEnd"
            AND a.status NOT IN ('BROUILLON', 'ANNULEE')) AS appels_de_loyer
 FROM paiements_quittance pq
@@ -56,7 +56,7 @@ WHERE EXISTS (SELECT 1 FROM "BankReconciliation" br WHERE br."paymentId" = pq.pa
    OR EXISTS (SELECT 1 FROM "JournalEntry" je WHERE je."societyId" = pq."societyId" AND je.reference LIKE '%' || pq.payment_id || '%')
    OR NOT EXISTS (
      SELECT 1 FROM "Invoice" a
-     WHERE a."societyId" = pq."societyId" AND a."tenantId" = pq."tenantId" AND a."invoiceType" = 'APPEL_LOYER'
+     WHERE a."societyId" = pq."societyId" AND a."tenantId" = pq."tenantId" AND a."leaseId" IS NOT DISTINCT FROM pq."leaseId" AND a."invoiceType" = 'APPEL_LOYER'
        AND a."periodStart" IS NOT DISTINCT FROM pq."periodStart" AND a."periodEnd" IS NOT DISTINCT FROM pq."periodEnd"
        AND a.status NOT IN ('BROUILLON', 'ANNULEE')
        AND COALESCE((SELECT sum(ap.amount) FROM "Payment" ap WHERE ap."invoiceId" = a.id), 0) >= pq.amount - 0.01
@@ -82,7 +82,7 @@ WITH cibles AS (
     AND NOT EXISTS (SELECT 1 FROM "JournalEntry" je WHERE je."societyId" = q."societyId" AND je.reference LIKE '%' || p.id || '%')
     AND EXISTS (
       SELECT 1 FROM "Invoice" a
-      WHERE a."societyId" = q."societyId" AND a."tenantId" = q."tenantId" AND a."invoiceType" = 'APPEL_LOYER'
+      WHERE a."societyId" = q."societyId" AND a."tenantId" = q."tenantId" AND a."leaseId" IS NOT DISTINCT FROM q."leaseId" AND a."invoiceType" = 'APPEL_LOYER'
         AND a."periodStart" IS NOT DISTINCT FROM q."periodStart" AND a."periodEnd" IS NOT DISTINCT FROM q."periodEnd"
         AND a.status NOT IN ('BROUILLON', 'ANNULEE')
         AND COALESCE((SELECT sum(ap.amount) FROM "Payment" ap WHERE ap."invoiceId" = a.id), 0) >= p.amount - 0.01

@@ -312,6 +312,15 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
     expect(prismaMock.invoice.update).not.toHaveBeenCalled();
   });
 
+  it("refuse une seconde demande pendant un prélèvement en cours", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ sepaStatus: "SUBMITTED" }) as never);
+    const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
+    expect(result.error).toMatch(/déjà en cours/);
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
   it("refuse de prélever la part déjà couverte par un avoir", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);

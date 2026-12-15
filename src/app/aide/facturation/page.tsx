@@ -182,6 +182,7 @@ export default function FacturationPage() {
       </HelpSection>
 
       <HelpSection id="quittances" title="Quittances de loyer">
+        <p>Si un locataire a plusieurs baux sur la même période, chaque bail a sa propre quittance. Le rattrapage vérifie chaque bail séparément.</p>
         <p>
           Une quittance est un reçu officiel attestant que le locataire a bien payé son loyer. Elle est générée uniquement pour les factures dont le paiement est complet.
         </p>
@@ -215,6 +216,7 @@ export default function FacturationPage() {
       </HelpSection>
 
       <HelpSection id="sepa" title="Prélèvement SEPA">
+        <p>Avec GoCardless, un prélèvement partiel laisse le solde restant à payer. Attendez la confirmation ou le rejet avant de demander un autre prélèvement. Un rejet après confirmation est enregistré séparément et le solde est recalculé.</p>
         <p>
           Le module SEPA vous permet de générer des mandats de prélèvement et des fichiers de prélèvement à transmettre à votre banque.
         </p>

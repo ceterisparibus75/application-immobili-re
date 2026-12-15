@@ -149,6 +149,9 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 ## Repères fonctionnels récents
 
+- GoCardless enregistre le montant confirmé une seule fois par prélèvement, tient compte des avoirs et contre-passe les rejets. Vérifier les paiements historiques avant toute reprise.
+- La recherche des quittances distingue les baux du même locataire. Le calendrier des révisions personnalisées retrouve le 29 février en année bissextile.
+
 - Les paiements, avoirs émis et ventilations bancaires utilisent le solde net de la facture. La génération d’un lien Stripe vérifie la session sur le compte connecté et remplace les liens ouverts au mauvais montant.
 - Le recalcul annuel conserve les décomptes de charges finalisés et les signale dans les avertissements.
 - La transmission automatique du statut « Encaissée » sans détail exige des paiements enregistrés couvrant le TTC. Contrôler séparément les règlements mixtes (avoir et versement) et les encaissements nets des mandataires.

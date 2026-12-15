@@ -141,6 +141,7 @@ export const QUITTANCE_SELECT = {
   id: true,
   invoiceNumber: true,
   tenantId: true,
+  leaseId: true,
   periodStart: true,
   periodEnd: true,
   totalTTC: true,
@@ -161,6 +162,7 @@ export const APPEL_POUR_QUITTANCE_SELECT = {
   id: true,
   invoiceNumber: true,
   tenantId: true,
+  leaseId: true,
   periodStart: true,
   periodEnd: true,
   status: true,
@@ -248,11 +250,11 @@ export function detectNonSoldeesCouvertes(rows: CouvertureRow[]): BillingAnomaly
   return out;
 }
 
-type PeriodKeyed = { tenantId: string; periodStart: Date | string | null; periodEnd: Date | string | null };
+type PeriodKeyed = { tenantId: string; leaseId?: string | null; periodStart: Date | string | null; periodEnd: Date | string | null };
 
 function periodKey(row: PeriodKeyed): string {
   const iso = (d: Date | string | null) => (d ? new Date(d).toISOString().slice(0, 10) : "");
-  return `${row.tenantId}|${iso(row.periodStart)}|${iso(row.periodEnd)}`;
+  return `${row.tenantId}|${row.leaseId ?? ""}|${iso(row.periodStart)}|${iso(row.periodEnd)}`;
 }
 
 export function detectQuittancesAppelNonPaye(

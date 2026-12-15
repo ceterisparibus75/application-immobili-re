@@ -154,6 +154,8 @@ export default async function FactureDetailPage({
       ? prisma.invoice.findFirst({
           where: {
             societyId,
+            leaseId: invoice.leaseId ?? null,
+            status: { notIn: ["BROUILLON", "ANNULEE"] },
             tenantId: invoice.tenantId,
             invoiceType: "QUITTANCE",
             periodStart: invoice.periodStart,
@@ -173,7 +175,7 @@ export default async function FactureDetailPage({
   const remaining = isReceipt ? 0 : invoice.invoiceType === "AVOIR"
     ? invoice.totalTTC - totalPaid
     : invoiceOutstanding(invoice, { basis: "locataire" });
-  const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && !existingQuittance;
+  const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && totalPaid > 0 && !existingQuittance;
 
   return (
     <div className="space-y-6">
