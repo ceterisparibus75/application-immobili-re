@@ -7,6 +7,7 @@ import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } 
 import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
+import { buildingMarketValue } from "@/lib/building-market-value";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import {
   annualizeRent,
@@ -415,8 +416,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   // 8. Rendement brut (basé sur la valeur vénale actualisée)
   const annualRevenue = monthlyRevenue.reduce((s, m) => s + m.revenue, 0);
   const totalPatrimony = buildingsForPatrimony.reduce((s, b) => {
-    const aiValue = valuationMap.get(b.id);
-    return s + (aiValue ?? b.marketValue ?? b.acquisitionPrice ?? 0);
+    return s + (buildingMarketValue({ aiValue: valuationMap.get(b.id), marketValue: b.marketValue, acquisitionPrice: b.acquisitionPrice }) ?? 0);
   }, 0);
   const grossYield = totalPatrimony > 0 ? Math.round((annualRevenue / totalPatrimony) * 1000) / 10 : null;
 

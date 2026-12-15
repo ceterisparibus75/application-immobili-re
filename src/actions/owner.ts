@@ -10,6 +10,7 @@ import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } 
 import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
+import { buildingMarketValue } from "@/lib/building-market-value";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 
 export type OwnerSocietySummary = {
@@ -159,7 +160,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       }),
       prisma.lease.groupBy({
         by: ["societyId"],
-        where: { societyId: { in: ids }, status: "EN_COURS" },
+        where: { societyId: { in: ids }, status: "EN_COURS", deletedAt: null },
         _count: { id: true },
       }),
       prisma.invoice.groupBy({
@@ -207,6 +208,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
         where: {
           societyId: { in: ids },
           status: "EN_COURS",
+          deletedAt: null,
           endDate: { lte: in90Days, gte: now },
         },
         select: {
@@ -219,7 +221,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       }),
       // Loyers en vigueur (une révision validée en avance ne compte qu'à sa date d'effet).
       prisma.lease.findMany({
-        where: { societyId: { in: ids }, status: "EN_COURS" },
+        where: { societyId: { in: ids }, status: "EN_COURS", deletedAt: null },
         select: { societyId: true, currentRentHT: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
       }),
       prisma.charge.findMany({
@@ -656,14 +658,14 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
             status: true,
             area: true,
             leases: {
-              where: { status: "EN_COURS" },
+              where: { status: "EN_COURS", deletedAt: null },
               select: { currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
               take: 1,
             },
           },
         },
         propertyValuations: {
-          where: { status: "COMPLETED" },
+          where: { status: "COMPLETED", estimatedValueMid: { not: null } },
           select: { estimatedValueMid: true },
           orderBy: { valuationDate: "desc" },
           take: 1,
@@ -686,7 +688,12 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
       const baseCost = (b.acquisitionPrice ?? 0) + (b.acquisitionFees ?? 0) + (b.acquisitionTaxes ?? 0) + (b.acquisitionOtherCosts ?? 0) + (b.worksCost ?? 0);
       const additionalCost = (b.additionalAcquisitions ?? []).reduce((s, a) => s + (a.acquisitionPrice ?? 0) + (a.acquisitionFees ?? 0) + (a.acquisitionTaxes ?? 0) + (a.otherCosts ?? 0), 0);
       const totalCost = baseCost + additionalCost;
-      const venalValue = b.propertyValuations?.[0]?.estimatedValueMid ?? null;
+      // Même repli que le tableau de bord : évaluation IA, valeur de marché saisie, prix d'acquisition (A84).
+      const venalValue = buildingMarketValue({
+        aiValue: b.propertyValuations?.[0]?.estimatedValueMid,
+        marketValue: b.marketValue,
+        acquisitionPrice: b.acquisitionPrice,
+      });
       const yieldRate = totalCost > 0 && annualRent > 0 ? Math.round((annualRent / totalCost) * 1000) / 10 : null;
       const totalArea = b.totalArea ?? b.lots.reduce((s, l) => s + (l.area ?? 0), 0);
 
@@ -729,7 +736,8 @@ const _fetchConsolidatedLeasesData = unstable_cache(
     if (ids.length === 0) return [];
 
     const leases = await prisma.lease.findMany({
-      where: { societyId: { in: ids } },
+      // Baux supprimés (corbeille) exclus (A83).
+      where: { societyId: { in: ids }, deletedAt: null },
       include: {
         society: { select: { id: true, name: true } },
         lot: {
@@ -823,7 +831,11 @@ const _fetchConsolidatedLoansData = unstable_cache(
         durationMonths: l.durationMonths,
         startDate: l.startDate,
         endDate: l.endDate,
-        remainingBalance: lastLine?.remainingBalance ?? l.amount,
+        // Compte courant d'associé : solde courant, comme /emprunts, le tableau
+        // de bord (analytics.ts) et la dette consolidée ci-dessus (A82).
+        remainingBalance: l.loanType === "COMPTE_COURANT"
+          ? (l.currentBalance ?? 0)
+          : (lastLine?.remainingBalance ?? l.amount),
         currentPeriod: lastLine?.period ?? 0,
         monthlyPayment: lastLine?.totalPayment ?? 0,
         buildingName: l.building?.name ?? null,
