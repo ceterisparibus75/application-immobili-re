@@ -88,6 +88,8 @@ export type EInvoiceExtras = {
   /** Acheteur (locataire) — identifiants pour BT-47, BT-48, BT-49. */
   buyer?: {
     siren?: string | null;
+    /** Particulier sans SIREN : facture B2C (note BAR = B2C, e-reporting sans acheminement). */
+    privateIndividual?: boolean;
     vatNumber?: string | null;
     email?: string | null;
   } | null;
@@ -225,6 +227,9 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
   if (buyerSiren) {
     notes.push({ subjectCode: "BAR", content: "B2B" });
     notes.push(...NOTES_B2B);
+  } else if (data.buyer?.privateIndividual) {
+    // Documentation SUPER PDP « E-reporting » : facture B2C repérée par BAR = B2C.
+    notes.push({ subjectCode: "BAR", content: "B2C" });
   }
   if (data.note?.trim()) notes.push({ subjectCode: "AAI", content: data.note.trim().slice(0, 1024) });
 

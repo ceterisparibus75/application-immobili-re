@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { buildEInvoiceExtras, eInvoiceSubmissionBlocker, tenantSiren } from "./einvoicing-data";
+import { buildEInvoiceExtras, eInvoiceSubmissionBlocker, isPrivateIndividual, tenantSiren } from "./einvoicing-data";
 
 describe("tenantSiren", () => {
   it("personne morale : SIREN renseigné en priorité", () => {
@@ -35,7 +35,7 @@ describe("buildEInvoiceExtras", () => {
 
   it("acheteur : SIREN, TVA et email de facturation", () => {
     const extras = buildEInvoiceExtras({ invoiceType: "APPEL_LOYER", tenant, lease: { leaseType: "COMMERCIAL_369" } });
-    expect(extras.buyer).toEqual({ siren: "987654321", vatNumber: "FR34987654321", email: "factures@corp.test" });
+    expect(extras.buyer).toEqual({ siren: "987654321", privateIndividual: false, vatNumber: "FR34987654321", email: "factures@corp.test" });
     expect(extras.leaseType).toBe("COMMERCIAL_369");
     expect(extras.precedingInvoice).toBeNull();
   });
@@ -82,8 +82,19 @@ describe("eInvoiceSubmissionBlocker", () => {
     expect(eInvoiceSubmissionBlocker({ ...base, invoiceType: "DEPOT_DE_GARANTIE" })).toContain("hors du champ");
   });
 
-  it("locataire sans SIREN : refusé (G1.63)", () => {
+  it("personne morale sans SIREN : refusée (G1.63)", () => {
     expect(eInvoiceSubmissionBlocker({ ...base, buyerSiren: null })).toContain("SIREN");
+  });
+
+  it("particulier, facture taxée (parking loué seul) : transmissible en B2C", () => {
+    expect(eInvoiceSubmissionBlocker({ ...base, buyerSiren: null, privateIndividual: true, leaseType: null })).toBeNull();
+  });
+
+  it("particulier, loyer d'habitation exonéré : refusé (art. 290 I du CGI)", () => {
+    const msg = eInvoiceSubmissionBlocker({
+      ...base, buyerSiren: null, privateIndividual: true, leaseType: "HABITATION", lines: [{ vatRate: 0 }],
+    });
+    expect(msg).toContain("e-reporting");
   });
 
   it("loyer entièrement exonéré (261 D) : refusé (G2.32)", () => {
@@ -106,5 +117,17 @@ describe("eInvoiceSubmissionBlocker", () => {
 
   it("avoir avec facture d'origine : transmissible", () => {
     expect(eInvoiceSubmissionBlocker({ ...base, invoiceType: "AVOIR", hasOriginInvoice: true, hasPeriod: false })).toBeNull();
+  });
+});
+
+describe("isPrivateIndividual", () => {
+  it("personne physique sans SIREN : particulier (B2C)", () => {
+    expect(isPrivateIndividual({ entityType: "PERSONNE_PHYSIQUE" })).toBe(true);
+  });
+  it("entrepreneur individuel avec SIRET : professionnel", () => {
+    expect(isPrivateIndividual({ entityType: "PERSONNE_PHYSIQUE", autoEntrepreneurSiret: "55512345600019" })).toBe(false);
+  });
+  it("personne morale, même sans SIREN : jamais un particulier", () => {
+    expect(isPrivateIndividual({ entityType: "PERSONNE_MORALE" })).toBe(false);
   });
 });

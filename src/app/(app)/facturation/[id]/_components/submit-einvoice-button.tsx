@@ -31,20 +31,20 @@ export function SubmitEInvoiceButton({ invoiceId, societyId, alreadySubmitted, f
       if (result.success && result.data) {
         setState("success");
         setCurrentFlowId(result.data.flowId);
-        toast.success("Facture transmise à la PA B2B", {
+        toast.success("Facture transmise à la plateforme agréée", {
           description: `ID de flux : ${result.data.flowId}`,
         });
       } else {
         const msg = result.error ?? "Erreur inconnue";
         setState("error");
         setErrorMsg(msg);
-        toast.error("Échec de transmission PA B2B", { description: msg });
+        toast.error("Échec de transmission à la plateforme agréée", { description: msg });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erreur inattendue";
       setState("error");
       setErrorMsg(msg);
-      toast.error("Erreur lors de la transmission PA B2B", { description: msg });
+      toast.error("Erreur lors de la transmission à la plateforme agréée", { description: msg });
     }
   }
 
@@ -54,11 +54,11 @@ export function SubmitEInvoiceButton({ invoiceId, societyId, alreadySubmitted, f
         variant="outline"
         size="sm"
         disabled
-        title={currentFlowId ? `ID de flux PA : ${currentFlowId}` : "Facture transmise à la PA B2B"}
+        title={currentFlowId ? `ID de flux : ${currentFlowId}` : "Facture transmise à la plateforme agréée"}
         className="text-green-600 border-green-300"
       >
         <CheckCircle2 className="h-4 w-4" />
-        PA B2B envoyée
+        Transmise à la plateforme
       </Button>
     );
   }
@@ -71,10 +71,10 @@ export function SubmitEInvoiceButton({ invoiceId, societyId, alreadySubmitted, f
           size="sm"
           onClick={handleSubmit}
           className="text-destructive border-destructive/40"
-          title={errorMsg ?? "Erreur PA B2B"}
+          title={errorMsg ?? "Erreur de la plateforme agréée"}
         >
           <AlertCircle className="h-4 w-4" />
-          Réessayer PA B2B
+          Réessayer la transmission
         </Button>
         {errorMsg && (
           <p className="text-xs text-destructive max-w-[200px] text-right leading-tight">
@@ -104,14 +104,14 @@ export function SubmitEInvoiceButton({ invoiceId, societyId, alreadySubmitted, f
         size="sm"
         onClick={handleSubmit}
         disabled={state === "loading"}
-        title="Transmettre cette facture à la Plateforme Agréée B2B (réforme facturation électronique)"
+        title="Transmettre cette facture à la plateforme agréée (facture électronique, ou e-reporting pour un particulier)"
       >
         {state === "loading" ? (
           <Loader2 className="h-4 w-4 animate-spin" />
         ) : (
           <Send className="h-4 w-4" />
         )}
-        {state === "loading" ? "Transmission…" : "Envoyer PA B2B"}
+        {state === "loading" ? "Transmission…" : "Transmettre à la plateforme"}
       </Button>
     </div>
   );

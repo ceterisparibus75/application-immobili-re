@@ -1277,9 +1277,9 @@ describe("einvoicing actions", () => {
 
   // --- submitInvoice — PERSONNE_PHYSIQUE (B37-B44, B50-B51) ---
 
-  it("submitInvoice refuse un locataire particulier sans SIREN (plus de SIREN fictif 000000000)", async () => {
+  it("submitInvoice transmet la facture taxée d'un particulier en B2C (e-reporting, jamais de SIREN fictif 000000000)", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
-    const paClient = { submitInvoice: vi.fn() };
+    const paClient = { submitInvoice: vi.fn().mockResolvedValue({ flowId: "flow-b2c" }) };
     getPAClient.mockReturnValue(paClient);
     prismaMock.invoice.findFirst.mockResolvedValue({
       id: INVOICE_ID,
@@ -1305,8 +1305,31 @@ describe("einvoicing actions", () => {
     } as never);
 
     const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(true);
+    expect(generateFacturXml).toHaveBeenCalledWith(
+      expect.objectContaining({ buyer: expect.objectContaining({ siren: null, privateIndividual: true }) })
+    );
+    const metadata = paClient.submitInvoice.mock.calls[0][1];
+    expect(metadata.buyer.siren).toBe("");
+    expect(JSON.stringify(metadata)).not.toContain("000000000");
+  });
+
+  it("submitInvoice refuse le loyer d'habitation exonéré d'un particulier (hors e-reporting, art. 290 CGI)", async () => {
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
+    const paClient = { submitInvoice: vi.fn() };
+    getPAClient.mockReturnValue(paClient);
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      id: INVOICE_ID, invoiceNumber: "F-2026-hab", invoiceType: "APPEL_LOYER",
+      issueDate: new Date("2026-04-01"), dueDate: new Date("2026-04-10"),
+      periodStart: null, periodEnd: null, totalHT: 900, totalVAT: 0, totalTTC: 900,
+      society: { name: "SCI Atlas", addressLine1: "1 rue", postalCode: "75001", city: "Paris", country: "FR", vatNumber: null, vatRegime: "TVA", email: "a@b.fr", siret: "12345678901234" },
+      tenant: { entityType: "PERSONNE_PHYSIQUE", siret: null, companyName: null, autoEntrepreneurSiret: null, firstName: "Jeanne", lastName: "Martin", companyAddress: null, personalAddress: null },
+      lines: [{ label: "Loyer", totalHT: 900, vatRate: 0, totalTTC: 900 }],
+      lease: { leaseType: "HABITATION" },
+    } as never);
+    const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
     expect(result.success).toBe(false);
-    expect(result.error).toContain("SIREN");
+    expect(result.error).toContain("e-reporting");
     expect(paClient.submitInvoice).not.toHaveBeenCalled();
   });
 
