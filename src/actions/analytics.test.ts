@@ -64,7 +64,7 @@ function setupCoreMocks({
   activeUnmanagedLeasesForIssue = [] as Array<{ id: string; paymentFrequency: "MENSUEL" | "TRIMESTRIEL" | "SEMESTRIEL" | "ANNUEL" }>,
   bankBalance = null as number | null,
   expiringLeaseCount = 0,
-  activeLeasesForRent = [] as Array<{ currentRentHT: number }>,
+  activeLeasesForRent = [] as Array<{ currentRentHT: number; paymentFrequency?: string }>,
   recoverableCharges = null as number | null,
   loans = [] as Array<unknown>,
   totalBuildings = 0,
@@ -221,6 +221,19 @@ describe("fetchAnalyticsCore — via getAnalyticsData", () => {
     const names = byTenant.map((t) => t.name);
     expect(names).toContain("Jean Dupont");
     expect(names).toContain("—"); // trim("") || "—"
+  });
+
+  it("A47 : loyers mensuels HT ramenés au mois selon la périodicité (4 baux de 1 000 €/mois → 4 000 €, pas 22 000 €)", async () => {
+    setupCoreMocks({
+      activeLeasesForRent: [
+        { currentRentHT: 1000, paymentFrequency: "MENSUEL" },
+        { currentRentHT: 3000, paymentFrequency: "TRIMESTRIEL" },
+        { currentRentHT: 6000, paymentFrequency: "SEMESTRIEL" },
+        { currentRentHT: 12000, paymentFrequency: "ANNUEL" },
+      ],
+    });
+    const result = await getAnalyticsData(S);
+    expect(result!.kpis.monthlyRentHT).toBe(4000);
   });
 
   it("FREQ_MULT[frequency] ?? 12 — fréquence inconnue utilise le fallback 12", async () => {

@@ -7,6 +7,7 @@ import {
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
@@ -220,7 +221,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       // Loyers en vigueur (une révision validée en avance ne compte qu'à sa date d'effet).
       prisma.lease.findMany({
         where: { societyId: { in: ids }, status: "EN_COURS" },
-        select: { societyId: true, currentRentHT: true, rentRevisions: rentRevisionsInForceSelect },
+        select: { societyId: true, currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect },
       }),
       prisma.charge.findMany({
         where: {
@@ -279,7 +280,8 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     }
     const rentMap = new Map<string, number>();
     for (const l of rentLeases) {
-      rentMap.set(l.societyId, (rentMap.get(l.societyId) ?? 0) + rentInForce(l, now));
+      // Loyer par échéance ramené au mois (règle unique src/lib/lease-periodicity.ts).
+      rentMap.set(l.societyId, (rentMap.get(l.societyId) ?? 0) + monthlyEquivalent(rentInForce(l, now), l.paymentFrequency));
     }
 
     const cashMap = new Map<string, number>();

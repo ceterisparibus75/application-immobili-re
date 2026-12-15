@@ -151,6 +151,10 @@ export default function BanquePage() {
           ))}
         </div>
 
+        <p className="text-sm mb-4">
+          La projection reprend le loyer de chaque bail en cours au mois de son échéance, comme la facturation : chaque mois pour un loyer mensuel ; janvier, avril, juillet et octobre pour un loyer trimestriel ; janvier et juillet pour un loyer semestriel ; le mois d&apos;échéance du bail pour un loyer annuel. Un bail trimestriel de 3 000 € compte donc 12 000 € sur l&apos;année, comme les échéances d&apos;emprunt placées à leur date.
+        </p>
+
         <p className="font-semibold text-foreground mt-4 mb-2">Graphique avec 3 vues :</p>
         <ul className="list-disc pl-5 space-y-1 text-sm mb-4">
           <li><strong>Tout</strong> — affiche revenus, dépenses opérationnelles et exceptionnelles, plus une ligne pointillée violette pour le financement net (CCA).</li>
