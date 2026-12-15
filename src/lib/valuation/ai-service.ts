@@ -63,19 +63,21 @@ export async function callOpenAI(
 ): Promise<{ result: AiValuationResult; rawResponse: string; durationMs: number; tokenCount: number }> {
   assertOpenAIKey();
 
-  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY! });
+  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY!, maxRetries: 0 /* essais : withRetry */ });
   const userMessage = `Voici les données de l'immeuble à évaluer :\n\n${JSON.stringify(input, null, 2)}`;
 
   const start = Date.now();
-  const response = await client.chat.completions.create({
-    model: "gpt-4o-mini",
-    messages: [
-      { role: "system", content: GEMINI_VALUATION_SYSTEM_PROMPT },
-      { role: "user", content: userMessage },
-    ],
-    temperature: 0.3,
-    max_tokens: 8000,
-  });
+  const response = await withRetry(() =>
+    client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: GEMINI_VALUATION_SYSTEM_PROMPT },
+        { role: "user", content: userMessage },
+      ],
+      temperature: 0.3,
+      max_tokens: 8000,
+    })
+  );
 
   const durationMs = Date.now() - start;
   const rawResponse = response.choices[0]?.message?.content ?? "";
@@ -142,19 +144,21 @@ export async function callOpenAIRentValuation(
 ): Promise<{ result: AiRentValuationResult; rawResponse: string; durationMs: number; tokenCount: number }> {
   assertOpenAIKey();
 
-  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY! });
+  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY!, maxRetries: 0 /* essais : withRetry */ });
   const userMessage = `Voici les données du bail à évaluer :\n\n${JSON.stringify(input, null, 2)}`;
 
   const start = Date.now();
-  const response = await client.chat.completions.create({
-    model: "gpt-4o-mini",
-    messages: [
-      { role: "system", content: RENT_VALUATION_SYSTEM_PROMPT },
-      { role: "user", content: userMessage },
-    ],
-    temperature: 0.3,
-    max_tokens: 8000,
-  });
+  const response = await withRetry(() =>
+    client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: RENT_VALUATION_SYSTEM_PROMPT },
+        { role: "user", content: userMessage },
+      ],
+      temperature: 0.3,
+      max_tokens: 8000,
+    })
+  );
 
   const durationMs = Date.now() - start;
   const rawResponse = response.choices[0]?.message?.content ?? "";

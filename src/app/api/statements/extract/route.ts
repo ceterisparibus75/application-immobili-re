@@ -5,6 +5,7 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
+import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
 import { aiQuotaResponse } from "@/lib/ai-quota";
 
 /* ─── Types de retour ──────────────────────────────────────────────── */
@@ -166,10 +167,10 @@ Réponds UNIQUEMENT avec le JSON suivant (pas de texte avant ou après) :
 
 Si une information n'est pas trouvée, mets null pour les textes et 0 pour les nombres.`;
 
-    const anthropic = new Anthropic({ apiKey });
+    const anthropic = new Anthropic({ apiKey, maxRetries: 0 /* essais : withRetry */ });
     const aiQuota = await aiQuotaResponse(context.societyId);
     if (aiQuota) return aiQuota;
-    const response = await anthropic.messages.create({
+    const response = await withRetry(() => anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 2000,
       messages: [
@@ -181,7 +182,7 @@ Si une information n'est pas trouvée, mets null pour les textes et 0 pour les n
           ],
         },
       ],
-    });
+    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
 
     const raw = response.content.find((b) => b.type === "text")?.text ?? "{}";
     const jsonMatch = raw.match(/\{[\s\S]*\}/);

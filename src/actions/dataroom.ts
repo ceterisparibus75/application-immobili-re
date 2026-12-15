@@ -346,6 +346,77 @@ export async function addDocumentToDataroom(
   }
 }
 
+/**
+ * Ajout groupé (sélection de la liste des documents) : un seul appel au lieu d'un
+ * par document, contrôle que chaque document appartient à la société, un seul
+ * courriel au destinataire externe.
+ */
+export async function addDocumentsToDataroom(
+  societyId: string,
+  dataroomId: string,
+  documentIds: string[]
+): Promise<ActionResult<{ added: number }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const ids = [...new Set(documentIds.filter((id) => typeof id === "string" && id.length > 0))];
+    if (ids.length === 0) return { success: false, error: "Aucun document sélectionné" };
+    if (ids.length > 500) return { success: false, error: "500 documents au plus par ajout" };
+
+    const [dr, docs, sharedBy] = await Promise.all([
+      prisma.dataroom.findFirst({
+        where: { id: dataroomId, societyId },
+        include: { society: { select: { name: true } } },
+      }),
+      prisma.document.findMany({
+        where: { id: { in: ids }, societyId },
+        select: { id: true, fileName: true },
+      }),
+      prisma.user.findUnique({
+        where: { id: context.userId },
+        select: { name: true, email: true },
+      }),
+    ]);
+    if (!dr) return { success: false, error: "Dataroom introuvable" };
+    if (docs.length !== ids.length) return { success: false, error: "Document introuvable" };
+
+    const count = await prisma.dataroomDocument.count({ where: { dataroomId } });
+    const byId = new Map(docs.map((d) => [d.id, d]));
+    const ordered = ids.map((id) => byId.get(id)!);
+    const created = await prisma.dataroomDocument.createMany({
+      data: ordered.map((d, i) => ({ dataroomId, documentId: d.id, sortOrder: count + i })),
+      skipDuplicates: true,
+    });
+
+    if (created.count > 0 && dr.recipientEmail && dr.shareToken && !(await consumeEmailQuota(societyId))) {
+      const newCount = await prisma.dataroomDocument.count({ where: { dataroomId } });
+      const appUrl = env.AUTH_URL ?? "https://app.example.com";
+      const documentName =
+        ordered.length <= 3
+          ? ordered.map((d) => d.fileName).join(", ")
+          : `${ordered.length} documents`;
+      void sendDataroomDocumentAddedEmail({
+        to: dr.recipientEmail,
+        recipientName: dr.recipientName ?? null,
+        dataroomName: dr.name,
+        documentName,
+        documentCount: newCount,
+        dataroomUrl: `${appUrl}/dataroom/share/${dr.shareToken}`,
+        societyName: dr.society.name,
+        sharedByName: sharedBy?.name ?? null,
+        sharedByEmail: sharedBy?.email ?? null,
+      }).catch((err) => console.error("[addDocumentsToDataroom] email failed:", err));
+    }
+
+    revalidatePath(`/dataroom/${dataroomId}`);
+    return { success: true, data: { added: created.count } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[addDocumentsToDataroom]", error);
+    return { success: false, error: "Erreur lors de l'ajout" };
+  }
+}
+
 export async function removeDocumentFromDataroom(
   societyId: string,
   dataroomId: string,

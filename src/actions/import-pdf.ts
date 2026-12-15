@@ -13,6 +13,7 @@ import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "@/lib/env";
+import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
 import type {
   ImportInput,
   ImportResult,
@@ -408,11 +409,11 @@ export async function analyzePdfAction(formData: FormData): Promise<ActionResult
 
     const aiQuotaError = await consumeAiQuota(societyId);
     if (aiQuotaError) return { success: false, error: aiQuotaError };
-    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
     const fileBuffer = Buffer.from(await file.arrayBuffer());
     const pdfBase64 = fileBuffer.toString("base64");
 
-    const message = await anthropic.messages.create({
+    const message = await withRetry(() => anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 2048,
       messages: [
@@ -424,7 +425,7 @@ export async function analyzePdfAction(formData: FormData): Promise<ActionResult
           ],
         },
       ],
-    });
+    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
 
     const rawText = message.content[0].type === "text" ? message.content[0].text : "";
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);

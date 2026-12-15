@@ -18,6 +18,7 @@ import {
   activateDataroom,
   archiveDataroom,
   addDocumentToDataroom,
+  addDocumentsToDataroom,
   removeDocumentFromDataroom,
   reorderDocument,
   getDatarooms,
@@ -319,6 +320,70 @@ describe("addDocumentToDataroom", () => {
       expect.objectContaining({
         create: expect.objectContaining({ sortOrder: 3 }),
       })
+    );
+  });
+});
+
+// ─── addDocumentsToDataroom (ajout groupé) ────────────────────────────────────
+
+describe("addDocumentsToDataroom", () => {
+  beforeEach(() => {
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
+    prismaMock.document.findMany.mockResolvedValue([
+      { id: "doc-1", fileName: "bail.pdf" },
+      { id: "doc-2", fileName: "dpe.pdf" },
+    ] as never);
+    prismaMock.dataroomDocument.count.mockResolvedValue(4);
+    prismaMock.dataroomDocument.createMany.mockResolvedValue({ count: 2 } as never);
+  });
+
+  it("erreur si non authentifié", async () => {
+    mockUnauthenticated();
+    const r = await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, ["doc-1"]);
+    expect(r.success).toBe(false);
+  });
+
+  it("refuse un document d'une autre société (lecture filtrée par société)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findMany.mockResolvedValue([{ id: "doc-1", fileName: "bail.pdf" }] as never);
+    const r = await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, ["doc-1", "doc-autre"]);
+    expect(r).toEqual({ success: false, error: "Document introuvable" });
+    expect(prismaMock.document.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ["doc-1", "doc-autre"] }, societyId: SOCIETY_ID } })
+    );
+    expect(prismaMock.dataroomDocument.createMany).not.toHaveBeenCalled();
+  });
+
+  it("ajoute toute la sélection en une écriture, ordre conservé, doublons ignorés", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const r = await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, ["doc-2", "doc-1", "doc-2"]);
+    expect(r).toEqual({ success: true, data: { added: 2 } });
+    expect(prismaMock.dataroomDocument.createMany).toHaveBeenCalledWith({
+      data: [
+        { dataroomId: DATAROOM_ID, documentId: "doc-2", sortOrder: 4 },
+        { dataroomId: DATAROOM_ID, documentId: "doc-1", sortOrder: 5 },
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it("sélection vide refusée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const r = await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, []);
+    expect(r.success).toBe(false);
+  });
+
+  it("un seul courriel au destinataire externe pour toute la sélection", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.dataroom.findFirst.mockResolvedValue(
+      buildDataroom({ recipientEmail: "contact@example.com", shareToken: SHARE_TOKEN }) as never
+    );
+    const { sendDataroomDocumentAddedEmail } = await import("@/lib/email");
+    vi.mocked(sendDataroomDocumentAddedEmail).mockClear();
+    await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, ["doc-1", "doc-2"]);
+    expect(sendDataroomDocumentAddedEmail).toHaveBeenCalledTimes(1);
+    expect(sendDataroomDocumentAddedEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ documentName: "bail.pdf, dpe.pdf" })
     );
   });
 });

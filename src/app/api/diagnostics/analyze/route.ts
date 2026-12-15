@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
+import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
 import { aiQuotaResponse } from "@/lib/ai-quota";
 
 const ANALYSIS_PROMPT = `Tu es un expert en diagnostics immobiliers techniques français. Analyse ce document de diagnostic et fournis une synthèse structurée en français comprenant :
@@ -28,7 +29,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Analyse IA non configurée" }, { status: 503 });
     }
     const supabase = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
-    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
@@ -95,11 +96,11 @@ export async function POST(req: NextRequest) {
 
     const aiQuota = await aiQuotaResponse(context.societyId);
     if (aiQuota) return aiQuota;
-    const message = await anthropic.messages.create({
+    const message = await withRetry(() => anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 2048,
       messages,
-    });
+    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
 
     const aiAnalysis = message.content[0].type === "text" ? message.content[0].text : "";
 

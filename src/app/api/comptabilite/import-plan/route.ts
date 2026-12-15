@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 
 import { env } from "@/lib/env";
+import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { aiQuotaResponse } from "@/lib/ai-quota";
 
@@ -198,11 +199,11 @@ export async function POST(req: NextRequest) {
 
       const aiQuota = await aiQuotaResponse(context.societyId);
       if (aiQuota) return aiQuota;
-      const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+      const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 
       const base64 = buffer.toString("base64");
 
-      const message = await client.messages.create({
+      const message = await withRetry(() => client.messages.create({
 
         model: "claude-opus-4-6",
 
@@ -238,7 +239,7 @@ export async function POST(req: NextRequest) {
 
         ],
 
-      });
+      }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
 
       const text = message.content[0].type === "text" ? message.content[0].text.trim() : "[]";
 
