@@ -157,6 +157,9 @@ export default function BanquePage() {
           Quand vous passez un compte à <strong>Revu</strong>, l'application mémorise ses mouvements à cet instant : totaux au débit et au crédit, solde, nombre de lignes et détail des lignes. Si une écriture du compte est ensuite ajoutée, modifiée, supprimée ou redatée, la révision n'est plus valable : la ligne affiche « Mouvements modifiés depuis la révision du JJ/MM/AAAA », le compte figure dans l'indicateur <strong>À revoir</strong> et la clôture est refusée tant que vous ne l'avez pas contrôlé puis revalidé (bouton <strong>Revalider</strong>). La validation d'un brouillon ou le lettrage ne modifient pas les mouvements et laissent la révision valable.
         </p>
         <p>
+          Enregistrer une observation (bouton <strong>Note</strong>) sur un compte déjà revu ne change ni le réviseur ni la date de révision : seule une validation ou une revalidation les met à jour.
+        </p>
+        <p>
           Une fois l&apos;exercice clôturé, la révision reste consultable mais n&apos;est plus modifiable : statuts, notes et validations sont figés.
         </p>
         <InfoBox type="warning">

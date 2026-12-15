@@ -113,19 +113,27 @@ export default function AccountRevisionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fiscalYearId]);
 
-  function updateRow(accountId: string, patch: Partial<Pick<AccountReviewRow, "status" | "note">>) {
+  /**
+   * Statut changé : statut + note en cours de la ligne. Note seule : la note, sans statut — le
+   * réviseur et la date d'un compte revu restent inchangés (A163). « Revalider » : nouvelle
+   * validation explicite.
+   */
+  function updateRow(
+    accountId: string,
+    patch: { status?: AccountReviewRow["status"]; note?: string; revalidate?: boolean },
+  ) {
     if (!activeSociety?.id || !fiscalYearId || !board) return;
     const row = board.rows.find((item) => item.accountId === accountId);
     if (!row) return;
 
-    const nextStatus = patch.status ?? row.status;
     const nextNote = patch.note ?? notes[accountId] ?? "";
 
     startTransition(async () => {
       const result = await updateAccountReview(activeSociety.id, {
         fiscalYearId,
         accountId,
-        status: nextStatus,
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.revalidate ? { revalidate: true } : {}),
         note: nextNote,
         // Mouvements affichés : la validation est refusée s'ils ont changé entre-temps (A161).
         movementsHash: row.movementsHash,
@@ -316,7 +324,7 @@ export default function AccountRevisionPage() {
                                   variant="outline"
                                   size="sm"
                                   className="h-7"
-                                  onClick={() => updateRow(row.accountId, { status: "REVIEWED" })}
+                                  onClick={() => updateRow(row.accountId, { status: "REVIEWED", revalidate: true })}
                                   disabled={isPending || readOnly}
                                 >
                                   Revalider
