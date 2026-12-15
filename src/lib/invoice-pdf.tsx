@@ -1,7 +1,7 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
-import { shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
+import { LATE_PAYMENT_MENTION, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 import { buildInvoiceLegalMentions } from "@/lib/invoice-legal-mentions";
 import { computeAccountSituation, formatEuro, formatQuantity, formatVatRate, issueDateLabel, lineQuantityAndUnitPrice, sanitizeSpaces, vatBreakdown } from "@/lib/invoice-pdf-format";
 
@@ -262,7 +262,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
         <View style={s.legal}>
           {soc?.vatRegime === "FRANCHISE" ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>TVA non applicable - art. 293 B du CGI</Text> : null}
           {mentions.exemption ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>{mentions.exemption}</Text> : null}
-          {shouldPrintLatePaymentPenalties(data) ? <Text>{"Pas d'escompte pour règlement anticipé. En cas de retard de paiement, une pénalité égale à 3 fois le taux intérêt légal sera exigible (Article L 441-10, alinéa 12 du Code de Commerce). Pour tout professionnel, en sus des indemnités de retard, toute somme, y compris l'acompte, non payée à sa date d'exigibilité produira de plein droit le paiement d'une indemnité forfaitaire de 40 euros due au titre des frais de recouvrement (Art. 441-6, I al. 12 du code de commerce et D. 441-5 ibidem)."}</Text> : null}
+          {shouldPrintLatePaymentPenalties(data) ? <Text>{LATE_PAYMENT_MENTION}</Text> : null}
           {soc?.legalMentions ? <Text style={{ marginTop: 3 }}>{soc.legalMentions}</Text> : null}
         </View>
 
