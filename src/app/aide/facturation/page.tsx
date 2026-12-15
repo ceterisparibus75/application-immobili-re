@@ -242,6 +242,9 @@ export default function FacturationPage() {
         <p>
           <strong>Administration › Diagnostic facturation</strong> vérifie, mois par mois et bail par bail, qu'un appel de loyer a été créé, validé, envoyé et reçu (preuve de remise, relances). Comme le contrôle de cohérence, il est réservé aux administrateurs et ne porte que sur les sociétés dont vous êtes administrateur.
         </p>
+        <p>
+          Le <strong>Diagnostic santé des données</strong> signale les factures impayées dont l'échéance est dépassée de plus de 90 jours, selon la même règle que le tableau de bord et les relances : une facture compte si un reste dû subsiste après ses paiements et ses avoirs émis (brouillons, factures annulées, payées ou irrécouvrables, avoirs et quittances n'y figurent jamais). L'aperçu indique le reste dû de chaque facture.
+        </p>
         <InfoBox type="warning">
           Si la facture d'origine est déjà réglée en tout ou partie, l'avoir peut dépasser ce qui reste dû. L'application l'indique à la création, puis demande une confirmation au moment de la validation : seul le reste dû est imputé sur la facture, le surplus reste un crédit du locataire, à lui rembourser ou à imputer sur une prochaine échéance. La validation groupée des brouillons laisse de côté ces avoirs ; validez-les depuis leur fiche.
         </InfoBox>
