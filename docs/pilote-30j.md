@@ -7,10 +7,10 @@
 Pilote de **janvier 2027** (décisions du propriétaire du 15/12/2026) : **3 à 5 pilotes au total**, en deux groupes (détail : « Recrutement et campagne » ci-dessous).
 
 - **Groupe prioritaire — grands patrimoines multi-sociétés** (offre Enterprise) : plusieurs sociétés (SCI, SARL, SAS, holdings, entités dédiées), consolidation au niveau du propriétaire.
-- **Second groupe — SCI de 3 à 20 lots** (offre Starter).
+- **Second groupe — SCI de 3 à 20 lots** (offre Pro gratuite pendant le pilote, décision du 15/12/2026 ; libre choix de l'offre ensuite).
 - Idéalement un mix bail commercial + bail habitation pour couvrir les deux régimes
 - Si possible **1 démembrement** déjà en place (test L1-L4)
-- Au moins **1 compte bancaire** connecté (Qonto, Powens ou GoCardless) — groupe Enterprise (la connexion bancaire et le rapprochement ne font pas partie de l'offre Starter)
+- Au moins **1 compte bancaire** connecté (Qonto, Powens ou GoCardless) — les deux groupes (offres Enterprise et Pro, qui comprennent connexion bancaire, rapprochement automatique et relances)
 - Engagement à utiliser mygestia **comme outil principal** sur 30j (pas en parallèle d'un autre)
 
 ## Critères de go (à valider sur le pilote)
@@ -93,21 +93,21 @@ Tous les vendredis, exporter :
 
 ## Recrutement et campagne
 
-Décisions du propriétaire du 15/12/2026 pour le pilote de janvier 2027.
+Décisions du propriétaire du 15/12/2026 pour le pilote de janvier 2027 (deux mini-sites de décisions le même jour).
 
 ### Deux groupes
 
 | Groupe | Cible | Offre testée | Page d'arrivée | Objet du courriel reçu |
 |---|---|---|---|---|
-| **Prioritaire** | Grands patrimoines multi-sociétés | Enterprise (199 € HT/mois) | `https://www.mygestia.immo/pilote` | « Candidature pilote — Entreprise · <nom> » |
-| Second | SCI de 3 à 20 lots | Starter (19 € HT/mois) | `https://www.mygestia.immo/pilote/sci` | « Candidature pilote — SCI · <nom> » |
+| **Prioritaire** | Grands patrimoines multi-sociétés | Enterprise (199 € HT/mois) | `https://www.mygestia.immo/pilote` | « Candidature pilote — Entreprise (offre Enterprise) · <nom> » |
+| Second | SCI de 3 à 20 lots | Pro (79 € HT/mois) | `https://www.mygestia.immo/pilote/sci` | « Candidature pilote — SCI (offre Pro) · <nom> » |
 
-3 à 5 pilotes au total, France entière, **gratuits pendant le pilote**. Argument principal des annonces : **le gain de temps**.
+3 à 5 pilotes au total, France entière, **gratuits pendant le pilote**. Groupe SCI : **offre Pro gratuite pendant le pilote**, puis **libre choix de l'offre** (Starter, Pro…) à l'issue ; l'offre gratuite de chaque groupe est lue dans `OFFRE_PILOTE` (`src/lib/pilote.ts`, nom, prix et limites tirés de `plans`). Argument principal des annonces : **le gain de temps**.
 
 ### Pages d'arrivée
 
 - Une page par groupe, dans le gabarit `<SiteVitrine>` : composant `src/components/landing/pilote-page.tsx`, textes dans `PILOTE_CONTENU` (`src/lib/pilote.ts`), routes `src/app/pilote/page.tsx` et `src/app/pilote/sci/page.tsx`.
-- Chaque page reprend le message de son annonce : pilote gratuit, gain de temps, ce que le pilote obtient, ce qu'on lui demande, déroulé des 30 jours (limité aux fonctions de l'offre du groupe : pas de banque ni de relances pour le groupe SCI, réservées à l'offre Pro et au-delà).
+- Chaque page reprend le message de son annonce : pilote gratuit, gain de temps, ce que le pilote obtient, ce qu'on lui demande, déroulé des 30 jours (limité aux fonctions de l'offre du groupe ; groupe SCI en Pro : connexion bancaire, rapprochement automatique et relances compris).
 - Pages de campagne : **noindex**, absentes du sitemap et de `llms.txt`, publiques en chemin exact dans `src/lib/public-routes.ts` (`/pilote`, `/pilote/sci` ; aucun préfixe).
 
 ### Formulaire de candidature
@@ -119,8 +119,18 @@ Décisions du propriétaire du 15/12/2026 pour le pilote de janvier 2027.
 
 ### Mesure des annonces (UTM)
 
-- Les annonces pointent vers la page de leur groupe avec `utm_source`, `utm_campaign` et `utm_term` (ex. `https://www.mygestia.immo/pilote?utm_source=linkedin&utm_campaign=pilote-2027-entreprise&utm_term=fonciere`).
+- Les annonces pointent vers la page de leur groupe avec `utm_source`, `utm_campaign` et `utm_term` (ex. `https://www.mygestia.immo/pilote?utm_source=google&utm_campaign=pilote-2027-entreprise&utm_term=fonciere`). `utm_medium` peut figurer dans l'adresse mais n'est pas repris dans le courriel.
 - Ces trois paramètres sont lus par la page (`lireUtm`), transmis en champs cachés et repris dans le courriel de candidature (lignes « Source », « Campagne », « Terme ») : coût par candidature = dépense de la campagne ÷ candidatures reçues portant cette campagne.
+
+### Budget Google Ads
+
+- **300 € au total** : **150 € par groupe** pendant les **deux premières semaines** de campagne.
+- Ensuite, le **reliquat** va au groupe dont le **coût par candidature est le plus bas** (dépense ÷ candidatures reçues portant la campagne du groupe, calcul par les UTM ci-dessus).
+
+### LinkedIn
+
+- **2 à 3 publications sur le profil personnel du dirigeant** en janvier 2027 ; **ni page entreprise ni annonces LinkedIn**.
+- Liens : `https://www.mygestia.immo/pilote?utm_source=linkedin&utm_medium=social&utm_campaign=pilote-2027-entreprise` et `https://www.mygestia.immo/pilote/sci?utm_source=linkedin&utm_medium=social&utm_campaign=pilote-2027-sci`.
 
 ### Engagement demandé au pilote
 
@@ -130,5 +140,10 @@ Décisions du propriétaire du 15/12/2026 pour le pilote de janvier 2027.
 
 ### Après le pilote
 
-- **Tarif préférentiel garanti à l'issue du pilote** (aucun pourcentage annoncé sur le site ni dans les annonces tant que le propriétaire ne l'a pas fixé).
+- **– 30 % sur l'abonnement pendant 12 mois à l'issue du pilote** (décision du 15/12/2026, remplace « tarif préférentiel garanti ») : texte unique `REMISE_APRES_PILOTE` / `REMISE_APRES_PILOTE_COURTE` (`src/lib/pilote.ts`) ; c'est le seul pourcentage autorisé dans les textes du pilote (`src/lib/pilote.test.ts` refuse tout autre). Groupe SCI : la remise s'applique à l'offre choisie librement (Starter, Pro…).
+- Mise en œuvre de la gratuité et de la remise : aucun écran d'administration ne fixe l'offre d'une société ; le paiement Stripe accepte les codes promotionnels (`allow_promotion_codes`, `src/lib/stripe.ts`). Créer dans Stripe un coupon de – 100 % pour la durée du pilote (offre Pro ou Enterprise) puis un coupon de – 30 % « répété 12 mois », et remettre au pilote le code promotionnel correspondant.
+
+### Conservation des candidatures
+
+- **3 ans à compter du dernier contact** (règle CNIL pour les prospects), puis suppression ; finalité « Candidatures au programme pilote » décrite dans la politique de confidentialité (`src/app/politique-confidentialite/page.tsx`, section 9).
 

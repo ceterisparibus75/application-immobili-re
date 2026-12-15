@@ -16,7 +16,7 @@ export default function PolitiqueConfidentialitePage() {
       <Navbar />
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="text-3xl font-bold mb-2">Politique de confidentialité</h1>
-        <p className="text-sm text-muted-foreground mb-8">Dernière mise à jour : mars 2025</p>
+        <p className="text-sm text-muted-foreground mb-8">Dernière mise à jour : 15 décembre 2026</p>
         <div className="space-y-8 text-sm leading-relaxed">
           <section><h2 className="text-xl font-semibold mb-4">1. Responsable du traitement</h2><p className="text-muted-foreground">{PUBLISHER_LEGAL_IDENTITY} ({PUBLISHER.streetAddress}, {PUBLISHER.postalCode} {PUBLISHER.locality}), joignable à <strong className="text-foreground">{PUBLISHER.email}</strong>, est responsable du traitement de vos données personnelles.</p></section>
           <section><h2 className="text-xl font-semibold mb-4">2. Bases légales</h2><ul className="list-disc pl-6 space-y-2 text-muted-foreground"><li><strong className="text-foreground">Exécution du contrat</strong> : gestion des baux, facturation</li><li><strong className="text-foreground">Obligation légale</strong> : conservation comptable 10 ans</li><li><strong className="text-foreground">Intérêt légitime</strong> : sécurité, logs audit</li></ul></section>
@@ -50,6 +50,18 @@ export default function PolitiqueConfidentialitePage() {
                 <li><strong className="text-foreground">Minimisation des données</strong> : seules les données strictement nécessaires sont transmises au fournisseur IA pour chaque traitement.</li>
               </ul>
               <p>Pour exercer ces droits, contactez-nous à <strong className="text-foreground">contact@mygestia.immo</strong>.</p>
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-xl font-semibold mb-4">9. Candidatures au programme pilote</h2>
+            <div className="space-y-3 text-muted-foreground">
+              <p><strong className="text-foreground">Données collectées :</strong> le formulaire de candidature au programme pilote recueille votre nom, votre adresse électronique, votre numéro de téléphone (facultatif), le nombre de sociétés et de lots de votre patrimoine, l&apos;outil de gestion que vous utilisez aujourd&apos;hui, votre message (facultatif) et les paramètres de campagne de l&apos;adresse par laquelle vous êtes arrivé sur la page (paramètres UTM : source, campagne et mot-clé de l&apos;annonce).</p>
+              <p><strong className="text-foreground">Finalités :</strong> étudier votre candidature et sélectionner les participants au programme pilote, échanger avec vous pendant le programme, puis, le cas échéant, reprendre contact avec vous pour vous présenter nos offres.</p>
+              <p><strong className="text-foreground">Bases légales :</strong> mesures précontractuelles prises à votre demande (article 6.1.b du RGPD) pour l&apos;examen de votre candidature et le déroulement du programme ; intérêt légitime (article 6.1.f du RGPD) pour la mesure de nos campagnes et une éventuelle reprise de contact commerciale, à laquelle vous pouvez vous opposer à tout moment.</p>
+              <p><strong className="text-foreground">Destinataires :</strong> l&apos;équipe MyGestia uniquement. La candidature nous est transmise par courriel via notre prestataire d&apos;envoi de courriels, Resend. Vos données ne sont ni vendues ni cédées à des tiers.</p>
+              <p><strong className="text-foreground">Durée de conservation :</strong> 3 ans à compter de notre dernier contact avec vous, puis suppression.</p>
+              <p><strong className="text-foreground">Vos droits :</strong> vous disposez des droits d&apos;accès, de rectification, d&apos;effacement, de portabilité et d&apos;opposition décrits à l&apos;article 4. Exercez-les à <strong className="text-foreground">contact@mygestia.immo</strong>. Réclamations possibles auprès de la CNIL (cnil.fr).</p>
             </div>
           </section>
         </div>
