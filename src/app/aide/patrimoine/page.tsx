@@ -96,6 +96,24 @@ export default function PatrimoinePage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="regime-propriete" title="Régime de propriété d'un lot et ventilation des loyers">
+        <p>
+          Le bloc <strong>Régime de propriété</strong> de la fiche d&apos;un lot indique à qui reviennent les loyers : un ou plusieurs pleins propriétaires (indivision, avec la quote-part de chacun), ou un usufruitier et un nu-propriétaire après un démembrement. La carte <strong>Loyers — Ventilation par bénéficiaire</strong> en déduit, pour l&apos;année, le quittancé, l&apos;encaissé et le restant dû de chacun.
+        </p>
+        <HelpStep number={1} title="Des droits complets à 100 %">
+          <p>Vous pouvez saisir les quotes-parts une à une. Tant que les parts d&apos;un même droit (pleine propriété, ou usufruit et nue-propriété) ne totalisent pas 100 %, la ventilation est suspendue : un avertissement s&apos;affiche, par exemple &laquo; Droits incomplets : 40 % renseignés &raquo;, et les montants apparaissent sur la ligne &laquo; Non ventilé &raquo;. Aucun loyer n&apos;est attribué en entier aux seuls propriétaires déjà renseignés.</p>
+        </HelpStep>
+        <HelpStep number={2} title="Répartition au centime">
+          <p>Les montants sont répartis au centime près : la somme des parts est toujours égale au total. Trois indivisaires à un tiers chacun reçoivent 4 000 &euro; chacun sur 12 000 &euro; de loyers.</p>
+        </HelpStep>
+        <HelpStep number={3} title="Fin d'un usufruit temporaire">
+          <p>À l&apos;échéance d&apos;un usufruit à durée déterminée, la pleine propriété est réunie au nu-propriétaire (article 617 du Code civil) : les loyers postérieurs lui reviennent, comme plein propriétaire. Un message le rappelle sur la fiche du lot.</p>
+        </HelpStep>
+        <InfoBox type="warning">
+          Une nue-propriété saisie sans usufruit, ou des parts qui ne totalisent pas 100 %, suspendent la ventilation et la synthèse fiscale du lot jusqu&apos;à ce que le régime soit complété.
+        </InfoBox>
+      </HelpSection>
+
       <HelpSection id="diagnostics" title="Diagnostics obligatoires">
         <p>
           {APP_NAME} vous aide à suivre les diagnostics obligatoires de vos immeubles et à anticiper les renouvellements.
