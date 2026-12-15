@@ -594,7 +594,11 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
     fd.append("parentDocumentId", doc.id);
     const res = await fetch("/api/documents/upload-version", { method: "POST", body: fd }).catch(() => null);
     setUploading(false);
-    if (!res?.ok) { setError("Erreur lors de l'upload"); return; }
+    if (!res?.ok) {
+      const body = res ? ((await res.json().catch(() => null)) as { error?: string } | null) : null;
+      setError(body?.error ?? "Erreur lors du dépôt de la version");
+      return;
+    }
     onRefresh();
   };
 
