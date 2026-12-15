@@ -34,8 +34,14 @@ export async function createAuditLog(params: AuditLogParams) {
       },
     });
   } catch (error) {
-    // L'audit ne doit pas bloquer l'action principale
-    console.error("[AUDIT] Failed to create audit log:", error);
+    // L'audit ne doit pas bloquer l'action principale. L'échec reste journalisé,
+    // avec l'écriture visée : `userId` doit être un vrai User.id ou rien
+    // (AuditLog_userId_fkey — un « system » ou un id de locataire échoue).
+    console.error(
+      "[AUDIT] Failed to create audit log:",
+      { action: params.action, entity: params.entity, entityId: params.entityId, societyId: params.societyId, userId: params.userId ?? null },
+      error,
+    );
   }
 }
 

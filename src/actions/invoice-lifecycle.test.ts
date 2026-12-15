@@ -43,6 +43,7 @@ import {
   generateMissingQuittances,
 } from "./invoice-lifecycle";
 import { generateAndSendQuittance } from "@/lib/quittance";
+import { createAuditLog } from "@/lib/audit";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const INVOICE_ID = "clh3x2z4k0001qh8g7z1y2v3t";
@@ -897,6 +898,38 @@ describe("generateAndSendQuittance", () => {
     expect(result.success).toBe(true);
 
     await vi.waitFor(() => expect(sendReceiptEmailMock).toHaveBeenCalled(), { timeout: 5000 });
+  });
+
+  it.each([
+    ["l'utilisateur à l'origine du paiement", "clh3x2z4k0009qh8g7z1y2v3z", "clh3x2z4k0009qh8g7z1y2v3z"],
+    ["aucun utilisateur (jamais « system », clé étrangère vers User)", undefined, undefined],
+  ])("journalise l'envoi automatique de la quittance avec %s", async (_label, actor, expectedUserId) => {
+    const QUITTANCE_ID = "clh3x2z4k0008qh8g7z1y2v3y";
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce(makePaidInvoice({
+        lines: [{ label: "Loyer", quantity: 1, unitPrice: 800, vatRate: 0, totalHT: 800, totalVAT: 0, totalTTC: 800 }],
+      }) as never)
+      .mockResolvedValueOnce(null as never)
+      .mockResolvedValueOnce(makeFullQuittance(QUITTANCE_ID) as never);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 2, invoicePrefix: "QIT" }] as never);
+    prismaMock.invoice.create.mockResolvedValue({ id: QUITTANCE_ID } as never);
+    prismaMock.payment.create.mockResolvedValue({ id: "payment-1" } as never);
+    prismaMock.invoice.update.mockResolvedValue({} as never);
+
+    const result = await generateAndSendQuittance(SOCIETY_ID, INVOICE_ID, new Date(), actor);
+    expect(result.success).toBe(true);
+
+    await vi.waitFor(
+      () =>
+        expect(vi.mocked(createAuditLog)).toHaveBeenCalledWith(
+          expect.objectContaining({ action: "SEND_EMAIL", entityId: QUITTANCE_ID, userId: expectedUserId }),
+        ),
+      { timeout: 5000 },
+    );
+    for (const [params] of vi.mocked(createAuditLog).mock.calls) {
+      expect(params.userId).not.toBe("system");
+    }
   });
 
   it("tente le téléchargement du logo si logoUrl et supabase configurés (lignes 244-257)", async () => {
