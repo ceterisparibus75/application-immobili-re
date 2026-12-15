@@ -24,6 +24,7 @@ import { BASIC } from "node-zugferd/profile/basic";
 import { createProfile } from "node-zugferd/profile";
 import type { InvoicePdfData } from "@/lib/invoice-pdf";
 import { resolveVatExemption, sirenFrom, type VatExemption } from "@/lib/vat-exemption";
+import { MENTION_ESCOMPTE, MENTION_INDEMNITE, MENTION_PENALITES } from "@/lib/late-payment-mentions";
 
 // Règles partagées avec le PDF lisible (src/lib/vat-exemption.ts) : réexportées ici.
 export { resolveVatExemption, sirenFrom, type VatExemption };
@@ -175,18 +176,11 @@ export function lineVatCategory(vatRate: number, exemption: VatExemption): VatCa
 // Construction du schéma BASIC selon les types node-zugferd
 // ---------------------------------------------------------------------------
 
-/** Mentions de paiement entre professionnels (art. L441-9 et L441-10 du Code de commerce). */
+/** Mentions de paiement entre professionnels : même texte que le PDF (late-payment-mentions.ts). */
 const NOTES_B2B = [
-  {
-    subjectCode: "PMD",
-    content:
-      "En cas de retard de paiement, pénalités au taux de refinancement de la BCE majoré de 10 points (art. L441-10 du Code de commerce), sauf stipulation contraire du bail.",
-  },
-  {
-    subjectCode: "PMT",
-    content: "Indemnité forfaitaire pour frais de recouvrement en cas de retard de paiement : 40 €.",
-  },
-  { subjectCode: "AAB", content: "Pas d'escompte pour paiement anticipé." },
+  { subjectCode: "PMD", content: MENTION_PENALITES },
+  { subjectCode: "PMT", content: MENTION_INDEMNITE },
+  { subjectCode: "AAB", content: MENTION_ESCOMPTE },
 ] as const;
 
 type SchemaLine = BasicSchema["transaction"]["line"][number];
