@@ -22,45 +22,14 @@ export default function AutomatisationPage() {
         </p>
         <p className="font-semibold text-foreground mt-4 mb-2">Types de déclencheurs :</p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong>Événement</strong> : se déclenche quand quelque chose se produit (facture en retard, bail expirant, nouveau locataire...)</li>
-          <li><strong>Planifié</strong> : s'exécute selon un calendrier (tous les lundis, le 1er du mois, chaque trimestre...)</li>
-          <li><strong>Manuel</strong> : vous le déclenchez vous-même quand vous le souhaitez</li>
+          <li><strong>Événement</strong> — nouveau ticket du portail ou facture passée en retard par la tâche de relance. Vous pouvez limiter le déclenchement aux tickets urgents ou aux restes dus strictement supérieurs à un montant.</li>
+          <li><strong>Planifié</strong> — indiquez la minute, l’heure, le jour du mois, le mois et le jour de semaine en UTC. Par exemple, <code>0 8 * * 1</code> correspond au lundi à 8 h UTC. Un créneau manqué ne sera pas rejoué.</li>
+          <li><strong>Manuel</strong> — lancez une exécution depuis la liste. Une exécution manuelle ne fournit aucune donnée de facture ou de ticket.</li>
         </ul>
-        <p className="font-semibold text-foreground mt-4 mb-2">Étapes disponibles :</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {[
-            { name: "Envoyer un email", desc: "Email personnalisé au locataire ou au gestionnaire" },
-            { name: "Notification", desc: "Notification dans l'application" },
-            { name: "Générer un PDF", desc: "Facture, quittance ou rapport" },
-            { name: "Délai", desc: "Attendre X jours avant l'étape suivante" },
-            { name: "Relance", desc: "Envoyer une relance de niveau 1, 2 ou 3" },
-            { name: "Changement de statut", desc: "Modifier le statut d'une facture, d'un bail..." },
-            { name: "Créer une tâche", desc: "Ajouter une tâche de suivi" },
-            { name: "Condition", desc: "Si/sinon pour brancher le workflow" },
-            { name: "Webhook", desc: "Appeler une URL externe (API tierce)" },
-          ].map((s) => (
-            <div key={s.name} className="rounded-lg border p-2.5">
-              <p className="text-xs font-semibold text-foreground">{s.name}</p>
-              <p className="text-xs text-muted-foreground">{s.desc}</p>
-            </div>
-          ))}
-        </div>
-        <div className="rounded-lg border p-4 bg-muted/20 mt-4">
-          <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret — Workflow de relance intelligente :</p>
-          <p className="text-sm">
-            Déclencheur : &laquo; Facture passe en retard &raquo;<br />
-            &rarr; Étape 1 : Attendre 3 jours<br />
-            &rarr; Étape 2 : Envoyer email de relance courtoise (niveau 1)<br />
-            &rarr; Étape 3 : Attendre 14 jours<br />
-            &rarr; Étape 4 : Condition — si toujours impayée :<br />
-            &nbsp;&nbsp;&rarr; Oui : Envoyer relance ferme (niveau 2) + Notification au gestionnaire<br />
-            &nbsp;&nbsp;&rarr; Non : Fin du workflow<br />
-            &rarr; Étape 5 : Attendre 21 jours<br />
-            &rarr; Étape 6 : Envoyer mise en demeure (niveau 3)
-          </p>
-        </div>
+        <p className="font-semibold text-foreground mt-4 mb-2">Actions disponibles</p>
+        <p>Choisissez une notification aux membres de la société, un email à une adresse fixe ou un webhook HTTPS. Un lancement manuel déclenche réellement l’action si ses conditions sont remplies.</p>
         <InfoBox type="info">
-          Chaque workflow configuré affiche son historique d'exécution : les 3 dernières exécutions avec leur statut (succès/échec/en cours). Pour les automatisations déjà disponibles sans configuration manuelle, utilisez les modules Relances, Révisions, Facturation et Tickets.
+          Consultez les trois dernières exécutions. Une condition non satisfaite laisse les actions suivantes ignorées. Une erreur interrompt le traitement. Avant de relancer, vérifiez les actions déjà réalisées.
         </InfoBox>
       </HelpSection>
 
@@ -175,7 +144,7 @@ export default function AutomatisationPage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Les workflows sont-ils disponibles sur tous les plans ?</p>
-            <p>Le suivi des workflows et les automatisations opérationnelles sont disponibles selon le plan. La création visuelle de workflows sur mesure n'est pas encore exposée dans l'interface ; les scénarios avancés avec conditions et webhooks restent réservés aux plans supérieurs.</p>
+            <p>Le suivi des workflows et les automatisations opérationnelles sont disponibles selon le plan. Un administrateur de société peut créer et activer une automatisation dans la page Workflows.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">L'assistant IA peut-il accéder à toutes mes données ?</p>

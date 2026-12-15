@@ -3,7 +3,7 @@ import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDocuments, getExpiringDocuments } from "@/actions/document";
-import { getDatarooms } from "@/actions/dataroom";
+import { getDataroomsForDocument } from "@/actions/dataroom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertTriangle, ArrowRight, FileStack, FileUp, FolderLock, Plus } from "lucide-react";
@@ -35,13 +35,13 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
     ? `/documents/nouveau?tenantId=${encodeURIComponent(tenantId)}`
     : "/documents/nouveau";
 
-  const [documents, { expired, expiringSoon }, allDatarooms] = await Promise.all([
+  const [documents, { expired, expiringSoon }, availableDatarooms] = await Promise.all([
     getDocuments(societyId, tenantId ? { tenantId } : undefined),
     getExpiringDocuments(societyId),
-    getDatarooms(societyId),
+    getDataroomsForDocument(societyId),
   ]);
 
-  const datarooms = allDatarooms.map(d => ({ id: d.id, name: d.name }));
+  const datarooms = availableDatarooms.map(d => ({ id: d.id, name: d.name }));
   const expiredCount = expired.length;
   const expiringSoonCount = expiringSoon.length;
 

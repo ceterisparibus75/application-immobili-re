@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { matchesSchedule, WORKFLOW_EVENTS } from "@/lib/workflow-schedule";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -57,6 +58,8 @@ export function WorkflowCreateDialog({ societyId }: { societyId: string }) {
   const [isActive, setIsActive] = useState(false);
   const [triggerType, setTriggerType] = useState<TriggerType>("manual");
   const [eventName, setEventName] = useState("invoice.overdue");
+  const [threshold, setThreshold] = useState("");
+  const [urgentOnly, setUrgentOnly] = useState(false);
   const [cron, setCron] = useState("0 8 * * 1");
   const [stepType, setStepType] = useState<StepType>("send_notification");
   const [notificationTitle, setNotificationTitle] = useState("Workflow {{event}}");
@@ -75,6 +78,8 @@ export function WorkflowCreateDialog({ societyId }: { societyId: string }) {
     setTriggerType("manual");
     setEventName("invoice.overdue");
     setCron("0 8 * * 1");
+    setThreshold("");
+    setUrgentOnly(false);
     setStepType("send_notification");
     setNotificationTitle("Workflow {{event}}");
     setNotificationMessage("Action à vérifier pour {{entityType}} {{entityId}}.");
@@ -132,10 +137,30 @@ export function WorkflowCreateDialog({ societyId }: { societyId: string }) {
     };
   }
 
+  function buildSteps(): WorkflowStep[] {
+    const action = buildStep();
+    if (triggerType !== "event") return [action];
+    if (eventName === "invoice.overdue" && threshold.trim()) {
+      return [{ id: nextStepId(), type: "condition", config: {
+        field: "amount", operator: "gt", value: Number(threshold.replace(",", ".")),
+      } }, action];
+    }
+    if (eventName === "ticket.created" && urgentOnly) {
+      return [{ id: nextStepId(), type: "condition", config: {
+        field: "priority", operator: "eq", value: "URGENTE",
+      } }, action];
+    }
+    return [action];
+  }
+
   function validateForm() {
     if (!name.trim()) return "Le nom du workflow est requis.";
     if (triggerType === "event" && !eventName.trim()) return "Renseignez le nom de l'événement.";
-    if (triggerType === "schedule" && !cron.trim()) return "Renseignez une expression cron.";
+    if (triggerType === "schedule" && matchesSchedule(cron, new Date()) === null)
+      return "Vérifiez les cinq champs de la planification en UTC.";
+    if (triggerType === "event" && eventName === "invoice.overdue" && threshold.trim() &&
+        !/^\d{1,12}([,.]\d{1,2})?$/.test(threshold.trim()))
+      return "Saisissez un montant positif avec deux décimales au maximum.";
     if (stepType === "send_email" && (!emailTo.trim() || !emailTo.includes("@"))) {
       return "Renseignez un email destinataire valide.";
     }
@@ -159,7 +184,7 @@ export function WorkflowCreateDialog({ societyId }: { societyId: string }) {
         description: description.trim() || undefined,
         isActive,
         trigger: buildTrigger(),
-        steps: [buildStep()],
+        steps: buildSteps(),
       });
 
       if (result.success) {
@@ -238,12 +263,24 @@ export function WorkflowCreateDialog({ societyId }: { societyId: string }) {
             {triggerType === "event" && (
               <div className="md:col-span-2">
                 <Label htmlFor="workflow-event">Événement</Label>
-                <Input
+                <NativeSelect
                   id="workflow-event"
                   value={eventName}
                   onChange={(event) => setEventName(event.target.value)}
-                  placeholder="invoice.overdue"
+                  options={WORKFLOW_EVENTS}
                 />
+                {eventName === "invoice.overdue" ? (
+                  <div className="mt-3 space-y-1">
+                    <Label htmlFor="workflow-threshold">Reste dû strictement supérieur à (€)</Label>
+                    <Input id="workflow-threshold" inputMode="decimal" value={threshold}
+                      onChange={(e) => setThreshold(e.target.value)} placeholder="Sans seuil" />
+                  </div>
+                ) : (
+                  <div className="mt-3 flex items-center gap-2">
+                    <Switch id="workflow-urgent" checked={urgentOnly} onCheckedChange={setUrgentOnly} />
+                    <Label htmlFor="workflow-urgent">Tickets urgents uniquement</Label>
+                  </div>
+                )}
               </div>
             )}
 
@@ -257,13 +294,13 @@ export function WorkflowCreateDialog({ societyId }: { societyId: string }) {
                   placeholder="0 8 * * 1"
                 />
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Exemple : 0 8 * * 1 pour chaque lundi à 08:00.
+                  Pour chaque lundi à 8 h UTC, saisissez 0 8 * * 1. Les cinq champs sont numériques.
                 </p>
               </div>
             )}
 
             <div className="md:col-span-2">
-              <Label htmlFor="workflow-step">Première étape</Label>
+              <Label htmlFor="workflow-step">Action</Label>
               <NativeSelect
                 id="workflow-step"
                 value={stepType}

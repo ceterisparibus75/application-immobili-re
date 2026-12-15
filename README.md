@@ -247,3 +247,15 @@ curl -X POST https://app.mygestia.immo/api/cron/<nom-du-job> \
 - **Supabase** : https://supabase.com/dashboard/support
 - **Vercel** : https://vercel.com/help
 - **Stripe** : https://support.stripe.com
+
+## Automatisations, tickets et interventions
+
+Depuis Workflows, un administrateur peut configurer une notification, un email ou un webhook HTTPS. Le calendrier utilise cinq champs numériques UTC. Le déploiement doit autoriser une invocation par minute de `/api/cron/run-workflows`. Un même créneau est réservé une seule fois, sans rattrapage automatique. Vérifier les fréquences et les destinataires des anciennes configurations avant activation.
+
+Les événements disponibles sont la création d’un ticket du portail et le passage en retard par la tâche de relance d’une facture envoyée avec un solde restant. Les filtres permettent de retenir les tickets urgents ou un montant strictement supérieur à un seuil. Les étapes non prises en charge signalent une erreur. Les actions déjà exécutées restent acquises.
+
+Les tickets utilisent une séquence annuelle globale. Le premier message est enregistré avec le ticket. Les modifications partielles des interventions préservent les dates absentes et la synthèse Excel sépare les immeubles homonymes.
+
+## Dataroom
+
+Les ajouts individuels et groupés partagent le même traitement. Une pièce déjà présente ne déclenche aucun email. Le partage exige une dataroom active non expirée. Les questions et les déplacements sont sérialisés par dossier. Les anciennes positions identiques sont départagées lors du prochain déplacement.

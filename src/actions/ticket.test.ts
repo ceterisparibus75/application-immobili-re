@@ -3,6 +3,7 @@ import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
 
+vi.mock("@/lib/workflow-engine", () => ({ triggerEventWorkflows: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/notifications-internal", () => ({
@@ -25,6 +26,7 @@ import {
   getPortalTicketById,
   getPortalTickets,
 } from "@/lib/portal-tickets";
+import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { createAuditLog } from "@/lib/audit";
 import { createInternalNotification } from "@/lib/notifications-internal";
 
@@ -85,7 +87,8 @@ const buildTicket = (overrides = {}) => ({
 
 describe("createTicketFromPortal", () => {
   beforeEach(() => {
-    prismaMock.ticket.count.mockResolvedValue(0);
+    vi.mocked(createInternalNotification).mockClear();
+    prismaMock.$queryRaw.mockResolvedValue([{ next: BigInt(1) }]);
     prismaMock.ticket.create.mockResolvedValue({ id: TICKET_ID } as never);
     prismaMock.ticketMessage.create.mockResolvedValue({ id: MESSAGE_ID } as never);
     prismaMock.userSociety.findMany.mockResolvedValue([
@@ -101,6 +104,27 @@ describe("createTicketFromPortal", () => {
 
     expect(r.success).toBe(false);
     expect(r.error).toBe("Locataire introuvable");
+  });
+
+  it("réserve le prochain numéro global dans la transaction du premier message", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenant() as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ next: BigInt(10001) }]);
+    const result = await createTicketFromPortal(TENANT_ID, SOCIETY_ID, validCreateInput);
+    expect(triggerEventWorkflows).toHaveBeenCalledWith("ticket.created", expect.objectContaining({
+      societyId: SOCIETY_ID, entityId: TICKET_ID, entityData: { priority: "HAUTE", category: "PLOMBERIE" },
+    }));
+    expect(result.data?.ticketNumber).toMatch(/^TK-\d{4}-10001$/);
+    expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+    expect(prismaMock.$executeRaw).toHaveBeenCalledBefore(prismaMock.$queryRaw);
+    expect(prismaMock.ticket.create).toHaveBeenCalledBefore(prismaMock.ticketMessage.create);
+  });
+
+  it("ne déclenche rien si le premier message échoue", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenant() as never);
+    prismaMock.ticketMessage.create.mockRejectedValueOnce(new Error("échec simulé"));
+    const result = await createTicketFromPortal(TENANT_ID, SOCIETY_ID, validCreateInput);
+    expect(result.success).toBe(false);
+    expect(prismaMock.userSociety.findMany).not.toHaveBeenCalled();
   });
 
   it("crée un ticket, un premier message et notifie les gestionnaires", async () => {
@@ -166,7 +190,7 @@ describe("addTicketMessageFromPortal", () => {
     expect(r.data).toEqual({ id: MESSAGE_ID });
     expect(prismaMock.ticket.update).toHaveBeenCalledWith({
       where: { id: TICKET_ID },
-      data: { status: "EN_COURS" },
+      data: { status: "EN_COURS", resolvedAt: null, resolvedBy: null },
     });
     expect(createInternalNotification).toHaveBeenCalledWith({
       societyId: SOCIETY_ID,
@@ -322,7 +346,8 @@ describe("ticket queries", () => {
 
 describe("createTicketFromPortal — branches manquantes", () => {
   beforeEach(() => {
-    prismaMock.ticket.count.mockResolvedValue(0);
+    vi.mocked(createInternalNotification).mockClear();
+    prismaMock.$queryRaw.mockResolvedValue([{ next: BigInt(1) }]);
     prismaMock.ticket.create.mockResolvedValue({ id: TICKET_ID } as never);
     prismaMock.ticketMessage.create.mockResolvedValue({ id: MESSAGE_ID } as never);
     prismaMock.userSociety.findMany.mockResolvedValue([] as never);
@@ -458,7 +483,7 @@ describe("addTicketMessageFromPortal — branches manquantes", () => {
     expect(r.success).toBe(true);
     expect(prismaMock.ticket.update).toHaveBeenCalledWith({
       where: { id: TICKET_ID },
-      data: { status: "EN_COURS" },
+      data: { status: "EN_COURS", resolvedAt: null, resolvedBy: null },
     });
   });
 
@@ -654,7 +679,8 @@ describe("tickets du portail — exposition et cloisonnement", () => {
   it("accepte un lot loué par le locataire", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue(buildTenant() as never);
     prismaMock.lease.count.mockResolvedValue(1 as never);
-    prismaMock.ticket.count.mockResolvedValue(0);
+    vi.mocked(createInternalNotification).mockClear();
+    prismaMock.$queryRaw.mockResolvedValue([{ next: BigInt(1) }]);
     prismaMock.ticket.create.mockResolvedValue({ id: TICKET_ID } as never);
     prismaMock.ticketMessage.create.mockResolvedValue({ id: MESSAGE_ID } as never);
     prismaMock.userSociety.findMany.mockResolvedValue([] as never);

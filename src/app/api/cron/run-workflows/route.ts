@@ -1,16 +1,9 @@
+import { matchesSchedule } from "@/lib/workflow-schedule";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { executeWorkflowSteps } from "@/lib/workflow-engine";
 import { verifyCronSecret } from "@/lib/cron-auth";
 
-/**
- * Route CRON : exécute les workflows déclenchés par un planning (trigger.type = "schedule").
- *
- * Planifié via vercel.json :
- * { "crons": [{ "path": "/api/cron/run-workflows", "schedule": "0 * * * *" }] }
- *
- * Protégée par Authorization: Bearer CRON_SECRET.
- */
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
 
@@ -26,12 +19,12 @@ export async function GET(request: Request) {
   try {
     // Récupérer tous les workflows actifs de type "schedule"
     const workflows = await prisma.workflow.findMany({
-      where: { isActive: true },
+      where: { isActive: true, trigger: { path: ["type"], equals: "schedule" } },
     });
 
     const scheduled = workflows.filter((wf) => {
       const trigger = wf.trigger as { type: string; config?: { cron?: string } };
-      return trigger.type === "schedule";
+      return trigger?.type === "schedule";
     });
 
     for (const wf of scheduled) {
@@ -39,18 +32,25 @@ export async function GET(request: Request) {
         const trigger = wf.trigger as { type: string; config?: { cron?: string } };
         const cron = trigger.config?.cron;
 
-        // Vérification simpliste : si le cron matche l'heure courante.
-        // Pour une implémentation complète, utiliser une lib comme "cron-parser".
-        // Ici on exécute tous les workflows planifiés à chaque run du cron.
-        if (!cron) continue;
+        const due = matchesSchedule(cron, now);
+        if (due === null) throw new Error("Expression cron invalide");
+        if (!due) continue;
 
+        // La clé primaire réserve le créneau avant tout effet externe, même
+        // lorsque deux invocations arrivent pendant la même minute.
+        const slot = Math.floor(now.getTime() / 60_000);
         const run = await prisma.workflowRun.create({
           data: {
+            id: "schedule-" + wf.id + "-" + slot,
             workflowId: wf.id,
             triggeredBy: "system",
             status: "RUNNING",
           },
+        }).catch((error: unknown) => {
+          if (error && typeof error === "object" && "code" in error && error.code === "P2002") return null;
+          throw error;
         });
+        if (!run) continue;
 
         const steps = (wf.steps as Array<{ id: string; type: string; config: Record<string, unknown> }>) ?? [];
         const stepResults = await executeWorkflowSteps(steps, {
@@ -66,7 +66,7 @@ export async function GET(request: Request) {
             where: { id: run.id },
             data: {
               status: hasFailed ? "FAILED" : "COMPLETED",
-              completedAt: now,
+              completedAt: new Date(),
               stepResults: stepResults as never,
               ...(hasFailed
                 ? { error: stepResults.find((r) => r.status === "failed")?.error }
