@@ -955,6 +955,23 @@ describe("reconcileWithInvoice", () => {
     consoleSpy.mockRestore();
   });
 
+  it("transmet l'utilisateur connecté à la quittance automatique (journal d'audit, plus de « system »)", async () => {
+    const { generateAndSendQuittance } = await import("@/lib/quittance");
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
+      fn(prismaMock)
+    );
+    prismaMock.payment.create.mockResolvedValue({ id: "cpayment04" } as never);
+    prismaMock.invoice.update.mockResolvedValue({ invoiceType: "APPEL_LOYER", status: "PAYE" } as never);
+    prismaMock.bankReconciliation.create.mockResolvedValue({} as never);
+    prismaMock.bankTransaction.update.mockResolvedValue({} as never);
+    prismaMock.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } } as never);
+    const r = await reconcileWithInvoice(SOCIETY_ID, TX_ID, INVOICE_ID);
+    expect(r.success).toBe(true);
+    await vi.waitFor(() =>
+      expect(vi.mocked(generateAndSendQuittance)).toHaveBeenCalledWith(SOCIETY_ID, INVOICE_ID, expect.any(Date), "user-1")
+    );
+  });
+
   it("exécute le callback $transaction dans reconcileWithInvoice (lignes 536, 546-547, 556)", async () => {
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
       fn(prismaMock)

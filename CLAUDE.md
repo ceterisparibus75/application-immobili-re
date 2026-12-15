@@ -729,6 +729,9 @@ const lots = await prisma.lot.findMany({ where: { societyId } })
 
 // ✅ TOUJOURS : valider avec Zod avant d'écrire en BDD
 // ✅ TOUJOURS : appeler createAuditLog() sur toute mutation
+//    userId = un vrai User.id ou rien (AuditLog_userId_fkey) : jamais "system", jamais un id de locataire
+//    du portail. Un traitement automatique reçoit l'utilisateur à l'origine (ex. generateAndSendQuittance(…, actorUserId)).
+//    L'échec d'audit ne bloque pas l'action (createAuditLog l'attrape et le journalise « [AUDIT] Failed… » avec l'écriture visée).
 // ✅ TOUJOURS : montants en euros (Float), affichage avec formatCurrency()
 // ✅ TOUJOURS : soft delete pour locataires, baux, documents
 // ✅ TOUJOURS : accéder aux env vars via env.NOM_VAR (src/lib/env.ts), pas process.env
