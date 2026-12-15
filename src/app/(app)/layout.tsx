@@ -54,21 +54,28 @@ export default async function AppLayout({
   // Verifier si le 2FA est obligatoire (plan Enterprise) mais pas encore active
   const isSecurityPage = pathname.startsWith("/settings/security");
 
-  if (!isSecurityPage) {
-    const user = await prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: { twoFactorEnabled: true },
-    });
+  // Lectures indépendantes lancées ensemble (elles s'enchaînaient : 4 à 5 allers-retours
+  // vers la base avant le premier octet de chaque page). Les redirections gardent leur ordre.
+  const cookieStore = await cookies();
+  const activeSocietyIdFromCookie = cookieStore.get("active-society-id")?.value;
+  const [user, societies, cookieSocietyHasThirdPartyLease] = await Promise.all([
+    isSecurityPage
+      ? null
+      : prisma.user.findUnique({
+          where: { id: session.user.id },
+          select: { twoFactorEnabled: true },
+        }),
+    getSocieties(),
+    // Lu par anticipation pour la société du cookie ; utilisé seulement si l'utilisateur en est membre.
+    activeSocietyIdFromCookie ? hasThirdPartyManagedLease(activeSocietyIdFromCookie) : false,
+  ]);
 
-    if (!user?.twoFactorEnabled) {
-      const mustEnable2FA = await requiresTwoFactor(session.user.id);
-      if (mustEnable2FA) {
-        redirect("/settings/security?setup2fa=required");
-      }
+  if (!isSecurityPage && !user?.twoFactorEnabled) {
+    const mustEnable2FA = await requiresTwoFactor(session.user.id);
+    if (mustEnable2FA) {
+      redirect("/settings/security?setup2fa=required");
     }
   }
-
-  const societies = await getSocieties();
 
   if (societies.length === 0) {
     const isSetup =
@@ -79,9 +86,6 @@ export default async function AppLayout({
       redirect("/proprietaire/setup");
     }
   }
-
-  const cookieStore = await cookies();
-  const activeSocietyIdFromCookie = cookieStore.get("active-society-id")?.value;
 
   // Si l'utilisateur a des sociétés mais aucun cookie actif (première connexion,
   // cookie expiré/effacé), la plupart des pages server lisent
@@ -96,10 +100,9 @@ export default async function AppLayout({
     redirect(`/api/society/bootstrap?redirect=${encodeURIComponent(target)}`);
   }
 
-  const activeSocietyId =
-    societies.find((society) => society.id === activeSocietyIdFromCookie)?.id ?? societies[0]?.id ?? null;
+  // Ici, soit le cookie désigne une société de l'utilisateur, soit il n'en a aucune.
   const navigationFeatures = {
-    showThirdPartyManagement: activeSocietyId ? await hasThirdPartyManagedLease(activeSocietyId) : false,
+    showThirdPartyManagement: cookieMatchesMembership ? cookieSocietyHasThirdPartyLease : false,
   };
 
   return (
