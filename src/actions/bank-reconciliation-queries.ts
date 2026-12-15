@@ -159,7 +159,7 @@ export async function getPendingInvoices(societyId: string) {
   const invoices = await prisma.invoice.findMany({
     // Règle unique des impayés (src/lib/invoice-unpaid.ts) : reste dû net des paiements,
     // du net attendu en gestion de tiers et des avoirs émis rattachés.
-    where: unpaidInvoiceWhere({ societyId }),
+    where: unpaidInvoiceWhere({ societyId, deposits: "include" }),
     select: {
       ...INVOICE_REMAINING_DUE_SELECT,
       id: true,
@@ -314,7 +314,7 @@ export async function getBankReconciliationSuggestions(
       take: 200,
     }),
     prisma.invoice.findMany({
-      where: unpaidInvoiceWhere({ societyId }),
+      where: unpaidInvoiceWhere({ societyId, deposits: "include" }),
       select: {
         ...INVOICE_REMAINING_DUE_SELECT,
         id: true,
@@ -567,7 +567,7 @@ export async function getAllocationContextForTransaction(
   }
 
   const pendingInvoices = await prisma.invoice.findMany({
-    where: unpaidInvoiceWhere({ societyId }),
+    where: unpaidInvoiceWhere({ societyId, deposits: "include" }),
     select: {
       ...INVOICE_REMAINING_DUE_SELECT,
       id: true,
