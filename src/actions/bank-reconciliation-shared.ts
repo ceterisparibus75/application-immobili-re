@@ -4,6 +4,7 @@
 import { prisma } from "@/lib/prisma";
 import { balancedLines } from "@/lib/journal-balance";
 import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
+import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   resolveAccountForCategory,
@@ -33,7 +34,7 @@ export type AccountingJournalClient = Pick<
 >;
 
 export type PaymentReconciliationJournalClient = AccountingJournalClient &
-  Pick<Prisma.TransactionClient, "journalEntryLine">;
+  Pick<Prisma.TransactionClient, "journalEntryLine" | "fixedAssetDepreciationLine" | "fixedAsset">;
 
 export type BankJournalTransaction = {
   id: string;
@@ -517,6 +518,8 @@ export async function resolvePaymentReconciliationJournalEntry(
         where: { id: transaction.id },
         data: { journalEntryId: null },
       });
+      // Filet A118 : une dotation d'amortissement liée ne reste jamais « POSTED » sans écriture.
+      await releaseDepreciationLinesForEntries(client, [transactionEntry.id]);
       await client.journalEntry.delete({ where: { id: transactionEntry.id } });
     }
   }

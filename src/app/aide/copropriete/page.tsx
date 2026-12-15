@@ -53,6 +53,7 @@ export default function CoproprietePage() {
         </HelpStep>
         <HelpStep number={2} title="Enregistrez les votes">
           <p>Pour chaque résolution, notez le résultat : adoptée, rejetée ou ajournée, avec le détail des votes par tantièmes.</p>
+          <p>Tant que la résolution est ouverte, chaque vote enregistré ou modifié met à jour le décompte. Une fois la résolution adoptée, rejetée ou ajournée, ou l'assemblée clôturée, les votes ne peuvent plus être modifiés.</p>
         </HelpStep>
         <HelpStep number={3} title="Générez le PV">
           <p>Le procès-verbal est généré automatiquement avec les résultats et peut être envoyé aux copropriétaires par email.</p>

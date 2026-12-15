@@ -21,7 +21,10 @@ export default function SaisonnierPage() {
           Le module <strong>Saisonnier</strong> est conçu pour les biens loués à la nuitée ou à la semaine : gîtes, meublés de tourisme, appartements Airbnb, chalets, villas, etc.
         </p>
         <p>
-          La page principale affiche vos biens saisonniers sous forme de cartes avec pour chacun : le type de bien, le tarif par nuitée, le nombre de réservations actives, le total des nuitées réservées et le revenu cumulé depuis le 1er janvier.
+          La page principale affiche vos biens saisonniers sous forme de cartes avec pour chacun : le type de bien, le tarif par nuitée, le nombre de réservations actives, le total des nuitées réservées et le revenu de l'année civile en cours (du 1er janvier au 31 décembre).
+        </p>
+        <p>
+          Un séjour à cheval sur deux années compte au prorata de ses nuits dans chaque année : du 30 décembre au 2 janvier, 2 nuits (et le revenu correspondant) comptent sur l'année qui se termine, 1 nuit sur la suivante. Les réservations des années suivantes ne sont pas comptées.
         </p>
         <InfoBox type="info">
           Les réservations annulées ou no-show sont automatiquement exclues des calculs de revenus et de nuitées.
@@ -37,6 +40,7 @@ export default function SaisonnierPage() {
         </HelpStep>
         <HelpStep number={3} title="Gérez les réservations">
           <p>Ajoutez les réservations avec les dates d'arrivée et de départ, le nom du voyageur et le montant total. Le nombre de nuitées et le revenu net sont calculés automatiquement.</p>
+          <p>Une réservation qui chevauche une autre réservation non annulée ou une indisponibilité est refusée, même si deux personnes l'enregistrent au même moment. Le jour de départ d'un voyageur peut être le jour d'arrivée du suivant.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
@@ -51,7 +55,7 @@ export default function SaisonnierPage() {
           Pour chaque bien saisonnier, {APP_NAME} calcule automatiquement :
         </p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong>Revenu total</strong> : somme de toutes les réservations confirmées depuis le 1er janvier</li>
+          <li><strong>Revenu total</strong> : revenu net de toutes les réservations non annulées de l'année civile, quel que soit leur nombre</li>
           <li><strong>Revenu net par réservation</strong> : montant moyen perçu par réservation</li>
           <li><strong>Nuitées totales</strong> : nombre total de nuits réservées</li>
           <li><strong>Taux d'occupation</strong> : nuitées réservées / nuitées disponibles sur la période</li>
@@ -69,7 +73,7 @@ export default function SaisonnierPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer les annulations ?</p>
-            <p>Changez le statut de la réservation en &laquo; Annulée &raquo;. Elle sera automatiquement exclue des calculs de revenus et de nuitées.</p>
+            <p>Sur la fiche du bien, la liste des réservations est paginée : chaque réservation en attente ou confirmée porte un bouton &laquo; Annuler &raquo;, sur toutes les pages. Une réservation annulée est automatiquement exclue des calculs de revenus et de nuitées et libère ses dates.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je définir des tarifs différents selon la saison ?</p>
