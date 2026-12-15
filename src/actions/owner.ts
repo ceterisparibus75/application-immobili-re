@@ -756,6 +756,8 @@ const _fetchConsolidatedLeasesData = unstable_cache(
           orderBy: { effectiveDate: "desc" },
           select: { effectiveDate: true, previousRentHT: true, newRentHT: true },
         },
+        // Avenants de loyer (A199) : un avenant à effet futur ne compte qu'à sa date d'effet.
+        amendments: rentAmendmentsInForceSelect,
       },
       orderBy: [{ status: "asc" }, { startDate: "desc" }],
     });

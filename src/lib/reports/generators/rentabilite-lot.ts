@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import type { ReportOptions, ReportResult } from "../types";
 import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueWhere, type RevenuePeriod } from "@/lib/invoice-revenue-scope";
-import { getLeaseOverlapWhere, isLeaseOccupyingAt } from "../lease-scope";
+import { getLeaseOverlapWhere, getOccupyingLeaseWhere, lotOccupancyAt, occupancyLeaseSelect } from "../lease-scope";
 const FREQ_PERIODS: Record<string, number> = {
   MENSUEL: 12, TRIMESTRIEL: 4, SEMESTRIEL: 2, ANNUEL: 1,
 };
@@ -28,7 +28,6 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
       leases: {
         where: getLeaseOverlapWhere(from, to),
         include: {
-          rentRevisions: rentRevisionsInForceSelect,
           // Revenus de l'exercice : règle unique du périmètre revenu (src/lib/invoice-revenue-scope.ts),
           // avoirs émis compris (déduits), ni brouillon, ni annulée, ni quittance.
           invoices: {
@@ -41,6 +40,24 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
     },
     orderBy: [{ building: { name: "asc" } }, { number: "asc" }],
   });
+
+  // Occupation et loyer à la date de référence, règle commune (A197 à A199) : contentieux
+  // compris, lots secondaires reconnus (sans loyer : il reste sur le lot principal),
+  // loyer en vigueur lu avec les révisions validées ET les avenants de loyer.
+  const occupyingLeases = await prisma.lease.findMany({
+    where: { societyId, ...getOccupyingLeaseWhere(refDate) },
+    select: {
+      ...occupancyLeaseSelect,
+      leaseLots: { select: { lotId: true, lot: { select: { number: true } } } },
+      lot: { select: { number: true } },
+      currentRentHT: true,
+      paymentFrequency: true,
+      rentRevisions: rentRevisionsInForceSelect,
+    },
+    orderBy: { startDate: "desc" },
+  });
+  const occupancy = lotOccupancyAt(occupyingLeases, refDate);
+  const lotNumber = new Map(lots.map((l) => [l.id, l.number] as const));
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "MyGestia";
@@ -80,7 +97,8 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
   // qu'à sa date d'effet ; un bail résilié avant cette date ne compte plus (lot vacant).
   let totRev = 0;
   for (const lot of lots) {
-    const lease = lot.leases.find((leaseItem) => isLeaseOccupyingAt(leaseItem, refDate));
+    const occ = occupancy.get(lot.id);
+    const lease = occ?.isPrimary ? occ.lease : undefined;
     // Revenus nets des avoirs émis, tous baux de l'exercice confondus.
     const rev = Math.round(
       lot.leases.reduce(
@@ -92,7 +110,12 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
     const monthlyRent = lease
       ? (rentInForce(lease, refDate) * (FREQ_PERIODS[lease.paymentFrequency] ?? 12)) / 12
       : 0;
-    const occupied = Boolean(lease);
+    const occupied = Boolean(occ);
+    const primaryLabel = occ && !occ.isPrimary
+      ? (lotNumber.get(occ.primaryLotId)
+        ?? (occ.lease.lotId === occ.primaryLotId ? occ.lease.lot?.number : occ.lease.leaseLots?.find((l) => l.lotId === occ.primaryLotId)?.lot?.number)
+        ?? "principal")
+      : null;
     let lotStatus = lot.status ? String(lot.status).replace(/_/g, " ") : "";
     // Même date de référence : le statut du lot doit dire la même chose que les baux.
     if (refIsToday && lot.status && (lot.status === "OCCUPE") !== occupied && (lot.status === "OCCUPE" || lot.status === "VACANT")) {
@@ -102,7 +125,7 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
       lot.building.name,
       lot.number,
       lot.lotType,
-      occupied ? "Occupé" : "Vacant",
+      occupied ? (primaryLabel ? `Occupé (avec le lot ${primaryLabel})` : "Occupé") : "Vacant",
       monthlyRent,
       rev,
       lot.marketRentValue ?? null,
@@ -120,7 +143,8 @@ export async function generateRentabiliteLot(opts: ReportOptions): Promise<Repor
   ws.addRow([
     `Occupation et loyer évalués au ${fmtDate(refDate)} (${refIsToday ? "date d'édition, exercice en cours" : "fin de l'exercice"}). ` +
       "Revenus nets : factures de loyer, de régularisation et de refacturation émises sur l'exercice, " +
-      "avoirs émis déduits ; brouillons, factures annulées, quittances et dépôts de garantie exclus.",
+      "avoirs émis déduits ; brouillons, factures annulées, quittances et dépôts de garantie exclus. " +
+      "Bail sur plusieurs lots : loyer et revenus portés par le lot principal, lots secondaires « Occupé (avec le lot …) » sans loyer.",
   ]);
 
   if (lots.length > 0) {
