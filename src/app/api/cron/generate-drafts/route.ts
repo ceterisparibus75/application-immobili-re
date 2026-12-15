@@ -135,6 +135,13 @@ async function generateDraftInvoices() {
       // l'aperçu et la génération manuelle (buildRentCallLines).
       const cyclePeriodStart = periodStart;
       const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease });
+      // Sortie programmée (A77) : aucune facture pour une période entièrement
+      // postérieure à la date de sortie ; la dernière période est proratisée
+      // jusqu'à la sortie par computeProratedPeriodRent (exitDate).
+      if (prorated.occupancy.occupiedDays === 0) {
+        skipped++;
+        continue;
+      }
       periodStart = rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, !!billingAnchor);
 
       const lotLabel = lease.lot

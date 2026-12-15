@@ -7,9 +7,11 @@ import { DoorOpen, Loader2, Trash2, AlertTriangle, CalendarClock, Wallet } from 
 import {
   addDepositRetention,
   deleteDepositMovement,
+  previewLeaseExit,
   recordDepositRefund,
   recordLeaseExit,
   recordLeaseNotice,
+  type LeaseExitPreview,
   type LeaseExitSummary,
 } from "@/actions/lease-exit";
 import {
@@ -22,7 +24,6 @@ import {
   type ReducedNoticeReason,
 } from "@/lib/lease-exit";
 import { checkNumberField, numberOr, type NumberFieldError } from "@/lib/number-input";
-import { buildExitInvoiceLines, type ExitBillingFrequency } from "@/lib/lease-exit-prorata";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -71,8 +72,6 @@ interface LeaseExitPanelProps {
   leaseStartDate: string;
   /** Fin de la période en cours (après reconduction) ; null = durée indéterminée. */
   currentTermEnd: string | null;
-  paymentFrequency: ExitBillingFrequency;
-  periodRentHT: number;
   summary: LeaseExitSummary;
 }
 
@@ -82,13 +81,13 @@ export function LeaseExitPanel({
   leaseType,
   leaseStartDate,
   currentTermEnd,
-  paymentFrequency,
-  periodRentHT,
   summary,
 }: LeaseExitPanelProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const terminated = summary.status === "RESILIE";
+  // Sortie programmée (A77) : date de sortie future enregistrée, bail encore actif.
+  const scheduledExitDate = !terminated && summary.scheduledExit && summary.exitDate ? summary.exitDate : null;
 
   // ── Congé ────────────────────────────────────────────────────────────────
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -122,7 +121,7 @@ export function LeaseExitPanel({
   // « Résilier le bail » (carte Situation actuelle, lien #resilier) ouvre la
   // sortie du locataire : aucune résiliation sans prorata ni dépôt de garantie.
   useEffect(() => {
-    if (terminated) return;
+    if (terminated || scheduledExitDate) return;
     function openFromHash() {
       if (window.location.hash !== `#${LEASE_EXIT_HASH}`) return;
       setExitOpen(true);
@@ -131,7 +130,7 @@ export function LeaseExitPanel({
     openFromHash();
     window.addEventListener("hashchange", openFromHash);
     return () => window.removeEventListener("hashchange", openFromHash);
-  }, [terminated]);
+  }, [terminated, scheduledExitDate]);
 
   function onExitOpenChange(open: boolean) {
     setExitOpen(open);
@@ -140,22 +139,32 @@ export function LeaseExitPanel({
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
   }
+  // Dernière échéance calculée côté serveur par le moteur habituel de
+  // facturation (mêmes montants que la facture de sortie).
+  const previewKey = exitOpen && exitDate && !Number.isNaN(new Date(exitDate).getTime()) ? exitDate : null;
+  const [loadedPreview, setLoadedPreview] = useState<{ key: string; preview: LeaseExitPreview | null } | null>(null);
+  useEffect(() => {
+    if (!previewKey) return;
+    let cancelled = false;
+    previewLeaseExit(societyId, leaseId, previewKey)
+      .then((preview) => {
+        if (!cancelled) setLoadedPreview({ key: previewKey, preview: preview ?? null });
+      })
+      .catch(() => {
+        if (!cancelled) setLoadedPreview({ key: previewKey, preview: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewKey, societyId, leaseId]);
+  const prorataPreview = previewKey && loadedPreview?.key === previewKey ? loadedPreview.preview : null;
+  const exitIsScheduled = Boolean(exitDate) && exitDate > todayIso();
   const exitPreview = useMemo(() => {
     if (!exitDate) return null;
     const date = new Date(exitDate);
     if (Number.isNaN(date.getTime())) return null;
-    return {
-      prorata: buildExitInvoiceLines({
-        exitDate: date,
-        frequency: paymentFrequency,
-        periodRentHT,
-        rentVatRate: 0,
-        monthlyCharges: [],
-        lotLabel: "",
-      }),
-      depositDue: computeDepositRefundDueDate(date, inventoryConforms),
-    };
-  }, [exitDate, inventoryConforms, paymentFrequency, periodRentHT]);
+    return { depositDue: computeDepositRefundDueDate(date, inventoryConforms) };
+  }, [exitDate, inventoryConforms]);
 
   // ── Dépôt ────────────────────────────────────────────────────────────────
   const [retentionReason, setRetentionReason] = useState("");
@@ -216,7 +225,18 @@ export function LeaseExitPanel({
           </div>
         )}
 
-        {!terminated && (
+        {scheduledExitDate && (
+          <div role="status" className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm flex gap-2">
+            <CalendarClock className="h-4 w-4 shrink-0 mt-0.5" />
+            <p>
+              <strong>Sortie programmée au {fmtDate(scheduledExitDate)}</strong> : le bail reste actif jusqu&apos;à cette
+              date. La dernière échéance est facturée au prorata jusqu&apos;au jour de sortie, puis le bail passe
+              automatiquement en « Résilié » et le lot est libéré.
+            </p>
+          </div>
+        )}
+
+        {!terminated && !scheduledExitDate && (
           <div className="flex flex-col gap-2">
             <Dialog open={noticeOpen} onOpenChange={setNoticeOpen}>
               <DialogTrigger asChild>
@@ -348,8 +368,9 @@ export function LeaseExitPanel({
                 <DialogHeader>
                   <DialogTitle>Sortie effective du locataire</DialogTitle>
                   <DialogDescription>
-                    Le bail passe en « Résilié », les lots sont libérés et la dernière échéance est facturée au prorata
-                    des jours occupés (brouillon à valider).
+                    Sortie à aujourd&apos;hui ou à une date passée : le bail passe en « Résilié » et les lots sont libérés.
+                    Sortie à une date future : la sortie est programmée et le bail reste actif jusqu&apos;à cette date. La
+                    dernière échéance est facturée au prorata des jours occupés (brouillon à valider).
                   </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
@@ -377,16 +398,30 @@ export function LeaseExitPanel({
                     />
                     <Label htmlFor="exit-invoice">Créer la facture de la dernière période au prorata</Label>
                   </div>
+                  {exitIsScheduled && (
+                    <p role="status" className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
+                      <strong>Sortie programmée au {fmtDate(exitDate)}</strong> : le bail reste actif jusqu&apos;à cette
+                      date.
+                    </p>
+                  )}
                   {exitPreview && (
                     <div className="rounded-md border bg-muted/30 p-3 text-sm space-y-1">
-                      <p>
-                        Dernière période : du {fmtDate(exitPreview.prorata.periodStart)} au{" "}
-                        {fmtDate(exitPreview.prorata.periodEnd)} — {exitPreview.prorata.occupiedDays}/
-                        {exitPreview.prorata.totalDays} jours occupés
-                      </p>
-                      <p>
-                        Loyer au prorata : <strong>{eur(exitPreview.prorata.totalHT)} HT</strong> (hors provisions)
-                      </p>
+                      {prorataPreview && (
+                        <>
+                          <p>
+                            Dernière période : du {fmtDate(prorataPreview.periodStart)} au{" "}
+                            {fmtDate(prorataPreview.periodEnd)} — {prorataPreview.occupiedDays}/{prorataPreview.totalDays}{" "}
+                            jours occupés
+                            {prorataPreview.paidDays < prorataPreview.occupiedDays
+                              ? ` (dont ${prorataPreview.occupiedDays - prorataPreview.paidDays} en franchise)`
+                              : ""}
+                          </p>
+                          <p>
+                            Loyer au prorata : <strong>{eur(prorataPreview.rentHT)} HT</strong>
+                            {prorataPreview.chargesHT > 0 ? ` + provisions ${eur(prorataPreview.chargesHT)} HT` : ""}
+                          </p>
+                        </>
+                      )}
                       <p>
                         Restitution du dépôt au plus tard le <strong>{fmtDate(exitPreview.depositDue)}</strong> (
                         {inventoryConforms ? "1 mois" : "2 mois"}, art. 22)
@@ -404,7 +439,9 @@ export function LeaseExitPanel({
                     onClick={() =>
                       run(
                         () => recordLeaseExit(societyId, { leaseId, exitDate, inventoryConforms, createFinalInvoice }),
-                        "Sortie enregistrée : bail résilié",
+                        exitIsScheduled
+                          ? `Sortie programmée au ${fmtDate(exitDate)} : le bail reste actif jusqu'à cette date`
+                          : "Sortie enregistrée : bail résilié",
                         (data) => {
                           onExitOpenChange(false);
                           for (const w of (data as { warnings?: string[] } | undefined)?.warnings ?? []) {
@@ -415,7 +452,7 @@ export function LeaseExitPanel({
                     }
                   >
                     {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                    Confirmer la sortie
+                    {exitIsScheduled ? "Programmer la sortie" : "Confirmer la sortie"}
                   </Button>
                 </DialogFooter>
               </DialogContent>
