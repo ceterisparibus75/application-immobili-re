@@ -275,6 +275,31 @@ describe("rappels d'indexation — factures", () => {
     expect(r.periods[1]).toMatchObject({ status: "UNKNOWN", billedRentHT: null })
   })
 
+  it("A38 : brouillons ignorés — un appel en brouillon ne crée pas de rappel, un avoir en brouillon ne réduit pas le facturé", () => {
+    const draftInvoice = computeIndexationArrears(
+      lease(),
+      [invoice(d(2026, 8, 1), d(2026, 8, 31), 1000, { status: "BROUILLON" })],
+      [],
+      ILC,
+      NOW,
+    )
+    expect(draftInvoice.periods).toHaveLength(0)
+    expect(draftInvoice.totalUnderBilledHT).toBe(0)
+
+    const draftCredit = computeIndexationArrears(
+      lease(),
+      [
+        invoice(d(2026, 9, 1), d(2026, 9, 30), 1150, {
+          creditNotes: [{ status: "BROUILLON", lines: [{ label: "Loyer Immeuble – Lot 1 — avoir", totalHT: -150 }] }],
+        }),
+      ],
+      [],
+      ILC,
+      NOW,
+    )
+    expect(draftCredit.periods[0]).toMatchObject({ billedRentHT: 1150, status: "OK" })
+  })
+
   it("loyer du bail d'après les révisions validées : distingue facturation en deçà du bail", () => {
     const r = computeIndexationArrears(
       lease({ currentRentHT: 1150 }),

@@ -18,8 +18,8 @@ import {
 } from "@/lib/lists/lease-list";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { LEASE_STATUS_LABELS } from "@/lib/labels/lease-status";
+import { monthlyEquivalent } from "@/lib/lease-periodicity";
 
-const FREQ_MONTHS: Record<string, number> = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 };
 
 export async function getLeases(societyId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
@@ -61,8 +61,10 @@ export async function getLeaseList(societyId: string, query: LeaseListQuery) {
   const totalMensuel = activeLeases.reduce(
     (sum, lease) =>
       sum +
-      rentInForce({ currentRentHT: lease.currentRentHT, rentRevisions: futureRevisions.get(lease.id) }) /
-        (FREQ_MONTHS[lease.paymentFrequency] ?? 1),
+      monthlyEquivalent(
+        rentInForce({ currentRentHT: lease.currentRentHT, rentRevisions: futureRevisions.get(lease.id) }),
+        lease.paymentFrequency,
+      ),
     0,
   );
 

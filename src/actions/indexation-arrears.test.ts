@@ -88,7 +88,7 @@ describe("getLeaseIndexationArrears", () => {
         where: expect.objectContaining({
           societyId: "society-1",
           invoiceType: "APPEL_LOYER",
-          status: { not: "ANNULEE" },
+          status: { notIn: ["BROUILLON", "ANNULEE"] },
         }),
       }),
     )

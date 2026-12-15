@@ -41,6 +41,7 @@ import {
   type RevisionLeaseInput,
 } from "@/lib/rent-revision-proposal";
 import { periodsPerYear, resolveApplicableIndexYear } from "@/lib/indexation-tracking";
+import { isInvoiceEmitted } from "@/lib/invoice-outstanding";
 import { addParisDays, formatDateFr, parisDaysBetween, toParisDay } from "@/lib/paris-date";
 
 /** Régimes ouvrant droit à un rappel (effet à l'échéance, sans demande préalable). */
@@ -320,7 +321,7 @@ function exclusionReason(lease: ArrearsLeaseInput, start: Date, end: Date): stri
  * Rappels d'indexation non facturés (information). Pure et déterministe.
  *
  * @param lease     bail (champs du service de révision + loyer/indice initiaux, paliers, avenants)
- * @param invoices  appels de loyer du bail (les autres types et les annulés sont ignorés)
+ * @param invoices  appels de loyer du bail (les autres types, les brouillons et les annulés sont ignorés, avoirs compris)
  * @param revisions révisions du bail (seules les VALIDEE servent au loyer contractuel affiché)
  * @param indices   indices INSEE du type du bail
  * @param now       date de calcul
@@ -369,7 +370,8 @@ export function computeIndexationArrears(
   const periods: IndexationArrearsPeriod[] = [];
 
   const relevant = invoices
-    .filter((i) => i.invoiceType === "APPEL_LOYER" && i.status !== "ANNULEE" && i.periodStart && i.periodEnd)
+    // Seuls les appels émis comptent (règle unique invoice-outstanding.ts) : un brouillon n'est pas facturé.
+    .filter((i) => i.invoiceType === "APPEL_LOYER" && isInvoiceEmitted(i.status) && i.periodStart && i.periodEnd)
     .sort((a, b) => (a.periodStart as Date).getTime() - (b.periodStart as Date).getTime());
 
   for (const invoice of relevant) {
@@ -378,7 +380,7 @@ export function computeIndexationArrears(
     if (start.getTime() < prescriptionStart.getTime() || start.getTime() > today.getTime()) continue;
 
     const credited = (invoice.creditNotes ?? [])
-      .filter((c) => c.status !== "ANNULEE")
+      .filter((c) => isInvoiceEmitted(c.status))
       .reduce((s, c) => s + Math.abs(rentLinesTotal(c.lines)), 0);
     const hasRentLine = invoice.lines.some((l) => RENT_LINE_PATTERN.test(l.label));
     const billed = hasRentLine ? round2(rentLinesTotal(invoice.lines) - credited) : null;

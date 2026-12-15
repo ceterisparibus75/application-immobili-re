@@ -24,6 +24,7 @@ import {
   type BankAccountSummary,
   type CategoryBreakdown,
 } from "@/actions/cashflow-shared";
+import { isRentDueInMonth } from "@/lib/lease-periodicity";
 
 export async function getCashflowDashboard(
   societyId: string,
@@ -163,17 +164,30 @@ export async function getCashflowDashboard(
     }
 
     // ── 2. Projections : loyers actifs ───────────────────────────────────
+    // `currentRentHT` est exprimé par échéance (`paymentFrequency`) : le loyer
+    // est placé dans les mois d'échéance réels de la facturation (règle unique
+    // src/lib/lease-periodicity.ts), comme les échéances d'emprunt — un bail
+    // trimestriel de 3 000 € rapporte 3 000 € en janvier, avril, juillet et
+    // octobre, soit 12 000 € par an.
     const activeLeases = await prisma.lease.findMany({
       where: { societyId, status: "EN_COURS" },
-      select: { currentRentHT: true, vatApplicable: true, vatRate: true },
+      select: {
+        currentRentHT: true,
+        vatApplicable: true,
+        vatRate: true,
+        paymentFrequency: true,
+        billingAnchorMonth: true,
+      },
     });
 
-    const monthlyProjectedIncome = activeLeases.reduce((sum, lease) => {
-      const rentTTC = lease.vatApplicable
-        ? lease.currentRentHT * (1 + lease.vatRate / 100)
-        : lease.currentRentHT;
-      return sum + rentTTC;
-    }, 0);
+    const projectedIncomeForMonth = (monthIndex: number) =>
+      activeLeases.reduce((sum, lease) => {
+        if (!isRentDueInMonth(lease, monthIndex)) return sum;
+        const rentTTC = lease.vatApplicable
+          ? lease.currentRentHT * (1 + lease.vatRate / 100)
+          : lease.currentRentHT;
+        return sum + rentTTC;
+      }, 0);
 
     // ── 3. Projections : échéances emprunts ──────────────────────────────
     const loanLines = await prisma.loanAmortizationLine.findMany({
@@ -267,6 +281,7 @@ export async function getCashflowDashboard(
       const loan = loanByMonth.get(key) ?? { total: 0, interest: 0 };
       const chargeExp = chargeByMonth.get(key) ?? 0;
       const projExp = loan.total + chargeExp;
+      const monthlyProjectedIncome = projectedIncomeForMonth(d.getMonth());
 
       const expenseBreakdown = buildBreakdown(actual?.expenseCats ?? new Map(), EXPENSE_CATEGORIES);
       const incomeBreakdown = buildBreakdown(actual?.incomeCats ?? new Map(), INCOME_CATEGORIES);
@@ -313,6 +328,7 @@ export async function getCashflowDashboard(
       const loan = loanByMonth.get(key) ?? { total: 0, interest: 0 };
       const chargeExp = chargeByMonth.get(key) ?? 0;
       const projExp = loan.total + chargeExp;
+      const monthlyProjectedIncome = projectedIncomeForMonth(d.getMonth());
 
       result.push({
         month: key,

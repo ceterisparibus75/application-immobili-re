@@ -101,6 +101,7 @@ export async function getTenantsPaginated(
           select: {
             id: true,
             currentRentHT: true,
+            paymentFrequency: true,
             startDate: true,
             lot: {
               select: {
