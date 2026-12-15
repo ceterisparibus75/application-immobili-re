@@ -1,5 +1,10 @@
 import { prisma } from "@/lib/prisma";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { ownerBornAmount, type ChargeNature } from "@/lib/charge-allocation";
+import { loanOutstandingAt } from "@/lib/loan-outstanding";
 import type { ValuationInput, RentValuationInput } from "./types";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Collecte les données d'un immeuble pour alimenter l'IA d'évaluation.
@@ -7,8 +12,10 @@ import type { ValuationInput, RentValuationInput } from "./types";
  */
 export async function collectBuildingData(
   societyId: string,
-  buildingId: string
+  buildingId: string,
+  today: Date = new Date()
 ): Promise<ValuationInput> {
+  const twoYearsAgo = new Date(today.getTime() - 2 * 365 * DAY_MS);
   const building = await prisma.building.findFirstOrThrow({
     where: { id: buildingId, societyId },
     include: {
@@ -17,6 +24,8 @@ export async function collectBuildingData(
           leases: {
             where: { status: "EN_COURS" },
             include: {
+              // Loyer en vigueur (A56) : une révision validée à effet futur ne compte pas encore
+              rentRevisions: rentRevisionsInForceSelect,
               tenant: {
                 select: {
                   firstName: true,
@@ -31,20 +40,26 @@ export async function collectBuildingData(
       },
       charges: {
         where: {
-          date: { gte: new Date(Date.now() - 365 * 24 * 60 * 60 * 1000) },
+          date: { gte: new Date(today.getTime() - 365 * DAY_MS) },
         },
         include: {
-          category: { select: { nature: true } },
+          category: { select: { nature: true, recoverableRate: true } },
         },
       },
+      // Travaux (A57) : réalisés sur les deux dernières années (date de réalisation,
+      // à défaut date prévisionnelle passée) et travaux prévus (date future, non réalisés).
       maintenances: {
         where: {
-          scheduledAt: { gte: new Date(Date.now() - 2 * 365 * 24 * 60 * 60 * 1000) },
+          OR: [
+            { completedAt: { gte: twoYearsAgo } },
+            { completedAt: null, scheduledAt: { gte: twoYearsAgo } },
+          ],
         },
         select: {
           title: true,
           cost: true,
           scheduledAt: true,
+          completedAt: true,
         },
       },
       diagnostics: {
@@ -74,10 +89,10 @@ export async function collectBuildingData(
           amount: true,
           interestRate: true,
           lender: true,
+          // Échéance en vigueur à la date du jour (A54/A55) : loanOutstandingAt
           amortizationLines: {
-            orderBy: { period: "desc" },
-            take: 1,
-            select: { remainingBalance: true, totalPayment: true },
+            orderBy: { period: "asc" },
+            select: { period: true, dueDate: true, remainingBalance: true, totalPayment: true },
           },
         },
       },
@@ -96,7 +111,7 @@ export async function collectBuildingData(
       tenant: getTenantName(lease.tenant),
       unitDescription: `Lot ${lot.number} — ${lot.lotType}`,
       area: lot.area,
-      annualRent: lease.currentRentHT * getAnnualMultiplier(lease.paymentFrequency),
+      annualRent: rentInForce(lease, today) * getAnnualMultiplier(lease.paymentFrequency),
       startDate: lease.startDate.toISOString().split("T")[0],
       endDate: lease.endDate?.toISOString().split("T")[0],
       leaseType: lease.leaseType,
@@ -106,19 +121,32 @@ export async function collectBuildingData(
 
   const totalAnnualRent = activeLeases.reduce((sum, l) => sum + l.annualRent, 0);
 
-  // Charges annuelles par nature
-  const annualCharges = building.charges
-    .filter((c) => c.category.nature === "PROPRIETAIRE" || c.category.nature === "MIXTE")
-    .reduce((sum, c) => sum + c.amount, 0);
+  // Charges annuelles restant à la charge du propriétaire (A58) : règle commune
+  // ownerBornAmount — MIXTE = part non récupérable seulement, RECUPERABLE = 0.
+  const annualCharges = Math.round(
+    building.charges.reduce(
+      (sum, c) => sum + ownerBornAmount(c.amount, {
+        nature: c.category.nature as ChargeNature,
+        recoverableRate: c.category.recoverableRate,
+      }),
+      0
+    ) * 100
+  ) / 100;
 
-  // Travaux récents
-  const recentWorks = building.maintenances
-    .filter((m) => m.scheduledAt != null)
-    .map((m) => ({
-      description: m.title,
-      amount: m.cost ?? 0,
-      date: m.scheduledAt!.toISOString().split("T")[0],
-    }));
+  // Travaux (A57) : date de réalisation, à défaut date prévisionnelle déjà passée ;
+  // les travaux à venir sont transmis à part (« travaux prévus »).
+  const recentWorks: Array<{ description: string; amount: number; date: string }> = [];
+  const plannedWorks: Array<{ description: string; amount: number; date: string }> = [];
+  for (const m of building.maintenances) {
+    const doneAt = m.completedAt ?? (m.scheduledAt && m.scheduledAt <= today ? m.scheduledAt : null);
+    if (doneAt) {
+      if (doneAt >= twoYearsAgo && doneAt <= today) {
+        recentWorks.push({ description: m.title, amount: m.cost ?? 0, date: toIsoDay(doneAt) });
+      }
+    } else if (m.scheduledAt) {
+      plannedWorks.push({ description: m.title, amount: m.cost ?? 0, date: toIsoDay(m.scheduledAt) });
+    }
+  }
 
   // Récupérer les rapports d'experts existants s'il y a déjà des évaluations
   const existingReports = await prisma.expertReport.findMany({
@@ -186,6 +214,7 @@ export async function collectBuildingData(
     financials: {
       annualCharges: annualCharges || undefined,
       recentWorks: recentWorks.length > 0 ? recentWorks : undefined,
+      plannedWorks: plannedWorks.length > 0 ? plannedWorks : undefined,
     },
     expertReports: existingReports.length > 0
       ? existingReports.map((r) => ({
@@ -223,13 +252,16 @@ export async function collectBuildingData(
         }))
       : undefined,
     loans: building.loans.length > 0
-      ? building.loans.map((l) => ({
-          amount: l.amount,
-          remainingBalance: l.amortizationLines[0]?.remainingBalance ?? undefined,
-          monthlyPayment: l.amortizationLines[0]?.totalPayment ?? undefined,
-          interestRate: l.interestRate ?? undefined,
-          lender: l.lender ?? undefined,
-        }))
+      ? building.loans.map((l) => {
+          const outstanding = loanOutstandingAt(l, today);
+          return {
+            amount: l.amount,
+            remainingBalance: outstanding.remainingBalance,
+            monthlyPayment: outstanding.currentPayment ?? undefined,
+            interestRate: l.interestRate ?? undefined,
+            lender: l.lender ?? undefined,
+          };
+        })
       : undefined,
     acquisitionAnalysis: building.acquisitionPdfAnalysis ?? undefined,
   };
@@ -263,6 +295,7 @@ export async function collectLeaseData(
           },
         },
       },
+      rentRevisions: rentRevisionsInForceSelect,
       tenant: {
         select: {
           entityType: true,
@@ -284,7 +317,9 @@ export async function collectLeaseData(
     ANNUEL: 1,
   };
   const multiplier = frequencyMultiplier[lease.paymentFrequency] ?? 12;
-  const currentAnnualRentHT = lease.currentRentHT * multiplier;
+  // Loyer en vigueur (A56) : une révision validée à effet futur ne compte pas encore
+  const currentRentHT = rentInForce(lease);
+  const currentAnnualRentHT = currentRentHT * multiplier;
 
   return {
     lease: {
@@ -292,7 +327,7 @@ export async function collectLeaseData(
       startDate: lease.startDate.toISOString().split("T")[0],
       endDate: lease.endDate?.toISOString().split("T")[0],
       durationMonths: lease.durationMonths,
-      currentRentHT: lease.currentRentHT,
+      currentRentHT,
       currentAnnualRentHT,
       baseRentHT: lease.baseRentHT,
       paymentFrequency: lease.paymentFrequency,
@@ -329,6 +364,10 @@ export async function collectLeaseData(
 // ============================================================
 // Helpers
 // ============================================================
+
+function toIsoDay(d: Date): string {
+  return d.toISOString().split("T")[0];
+}
 
 function getTenantName(tenant: {
   firstName: string | null;

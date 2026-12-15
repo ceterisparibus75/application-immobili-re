@@ -24,13 +24,12 @@ export function RerunValuationsButton() {
     setLoading(true);
     try {
       const result = await rerunAllValuations();
-      if (result.success) {
-        const { created, errors } = result.data!;
-        toast.success(
-          `Réévaluation terminée : ${created} immeuble${created > 1 ? "s" : ""} analysé${created > 1 ? "s" : ""}${errors.length > 0 ? ` (${errors.length} erreur${errors.length > 1 ? "s" : ""})` : ""}`
-        );
-        if (errors.length > 0) {
-          console.error("[rerunValuations] errors:", errors);
+      const data = result.data;
+      if (result.success && data) {
+        if (data.failed > 0) {
+          toast.warning(`Réévaluation terminée : ${data.message}`);
+        } else {
+          toast.success(`Réévaluation terminée : ${data.message}`);
         }
       } else {
         toast.error(result.error ?? "Erreur lors de la réévaluation");
@@ -63,9 +62,14 @@ export function RerunValuationsButton() {
         <AlertDialogHeader>
           <AlertDialogTitle>Réévaluer tous les biens ?</AlertDialogTitle>
           <AlertDialogDescription>
-            Cette action va supprimer toutes les évaluations IA existantes et
-            relancer une analyse pour chaque immeuble. Cela peut prendre
-            plusieurs minutes et consommer des crédits API.
+            Une nouvelle évaluation IA est lancée pour chaque immeuble. Rien
+            n&apos;est supprimé : les évaluations précédentes, leurs analyses,
+            les rapports d&apos;experts et les comparables restent consultables
+            dans l&apos;historique. La valeur de marché d&apos;un immeuble
+            n&apos;est remplacée que si sa nouvelle évaluation aboutit ; en cas
+            d&apos;échec, l&apos;ancienne valeur est conservée et l&apos;échec est
+            signalé dans le bilan. Cela peut prendre plusieurs minutes et
+            consommer des crédits API.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

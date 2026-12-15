@@ -74,7 +74,9 @@ export function AiAnalysisPanel({
       const result = await runAiAnalysis(societyId, valuationId, {
         providers: ["CLAUDE", "OPENAI"],
       });
-      if (result.success) {
+      if (result.success && result.data?.warning) {
+        toast.warning(result.data.warning);
+      } else if (result.success) {
         toast.success(`${result.data?.analysisCount ?? 0} analyse(s) terminée(s)`);
       } else {
         toast.error(result.error ?? "Erreur");
