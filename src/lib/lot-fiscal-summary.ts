@@ -15,6 +15,7 @@
  *   ici : cela nécessite les tantièmes / clés de répartition, hors scope.
  */
 
+import { calendarYearDateRange } from "@/lib/accounting-dates";
 import { getLotChargesAllocated } from "@/lib/lot-charges-allocated";
 import { buildLotRevenueBreakdown } from "@/lib/lot-revenue-breakdown";
 import {
@@ -74,8 +75,10 @@ export async function buildLotFiscalSummary(
   lotId: string,
   year: number,
 ): Promise<LotFiscalSummary> {
-  const from = new Date(year, 0, 1);
-  const to = new Date(year, 11, 31, 23, 59, 59);
+  // Année civile en jours de Paris (bornes incluses) : reste dû arrêté au 31/12 (A178).
+  const yearRange = calendarYearDateRange(year);
+  const from = yearRange.gte;
+  const to = new Date(yearRange.lt.getTime() - 1);
 
   const [revenueBreakdown, maintenances, ownershipRows, buildingCharges] = await Promise.all([
     buildLotRevenueBreakdown(societyId, lotId, from, to),

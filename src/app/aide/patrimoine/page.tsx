@@ -106,7 +106,10 @@ export default function PatrimoinePage() {
         <HelpStep number={2} title="Répartition au centime">
           <p>Les montants sont répartis au centime près : la somme des parts est toujours égale au total. Trois indivisaires à un tiers chacun reçoivent 4 000 &euro; chacun sur 12 000 &euro; de loyers.</p>
         </HelpStep>
-        <HelpStep number={3} title="Fin d'un usufruit temporaire">
+        <HelpStep number={3} title="Restant dû au 31 décembre">
+          <p>La colonne &laquo; Restant dû &raquo; donne ce qui restait à percevoir au 31 décembre de l&apos;année affichée : seuls les règlements et avoirs datés jusqu&apos;à ce jour (heure de Paris) sont déduits. Un loyer de décembre 2026 réglé le 5 janvier 2027 figure donc pour 1 000 &euro; dans le restant dû de 2026, même si la facture est aujourd&apos;hui payée.</p>
+        </HelpStep>
+        <HelpStep number={4} title="Fin d'un usufruit temporaire">
           <p>À l&apos;échéance d&apos;un usufruit à durée déterminée, la pleine propriété est réunie au nu-propriétaire (article 617 du Code civil) : les loyers postérieurs lui reviennent, comme plein propriétaire. Un message le rappelle sur la fiche du lot.</p>
         </HelpStep>
         <InfoBox type="warning">
