@@ -27,6 +27,7 @@ import { formatTenantName, generateLeaseNumber } from "@/actions/lease-shared";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { legalEventResolutionFields } from "@/lib/legal-event-status";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
 const TRACKED_LEASE_FIELDS = [
@@ -536,7 +537,7 @@ export async function transferLeaseTenant(
           description: transferReason || null,
           eventDate: effectiveAt,
           status: "RESOLU",
-          resolvedAt: new Date(),
+          ...legalEventResolutionFields("RESOLU"),
         },
       });
     });
