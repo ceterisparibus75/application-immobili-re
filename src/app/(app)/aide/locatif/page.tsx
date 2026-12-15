@@ -231,6 +231,10 @@ export default function LocatifPage() {
             <p>Le loyer peut être modifié de deux façons : via une révision de loyer automatique basée sur les indices INSEE (IRL, ILC, ILAT), ou via un avenant au bail pour toute modification contractuelle.</p>
           </div>
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Comment s'organise la page « Modifier le bail » ?</p>
+            <p>Les champs sont répartis en onglets : <strong>Général</strong> (type, statut, destination), <strong>Durée et dates</strong>, <strong>Loyer</strong> (montants, fréquence, terme, TVA), <strong>Indexation</strong>, <strong>Clauses</strong> et <strong>Gestion tiers</strong>. Un seul bouton <strong>Enregistrer les modifications</strong> enregistre tous les onglets. Si une saisie est incorrecte, l'onglet concerné porte une pastille rouge et s'ouvre automatiquement à l'enregistrement.</p>
+          </div>
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment fonctionne la révision automatique de loyer ?</p>
             <p>La révision est basée sur les indices INSEE. La formule appliquée est : nouveau loyer = ancien loyer × (nouvel indice / ancien indice). L'application propose automatiquement la révision à la date anniversaire du bail. Vous pouvez la valider ou la rejeter.</p>
           </div>

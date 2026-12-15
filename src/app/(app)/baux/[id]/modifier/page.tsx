@@ -20,10 +20,18 @@ import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { toast } from "sonner";
 import { BILLING_TERM_LABEL } from "@/lib/labels/lease-status";
-import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
+import { checkNumberField, numberOr, numberOrNull, type NumberFieldError, type NumberFieldRule } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
 import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
+import { FormTabList, FormTabPanel, useFormTabsId } from "@/components/ui/form-tabs";
+import {
+  LEASE_EDIT_TABS,
+  sortErrorsByTab,
+  tabToOpen,
+  tabsWithErrors,
+  type LeaseEditTabId,
+} from "@/lib/lease-edit-tabs";
 
 const LEASE_TYPE_OPTIONS = [
   {
@@ -207,8 +215,11 @@ export default function ModifierBailPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(true);
   const [error, setError] = useState("");
-  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
-  const [errorField, setErrorField] = useState<string | null>(null);
+  // Champs fautifs (attribut id) : aria-invalid + pastille sur leur onglet.
+  const [invalidFields, setInvalidFields] = useState<string[]>([]);
+  const [activeTab, setActiveTab] = useState<LeaseEditTabId>("general");
+  const tabsId = useFormTabsId();
+  const isInvalid = (field: string) => invalidFields.includes(field);
   const errorRef = useScrollToError(error);
   const [lease, setLease] = useState<LeaseData | null>(null);
   const [destination, setDestination] = useState("");
@@ -277,8 +288,15 @@ export default function ModifierBailPage() {
     const formData = new FormData(e.currentTarget);
     const d = Object.fromEntries(formData.entries()) as Record<string, string>;
 
+    // Contrôle complet à l'envoi (le formulaire est en noValidate : la
+    // validation native ne sait pas ouvrir un onglet masqué). Toutes les
+    // erreurs sont relevées pour signaler chaque onglet concerné.
+    const requiredDates: NumberFieldError[] = [
+      ...(!d.startDate ? [{ id: "startDate", message: "Date de début : champ obligatoire." }] : []),
+      ...(!d.endDate ? [{ id: "endDate", message: "Date de fin : champ obligatoire." }] : []),
+    ];
     // Saisies numériques (virgule acceptée) : contrôlées et converties à l'envoi.
-    const numberError = checkNumberFields([
+    const numberRules: NumberFieldRule[] = [
       { id: "durationMonths", label: "Durée (mois)", value: d.durationMonths ?? "", integer: true, min: 1 },
       { id: "baseRentHT", label: "Loyer de base HT", value: d.baseRentHT ?? "", min: 0 },
       { id: "currentRentHT", label: "Loyer actuel HT", value: d.currentRentHT ?? "", required: true, min: 0 },
@@ -298,15 +316,25 @@ export default function ModifierBailPage() {
             { id: "managementFeeVatRate", label: "Taux de TVA sur honoraires", value: managementFeeVatRate, min: 0, max: 100 },
           ]
         : []),
+    ];
+    const errors = sortErrorsByTab([
+      ...requiredDates,
+      ...numberRules.map(checkNumberField).filter((err): err is NumberFieldError => err !== null),
     ]);
-    if (numberError) {
-      setError(numberError.message);
-      setErrorField(numberError.id);
+    if (errors.length > 0) {
+      const fields = errors.map((err) => err.id);
+      setInvalidFields(fields);
+      setActiveTab(tabToOpen(fields, activeTab));
+      setError(
+        errors.length > 1
+          ? `${errors[0]!.message} (${errors.length - 1} autre${errors.length > 2 ? "s" : ""} erreur${errors.length > 2 ? "s" : ""}, signalée${errors.length > 2 ? "s" : ""} sur les onglets.)`
+          : errors[0]!.message,
+      );
       return;
     }
 
     setError("");
-    setErrorField(null);
+    setInvalidFields([]);
     setIsLoading(true);
 
     const result = await updateLease(activeSociety.id, {
@@ -391,7 +419,7 @@ export default function ModifierBailPage() {
       router.push(`/baux/${params.id}`);
     } else {
       setError(result.error ?? "Erreur inconnue");
-      setErrorField(null);
+      setInvalidFields([]);
     }
   }
 
@@ -435,7 +463,17 @@ export default function ModifierBailPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="space-y-6">
+        <FormTabList
+          tabs={LEASE_EDIT_TABS}
+          active={activeTab}
+          onChange={(id) => setActiveTab(id as LeaseEditTabId)}
+          errorTabs={tabsWithErrors(invalidFields)}
+          idPrefix={tabsId}
+          label="Sections du bail"
+        />
+
+        <FormTabPanel idPrefix={tabsId} tabId="general" active={activeTab}>
         {/* Type et Statut */}
         <Card>
           <CardHeader>
@@ -501,6 +539,9 @@ export default function ModifierBailPage() {
           </CardContent>
         </Card>
 
+        </FormTabPanel>
+
+        <FormTabPanel idPrefix={tabsId} tabId="duree" active={activeTab}>
         {/* Dates */}
         <Card>
           <CardHeader>
@@ -515,6 +556,7 @@ export default function ModifierBailPage() {
                   name="startDate"
                   type="date"
                   defaultValue={toDateInput(lease.startDate)}
+                  aria-invalid={isInvalid("startDate") || undefined}
                   required
                 />
               </div>
@@ -525,6 +567,7 @@ export default function ModifierBailPage() {
                   name="endDate"
                   type="date"
                   defaultValue={toDateInput(lease.endDate)}
+                  aria-invalid={isInvalid("endDate") || undefined}
                   required
                 />
               </div>
@@ -535,7 +578,7 @@ export default function ModifierBailPage() {
                   name="durationMonths"
                   type="text"
                   inputMode="numeric"
-                  aria-invalid={errorField === "durationMonths" || undefined}
+                  aria-invalid={isInvalid("durationMonths") || undefined}
                   defaultValue={lease.durationMonths}
                 />
               </div>
@@ -565,6 +608,9 @@ export default function ModifierBailPage() {
           </CardContent>
         </Card>
 
+        </FormTabPanel>
+
+        <FormTabPanel idPrefix={tabsId} tabId="loyer" active={activeTab}>
         {/* Loyer */}
         <Card>
           <CardHeader>
@@ -582,7 +628,7 @@ export default function ModifierBailPage() {
                   name="baseRentHT"
                   type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "baseRentHT" || undefined}
+                  aria-invalid={isInvalid("baseRentHT") || undefined}
                   defaultValue={lease.baseRentHT}
                 />
               </div>
@@ -596,7 +642,7 @@ export default function ModifierBailPage() {
                   name="currentRentHT"
                   type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "currentRentHT" || undefined}
+                  aria-invalid={isInvalid("currentRentHT") || undefined}
                   defaultValue={lease.currentRentHT}
                   required
                 />
@@ -613,7 +659,7 @@ export default function ModifierBailPage() {
                   name="depositAmount"
                   type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "depositAmount" || undefined}
+                  aria-invalid={isInvalid("depositAmount") || undefined}
                   defaultValue={lease.depositAmount}
                 />
               </div>
@@ -626,7 +672,7 @@ export default function ModifierBailPage() {
                   name="rentFreeMonths"
                   type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "rentFreeMonths" || undefined}
+                  aria-invalid={isInvalid("rentFreeMonths") || undefined}
                   defaultValue={lease.rentFreeMonths ?? 0}
                 />
               </div>
@@ -639,7 +685,7 @@ export default function ModifierBailPage() {
                   name="entryFee"
                   type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "entryFee" || undefined}
+                  aria-invalid={isInvalid("entryFee") || undefined}
                   defaultValue={lease.entryFee ?? 0}
                 />
               </div>
@@ -691,7 +737,7 @@ export default function ModifierBailPage() {
                       name="billingAnchorDay"
                       type="text"
                   inputMode="numeric"
-                  aria-invalid={errorField === "billingAnchorDay" || undefined}
+                  aria-invalid={isInvalid("billingAnchorDay") || undefined}
                       defaultValue={lease.billingAnchorDay ?? ""}
                       placeholder="1"
                     />
@@ -703,7 +749,7 @@ export default function ModifierBailPage() {
                       name="billingAnchorMonth"
                       type="text"
                   inputMode="numeric"
-                  aria-invalid={errorField === "billingAnchorMonth" || undefined}
+                  aria-invalid={isInvalid("billingAnchorMonth") || undefined}
                       defaultValue={lease.billingAnchorMonth ?? ""}
                       placeholder="7 (juillet)"
                     />
@@ -730,7 +776,7 @@ export default function ModifierBailPage() {
                     name="vatRate"
                     type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "vatRate" || undefined}
+                  aria-invalid={isInvalid("vatRate") || undefined}
                     defaultValue={lease.vatRate}
                     className="w-20"
                   />
@@ -741,6 +787,9 @@ export default function ModifierBailPage() {
           </CardContent>
         </Card>
 
+        </FormTabPanel>
+
+        <FormTabPanel idPrefix={tabsId} tabId="indexation" active={activeTab}>
         {/* Indexation */}
         <Card>
           <CardHeader>
@@ -772,7 +821,7 @@ export default function ModifierBailPage() {
                     name="fixedAnnualIndexationRate"
                     type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "fixedAnnualIndexationRate" || undefined}
+                  aria-invalid={isInvalid("fixedAnnualIndexationRate") || undefined}
                     defaultValue={lease.fixedAnnualIndexationRate ?? ""}
                     placeholder="Ex: 2 pour +2%/an"
                   />
@@ -791,7 +840,7 @@ export default function ModifierBailPage() {
                       name="baseIndexValue"
                       type="text"
                   inputMode="decimal"
-                  aria-invalid={errorField === "baseIndexValue" || undefined}
+                  aria-invalid={isInvalid("baseIndexValue") || undefined}
                       defaultValue={lease.baseIndexValue ?? ""}
                       placeholder="Ex: 132.45"
                     />
@@ -873,7 +922,7 @@ export default function ModifierBailPage() {
                   name="revisionFrequency"
                   type="text"
                   inputMode="numeric"
-                  aria-invalid={errorField === "revisionFrequency" || undefined}
+                  aria-invalid={isInvalid("revisionFrequency") || undefined}
                   defaultValue={lease.revisionFrequency}
                   className="w-32"
                 />
@@ -901,7 +950,7 @@ export default function ModifierBailPage() {
                     name="revisionCustomDay"
                     type="text"
                   inputMode="numeric"
-                  aria-invalid={errorField === "revisionCustomDay" || undefined}
+                  aria-invalid={isInvalid("revisionCustomDay") || undefined}
                     defaultValue={lease.revisionCustomDay ?? 1}
                     className="w-24"
                   />
@@ -927,6 +976,9 @@ export default function ModifierBailPage() {
           </CardContent>
         </Card>
 
+        </FormTabPanel>
+
+        <FormTabPanel idPrefix={tabsId} tabId="clauses" active={activeTab}>
         {/* Clauses */}
         <Card>
           <CardHeader>
@@ -948,6 +1000,9 @@ export default function ModifierBailPage() {
           </CardContent>
         </Card>
 
+        </FormTabPanel>
+
+        <FormTabPanel idPrefix={tabsId} tabId="gestion" active={activeTab}>
         {/* Gestion tiers */}
         <Card>
           <CardHeader>
@@ -1033,7 +1088,7 @@ export default function ModifierBailPage() {
                       id="managementFeeValue"
                       type="text"
                       inputMode="decimal"
-                      aria-invalid={errorField === "managementFeeValue" || undefined}
+                      aria-invalid={isInvalid("managementFeeValue") || undefined}
                       value={managementFeeValue}
                       onChange={(e) => setManagementFeeValue(e.target.value)}
                     />
@@ -1062,7 +1117,7 @@ export default function ModifierBailPage() {
                     id="managementFeeVatRate"
                     type="text"
                     inputMode="decimal"
-                    aria-invalid={errorField === "managementFeeVatRate" || undefined}
+                    aria-invalid={isInvalid("managementFeeVatRate") || undefined}
                     value={managementFeeVatRate}
                     onChange={(e) => setManagementFeeVatRate(e.target.value)}
                     className="w-32"
@@ -1072,6 +1127,8 @@ export default function ModifierBailPage() {
             )}
           </CardContent>
         </Card>
+
+        </FormTabPanel>
 
         <div className="flex justify-end gap-3">
           <Button variant="outline" asChild>
