@@ -140,6 +140,8 @@ export default function AccountRevisionPage() {
   }
 
   const selectedFiscalYear = fiscalYears.find((year) => year.id === fiscalYearId);
+  // Exercice clôturé : révision en lecture seule (A162, refus aussi côté serveur).
+  const readOnly = board?.fiscalYearClosed ?? false;
   const visibleRows = board ? filterAccountReviewRows(board.rows, showEmptyAccounts, cycle) : [];
 
   return (
@@ -180,6 +182,12 @@ export default function AccountRevisionPage() {
             {formatDate(selectedFiscalYear.endDate)}
           </CardContent>
         </Card>
+      )}
+
+      {board && readOnly && (
+        <div className="rounded-md border border-info-border bg-info-soft p-3 text-sm text-info" role="status">
+          Exercice clôturé : la révision des comptes est consultable mais n&apos;est plus modifiable.
+        </div>
       )}
 
       {board && (
@@ -309,7 +317,7 @@ export default function AccountRevisionPage() {
                                   size="sm"
                                   className="h-7"
                                   onClick={() => updateRow(row.accountId, { status: "REVIEWED" })}
-                                  disabled={isPending}
+                                  disabled={isPending || readOnly}
                                 >
                                   Revalider
                                 </Button>
@@ -322,7 +330,7 @@ export default function AccountRevisionPage() {
                                 if (status) updateRow(row.accountId, { status });
                               }}
                               className={selectClassName()}
-                              disabled={isPending}
+                              disabled={isPending || readOnly}
                             >
                               {STATUS_OPTIONS.map((option) => (
                                 <option key={option.value} value={option.value}>
@@ -338,6 +346,7 @@ export default function AccountRevisionPage() {
                             onChange={(event) => setNotes((current) => ({ ...current, [row.accountId]: event.target.value }))}
                             className="min-h-20 text-sm"
                             placeholder="Observation, pièce manquante, justification..."
+                            readOnly={readOnly}
                           />
                         </TableCell>
                         <TableCell className="text-right">
@@ -345,7 +354,7 @@ export default function AccountRevisionPage() {
                             variant="outline"
                             size="sm"
                             onClick={() => updateRow(row.accountId, { note: notes[row.accountId] ?? "" })}
-                            disabled={isPending}
+                            disabled={isPending || readOnly}
                           >
                             <Save className="h-4 w-4" />
                             Note

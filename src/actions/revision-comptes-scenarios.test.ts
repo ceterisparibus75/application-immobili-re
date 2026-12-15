@@ -64,6 +64,8 @@ async function validateBothAccounts(amount: number): Promise<StoredReview[]> {
 
 beforeEach(() => {
   mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+  // Verrou de l'exercice (SELECT … FOR UPDATE) : exercice ouvert par défaut.
+  prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false, year: 2026 }] as never);
 });
 
 describe("A161 — une révision validée devient « à revoir » quand les mouvements changent", () => {
@@ -145,5 +147,38 @@ describe("A161 — une révision validée devient « à revoir » quand les mouv
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/ont changé depuis l'affichage/);
     expect(prismaMock.accountReview.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("A162 — une révision ne se modifie plus après la clôture de l'exercice", () => {
+  it("refuse la modification d'une révision d'un exercice clôturé, avec un message", async () => {
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ ...FISCAL_YEAR, isClosed: true } as never);
+    prismaMock.accountingAccount.findFirst.mockResolvedValue({ id: ACC_512 } as never);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(linesFor(100) as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: true, year: 2026 }] as never);
+
+    const result = await updateAccountReview(SOCIETY_ID, {
+      fiscalYearId: FISCAL_YEAR_ID,
+      accountId: ACC_512,
+      status: "ISSUE",
+      note: "Écart à expliquer",
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: "L'exercice 2026 est clôturé : la révision des comptes n'est plus modifiable.",
+    });
+    expect(prismaMock.accountReview.upsert).not.toHaveBeenCalled();
+  });
+
+  it("le tableau indique l'exercice clôturé pour désactiver la modification à l'écran", async () => {
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ ...FISCAL_YEAR, isClosed: true } as never);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([] as never);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([] as never);
+    prismaMock.accountReview.findMany.mockResolvedValue([] as never);
+
+    const board = await getAccountReviewBoard(SOCIETY_ID, FISCAL_YEAR_ID);
+
+    expect(board.data?.fiscalYearClosed).toBe(true);
   });
 });
