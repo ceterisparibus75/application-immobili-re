@@ -396,6 +396,54 @@
   --color-input: #8C8478;
   --color-ring: var(--vitrine-cuivre-texte);
 
+  /* Le site vitrine reste toujours en clair : les jetons que .dark redéfinit
+     (statuts, tons sémantiques, graphiques) reprennent ici leur valeur claire,
+     sinon les pastilles de la maquette passent en vert sur noir en mode sombre. */
+  --color-destructive: oklch(0.55 0.22 27);
+  --color-destructive-foreground: #FFFFFF;
+  --color-sidebar: #FFFFFF;
+  --color-sidebar-foreground: #0C2340;
+  --color-sidebar-muted: #64748B;
+  --color-sidebar-accent: #F0F9FF;
+  --color-sidebar-border: #E2E8F0;
+  --color-status-positive: #37685C;
+  --color-status-caution: #7C5D1F;
+  --color-status-negative: #A04040;
+  --color-status-positive-bg: #EDF5F2;
+  --color-status-caution-bg: #F5F0E5;
+  --color-status-negative-bg: #F5EDED;
+  --color-success: #2F6B4F;
+  --color-success-foreground: #FFFFFF;
+  --color-success-soft: #EAF4EE;
+  --color-success-border: #A9CDB8;
+  --color-warning: #7A5A12;
+  --color-warning-foreground: #FFFFFF;
+  --color-warning-soft: #FBF3DF;
+  --color-warning-border: #E3C77F;
+  --color-danger: #A63A3A;
+  --color-danger-foreground: #FFFFFF;
+  --color-danger-soft: #FBECEC;
+  --color-danger-border: #E8B4B4;
+  --color-info: #1F5A94;
+  --color-info-foreground: #FFFFFF;
+  --color-info-soft: #EAF2FB;
+  --color-info-border: #AECBEA;
+  --color-neutral: #526075;
+  --color-neutral-foreground: #FFFFFF;
+  --color-neutral-soft: #F1F5F9;
+  --color-neutral-border: #CBD5E1;
+  --color-highlight: #6B3FA0;
+  --color-highlight-foreground: #FFFFFF;
+  --color-highlight-soft: #F3EEFA;
+  --color-highlight-border: #CDB8E8;
+  --color-chart-1: #1B4F8A;
+  --color-chart-2: #0E7490;
+  --color-chart-3: #2F6B4F;
+  --color-chart-4: #9A6B12;
+  --color-chart-5: #6B3FA0;
+  --color-chart-6: #A63A3A;
+  --color-chart-7: #64748B;
+
   color-scheme: light;
 }
 

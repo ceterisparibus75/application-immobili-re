@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Shield, ArrowRight, TrendingUp, CheckCircle, Clock } from "lucide-react";
+import { Shield, ArrowRight, TrendingUp, TrendingDown, CheckCircle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { assets } from "./data";
 import { PhotoArchitecture } from "./photo-architecture";
@@ -35,7 +35,7 @@ function DashboardMockup() {
                 <p className="text-sm font-semibold text-[var(--color-brand-deep)]">SCI Dupont & Associés</p>
               </div>
               <div className="hidden items-center gap-3 text-[10px] font-medium text-muted-foreground sm:flex">
-                <span className="text-[var(--color-brand-deep)]">Dashboard</span>
+                <span className="text-[var(--color-brand-deep)]">Tableau de bord</span>
                 <span>Patrimoine</span>
                 <span>Location</span>
                 <span>Finances</span>
@@ -60,7 +60,11 @@ function DashboardMockup() {
                   <p className="text-sm sm:text-base font-bold text-[var(--color-brand-deep)] mt-0.5">{kpi.value}</p>
                   {kpi.delta && (
                     <p className="text-[10px] font-medium text-[var(--color-status-positive)] mt-0.5 flex items-center gap-0.5">
-                      <TrendingUp className="h-2.5 w-2.5" />
+                      {kpi.delta.startsWith("-") ? (
+                        <TrendingDown className="h-2.5 w-2.5" aria-hidden="true" />
+                      ) : (
+                        <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
+                      )}
                       {kpi.delta}
                     </p>
                   )}
