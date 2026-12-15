@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { DocumentUpload } from "@/components/portal/document-upload";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Shield, FileText } from "lucide-react";
+import { InsuranceUploadForm } from "../assurance/insurance-upload-form";
 
 export default async function PortalUploadPage() {
   // Session valide ET accès portail actif (sinon déconnexion).
@@ -33,13 +34,8 @@ export default async function PortalUploadPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <DocumentUpload
-              endpoint="/api/portal/upload-insurance"
-              accept=".pdf"
-              maxSizeMB={10}
-              label="Déposer l'attestation"
-              description="Format PDF uniquement — max 10 Mo"
-            />
+            {/* Date d'échéance obligatoire (A168) : même formulaire que la page Assurance. */}
+            <InsuranceUploadForm />
           </CardContent>
         </Card>
 
