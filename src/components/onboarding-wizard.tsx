@@ -32,6 +32,8 @@ interface WizardStep {
   href: string;
   /** Libellé du choix « saisie progressive » quand l'étape ouvre le guide. */
   manualStartHint: string;
+  /** Emplacement dans le menu (6 rubriques du 14/12/2026), ex. « Patrimoine › Immeubles ». */
+  menuPath: string;
 }
 
 const WIZARD_STEPS: WizardStep[] = [
@@ -47,6 +49,7 @@ const WIZARD_STEPS: WizardStep[] = [
       "Créez d'abord la société si vous préférez une saisie contrôlée",
     ],
     href: "/societes/nouvelle",
+    menuPath: "Patrimoine › Sociétés",
     manualStartHint: "Créez la première société puis complétez le socle.",
   },
   {
@@ -61,6 +64,7 @@ const WIZARD_STEPS: WizardStep[] = [
       "Ajoutez une photo de façade pour l'identifier facilement",
     ],
     href: "/patrimoine/immeubles/nouveau",
+    menuPath: "Patrimoine › Immeubles",
     manualStartHint: "Ajoutez votre premier immeuble puis complétez le socle.",
   },
   {
@@ -75,6 +79,7 @@ const WIZARD_STEPS: WizardStep[] = [
       "Le lot sera disponible pour y créer un bail",
     ],
     href: "/patrimoine",
+    menuPath: "Patrimoine › Lots",
     manualStartHint: "Créez votre premier lot puis complétez le socle.",
   },
   {
@@ -89,6 +94,7 @@ const WIZARD_STEPS: WizardStep[] = [
       "Les pièces d'identité peuvent être importées plus tard",
     ],
     href: "/locataires/nouveau",
+    menuPath: "Locatif › Locataires",
     manualStartHint: "Ajoutez votre premier locataire puis complétez le socle.",
   },
   {
@@ -104,6 +110,7 @@ const WIZARD_STEPS: WizardStep[] = [
       "La facturation se déclenchera automatiquement",
     ],
     href: "/baux/nouveau/complet",
+    menuPath: "Locatif › Baux",
     manualStartHint: "Créez votre premier bail.",
   },
 ];
@@ -284,6 +291,9 @@ export function OnboardingWizard() {
                 <p className="text-sm text-muted-foreground leading-relaxed">
                   {step.description}
                 </p>
+                <p className="text-xs text-muted-foreground">
+                  Dans le menu : <strong className="font-medium text-foreground">{step.menuPath}</strong>
+                </p>
               </div>
             </div>
 
@@ -309,7 +319,7 @@ export function OnboardingWizard() {
                   <FileText className="mb-3 h-5 w-5 text-primary" />
                   <p className="text-sm font-medium text-foreground">Importer un bail PDF</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    L'IA prépare immeuble, lot, locataire et bail à vérifier.
+                    L'IA prépare immeuble, lot, locataire et bail à vérifier (Documents et réglages › Import données).
                   </p>
                 </button>
                 <button

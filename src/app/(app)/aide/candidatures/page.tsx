@@ -41,7 +41,7 @@ export default function CandidaturesPage() {
 
       <HelpSection id="creer" title="Créer une candidature">
         <HelpStep number={1} title="Accédez au module">
-          <p>Depuis la barre de navigation, cliquez sur <strong>Candidatures</strong> (dans le menu Gestion locative).</p>
+          <p>Dans le menu, ouvrez la rubrique <strong>Locatif</strong> puis cliquez sur <strong>Candidatures</strong>.</p>
         </HelpStep>
         <HelpStep number={2} title="Nouvelle candidature">
           <p>Cliquez sur <strong>Nouvelle candidature</strong>. Renseignez le nom du candidat, son email, son téléphone et le lot visé.</p>

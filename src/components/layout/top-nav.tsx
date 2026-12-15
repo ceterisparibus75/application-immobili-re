@@ -1,12 +1,14 @@
 "use client";
 
+import { Fragment } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  DASHBOARD_ITEM,
-  getTopNavGroups,
+  findActiveNav,
+  getNavRubriques,
+  groupItemsBySection,
   type NavigationFeatureFlags,
   type NavGroup,
   type NavItem,
@@ -17,27 +19,23 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-const GROUP_ROOTS: Record<string, string[]> = {
-  Patrimoine: ["/patrimoine", "/societes", "/proprietaire"],
-  Location: ["/location", "/baux", "/locataires", "/facturation", "/charges", "/relances", "/candidatures", "/tickets"],
-  Finances: ["/finances", "/banque", "/releves-gestion", "/emprunts", "/comptabilite", "/indices"],
-  Documents: ["/documents", "/dataroom", "/courriers", "/rapports", "/import"],
-  Automatisation: ["/assistant", "/workflows", "/api-docs"],
-};
-
+/** Barre horizontale (desktop) : Tableau de bord + 5 rubriques déroulantes. */
 export function TopNav({
   navigationFeatures = { showThirdPartyManagement: true },
 }: {
   navigationFeatures?: NavigationFeatureFlags;
 }) {
-  const pathname = usePathname();
-  const navGroups = getTopNavGroups(navigationFeatures);
+  const pathname = usePathname() ?? "";
+  const rubriques = getNavRubriques(navigationFeatures);
+  const active = findActiveNav(pathname, rubriques);
 
   return (
-    <nav className="hidden border-b border-sidebar-border bg-sidebar lg:block">
+    <nav aria-label="Navigation principale" className="hidden border-b border-sidebar-border bg-sidebar lg:block">
       <div className="flex h-11 items-center gap-3 px-4">
         <div className="shrink-0">
           <ProprietaireSwitcher />
@@ -51,11 +49,18 @@ export function TopNav({
 
         <div className="flex-1 overflow-x-auto scrollbar-none">
           <div className="flex items-center gap-0.5">
-            <NavLink item={DASHBOARD_ITEM} pathname={pathname} />
-
-            {navGroups.map((group) => (
-              <NavDropdown key={group.title} group={group} pathname={pathname} />
-            ))}
+            {rubriques.map((group) =>
+              group.direct ? (
+                <NavLink key={group.id} item={group.items[0]} isActive={active.href === group.items[0].href} />
+              ) : (
+                <NavDropdown
+                  key={group.id}
+                  group={group}
+                  isActive={active.groupId === group.id}
+                  activeHref={active.href}
+                />
+              ),
+            )}
           </div>
         </div>
       </div>
@@ -63,12 +68,21 @@ export function TopNav({
   );
 }
 
-function NavDropdown({ group, pathname }: { group: NavGroup; pathname: string }) {
-  const isActive = isGroupActive(group, pathname);
+function NavDropdown({
+  group,
+  isActive,
+  activeHref,
+}: {
+  group: NavGroup;
+  isActive: boolean;
+  activeHref: string | null;
+}) {
+  const sections = groupItemsBySection(group.items);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        aria-current={isActive ? "true" : undefined}
         className={cn(
           "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap outline-none transition-all",
           isActive
@@ -77,25 +91,39 @@ function NavDropdown({ group, pathname }: { group: NavGroup; pathname: string })
         )}
       >
         {group.title}
-        <ChevronDown className="h-3 w-3" />
+        <ChevronDown className="h-3 w-3" aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-60">
-        {group.items.map((item) => (
-          <NavMenuItem key={item.href} item={item} pathname={pathname} />
+      <DropdownMenuContent
+        align="start"
+        aria-label={group.title}
+        className="w-64 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+      >
+        {sections.map((section, index) => (
+          <Fragment key={section.section ?? `section-${index}`}>
+            {index > 0 && <DropdownMenuSeparator />}
+            {section.section && (
+              <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                {section.section}
+              </DropdownMenuLabel>
+            )}
+            {section.items.map((item) => (
+              <NavMenuItem key={item.href} item={item} isActive={activeHref === item.href} />
+            ))}
+          </Fragment>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function NavMenuItem({ item, pathname }: { item: NavItem; pathname: string }) {
-  const isActive = isItemActive(item.href, pathname);
+function NavMenuItem({ item, isActive }: { item: NavItem; isActive: boolean }) {
   const Icon = item.icon;
 
   return (
     <DropdownMenuItem asChild>
       <Link
         href={item.href}
+        aria-current={isActive ? "page" : undefined}
         className={cn(
           "flex cursor-pointer items-center gap-2",
           isActive && "font-medium text-primary"
@@ -108,12 +136,11 @@ function NavMenuItem({ item, pathname }: { item: NavItem; pathname: string }) {
   );
 }
 
-function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
-  const isActive = isItemActive(item.href, pathname);
-
+function NavLink({ item, isActive }: { item: NavItem; isActive: boolean }) {
   return (
     <Link
       href={item.href}
+      aria-current={isActive ? "page" : undefined}
       className={cn(
         "rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-all",
         isActive
@@ -125,13 +152,3 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
     </Link>
   );
 }
-
-function isGroupActive(group: NavGroup, pathname: string) {
-  const roots = GROUP_ROOTS[group.title] ?? [];
-  return [...roots, ...group.items.map((item) => item.href)].some((href) => isItemActive(href, pathname));
-}
-
-function isItemActive(href: string, pathname: string) {
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
-

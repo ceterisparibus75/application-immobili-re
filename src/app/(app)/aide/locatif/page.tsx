@@ -187,7 +187,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Preuve d'envoi</p>
-            <p>L'envoi d'un décompte annuel par email crée une preuve avec statut de livraison, empreinte du PDF joint et attestation exportable depuis <strong>Documents &gt; Preuves d'envoi</strong>.</p>
+            <p>L'envoi d'un décompte annuel par email crée une preuve avec statut de livraison, empreinte du PDF joint et attestation exportable depuis <strong>Documents et réglages › Preuves d'envoi</strong>.</p>
           </div>
         </div>
       </HelpSection>
@@ -256,7 +256,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment prouver l'envoi du décompte annuel ?</p>
-            <p>Après l'envoi, ouvrez le décompte ou le registre <strong>Documents &gt; Preuves d'envoi</strong>. Vous y retrouvez le destinataire, les horodatages, le statut de livraison, l'empreinte du PDF et l'attestation PDF exportable.</p>
+            <p>Après l'envoi, ouvrez le décompte ou le registre <strong>Documents et réglages › Preuves d'envoi</strong>. Vous y retrouvez le destinataire, les horodatages, le statut de livraison, l'empreinte du PDF et l'attestation PDF exportable.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment synchroniser les locataires dans le carnet de contacts ?</p>

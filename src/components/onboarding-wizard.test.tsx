@@ -45,6 +45,7 @@ describe("OnboardingWizard", () => {
     expect(screen.getByRole("button", { name: "Fermer le guide de démarrage" })).toBeInTheDocument();
     expect(screen.queryByText("Créez votre société")).not.toBeInTheDocument();
     expect(screen.getByText("Étape 1 sur 4")).toBeInTheDocument();
+    expect(screen.getByText("Patrimoine › Immeubles")).toBeInTheDocument();
   });
 
   it("ne propose plus de fausses vidéos", () => {
@@ -94,5 +95,16 @@ describe("getWizardSteps", () => {
 
   it("dirige l'étape bail vers le parcours complet", () => {
     expect(getWizardSteps(true).find((s) => s.id === "lease")?.href).toBe("/baux/nouveau/complet");
+  });
+
+  it("indique l'emplacement de chaque étape dans une des rubriques du menu", async () => {
+    const { NAV_RUBRIQUES } = await import("./layout/navigation-config");
+    const titles = NAV_RUBRIQUES.map((g) => g.title);
+    for (const step of getWizardSteps(false)) {
+      const [rubrique, entree] = step.menuPath.split(" › ");
+      expect(titles).toContain(rubrique);
+      const group = NAV_RUBRIQUES.find((g) => g.title === rubrique);
+      expect(group?.items.map((item) => item.name)).toContain(entree);
+    }
   });
 });
