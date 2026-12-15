@@ -138,6 +138,9 @@ export default function PatrimoinePage() {
         <p>
           Un modèle de pièces adapté au type de bail est proposé. Tant que rien n&apos;est saisi, <strong>Appliquer le modèle</strong> remplace les pièces affichées. Une fois la saisie commencée (observation, état modifié, pièce ajoutée), deux choix s&apos;offrent à vous : <strong>Ajouter les pièces manquantes du modèle</strong>, qui conserve votre saisie, ou <strong>Remplacer par le modèle</strong>, qui demande une confirmation car la saisie est alors perdue.
         </p>
+        <p>
+          La fiche d&apos;un état des lieux indique le locataire et le lot du jour de sa réalisation : une cession du bail ou un changement de lot principal intervenus ensuite ne la modifient pas.
+        </p>
       </HelpSection>
 
       <HelpSection id="faq" title="Questions fréquentes sur le patrimoine">
