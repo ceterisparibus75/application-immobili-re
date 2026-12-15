@@ -31,6 +31,8 @@ export function issueDateLabel(isAvoir: boolean): string {
 export type AccountSituation = {
   /** Solde réel du compte locataire après ce document (négatif = crédit du locataire). */
   balance: number;
+  /** Montant imprimé sur la ligne de solde : sans signe moins quand le solde est en faveur du locataire (le libellé le dit déjà). */
+  displayAmount: number;
   /** Libellé de la ligne de solde, sans la date. */
   label: string;
   /** Date d'échéance à afficher après le libellé, ou null (avoir, solde créditeur). */
@@ -57,10 +59,12 @@ export function computeAccountSituation(data: {
   const signedTotal = data.isAvoir ? -Math.abs(data.totalTTC) : data.totalTTC;
   const balance = Math.round((data.previousBalance + signedTotal - paid) * 100) / 100;
   const inFavour = balance < -0.005;
+  const displayAmount = inFavour ? Math.abs(balance) : balance;
 
   if (data.isAvoir) {
     return {
       balance,
+      displayAmount,
       label: inFavour ? "Solde en votre faveur" : "Nouveau solde",
       showDueDate: false,
       explanation: inFavour
@@ -71,6 +75,7 @@ export function computeAccountSituation(data: {
   if (inFavour) {
     return {
       balance,
+      displayAmount,
       label: "Solde en votre faveur",
       showDueDate: false,
       explanation:
@@ -79,6 +84,7 @@ export function computeAccountSituation(data: {
   }
   return {
     balance,
+    displayAmount,
     label: "Total à payer au",
     showDueDate: true,
     explanation:

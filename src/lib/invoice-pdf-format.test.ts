@@ -5,6 +5,7 @@ describe("computeAccountSituation", () => {
   it("avoir de 360 € sur un solde nul : solde de -360 € en faveur du locataire (plus de plafonnement à zéro)", () => {
     const s = computeAccountSituation({ isAvoir: true, totalTTC: -360, previousBalance: 0, payments: [] });
     expect(s.balance).toBe(-360);
+    expect(s.displayAmount).toBe(360);
     expect(s.label).toBe("Solde en votre faveur");
     expect(s.showDueDate).toBe(false);
     expect(formatEuro(s.balance)).toBe("-360,00 €");
@@ -24,6 +25,7 @@ describe("computeAccountSituation", () => {
   it("facture avec solde précédent créditeur supérieur : solde en faveur du locataire", () => {
     const s = computeAccountSituation({ isAvoir: false, totalTTC: 360, previousBalance: -500, payments: [] });
     expect(s.balance).toBe(-140);
+    expect(s.displayAmount).toBe(140);
     expect(s.label).toBe("Solde en votre faveur");
     expect(s.showDueDate).toBe(false);
     expect(s.explanation).toContain("aucun paiement n'est attendu");
