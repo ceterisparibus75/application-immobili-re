@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { validateInvoice } from "@/actions/invoice";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface Props {
   invoiceId: string;
@@ -15,11 +16,23 @@ interface Props {
 export function ValidateInvoiceButton({ invoiceId, societyId }: Props) {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const confirm = useConfirm();
 
   async function handleValidate() {
     setLoading(true);
     try {
-      const result = await validateInvoice(societyId, invoiceId);
+      let result = await validateInvoice(societyId, invoiceId);
+      // Avoir supérieur au reste dû de sa facture d'origine : confirmation explicite,
+      // le surplus reste un crédit du locataire (garde-fou du 15/12/2026).
+      if (!result.success && result.surplusAvoir) {
+        const ok = await confirm({
+          title: "L'avoir dépasse le reste dû de la facture",
+          description: result.surplusAvoir.message,
+          confirmLabel: "Valider quand même",
+        });
+        if (!ok) return;
+        result = await validateInvoice(societyId, invoiceId, { confirmerSurplusAvoir: true });
+      }
       if (result.success) {
         toast.success("Facture validée — un numéro lui a été attribué");
         router.refresh();

@@ -392,6 +392,8 @@ describe("validateInvoice", () => {
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-je" } as never);
     prismaMock.invoice.findFirst
       .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      // 1er chargement de l'origine : contrôle du surplus avant validation ; 2e : lettrage.
+      .mockResolvedValueOnce({ id: "orig-1", status: "EN_RETARD", totalTTC: 800, payments: [], creditNotes: [] } as never)
       .mockResolvedValueOnce({ id: "orig-1", status: "EN_RETARD", totalTTC: 800, payments: [] } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
@@ -410,13 +412,15 @@ describe("validateInvoice", () => {
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-je" } as never);
     prismaMock.invoice.findFirst
       .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      .mockResolvedValueOnce({ id: "orig-1", status: "PARTIELLEMENT_PAYE", totalTTC: 800, payments: [{ amount: 300 }], creditNotes: [] } as never)
       .mockResolvedValueOnce({ id: "orig-1", status: "PARTIELLEMENT_PAYE", totalTTC: 800, payments: [{ amount: 300 }] } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 4, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0004" } as never);
 
-    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    // Surplus de 300 € : validé seulement après confirmation explicite.
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID, { confirmerSurplusAvoir: true });
     expect(result.success).toBe(true);
     expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: "orig-1" }, data: { status: "PAYE" } });
     expect(prismaMock.invoice.update).not.toHaveBeenCalledWith({ where: { id: INVOICE_ID }, data: { status: "PAYE" } });
@@ -428,15 +432,48 @@ describe("validateInvoice", () => {
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-je" } as never);
     prismaMock.invoice.findFirst
       .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      .mockResolvedValueOnce({ id: "orig-1", status: "PAYE", totalTTC: 800, payments: [{ amount: 800 }], creditNotes: [] } as never)
       .mockResolvedValueOnce({ id: "orig-1", status: "PAYE", totalTTC: 800, payments: [{ amount: 800 }] } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
     prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 5, invoicePrefix: "FAC" }] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAV-2026-0005" } as never);
 
-    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID, { confirmerSurplusAvoir: true });
     expect(result.success).toBe(true);
     expect(prismaMock.invoice.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("garde-fou : refuse de valider un avoir de montant positif", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: 13.04, creditNoteForId: null } as never);
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/montant négatif/);
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("garde-fou : avoir supérieur au reste dû sans confirmation → refus avec avertissement chiffré", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      .mockResolvedValueOnce({ invoiceNumber: "FAC-2026-0009", status: "PARTIELLEMENT_PAYE", totalTTC: 800, payments: [{ amount: 300 }], creditNotes: [] } as never);
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.surplusAvoir).toMatchObject({ resteDu: 500, credit: 800, surplus: 300 });
+    expect(result.error).toMatch(/FAC-2026-0009/);
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("le contrôle du surplus charge l'origine dans la même société et exclut l'avoir examiné", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce({ id: INVOICE_ID, invoiceNumber: null, invoiceType: "AVOIR", totalTTC: -800, creditNoteForId: "orig-1" } as never)
+      .mockResolvedValueOnce({ invoiceNumber: "F", status: "PAYE", totalTTC: 800, payments: [{ amount: 800 }], creditNotes: [] } as never);
+    await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    const args = prismaMock.invoice.findFirst.mock.calls[1]![0] as { where: Record<string, unknown>; select: { creditNotes: { where: Record<string, unknown> } } };
+    expect(args.where).toEqual({ id: "orig-1", societyId: SOCIETY_ID });
+    expect(args.select.creditNotes.where.id).toEqual({ not: INVOICE_ID });
   });
 
   it("retourne une erreur si rôle insuffisant pour validateInvoice (lignes 463-464)", async () => {
