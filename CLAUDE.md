@@ -4,6 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Nom du projet :** `mygestia` — application SaaS de gestion locative multi-tenant.
 
+## Suivi de l’audit du 15 décembre 2026
+
+Les correctifs sont sur la branche locale `codex/correctifs-avoirs`. Avant une intégration, vérifier la présence des commits ou de leurs équivalents dans la branche cible. Cette note ne confirme ni leur déploiement ni une reprise des données historiques.
+
+- `2bcaec68` — Déduire les avoirs émis, même lettrés, du reste dû. Contrôler ce montant sur la fiche, dans les relances, les liens Stripe, les prélèvements SEPA et la ventilation bancaire. Préserver les décomptes de charges finalisés lors d’un recalcul.
+- `cba32826` — Enregistrer une seule fois le montant confirmé par GoCardless, contre-passer les rejets et distinguer les quittances par société, locataire, bail et période. Rétablir le 29 février en année bissextile pour les échéances personnalisées.
+- **Cas de référence** — Pour 1 000 € facturés, 300 € versés et 200 € d’avoir émis, le solde locataire est de 500 €. Une compensation intégrale par avoir ne justifie aucun envoi automatique du statut d’encaissement intégral à SUPER PDP.
+- **Avant la mise en production** — Tester en environnement de démonstration les confirmations partielles, les doublons, les rejets et les anciennes sessions Stripe. Contrôler séparément les règlements mixtes et les reversements nets des mandataires. Vérifier les paiements historiques GoCardless et les 32 écritures de quittances signalées le 14 décembre en lecture seule avant de décider d’une reprise. Vérifier que les scripts SQL de numérotation et de suivi des encaissements ont bien été appliqués.
+
+Les 1 405 tests ciblés sur 75 fichiers ont réussi au commit `cba32826` avec des services externes simulés. Le script de reprise des quittances a été testé sur des données fictives dans PostgreSQL en mémoire. Rejouer les tests sur la version intégrée.
+
 ## Environnement de développement
 
 **Plateforme cible : macOS.** Dev exclusivement sur macOS (Darwin) — l'historique du repo a démarré sur Windows mais le développement actuel se fait sur Mac.
