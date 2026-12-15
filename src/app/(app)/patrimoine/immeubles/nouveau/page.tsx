@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
+import { buildingPrefillFromAnalysis } from "@/lib/building-pdf-prefill";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import type { AiConfirmLine } from "@/components/ai-confirm-dialog";
@@ -43,9 +44,10 @@ type PdfAnalysisResult = {
   city?: string | null;
   postalCode?: string | null;
   buildingType?: string | null;
-  yearBuilt?: number | null;
-  totalArea?: number | null;
-  acquisitionPrice?: number | null;
+  // L'IA rend en principe des nombres, parfois du texte (« 350 000,00 € »).
+  yearBuilt?: number | string | null;
+  totalArea?: number | string | null;
+  acquisitionPrice?: number | string | null;
   acquisitionDate?: string | null;
   description?: string | null;
   lots?: ExtractedLot[];
@@ -165,43 +167,22 @@ export default function NouvelImmeubleePage() {
         return;
       }
 
-      // Pre-remplir le formulaire
+      // Préremplir le formulaire. Le prix d'acquisition est un champ contrôlé
+      // (il alimente le coût d'acquisition et la valeur vénale) : il passe par
+      // son état React — une écriture directe dans le DOM était effacée au rendu
+      // suivant et le prix lu dans l'acte n'était ni affiché ni enregistré.
+      const prefill = buildingPrefillFromAnalysis(data, BUILDING_TYPES.map((t) => t.value));
+      if (prefill.acquisitionPrice) setAcqPrice(prefill.acquisitionPrice);
       const form = formRef.current;
       if (form) {
-        const setValue = (name: string, value: string | number | null | undefined) => {
+        const uncontrolled = [
+          "name", "addressLine1", "addressLine2", "city", "postalCode", "buildingType",
+          "yearBuilt", "totalArea", "acquisitionDate", "description", "netBookValue",
+        ] as const;
+        for (const name of uncontrolled) {
+          const value = prefill[name];
           const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
-          if (el && value != null && value !== "") {
-            el.value = String(value);
-          }
-        };
-
-        setValue("name", data.name);
-        setValue("addressLine1", data.addressLine1);
-        setValue("addressLine2", data.addressLine2);
-        setValue("city", data.city);
-        setValue("postalCode", data.postalCode);
-        setValue("yearBuilt", data.yearBuilt);
-        setValue("totalArea", data.totalArea);
-        setValue("acquisitionPrice", data.acquisitionPrice);
-        setValue("description", data.description);
-
-        if (data.acquisitionDate) {
-          setValue("acquisitionDate", data.acquisitionDate);
-        }
-
-        // BuildingType
-        if (data.buildingType) {
-          const validTypes = BUILDING_TYPES.map((t) => t.value);
-          const matched = validTypes.find((v) => v === data.buildingType);
-          if (matched) {
-            setValue("buildingType", matched);
-          }
-        }
-
-        // Prix d'acquisition comme valeur comptable nette si pas d'autre info
-        if (data.acquisitionPrice) {
-          setValue("netBookValue", data.acquisitionPrice);
-          setValue("marketValue", data.acquisitionPrice);
+          if (el && value) el.value = value;
         }
       }
 
