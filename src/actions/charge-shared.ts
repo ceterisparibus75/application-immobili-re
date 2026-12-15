@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { addParisDays, toParisDay } from "@/lib/paris-date";
 import { computePeriodOccupancy, leaseOccupancyEnd, leaseOccupancyStart } from "@/lib/rent-period";
+import { ALLOCATION_KEY_TOLERANCE, allocationKeyTotal, distributeCents, lotsMissingFromKey, normalizedKeyShare } from "@/lib/charge-allocation";
 
 export const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
@@ -109,8 +110,7 @@ export function allocationRateForCategory(
   if ((category.allocationMethod === "PERSONNALISE" || category.allocationMethod === "COMPTEUR") && (category.allocationKeys?.length ?? 0) > 0) {
     const key = category.allocationKeys![0]!;
     const lotId = lease.lotId ?? lease.lot.id;
-    const entry = key.entries.find((e) => e.lotId === lotId);
-    return entry ? entry.percentage / 100 : 0;
+    return lotId ? normalizedKeyShare(key.entries, lotId) : 0;
   }
 
   if (category.allocationMethod === "SURFACE" && totals.totalSurface > 0) {
@@ -195,7 +195,7 @@ export type RegularizationCharge = ChargePeriodLike & {
   category: RegularizationCategory;
 };
 
-export type RegularizationLot = { id: string; area: number; commonShares?: number | null };
+export type RegularizationLot = { id: string; area: number; commonShares?: number | null; number?: string | null };
 
 export type RegularizationLease = {
   id: string;
@@ -261,8 +261,9 @@ export function lotAllocationRate(
 ): number {
   const keys = category.allocationKeys ?? [];
   if ((category.allocationMethod === "PERSONNALISE" || category.allocationMethod === "COMPTEUR") && keys.length > 0) {
-    const entry = keys[0]!.entries.find((e) => e.lotId === lot.id);
-    return entry ? entry.percentage / 100 : 0;
+    // Parts normalisées à 100 % (A95) : une clé à 50,2 % + 50,2 % ne répartit
+    // pas 100,4 % de la charge.
+    return normalizedKeyShare(keys[0]!.entries, lot.id);
   }
   const byShares = () => (totals.totalTantiemes > 0 ? (lot.commonShares ?? 0) / totals.totalTantiemes : null);
   const bySurface = () => (totals.totalSurface > 0 ? (lot.area ?? 0) / totals.totalSurface : null);
@@ -271,6 +272,43 @@ export function lotAllocationRate(
   if (category.allocationMethod === "SURFACE") return bySurface() ?? byCount();
   if (category.allocationMethod === "NB_LOTS") return byCount();
   return byShares() ?? bySurface() ?? byCount();
+}
+
+/**
+ * Avertissements sur les clés personnalisées (A95, A96 — 17/12/2026) : lots
+ * de l'immeuble absents de la clé (part nulle, typiquement un lot créé depuis)
+ * et somme différente de 100 % (clé historique, normalisée au calcul).
+ */
+export function allocationKeyWarnings(
+  categories: Array<Pick<RegularizationCategory, "name" | "nature" | "allocationMethod" | "allocationKeys">>,
+  buildingLots: RegularizationLot[]
+): string[] {
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  for (const category of categories) {
+    if (category.nature === "PROPRIETAIRE" || seen.has(category.name)) continue;
+    if (category.allocationMethod !== "PERSONNALISE" && category.allocationMethod !== "COMPTEUR") continue;
+    const key = category.allocationKeys?.[0];
+    if (!key) continue;
+    seen.add(category.name);
+    const missing = lotsMissingFromKey(key.entries, buildingLots.map((l) => l.id));
+    if (missing.length > 0) {
+      const labels = missing.map((id) => {
+        const number = buildingLots.find((l) => l.id === id)?.number;
+        return number ? `lot ${number}` : "un lot";
+      });
+      warnings.push(
+        `Clé de répartition « ${category.name} » : ${labels.join(", ")} ne figure${missing.length > 1 ? "nt" : ""} pas dans la clé et ne reçoi${missing.length > 1 ? "vent" : "t"} aucune part. Mettez la clé à jour.`
+      );
+    }
+    const total = allocationKeyTotal(key.entries);
+    if (Math.abs(total - 100) > ALLOCATION_KEY_TOLERANCE) {
+      warnings.push(
+        `Clé de répartition « ${category.name} » : la somme des parts fait ${total.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} % ; les parts ont été ramenées à 100 % pour le calcul. Corrigez la clé.`
+      );
+    }
+  }
+  return warnings;
 }
 
 /** Jours d'occupation d'un bail dans la période, ou null s'il n'y en a aucun. */
@@ -316,6 +354,8 @@ export function computeBuildingRegularization(input: {
     byCategory.set(key, group);
   }
 
+  warnings.push(...allocationKeyWarnings([...byCategory.values()].map((g) => g.category), buildingLots));
+
   const results: LeaseRegularizationResult[] = [];
   for (const lease of leases) {
     const occupancy = leaseOccupancyInPeriod(lease, periodStart, periodEnd);
@@ -344,7 +384,17 @@ export function computeBuildingRegularization(input: {
       }
       const allocationRate = leaseLots.reduce((s, lot) => s + lotAllocationRate(category, lot, totals), 0);
       const occupiedAmount = catCharges.reduce((s, c) => s + chargeAmountForPeriod(c, occupancy.start, occupancy.end), 0);
-      const tenantShare = occupiedAmount * recoverableRate * allocationRate;
+      // Répartition au centime entre TOUS les lots de l'immeuble (A95) : la
+      // somme des parts des lots égale la charge récupérable ; la part d'un bail
+      // est ensuite ramenée à ses jours d'occupation.
+      const lotAmounts = distributeCents(
+        totalAmount * recoverableRate,
+        buildingLots.map((lot) => lotAllocationRate(category, lot, totals))
+      );
+      const leaseLotIds = new Set(leaseLots.map((lot) => lot.id));
+      const leaseLotsAmount = buildingLots.reduce((s, lot, i) => s + (leaseLotIds.has(lot.id) ? (lotAmounts[i] ?? 0) : 0), 0);
+      const occupiedFraction = totalAmount !== 0 ? occupiedAmount / totalAmount : 0;
+      const tenantShare = leaseLotsAmount * occupiedFraction;
       totalTenantShare += tenantShare;
 
       categories.push({
@@ -457,21 +507,90 @@ export type CalledInvoiceLike = {
 };
 
 /**
- * Ligne de provision sur charges d'un appel de loyer. Les lignes générées
- * portent le libellé de la provision du bail suivi de « — <période> » (ou
- * « - <période> » pour le cron) ; à défaut, tout libellé mentionnant une
- * provision hors ligne de loyer.
+ * Ligne de provision sur charges d'un appel de loyer (A94, 17/12/2026).
+ *
+ * Aucune ligne de facture ne porte de marqueur structuré (type de ligne,
+ * provision d'origine) : la détection reconnaît donc toutes les formes
+ * produites par les générateurs de l'application, quel que soit le libellé
+ * de la provision (« Eau », « Charges locatives »…) :
+ *  - appel normal et proratisé (`buildRentCallLines`, aperçu, génération
+ *    unitaire et en masse, cron) : « <provision> — <période> » ou
+ *    « <provision> - <période> » ;
+ *  - facture de sortie (`buildExitInvoiceLines`) : « <provision> du
+ *    01/01/2024 au 15/03/2024 (prorata 75/91 j.) » ;
+ *  - relevé de gestion d'un mandataire : « Charges <lot> - <période> » ;
+ *  - avoir d'annulation : mêmes libellés, éventuellement préfixés « Avoir : ».
+ * Une ligne de régularisation (« Régularisation de charges 2024 — trop-perçu
+ * de provisions ») n'est jamais une provision appelée, ni une ligne de loyer.
  */
 export function isProvisionLine(label: string, provisionLabels: string[]): boolean {
-  // Les avoirs d'annulation reprennent les lignes préfixées « Avoir : ».
   const trimmed = label.trim().replace(/^avoir\s*:\s*/i, "");
-  for (const raw of provisionLabels) {
-    const known = raw.trim();
-    if (!known) continue;
-    if (trimmed === known || trimmed.startsWith(`${known} —`) || trimmed.startsWith(`${known} -`)) return true;
-  }
   const n = normalizeLabel(trimmed);
-  return !n.startsWith("loyer") && n.includes("provision");
+  if (n.startsWith("loyer") || n.startsWith("regularisation")) return false;
+  for (const raw of provisionLabels) {
+    const known = normalizeLabel(raw.trim());
+    if (!known) continue;
+    if (n === known) return true;
+    if (!n.startsWith(known)) continue;
+    const rest = n.slice(known.length);
+    // Séparateur de période (« — », « – », « - »), période de sortie (« du … »)
+    // ou mention entre parenthèses.
+    if (/^\s*[—–-](\s|$)/.test(rest) || /^\s+du\s+\d/.test(rest) || /^\s*\(/.test(rest)) return true;
+  }
+  return n.includes("provision") || /^charges(\s|$)/.test(n);
+}
+
+/**
+ * Filtre Prisma des factures dont les lignes de provision comptent comme
+ * « provisions appelées » sur une période : appels de loyer émis (hors
+ * brouillons et factures annulées) et avoirs qui les annulent. Partagé par
+ * la régularisation, le détail par locataire et le budget des charges.
+ */
+export function calledProvisionInvoicesWhere(societyId: string, leaseIds: string[], periodStart: Date, periodEnd: Date) {
+  return {
+    societyId,
+    leaseId: { in: leaseIds },
+    status: { notIn: ["BROUILLON" as const, "ANNULEE" as const] },
+    periodStart: { lte: periodEnd },
+    periodEnd: { gte: periodStart },
+    OR: [
+      { invoiceType: "APPEL_LOYER" as const },
+      { invoiceType: "AVOIR" as const, creditNoteFor: { invoiceType: "APPEL_LOYER" as const, status: { not: "ANNULEE" as const } } },
+    ],
+  };
+}
+
+/**
+ * Provisions HT appelées par bail sur la période (même règle que la
+ * régularisation : `calledProvisionInvoicesWhere` + `sumCalledProvisions`).
+ * Chaque bail n'est compté que sur sa période d'occupation dans l'exercice
+ * (A142) : un bail résilié dont la provision est restée active ne compte
+ * rien après sa sortie, même si un appel a été émis à tort.
+ */
+export async function fetchCalledProvisionsByLease(
+  societyId: string,
+  leases: Array<{ id: string; provisionLabels: string[]; occupancy: { start: Date; end: Date } }>,
+  periodStart: Date,
+  periodEnd: Date
+): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  if (leases.length === 0) return result;
+  const invoices = await prisma.invoice.findMany({
+    where: calledProvisionInvoicesWhere(societyId, leases.map((l) => l.id), periodStart, periodEnd),
+    select: { leaseId: true, periodStart: true, periodEnd: true, lines: { select: { label: true, totalHT: true } } },
+  });
+  for (const lease of leases) {
+    result.set(
+      lease.id,
+      sumCalledProvisions(
+        (invoices ?? []).filter((inv) => inv.leaseId === lease.id),
+        lease.provisionLabels,
+        lease.occupancy.start,
+        lease.occupancy.end
+      )
+    );
+  }
+  return result;
 }
 
 /**
@@ -623,17 +742,7 @@ export async function runBuildingRegularization(params: {
   // Provisions réellement appelées : appels de loyer émis (hors brouillons et
   // factures annulées) et avoirs qui les annulent.
   const invoices = await prisma.invoice.findMany({
-    where: {
-      societyId,
-      leaseId: { in: occupying.map((l) => l.id) },
-      status: { notIn: ["BROUILLON", "ANNULEE"] },
-      periodStart: { lte: periodEnd },
-      periodEnd: { gte: periodStart },
-      OR: [
-        { invoiceType: "APPEL_LOYER" },
-        { invoiceType: "AVOIR", creditNoteFor: { invoiceType: "APPEL_LOYER", status: { not: "ANNULEE" } } },
-      ],
-    },
+    where: calledProvisionInvoicesWhere(societyId, occupying.map((l) => l.id), periodStart, periodEnd),
     select: {
       leaseId: true,
       periodStart: true,

@@ -193,6 +193,14 @@ export default function LocatifPage() {
             <p>Générez des décomptes annuels par locataire, immeuble ou catégorie, utiles pour la régularisation annuelle des charges. Les périodes d'occupation partielles sont prises en compte quand un locataire entre ou sort en cours d'année.</p>
           </div>
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Clés de répartition</p>
+            <p>Une clé personnalisée attribue une part en pourcentage à chaque lot de l'immeuble. La somme des parts doit faire exactement 100 % : le formulaire affiche la somme et l'écart, et le bouton <strong>Normaliser</strong> ramène les parts à 100 %. Un lot ajouté à l'immeuble après l'enregistrement de la clé apparaît à 0 % avec la mention « Nouveau lot : à répartir », et la régularisation signale toute clé qui ne couvre pas tous les lots. Chaque charge est répartie au centime près : la somme des parts des lots est égale à la charge.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Budget et détail par locataire</p>
+            <p>Le budget des charges et le détail par locataire affichent les <strong>provisions appelées</strong> : les montants du décompte finalisé de l'année quand il existe, sinon les provisions figurant sur les appels de loyer émis (dernière échéance de sortie comprise), sur la seule période d'occupation du bail. Un bail résilié ne compte plus de provisions après sa sortie, même si sa provision est restée active.</p>
+          </div>
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Preuve d'envoi</p>
             <p>L'envoi d'un décompte annuel par email crée une preuve avec statut de livraison, empreinte du PDF joint et attestation exportable depuis <strong>Documents et réglages › Preuves d'envoi</strong>.</p>
           </div>
@@ -270,7 +278,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment faire la régularisation annuelle des charges ?</p>
-            <p>Comparez le total des provisions versées par le locataire au total réel des charges récupérables de l'année. Si le locataire n'a occupé le lot qu'une partie de l'exercice, le calcul et le compte rendu annuel tiennent compte de sa période d'occupation. Créez ensuite une facture de régularisation ou un avoir selon le solde.</p>
+            <p>Comparez le total des provisions appelées auprès du locataire (appels de loyer émis, dernière échéance de sortie comprise, avoirs déduits) au total réel des charges récupérables de l'année. Si le locataire n'a occupé le lot qu'une partie de l'exercice, le calcul et le compte rendu annuel tiennent compte de sa période d'occupation. Créez ensuite une facture de régularisation ou un avoir selon le solde : un seul document est créé par régularisation, même en cas de double clic ou de demande simultanée, et la seconde demande ouvre le document existant.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment prouver l'envoi du décompte annuel ?</p>
