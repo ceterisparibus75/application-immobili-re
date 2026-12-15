@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { normalizeLabel } from "@/lib/normalize-label";
 import { env } from "@/lib/env";
+import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
 
 import { syncSimpleBankJournalEntryCounterpart } from "@/actions/cashflow-shared";
 import {
@@ -264,9 +265,9 @@ export async function aiSuggestCategories(
     const aiQuotaError = await consumeAiQuota(societyId);
     if (aiQuotaError) return { success: false, error: aiQuotaError };
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
-    const client = new Anthropic({ apiKey });
+    const client = new Anthropic({ apiKey, maxRetries: 0 /* essais : withRetry */ });
 
-    const message = await client.messages.create({
+    const message = await withRetry(() => client.messages.create({
       model: "claude-sonnet-4-20250514",
       max_tokens: 2048,
       messages: [
@@ -307,7 +308,7 @@ Règles :
 - Dépôts de garantie reçus → "depot_garantie"`,
         },
       ],
-    });
+    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
 
     const text = message.content[0].type === "text" ? message.content[0].text : "";
     const jsonMatch = text.match(/\[[\s\S]*\]/);

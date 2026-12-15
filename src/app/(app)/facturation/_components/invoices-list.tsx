@@ -31,6 +31,7 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import type { InvoiceStatus, InvoiceType, TenantEntityType } from "@/generated/prisma/client";
 import { INVOICE_STATUS_LABELS, INVOICE_STATUS_VARIANTS } from "@/lib/labels/invoice-status";
 import { INVOICE_TYPE_LABELS } from "@/lib/lists/invoice-list";
+import { fetchWithRateLimitRetry } from "@/lib/fetch-rate-limit-retry";
 
 type InvoiceItem = {
   id: string;
@@ -519,15 +520,18 @@ export function InvoicesList({
 
     for (const id of ids) {
       try {
-        const response = await fetch(`/api/invoices/${id}/send-email`, { method: "POST" });
+        // Un appel par facture (chacun génère le PDF et l'envoie, jusqu'à 60 s) : sur 429
+        // du limiteur, attente puis nouvel essai au lieu d'un échec de la facture.
+        const response = await fetchWithRateLimitRetry(`/api/invoices/${id}/send-email`, { method: "POST" });
         if (response.ok) {
           ok++;
           setLocalSentIds((prev) => new Set([...prev, id]));
           setFetchedStatuses((prev) => ({ ...prev, [id]: { status: "sent", label: "Envoyé" } }));
         } else {
-          const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
+          const body = await response.json().catch(() => ({})) as { error?: string | { message?: string } };
           const invoice = invoices.find((item) => item.id === id);
-          const msg = body?.error?.message ?? `Erreur HTTP ${response.status}`;
+          // Le plafond quotidien de courriels renvoie { error: "<message>" } (chaîne).
+          const msg = (typeof body?.error === "string" ? body.error : body?.error?.message) ?? `Erreur HTTP ${response.status}`;
           errors.push(`${invoice?.invoiceNumber ?? id} : ${msg}`);
         }
       } catch (err) {
@@ -551,23 +555,13 @@ export function InvoicesList({
       const zip = new JSZipModule.default();
       const errors: string[] = [];
 
-      // Rate limit backend : 10 req/10s. On reste conservateur avec 2 en parallèle
-      // + petit délai entre batches. Sur 429, on retente avec backoff exponentiel
-      // pour éviter les échecs partiels sur les gros téléchargements.
+      // Deux PDF en parallèle (génération lourde côté serveur) ; sur 429 du limiteur,
+      // attente indiquée par Retry-After puis nouvel essai (fetchWithRateLimitRetry).
       const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-      const fetchOneWithRetry = async (invoice: InvoiceItem, attempt = 0): Promise<void> => {
+      const fetchOneWithRetry = async (invoice: InvoiceItem): Promise<void> => {
         try {
-          const response = await fetch(`/api/invoices/${invoice.id}/pdf`);
-          if (response.status === 429 && attempt < 4) {
-            // Respecter Retry-After si présent, sinon backoff 1s, 2s, 4s, 8s
-            const retryHeader = response.headers.get("retry-after");
-            const retryMs = retryHeader
-              ? Math.max(1000, parseInt(retryHeader, 10) * 1000)
-              : 1000 * Math.pow(2, attempt);
-            await sleep(retryMs);
-            return fetchOneWithRetry(invoice, attempt + 1);
-          }
+          const response = await fetchWithRateLimitRetry(`/api/invoices/${invoice.id}/pdf`);
           if (!response.ok) {
             errors.push(`${invoice.invoiceNumber ?? invoice.id} : HTTP ${response.status}`);
             return;
@@ -586,7 +580,7 @@ export function InvoicesList({
       };
 
       const batchSize = 2;
-      const interBatchDelayMs = 400;
+      const interBatchDelayMs = 200;
       for (let i = 0; i < selectedInvoices.length; i += batchSize) {
         await Promise.all(selectedInvoices.slice(i, i + batchSize).map((inv) => fetchOneWithRetry(inv)));
         if (i + batchSize < selectedInvoices.length) {

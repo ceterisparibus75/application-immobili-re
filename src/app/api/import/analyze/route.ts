@@ -3,6 +3,7 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createClient } from "@supabase/supabase-js";
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "@/lib/env";
+import { routeRetryOptions, withRetry } from "@/lib/retryable";
 import { isAllowedTemporaryPath } from "@/lib/storage-paths";
 import { aiQuotaResponse } from "@/lib/ai-quota";
 
@@ -128,11 +129,11 @@ export async function POST(req: NextRequest) {
     const pdfBase64 = fileBuffer.toString("base64");
 
     // Analyse via Claude
-    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 
     const aiQuota = await aiQuotaResponse(context.societyId);
     if (aiQuota) return aiQuota;
-    const message = await anthropic.messages.create({
+    const message = await withRetry(() => anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 4096,
       messages: [
@@ -147,7 +148,7 @@ export async function POST(req: NextRequest) {
           ],
         },
       ],
-    });
+    }), routeRetryOptions(maxDuration));
 
     const rawText = message.content[0].type === "text" ? message.content[0].text : "";
 

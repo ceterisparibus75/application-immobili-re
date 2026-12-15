@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_GROUPS } from "@/lib/document-categories";
 import { updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
+import { addDocumentToDataroom, addDocumentsToDataroom } from "@/actions/dataroom";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { AiBadge } from "./ai-badge";
 import { DocumentChat } from "./document-chat";
@@ -676,11 +678,11 @@ function DataroomPickerDialog({ open, onOpenChange, document, societyId, dataroo
   const handleAdd = async () => {
     if (!selected) return;
     setSaving(true);
-    await fetch(`/api/datarooms/${selected}/documents`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ documentId: document.id, societyId }),
-    });
+    // L'ancien appel visait /api/datarooms/<id>/documents, route inexistante (404 ignoré).
+    const res = await addDocumentToDataroom(societyId, selected, document.id);
     setSaving(false);
+    if (!res.success) { toast.error(res.error ?? "Erreur lors de l'ajout"); return; }
+    toast.success("Document ajouté à la dataroom");
     onOpenChange(false); onAdded();
   };
 
@@ -718,13 +720,13 @@ function BulkDataroomPickerDialog({ open, onOpenChange, docIds, societyId, datar
   const handleAdd = async () => {
     if (!selected) return;
     setSaving(true);
-    await Promise.all(docIds.map(docId =>
-      fetch(`/api/datarooms/${selected}/documents`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentId: docId, societyId }),
-      })
-    ));
-    setSaving(false); onOpenChange(false); onAdded();
+    // Un seul appel pour toute la sélection (avant : un appel par document, vers une route inexistante).
+    const res = await addDocumentsToDataroom(societyId, selected, docIds);
+    setSaving(false);
+    if (!res.success) { toast.error(res.error ?? "Erreur lors de l'ajout"); return; }
+    const added = res.data?.added ?? 0;
+    toast.success(added === 0 ? "Documents déjà présents dans la dataroom" : `${added} document${added > 1 ? "s" : ""} ajouté${added > 1 ? "s" : ""} à la dataroom`);
+    onOpenChange(false); onAdded();
   };
 
   return (

@@ -1,5 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { computeRetryDelay, isDefinitiveError, isRetryableError, MAX_RETRIES, retryAfterMs, withRetry } from "./retryable";
+import {
+  computeRetryDelay,
+  isDefinitiveError,
+  isRetryableError,
+  MAX_RETRIES,
+  openStreamWithRetry,
+  retryAfterMs,
+  routeRetryOptions,
+  withRetry,
+} from "./retryable";
 
 // baseDelayMs: 1, maxDelayMs: 1 → délais d'1ms max, pas besoin de fausse horloge
 const FAST = { retries: 2, baseDelayMs: 1, maxDelayMs: 1 };
@@ -185,5 +194,87 @@ describe("withRetry", () => {
       expect(calls()).toBe(2);
       expect(waits).toEqual([2_000]);
     });
+  });
+});
+
+describe("withRetry — durée maximale de la route (maxElapsedMs)", () => {
+  it("aucun nouvel essai lancé quand le temps écoulé dépasserait le plafond", async () => {
+    let clock = 0;
+    let calls = 0;
+    const fn = async () => {
+      calls++;
+      clock += 20_000; // chaque appel échoue après 20 s
+      throw Object.assign(new Error("Overloaded"), { status: 529 });
+    };
+    await expect(
+      withRetry(fn, { retries: 3, baseDelayMs: 1, maxDelayMs: 1, maxElapsedMs: 30_000, now: () => clock, sleep: async () => {} })
+    ).rejects.toThrow("Overloaded");
+    // 1er échec à 20 s : un essai (20 s < 30 s) ; 2e échec à 40 s : arrêt.
+    expect(calls).toBe(2);
+  });
+
+  it("sans plafond de durée : comportement inchangé", async () => {
+    let calls = 0;
+    const fn = async () => {
+      calls++;
+      if (calls < 3) throw Object.assign(new Error("Overloaded"), { status: 529 });
+      return "ok";
+    };
+    expect(await withRetry(fn, { ...FAST, retries: 3 })).toBe("ok");
+    expect(calls).toBe(3);
+  });
+});
+
+describe("routeRetryOptions", () => {
+  it("route de 60 s : nouveaux essais jusqu'à 30 s, attente cumulée 15 s", () => {
+    expect(routeRetryOptions(60)).toEqual({ maxElapsedMs: 30_000, maxTotalDelayMs: 15_000 });
+  });
+
+  it("route de 300 s : attente cumulée plafonnée à 30 s", () => {
+    expect(routeRetryOptions(300)).toEqual({ maxElapsedMs: 150_000, maxTotalDelayMs: 30_000 });
+  });
+});
+
+describe("openStreamWithRetry", () => {
+  it("réessaie l'ouverture du flux sur une surcharge, puis rend le flux ouvert", async () => {
+    let opened = 0;
+    const open = () => {
+      opened++;
+      const attempt = opened;
+      return {
+        attempt,
+        withResponse: async () => {
+          if (attempt === 1) throw Object.assign(new Error("Overloaded"), { status: 529 });
+          return {};
+        },
+      };
+    };
+    const stream = await openStreamWithRetry(open, FAST);
+    expect(opened).toBe(2);
+    expect(stream.attempt).toBe(2);
+  });
+
+  it("erreur définitive à l'ouverture : un seul essai", async () => {
+    let opened = 0;
+    const open = () => {
+      opened++;
+      return { withResponse: async () => { throw Object.assign(new Error("bad request"), { status: 400 }); } };
+    };
+    await expect(openStreamWithRetry(open, FAST)).rejects.toThrow("bad request");
+    expect(opened).toBe(1);
+  });
+
+  it("la lecture du flux n'est jamais relancée", async () => {
+    let opened = 0;
+    const open = () => {
+      opened++;
+      return {
+        withResponse: async () => ({}),
+        finalMessage: async () => { throw Object.assign(new Error("Overloaded"), { status: 529 }); },
+      };
+    };
+    const stream = await openStreamWithRetry(open, FAST);
+    await expect(stream.finalMessage()).rejects.toThrow("Overloaded");
+    expect(opened).toBe(1);
   });
 });
