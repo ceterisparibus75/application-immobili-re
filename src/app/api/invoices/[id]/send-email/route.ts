@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePdf } from "@/lib/invoice-pdf";
+import { tenantSiren } from "@/lib/einvoicing-data";
 import { createClient } from "@supabase/supabase-js";
 import { createAuditLog } from "@/lib/audit";
 import { sendInvoiceEmail, sendReceiptEmail } from "@/lib/email";
@@ -57,7 +58,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         tenant: true,
         lines: true,
         payments: { orderBy: { paidAt: "asc" } },
-        creditNoteFor: { select: { invoiceNumber: true } },
+        creditNoteFor: { select: { invoiceNumber: true, issueDate: true } },
         lease: { select: { id: true, leaseType: true, lot: { select: { id: true, number: true, building: { select: { name: true, addressLine1: true } } } } } },
       },
     });
@@ -191,6 +192,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         name: tenantName,
         address: tenantAddress ?? null,
         email: to,
+        siren: tenantSiren(invoice.tenant),
       },
       lotLabel: null,
       lines: invoice.lines.map((l) => ({
@@ -206,6 +208,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         amount: p.amount,
       })),
       creditNoteForNumber: invoice.creditNoteFor?.invoiceNumber ?? null,
+      creditNoteForDate: invoice.creditNoteFor?.issueDate.toISOString() ?? null,
       note: invoice.note ?? null,
     };
 
