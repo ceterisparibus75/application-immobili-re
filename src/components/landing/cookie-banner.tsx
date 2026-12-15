@@ -70,12 +70,15 @@ export function CookieBanner() {
             <Cookie className="h-4 w-4 text-primary" />
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground leading-snug sm:leading-relaxed">
+            {/* Ce qu'« Accepter » charge réellement (ConsentAnalytics, ZendeskWidget) : messagerie Zendesk
+                (cookie et stockage local) et mesure d'audience Vercel sans cookie — détail en section 6
+                de la politique de confidentialité, à tenir à jour avec ce texte. */}
             <span className="sm:hidden">
-              Cookies de mesure d&apos;audience uniquement, aucun suivi publicitaire sans votre accord.{" "}
+              Messagerie d&apos;assistance (cookies) et mesure d&apos;audience anonyme, seulement avec votre accord.{" "}
             </span>
             <span className="hidden sm:inline">
-              Nous utilisons des cookies analytiques pour améliorer votre expérience et mesurer la performance de notre site.
-              Aucun suivi publicitaire tiers sans votre accord.{" "}
+              Avec votre accord, nous chargeons la messagerie d&apos;assistance Zendesk, qui dépose ses propres cookies,
+              et une mesure d&apos;audience anonyme sans cookie. Aucun cookie publicitaire.{" "}
             </span>
             <a href="/politique-confidentialite" className="underline hover:text-foreground transition-colors">
               En savoir plus

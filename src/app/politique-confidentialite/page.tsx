@@ -23,16 +23,37 @@ export default function PolitiqueConfidentialitePage() {
           <section><h2 className="text-xl font-semibold mb-4">3. Durées de conservation</h2><ul className="list-disc pl-6 space-y-2 text-muted-foreground"><li>Locataire actif : durée de la relation</li><li>Locataire archivé : 5 ans après fin de bail</li><li>Documents identité : 3 ans après fin de relation</li><li>Données bancaires : 10 ans (obligation légale)</li><li>Logs audit : 1 an</li></ul></section>
           <section><h2 className="text-xl font-semibold mb-4">4. Vos droits (RGPD)</h2><ul className="list-disc pl-6 space-y-2 text-muted-foreground"><li><strong className="text-foreground">Accès</strong> : obtenir une copie de vos données</li><li><strong className="text-foreground">Rectification</strong> : corriger des données inexactes</li><li><strong className="text-foreground">Effacement</strong> : demander la suppression</li><li><strong className="text-foreground">Portabilité</strong> : recevoir vos données</li><li><strong className="text-foreground">Opposition</strong> : vous opposer à certains traitements</li></ul><p className="text-muted-foreground mt-3">Exercez vos droits à <strong className="text-foreground">contact@mygestia.immo</strong>. Réclamations possibles auprès de la CNIL (cnil.fr).</p></section>
           <section><h2 className="text-xl font-semibold mb-4">5. Sécurité</h2><p className="text-muted-foreground">Chiffrement AES-256-GCM, bcrypt + JWT, 2FA disponible, logs audit, RBAC.</p></section>
-          <section><h2 className="text-xl font-semibold mb-4">6. Cookies</h2><p className="text-muted-foreground">Cookies fonctionnels strictement nécessaires : next-auth.session-token (session 24h), active-society-id (société active). Aucun cookie publicitaire ou tracking tiers.</p></section>
+          <section>
+            <h2 className="text-xl font-semibold mb-4">6. Cookies et traceurs</h2>
+            <div className="space-y-3 text-muted-foreground">
+              <p>Le site et l&apos;application n&apos;utilisent que les cookies et traceurs listés ci-dessous. Aucun cookie publicitaire.</p>
+              <p><strong className="text-foreground">Strictement nécessaires</strong> (déposés sans consentement, indispensables au service) :</p>
+              <ul className="list-disc pl-6 space-y-2">
+                <li><strong className="text-foreground">__Host-authjs.csrf-token</strong> : protection contre la falsification de requêtes lors de la connexion ; supprimé à la fermeture du navigateur.</li>
+                <li><strong className="text-foreground">__Secure-authjs.callback-url</strong> : page à rouvrir après la connexion ; supprimé à la fermeture du navigateur.</li>
+                <li><strong className="text-foreground">__Secure-authjs.session-token</strong> : session de l&apos;application après connexion ; 24 heures.</li>
+                <li><strong className="text-foreground">portal-token</strong> : session de l&apos;espace locataire ; 24 heures.</li>
+                <li><strong className="text-foreground">active-society-id</strong> : société active choisie dans l&apos;application ; 12 mois.</li>
+                <li><strong className="text-foreground">stripe-connect-nonce</strong> : vérification du retour lors du raccordement d&apos;un compte Stripe ; 10 minutes.</li>
+                <li>Stockage local du navigateur : <strong className="text-foreground">cookie-consent</strong> (votre choix au bandeau de cookies) et <strong className="text-foreground">cookie-visitor-id</strong> (identifiant aléatoire joint à l&apos;enregistrement de ce choix, qui en garde la preuve), conservés jusqu&apos;à ce que vous effaciez les données du site ; <strong className="text-foreground">theme</strong> (thème clair ou sombre) ; brouillons de formulaires de l&apos;application (30 jours, sans données bancaires ni mots de passe).</li>
+              </ul>
+              <p><strong className="text-foreground">Soumis à votre consentement</strong> (chargés seulement après « Accepter » sur le bandeau de cookies) :</p>
+              <ul className="list-disc pl-6 space-y-2">
+                <li><strong className="text-foreground">Messagerie d&apos;assistance Zendesk</strong> : dépose le cookie <strong className="text-foreground">AWSALBCORS</strong> (domaine zopim.com, répartition de charge du service, 7 jours) et des éléments de stockage local (<strong className="text-foreground">ZD-suid</strong>, <strong className="text-foreground">ZD-buid</strong>, <strong className="text-foreground">ZD-store</strong>, <strong className="text-foreground">__zlcstore</strong>) qui conservent la conversation.</li>
+                <li><strong className="text-foreground">Mesure d&apos;audience et de performance</strong> (Vercel Web Analytics et Speed Insights) : statistiques agrégées, sans cookie ni identifiant conservé sur votre appareil.</li>
+              </ul>
+              <p>Si vous refusez, aucun de ces outils n&apos;est chargé. Pour revenir sur votre choix, effacez les données du site dans votre navigateur : le bandeau s&apos;affiche de nouveau.</p>
+            </div>
+          </section>
 
           <section>
             <h2 className="text-xl font-semibold mb-4">7. Traitements liés à l&apos;intelligence artificielle</h2>
             <div className="space-y-3 text-muted-foreground">
               <p>
-                Le Service proposé des fonctionnalités optionnelles d&apos;intelligence artificielle, réservées au plan Enterprise. Ces fonctionnalités incluent l&apos;analyse automatique de documents, la génération assistée de courriers, la prédiction de paiements et l&apos;évaluation patrimoniale.
+                Le Service propose des fonctionnalités optionnelles d&apos;intelligence artificielle, réservées au plan Enterprise. Ces fonctionnalités incluent l&apos;analyse automatique de documents, la génération assistée de courriers, la prédiction de paiements et l&apos;évaluation patrimoniale.
               </p>
               <p><strong className="text-foreground">Sous-traitant IA :</strong> ces traitements sont réalisés via l&apos;API Claude d&apos;Anthropic, PBC (San Francisco, CA, États-Unis). Les transferts vers les États-Unis sont encadrés par des clauses contractuelles types (CCT) conformément à l&apos;article 46 du RGPD.</p>
-              <p><strong className="text-foreground">Données transmises :</strong> seules les données strictement nécessaires au traitement demande sont envoyées à l&apos;API Anthropic (principe de minimisation des données). Selon la fonctionnalité, cela peut inclure : le contenu textuel des documents à analyser, les informations de bail et de paiement pour les prédictions, les données patrimoniales pour les évaluations.</p>
+              <p><strong className="text-foreground">Données transmises :</strong> seules les données strictement nécessaires au traitement demandé sont envoyées à l&apos;API Anthropic (principe de minimisation des données). Selon la fonctionnalité, cela peut inclure : le contenu textuel des documents à analyser, les informations de bail et de paiement pour les prédictions, les données patrimoniales pour les évaluations.</p>
               <p><strong className="text-foreground">Pas d&apos;entraînement sur vos données :</strong> conformément aux conditions d&apos;utilisation commerciales d&apos;Anthropic, les données transmises via l&apos;API ne sont <strong>pas utilisées pour entraîner les modèles d&apos;IA</strong>.</p>
               <p><strong className="text-foreground">Conservation :</strong> les conversations et requêtes IA ne sont pas conservées côté serveur après le traitement. Aucun historique de conversation IA n&apos;est persiste dans notre base de données. Les résultats de l&apos;analyse (résumé, tags, catégorie) sont stockés en base de données, mais pas les échanges avec l&apos;API IA.</p>
               <p><strong className="text-foreground">Caractère facultatif :</strong> l&apos;utilisation des fonctionnalités IA est entièrement facultative. Elles ne sont accessibles que sur le plan Enterprise et peuvent être désactivées à tout moment sans impact sur les autres fonctionnalités du Service.</p>
