@@ -2,6 +2,7 @@ import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/render
 import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
 import { shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
+import { buildInvoiceLegalMentions } from "@/lib/invoice-legal-mentions";
 
 export type InvoicePdfData = {
   invoiceNumber: string; invoiceType: string; issueDate: string; dueDate: string;
@@ -17,11 +18,16 @@ export type InvoicePdfData = {
     signatoryName?: string | null; logoSignedUrl?: string | null;
     iban?: string | null; bic?: string | null; email?: string | null;
   } | null;
-  tenant: { name: string; address?: string | null; email?: string | null };
+  /** siren : SIREN du client (art. 242 nonies A ann. II CGI), imprimé s'il est connu. */
+  tenant: { name: string; address?: string | null; email?: string | null; siren?: string | null };
   lotLabel?: string | null;
   lines: Array<{ label: string; lotNumber?: string | null; totalHT: number; vatRate: number; totalTTC: number }>;
   payments: Array<{ paidAt: string; method?: string | null; amount: number }>;
   creditNoteForNumber?: string | null;
+  /** Date d'émission (ISO) de la facture d'origine d'un avoir. */
+  creditNoteForDate?: string | null;
+  /** Option pour la TVA sur les débits — aucune donnée en base : jamais renseignée à ce jour. */
+  vatOnDebits?: boolean | null;
   note?: string | null;
   /** Type du bail (LeaseType) : conditionne les mentions de pénalités de retard. */
   leaseType?: string | null;
@@ -116,6 +122,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
   // Un avoir se SOUSTRAIT du solde du compte locataire, il ne s'y ajoute pas.
   // On force le signe à partir d'isAvoir — la BDD stocke parfois totalTTC
   // positif pour les avoirs (cf. getCreditNoteAmount).
+  const mentions = buildInvoiceLegalMentions(data);
   const signedTotal = data.isAvoir ? -Math.abs(data.totalTTC) : data.totalTTC;
   const totalToPay = data.previousBalance + signedTotal;
 
@@ -172,16 +179,19 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
               ? <TenantAddress address={data.tenant.address} />
               : <Text style={{ fontSize: 8, color: "#9ca3af" }}>{data.tenant.email ?? "Adresse non renseignée"}</Text>
             }
+            {mentions.buyerSiren ? <Text style={{ fontSize: 8, color: GRAY, marginTop: 2 }}>SIREN : {mentions.buyerSiren}</Text> : null}
           </View>
         </View>
 
         <Text style={s.title}>{typeTitle(data.invoiceType, data.isAvoir)}</Text>
-        <Text style={s.infoRow}>Facture n° {data.invoiceNumber}   Émise le : {fmtDate(data.issueDate)}</Text>
+        <Text style={s.infoRow}>{data.isAvoir ? "Avoir" : "Facture"} n° {data.invoiceNumber}   Émise le : {fmtDate(data.issueDate)}</Text>
         <Text style={s.infoRow}>{"Date d'échéance : "}{fmtDate(data.dueDate)}</Text>
         {data.periodStart && data.periodEnd
           ? <Text style={s.infoRow}>Période du {fmtDate(data.periodStart)} au {fmtDate(data.periodEnd)}.</Text>
           : null}
-        {data.creditNoteForNumber ? <Text style={[s.infoRow, { color: GRAY }]}>Avoir pour facture {data.creditNoteForNumber}</Text> : null}
+        {mentions.originInvoice ? <Text style={s.infoRow}>{mentions.originInvoice}</Text> : null}
+        {mentions.operationCategory ? <Text style={s.infoRow}>{"Catégorie de l'opération : "}{mentions.operationCategory.toLowerCase()}</Text> : null}
+        {mentions.vatOnDebits ? <Text style={s.infoRow}>{mentions.vatOnDebits}</Text> : null}
         {data.lotLabel ? <Text style={[s.infoRow, { marginTop: 2 }]}>Lot(s) : {data.lotLabel}</Text> : null}
 
         <View style={{ marginTop: 10, marginBottom: 4 }}>
@@ -246,6 +256,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
 
         <View style={s.legal}>
           {soc?.vatRegime === "FRANCHISE" ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>TVA non applicable - art. 293 B du CGI</Text> : null}
+          {mentions.exemption ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>{mentions.exemption}</Text> : null}
           {shouldPrintLatePaymentPenalties(data) ? <Text>{"Pas d'escompte pour règlement anticipé. En cas de retard de paiement, une pénalité égale à 3 fois le taux intérêt légal sera exigible (Article L 441-10, alinéa 12 du Code de Commerce). Pour tout professionnel, en sus des indemnités de retard, toute somme, y compris l'acompte, non payée à sa date d'exigibilité produira de plein droit le paiement d'une indemnité forfaitaire de 40 euros due au titre des frais de recouvrement (Art. 441-6, I al. 12 du code de commerce et D. 441-5 ibidem)."}</Text> : null}
           {soc?.legalMentions ? <Text style={{ marginTop: 3 }}>{soc.legalMentions}</Text> : null}
         </View>

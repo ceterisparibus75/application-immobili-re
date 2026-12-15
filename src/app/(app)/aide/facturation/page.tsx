@@ -68,6 +68,7 @@ export default function FacturationPage() {
         </HelpStep>
         <HelpStep number={3} title="Envoyez par email">
           <p>Depuis <strong>À traiter</strong>, utilisez la section <strong>Factures à envoyer</strong> pour transmettre les factures validées en masse. Un PDF est généré automatiquement avec votre logo, les coordonnées bancaires et le détail des lignes.</p>
+          <p>Les factures et avoirs portent les mentions de la réforme de la facturation électronique : SIREN du locataire s'il est renseigné, catégorie de l'opération (prestations de services), motif d'exonération des loyers sans TVA selon le bail (par exemple « article 261 D 2° du CGI » pour des locaux nus) et, sur un avoir, le numéro et la date de la facture d'origine. Les quittances n'en portent pas.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
