@@ -5,6 +5,8 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
+import { DataroomStatusBadge, StatusBadge } from "@/components/ui/status-badge";
+import { DATAROOM_QUESTION_STATUS_LABELS, DATAROOM_QUESTION_STATUS_TONES } from "@/lib/labels/dataroom-status";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -135,15 +137,6 @@ type AllDoc = {
   [key: string]: unknown;
 };
 
-function StatusBadge({ status }: { status: string }) {
-  const config: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
-    BROUILLON: { label: "Brouillon", variant: "secondary" },
-    ACTIF: { label: "Actif", variant: "default" },
-    ARCHIVE: { label: "Archivé", variant: "outline" },
-  };
-  const c = config[status] ?? { label: status, variant: "outline" };
-  return <Badge variant={c.variant}>{c.label}</Badge>;
-}
 
 function readGroups(value: unknown, templateKey: string | null): DataroomGroupPreset[] {
   if (Array.isArray(value)) return value as DataroomGroupPreset[];
@@ -438,7 +431,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight truncate">{dataroom.name}</h1>
-            <StatusBadge status={dataroom.status} />
+            <DataroomStatusBadge status={dataroom.status} />
           </div>
           {dataroom.description && <p className="text-sm text-muted-foreground mt-1">{dataroom.description}</p>}
         </div>
@@ -979,7 +972,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="mb-2 flex items-center gap-2">
-                        <Badge variant={item.status === "REPONDUE" ? "default" : "secondary"}>{item.status === "REPONDUE" ? "Répondue" : item.status === "CLOTUREE" ? "Clôturée" : "Ouverte"}</Badge>
+                        <StatusBadge tone={DATAROOM_QUESTION_STATUS_TONES[item.status]}>{DATAROOM_QUESTION_STATUS_LABELS[item.status]}</StatusBadge>
                         <Badge variant="outline">{item.category}</Badge>
                       </div>
                       <p className="font-medium">{item.question}</p>

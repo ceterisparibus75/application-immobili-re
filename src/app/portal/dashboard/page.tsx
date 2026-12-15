@@ -84,7 +84,7 @@ export default async function PortalDashboardPage() {
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
           Bonjour, {tenantName}
         </h1>
-        <p className="text-white/70 mt-1">
+        <p className="text-white/80 mt-1">
           Bienvenue dans votre espace locataire — consultez vos documents et suivez vos démarches.
         </p>
         <div className="flex flex-wrap gap-3 mt-4">

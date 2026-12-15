@@ -94,7 +94,7 @@ export function ProprietaireSetupForm({
         <div className="text-center space-y-2">
           <div className="flex justify-center">
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary shadow-lg">
-              <User className="h-8 w-8 text-white" />
+              <User className="h-8 w-8 text-primary-foreground" />
             </div>
           </div>
           <h1 className="text-2xl font-bold tracking-tight">Votre profil propriétaire</h1>

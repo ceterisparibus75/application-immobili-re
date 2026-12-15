@@ -1,5 +1,6 @@
 import { getTicketById } from "@/actions/ticket";
 import { Badge } from "@/components/ui/badge";
+import { TicketStatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -14,22 +15,6 @@ import { headers } from "next/headers";
 import { TicketActions } from "./_components/ticket-actions";
 import { TicketReplyForm } from "./_components/ticket-reply-form";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const STATUS_LABELS: Record<string, string> = {
-  OUVERT: "Ouvert",
-  EN_COURS: "En cours",
-  EN_ATTENTE: "En attente",
-  RESOLU: "Résolu",
-  FERME: "Ferme",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  OUVERT: "destructive",
-  EN_COURS: "default",
-  EN_ATTENTE: "secondary",
-  RESOLU: "outline",
-  FERME: "secondary",
-};
 
 const CATEGORY_LABELS: Record<string, string> = {
   MAINTENANCE: "Maintenance",
@@ -76,9 +61,7 @@ export default async function TicketDetailPage({
               <span className="text-sm font-mono text-muted-foreground">
                 {ticket.ticketNumber}
               </span>
-              <Badge variant={STATUS_VARIANTS[ticket.status] ?? "default"}>
-                {STATUS_LABELS[ticket.status] ?? ticket.status}
-              </Badge>
+              <TicketStatusBadge status={ticket.status} />
               <Badge variant="outline">
                 {CATEGORY_LABELS[ticket.category] ?? ticket.category}
               </Badge>

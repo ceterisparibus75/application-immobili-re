@@ -29,20 +29,8 @@ export const TICKET_CATEGORY_LABELS: Record<string, string> = {
   AUTRE: "Autre",
 };
 
-export const TICKET_PRIORITY_LABELS: Record<string, string> = {
-  BASSE: "Basse",
-  NORMALE: "Normale",
-  HAUTE: "Haute",
-  URGENTE: "Urgente",
-};
-
-export const TICKET_STATUS_LABELS: Record<string, string> = {
-  OUVERT: "Ouvert",
-  EN_COURS: "En cours",
-  EN_ATTENTE: "En attente",
-  RESOLU: "Resolu",
-  FERME: "Ferme",
-};
+// Libellés (et tons) des statuts et priorités : source unique src/lib/labels/ticket-status.ts.
+export { TICKET_PRIORITY_LABELS, TICKET_STATUS_LABELS } from "@/lib/labels/ticket-status";
 
 // Schema pour creation depuis le portail locataire
 export const createTicketSchema = z.object({

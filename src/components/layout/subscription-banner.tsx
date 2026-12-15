@@ -76,7 +76,7 @@ export function SubscriptionBanner() {
       <span className="flex-1">{banner.message}</span>
       <Link
         href="/compte/abonnement"
-        className="shrink-0 px-3 py-1 text-xs font-medium rounded-md bg-primary text-white hover:bg-primary/90 transition-colors"
+        className="shrink-0 px-3 py-1 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
       >
         {banner.type === "trial_warning" ? "Souscrire" : banner.type === "over_limit" ? "Passer au plan supérieur" : "Gérer l'abonnement"}
       </Link>

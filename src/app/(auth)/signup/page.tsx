@@ -81,8 +81,8 @@ function SignupForm() {
     if (resetSent) {
       return (
         <div className="text-center space-y-4">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-green-100 mx-auto">
-            <Mail className="h-7 w-7 text-green-600" />
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-success-soft mx-auto">
+            <Mail className="h-7 w-7 text-success" />
           </div>
           <div>
             <h2 className="text-lg font-bold">Email envoyé !</h2>
@@ -104,14 +104,14 @@ function SignupForm() {
 
     return (
       <div className="space-y-4">
-        <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-center">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 mx-auto mb-3">
-            <KeyRound className="h-5 w-5 text-amber-600" />
+        <div className="rounded-xl bg-warning-soft border border-warning-border p-4 text-center">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-warning-border/40 mx-auto mb-3">
+            <KeyRound className="h-5 w-5 text-warning" />
           </div>
-          <p className="text-sm font-medium text-amber-900">
+          <p className="text-sm font-medium text-warning">
             Un compte existe déjà avec l&apos;adresse
           </p>
-          <p className="text-sm font-semibold text-amber-900 mt-1">{email}</p>
+          <p className="text-sm font-semibold text-warning mt-1">{email}</p>
         </div>
 
         <p className="text-sm text-muted-foreground text-center">
@@ -230,7 +230,7 @@ function SignupForm() {
           )}
         </Button>
 
-        <p className="text-[11px] text-muted-foreground text-center leading-relaxed">
+        <p className="text-xs text-muted-foreground text-center leading-relaxed">
           En créant un compte, vous acceptez nos{" "}
           <Link href="/cgu" className="underline hover:text-foreground">CGU</Link> et notre{" "}
           <Link href="/politique-confidentialite" className="underline hover:text-foreground">Politique de confidentialité</Link>.

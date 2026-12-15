@@ -1,4 +1,5 @@
 import { getLotById } from "@/actions/lot";
+import { LOT_STATUS_LABELS, LOT_STATUS_TONES } from "@/lib/labels/lot-status";
 import { getLotOwnerships } from "@/actions/lot-ownership";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +22,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import type { LotType, LotStatus, PaymentFrequency } from "@/generated/prisma/client";
+import type { LotType, PaymentFrequency } from "@/generated/prisma/client";
 import { DeleteLotButton } from "./_components/delete-lot-button";
 import { LotOwnershipSection } from "./_components/lot-ownership-section";
 import { LotRevenueBreakdownCard } from "./_components/lot-revenue-breakdown-card";
@@ -49,23 +50,6 @@ const LOT_TYPE_LABELS: Record<LotType, string> = {
   APPARTEMENT: "Appartement",
   MAISON: "Maison",
   STUDIO: "Studio",
-};
-
-const LOT_STATUS_LABELS: Record<LotStatus, string> = {
-  VACANT: "Vacant",
-  OCCUPE: "Occupé",
-  EN_TRAVAUX: "En travaux",
-  RESERVE: "Réservé",
-};
-
-const LOT_STATUS_VARIANTS: Record<
-  LotStatus,
-  "success" | "secondary" | "warning" | "default"
-> = {
-  VACANT: "secondary",
-  OCCUPE: "success",
-  EN_TRAVAUX: "warning",
-  RESERVE: "default",
 };
 
 export default async function LotDetailPage({
@@ -118,7 +102,7 @@ export default async function LotDetailPage({
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-bold tracking-tight">Lot {lot.number}</h1>
               <Badge variant="outline">{LOT_TYPE_LABELS[lot.lotType]}</Badge>
-              <Badge variant={LOT_STATUS_VARIANTS[lot.status]}>
+              <Badge variant={LOT_STATUS_TONES[lot.status]}>
                 {LOT_STATUS_LABELS[lot.status]}
               </Badge>
             </div>

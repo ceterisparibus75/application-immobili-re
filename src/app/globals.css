@@ -87,7 +87,9 @@
   --color-secondary: #F1F5F9;
   --color-secondary-foreground: #1E293B;
   --color-muted: #F1F5F9;
-  --color-muted-foreground: #64748B;
+  /* #5E6B7F (et non #64748B, 4,15:1 sur danger-soft) : ≥ 4,71:1 sur carte, fond, atténué,
+     accent et chaque T-soft (texte secondaire dans un encadré coloré). */
+  --color-muted-foreground: #5E6B7F;
   --color-accent: #F0F9FF;
   --color-accent-foreground: #1E293B;
   --color-destructive: oklch(0.55 0.22 27);
@@ -119,8 +121,11 @@
   --color-card-foreground: #E2E8F0;
   --color-popover: #111827;
   --color-popover-foreground: #E2E8F0;
-  --color-primary: #3B82F6;
-  --color-primary-foreground: #FFFFFF;
+  /* #60A5FA (et non #3B82F6) : comme texte (liens, text-primary) ≥ 5,75:1 sur carte, fond,
+     atténué et chaque T-soft sombre ; posé en aplat (boutons), texte sombre #0B1120 = 7,41:1
+     (le blanc sur #3B82F6 ne donnait que 3,68:1). Aucun bleu ne satisfait les deux avec du blanc. */
+  --color-primary: #60A5FA;
+  --color-primary-foreground: #0B1120;
   --color-secondary: #1E293B;
   --color-secondary-foreground: #E2E8F0;
   --color-muted: #1E293B;
@@ -315,6 +320,17 @@
 }
 .bg-brand-gradient-soft {
   background: linear-gradient(135deg, var(--color-brand-blue) 0%, var(--color-brand-cyan) 100%);
+}
+/* Mode sombre : les jetons --color-brand-* s'éclaircissent (texte lisible sur fond sombre),
+   mais ces dégradés portent du texte blanc (barre du portail locataire, bandeau d'accueil,
+   boutons « Nouveau… ») : ils gardent donc les teintes foncées de la marque.
+   Blanc sur #0C2340 = 15,6:1, sur #1B4F8A = 8,3:1, sur #0E7490 = 5,4:1 (AA).
+   Placé avant les règles .site-vitrine, qui l'emportent (site toujours en clair). */
+.dark .bg-brand-gradient {
+  background: linear-gradient(135deg, #0C2340 0%, #1B4F8A 50%, #0E7490 100%);
+}
+.dark .bg-brand-gradient-soft {
+  background: linear-gradient(135deg, #1B4F8A 0%, #0E7490 100%);
 }
 .text-brand-gradient {
   background: linear-gradient(135deg, var(--color-brand-deep) 0%, var(--color-brand-blue) 50%, var(--color-brand-cyan) 100%);

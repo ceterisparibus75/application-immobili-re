@@ -42,7 +42,7 @@ export default function ForgotPasswordPage() {
     return (
       <div className="text-center space-y-4">
         <div className="flex justify-center">
-          <CheckCircle2 className="h-12 w-12 text-green-600" />
+          <CheckCircle2 className="h-12 w-12 text-success" />
         </div>
         <h2 className="text-lg font-semibold">Email envoyé</h2>
         <p className="text-sm text-muted-foreground">

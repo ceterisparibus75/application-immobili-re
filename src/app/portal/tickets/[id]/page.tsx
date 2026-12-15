@@ -4,7 +4,6 @@ import { useState, useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -15,9 +14,8 @@ import { ArrowLeft, Loader2, Send, User, Headset } from "lucide-react";
 import Link from "next/link";
 import {
   TICKET_CATEGORY_LABELS,
-  TICKET_STATUS_LABELS,
-  TICKET_PRIORITY_LABELS,
 } from "@/validations/ticket";
+import { TicketPriorityBadge, TicketStatusBadge } from "@/components/ui/status-badge";
 
 type Message = {
   id: string;
@@ -39,14 +37,6 @@ type Ticket = {
   createdAt: string;
   resolvedAt?: string | null;
   messages: Message[];
-};
-
-const STATUS_COLORS: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  OUVERT: "default",
-  EN_COURS: "default",
-  EN_ATTENTE: "secondary",
-  RESOLU: "outline",
-  FERME: "secondary",
 };
 
 export default function PortalTicketDetailPage() {
@@ -153,12 +143,8 @@ export default function PortalTicketDetailPage() {
             <span className="text-xs font-mono text-muted-foreground">
               {ticket.ticketNumber}
             </span>
-            <Badge variant={STATUS_COLORS[ticket.status] ?? "default"}>
-              {TICKET_STATUS_LABELS[ticket.status] ?? ticket.status}
-            </Badge>
-            <Badge variant="outline" className="text-xs">
-              {TICKET_PRIORITY_LABELS[ticket.priority] ?? ticket.priority}
-            </Badge>
+            <TicketStatusBadge status={ticket.status} />
+            <TicketPriorityBadge status={ticket.priority} className="text-xs" />
           </div>
           <h1 className="text-xl font-bold tracking-tight mt-1">{ticket.subject}</h1>
           <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">

@@ -117,7 +117,7 @@ export default async function UtilisateursPage() {
                 </p>
               </div>
               <Link href="/parametres/facturation">
-                <button className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-primary rounded-lg hover:bg-primary/90 transition-colors shrink-0">
+                <button className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-lg hover:bg-primary/90 transition-colors shrink-0">
                   Changer de plan <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
               </Link>
@@ -269,7 +269,7 @@ export default async function UtilisateursPage() {
               Passez au plan supérieur pour en ajouter davantage.
             </p>
             <Link href="/compte/abonnement">
-              <button className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium text-white bg-primary rounded-lg hover:bg-primary/90 transition-colors">
+              <button className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium text-primary-foreground bg-primary rounded-lg hover:bg-primary/90 transition-colors">
                 Passer au plan supérieur <ArrowUpRight className="h-4 w-4" />
               </button>
             </Link>
