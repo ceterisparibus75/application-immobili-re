@@ -80,11 +80,43 @@ describe("getLeaseRenewalAlert", () => {
   });
 });
 
+describe("rappel avant la date limite du congé du bailleur", () => {
+  const l = lease("COMMERCIAL_369", "2027-06-30", { durationMonths: 108 }); // date limite : 30/12/2026
+
+  it("première alerte jusqu'à J-16, puis rappel de J-15 à la date limite incluse", () => {
+    expect(getLeaseRenewalAlert(l, d("2026-12-14"))?.stage).toBe("ALERTE");
+    const rappel = getLeaseRenewalAlert(l, d("2026-12-15"))!;
+    expect(rappel.stage).toBe("RAPPEL");
+    expect(rappel.dedupeFrom).toEqual(d("2026-12-15"));
+    expect(getLeaseRenewalAlert(l, d("2026-12-30"))?.stage).toBe("RAPPEL");
+  });
+
+  it("date limite dépassée : retour à l'alerte simple, sans nouveau rappel", () => {
+    const alert = getLeaseRenewalAlert(l, d("2026-12-31"))!;
+    expect(alert.stage).toBe("ALERTE");
+    expect(alert.dedupeFrom).toEqual(alert.alertFrom);
+  });
+
+  it("pas de rappel quand le bailleur ne peut pas donner congé (bail mobilité)", () => {
+    const m = lease("MOBILITE", "2027-01-31", { durationMonths: 10 });
+    const alert = getLeaseRenewalAlert(m, d("2027-01-20"));
+    expect(alert === null || alert.stage === "ALERTE").toBe(true);
+  });
+
+  it("titre du rappel : jours restants avant la date limite", () => {
+    const ctx = { tenantName: "SARL Boulangerie", lotLabel: "lot 2, Centre" };
+    const r = getLeaseRenewalAlert(l, d("2026-12-20"))!;
+    expect(formatLeaseRenewalAlert(r, ctx, d("2026-12-20")).title).toBe("Rappel : congé du bailleur à délivrer dans 10 jours");
+    const last = getLeaseRenewalAlert(l, d("2026-12-30"))!;
+    expect(formatLeaseRenewalAlert(last, ctx, d("2026-12-30")).title).toBe("Rappel : congé du bailleur à délivrer aujourd'hui");
+  });
+});
+
 describe("formatLeaseRenewalAlert", () => {
   it("titre au singulier/pluriel et date limite non dépassée", () => {
-    const alert = getLeaseRenewalAlert(lease("COMMERCIAL_369", "2027-06-30", { durationMonths: 108 }), d("2026-12-15"))!;
-    const { title, message } = formatLeaseRenewalAlert(alert, { tenantName: "SARL Boulangerie", lotLabel: "lot 2, Centre" }, d("2026-12-15"));
-    expect(title).toBe("Échéance du bail dans 197 jours");
+    const alert = getLeaseRenewalAlert(lease("COMMERCIAL_369", "2027-06-30", { durationMonths: 108 }), d("2026-12-10"))!;
+    const { title, message } = formatLeaseRenewalAlert(alert, { tenantName: "SARL Boulangerie", lotLabel: "lot 2, Centre" }, d("2026-12-10"));
+    expect(title).toBe("Échéance du bail dans 202 jours");
     expect(message).toContain("Le bail de SARL Boulangerie (lot 2, Centre) arrive à échéance le 30/06/2027.");
     expect(message).toContain("au plus tard le 30/12/2026.");
     expect(message).not.toContain("date dépassée");
