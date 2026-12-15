@@ -17,6 +17,8 @@ describe("onglets de la modification du bail", () => {
     expect(tabForField("vatRate")).toBe("loyer");
     expect(tabForField("baseIndexValue")).toBe("indexation");
     expect(tabForField("revisionCustomDay")).toBe("indexation");
+    expect(tabForField("indexationFloorPct")).toBe("indexation");
+    expect(tabForField("indexationCapPct")).toBe("indexation");
     expect(tabForField("managementFeeVatRate")).toBe("gestion");
     expect(tabForField("tenantWorksClauses")).toBe("clauses");
     expect(tabForField("inconnu")).toBeNull();
@@ -66,5 +68,10 @@ describe("onglets de la modification du bail", () => {
     expect(ids.length).toBeGreaterThan(30);
     const missing = ids.filter((id) => !tabForField(id));
     expect(missing).toEqual([]);
+  });
+
+  it("ouvre l'onglet Indexation quand le plancher ou le plafond est refusé", () => {
+    expect(tabToOpen(["indexationCapPct"], "general")).toBe("indexation");
+    expect(tabsWithErrors(["indexationFloorPct", "currentRentHT"])).toEqual(["loyer", "indexation"]);
   });
 });

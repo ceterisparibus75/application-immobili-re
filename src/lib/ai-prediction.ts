@@ -277,7 +277,7 @@ export async function predictWithAI(
     return profiles.map(calculateRiskScore);
   }
 
-  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 
   // Batch profiles into a single prompt (up to 20 tenants)
   const batch = profiles.slice(0, 20);

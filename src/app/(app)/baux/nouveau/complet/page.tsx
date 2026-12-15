@@ -46,6 +46,7 @@ import { toast } from "sonner";
 import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-status";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { checkIndexationClauseInput } from "@/lib/indexation-clause-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { useFormDraft, useUnsavedChangesGuard } from "@/hooks/use-auto-save";
 import { DraftBanner } from "@/components/ui/draft-banner";
@@ -482,6 +483,10 @@ export default function BailCompletPage() {
     ];
     const numberError = checkNumberFields(numberRules);
     if (numberError) return { message: numberError.message, field: numberError.id };
+    // Plancher / plafond d'indexation (affichés seulement avec un indice) : saisie
+    // illisible ou plancher > plafond bloquent l'envoi (champ vide permis).
+    const clauseError = indexType ? checkIndexationClauseInput(indexationFloorPct, indexationCapPct)[0] : undefined;
+    if (clauseError) return { message: clauseError.message, field: clauseError.id };
     if (legalErrors.length > 0) return { message: legalErrors[0] };
     return null;
   }

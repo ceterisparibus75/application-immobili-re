@@ -45,7 +45,7 @@ export async function parsePdfBankStatement(
     throw new Error("ANTHROPIC_API_KEY non configurée");
   }
 
-  const anthropic = new Anthropic({ apiKey });
+  const anthropic = new Anthropic({ apiKey, maxRetries: 0 /* essais : withRetry */ });
   const b64 = fileBuffer.toString("base64");
 
   const response = await withRetry(() =>

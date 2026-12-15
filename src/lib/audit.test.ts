@@ -56,6 +56,12 @@ describe("createAuditLog", () => {
     await expect(
       createAuditLog({ societyId: SOCIETY_ID, action: "DELETE", entity: "Tenant", entityId: "t-001" })
     ).resolves.not.toThrow();
+    // L'échec n'est pas masqué : journalisé avec l'écriture visée.
+    expect(consoleSpy).toHaveBeenCalledWith(
+      "[AUDIT] Failed to create audit log:",
+      expect.objectContaining({ action: "DELETE", entity: "Tenant", entityId: "t-001", userId: null }),
+      expect.any(Error),
+    );
 
     consoleSpy.mockRestore();
   });

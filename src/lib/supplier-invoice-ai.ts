@@ -108,7 +108,7 @@ Règles importantes :
 - Si une information n'est pas présente dans le document, utilise null
 - Ne devine pas : si tu n'es pas sûr, mets null`;
 
-  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 
   try {
     const response = await withRetry(() =>

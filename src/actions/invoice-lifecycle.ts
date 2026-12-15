@@ -118,7 +118,7 @@ export async function recordPayment(
     if (newStatus === "PAYE" && invoice.invoiceType === "APPEL_LOYER") {
       const paidAt = new Date(parsed.data.paidAt);
       runAfterResponse("recordPayment.quittance", () =>
-        generateAndSendQuittance(societyId, parsed.data.invoiceId, paidAt)
+        generateAndSendQuittance(societyId, parsed.data.invoiceId, paidAt, context.userId)
       );
     }
 
@@ -170,7 +170,7 @@ export async function generateQuittanceForPaidInvoice(
       return { success: false, error: "La quittance ne peut être émise que pour un loyer entièrement payé" };
     }
 
-    const result = await generateAndSendQuittance(societyId, invoice.id, settlementDate(invoice.payments));
+    const result = await generateAndSendQuittance(societyId, invoice.id, settlementDate(invoice.payments), context.userId);
     if (!result.success || !result.data) return result;
 
     await createAuditLog({
@@ -235,7 +235,7 @@ export async function generateMissingQuittances(
     let failed = 0;
     // Séquentiel : getNextReceiptNumber() alloue les numéros dans l'ordre.
     for (const inv of batch) {
-      const result = await generateAndSendQuittance(societyId, inv.id, settlementDate(inv.payments));
+      const result = await generateAndSendQuittance(societyId, inv.id, settlementDate(inv.payments), context.userId);
       if (result.success) generated += 1;
       else failed += 1;
     }

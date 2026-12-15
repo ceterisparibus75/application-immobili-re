@@ -26,7 +26,13 @@ import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 export async function generateAndSendQuittance(
   societyId: string,
   paidInvoiceId: string,
-  paymentDate: Date
+  paymentDate: Date,
+  /**
+   * Utilisateur à l'origine du paiement (journal d'audit). Toujours un vrai
+   * `User.id` ou rien : l'ancien `"system"` violait `AuditLog_userId_fkey` et
+   * l'envoi automatique n'était jamais journalisé (rapprochement, 15/12/2026).
+   */
+  actorUserId?: string
 ): Promise<ActionResult<{ quittanceId: string }>> {
   try {
     const paidInvoice = await prisma.invoice.findFirst({
@@ -109,7 +115,7 @@ export async function generateAndSendQuittance(
     // Attendu (et non plus lancé sans await) : sur Vercel, une promesse
     // orpheline est gelée dès la fin de la requête et l'email ne part jamais.
     // Les appelants planifient cette fonction via runAfterResponse().
-    await generateQuittancePdfAndSend(societyId, quittance.id).catch((err) => {
+    await generateQuittancePdfAndSend(societyId, quittance.id, actorUserId).catch((err) => {
       console.error("[generateAndSendQuittance] Envoi email/PDF échoué:", err);
     });
 
@@ -133,7 +139,8 @@ export async function generateAndSendQuittance(
  */
 async function generateQuittancePdfAndSend(
   societyId: string,
-  quittanceId: string
+  quittanceId: string,
+  actorUserId?: string
 ) {
   const { renderToBuffer } = await import("@react-pdf/renderer");
   const { InvoicePdf } = await import("@/lib/invoice-pdf");
@@ -324,10 +331,12 @@ async function generateQuittancePdfAndSend(
 
   await createAuditLog({
     societyId,
-    userId: "system",
+    // Envoi automatique : l'utilisateur dont l'action a soldé le loyer, sinon
+    // aucun (userId null). Jamais un identifiant fictif (clé étrangère vers User).
+    userId: actorUserId,
     action: "SEND_EMAIL",
     entity: "Invoice",
     entityId: quittanceId,
-    details: { to, invoiceNumber: quittance.invoiceNumber, type: "AUTO_QUITTANCE" },
+    details: { to, invoiceNumber: quittance.invoiceNumber, type: "AUTO_QUITTANCE", source: "automatique" },
   });
 }

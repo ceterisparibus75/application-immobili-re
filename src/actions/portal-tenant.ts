@@ -60,13 +60,16 @@ export async function updatePortalTenantContact(
 
     await createAuditLog({
       societyId: tenant.societyId,
-      userId: tenant.id,
+      // Locataire du portail : pas de compte User (clé étrangère AuditLog_userId_fkey) ;
+      // il est identifié dans les détails.
+      userId: undefined,
       action: "UPDATE",
       entity: "Tenant",
       entityId: tenant.id,
       details: {
         event: "PORTAL_TENANT_CONTACT_UPDATE",
         source: "portal_locataire",
+        tenantId: tenant.id,
         tenantEmail: session.email,
         before,
         after,
