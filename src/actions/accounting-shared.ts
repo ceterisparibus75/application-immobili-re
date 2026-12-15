@@ -2,6 +2,10 @@
 
 import { prisma } from "@/lib/prisma";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
+import {
+  findUnbalancedLetteringGroups,
+  type UnbalancedLetteringGroup,
+} from "@/lib/lettering-balance";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -62,7 +66,7 @@ export type GrandLivreRow = {
 };
 
 export type FiscalYearCloseCheck = {
-  key: "drafts" | "balance" | "reviews" | "lettering" | "depreciation";
+  key: "drafts" | "balance" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
   label: string;
   status: "PASS" | "BLOCKING" | "WARNING";
   detail: string;
@@ -80,6 +84,8 @@ export type FiscalYearCloseChecklist = {
   reviewedAccountCount: number;
   issueCount: number;
   unletteredTiersCount: number;
+  /** Groupes de lettrage dont les débits ≠ les crédits (centimes entiers). */
+  unbalancedLetteringGroups: UnbalancedLetteringGroup[];
   unpostedDepreciations: number;
   checks: FiscalYearCloseCheck[];
 };
@@ -196,6 +202,15 @@ export async function buildFiscalYearCloseChecklist(
     },
   }) ?? 0;
 
+  // Équilibre de chaque groupe de lettrage touchant l'exercice (audit Codex du
+  // 15/12/2026) : la présence d'un code ne suffit pas, la somme des débits doit
+  // égaler celle des crédits, en centimes entiers, par compte et par code. Un
+  // groupe peut couvrir plusieurs exercices : toutes ses lignes sont relues.
+  const unbalancedLetteringGroups = await findUnbalancedLetteringGroupsForFiscalYear(
+    societyId,
+    fiscalYearId
+  );
+
   // Amortissements planifiés sur l'exercice (modèle FixedAssetDepreciationLine)
   const unpostedDepreciations = await prisma.fixedAssetDepreciationLine.count({
     where: {
@@ -243,6 +258,17 @@ export async function buildFiscalYearCloseChecklist(
         : `${unletteredTiersCount} ligne(s) de comptes tiers (classe 4) non lettrée(s) sur l'exercice`,
     },
     {
+      key: "letteringBalance",
+      label: "Équilibre des groupes de lettrage",
+      status: unbalancedLetteringGroups.length === 0 ? "PASS" : "BLOCKING",
+      detail: unbalancedLetteringGroups.length === 0
+        ? "Chaque groupe de lettrage est équilibré (débits = crédits)"
+        : `${unbalancedLetteringGroups.length} groupe(s) de lettrage déséquilibré(s) : ${unbalancedLetteringGroups
+            .slice(0, 10)
+            .map((group) => `${group.accountCode ? `${group.accountCode} ` : ""}${group.letteringCode} (écart ${formatCentsGap(group.gapCents)})`)
+            .join(", ")}${unbalancedLetteringGroups.length > 10 ? "…" : ""} — délettrez puis relettrez ces groupes`,
+    },
+    {
       key: "depreciation",
       label: "Amortissements postés",
       status: unpostedDepreciations === 0 ? "PASS" : "WARNING",
@@ -266,7 +292,67 @@ export async function buildFiscalYearCloseChecklist(
     reviewedAccountCount: reviewedCount,
     issueCount,
     unletteredTiersCount,
+    unbalancedLetteringGroups,
     unpostedDepreciations,
     checks,
   };
+}
+
+function formatCentsGap(cents: number): string {
+  const sign = cents > 0 ? "+" : "−";
+  return `${sign}${(Math.abs(cents) / 100).toFixed(2).replace(".", ",")} €`;
+}
+
+/**
+ * Groupes de lettrage déséquilibrés parmi ceux qui ont au moins une ligne dans
+ * l'exercice. Clé du groupe : (compte, code).
+ */
+export async function findUnbalancedLetteringGroupsForFiscalYear(
+  societyId: string,
+  fiscalYearId: string
+): Promise<UnbalancedLetteringGroup[]> {
+  const inYear = (await prisma.journalEntryLine.findMany({
+    where: {
+      journalEntry: { societyId, fiscalYearId },
+      OR: [{ letteringCode: { not: null } }, { lettrage: { not: null } }],
+    },
+    select: { accountId: true, letteringCode: true, lettrage: true },
+  })) ?? [];
+  const keys = new Set<string>();
+  const codes = new Set<string>();
+  for (const line of inYear) {
+    const code = line.letteringCode ?? line.lettrage;
+    if (!code) continue;
+    keys.add(`${line.accountId}\u0000${code}`);
+    codes.add(code);
+  }
+  if (codes.size === 0) return [];
+
+  const groupLines = (await prisma.journalEntryLine.findMany({
+    where: {
+      journalEntry: { societyId },
+      OR: [{ letteringCode: { in: [...codes] } }, { lettrage: { in: [...codes] } }],
+    },
+    select: {
+      accountId: true,
+      letteringCode: true,
+      lettrage: true,
+      debit: true,
+      credit: true,
+      account: { select: { code: true } },
+    },
+  })) ?? [];
+
+  return findUnbalancedLetteringGroups(
+    groupLines
+      .filter((line) => keys.has(`${line.accountId}\u0000${line.letteringCode ?? line.lettrage}`))
+      .map((line) => ({
+        accountId: line.accountId,
+        accountCode: line.account?.code ?? null,
+        letteringCode: line.letteringCode,
+        lettrage: line.lettrage,
+        debit: line.debit,
+        credit: line.credit,
+      }))
+  );
 }

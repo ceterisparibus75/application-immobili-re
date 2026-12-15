@@ -47,8 +47,28 @@ export const unletterEntriesSchema = z.object({
 export type UnletterEntriesInput = z.infer<typeof unletterEntriesSchema>;
 
 // Schema pour lister les lignes non lettrees d un compte
+// Pagination et recherche côté serveur (A138, audit Codex du 15/12/2026).
+export const UNLETTERED_PAGE_SIZE_MAX = 200;
 export const getUnletteredEntriesSchema = z.object({
   accountId: z.string().cuid(),
+  page: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(UNLETTERED_PAGE_SIZE_MAX).default(100),
+  search: z
+    .string()
+    .trim()
+    .max(100, "La recherche ne peut pas dépasser 100 caractères")
+    .optional()
+    .transform((value) => (value ? value : undefined)),
+  amount: z.number().finite().optional(),
+  dateFrom: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Date de début invalide")
+    .optional(),
+  dateTo: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Date de fin invalide")
+    .optional(),
+  side: z.enum(["ALL", "DEBIT", "CREDIT"]).default("ALL"),
 });
 
 export type GetUnletteredEntriesInput = z.infer<typeof getUnletteredEntriesSchema>;

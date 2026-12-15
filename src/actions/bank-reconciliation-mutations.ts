@@ -1,5 +1,6 @@
 "use server";
 
+import { assertEntriesNotLettered, LetteredLineError } from "@/lib/lettering-guards";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -470,6 +471,8 @@ export async function unreconcile(
           data: { isReconciled: false, journalEntryId: null },
         });
         if (reconciliation.transaction.journalEntryId && !linkedIsOwnPaymentEntry) {
+          // A136 (audit Codex du 15/12/2026) : une écriture lettrée ne se supprime pas.
+          await assertEntriesNotLettered(tx, [reconciliation.transaction.journalEntryId]);
           await tx.journalEntry.delete({ where: { id: reconciliation.transaction.journalEntryId } });
         }
         // Si la suppression annule un trop-perçu, ré-ouvrir l'éventuel ajustement
@@ -508,6 +511,7 @@ export async function unreconcile(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof LetteredLineError) return { success: false, error: error.message };
     console.error("[unreconcile]", error);
     return { success: false, error: "Erreur lors de l'annulation" };
   }

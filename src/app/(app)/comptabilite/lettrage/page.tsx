@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { Link2, Loader2, RefreshCw, Unlink2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Link2, Loader2, RefreshCw, Search, Unlink2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { getAccounts, type AccountRow } from "@/actions/accounting";
@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard } from "@/components/ui/stat-card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useSociety } from "@/providers/society-provider";
@@ -34,6 +35,28 @@ type UnletteredLine = {
   entryLabel: string;
 };
 
+type LineFilters = {
+  search: string;
+  amount: string;
+  dateFrom: string;
+  dateTo: string;
+  side: "ALL" | "DEBIT" | "CREDIT";
+};
+
+const PAGE_SIZE = 100;
+const EMPTY_FILTERS: LineFilters = { search: "", amount: "", dateFrom: "", dateTo: "", side: "ALL" };
+
+function toCents(value: number): number {
+  return Math.round(value * 100);
+}
+
+function parseAmount(value: string): number | undefined {
+  const normalized = value.replace(/\s/g, "").replace(",", ".");
+  if (!normalized) return undefined;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount : undefined;
+}
+
 function selectClassName() {
   return "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring";
 }
@@ -46,7 +69,14 @@ export default function LetteringPage() {
   const [lines, setLines] = useState<UnletteredLine[]>([]);
   const [letteredGroups, setLetteredGroups] = useState<LetteredGroup[]>([]);
   const [suggestions, setSuggestions] = useState<LetteringSuggestion[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
+  // Sélection conservée d'une page à l'autre : les lignes choisies sont
+  // gardées avec leurs montants (le total ne dépend pas de la page affichée).
+  const [selectedLines, setSelectedLines] = useState<UnletteredLine[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [filters, setFilters] = useState<LineFilters>(EMPTY_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<LineFilters>(EMPTY_FILTERS);
+  const [suggestionTotal, setSuggestionTotal] = useState(0);
   const [requestedAccountId, setRequestedAccountId] = useState<string | null>();
   const [allowImbalance, setAllowImbalance] = useState(false);
   const [imbalanceReason, setImbalanceReason] = useState("");
@@ -75,18 +105,50 @@ export default function LetteringPage() {
     });
   }, [activeSociety?.id, requestedAccountId]);
 
+  function loadLines(nextAccountId: string, nextPage: number, nextFilters: LineFilters) {
+    if (!activeSociety?.id || !nextAccountId) return;
+    startTransition(async () => {
+      const result = await getUnletteredEntries(activeSociety.id, nextAccountId, {
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+        search: nextFilters.search.trim() || undefined,
+        amount: parseAmount(nextFilters.amount),
+        dateFrom: nextFilters.dateFrom || undefined,
+        dateTo: nextFilters.dateTo || undefined,
+        side: nextFilters.side,
+      });
+      if (result.success && result.data) {
+        setLines(result.data.lines);
+        setTotal(result.data.total);
+        setPage(result.data.page);
+      } else {
+        toast.error(result.error ?? "Erreur lors du chargement des lignes");
+      }
+    });
+  }
+
   function load(nextAccountId = accountId) {
     if (!activeSociety?.id || !nextAccountId) return;
     startTransition(async () => {
       const [unletteredResult, letteredResult, suggestionResult] = await Promise.all([
-        getUnletteredEntries(activeSociety.id, nextAccountId),
+        getUnletteredEntries(activeSociety.id, nextAccountId, {
+          page: 1,
+          pageSize: PAGE_SIZE,
+          search: appliedFilters.search.trim() || undefined,
+          amount: parseAmount(appliedFilters.amount),
+          dateFrom: appliedFilters.dateFrom || undefined,
+          dateTo: appliedFilters.dateTo || undefined,
+          side: appliedFilters.side,
+        }),
         getLetteredGroups(activeSociety.id, nextAccountId),
         getLetteringSuggestions(activeSociety.id, nextAccountId),
       ]);
 
       if (unletteredResult.success && unletteredResult.data) {
         setLines(unletteredResult.data.lines);
-        setSelected([]);
+        setTotal(unletteredResult.data.total);
+        setPage(1);
+        setSelectedLines([]);
       } else {
         toast.error(unletteredResult.error ?? "Erreur lors du chargement des lignes");
       }
@@ -99,6 +161,7 @@ export default function LetteringPage() {
 
       if (suggestionResult.success && suggestionResult.data) {
         setSuggestions(suggestionResult.data.suggestions);
+        setSuggestionTotal(suggestionResult.data.total);
       } else {
         toast.error(suggestionResult.error ?? "Erreur lors du calcul des suggestions");
       }
@@ -111,17 +174,51 @@ export default function LetteringPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId]);
 
-  function toggleLine(lineId: string) {
-    setSelected((current) =>
-      current.includes(lineId)
-        ? current.filter((id) => id !== lineId)
-        : [...current, lineId]
+  function toggleLine(line: UnletteredLine) {
+    setSelectedLines((current) =>
+      current.some((item) => item.id === line.id)
+        ? current.filter((item) => item.id !== line.id)
+        : [...current, line]
     );
   }
 
-  function toggleAll() {
-    setSelected((current) =>
-      current.length === lines.length ? [] : lines.map((line) => line.id)
+  function togglePage() {
+    setSelectedLines((current) => {
+      if (pageAllSelected) {
+        const pageIds = new Set(lines.map((line) => line.id));
+        return current.filter((item) => !pageIds.has(item.id));
+      }
+      const known = new Set(current.map((item) => item.id));
+      return [...current, ...lines.filter((line) => !known.has(line.id))];
+    });
+  }
+
+  function applyFilters() {
+    setAppliedFilters(filters);
+    loadLines(accountId, 1, filters);
+  }
+
+  function resetFilters() {
+    setFilters(EMPTY_FILTERS);
+    setAppliedFilters(EMPTY_FILTERS);
+    loadLines(accountId, 1, EMPTY_FILTERS);
+  }
+
+  function goToPage(nextPage: number) {
+    loadLines(accountId, nextPage, appliedFilters);
+  }
+
+  function selectSuggestion(suggestion: LetteringSuggestion) {
+    setSelectedLines(
+      suggestion.lines.map((line) => ({
+        id: line.id,
+        debit: line.debit,
+        credit: line.credit,
+        label: line.label,
+        entryDate: line.entryDate,
+        piece: line.piece,
+        entryLabel: line.entryLabel,
+      }))
     );
   }
 
@@ -132,7 +229,7 @@ export default function LetteringPage() {
       return;
     }
 
-    const hasImbalance = difference > 0.01;
+    const hasImbalance = differenceCents !== 0;
     if (hasImbalance && !allowImbalance) {
       toast.error("Cochez « Accepter un écart » pour lettrer un groupe déséquilibré");
       return;
@@ -190,13 +287,21 @@ export default function LetteringPage() {
     });
   }
 
-  const selectedLines = lines.filter((line) => selected.includes(line.id));
-  const totalDebit = selectedLines.reduce((sum, line) => sum + line.debit, 0);
-  const totalCredit = selectedLines.reduce((sum, line) => sum + line.credit, 0);
-  const difference = Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
-  const signedDifference = Math.round((totalDebit - totalCredit) * 100) / 100;
+  const selected = selectedLines.map((line) => line.id);
+  const pageAllSelected = lines.length > 0 && lines.every((line) => selected.includes(line.id));
+  // Centimes entiers, sans tolérance : un centime d'écart est un écart (A137).
+  const totalDebitCents = selectedLines.reduce((sum, line) => sum + toCents(line.debit), 0);
+  const totalCreditCents = selectedLines.reduce((sum, line) => sum + toCents(line.credit), 0);
+  const totalDebit = totalDebitCents / 100;
+  const totalCredit = totalCreditCents / 100;
+  const differenceCents = totalDebitCents - totalCreditCents;
+  const difference = Math.abs(differenceCents) / 100;
+  const signedDifference = differenceCents / 100;
   const trimmedReason = imbalanceReason.trim();
-  const isBalanced = difference <= 0.01;
+  const isBalanced = differenceCents === 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const firstIndex = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const lastIndex = Math.min(page * PAGE_SIZE, total);
   const canLetter =
     selected.length >= 2 &&
     (isBalanced || (allowImbalance && trimmedReason.length > 0));
@@ -227,7 +332,12 @@ export default function LetteringPage() {
         <CardContent>
           <select
             value={accountId}
-            onChange={(event) => setAccountId(event.target.value)}
+            onChange={(event) => {
+              // Nouveau compte : filtres remis à zéro avant le chargement.
+              setFilters(EMPTY_FILTERS);
+              setAppliedFilters(EMPTY_FILTERS);
+              setAccountId(event.target.value);
+            }}
             className={selectClassName()}
           >
             {accounts.map((account) => (
@@ -297,7 +407,14 @@ export default function LetteringPage() {
       {suggestions.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Suggestions de lettrage</CardTitle>
+            <CardTitle className="text-base">
+              Suggestions de lettrage
+              {suggestionTotal > suggestions.length && (
+                <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  ({suggestions.length} premières sur {suggestionTotal} : lettrez-les pour voir les suivantes)
+                </span>
+              )}
+            </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
@@ -328,7 +445,7 @@ export default function LetteringPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setSelected(suggestion.lineIds)}
+                            onClick={() => selectSuggestion(suggestion)}
                             disabled={isPending}
                           >
                             Sélectionner
@@ -350,7 +467,15 @@ export default function LetteringPage() {
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-base">Lignes non lettrées</CardTitle>
+          <div>
+            <CardTitle className="text-base">Lignes non lettrées</CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {total === 0
+                ? "Aucune ligne"
+                : `Lignes ${firstIndex} à ${lastIndex} sur ${total}`}
+              {selected.length > 0 && ` — ${selected.length} sélectionnée(s), toutes pages confondues`}
+            </p>
+          </div>
           <Button
             onClick={handleLetter}
             disabled={isPending || !canLetter}
@@ -362,15 +487,68 @@ export default function LetteringPage() {
           </Button>
         </CardHeader>
         <CardContent className="p-0">
+          <form
+            className="grid gap-2 border-b p-4 md:grid-cols-6"
+            onSubmit={(event) => {
+              event.preventDefault();
+              applyFilters();
+            }}
+          >
+            <Input
+              className="md:col-span-2"
+              placeholder="Libellé ou pièce"
+              aria-label="Rechercher un libellé ou une pièce"
+              value={filters.search}
+              onChange={(event) => setFilters({ ...filters, search: event.target.value })}
+            />
+            <Input
+              inputMode="decimal"
+              placeholder="Montant exact"
+              aria-label="Montant exact"
+              value={filters.amount}
+              onChange={(event) => setFilters({ ...filters, amount: event.target.value })}
+            />
+            <Input
+              type="date"
+              aria-label="Date de début"
+              value={filters.dateFrom}
+              onChange={(event) => setFilters({ ...filters, dateFrom: event.target.value })}
+            />
+            <Input
+              type="date"
+              aria-label="Date de fin"
+              value={filters.dateTo}
+              onChange={(event) => setFilters({ ...filters, dateTo: event.target.value })}
+            />
+            <select
+              aria-label="Sens"
+              className={selectClassName()}
+              value={filters.side}
+              onChange={(event) => setFilters({ ...filters, side: event.target.value as LineFilters["side"] })}
+            >
+              <option value="ALL">Débits et crédits</option>
+              <option value="DEBIT">Débits</option>
+              <option value="CREDIT">Crédits</option>
+            </select>
+            <div className="flex gap-2 md:col-span-6">
+              <Button type="submit" size="sm" variant="outline" disabled={isPending || !accountId}>
+                <Search className="h-4 w-4" />
+                Rechercher
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={resetFilters} disabled={isPending || !accountId}>
+                Effacer les filtres
+              </Button>
+            </div>
+          </form>
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-12">
                     <Checkbox
-                      checked={lines.length > 0 && selected.length === lines.length}
-                      onCheckedChange={toggleAll}
-                      aria-label="Tout sélectionner"
+                      checked={pageAllSelected}
+                      onCheckedChange={togglePage}
+                      aria-label="Sélectionner toute la page"
                     />
                   </TableHead>
                   <TableHead className="w-24">Date</TableHead>
@@ -393,7 +571,7 @@ export default function LetteringPage() {
                     <TableCell>
                       <Checkbox
                         checked={selected.includes(line.id)}
-                        onCheckedChange={() => toggleLine(line.id)}
+                        onCheckedChange={() => toggleLine(line)}
                         aria-label="Sélectionner la ligne"
                       />
                     </TableCell>
@@ -412,6 +590,33 @@ export default function LetteringPage() {
               </TableBody>
             </Table>
           </div>
+          {pageCount > 1 && (
+            <div className="flex items-center justify-end gap-2 border-t p-3 text-sm">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(page - 1)}
+                disabled={isPending || page <= 1}
+                aria-label="Page précédente"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Précédente
+              </Button>
+              <span className="tabular-nums text-muted-foreground">
+                Page {page} sur {pageCount}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(page + 1)}
+                disabled={isPending || page >= pageCount}
+                aria-label="Page suivante"
+              >
+                Suivante
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 
