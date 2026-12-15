@@ -62,8 +62,8 @@ export function PricingPlans({ planHeading = "h3" }: { planHeading?: "h2" | "h3"
               }`}
             >
               {plan.highlighted && (
-                <div className="absolute -top-4 left-1/2 -translate-x-1/2 bg-brand-gradient-soft text-white text-xs font-bold px-5 py-1.5 rounded-full shadow-brand">
-                  Recommandé
+                <div className="absolute -top-4 left-1/2 -translate-x-1/2 whitespace-nowrap bg-brand-gradient-soft text-white text-xs font-bold px-5 py-1.5 rounded-full shadow-brand">
+                  Recommandé · grands patrimoines
                 </div>
               )}
 
@@ -143,7 +143,7 @@ export function Pricing() {
             Des offres pensées pour les patrimoines structurés
           </h2>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-            MyGestia devient vraiment utile quand vous devez consolider plusieurs lots, sociétés, flux bancaires et obligations comptables. 14 jours d&apos;essai gratuit, sans carte bancaire.
+            MyGestia devient vraiment utile quand vous devez consolider plusieurs lots, sociétés, flux bancaires et obligations comptables. L&apos;offre Enterprise réunit sociétés et lots illimités, consolidation au niveau du propriétaire et accompagnement personnalisé. 14 jours d&apos;essai gratuit, sans carte bancaire.
           </p>
         </div>
 
