@@ -1,5 +1,6 @@
 ﻿export const maxDuration = 30;
 
+import { loadReceiptPayments } from "@/lib/receipt-payments";
 import { getInvoiceById } from "@/actions/invoice";
 import { LATE_PAYMENT_MENTION, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 import { prisma } from "@/lib/prisma";
@@ -97,16 +98,15 @@ export default async function FactureDetailPage({
   ]);
   if (!invoice) notFound();
 
-  const totalPaid = invoice.payments.reduce((s, p) => s + p.amount, 0);
-  const remaining = invoice.totalTTC - totalPaid;
   const isPaid = invoice.status === "PAYE";
+  const isReceipt = invoice.invoiceType === "QUITTANCE";
   const isDraft = invoice.status === "BROUILLON";
   // Identifiant de flux PA (les chemins « invoices/… » sont des XML stockés, pas des flux transmis).
   const einvoiceFlowId =
     invoice.einvoiceXmlUrl && !invoice.einvoiceXmlUrl.startsWith("invoices/") ? invoice.einvoiceXmlUrl : null;
   const leaseId = invoice.lease?.id;
 
-  const [buildingsForLink, ownershipAtIssue, previousBalance, existingQuittance] = await Promise.all([
+  const [buildingsForLink, ownershipAtIssue, previousBalance, existingQuittance, receiptPayments] = await Promise.all([
     // Immeubles disponibles pour rattachement (seulement si la facture n'est pas déjà liée via un bail)
     !invoice.leaseId
       ? prisma.building.findMany({
@@ -126,6 +126,8 @@ export default async function FactureDetailPage({
               societyId,
               leaseId,
               id: { not: invoice.id },
+              // Une quittance n'est pas une dette : elle n'a plus de paiement propre (15/12/2026).
+              invoiceType: { not: "QUITTANCE" },
               status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
             },
             select: { totalTTC: true, payments: { select: { amount: true } } },
@@ -159,7 +161,14 @@ export default async function FactureDetailPage({
           select: { id: true },
         })
       : null,
+    // Quittance : règlements de l'appel de loyer constaté (plus de paiement propre, 15/12/2026).
+    isReceipt ? loadReceiptPayments(invoice) : null,
   ]);
+  const shownPayments = receiptPayments
+    ? receiptPayments.map((p, index) => ({ id: `reglement-${index}`, paidAt: p.paidAt, method: p.method, reference: null as string | null, amount: p.amount }))
+    : invoice.payments;
+  const totalPaid = shownPayments.reduce((s, p) => s + p.amount, 0);
+  const remaining = isReceipt ? 0 : invoice.totalTTC - totalPaid;
   const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && !existingQuittance;
 
   return (
@@ -331,13 +340,13 @@ export default async function FactureDetailPage({
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <CreditCard className="h-4 w-4" />
-                Paiements reçus
+                {isReceipt ? "Règlement constaté (appel de loyer)" : "Paiements reçus"}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              {invoice.payments.length > 0 ? (
+              {shownPayments.length > 0 ? (
                 <div className="divide-y">
-                  {invoice.payments.map((payment) => (
+                  {shownPayments.map((payment) => (
                     <div
                       key={payment.id}
                       className="flex items-center justify-between py-3"

@@ -23,7 +23,7 @@ import {
   detectAvoirsPositifs,
   detectNonSoldeesCouvertes,
   detectPayeesNonCouvertes,
-  detectQuittancesSansPaiement,
+  detectQuittancesAppelNonPaye,
   FACTURE_COUVERTURE_SELECT,
   facturesNonSoldeesWhere,
   facturesPayeesWhere,
@@ -54,7 +54,7 @@ const ORDER: BillingAnomalyKind[] = [
   "AVOIR_POSITIF",
   "PAYEE_NON_COUVERTE",
   "NON_SOLDEE_COUVERTE",
-  "QUITTANCE_SANS_PAIEMENT",
+  "QUITTANCE_APPEL_NON_PAYE",
 ];
 
 async function checkSociety(societyId: string): Promise<BillingConsistencyCheck[]> {
@@ -75,7 +75,7 @@ async function checkSociety(societyId: string): Promise<BillingConsistencyCheck[
     AVOIR_POSITIF: detectAvoirsPositifs(avoirsPositifs),
     PAYEE_NON_COUVERTE: detectPayeesNonCouvertes(payees),
     NON_SOLDEE_COUVERTE: detectNonSoldeesCouvertes(nonSoldees),
-    QUITTANCE_SANS_PAIEMENT: detectQuittancesSansPaiement(quittances, appels),
+    QUITTANCE_APPEL_NON_PAYE: detectQuittancesAppelNonPaye(quittances, appels),
   };
   return ORDER.map((kind) => ({ kind, count: byKind[kind].length, rows: byKind[kind].slice(0, MAX_ROWS_PER_CHECK) }));
 }

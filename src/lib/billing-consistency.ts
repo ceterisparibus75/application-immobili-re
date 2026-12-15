@@ -22,7 +22,7 @@ export type BillingAnomalyKind =
   | "AVOIR_POSITIF"
   | "PAYEE_NON_COUVERTE"
   | "NON_SOLDEE_COUVERTE"
-  | "QUITTANCE_SANS_PAIEMENT";
+  | "QUITTANCE_APPEL_NON_PAYE";
 
 export const BILLING_ANOMALY_LABELS: Record<BillingAnomalyKind, { title: string; description: string }> = {
   AVOIR_NON_LETTRE: {
@@ -45,10 +45,10 @@ export const BILLING_ANOMALY_LABELS: Record<BillingAnomalyKind, { title: string;
     description:
       "Facture encore impayée (statut) alors que ses paiements et ses avoirs émis couvrent déjà le montant attendu : son statut devrait être « Payée ».",
   },
-  QUITTANCE_SANS_PAIEMENT: {
-    title: "Quittances sans paiement",
+  QUITTANCE_APPEL_NON_PAYE: {
+    title: "Quittances dont l'appel de loyer n'est pas payé",
     description:
-      "Quittance émise sans paiement enregistré, ou dont l'appel de loyer de la même période n'est pas payé : une quittance atteste un paiement.",
+      "Quittance émise alors que l'appel de loyer de la même période (même locataire) n'existe pas ou n'est pas payé : une quittance atteste le paiement de son appel de loyer, elle ne porte pas de paiement propre.",
   },
 };
 
@@ -144,7 +144,6 @@ export const QUITTANCE_SELECT = {
   periodStart: true,
   periodEnd: true,
   totalTTC: true,
-  payments: { select: { amount: true } },
   tenant: TENANT_SELECT,
 } satisfies Prisma.InvoiceSelect;
 
@@ -256,8 +255,8 @@ function periodKey(row: PeriodKeyed): string {
   return `${row.tenantId}|${iso(row.periodStart)}|${iso(row.periodEnd)}`;
 }
 
-export function detectQuittancesSansPaiement(
-  quittances: Array<InvoiceRef & PeriodKeyed & { totalTTC: number; payments?: Array<{ amount: number | null }> }>,
+export function detectQuittancesAppelNonPaye(
+  quittances: Array<InvoiceRef & PeriodKeyed & { totalTTC: number }>,
   appels: Array<PeriodKeyed & { id: string; invoiceNumber: string | null; status: string }>,
 ): BillingAnomaly[] {
   const appelsParPeriode = new Map<string, typeof appels>();
@@ -267,8 +266,8 @@ export function detectQuittancesSansPaiement(
   }
   const out: BillingAnomaly[] = [];
   for (const q of quittances) {
+    // Plus de contrôle du « paiement propre » : une quittance n'en porte plus (15/12/2026).
     const motifs: string[] = [];
-    if (invoicePaidAmount(q) <= UNPAID_EPSILON) motifs.push("aucun paiement enregistré sur la quittance");
     const correspondants = appelsParPeriode.get(periodKey(q)) ?? [];
     if (correspondants.length === 0) motifs.push("aucun appel de loyer de la même période");
     else if (!correspondants.some((a) => a.status === "PAYE")) {
@@ -276,7 +275,7 @@ export function detectQuittancesSansPaiement(
     }
     if (motifs.length === 0) continue;
     out.push({
-      kind: "QUITTANCE_SANS_PAIEMENT",
+      kind: "QUITTANCE_APPEL_NON_PAYE",
       invoiceId: q.id,
       invoiceNumber: q.invoiceNumber,
       tenantName: billingTenantName(q.tenant),

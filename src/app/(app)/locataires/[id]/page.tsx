@@ -124,11 +124,13 @@ export default async function LocataireDetailPage({
   const balance = accountData?.balance ?? 0;
 
   // KPIs
+  // Quittances écartées : un reçu ne facture rien et ne porte plus de paiement propre
+  // (15/12/2026) — les compter doublait le facturé et, avant reprise, le payé.
   const totalFacture = accountData?.invoices
-    .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "AVOIR")
+    .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE")
     .reduce((s, i) => s + i.totalTTC, 0) ?? 0;
   const totalPaye = accountData?.invoices
-    .filter((i) => i.status !== "ANNULEE")
+    .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "QUITTANCE")
     .reduce((s, i) => s + i.payments.reduce((ps, p) => ps + p.amount, 0), 0) ?? 0;
   const unpaidCount = accountData?.invoices.filter(
     (i) => i.status !== "ANNULEE" && i.status !== "PAYE" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE"
@@ -145,11 +147,13 @@ export default async function LocataireDetailPage({
       .filter((inv) =>
         inv.status !== "ANNULEE" &&
         inv.invoiceType !== "AVOIR" &&
+        inv.invoiceType !== "QUITTANCE" &&
         new Date(inv.issueDate).getFullYear() === year &&
         new Date(inv.issueDate).getMonth() === month
       )
       .reduce((s, inv) => s + inv.totalTTC, 0);
     const paye = (accountData?.invoices ?? [])
+      .filter((inv) => inv.invoiceType !== "QUITTANCE")
       .flatMap((inv) => inv.payments)
       .filter((p) =>
         new Date(p.paidAt).getFullYear() === year &&

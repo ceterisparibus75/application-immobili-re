@@ -183,7 +183,7 @@ export default function FacturationPage() {
           Une quittance est un reçu officiel attestant que le locataire a bien payé son loyer. Elle est générée uniquement pour les factures dont le paiement est complet.
         </p>
         <HelpStep number={1} title="Générer une quittance">
-          <p>Depuis la fiche d'une facture payée, cliquez sur <strong>Générer la quittance</strong>. Un PDF est créé avec les informations du bailleur, du locataire, la période concernée et le détail du paiement.</p>
+          <p>Depuis la fiche d'une facture payée, cliquez sur <strong>Générer la quittance</strong>. Un PDF est créé avec les informations du bailleur, du locataire, la période concernée et le détail du paiement. La quittance n'enregistre pas de nouveau paiement : elle reprend le règlement de l'appel de loyer de la même période, qui reste le seul paiement compté (aucun double dans les totaux encaissés). Un paiement s'enregistre donc toujours sur l'appel de loyer, jamais sur la quittance.</p>
         </HelpStep>
         <HelpStep number={2} title="Envoyer par email">
           <p>La quittance peut être envoyée directement par email au locataire ou téléchargée en PDF.</p>
@@ -237,7 +237,7 @@ export default function FacturationPage() {
           Un avoir a toujours un montant négatif : pour saisir un avoir à la main, indiquez des prix unitaires négatifs (par exemple -50 pour un avoir de 50 €). Un avoir positif est refusé à la création comme à la validation.
         </p>
         <p>
-          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes et quittances sans paiement. Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
+          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes et quittances dont l'appel de loyer n'est pas payé. Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
         </p>
         <InfoBox type="warning">
           Si la facture d'origine est déjà réglée en tout ou partie, l'avoir peut dépasser ce qui reste dû. L'application l'indique à la création, puis demande une confirmation au moment de la validation : seul le reste dû est imputé sur la facture, le surplus reste un crédit du locataire, à lui rembourser ou à imputer sur une prochaine échéance. La validation groupée des brouillons laisse de côté ces avoirs ; validez-les depuis leur fiche.
