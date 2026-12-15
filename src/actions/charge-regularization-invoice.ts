@@ -9,6 +9,8 @@ import { ForbiddenError } from "@/lib/permissions";
 import { regularizationAmounts, roundMoney } from "@/actions/charge-shared";
 import { creditNoteSignError } from "@/lib/credit-note-guards";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { regularizationHolderShares } from "@/lib/regularization-holders";
+import { formatDateFr } from "@/lib/paris-date";
 
 /**
  * Génère le document issu d'une régularisation finalisée :
@@ -33,6 +35,22 @@ export async function generateInvoiceFromRegularization(
             tenantId: true,
             vatApplicable: true,
             vatRate: true,
+            startDate: true,
+            entryDate: true,
+            endDate: true,
+            exitDate: true,
+            status: true,
+            // A89 : titulaires successifs, pour attribuer le solde aux
+            // titulaires de la période régularisée et non au titulaire actuel.
+            tenantHistories: {
+              orderBy: { startDate: "asc" as const },
+              select: {
+                tenantId: true,
+                startDate: true,
+                endDate: true,
+                tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
+              },
+            },
             lot: { select: { id: true, building: { select: { id: true } } } },
           },
         },
@@ -46,21 +64,29 @@ export async function generateInvoiceFromRegularization(
     const isRefund = reg.balance < 0;
     const invoiceType = isRefund ? "AVOIR" : "REGULARISATION_CHARGES";
 
-    const amounts = regularizationAmounts(reg.balance, reg.lease);
-    // Convention de signe : balance = charges réelles − provisions ; négative → avoir de montant
-    // négatif (regularizationAmounts garde le signe). Garde-fou commun des avoirs.
-    if (isRefund) {
-      const signError = creditNoteSignError(amounts.totalTTC);
-      if (signError) return { success: false, error: signError };
-    }
+    // Débiteur ou bénéficiaire = titulaire(s) de la période régularisée (A89),
+    // au prorata de leurs jours de titularité sur l'occupation de la période.
+    // Une reprise contractuelle des soldes par le cessionnaire n'est pas
+    // modélisée : le décompte indique « Titulaire de la période : X ».
+    const shares = regularizationHolderShares(reg);
     const label = isRefund
       ? `Régularisation de charges ${reg.fiscalYear} — trop-perçu de provisions`
       : `Régularisation de charges ${reg.fiscalYear}`;
 
+    const prepared = shares.map((share) => ({ share, amounts: regularizationAmounts(share.amount, reg.lease) }));
+    // Convention de signe : balance = charges réelles − provisions ; négative → avoir de montant
+    // négatif (regularizationAmounts garde le signe). Garde-fou commun des avoirs.
+    if (isRefund) {
+      for (const { amounts } of prepared) {
+        const signError = creditNoteSignError(amounts.totalTTC);
+        if (signError) return { success: false, error: signError };
+      }
+    }
+
     // A97 (17/12/2026) : deux demandes simultanées créaient deux brouillons.
     // Verrou de ligne sur la régularisation, puis recherche du document
-    // existant et création dans la même transaction : la seconde demande
-    // attend la première et retrouve son document.
+    // existant et création (un document par titulaire, A89) dans la même
+    // transaction : la seconde demande attend la première et retrouve son document.
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "ChargeRegularization" WHERE "id" = ${reg.id} FOR UPDATE`;
       const existing = await tx.invoice.findFirst({
@@ -79,39 +105,49 @@ export async function generateInvoiceFromRegularization(
       });
       if (existing) return { existing };
 
-      const invoice = await tx.invoice.create({
-        data: {
-          societyId,
-          tenantId: reg.lease.tenantId,
-          leaseId: reg.leaseId,
-          invoiceType,
-          status: "BROUILLON",
-          issueDate: new Date(),
-          dueDate: new Date(),
-          periodStart: reg.periodStart,
-          periodEnd: reg.periodEnd,
-          totalHT: amounts.totalHT,
-          totalVAT: amounts.totalVAT,
-          totalTTC: amounts.totalTTC,
-          ...(isRefund
-            ? { note: `Régularisation des charges ${reg.fiscalYear} : provisions appelées supérieures aux charges réelles, montant à rembourser au locataire ou à imputer sur sa prochaine échéance.` }
-            : {}),
-          lines: {
-            create: [
-              {
-                label,
-                quantity: 1,
-                unitPrice: amounts.totalHT,
-                vatRate: amounts.vatRate,
-                totalHT: amounts.totalHT,
-                totalVAT: amounts.totalVAT,
-                totalTTC: amounts.totalTTC,
-              },
-            ],
+      const createdIds: string[] = [];
+      for (const { share, amounts } of prepared) {
+        const holderNote = shares.length > 1 || share.tenantId !== reg.lease.tenantId
+          ? `Titulaire de la période : ${share.tenantName} (du ${formatDateFr(share.start)} au ${formatDateFr(share.end)}${shares.length > 1 ? `, ${share.days} j. sur ${shares.reduce((s, x) => s + x.days, 0)}` : ""}).`
+          : null;
+        const refundNote = isRefund
+          ? `Régularisation des charges ${reg.fiscalYear} : provisions appelées supérieures aux charges réelles, montant à rembourser au locataire ou à imputer sur sa prochaine échéance.`
+          : null;
+        const note = [refundNote, holderNote].filter(Boolean).join(" ") || null;
+
+        const invoice = await tx.invoice.create({
+          data: {
+            societyId,
+            tenantId: share.tenantId,
+            leaseId: reg.leaseId,
+            invoiceType,
+            status: "BROUILLON",
+            issueDate: new Date(),
+            dueDate: new Date(),
+            periodStart: reg.periodStart,
+            periodEnd: reg.periodEnd,
+            totalHT: amounts.totalHT,
+            totalVAT: amounts.totalVAT,
+            totalTTC: amounts.totalTTC,
+            ...(note ? { note } : {}),
+            lines: {
+              create: [
+                {
+                  label,
+                  quantity: 1,
+                  unitPrice: amounts.totalHT,
+                  vatRate: amounts.vatRate,
+                  totalHT: amounts.totalHT,
+                  totalVAT: amounts.totalVAT,
+                  totalTTC: amounts.totalTTC,
+                },
+              ],
+            },
           },
-        },
-      });
-      return { created: invoice };
+        });
+        createdIds.push(invoice.id);
+      }
+      return { createdIds };
     });
 
     if ("existing" in outcome && outcome.existing) {
@@ -125,7 +161,9 @@ export async function generateInvoiceFromRegularization(
         data: { invoiceId: existing.id, invoiceType: existingType, alreadyExists: true },
       };
     }
-    const invoice = outcome.created!;
+    const createdIds = outcome.createdIds!;
+    const invoice = { id: createdIds[0]! };
+    const amounts = prepared[0]!.amounts;
 
     await createAuditLog({
       societyId,
@@ -140,6 +178,8 @@ export async function generateInvoiceFromRegularization(
         balance: reg.balance,
         vatRate: amounts.vatRate,
         fiscalYear: reg.fiscalYear,
+        holders: shares.map((h) => ({ tenantId: h.tenantId, amount: h.amount, days: h.days })),
+        ...(createdIds.length > 1 ? { invoiceIds: createdIds } : {}),
       },
     });
 

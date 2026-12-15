@@ -28,12 +28,19 @@ import {
   computeIssueDueDate,
   computeManagementFee,
   buildRentCallLines,
-  rentCallDisplayStart,
   computeInvoicePreview,
   computeRentInvoiceDraft,
+  findBlockingRentCallForPart,
+  rentCallHistorySelect,
+  rentCallParts,
   type InvoicePreview,
 } from "./invoice-shared";
-import { computeProratedPeriodRent, rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
+import {
+  findPeriodExclusion,
+  INVOICE_GENERATION_EXCLUSION_SELECT,
+  invoiceGenerationExclusionWhere,
+} from "@/lib/invoice-generation-exclusion";
+import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 
@@ -46,9 +53,6 @@ const invoiceGenerationExclusionSchema = z.object({
 const cancelInvoiceGenerationExclusionSchema = z.object({
   exclusionId: z.string().cuid(),
 });
-
-const invoicePeriodKey = (leaseId: string, periodStart: Date | null, periodEnd: Date | null) =>
-  `${leaseId}:${periodStart?.getTime() ?? "null"}:${periodEnd?.getTime() ?? "null"}`;
 
 export async function createInvoice(
   societyId: string,
@@ -249,10 +253,7 @@ export async function generateInvoiceFromLease(
         managementFeeValue: true,
         managementFeeBasis: true,
         managementFeeVatRate: true,
-        chargeProvisions: {
-          where: { isActive: true },
-          select: { monthlyAmount: true, vatRate: true, label: true },
-        },
+        ...rentCallHistorySelect,
         lot: {
           select: {
             number: true,
@@ -275,32 +276,6 @@ export async function generateInvoiceFromLease(
       where: rentCallGuardWhere(societyId, lease.id, { from: periodStart, to: periodEnd }),
       select: RENT_CALL_GUARD_SELECT,
     });
-    const existing = findBlockingRentCall(candidates, { periodStart, periodEnd }, "contained");
-    if (existing) {
-      return { success: false, error: rentCallDuplicateMessage(existing) };
-    }
-
-    const exclusion = await prisma.invoiceGenerationExclusion.findFirst({
-      where: {
-        societyId,
-        leaseId: lease.id,
-        periodStart,
-        periodEnd,
-      },
-      select: { id: true },
-    });
-    if (exclusion) {
-      return {
-        success: false,
-        error: "Ce bail est marqué comme facturé ailleurs pour cette période",
-      };
-    }
-
-    const { issueDate, dueDate } = computeIssueDueDate(
-      periodStart,
-      periodEnd,
-      lease.billingTerm
-    );
 
     const lotLabel = lease.lot
       ? `${lease.lot.building.name} – Lot ${lease.lot.number}`
@@ -311,51 +286,80 @@ export async function generateInvoiceFromLease(
       year: "numeric",
     });
 
-    // Loyer et provisions proratisés aux jours réellement occupés (entrée /
-    // sortie en cours de période, toute périodicité) : mêmes lignes que l'aperçu.
-    const prorated = computeProratedPeriodRent({ periodStart, periodEnd, lease });
-    const { rentHT, chargesHT, lines: invoiceLines } = await buildRentCallLines({
-      lease, prorated, periodStart, periodEnd, lotLabel, periodLabel,
+    // Une part par titulaire de la période facturée (A88) : sans transfert en
+    // cours de période, une seule part. Loyer et provisions proratisés aux
+    // jours réellement occupés : mêmes lignes que l'aperçu.
+    const parts = rentCallParts(lease, periodStart, periodEnd, false);
+    const pending = parts.filter((part) => !findBlockingRentCallForPart(candidates, { periodStart, periodEnd }, part));
+    if (pending.length === 0) {
+      const existing = findBlockingRentCall(candidates, { periodStart, periodEnd }, "contained");
+      return { success: false, error: existing ? rentCallDuplicateMessage(existing) : "Aucun appel à générer pour cette période" };
+    }
+
+    // Période « facturée ailleurs » : prédicat partagé avec la génération par
+    // lot et la tâche quotidienne (A92).
+    const exclusions = await prisma.invoiceGenerationExclusion.findMany({
+      where: invoiceGenerationExclusionWhere(societyId, lease.id, { from: periodStart, to: periodEnd }),
+      select: INVOICE_GENERATION_EXCLUSION_SELECT,
     });
+    if (findPeriodExclusion(exclusions, { leaseId: lease.id, periodStart, periodEnd })) {
+      return {
+        success: false,
+        error: "Ce bail est marqué comme facturé ailleurs pour cette période",
+      };
+    }
 
-    const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
-    const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
-    const totalTTC = totalHT + totalVAT;
+    const createdIds: string[] = [];
+    let totalTTC = 0;
+    for (const part of pending) {
+      const { rentHT, chargesHT, lines: invoiceLines } = await buildRentCallLines({
+        lease, prorated: part.prorated, periodStart, periodEnd, lotLabel, periodLabel,
+      });
+      const partHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
+      const partVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
+      const partTTC = partHT + partVAT;
+      totalTTC += partTTC;
+      const { issueDate, dueDate } = part.split
+        ? computeIssueDueDate(part.periodStart, part.periodEnd, lease.billingTerm)
+        : computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
 
-    const invoice = await prisma.invoice.create({
-      data: {
-        societyId,
-        tenantId: lease.tenantId,
-        leaseId: lease.id,
-        invoiceType: "APPEL_LOYER",
-        status: "BROUILLON",
-        issueDate,
-        dueDate,
-        periodStart,
-        periodEnd,
-        totalHT,
-        totalVAT,
-        totalTTC,
-        note: lease.tenant?.defaultInvoiceNote ?? null,
-        lines: { create: invoiceLines },
-      },
-    });
+      const invoice = await prisma.invoice.create({
+        data: {
+          societyId,
+          tenantId: part.tenantId,
+          leaseId: lease.id,
+          invoiceType: "APPEL_LOYER",
+          status: "BROUILLON",
+          issueDate,
+          dueDate,
+          periodStart: part.split ? part.periodStart : periodStart,
+          periodEnd: part.split ? part.periodEnd : periodEnd,
+          totalHT: partHT,
+          totalVAT: partVAT,
+          totalTTC: partTTC,
+          note: lease.tenant?.defaultInvoiceNote ?? null,
+          lines: { create: invoiceLines },
+        },
+      });
+      createdIds.push(invoice.id);
 
-    if (lease.isThirdPartyManaged) {
-      const fee = computeManagementFee(lease, rentHT, chargesHT, totalTTC);
-      if (fee.feeTTC > 0) {
-        await prisma.invoice.update({
-          where: { id: invoice.id },
-          data: {
-            isThirdPartyManaged: true,
-            managementFeeHT: fee.feeHT,
-            managementFeeVAT: fee.feeVAT,
-            managementFeeTTC: fee.feeTTC,
-            expectedNetAmount: Math.round((totalTTC - fee.feeTTC) * 100) / 100,
-          },
-        });
+      if (lease.isThirdPartyManaged) {
+        const fee = computeManagementFee(lease, rentHT, chargesHT, partTTC);
+        if (fee.feeTTC > 0) {
+          await prisma.invoice.update({
+            where: { id: invoice.id },
+            data: {
+              isThirdPartyManaged: true,
+              managementFeeHT: fee.feeHT,
+              managementFeeVAT: fee.feeVAT,
+              managementFeeTTC: fee.feeTTC,
+              expectedNetAmount: Math.round((partTTC - fee.feeTTC) * 100) / 100,
+            },
+          });
+        }
       }
     }
+    const invoice = { id: createdIds[0]! };
 
     await createAuditLog({
       societyId,
@@ -368,6 +372,7 @@ export async function generateInvoiceFromLease(
         leaseId: lease.id,
         periodMonth: parsed.data.periodMonth,
         generated: true,
+        ...(createdIds.length > 1 ? { invoiceIds: createdIds, splitByHolder: true } : {}),
       },
     });
 
@@ -436,10 +441,7 @@ export async function generateBatchInvoices(
         },
         rentRevisions: validatedRevisionsSelect,
         amendments: rentAmendmentsSelect,
-        chargeProvisions: {
-          where: { isActive: true },
-          select: { monthlyAmount: true, vatRate: true, label: true },
-        },
+        ...rentCallHistorySelect,
         lot: {
           select: {
             number: true,
@@ -481,98 +483,92 @@ export async function generateBatchInvoices(
           select: RENT_CALL_GUARD_SELECT,
         })
       : [];
+    // Périodes « facturées ailleurs » : prédicat partagé (A92).
     const existingExclusions = leaseWithPeriods.length > 0
       ? await prisma.invoiceGenerationExclusion.findMany({
-          where: {
+          where: invoiceGenerationExclusionWhere(
             societyId,
-            leaseId: { in: leaseWithPeriods.map((l) => l.lease.id) },
-            periodStart: { gte: new Date(Math.min(...periodStarts)) },
-            periodEnd: { lte: new Date(Math.max(...periodEnds)) },
-          },
-          select: { leaseId: true, periodStart: true, periodEnd: true },
+            leaseWithPeriods.map((l) => l.lease.id),
+            { from: new Date(Math.min(...periodStarts)), to: new Date(Math.max(...periodEnds)) },
+          ),
+          select: INVOICE_GENERATION_EXCLUSION_SELECT,
         })
       : [];
-    const excludedPeriods = new Set(
-      existingExclusions.map((exclusion) =>
-        invoicePeriodKey(exclusion.leaseId, exclusion.periodStart, exclusion.periodEnd)
-      )
-    );
 
     for (const { lease, periodStart: cyclePeriodStart, periodEnd } of leaseWithPeriods) {
-      // periodStart est ajusté à la date d'entrée si la 1ère facture est proratisée
-      // (cf. branche "Prorata annuel custom" plus bas).
-      let periodStart = cyclePeriodStart;
       try {
-        // Période incluse dans le cycle : couvre aussi la 1ʳᵉ échéance proratisée,
-        // dont le début est ramené à la date d'entrée (l'ancienne clé exacte la manquait).
-        if (findBlockingRentCall(existingInvoices, { leaseId: lease.id, periodStart, periodEnd }, "contained")) {
-          skipped++;
-          alreadyIssued++;
-          continue;
-        }
-        if (excludedPeriods.has(invoicePeriodKey(lease.id, periodStart, periodEnd))) {
-          skipped++;
-          continue;
-        }
-
-        // Loyer et provisions proratisés aux jours réellement occupés : mêmes
-        // lignes que l'aperçu (buildRentCallLines). Cycle annuel ancré : la
-        // 1ʳᵉ facture porte la période réellement louée.
+        // Une part par titulaire de la période facturée (A88). Loyer et
+        // provisions proratisés aux jours réellement occupés : mêmes lignes que
+        // l'aperçu (buildRentCallLines). Cycle annuel ancré : la 1ʳᵉ facture
+        // porte la période réellement louée.
         const batchAnchor =
           lease.billingAnchorMonth != null && lease.billingAnchorDay != null
             ? { month: lease.billingAnchorMonth, day: lease.billingAnchorDay }
             : null;
-        const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease });
+        const cycle = { leaseId: lease.id, periodStart: cyclePeriodStart, periodEnd };
+        const parts = rentCallParts(lease, cyclePeriodStart, periodEnd, !!batchAnchor);
+        // Période incluse dans le cycle : couvre aussi la 1ʳᵉ échéance proratisée,
+        // dont le début est ramené à la date d'entrée (l'ancienne clé exacte la manquait).
+        const pending = parts.filter((part) => !findBlockingRentCallForPart(existingInvoices, cycle, part));
+        if (pending.length === 0) {
+          skipped++;
+          alreadyIssued++;
+          continue;
+        }
         // Période entièrement hors occupation (sortie programmée passée) : rien à facturer.
-        if (prorated.occupancy.occupiedDays === 0) {
+        const billable = pending.filter((part) => part.prorated.occupancy.occupiedDays > 0);
+        if (billable.length === 0) {
           skipped++;
           continue;
         }
-        periodStart = rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, !!batchAnchor);
 
-        const { issueDate, dueDate } = computeIssueDueDate(
-          periodStart,
-          periodEnd,
-          lease.billingTerm
-        );
+        if (findPeriodExclusion(existingExclusions, { leaseId: lease.id, periodStart: cyclePeriodStart, periodEnd })) {
+          skipped++;
+          continue;
+        }
 
         const lotLabel = lease.lot
           ? `${lease.lot.building.name} – Lot ${lease.lot.number}`
           : "Lot non précisé";
 
-        const periodLabel = periodStart.toLocaleDateString("fr-FR", {
-          month: "long",
-          year: "numeric",
-        });
+        for (const part of billable) {
+          const periodStart = part.periodStart;
+          const partEnd = part.periodEnd;
+          const { issueDate, dueDate } = computeIssueDueDate(periodStart, partEnd, lease.billingTerm);
+          const periodLabel = periodStart.toLocaleDateString("fr-FR", {
+            month: "long",
+            year: "numeric",
+          });
 
-        const { lines: invoiceLines } = await buildRentCallLines({
-          lease, prorated, periodStart: cyclePeriodStart, periodEnd, lotLabel, periodLabel,
-        });
+          const { lines: invoiceLines } = await buildRentCallLines({
+            lease, prorated: part.prorated, periodStart: cyclePeriodStart, periodEnd, lotLabel, periodLabel,
+          });
 
-        const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
-        const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
-        const totalTTC = totalHT + totalVAT;
+          const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
+          const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
+          const totalTTC = totalHT + totalVAT;
 
-        await prisma.invoice.create({
-          data: {
-            societyId,
-            tenantId: lease.tenantId,
-            leaseId: lease.id,
-            invoiceType: "APPEL_LOYER",
-            status: "BROUILLON",
-            issueDate,
-            dueDate,
-            periodStart,
-            periodEnd,
-            totalHT,
-            totalVAT,
-            totalTTC,
-            note: lease.tenant?.defaultInvoiceNote ?? null,
-            lines: { create: invoiceLines },
-          },
-        });
+          await prisma.invoice.create({
+            data: {
+              societyId,
+              tenantId: part.tenantId,
+              leaseId: lease.id,
+              invoiceType: "APPEL_LOYER",
+              status: "BROUILLON",
+              issueDate,
+              dueDate,
+              periodStart,
+              periodEnd: partEnd,
+              totalHT,
+              totalVAT,
+              totalTTC,
+              note: lease.tenant?.defaultInvoiceNote ?? null,
+              lines: { create: invoiceLines },
+            },
+          });
 
-        created++;
+          created++;
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Erreur inconnue";
         errors.push(`Bail ${lease.id} : ${msg}`);
@@ -797,6 +793,9 @@ export async function refreshDraftInvoice(
     await prisma.invoice.update({
       where: { id: invoiceId },
       data: {
+        // Titulaire de la période facturée (A88) : un brouillon généré avant
+        // l'enregistrement d'un transfert passe au bon titulaire.
+        tenantId: lease.tenantId,
         issueDate,
         dueDate,
         periodEnd,
