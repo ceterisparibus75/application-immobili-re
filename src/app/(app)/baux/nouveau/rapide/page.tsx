@@ -36,6 +36,8 @@ import {
   type ComparisonIndexModeValue,
 } from "@/components/revisions/indexation-clause-fields";
 import { toast } from "sonner";
+import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 // ── Options statiques ─────────────────────────────────────────────
 
@@ -180,6 +182,9 @@ export default function BailRapidePage() {
   // ── État ──
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
   const [lots, setLots] = useState<LotOption[]>([]);
   const [tenants, setTenants] = useState<TenantOption[]>([]);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
@@ -195,8 +200,9 @@ export default function BailRapidePage() {
   const [leaseType, setLeaseType] = useState<LeaseType>("HABITATION");
   const [destination, setDestination] = useState("");
   const [startDate, setStartDate] = useState("");
-  const [durationMonths, setDurationMonths] = useState(36);
+  const [durationMonths, setDurationMonths] = useState("36");
   const [frequency, setFrequency] = useState("MENSUEL");
+  const [billingTerm, setBillingTerm] = useState<"A_ECHOIR" | "ECHU">("A_ECHOIR");
   const [vatApplicable, setVatApplicable] = useState(false);
   const [vatRate, setVatRate] = useState("20");
   const [baseRentHT, setBaseRentHT] = useState("");
@@ -219,9 +225,9 @@ export default function BailRapidePage() {
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
   const [managingContactId, setManagingContactId] = useState("");
   const [managementFeeType, setManagementFeeType] = useState<"POURCENTAGE" | "FORFAIT">("POURCENTAGE");
-  const [managementFeeValue, setManagementFeeValue] = useState<number>(0);
+  const [managementFeeValue, setManagementFeeValue] = useState("0");
   const [managementFeeBasis, setManagementFeeBasis] = useState<"LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC">("LOYER_HT");
-  const [managementFeeVatRate, setManagementFeeVatRate] = useState<number>(20);
+  const [managementFeeVatRate, setManagementFeeVatRate] = useState("20");
 
   // ── Effets ──
   useEffect(() => {
@@ -265,11 +271,11 @@ export default function BailRapidePage() {
   // (forme du bailleur, colocation…) sont renvoyés par le serveur à la création.
   const legalErrors = getLeaseLegalIssues({
     leaseType,
-    baseRentHT: parseFloat(baseRentHT) || 0,
-    depositAmount: parseFloat(depositAmount) || 0,
-    durationMonths,
+    baseRentHT: numberOr(baseRentHT, 0),
+    depositAmount: numberOr(depositAmount, 0),
+    durationMonths: numberOr(durationMonths, 0),
     paymentFrequency: frequency,
-    billingTerm: "A_ECHOIR",
+    billingTerm,
     vatApplicable,
     landlordLegalForm: "PERSONNE_PHYSIQUE",
   }).errors;
@@ -277,14 +283,14 @@ export default function BailRapidePage() {
   function handleLeaseTypeChange(type: LeaseType) {
     setLeaseType(type);
     setSelectedTemplateId("");
-    setDurationMonths(getDefaultDuration(type));
+    setDurationMonths(String(getDefaultDuration(type)));
     const vat = getDefaultVat(type);
     setVatApplicable(vat.applicable);
     const idx = getDefaultIndexType(type);
     setIndexType(idx ?? "");
     // Dépôt de garantie par défaut : plafond légal / usage du type de bail.
-    const rent = parseFloat(baseRentHT);
-    if (Number.isFinite(rent) && rent > 0) {
+    const rent = numberOr(baseRentHT, 0);
+    if (rent > 0) {
       setDepositAmount(String(getDefaultDepositAmount(type, rent, frequency)));
     }
     if (activeSociety) {
@@ -301,8 +307,9 @@ export default function BailRapidePage() {
 
   function applyTemplate(tpl: TemplateOption) {
     setSelectedTemplateId(tpl.id);
-    if (tpl.defaultDurationMonths) setDurationMonths(tpl.defaultDurationMonths);
+    if (tpl.defaultDurationMonths) setDurationMonths(String(tpl.defaultDurationMonths));
     if (tpl.defaultPaymentFrequency) setFrequency(tpl.defaultPaymentFrequency);
+    if (tpl.defaultBillingTerm === "ECHU" || tpl.defaultBillingTerm === "A_ECHOIR") setBillingTerm(tpl.defaultBillingTerm);
     if (tpl.defaultVatApplicable !== null && tpl.defaultVatApplicable !== undefined)
       setVatApplicable(tpl.defaultVatApplicable);
     if (tpl.defaultIndexType) setIndexType(tpl.defaultIndexType);
@@ -314,16 +321,41 @@ export default function BailRapidePage() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!activeSociety) { setError("Aucune société sélectionnée"); return; }
-    if (selectedLotIds.length === 0) { setError("Sélectionnez au moins un lot"); return; }
+    function fail(message: string, fieldId: string | null = null) {
+      setError(message);
+      setErrorField(fieldId);
+    }
+    if (!activeSociety) { fail("Aucune société sélectionnée"); return; }
+    if (selectedLotIds.length === 0) { fail("Sélectionnez au moins un lot", "lots-group"); return; }
 
     const isFixedRate = indexType === "POURCENTAGE_FIXE";
-    if (isFixedRate && !Number.isFinite(parseFloat(fixedAnnualIndexationRate))) {
-      setError("Indiquez le taux annuel d'indexation");
-      return;
-    }
+    // Saisies numériques : contrôlées et converties seulement à l'envoi.
+    const numberRules: NumberFieldRule[] = [
+      { id: "durationMonths", label: "Durée (mois)", value: durationMonths, required: true, integer: true, min: 1 },
+      { id: "baseRentHT", label: "Loyer HT", value: baseRentHT, required: true, min: 0 },
+      { id: "depositAmount", label: "Dépôt de garantie", value: depositAmount, min: 0 },
+      ...(vatApplicable ? [{ id: "vatRate", label: "Taux de TVA", value: vatRate, min: 0, max: 100 }] : []),
+      { id: "rentFreeMonths", label: "Franchise de loyer", value: rentFreeMonths, min: 0 },
+      { id: "entryFee", label: "Pas-de-porte", value: entryFee, min: 0 },
+      isFixedRate
+        ? { id: "fixed-indexation-rate", label: "Taux annuel d'indexation", value: fixedAnnualIndexationRate, required: true, min: -50, max: 50 }
+        : { id: "baseIndexValue", label: "Valeur de référence de l'indice", value: baseIndexValue, min: 0 },
+      { id: "revisionFrequency", label: "Fréquence de révision", value: revisionFrequency, required: true, integer: true, min: 1 },
+      ...(revisionDateBasis === "DATE_PERSONNALISEE"
+        ? [{ id: "revisionCustomDay", label: "Jour de révision", value: revisionCustomDay, integer: true, min: 1, max: 31 }]
+        : []),
+      ...(isThirdPartyManaged
+        ? [
+            { id: "managementFeeValue", label: "Honoraires de gestion", value: managementFeeValue, min: 0 },
+            { id: "managementFeeVatRate", label: "Taux de TVA sur honoraires", value: managementFeeVatRate, min: 0, max: 100 },
+          ]
+        : []),
+    ];
+    const numberError = checkNumberFields(numberRules);
+    if (numberError) { fail(numberError.message, numberError.id); return; }
 
     setError("");
+    setErrorField(null);
     setIsLoading(true);
 
     const result = await createLease(activeSociety.id, {
@@ -333,36 +365,36 @@ export default function BailRapidePage() {
       destination: (destination || null) as CreateLeaseInput["destination"],
       leaseTemplateId: selectedTemplateId || null,
       startDate,
-      durationMonths,
-      baseRentHT: parseFloat(baseRentHT),
-      depositAmount: parseFloat(depositAmount) || 0,
+      durationMonths: numberOr(durationMonths, 1),
+      baseRentHT: numberOr(baseRentHT, 0),
+      depositAmount: numberOr(depositAmount, 0),
       paymentFrequency: frequency as "MENSUEL" | "TRIMESTRIEL" | "SEMESTRIEL" | "ANNUEL",
-      billingTerm: "A_ECHOIR",
+      billingTerm,
       vatApplicable,
-      vatRate: parseFloat(vatRate) || 0,
+      vatRate: numberOr(vatRate, 0),
       indexType: (indexType || null) as CreateLeaseInput["indexType"],
       // Taux fixe : pas d'indice de base, le taux est appliqué à chaque révision.
-      baseIndexValue: !isFixedRate && baseIndexValue ? parseFloat(baseIndexValue) : null,
+      baseIndexValue: !isFixedRate ? numberOrNull(baseIndexValue) : null,
       baseIndexQuarter: !isFixedRate ? baseIndexQuarter || null : null,
-      fixedAnnualIndexationRate: isFixedRate ? parseFloat(fixedAnnualIndexationRate) : null,
+      fixedAnnualIndexationRate: isFixedRate ? numberOrNull(fixedAnnualIndexationRate) : null,
       indexationRegime: indexType ? indexationRegime || null : null,
       tenantIsSme: indexType ? tenantIsSme : false,
       comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
-      revisionFrequency: parseInt(revisionFrequency) || 12,
+      revisionFrequency: numberOr(revisionFrequency, 12),
       revisionDateBasis: revisionDateBasis as "DATE_SIGNATURE" | "DATE_ENTREE" | "PREMIER_JANVIER" | "DATE_PERSONNALISEE",
-      revisionCustomMonth: revisionCustomMonth ? parseInt(revisionCustomMonth) : null,
-      revisionCustomDay: revisionCustomDay ? parseInt(revisionCustomDay) : null,
-      rentFreeMonths: parseFloat(rentFreeMonths) || 0,
-      entryFee: parseFloat(entryFee) || 0,
+      revisionCustomMonth: numberOrNull(revisionCustomMonth),
+      revisionCustomDay: numberOrNull(revisionCustomDay),
+      rentFreeMonths: numberOr(rentFreeMonths, 0),
+      entryFee: numberOr(entryFee, 0),
       tenantWorksClauses: tenantWorksClauses || null,
       isThirdPartyManaged,
       ...(isThirdPartyManaged
         ? {
             managingContactId: managingContactId || undefined,
             managementFeeType,
-            managementFeeValue,
+            managementFeeValue: numberOr(managementFeeValue, 0),
             managementFeeBasis: managementFeeType === "POURCENTAGE" ? managementFeeBasis : undefined,
-            managementFeeVatRate,
+            managementFeeVatRate: numberOr(managementFeeVatRate, 20),
           }
         : {}),
     });
@@ -375,6 +407,7 @@ export default function BailRapidePage() {
     } else {
       setIsLoading(false);
       setError(result.error ?? "Erreur inconnue");
+      setErrorField(null);
     }
   }
 
@@ -383,9 +416,9 @@ export default function BailRapidePage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href="/baux/nouveau">
-          <Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button>
-        </Link>
+        <Button variant="ghost" size="icon" asChild>
+          <Link href="/baux/nouveau" aria-label="Retour au choix du type de création"><ArrowLeft className="h-4 w-4" /></Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Bail rapide</h1>
           <p className="text-muted-foreground">
@@ -395,7 +428,7 @@ export default function BailRapidePage() {
       </div>
 
       {error && (
-        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">{error}</div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -406,7 +439,7 @@ export default function BailRapidePage() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label>Lot(s) concerné(s) *</Label>
+              <Label id="lots-label">Lot(s) concerné(s) *</Label>
               <p className="mb-2 text-xs text-muted-foreground">
                 Sélectionnez un ou plusieurs lots. Le premier coché sera le lot principal.
               </p>
@@ -416,7 +449,14 @@ export default function BailRapidePage() {
                   <Link href="/patrimoine/lots" className="underline">Gérer les lots</Link>
                 </p>
               ) : (
-                <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-input p-2">
+                <div
+                  id="lots-group"
+                  role="group"
+                  aria-labelledby="lots-label"
+                  aria-invalid={errorField === "lots-group" || undefined}
+                  tabIndex={-1}
+                  className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-input p-2 aria-invalid:border-destructive"
+                >
                   {vacantLots.map((lot) => {
                     const checked = selectedLotIds.includes(lot.id);
                     return (
@@ -506,8 +546,9 @@ export default function BailRapidePage() {
               </div>
               {templates.length > 0 && (
                 <div className="space-y-2">
-                  <Label>Modèle de bail</Label>
+                  <Label htmlFor="leaseTemplateId">Modèle de bail</Label>
                   <select
+                    id="leaseTemplateId"
                     value={selectedTemplateId}
                     onChange={(e) => {
                       const tpl = templates.find((t) => t.id === e.target.value);
@@ -527,19 +568,24 @@ export default function BailRapidePage() {
               )}
               <div className="space-y-2">
                 <Label htmlFor="durationMonths">Durée (mois) *</Label>
-                <Input id="durationMonths" type="number" min={1} value={durationMonths} onChange={(e) => setDurationMonths(parseInt(e.target.value) || 1)} required />
+                <Input id="durationMonths" type="text" inputMode="numeric" value={durationMonths} onChange={(e) => setDurationMonths(e.target.value)} aria-invalid={errorField === "durationMonths" || undefined} required />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="startDate">Date de début *</Label>
                 <Input id="startDate" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
               </div>
               <div className="space-y-2">
-                <Label>Fréquence de paiement</Label>
-                <NativeSelect options={PAYMENT_FREQUENCIES} value={frequency} onChange={(e) => setFrequency(e.target.value)} />
+                <Label htmlFor="paymentFrequency">Fréquence de paiement</Label>
+                <NativeSelect id="paymentFrequency" options={PAYMENT_FREQUENCIES} value={frequency} onChange={(e) => setFrequency(e.target.value)} />
               </div>
               <div className="space-y-2 md:col-span-2">
-                <Label>Terme de facturation</Label>
-                <NativeSelect options={BILLING_TERMS} defaultValue="A_ECHOIR" />
+                <Label htmlFor="billingTerm">Terme de facturation</Label>
+                <NativeSelect
+                  id="billingTerm"
+                  options={BILLING_TERMS}
+                  value={billingTerm}
+                  onChange={(e) => setBillingTerm(e.target.value === "ECHU" ? "ECHU" : "A_ECHOIR")}
+                />
               </div>
             </div>
           </CardContent>
@@ -552,14 +598,14 @@ export default function BailRapidePage() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="baseRentHT">Loyer HT (€/{FREQ_PERIOD_LABELS[frequency] ?? "mois"}) *</Label>
-                <Input id="baseRentHT" type="number" min={0} step={0.01} placeholder="0.00" value={baseRentHT} onChange={(e) => setBaseRentHT(e.target.value)} required />
+                <Input id="baseRentHT" type="text" inputMode="decimal" placeholder="0,00" value={baseRentHT} onChange={(e) => setBaseRentHT(e.target.value)} aria-invalid={errorField === "baseRentHT" || undefined} required />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="depositAmount">Dépôt de garantie (€)</Label>
-                <Input id="depositAmount" type="number" min={0} step={0.01} placeholder="0.00" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} />
-                {parseFloat(baseRentHT) > 0 && (
+                <Input id="depositAmount" type="text" inputMode="decimal" placeholder="0,00" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} aria-invalid={errorField === "depositAmount" || undefined} />
+                {numberOr(baseRentHT, 0) > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    Montant usuel pour ce type de bail : {getDefaultDepositAmount(leaseType, parseFloat(baseRentHT), frequency).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                    Montant usuel pour ce type de bail : {getDefaultDepositAmount(leaseType, numberOr(baseRentHT, 0), frequency).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                   </p>
                 )}
               </div>
@@ -577,7 +623,7 @@ export default function BailRapidePage() {
               {vatApplicable && (
                 <div className="flex items-center gap-2 ml-4">
                   <Label htmlFor="vatRate">Taux</Label>
-                  <Input id="vatRate" type="number" min={0} max={100} step={0.1} value={vatRate} onChange={(e) => setVatRate(e.target.value)} className="w-20" />
+                  <Input id="vatRate" type="text" inputMode="decimal" aria-invalid={errorField === "vatRate" || undefined} value={vatRate} onChange={(e) => setVatRate(e.target.value)} className="w-20" />
                   <span className="text-sm text-muted-foreground">%</span>
                 </div>
               )}
@@ -586,11 +632,11 @@ export default function BailRapidePage() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="rentFreeMonths">Franchise de loyer (mois)</Label>
-                <Input id="rentFreeMonths" type="number" min={0} step={0.5} value={rentFreeMonths} onChange={(e) => setRentFreeMonths(e.target.value)} />
+                <Input id="rentFreeMonths" type="text" inputMode="decimal" aria-invalid={errorField === "rentFreeMonths" || undefined} value={rentFreeMonths} onChange={(e) => setRentFreeMonths(e.target.value)} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="entryFee">Pas-de-porte (€)</Label>
-                <Input id="entryFee" type="number" min={0} step={0.01} value={entryFee} onChange={(e) => setEntryFee(e.target.value)} />
+                <Input id="entryFee" type="text" inputMode="decimal" aria-invalid={errorField === "entryFee" || undefined} value={entryFee} onChange={(e) => setEntryFee(e.target.value)} />
               </div>
             </div>
           </CardContent>
@@ -605,19 +651,18 @@ export default function BailRapidePage() {
           <CardContent className="space-y-4">
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
-                <Label>Indice de référence</Label>
-                <NativeSelect options={INDEX_TYPES} value={indexType} onChange={(e) => setIndexType(e.target.value)} placeholder="Sans indexation" />
+                <Label htmlFor="indexType">Indice de référence</Label>
+                <NativeSelect id="indexType" options={INDEX_TYPES} value={indexType} onChange={(e) => setIndexType(e.target.value)} placeholder="Sans indexation" />
               </div>
               {indexType === "POURCENTAGE_FIXE" ? (
                 <div className="space-y-2 md:col-span-2">
                   <Label htmlFor="fixed-indexation-rate">Taux annuel (%) *</Label>
                   <Input
                     id="fixed-indexation-rate"
-                    type="number"
-                    step={0.01}
-                    min={-50}
-                    max={50}
-                    placeholder="Ex: 2 pour +2 %/an"
+                    type="text"
+                    inputMode="decimal"
+                    aria-invalid={errorField === "fixed-indexation-rate" || undefined}
+                    placeholder="Ex : 2 pour +2 %/an"
                     value={fixedAnnualIndexationRate}
                     onChange={(e) => setFixedAnnualIndexationRate(e.target.value)}
                   />
@@ -628,12 +673,12 @@ export default function BailRapidePage() {
               ) : (
                 <>
                   <div className="space-y-2">
-                    <Label>Valeur de référence</Label>
-                    <Input type="number" step={0.01} placeholder="Ex: 132.45" value={baseIndexValue} onChange={(e) => setBaseIndexValue(e.target.value)} />
+                    <Label htmlFor="baseIndexValue">Valeur de référence</Label>
+                    <Input id="baseIndexValue" type="text" inputMode="decimal" aria-invalid={errorField === "baseIndexValue" || undefined} placeholder="Ex : 132,45" value={baseIndexValue} onChange={(e) => setBaseIndexValue(e.target.value)} />
                   </div>
                   <div className="space-y-2">
-                    <Label>Trimestre de référence</Label>
-                    <Input placeholder="Ex: T1 2024" value={baseIndexQuarter} onChange={(e) => setBaseIndexQuarter(e.target.value)} />
+                    <Label htmlFor="baseIndexQuarter">Trimestre de référence</Label>
+                    <Input id="baseIndexQuarter" placeholder="Ex: T1 2024" value={baseIndexQuarter} onChange={(e) => setBaseIndexQuarter(e.target.value)} />
                   </div>
                 </>
               )}
@@ -651,23 +696,24 @@ export default function BailRapidePage() {
             />
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <Label>Fréquence de révision (mois)</Label>
-                <Input type="number" min={1} value={revisionFrequency} onChange={(e) => setRevisionFrequency(e.target.value)} className="w-32" />
+                <Label htmlFor="revisionFrequency">Fréquence de révision (mois)</Label>
+                <Input id="revisionFrequency" type="text" inputMode="numeric" aria-invalid={errorField === "revisionFrequency" || undefined} value={revisionFrequency} onChange={(e) => setRevisionFrequency(e.target.value)} className="w-32" />
               </div>
               <div className="space-y-2">
-                <Label>Date de révision</Label>
-                <NativeSelect options={REVISION_DATE_BASIS_OPTIONS} value={revisionDateBasis} onChange={(e) => setRevisionDateBasis(e.target.value)} />
+                <Label htmlFor="revisionDateBasis">Date de révision</Label>
+                <NativeSelect id="revisionDateBasis" options={REVISION_DATE_BASIS_OPTIONS} value={revisionDateBasis} onChange={(e) => setRevisionDateBasis(e.target.value)} />
               </div>
             </div>
             {revisionDateBasis === "DATE_PERSONNALISEE" && (
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label>Jour</Label>
-                  <Input type="number" min={1} max={31} value={revisionCustomDay} onChange={(e) => setRevisionCustomDay(e.target.value)} className="w-24" />
+                  <Label htmlFor="revisionCustomDay">Jour</Label>
+                  <Input id="revisionCustomDay" type="text" inputMode="numeric" aria-invalid={errorField === "revisionCustomDay" || undefined} value={revisionCustomDay} onChange={(e) => setRevisionCustomDay(e.target.value)} className="w-24" />
                 </div>
                 <div className="space-y-2">
-                  <Label>Mois</Label>
+                  <Label htmlFor="revisionCustomMonth">Mois</Label>
                   <NativeSelect
+                    id="revisionCustomMonth"
                     options={[
                       { value: "1", label: "Janvier" }, { value: "2", label: "Février" },
                       { value: "3", label: "Mars" }, { value: "4", label: "Avril" },
@@ -716,8 +762,9 @@ export default function BailRapidePage() {
             {isThirdPartyManaged && (
               <div className="space-y-4 border-t pt-4">
                 <div className="space-y-2">
-                  <Label>Agence de gestion</Label>
+                  <Label htmlFor="managingContactId">Agence de gestion</Label>
                   <NativeSelect
+                    id="managingContactId"
                     options={agencies.map((a) => ({ value: a.id, label: a.company ? `${a.name} — ${a.company}` : a.name }))}
                     value={managingContactId}
                     onChange={(e) => setManagingContactId(e.target.value)}
@@ -730,8 +777,8 @@ export default function BailRapidePage() {
                   )}
                 </div>
                 <div className="space-y-2">
-                  <Label>Type d&apos;honoraires</Label>
-                  <div className="flex items-center gap-6">
+                  <Label id="managementFeeType-label">Type d&apos;honoraires</Label>
+                  <div role="radiogroup" aria-labelledby="managementFeeType-label" className="flex items-center gap-6">
                     <label className="flex items-center gap-2 text-sm cursor-pointer">
                       <input type="radio" checked={managementFeeType === "POURCENTAGE"} onChange={() => setManagementFeeType("POURCENTAGE")} className="h-4 w-4" />
                       Pourcentage
@@ -744,19 +791,19 @@ export default function BailRapidePage() {
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label>{managementFeeType === "POURCENTAGE" ? "Taux (%)" : "Montant (€)"}</Label>
-                    <Input type="number" min={0} step={managementFeeType === "POURCENTAGE" ? 0.1 : 0.01} value={managementFeeValue} onChange={(e) => setManagementFeeValue(parseFloat(e.target.value) || 0)} />
+                    <Label htmlFor="managementFeeValue">{managementFeeType === "POURCENTAGE" ? "Taux (%)" : "Montant (€)"}</Label>
+                    <Input id="managementFeeValue" type="text" inputMode="decimal" aria-invalid={errorField === "managementFeeValue" || undefined} value={managementFeeValue} onChange={(e) => setManagementFeeValue(e.target.value)} />
                   </div>
                   {managementFeeType === "POURCENTAGE" && (
                     <div className="space-y-2">
-                      <Label>Base de calcul</Label>
-                      <NativeSelect options={FEE_BASIS_OPTIONS} value={managementFeeBasis} onChange={(e) => setManagementFeeBasis(e.target.value as "LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC")} />
+                      <Label htmlFor="managementFeeBasis">Base de calcul</Label>
+                      <NativeSelect id="managementFeeBasis" options={FEE_BASIS_OPTIONS} value={managementFeeBasis} onChange={(e) => setManagementFeeBasis(e.target.value as "LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC")} />
                     </div>
                   )}
                 </div>
                 <div className="space-y-2">
-                  <Label>Taux de TVA sur honoraires (%)</Label>
-                  <Input type="number" min={0} max={100} step={0.1} value={managementFeeVatRate} onChange={(e) => setManagementFeeVatRate(parseFloat(e.target.value) || 0)} className="w-32" />
+                  <Label htmlFor="managementFeeVatRate">Taux de TVA sur honoraires (%)</Label>
+                  <Input id="managementFeeVatRate" type="text" inputMode="decimal" aria-invalid={errorField === "managementFeeVatRate" || undefined} value={managementFeeVatRate} onChange={(e) => setManagementFeeVatRate(e.target.value)} className="w-32" />
                 </div>
               </div>
             )}
@@ -765,9 +812,9 @@ export default function BailRapidePage() {
 
         {/* ── Actions ──────────────────────────────────── */}
         <div className="flex justify-end gap-3">
-          <Link href="/baux/nouveau">
-            <Button variant="outline" type="button">Annuler</Button>
-          </Link>
+          <Button variant="outline" asChild>
+            <Link href="/baux/nouveau">Annuler</Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <><Loader2 className="h-4 w-4 animate-spin" /> Création...</>
