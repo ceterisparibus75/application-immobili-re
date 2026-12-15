@@ -9,11 +9,8 @@
  * (annexe 7, règles G1.63 et G2.32).
  */
 
-import {
-  resolveVatExemption,
-  sirenFrom,
-  type EInvoiceExtras,
-} from "@/lib/einvoice-generator";
+import type { EInvoiceExtras } from "@/lib/einvoice-generator";
+import { resolveVatExemption, sirenFrom } from "@/lib/vat-exemption";
 
 export type EInvoiceTenantSource = {
   entityType: string;

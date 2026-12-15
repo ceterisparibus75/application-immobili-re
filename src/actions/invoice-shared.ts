@@ -7,6 +7,7 @@ import { env } from "@/lib/env";
 import { logNonBlocking } from "@/lib/non-blocking-log";
 import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { allocateInvoiceNumber } from "@/lib/invoice-numbering";
+import { tenantSiren } from "@/lib/einvoicing-data";
 import {
   computeRentForPeriod,
   buildRevisionProrataLines,
@@ -69,11 +70,13 @@ export type InvoicePdfData = {
     signatoryName?: string | null; logoSignedUrl?: string | null;
     iban?: string | null; bic?: string | null; email?: string | null;
   } | null;
-  tenant: { name: string; address?: string | null; email?: string | null };
+  tenant: { name: string; address?: string | null; email?: string | null; siren?: string | null };
   lotLabel?: string | null;
   lines: Array<{ label: string; lotNumber?: string | null; totalHT: number; vatRate: number; totalTTC: number }>;
   payments: Array<{ paidAt: string; method?: string | null; amount: number }>;
   creditNoteForNumber?: string | null;
+  creditNoteForDate?: string | null;
+  vatOnDebits?: boolean | null;
   note?: string | null;
   // Type de bail : les pénalités de retard L.441-10 ne s'impriment pas sur un bail d'habitation (B9).
   leaseType?: string | null;
@@ -445,6 +448,9 @@ export async function computeInvoicePreview(
           email: true,
           billingEmail: true,
           phone: true,
+          siren: true,
+          siret: true,
+          autoEntrepreneurSiret: true,
         },
       },
       lot: {
@@ -632,7 +638,7 @@ export async function computeInvoicePreview(
       bic,
       email: society.email,
     } : null,
-    tenant: { name: tenantName, address: tenantAddress, email: tenantEmailValue },
+    tenant: { name: tenantName, address: tenantAddress, email: tenantEmailValue, siren: tenantSiren(lease.tenant) },
     lotLabel,
     lines: lines.map((l) => ({
       label: l.label,
