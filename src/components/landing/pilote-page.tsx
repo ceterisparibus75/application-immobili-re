@@ -5,7 +5,7 @@ import { Navbar } from "./navbar";
 import { Footer } from "./footer";
 import { SiteVitrine } from "./site-vitrine";
 import { CandidaturePiloteForm } from "./candidature-pilote-form";
-import { PILOTE_CONTENU, type PiloteGroupe, type Utm } from "@/lib/pilote";
+import { PILOTE_CONTENU, REMISE_APRES_PILOTE_COURTE, type PiloteGroupe, type Utm } from "@/lib/pilote";
 
 /**
  * Page d'arrivée d'une annonce du programme pilote (/pilote, /pilote/sci).
@@ -35,7 +35,7 @@ export function PilotePage({ groupe, utm }: { groupe: PiloteGroupe; utm: Utm }) 
             </Link>
             <ul className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-center gap-x-8 gap-y-2 text-sm text-[var(--vitrine-sur-nuit)] sm:flex-row sm:flex-wrap">
               <li>Gratuit pendant le pilote</li>
-              <li>Tarif préférentiel garanti à l&apos;issue du pilote</li>
+              <li>{REMISE_APRES_PILOTE_COURTE}</li>
               <li>3 à 5 pilotes au total, partout en France</li>
             </ul>
           </div>

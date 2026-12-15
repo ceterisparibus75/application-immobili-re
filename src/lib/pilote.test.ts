@@ -3,6 +3,8 @@ import {
   PILOTE_CONTENU,
   PILOTE_GROUPES,
   PILOTE_PATHS,
+  REMISE_APRES_PILOTE,
+  REMISE_APRES_PILOTE_COURTE,
   candidaturePiloteSchema,
   htmlCandidature,
   lireUtm,
@@ -92,9 +94,17 @@ describe("courriel de candidature", () => {
     utm_term: "logiciel fonciere",
   });
 
-  it("porte un objet distinct par groupe", () => {
-    expect(objetCandidature(candidature)).toMatch(/^Candidature pilote — Entreprise/);
-    expect(objetCandidature({ ...candidature, groupe: "sci" })).toMatch(/^Candidature pilote — SCI/);
+  it("porte un objet distinct par groupe, avec l'offre gratuite du pilote (Pro pour les SCI)", () => {
+    expect(objetCandidature(candidature)).toBe("Candidature pilote — Entreprise (offre Enterprise) · Jeanne Martin");
+    expect(objetCandidature({ ...candidature, groupe: "sci" })).toBe("Candidature pilote — SCI (offre Pro) · Jeanne Martin");
+  });
+
+  it("la ligne « Groupe » cite l'offre Pro pour le groupe SCI", () => {
+    const pro = plans.find((p) => p.name === "Pro")!;
+    expect(texteCandidature({ ...candidature, groupe: "sci" })).toContain(
+      `Groupe : SCI de 3 à 20 lots (offre Pro gratuite pendant le pilote, ${pro.price} € HT/mois)`
+    );
+    expect(texteCandidature(candidature)).toContain("Groupe : Grands patrimoines multi-sociétés (offre Enterprise");
   });
 
   it("présente tous les champs lisiblement, UTM compris, valeurs échappées", () => {
@@ -126,25 +136,42 @@ describe("pages d'arrivée du pilote", () => {
     }
   });
 
-  it("reprend le message de l'annonce : gratuit, tarif préférentiel garanti, points d'étape, témoignage", () => {
+  it("reprend le message de l'annonce : gratuit, – 30 % pendant 12 mois, points d'étape, témoignage", () => {
+    expect(REMISE_APRES_PILOTE).toBe("– 30 % sur votre abonnement pendant 12 mois à l'issue du pilote");
     for (const groupe of PILOTE_GROUPES) {
       const c = PILOTE_CONTENU[groupe];
       expect(c.h1).toMatch(/^Pilote gratuit/);
       expect(c.accroche).toMatch(/gagnez du temps/);
-      expect(c.obtenu.join(" ")).toContain("tarif préférentiel garanti à l'issue du pilote");
+      expect(c.obtenu.join(" ")).toContain(REMISE_APRES_PILOTE);
+      expect(c.description).toContain("– 30 % sur l'abonnement pendant 12 mois");
       expect(c.demande.join(" ")).toContain("J+7, J+15 et J+30");
       expect(c.demande.join(" ")).toContain("accord écrit");
-      // Aucun pourcentage de remise inventé.
-      expect(JSON.stringify(c)).not.toMatch(/\d+\s?%/);
+      expect(JSON.stringify(c)).not.toMatch(/tarif préférentiel/i);
+      // Seule la remise décidée (– 30 % pendant 12 mois) est autorisée : aucun autre pourcentage.
+      const remiseAutorisee = /– 30 % (?:sur (?:votre |l')abonnement )?pendant 12 mois/g;
+      expect(JSON.stringify(c).match(remiseAutorisee)?.length ?? 0).toBeGreaterThan(0);
+      expect(JSON.stringify(c).replace(remiseAutorisee, "")).not.toMatch(/\d\s?%/);
     }
+    expect(REMISE_APRES_PILOTE_COURTE).toBe("– 30 % pendant 12 mois à l'issue du pilote");
+  });
+
+  it("groupe SCI : offre Pro, banque, rapprochement et relances au déroulé, libre choix de l'offre ensuite", () => {
+    const c = PILOTE_CONTENU.sci;
+    const deroule = c.deroule.map((e) => e.texte).join(" ");
+    expect(deroule).toContain("connexion bancaire");
+    expect(deroule).toContain("rapprochés automatiquement");
+    expect(deroule).toContain("Relances");
+    expect(c.obtenu.join(" ")).toContain("vous choisissez librement votre offre (Starter, Pro…)");
+    expect(JSON.stringify(c)).not.toContain("Starter gratuite");
   });
 
   it("cite l'offre et le prix de son groupe depuis `plans`", () => {
     const enterprise = plans.find((p) => p.name === "Enterprise")!;
-    const starter = plans.find((p) => p.name === "Starter")!;
+    const pro = plans.find((p) => p.name === "Pro")!;
     expect(PILOTE_CONTENU.entreprise.offre.name).toBe("Enterprise");
     expect(PILOTE_CONTENU.entreprise.obtenu[0]).toContain(`${enterprise.price} € HT/mois`);
-    expect(PILOTE_CONTENU.sci.offre.name).toBe("Starter");
-    expect(PILOTE_CONTENU.sci.obtenu[0]).toContain(`${starter.price} € HT/mois`);
+    expect(PILOTE_CONTENU.sci.offre.name).toBe("Pro");
+    expect(PILOTE_CONTENU.sci.obtenu[0]).toContain(`${pro.price} € HT/mois`);
+    expect(PILOTE_CONTENU.sci.obtenu[0]).toContain(pro.limits.toLowerCase());
   });
 });

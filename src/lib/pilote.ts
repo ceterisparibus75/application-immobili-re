@@ -123,7 +123,21 @@ export function lireCandidature(formData: FormData): Record<string, string | und
 }
 
 const ENTERPRISE = plans.find((p) => p.name === "Enterprise")!;
-const STARTER = plans.find((p) => p.name === "Starter")!;
+const PRO = plans.find((p) => p.name === "Pro")!;
+
+/** Offre gratuite pendant le pilote, par groupe (décision du 15/12/2026 : Pro pour le groupe SCI). */
+export const OFFRE_PILOTE: Record<PiloteGroupe, (typeof plans)[number]> = {
+  entreprise: ENTERPRISE,
+  sci: PRO,
+};
+
+/**
+ * Remise après le pilote (décision du propriétaire du 15/12/2026) : seul pourcentage autorisé
+ * dans les textes du pilote (test `pilote.test.ts`). Espace simple avant « % », comme le reste du site.
+ */
+export const REMISE_APRES_PILOTE = "– 30 % sur votre abonnement pendant 12 mois à l'issue du pilote";
+/** Forme courte de la remise (bandeau de la page d'arrivée). */
+export const REMISE_APRES_PILOTE_COURTE = "– 30 % pendant 12 mois à l'issue du pilote";
 
 /** Libellé du groupe dans l'objet du courriel : « Candidature pilote — Entreprise » / « — SCI ». */
 export const LIBELLE_GROUPE: Record<PiloteGroupe, string> = {
@@ -132,14 +146,14 @@ export const LIBELLE_GROUPE: Record<PiloteGroupe, string> = {
 };
 
 export function objetCandidature(c: Pick<CandidaturePilote, "groupe" | "nom">): string {
-  return `Candidature pilote — ${LIBELLE_GROUPE[c.groupe]} · ${c.nom}`;
+  return `Candidature pilote — ${LIBELLE_GROUPE[c.groupe]} (offre ${OFFRE_PILOTE[c.groupe].name}) · ${c.nom}`;
 }
 
 /** Lignes du courriel (libellé, valeur) dans l'ordre de lecture. */
 export function lignesCandidature(c: CandidaturePilote): Array<[string, string]> {
-  const offre = c.groupe === "entreprise" ? ENTERPRISE : STARTER;
+  const offre = OFFRE_PILOTE[c.groupe];
   return [
-    ["Groupe", `${c.groupe === "entreprise" ? "Grands patrimoines multi-sociétés" : "SCI de 3 à 20 lots"} (offre ${offre.name}, ${offre.price} € HT/mois)`],
+    ["Groupe", `${c.groupe === "entreprise" ? "Grands patrimoines multi-sociétés" : "SCI de 3 à 20 lots"} (offre ${offre.name} gratuite pendant le pilote, ${offre.price} € HT/mois)`],
     ["Page d'arrivée", PILOTE_PATHS[c.groupe]],
     ["Nom", c.nom],
     ["Courriel", c.email],
@@ -231,7 +245,7 @@ export const PILOTE_CONTENU: Record<PiloteGroupe, PiloteContenu> = {
     path: PILOTE_PATHS.entreprise,
     titre: "Pilote gratuit pour les grands patrimoines multi-sociétés",
     description:
-      "Programme pilote MyGestia de janvier 2027 : offre Enterprise gratuite pendant le pilote pour les patrimoines immobiliers multi-sociétés, tarif préférentiel garanti à l'issue du pilote.",
+      "Programme pilote MyGestia de janvier 2027 : offre Enterprise gratuite pendant le pilote pour les patrimoines immobiliers multi-sociétés, puis – 30 % sur l'abonnement pendant 12 mois.",
     surtitre: "Programme pilote · janvier 2027",
     h1: "Pilote gratuit pour les grands patrimoines multi-sociétés",
     accroche:
@@ -246,7 +260,7 @@ export const PILOTE_CONTENU: Record<PiloteGroupe, PiloteContenu> = {
       `L'offre Enterprise gratuite pendant tout le pilote (au lieu de ${ENTERPRISE.price} € HT/mois) : ${ENTERPRISE.limits.toLowerCase()}.`,
       "Une mise en place accompagnée : sociétés, immeubles, lots, baux, locataires et comptes bancaires.",
       "Un interlocuteur direct pendant les 30 jours, et des points d'étape pour lever chaque difficulté.",
-      "Un tarif préférentiel garanti à l'issue du pilote.",
+      `${REMISE_APRES_PILOTE}.`,
     ],
     demande: DEMANDE_COMMUNE,
     deroule: [
@@ -272,39 +286,40 @@ export const PILOTE_CONTENU: Record<PiloteGroupe, PiloteContenu> = {
     path: PILOTE_PATHS.sci,
     titre: "Pilote gratuit pour les SCI de 3 à 20 lots",
     description:
-      "Programme pilote MyGestia de janvier 2027 : offre Starter gratuite pendant le pilote pour les SCI de 3 à 20 lots, tarif préférentiel garanti à l'issue du pilote.",
+      "Programme pilote MyGestia de janvier 2027 : offre Pro gratuite pendant le pilote pour les SCI de 3 à 20 lots, puis libre choix de l'offre et – 30 % sur l'abonnement pendant 12 mois.",
     surtitre: "Programme pilote · janvier 2027",
     h1: "Pilote gratuit pour les SCI de 3 à 20 lots",
     accroche:
-      "Appels de loyer, quittances, charges, suivi des loyers : vous y passez du temps chaque mois, souvent dans un tableur ? Testez gratuitement l'offre Starter de MyGestia pendant le pilote et gagnez du temps sur la gestion de votre SCI.",
+      "Appels de loyer, quittances, suivi des encaissements, relances : vous y passez du temps chaque mois, souvent dans un tableur ? Testez gratuitement l'offre Pro de MyGestia pendant le pilote et gagnez du temps sur la gestion de votre SCI.",
     pourQui: [
       "SCI détenant de 3 à 20 lots (logements, locaux, parkings).",
       "Gérants qui tiennent aujourd'hui leur gestion dans un tableur, un autre logiciel ou sans outil dédié.",
       "Partout en France.",
     ],
-    offre: STARTER,
+    offre: PRO,
     obtenu: [
-      `L'offre Starter gratuite pendant tout le pilote (au lieu de ${STARTER.price} € HT/mois) : ${STARTER.limits.toLowerCase()}.`,
-      "Une mise en place accompagnée : immeubles, lots, baux et locataires.",
+      `L'offre Pro gratuite pendant tout le pilote (au lieu de ${PRO.price} € HT/mois) : ${PRO.limits.toLowerCase()}, connexion bancaire, rapprochement automatique et relances compris.`,
+      "Une mise en place accompagnée : immeubles, lots, baux, locataires et compte bancaire.",
       "Un interlocuteur direct pendant les 30 jours, et des points d'étape pour lever chaque difficulté.",
-      "Un tarif préférentiel garanti à l'issue du pilote.",
+      "À l'issue du pilote, vous choisissez librement votre offre (Starter, Pro…), sans obligation de garder l'offre Pro.",
+      `${REMISE_APRES_PILOTE}, quelle que soit l'offre choisie.`,
     ],
     demande: DEMANDE_COMMUNE,
     deroule: [
       {
         periode: "J0 à J7",
         titre: "Mise en place",
-        texte: "Création de votre SCI, reprise des immeubles, des lots, des baux et des locataires.",
+        texte: "Création de votre SCI, reprise des immeubles, des lots, des baux et des locataires, connexion bancaire.",
       },
       {
         periode: "J7 à J20",
         titre: "Cycle locatif courant",
-        texte: "Appels de loyer et quittances émis depuis MyGestia, suivi des loyers payés.",
+        texte: "Appels de loyer et quittances émis depuis MyGestia, encaissements rapprochés automatiquement avec la banque.",
       },
       {
         periode: "J20 à J30",
-        titre: "Charges, documents et bilan",
-        texte: "Charges et régularisations, dossier documentaire, tableau de bord, puis bilan du pilote ensemble.",
+        titre: "Relances, charges et bilan",
+        texte: "Relances des loyers impayés, charges et régularisations, tableau de bord, puis bilan du pilote ensemble.",
       },
     ],
   },
