@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("bcryptjs", () => ({ hash: vi.fn().mockResolvedValue("hashed-password") }));
-vi.mock("@/lib/email", () => ({ sendNewUserEmail: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/email", () => ({ sendNewUserEmail: vi.fn().mockResolvedValue({ success: true, emailId: "email-1" }) }));
 vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.example.com" } }));
 
 import { prismaMock } from "@/test/mocks/prisma";
@@ -239,12 +239,13 @@ describe("inviteContactAsUser", () => {
       prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
       prismaMock.user.findUnique.mockResolvedValue(null);
       prismaMock.user.create.mockResolvedValue({ id: "new-user-id" } as never);
-      prismaMock.userSociety.create.mockResolvedValue({} as never);
 
       const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, role);
       expect(result.success).toBe(true);
-      expect(prismaMock.userSociety.create).toHaveBeenCalledWith({
-        data: { userId: "new-user-id", societyId: SOCIETY_ID, role },
+      expect(prismaMock.userSociety.upsert).toHaveBeenCalledWith({
+        where: { userId_societyId: { userId: "new-user-id", societyId: SOCIETY_ID } },
+        update: {},
+        create: { userId: "new-user-id", societyId: SOCIETY_ID, role },
       });
     }
   );
@@ -253,14 +254,15 @@ describe("inviteContactAsUser", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
-    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id" } as never);
+    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id", lastLoginAt: new Date("2026-10-01") } as never);
     prismaMock.userSociety.findUnique.mockResolvedValue(null);
-    prismaMock.userSociety.create.mockResolvedValue({} as never);
+    prismaMock.userSociety.createMany.mockResolvedValue({ count: 1 } as never);
 
     const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
     expect(result.success).toBe(true);
-    expect(prismaMock.userSociety.create).toHaveBeenCalledWith({
-      data: { userId: "existing-user-id", societyId: SOCIETY_ID, role: "LECTURE" },
+    expect(prismaMock.userSociety.createMany).toHaveBeenCalledWith({
+      data: [{ userId: "existing-user-id", societyId: SOCIETY_ID, role: "LECTURE" }],
+      skipDuplicates: true,
     });
   });
 
@@ -270,7 +272,6 @@ describe("inviteContactAsUser", () => {
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
     prismaMock.user.findUnique.mockResolvedValue(null);
     prismaMock.user.create.mockResolvedValue({ id: "new-user-id" } as never);
-    prismaMock.userSociety.create.mockResolvedValue({} as never);
     const randomSpy = vi.spyOn(Math, "random");
     const { hash } = await import("bcryptjs");
     vi.mocked(hash).mockClear();
@@ -313,9 +314,9 @@ describe("inviteContactAsUser", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
-    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id", email: "martin@plomberie.fr" } as never);
+    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id", lastLoginAt: new Date("2026-10-01") } as never);
     prismaMock.userSociety.findUnique.mockResolvedValue(null);
-    prismaMock.userSociety.create.mockResolvedValue({} as never);
+    prismaMock.userSociety.createMany.mockResolvedValue({ count: 1 } as never);
 
     const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID);
     expect(result.success).toBe(true);
@@ -327,8 +328,8 @@ describe("inviteContactAsUser", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
-    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id" } as never);
-    prismaMock.userSociety.findUnique.mockResolvedValue({ userId: "existing-user-id", societyId: SOCIETY_ID } as never);
+    prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id", lastLoginAt: new Date("2026-10-01") } as never);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ id: "membership-1" } as never);
 
     const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID);
     expect(result.success).toBe(false);
@@ -341,7 +342,6 @@ describe("inviteContactAsUser", () => {
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
     prismaMock.user.findUnique.mockResolvedValue(null);
     prismaMock.user.create.mockResolvedValue({ id: "new-user-id" } as never);
-    prismaMock.userSociety.create.mockResolvedValue({} as never);
 
     const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID);
     expect(result.success).toBe(true);
@@ -349,17 +349,17 @@ describe("inviteContactAsUser", () => {
     expect(prismaMock.user.create).toHaveBeenCalled();
   });
 
-  it("reste en succès si l'email d'invitation échoue (best-effort)", async () => {
+  it("renvoie une erreur si l'envoi de l'invitation lève une exception (A165)", async () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
     prismaMock.user.findUnique.mockResolvedValue(null);
     prismaMock.user.create.mockResolvedValue({ id: "new-user-id" } as never);
-    prismaMock.userSociety.create.mockResolvedValue({} as never);
     vi.mocked(sendNewUserEmail).mockRejectedValueOnce(new Error("SMTP error"));
 
     const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID);
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/SMTP error/);
   });
 
   it("retourne une erreur si rôle insuffisant pour inviteContactAsUser", async () => {
