@@ -1,7 +1,13 @@
 import { auth } from "@/lib/auth";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
 import { isPublicRoute } from "@/lib/public-routes";
-import { selectPreAuthRateLimit } from "@/lib/rate-limit-routes";
+import {
+  preAuthRateLimitKey,
+  rateLimitUserId,
+  selectApiRateLimit,
+  selectPreAuthRateLimit,
+} from "@/lib/rate-limit-routes";
+import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
 import { NextResponse } from "next/server";
 import { applyPublicCsp, buildNonceCsp } from "@/lib/csp";
 
@@ -34,7 +40,14 @@ export default auth(async (req) => {
 
   // Rate limiting des routes sensibles AVANT tout retour anticipé (routes publiques,
   // pages d'authentification, portail) — toujours actif (repli en mémoire sans Redis).
-  const preAuthKind = selectPreAuthRateLimit(pathname, req.method);
+  // Qui compte : l'utilisateur de la session déjà décodée (aucune requête en base), sinon l'IP.
+  const rateLimitWho = { userId: rateLimitUserId(req.auth), ip: clientIp(req) };
+  let internalCall = false;
+  if (isAnalyzeApiRoute(pathname)) {
+    const { verifyCronSecret } = await import("@/lib/cron-auth");
+    internalCall = verifyCronSecret(req.headers.get("x-cron-secret"));
+  }
+  const preAuthKind = selectPreAuthRateLimit(pathname, req.method, { internalCall });
   if (preAuthKind) {
     const rl = await import("@/lib/rate-limit");
     const limiters: Record<typeof preAuthKind, () => Limiter> = {
@@ -46,7 +59,7 @@ export default auth(async (req) => {
       "auth-api": rl.getApiRatelimit,
     };
     // Clé préfixée : indépendante des compteurs tenus par les routes elles-mêmes.
-    const { success, reset } = await limiters[preAuthKind]().limit(`proxy:${preAuthKind}:${clientIp(req)}`);
+    const { success, reset } = await limiters[preAuthKind]().limit(preAuthRateLimitKey(preAuthKind, rateLimitWho));
     if (!success) return tooManyRequests(reset);
   }
 
@@ -99,23 +112,19 @@ export default auth(async (req) => {
   }
 
   // Rate limiting des autres routes API (les routes d'authentification, du portail
-  // et d'analyse sont limitées plus haut) — toujours actif (repli en mémoire sans Redis).
-  {
-    const { getApiRatelimit, getAIRatelimit } = await import("@/lib/rate-limit");
-    let limiter: Limiter | undefined;
-    if (pathname.startsWith("/api/ai/")) {
-      limiter = getAIRatelimit();
-    } else if (
-      pathname.startsWith("/api/") &&
-      !pathname.startsWith("/api/storage/") &&
-      !pathname.startsWith("/api/documents/register")
-    ) {
-      limiter = getApiRatelimit();
-    }
-    if (limiter) {
-      const { success, reset } = await limiter.limit(clientIp(req));
-      if (!success) return tooManyRequests(reset);
-    }
+  // et d'analyse sont limitées plus haut ; webhooks, tâches planifiées et API
+  // publique sont des routes publiques, sorties avant) — toujours actif (repli en
+  // mémoire sans Redis). Politique : src/lib/rate-limit-routes.ts (selectApiRateLimit).
+  const apiLimit = selectApiRateLimit(pathname, rateLimitWho);
+  if (apiLimit) {
+    const rl = await import("@/lib/rate-limit");
+    const limiters: Record<typeof apiLimit.kind, () => Limiter> = {
+      ai: rl.getAIRatelimit,
+      "api-user": rl.getUserApiRatelimit,
+      api: rl.getApiRatelimit,
+    };
+    const { success, reset } = await limiters[apiLimit.kind]().limit(apiLimit.key);
+    if (!success) return tooManyRequests(reset);
   }
 
   // Toutes les autres routes : authentification requise

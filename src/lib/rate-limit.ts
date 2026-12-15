@@ -81,6 +81,7 @@ class InMemoryRateLimiter {
 // Fallback in-memory limiters (pour dev/staging sans Redis)
 const inMemoryLoginLimiter = new InMemoryRateLimiter(3, 10_000);
 const inMemoryApiLimiter = new InMemoryRateLimiter(10, 10_000);
+const inMemoryUserApiLimiter = new InMemoryRateLimiter(60, 10_000);
 const inMemory2FALimiter = new InMemoryRateLimiter(5, 60_000);
 const inMemoryPortalLimiter = new InMemoryRateLimiter(5, 300_000);
 
@@ -118,6 +119,25 @@ export function getApiRatelimit(): RateLimiterLike {
   return inMemoryApiLimiter;
 }
 
+/**
+ * API de l'espace connecté : 60 requêtes par 10 secondes par utilisateur (clé
+ * `user:<id>` lue dans le jeton de session, voir `selectApiRateLimit`). Une limite
+ * par IP pénalisait tout un cabinet derrière la même adresse et l'utilisateur qui
+ * ouvre plusieurs onglets.
+ */
+export function getUserApiRatelimit(): RateLimiterLike {
+  const redis = getRedis();
+  if (redis) {
+    return new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(60, "10 s"),
+      analytics: false,
+      prefix: "rl:api-user",
+    });
+  }
+  return inMemoryUserApiLimiter;
+}
+
 /** 2FA : 5 tentatives par minute par IP */
 export function get2FARatelimit(): RateLimiterLike {
   const redis = getRedis();
@@ -132,7 +152,7 @@ export function get2FARatelimit(): RateLimiterLike {
   return inMemory2FALimiter;
 }
 
-/** Endpoints IA : 5 requêtes par minute par IP (coût API élevé) */
+/** Endpoints IA : 5 requêtes par minute par utilisateur connecté, sinon par IP (coût API élevé) */
 const inMemoryAILimiter = new InMemoryRateLimiter(5, 60_000);
 export function getAIRatelimit(): RateLimiterLike {
   const redis = getRedis();

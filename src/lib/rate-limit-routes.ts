@@ -10,10 +10,17 @@ import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
  */
 export type PreAuthRateLimitKind = "login" | "2fa" | "signup" | "portal" | "ai" | "auth-api";
 
-export function selectPreAuthRateLimit(pathname: string, method: string): PreAuthRateLimitKind | null {
+export function selectPreAuthRateLimit(
+  pathname: string,
+  method: string,
+  options: { internalCall?: boolean } = {}
+): PreAuthRateLimitKind | null {
   const isPost = method.toUpperCase() === "POST";
 
-  if (isAnalyzeApiRoute(pathname)) return "ai";
+  // Appel interne authentifié par le secret des tâches planifiées (relance horaire
+  // `/api/cron/ai-retry`, analyse lancée après un dépôt) : jamais bridé. La relance
+  // enchaîne jusqu'à 20 analyses depuis la même adresse et butait sur 5 / minute.
+  if (isAnalyzeApiRoute(pathname)) return options.internalCall ? null : "ai";
 
   if (pathname === "/api/portal/login" || pathname === "/api/portal/activate") {
     return isPost ? "portal" : null;
@@ -29,4 +36,53 @@ export function selectPreAuthRateLimit(pathname: string, method: string): PreAut
   if (pathname.startsWith("/api/auth/")) return "auth-api";
 
   return null;
+}
+
+/**
+ * Identifiant de l'utilisateur connecté, lu dans la session que NextAuth a déjà
+ * décodée et vérifiée dans le proxy (jeton JWT signé, aucune requête en base).
+ * Session absente ou à moitié ouverte (second facteur en attente) → null : la
+ * requête est alors comptée par adresse IP, avec la limite stricte.
+ */
+export function rateLimitUserId(session: unknown): string | null {
+  if (!session || typeof session !== "object") return null;
+  const s = session as { user?: { id?: unknown }; requires2FA?: unknown; twoFactorVerified?: unknown };
+  if (s.requires2FA === true && s.twoFactorVerified !== true) return null;
+  const id = s.user?.id;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+/** Clé du compteur des limites préalables : par utilisateur pour les analyses IA, sinon par IP. */
+export function preAuthRateLimitKey(
+  kind: PreAuthRateLimitKind,
+  who: { userId: string | null; ip: string }
+): string {
+  if (kind === "ai" && who.userId) return `proxy:ai:user:${who.userId}`;
+  return `proxy:${kind}:${who.ip}`;
+}
+
+/**
+ * Limite des autres routes `/api/*` (après les routes publiques, qui ne sont pas
+ * concernées : webhooks, tâches planifiées `/api/cron/*`, `/api/public/*` et
+ * portail locataire ont leurs propres contrôles).
+ *
+ * - `api-user` : utilisateur connecté, 60 requêtes / 10 s, clé `user:<id>` (tous
+ *   ses onglets et appareils partagent le compteur ; ses collègues derrière la même
+ *   adresse ne sont plus comptés avec lui) ;
+ * - `api` : sans session complète, 10 requêtes / 10 s par IP ;
+ * - `ai` (`/api/ai/*`) : 5 requêtes / minute, par utilisateur s'il est connecté ;
+ * - dépôts de fichiers (`/api/storage/*`, `/api/documents/register`) : non limités ici.
+ */
+export type ApiRateLimitKind = "ai" | "api-user" | "api";
+
+export function selectApiRateLimit(
+  pathname: string,
+  who: { userId: string | null; ip: string }
+): { kind: ApiRateLimitKind; key: string } | null {
+  if (!pathname.startsWith("/api/")) return null;
+  if (pathname.startsWith("/api/storage/") || pathname.startsWith("/api/documents/register")) return null;
+  const userKey = who.userId ? `user:${who.userId}` : null;
+  if (pathname.startsWith("/api/ai/")) return { kind: "ai", key: userKey ?? who.ip };
+  if (userKey) return { kind: "api-user", key: userKey };
+  return { kind: "api", key: who.ip };
 }
