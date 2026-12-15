@@ -245,7 +245,7 @@ describe("GET /api/cron/generate-drafts", () => {
         progressiveRent: null,
         rentSteps: [],
         rentRevisions: [],
-        chargeProvisions: [{ monthlyAmount: 62, vatRate: 0, label: "Provision sur charges" }],
+        chargeProvisions: [{ monthlyAmount: 62, vatRate: 0, label: "Provision sur charges", startDate: new Date(2024, 0, 1), endDate: null }],
         lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } },
         tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
       },

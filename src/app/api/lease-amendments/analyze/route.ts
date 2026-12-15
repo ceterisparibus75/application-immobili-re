@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { keepAllowedAmendmentFields } from "@/lib/lease-amendment-fields";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
 import { jsonrepair } from "jsonrepair";
@@ -170,7 +171,9 @@ Si l'avenant confirme les données actuelles sans changement chiffré, conserve 
       otherChangesSummary?: string | null;
     };
 
-    return NextResponse.json(extracted);
+    // Liste blanche par type (A123) : une valeur lue que le type d'avenant ne
+    // permet pas de modifier n'est pas proposée (le serveur la refuserait).
+    return NextResponse.json(keepAllowedAmendmentFields(extracted.amendmentType ?? "AVENANT_DIVERS", extracted));
   } catch (error) {
     console.error("[lease-amendments/analyze]", error);
     const message =

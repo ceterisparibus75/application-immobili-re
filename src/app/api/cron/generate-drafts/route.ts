@@ -2,7 +2,12 @@
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { computeProratedPeriodRent, rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
-import { buildRentCallLines, rentCallDisplayStart } from "@/actions/invoice-shared";
+import { buildRentCallLines, findBlockingRentCallForPart, rentCallHistorySelect, rentCallParts } from "@/actions/invoice-shared";
+import {
+  findPeriodExclusion,
+  INVOICE_GENERATION_EXCLUSION_SELECT,
+  invoiceGenerationExclusionWhere,
+} from "@/lib/invoice-generation-exclusion";
 import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallGuardWhere } from "@/lib/rent-call-guard";
 
 export async function GET(req: NextRequest) {
@@ -67,9 +72,17 @@ async function generateDraftInvoices() {
       },
       rentRevisions: validatedRevisionsSelect,
       amendments: rentAmendmentsSelect,
-      chargeProvisions: {
-        where: { isActive: true },
-        select: { monthlyAmount: true, vatRate: true, label: true },
+      // Titulaires successifs et provisions datées (A88, A93) : la facture va
+      // au titulaire de la période, provisions limitées à leurs dates d'effet.
+      ...rentCallHistorySelect,
+      tenantHistories: {
+        orderBy: { startDate: "asc" as const },
+        select: {
+          tenantId: true,
+          startDate: true,
+          endDate: true,
+          tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
+        },
       },
       lot: {
         select: {
@@ -91,6 +104,7 @@ async function generateDraftInvoices() {
   let created = 0;
   let skipped = 0;
   let alreadyIssued = 0;
+  let excluded = 0;
   const errors: string[] = [];
   // Regroupement pour l'email récap par société
   const draftsBySociety = new Map<
@@ -114,85 +128,102 @@ async function generateDraftInvoices() {
 
       // Calculer la periode correspondante
       const periodMonth = `${nextDue.getFullYear()}-${String(nextDue.getMonth() + 1).padStart(2, "0")}`;
-      // eslint-disable-next-line prefer-const
-      let { periodStart, periodEnd } = computePeriod(periodMonth, lease.paymentFrequency, billingAnchor, nextDue);
+      const { periodStart: cyclePeriodStart, periodEnd } = computePeriod(periodMonth, lease.paymentFrequency, billingAnchor, nextDue);
 
       // Un seul appel de loyer actif par bail et par période (src/lib/rent-call-guard.ts) :
       // saut silencieux, compté « déjà émis » ; un appel annulé ou neutralisé par
-      // un avoir total ne bloque pas.
+      // un avoir total ne bloque pas. Une part par titulaire de la période
+      // facturée (A88) : sans transfert en cours de période, une seule part.
       const candidates = await prisma.invoice.findMany({
-        where: rentCallGuardWhere(lease.societyId, lease.id, { from: periodStart, to: periodEnd }),
+        where: rentCallGuardWhere(lease.societyId, lease.id, { from: cyclePeriodStart, to: periodEnd }),
         select: RENT_CALL_GUARD_SELECT,
       });
-      if (findBlockingRentCall(candidates, { periodStart, periodEnd }, "contained")) {
+      const cycle = { periodStart: cyclePeriodStart, periodEnd };
+      const parts = rentCallParts(lease, cyclePeriodStart, periodEnd, !!billingAnchor);
+      const pending = parts.filter((part) => !findBlockingRentCallForPart(candidates ?? [], cycle, part));
+      if (pending.length === 0) {
         skipped++;
         alreadyIssued++;
         continue;
       }
 
-      // Loyer et provisions proratisés aux jours réellement occupés (entrée /
-      // sortie en cours de période, toute périodicité) : mêmes lignes que
-      // l'aperçu et la génération manuelle (buildRentCallLines).
-      const cyclePeriodStart = periodStart;
-      const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease });
-      periodStart = rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, !!billingAnchor);
+      // Période « facturée ailleurs » : même prédicat que la génération manuelle (A92).
+      const exclusions = await prisma.invoiceGenerationExclusion.findMany({
+        where: invoiceGenerationExclusionWhere(lease.societyId, lease.id, { from: cyclePeriodStart, to: periodEnd }),
+        select: INVOICE_GENERATION_EXCLUSION_SELECT,
+      });
+      if (findPeriodExclusion(exclusions, { leaseId: lease.id, periodStart: cyclePeriodStart, periodEnd })) {
+        skipped++;
+        excluded++;
+        continue;
+      }
 
       const lotLabel = lease.lot
         ? `${lease.lot.building.name} - Lot ${lease.lot.number}`
         : "Lot";
 
-      const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+      for (const part of pending) {
+        // Loyer et provisions proratisés aux jours réellement occupés (entrée /
+        // sortie en cours de période, toute périodicité) : mêmes lignes que
+        // l'aperçu et la génération manuelle (buildRentCallLines).
+        const periodStart = part.periodStart;
+        const partEnd = part.periodEnd;
+        const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
 
-      const { lines: invoiceLines } = await buildRentCallLines({
-        lease,
-        prorated,
-        periodStart: cyclePeriodStart,
-        periodEnd,
-        lotLabel,
-        periodLabel,
-        separator: "-",
-        revisionsFromLease: true,
-      });
-
-      const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
-      const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
-      const totalTTC = totalHT + totalVAT;
-
-      const dueDate = lease.billingTerm === "A_ECHOIR" ? periodStart : new Date(periodEnd.getTime() + 86400000);
-
-      const draft = await prisma.invoice.create({
-        data: {
-          societyId: lease.societyId,
-          tenantId: lease.tenantId,
-          leaseId: lease.id,
-          invoiceType: "APPEL_LOYER",
-          status: "BROUILLON",
-          issueDate: new Date(),
-          dueDate,
-          periodStart,
+        const { lines: invoiceLines } = await buildRentCallLines({
+          lease,
+          prorated: part.prorated,
+          periodStart: cyclePeriodStart,
           periodEnd,
-          totalHT,
-          totalVAT,
+          lotLabel,
+          periodLabel,
+          separator: "-",
+          revisionsFromLease: true,
+        });
+
+        const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
+        const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
+        const totalTTC = totalHT + totalVAT;
+
+        const dueDate = lease.billingTerm === "A_ECHOIR" ? periodStart : new Date(partEnd.getTime() + 86400000);
+
+        const draft = await prisma.invoice.create({
+          data: {
+            societyId: lease.societyId,
+            tenantId: part.tenantId,
+            leaseId: lease.id,
+            invoiceType: "APPEL_LOYER",
+            status: "BROUILLON",
+            issueDate: new Date(),
+            dueDate,
+            periodStart,
+            periodEnd: partEnd,
+            totalHT,
+            totalVAT,
+            totalTTC,
+            lines: { create: invoiceLines },
+          },
+        });
+
+        const holder = part.tenantId === lease.tenantId
+          ? lease.tenant
+          : (lease.tenantHistories ?? []).find((h) => h.tenantId === part.tenantId)?.tenant ?? lease.tenant;
+        const tenantName =
+          holder.entityType === "PERSONNE_MORALE"
+            ? holder.companyName ?? "—"
+            : `${holder.firstName ?? ""} ${holder.lastName ?? ""}`.trim() || "—";
+        const list = draftsBySociety.get(lease.societyId) ?? [];
+        list.push({
+          invoiceNumber: draft.invoiceNumber,
+          tenantName,
+          lotLabel: lotLabel,
           totalTTC,
-          lines: { create: invoiceLines },
-        },
-      });
+          dueDate,
+        });
+        draftsBySociety.set(lease.societyId, list);
 
-      const tenantName =
-        lease.tenant.entityType === "PERSONNE_MORALE"
-          ? lease.tenant.companyName ?? "—"
-          : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim() || "—";
-      const list = draftsBySociety.get(lease.societyId) ?? [];
-      list.push({
-        invoiceNumber: draft.invoiceNumber,
-        tenantName,
-        lotLabel: lotLabel,
-        totalTTC,
-        dueDate,
-      });
-      draftsBySociety.set(lease.societyId, list);
-
-      created++;
+        created++;
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`Bail ${lease.id}: ${msg}`);
@@ -220,7 +251,7 @@ async function generateDraftInvoices() {
       { errors, notifyErrors }
     );
   }
-  return { created, skipped, alreadyIssued, notified, errors: [...errors, ...notifyErrors] };
+  return { created, skipped, alreadyIssued, excluded, notified, errors: [...errors, ...notifyErrors] };
 }
 
 async function notifyManagersOfDrafts(

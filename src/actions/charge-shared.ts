@@ -1,6 +1,7 @@
 // Helpers de calcul + types — pas de "use server".
 
 import { prisma } from "@/lib/prisma";
+import { holdersForPeriod, lotAmendmentsSelect, lotSegmentsForPeriod } from "@/lib/lease-state-at";
 import { addParisDays, toParisDay } from "@/lib/paris-date";
 import { computePeriodOccupancy, leaseOccupancyEnd, leaseOccupancyStart } from "@/lib/rent-period";
 
@@ -207,6 +208,12 @@ export type RegularizationLease = {
   exitDate?: Date | null;
   /** Lots de l'immeuble loués par ce bail (lot principal + lots secondaires). */
   lotIds: string[];
+  /**
+   * Lots en vigueur par sous-période (A90, `lotSegmentsForPeriod` de
+   * `lease-state-at.ts`) : un lot ajouté ou retiré par avenant ne compte que
+   * sur ses jours de location. À défaut, `lotIds` vaut pour toute la période.
+   */
+  lotSegments?: Array<{ start: Date; end: Date; lotIds: string[] }>;
   /** Provisions HT réellement appelées sur la période (factures validées). */
   calledProvisions: number;
   tenantLabel?: string;
@@ -321,10 +328,21 @@ export function computeBuildingRegularization(input: {
     const occupancy = leaseOccupancyInPeriod(lease, periodStart, periodEnd);
     if (!occupancy) continue;
 
-    const leaseLots = [...new Set(lease.lotIds)]
+    const lotsOf = (ids: string[]) => [...new Set(ids)]
       .map((id) => lotsById.get(id))
       .filter((lot): lot is RegularizationLot => !!lot);
-    const lotShares = leaseLots.reduce((s, l) => s + (l.commonShares ?? 0), 0);
+    const leaseLots = lotsOf(lease.lotIds);
+    // Sous-périodes d'occupation à composition constante (A90).
+    const segments = (lease.lotSegments && lease.lotSegments.length > 0
+      ? lease.lotSegments
+      : [{ start: occupancy.start, end: occupancy.end, lotIds: lease.lotIds }])
+      .map((seg) => ({
+        start: dayStart(seg.start) > occupancy.start ? dayStart(seg.start) : occupancy.start,
+        end: dayStart(seg.end) < occupancy.end ? dayStart(seg.end) : occupancy.end,
+        lots: lotsOf(seg.lotIds),
+      }))
+      .filter((seg) => seg.end >= seg.start);
+    const lotShares = (segments[segments.length - 1]?.lots ?? leaseLots).reduce((s, l) => s + (l.commonShares ?? 0), 0);
     const residential = isResidentialLease(lease.leaseType);
     const tenantLabel = lease.tenantLabel ?? "ce locataire";
     const leaseWarnings: string[] = [];
@@ -342,9 +360,19 @@ export function computeBuildingRegularization(input: {
         excludedReason = "Taxe foncière non récupérable sur un bail d'habitation (seule la TEOM l'est)";
         leaseWarnings.push(taxeFonciereHabitationWarning(category.name, tenantLabel));
       }
-      const allocationRate = leaseLots.reduce((s, lot) => s + lotAllocationRate(category, lot, totals), 0);
-      const occupiedAmount = catCharges.reduce((s, c) => s + chargeAmountForPeriod(c, occupancy.start, occupancy.end), 0);
-      const tenantShare = occupiedAmount * recoverableRate * allocationRate;
+      // Quote-part par sous-période : charges de la sous-période × lots alors loués.
+      let occupiedAmount = 0;
+      let allocatedAmount = 0;
+      for (const seg of segments) {
+        const amount = catCharges.reduce((s, c) => s + chargeAmountForPeriod(c, seg.start, seg.end), 0);
+        occupiedAmount += amount;
+        allocatedAmount += amount * seg.lots.reduce((s, lot) => s + lotAllocationRate(category, lot, totals), 0);
+      }
+      const tenantShare = allocatedAmount * recoverableRate;
+      // Taux affiché : moyenne pondérée par les charges des sous-périodes.
+      const allocationRate = occupiedAmount > 0
+        ? allocatedAmount / occupiedAmount
+        : (segments[segments.length - 1]?.lots ?? leaseLots).reduce((s, lot) => s + lotAllocationRate(category, lot, totals), 0);
       totalTenantShare += tenantShare;
 
       categories.push({
@@ -610,8 +638,20 @@ export async function runBuildingRegularization(params: {
       lotId: true,
       lot: { select: { number: true, buildingId: true } },
       leaseLots: { select: { lotId: true, lot: { select: { buildingId: true } } } },
+      tenantId: true,
       tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
       chargeProvisions: { select: { label: true } },
+      // Historiques (A89, A90) : titulaires de la période et lots en vigueur.
+      tenantHistories: {
+        orderBy: { startDate: "asc" as const },
+        select: {
+          tenantId: true,
+          startDate: true,
+          endDate: true,
+          tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
+        },
+      },
+      amendments: lotAmendmentsSelect,
     },
   });
 
@@ -648,6 +688,24 @@ export async function runBuildingRegularization(params: {
       : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim();
 
   const lotIdsOf = (lease: (typeof occupying)[number]) => [lease.lotId, ...(lease.leaseLots ?? []).map((ll) => ll.lotId)];
+  const lotSegmentsOf = (lease: (typeof occupying)[number]) =>
+    lotSegmentsForPeriod(
+      { lotId: lease.lotId, leaseLots: lease.leaseLots, lotAmendments: lease.amendments },
+      periodStart,
+      periodEnd,
+    );
+  // Titulaires de la période régularisée (A89), au prorata de leurs jours
+  // d'occupation : ce sont eux, et non le titulaire actuel, qui reçoivent le
+  // trop-perçu ou doivent le complément.
+  const holdersOf = (lease: (typeof occupying)[number], start: Date, end: Date) =>
+    holdersForPeriod(lease, start, end).map((h) => {
+      const t = (lease.tenantHistories ?? []).find((row) => row.tenantId === h.tenantId)?.tenant
+        ?? (h.tenantId === lease.tenantId ? lease.tenant : null);
+      const name = t
+        ? (t.entityType === "PERSONNE_MORALE" ? (t.companyName ?? "Locataire") : `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim())
+        : "Locataire";
+      return { tenantId: h.tenantId, tenantName: name || "Locataire", start: dateOnlyIso(h.start), end: dateOnlyIso(h.end), days: h.days };
+    });
   const toRegularizationLease = (lease: (typeof occupying)[number], calledProvisions: number): RegularizationLease => ({
     id: lease.id,
     leaseType: lease.leaseType,
@@ -657,6 +715,7 @@ export async function runBuildingRegularization(params: {
     endDate: lease.endDate,
     exitDate: lease.exitDate,
     lotIds: lotIdsOf(lease),
+    lotSegments: lotSegmentsOf(lease),
     calledProvisions,
     tenantLabel: tenantNameOf(lease) || "le locataire",
   });
@@ -753,8 +812,16 @@ export async function runBuildingRegularization(params: {
     created++;
     const lease = leaseById.get(result.leaseId)!;
     totalBalance += result.balance;
+    // Titulaire(s) de la période régularisée (A89), pas le titulaire actuel :
+    // mention et liste enregistrées seulement si le bail a changé de titulaire.
+    const holders = holdersOf(lease, result.occupancyStart, result.occupancyEnd);
+    const holderChanged = holders.length > 1 || (holders[0] !== undefined && holders[0].tenantId !== lease.tenantId);
+    const periodHolderNames = [...new Set(holders.map((h) => h.tenantName))];
     const details = {
-      tenantName: tenantNameOf(lease),
+      tenantName: holderChanged ? periodHolderNames.join(" puis ") : tenantNameOf(lease),
+      ...(holderChanged
+        ? { holders, periodHolderLabel: `Titulaire de la période : ${periodHolderNames.join(", ")}` }
+        : {}),
       lotNumber: lease.lot?.number ?? null,
       buildingId,
       prorataDays: result.prorataDays,

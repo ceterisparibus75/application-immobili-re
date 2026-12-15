@@ -392,6 +392,14 @@ export type ProratedPeriodRentInput = {
     /** Avenants de loyer (`rentAmendmentsSelect`), fusionnés aux révisions. */
     amendments?: RentAmendmentLike[] | null;
   };
+  /**
+   * Restreint les jours facturés à une sous-période (bornes incluses), p. ex.
+   * la part d'un titulaire quand un transfert de bail prend effet en cours de
+   * période (`holdersForPeriod`, `lease-state-at.ts`). La franchise reste
+   * calculée depuis l'entrée dans les lieux ; le prorata porte sur les jours
+   * de la période entière.
+   */
+  restrictTo?: { start: Date; end: Date } | null;
 };
 
 export type ProratedPeriodRent = {
@@ -418,8 +426,16 @@ export type ProratedPeriodRent = {
  * Les provisions sur charges suivent `occupancy.factor` (la franchise ne
  * porte que sur le loyer).
  */
-export function computeProratedPeriodRent({ periodStart, periodEnd, lease }: ProratedPeriodRentInput): ProratedPeriodRent {
-  const occupancy = computePeriodOccupancy(periodStart, periodEnd, leaseOccupancyStart(lease), leaseOccupancyEnd(lease));
+export function computeProratedPeriodRent({ periodStart, periodEnd, lease, restrictTo }: ProratedPeriodRentInput): ProratedPeriodRent {
+  let occupancyStart = leaseOccupancyStart(lease);
+  let occupancyEnd = leaseOccupancyEnd(lease);
+  if (restrictTo) {
+    const rStart = toParisDay(new Date(restrictTo.start));
+    const rEnd = toParisDay(new Date(restrictTo.end));
+    if (rStart > occupancyStart) occupancyStart = rStart;
+    if (!occupancyEnd || rEnd < occupancyEnd) occupancyEnd = rEnd;
+  }
+  const occupancy = computePeriodOccupancy(periodStart, periodEnd, occupancyStart, occupancyEnd);
   const rentFreeMonths = lease.rentFreeMonths ?? 0;
   if (occupancy.occupiedDays === 0 || !occupancy.occupiedStart || !occupancy.occupiedEnd) {
     return { rentHT: 0, fullPeriodRentHT: 0, occupancy, paidDays: 0, paidStart: null, prorataLabel: "" };
