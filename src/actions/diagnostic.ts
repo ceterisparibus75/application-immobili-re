@@ -10,6 +10,7 @@ import {
   type UpdateDiagnosticInput,
 } from "@/validations/diagnostic";
 import { revalidatePath } from "next/cache";
+import { partialDate } from "@/lib/partial-update";
 import type { ActionResult } from "@/actions/society";
 import {
   requireSocietyActionContext,
@@ -133,7 +134,8 @@ export async function updateDiagnostic(
       data: {
         ...data,
         performedAt: data.performedAt ? new Date(data.performedAt) : undefined,
-        expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
+        // Absent = inchangé ; null explicite = date d'expiration retirée.
+        expiresAt: partialDate(data.expiresAt),
       },
     });
 
