@@ -4,6 +4,13 @@ import { prisma } from "@/lib/prisma";
 import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
+import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
+import {
+  chargeAmountForPeriod,
+  fetchCalledProvisionsByLease,
+  leaseOccupancyInPeriod,
+  recoverableRateFor,
+} from "@/actions/charge-shared";
 
 export type BuildingBudgetRow = {
   buildingId: string;
@@ -20,64 +27,16 @@ export type ChargeBudgetSummaryData = {
   totals: { totalProvisions: number; actualCharges: number; balance: number };
 };
 
-const MS_PER_DAY = 1000 * 60 * 60 * 24;
-
-function dayStart(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function inclusiveDays(start: Date, end: Date): number {
-  const startTime = dayStart(start).getTime();
-  const endTime = dayStart(end).getTime();
-  return Math.max(0, Math.floor((endTime - startTime) / MS_PER_DAY) + 1);
-}
-
-function overlapDays(startA: Date, endA: Date, startB: Date, endB: Date): number {
-  const start = new Date(Math.max(dayStart(startA).getTime(), dayStart(startB).getTime()));
-  const end = new Date(Math.min(dayStart(endA).getTime(), dayStart(endB).getTime()));
-  return inclusiveDays(start, end);
-}
-
-function chargeAmountForPeriod(
-  charge: { amount: number; date: Date; periodStart?: Date | null; periodEnd?: Date | null },
-  periodStart: Date,
-  periodEnd: Date
-): number {
-  const chargeStart = charge.periodStart ?? charge.date;
-  const chargeEnd = charge.periodEnd ?? charge.date;
-  const totalDays = inclusiveDays(chargeStart, chargeEnd);
-  if (totalDays === 0) return 0;
-
-  return charge.amount * (overlapDays(chargeStart, chargeEnd, periodStart, periodEnd) / totalDays);
-}
-
-function recoverableRateFor(nature: string, recoverableRate?: number | null): number {
-  if (nature === "PROPRIETAIRE") return 0;
-  if (nature === "RECUPERABLE") return 1;
-  return (recoverableRate ?? 50) / 100;
-}
-
-function calcProvisionMonths(
-  provision: { monthlyAmount: number; startDate: Date; endDate: Date | null },
-  year: number
-): number {
-  const yearStart = new Date(year, 0, 1);
-  const yearEnd = new Date(year, 11, 31, 23, 59, 59);
-  const start = provision.startDate > yearStart ? provision.startDate : yearStart;
-  const end = provision.endDate
-    ? provision.endDate < yearEnd
-      ? provision.endDate
-      : yearEnd
-    : yearEnd;
-  if (end < start) return 0;
-  const months =
-    (end.getFullYear() - start.getFullYear()) * 12 +
-    end.getMonth() -
-    start.getMonth() +
-    1;
-  return Math.max(0, months);
-}
-
+/**
+ * Budget des charges par immeuble (A98, A142 — 17/12/2026) :
+ *  - provisions APPELÉES, et non échéances contractuelles : montants du
+ *    décompte finalisé du bail pour l'année s'il existe, sinon lignes de
+ *    provision des appels émis (même règle que la régularisation) ;
+ *  - chaque bail n'est compté que sur sa période d'occupation effective
+ *    (entrée, sortie ou résiliation, fin) : un bail résilié dont la provision
+ *    est restée active ne compte plus rien après sa sortie ;
+ *  - bornes et prorata en jours civils Europe/Paris.
+ */
 export async function getChargeBudgetSummary(
   societyId: string,
   year: number,
@@ -86,8 +45,9 @@ export async function getChargeBudgetSummary(
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    const yearStart = new Date(year, 0, 1);
-    const yearEnd = new Date(year, 11, 31, 23, 59, 59);
+    const range = calendarYearDateRange(year);
+    const yearStart = parisMidnight(year, 1, 1);
+    const yearEnd = parisMidnight(year, 12, 31);
 
     const buildings = await prisma.building.findMany({
       where: { societyId, ...(buildingId ? { id: buildingId } : {}) },
@@ -101,13 +61,13 @@ export async function getChargeBudgetSummary(
 
     const buildingIds = buildings.map((b) => b.id);
 
-    const [charges, leases] = await Promise.all([
+    const [charges, leases, regularizations] = await Promise.all([
       prisma.charge.findMany({
         where: {
           societyId,
           buildingId: { in: buildingIds },
-          periodStart: { lte: yearEnd },
-          periodEnd: { gte: yearStart },
+          periodStart: { lt: range.lt },
+          periodEnd: { gte: range.gte },
         },
         select: {
           buildingId: true,
@@ -122,18 +82,43 @@ export async function getChargeBudgetSummary(
         where: {
           societyId,
           lot: { buildingId: { in: buildingIds } },
-          startDate: { lte: yearEnd },
+          startDate: { lt: range.lt },
           status: { in: ["EN_COURS", "RESILIE", "RENOUVELE"] },
         },
-        include: {
-          lot: { include: { building: { select: { id: true, name: true, city: true } } } },
-          chargeProvisions: {
-            where: { isActive: true },
-            select: { monthlyAmount: true, startDate: true, endDate: true },
-          },
+        select: {
+          id: true,
+          status: true,
+          startDate: true,
+          entryDate: true,
+          endDate: true,
+          exitDate: true,
+          lot: { select: { building: { select: { id: true } } } },
+          chargeProvisions: { select: { label: true } },
         },
       }),
+      prisma.chargeRegularization.findMany({
+        where: { societyId, fiscalYear: year, isFinalized: true },
+        select: { leaseId: true, totalProvisions: true },
+      }),
     ]);
+
+    const finalizedProvisions = new Map((regularizations ?? []).map((r) => [r.leaseId, r.totalProvisions]));
+    const occupying = (leases ?? [])
+      .map((lease) => ({ lease, occupancy: leaseOccupancyInPeriod(lease, yearStart, yearEnd) }))
+      .filter((item) => item.occupancy !== null || finalizedProvisions.has(item.lease.id));
+    const called = await fetchCalledProvisionsByLease(
+      societyId,
+      occupying
+        .filter(({ lease, occupancy }) => occupancy !== null && !finalizedProvisions.has(lease.id))
+        .map(({ lease, occupancy }) => ({
+          id: lease.id,
+          provisionLabels: (lease.chargeProvisions ?? []).map((p) => p.label),
+          occupancy: occupancy!,
+        })),
+      yearStart,
+      yearEnd
+    );
+    const provisionsOf = (leaseId: string) => finalizedProvisions.get(leaseId) ?? called.get(leaseId) ?? 0;
 
     const rows: BuildingBudgetRow[] = buildings.map((b) => {
       const buildingCharges = charges.filter((c) => c.buildingId === b.id);
@@ -144,15 +129,10 @@ export async function getChargeBudgetSummary(
         }, 0) * 100
       ) / 100;
 
-      const buildingLeases = leases.filter((l) => l.lot.building.id === b.id);
       const totalProvisions = Math.round(
-        buildingLeases.reduce((sum, lease) => {
-          const leaseProvisions = lease.chargeProvisions.reduce((s, p) => {
-            const months = calcProvisionMonths(p, year);
-            return s + p.monthlyAmount * months;
-          }, 0);
-          return sum + leaseProvisions;
-        }, 0) * 100
+        occupying
+          .filter(({ lease }) => lease.lot.building.id === b.id)
+          .reduce((sum, { lease }) => sum + provisionsOf(lease.id), 0) * 100
       ) / 100;
 
       return {

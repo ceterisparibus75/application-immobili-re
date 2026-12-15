@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
+import { ALLOCATION_KEY_TOLERANCE } from "@/lib/charge-allocation";
 
 export type AllocationEntry = {
   lotId: string;
@@ -25,6 +26,8 @@ export type AllocationKeyData = {
     lotNumber: string;
     lotArea: number;
     percentage: number;
+    /** Lot de l'immeuble absent de la clé enregistrée (créé depuis) : à répartir (A96). */
+    isNew: boolean;
   }>;
 };
 
@@ -40,9 +43,19 @@ export async function setAllocationKey(
     });
     if (!category) return { success: false, error: "Categorie introuvable" };
 
-    const total = input.entries.reduce((s, e) => s + e.percentage, 0);
-    if (Math.abs(total - 100) > 0.5) {
-      return { success: false, error: `La somme des pourcentages doit etre egale a 100 % (actuellement ${total.toFixed(1)} %)` };
+    // A95 (17/12/2026) : la somme doit faire 100 % à 0,01 point près (la
+    // tolérance de 0,5 point laissait répartir 100,4 % d'une charge). Le
+    // formulaire affiche l'écart et propose « Normaliser ».
+    if (input.entries.some((e) => !Number.isFinite(e.percentage) || e.percentage < 0 || e.percentage > 100)) {
+      return { success: false, error: "Chaque part doit être comprise entre 0 et 100 %" };
+    }
+    const total = Math.round(input.entries.reduce((s, e) => s + e.percentage, 0) * 1e6) / 1e6;
+    if (Math.abs(total - 100) > ALLOCATION_KEY_TOLERANCE) {
+      const ecart = total - 100;
+      return {
+        success: false,
+        error: `La somme des parts doit être égale à 100 % (actuellement ${total.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %, écart ${ecart > 0 ? "+" : ""}${ecart.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} point). Utilisez « Normaliser » pour ramener les parts à 100 %.`,
+      };
     }
 
     // Chaque lot doit appartenir à l'immeuble de la catégorie (donc à la société).
@@ -123,49 +136,32 @@ export async function getOrCreateAllocationKey(
     });
     if (!category) return { success: false, error: "Categorie introuvable" };
 
-    const key = await prisma.allocationKey.findFirst({
-      where: { categoryId, category: { societyId } },
-      include: {
-        entries: {
-          include: { lot: { select: { id: true, number: true, area: true } } },
-        },
-        category: { select: { buildingId: true } },
-      },
-    });
+    const [key, lots] = await Promise.all([
+      prisma.allocationKey.findFirst({
+        where: { categoryId, category: { societyId } },
+        select: { id: true, entries: { select: { lotId: true, percentage: true } } },
+      }),
+      // A96 (17/12/2026) : TOUS les lots actuels de l'immeuble, y compris ceux
+      // créés après l'enregistrement de la clé (ils apparaissent à 0 %).
+      prisma.lot.findMany({
+        where: { buildingId: category.buildingId },
+        select: { id: true, number: true, area: true },
+        orderBy: { number: "asc" },
+      }),
+    ]);
 
-    if (key) {
-      return {
-        success: true,
-        data: {
-          id: key.id,
-          categoryId,
-          entries: key.entries.map((e) => ({
-            lotId: e.lotId,
-            lotNumber: e.lot.number,
-            lotArea: e.lot.area,
-            percentage: e.percentage,
-          })),
-        },
-      };
-    }
-
-    // No key yet — return empty entries from building lots
-    const lots = await prisma.lot.findMany({
-      where: { buildingId: category.buildingId },
-      select: { id: true, number: true, area: true },
-      orderBy: { number: "asc" },
-    });
-
+    const saved = new Map((key?.entries ?? []).map((e) => [e.lotId, e.percentage]));
     return {
       success: true,
       data: {
-        id: null,
+        id: key?.id ?? null,
         categoryId,
         entries: lots.map((l) => ({
           lotId: l.id,
           lotNumber: l.number,
           lotArea: l.area,
-          percentage: 0,
+          percentage: saved.get(l.id) ?? 0,
+          isNew: !!key && !saved.has(l.id),
         })),
       },
     };
