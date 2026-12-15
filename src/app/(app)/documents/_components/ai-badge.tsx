@@ -1,10 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Sparkles, AlertCircle, RefreshCw } from "lucide-react";
+import { Loader2, Sparkles, AlertCircle } from "lucide-react";
+import { aiReadingErrorLabel, isAiReadingExhausted } from "@/lib/document-ai-retry";
 
-export function AiBadge({ status, id }: { status: string | null | undefined; id?: string }) {
+export function AiBadge({ status, id, retryCount = 0 }: { status: string | null | undefined; id?: string; retryCount?: number }) {
   const [localStatus, setLocalStatus] = useState(status);
+  // Le statut suit la fiche quand elle est relue (relance depuis la fiche).
+  const [lastStatus, setLastStatus] = useState(status);
+  if (status !== lastStatus) {
+    setLastStatus(status);
+    setLocalStatus(status);
+  }
   const [retrying, setRetrying] = useState(false);
 
   async function retry() {
@@ -49,16 +56,15 @@ export function AiBadge({ status, id }: { status: string | null | undefined; id?
     );
   }
   if (localStatus === "error") {
+    // Relance : bouton « Relancer la lecture » de la fiche (AiReadingError), qui
+    // remet le compteur d'essais à 0.
+    const label = aiReadingErrorLabel(retryCount);
     return (
-      <button
-        type="button"
-        onClick={(e) => { e.stopPropagation(); void retry(); }}
-        className="flex items-center gap-0.5 text-muted-foreground/60 text-xs hover:text-foreground"
-        title="Analyse échouée — cliquer pour réessayer"
-      >
-        <AlertCircle className="h-3 w-3" />Échec
-        <RefreshCw className="h-2.5 w-2.5 ml-0.5" />
-      </button>
+      <span className="flex items-center gap-0.5 text-danger text-xs" title={label}>
+        <AlertCircle aria-hidden="true" className="h-3 w-3" />
+        {isAiReadingExhausted("error", retryCount) ? "Lecture impossible" : "Échec"}
+        <span className="sr-only"> — {label}</span>
+      </span>
     );
   }
   return null;
