@@ -17,6 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -239,20 +240,18 @@ export default function LetteringPage() {
       </Card>
 
       <div className="grid gap-4 md:grid-cols-4">
-        <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Sélection</p><p className="text-2xl font-bold">{selected.length}</p></CardContent></Card>
-        <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Débit</p><p className="text-2xl font-bold">{formatCurrency(totalDebit)}</p></CardContent></Card>
-        <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Crédit</p><p className="text-2xl font-bold">{formatCurrency(totalCredit)}</p></CardContent></Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-xs text-muted-foreground">Écart</p>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <p className="text-2xl font-bold">{formatCurrency(difference)}</p>
-              <Badge variant={isBalanced ? "default" : "secondary"}>
-                {isBalanced ? "Équilibré" : "À équilibrer"}
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
+        <StatCard label="Sélection" value={selected.length} />
+        <StatCard label="Débit" value={formatCurrency(totalDebit)} />
+        <StatCard label="Crédit" value={formatCurrency(totalCredit)} />
+        <StatCard
+          label="Écart"
+          value={formatCurrency(difference)}
+          detail={
+            <Badge variant={isBalanced ? "success" : "warning"}>
+              {isBalanced ? "Équilibré" : "À équilibrer"}
+            </Badge>
+          }
+        />
       </div>
 
       {selected.length >= 2 && !isBalanced && (

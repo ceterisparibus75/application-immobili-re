@@ -8,6 +8,7 @@ import { getVatControl, liquidateVatPeriod, type VatControlResult } from "@/acti
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -143,27 +144,9 @@ export default function VatControlPage() {
       {data && (
         <>
           <div className="grid gap-4 md:grid-cols-3">
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">TVA collectée</p>
-                <p className="mt-2 text-2xl font-bold">{formatCurrency(data.accounting.collected)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">Factures clients : {formatCurrency(data.business.customerVat)}</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">TVA déductible</p>
-                <p className="mt-2 text-2xl font-bold">{formatCurrency(data.accounting.deductible)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">Factures fournisseurs : {formatCurrency(data.business.supplierVat)}</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">TVA nette à payer</p>
-                <p className="mt-2 text-2xl font-bold">{formatCurrency(data.accounting.netDue)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">Attendue : {formatCurrency(data.business.netDue)}</p>
-              </CardContent>
-            </Card>
+            <StatCard label="TVA collectée" value={formatCurrency(data.accounting.collected)} detail={`Factures clients : ${formatCurrency(data.business.customerVat)}`} />
+            <StatCard label="TVA déductible" value={formatCurrency(data.accounting.deductible)} detail={`Factures fournisseurs : ${formatCurrency(data.business.supplierVat)}`} />
+            <StatCard label="TVA nette à payer" value={formatCurrency(data.accounting.netDue)} detail={`Attendue : ${formatCurrency(data.business.netDue)}`} />
           </div>
 
           <Card>

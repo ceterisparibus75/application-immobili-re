@@ -1,4 +1,5 @@
 ﻿import { headers } from "next/headers";
+import { StatCard } from "@/components/ui/stat-card";
 import { redirect } from "next/navigation";
 import { getLoans } from "@/actions/loan";
 import { Button } from "@/components/ui/button";
@@ -100,52 +101,10 @@ export default async function EmpruntsPage() {
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <Landmark className="h-8 w-8 text-muted-foreground" />
-              <div>
-                <p className="text-2xl font-bold">{fmt(totalCapital)}</p>
-                <p className="text-xs text-muted-foreground">Capital total emprunté</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <TrendingDown className="h-8 w-8 text-destructive/70" />
-              <div>
-                <p className="text-2xl font-bold text-destructive">{fmt(totalRemaining)}</p>
-                <p className="text-xs text-muted-foreground">Capital restant dû</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <CheckCircle className="h-8 w-8 text-success/70" />
-              <div>
-                <p className="text-2xl font-bold text-success">{fmt(totalCapital - totalRemaining)}</p>
-                <p className="text-xs text-muted-foreground">Capital remboursé</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <CalendarCheck className="h-8 w-8 text-info" />
-              <div>
-                <p className="text-2xl font-bold text-info">
-                  {fmt(totalMonthly)}
-                </p>
-                <p className="text-xs text-muted-foreground">Échéance mensuelle totale</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <StatCard label="Capital total emprunté" value={fmt(totalCapital)} icon={Landmark} tone="neutral" />
+        <StatCard label="Capital restant dû" value={fmt(totalRemaining)} icon={TrendingDown} tone="danger" valueTone="danger" />
+        <StatCard label="Capital remboursé" value={fmt(totalCapital - totalRemaining)} icon={CheckCircle} tone="success" valueTone="success" />
+        <StatCard label="Échéance mensuelle totale" value={fmt(totalMonthly)} icon={CalendarCheck} tone="info" valueTone="info" />
       </div>
       {/* Tableau récapitulatif encours par banque */}
       {sortedLenders.length > 1 && (

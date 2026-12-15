@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Separator } from "@/components/ui/separator";
 import {
   Bot,
@@ -185,7 +186,7 @@ export default async function ImmeubleDetailPage({
           label="Diagnostics"
           value={building._count.diagnostics}
           icon={CheckCircle2}
-          alert={expiredDiagnostics.length > 0}
+          tone={expiredDiagnostics.length > 0 ? "danger" : "primary"}
         />
         <StatCard
           label="Interventions"
@@ -642,36 +643,6 @@ export default async function ImmeubleDetailPage({
         </CardContent>
       </Card>
     </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  alert,
-}: {
-  label: string;
-  value: number;
-  icon: React.ComponentType<{ className?: string }>;
-  alert?: boolean;
-}) {
-  return (
-    <Card>
-      <CardContent className="flex items-center gap-4 p-4">
-        <div
-          className={`rounded-lg p-2 ${alert ? "bg-destructive/10" : "bg-primary/10"}`}
-        >
-          <Icon
-            className={`h-5 w-5 ${alert ? "text-destructive" : "text-primary"}`}
-          />
-        </div>
-        <div>
-          <p className="text-2xl font-bold">{value}</p>
-          <p className="text-xs text-muted-foreground">{label}</p>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
