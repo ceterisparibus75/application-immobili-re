@@ -124,7 +124,7 @@ export default async function PortalLandingPage() {
           Activez votre compte
         </Link>
         {" "}&middot;{" "}
-        <span className="text-muted-foreground/60">{APP_NAME} &copy; {new Date().getFullYear()}</span>
+        <span className="text-muted-foreground">{APP_NAME} &copy; {new Date().getFullYear()}</span>
       </p>
     </div>
   );

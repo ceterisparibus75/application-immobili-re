@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { LoanStatusBadge } from "@/components/ui/status-badge";
 import {
   ArrowLeft,
   Building2,
@@ -28,12 +29,6 @@ import { LoanActionsClient, type LoanEditData } from "./loan-actions-client";
 import { MovementsClient } from "./movements-client";
 import { calculateLoanRepaymentMetrics } from "@/lib/loan-metrics";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const STATUS_LABELS: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
-  EN_COURS: { label: "En cours", variant: "default" },
-  TERMINE: { label: "Terminé", variant: "secondary" },
-  REMBOURSE_ANTICIPE: { label: "Remboursé par anticipation", variant: "outline" },
-};
 
 const TYPE_LABELS: Record<string, string> = {
   AMORTISSABLE: "Amortissable",
@@ -98,7 +93,6 @@ export default async function EmpruntDetailPage({
     ? loan.purchaseValue - remainingBalance
     : null;
 
-  const statusInfo = STATUS_LABELS[loan.status];
   const progressPct = loan.amount > 0
     ? Math.min(100, Math.max(0, (paidPrincipal / loan.amount) * 100))
     : 0;
@@ -116,7 +110,7 @@ export default async function EmpruntDetailPage({
           <h1 className="text-2xl font-bold tracking-tight">{loan.label}</h1>
           <p className="text-muted-foreground">{loan.lender}</p>
         </div>
-        <Badge variant={statusInfo?.variant ?? "outline"}>{statusInfo?.label ?? loan.status}</Badge>
+        <LoanStatusBadge status={loan.status} />
         <Badge variant="secondary">{TYPE_LABELS[loan.loanType] ?? loan.loanType}</Badge>
         <LoanActionsClient
           loanId={loan.id}

@@ -1,4 +1,5 @@
 import { getLotList } from "@/actions/lot";
+import { LOT_STATUS_TONES } from "@/lib/labels/lot-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,16 +37,6 @@ export const metadata = { title: "Lots" };
 const LOT_TYPE_LABELS: Record<LotType, string> = SHARED_LOT_TYPE_LABELS;
 
 const LOT_STATUS_LABELS: Record<LotStatus, string> = SHARED_LOT_STATUS_LABELS;
-
-const LOT_STATUS_VARIANTS: Record<
-  LotStatus,
-  "success" | "secondary" | "warning" | "default"
-> = {
-  VACANT: "secondary",
-  OCCUPE: "success",
-  EN_TRAVAUX: "warning",
-  RESERVE: "default",
-};
 
 interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -170,7 +161,7 @@ export default async function LotsPage({ searchParams }: PageProps) {
                             {lot.currentRent.toLocaleString("fr-FR")} €/mois
                           </span>
                         ) : null}
-                        <Badge variant={LOT_STATUS_VARIANTS[lot.status]}>
+                        <Badge variant={LOT_STATUS_TONES[lot.status]}>
                           {LOT_STATUS_LABELS[lot.status]}
                         </Badge>
                       </div>

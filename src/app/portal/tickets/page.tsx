@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -23,9 +22,8 @@ import { Plus, MessageSquare, Loader2, Clock } from "lucide-react";
 import {
   TICKET_CATEGORIES,
   TICKET_CATEGORY_LABELS,
-  TICKET_STATUS_LABELS,
-  TICKET_PRIORITY_LABELS,
 } from "@/validations/ticket";
+import { TicketPriorityBadge, TicketStatusBadge } from "@/components/ui/status-badge";
 
 type Ticket = {
   id: string;
@@ -36,21 +34,6 @@ type Ticket = {
   status: string;
   createdAt: string;
   _count: { messages: number };
-};
-
-const STATUS_COLORS: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  OUVERT: "default",
-  EN_COURS: "default",
-  EN_ATTENTE: "secondary",
-  RESOLU: "outline",
-  FERME: "secondary",
-};
-
-const PRIORITY_COLORS: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  BASSE: "outline",
-  NORMALE: "secondary",
-  HAUTE: "default",
-  URGENTE: "destructive",
 };
 
 export default function PortalTicketsPage() {
@@ -261,12 +244,8 @@ export default function PortalTicketsPage() {
                       <span className="text-xs font-mono text-muted-foreground">
                         {ticket.ticketNumber}
                       </span>
-                      <Badge variant={STATUS_COLORS[ticket.status] ?? "default"} className="text-xs">
-                        {TICKET_STATUS_LABELS[ticket.status] ?? ticket.status}
-                      </Badge>
-                      <Badge variant={PRIORITY_COLORS[ticket.priority] ?? "secondary"} className="text-xs">
-                        {TICKET_PRIORITY_LABELS[ticket.priority] ?? ticket.priority}
-                      </Badge>
+                      <TicketStatusBadge status={ticket.status} className="text-xs" />
+                      <TicketPriorityBadge status={ticket.priority} className="text-xs" />
                     </div>
                     <p className="font-medium truncate">{ticket.subject}</p>
                     <div className="flex items-center gap-3 text-xs text-muted-foreground">

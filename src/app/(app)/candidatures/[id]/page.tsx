@@ -26,22 +26,10 @@ import {
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import type { CandidateStatus } from "@/generated/prisma/client";
+import { CandidateStatusBadge } from "@/components/ui/status-badge";
 import { CandidateActions } from "./candidate-actions";
 
 export const metadata: Metadata = { title: "Candidature" };
-
-const STATUS_CONFIG: Record<CandidateStatus, { label: string; className: string }> = {
-  NEW: { label: "Nouveau", className: "border-info-border bg-info-soft text-info" },
-  CONTACTED: { label: "Contacté", className: "border-info-border bg-info-soft text-info" },
-  VISIT_SCHEDULED: { label: "Visite prévue", className: "border-highlight-border bg-highlight-soft text-highlight" },
-  VISIT_DONE: { label: "Visite faite", className: "border-info-border bg-info-soft text-info" },
-  DOSSIER_RECEIVED: { label: "Dossier reçu", className: "border-warning-border bg-warning-soft text-warning" },
-  DOSSIER_VALIDATED: { label: "Dossier validé", className: "border-success-border bg-success-soft text-success" },
-  ACCEPTED: { label: "Accepté", className: "border-success-border bg-success-soft text-success" },
-  REJECTED: { label: "Refusé", className: "border-danger-border bg-danger-soft text-danger" },
-  WITHDRAWN: { label: "Désisté", className: "border-border bg-muted text-foreground" },
-};
 
 function scoreClass(score: number | null) {
   if (score === null) return "border-border bg-muted text-foreground";
@@ -93,7 +81,6 @@ export default async function CandidatureDetailPage({
 
   const tags = jsonStringArray(candidate.tags);
   const documents = jsonStringArray(candidate.documents);
-  const status = STATUS_CONFIG[candidate.status];
   const canConvert = Boolean(candidate.email);
   const disabledReason = !candidate.email
     ? "Ajoutez un email au dossier avant de créer le locataire."
@@ -113,7 +100,7 @@ export default async function CandidatureDetailPage({
               <h1 className="text-2xl font-bold tracking-tight">
                 {candidate.firstName} {candidate.lastName}
               </h1>
-              <Badge variant="outline" className={status.className}>{status.label}</Badge>
+              <CandidateStatusBadge status={candidate.status} />
             </div>
             <div className="flex flex-wrap gap-3 text-sm text-muted-foreground">
               {candidate.email && (
