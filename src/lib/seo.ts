@@ -111,3 +111,119 @@ export function robotsForHost(host: string): MetadataRoute.Robots {
     sitemap: `${PUBLIC_SITE_URL}/sitemap.xml`,
   };
 }
+
+/* ─── Éditeur (données structurées, llms.txt) ───────────────────────────── */
+
+/**
+ * Éditeur du site, identique aux mentions légales (src/app/mentions-legales/page.tsx) :
+ * toute modification se reporte dans les deux.
+ */
+export const PUBLISHER = {
+  legalName: "MTG HOLDING",
+  brand: SITE_NAME,
+  streetAddress: "41 rue de Paris",
+  postalCode: "97400",
+  locality: "Saint-Denis",
+  region: "La Réunion",
+  country: "FR",
+  email: "contact@mygestia.immo",
+  /** Profils officiels (schema.org sameAs). Pas de LinkedIn tant que la page entreprise n'existe pas. */
+  sameAs: ["https://www.youtube.com/@mygestia"],
+} as const;
+
+export const ORGANIZATION_ID = `${PUBLIC_SITE_URL}/#organization`;
+
+/** Nœud schema.org Organization de l'éditeur (accueil, auteur et éditeur des articles). */
+export function organizationJsonLd() {
+  return {
+    "@type": "Organization",
+    "@id": ORGANIZATION_ID,
+    name: PUBLISHER.legalName,
+    legalName: PUBLISHER.legalName,
+    alternateName: PUBLISHER.brand,
+    brand: { "@type": "Brand", name: PUBLISHER.brand },
+    url: PUBLIC_SITE_URL,
+    logo: { "@type": "ImageObject", url: `${PUBLIC_SITE_URL}/logo-mygestia.svg` },
+    email: PUBLISHER.email,
+    sameAs: [...PUBLISHER.sameAs],
+    address: {
+      "@type": "PostalAddress",
+      streetAddress: PUBLISHER.streetAddress,
+      postalCode: PUBLISHER.postalCode,
+      addressLocality: PUBLISHER.locality,
+      addressRegion: PUBLISHER.region,
+      addressCountry: PUBLISHER.country,
+    },
+  };
+}
+
+interface PricedPlan {
+  name: string;
+  description: string;
+  price: number;
+  priceYearly: number;
+}
+
+/**
+ * Offres schema.org d'un abonnement : prix HT (TVA non comprise), périodicité mensuelle
+ * (UnitPriceSpecification, referenceQuantity 1 mois) et, en complément, le prix annuel.
+ */
+export function planOffersJsonLd(plans: readonly PricedPlan[]) {
+  return plans.map((p) => ({
+    "@type": "Offer",
+    name: p.name,
+    description: p.description,
+    url: `${PUBLIC_SITE_URL}/pricing`,
+    price: p.price,
+    priceCurrency: "EUR",
+    availability: "https://schema.org/InStock",
+    seller: { "@type": "Organization", "@id": ORGANIZATION_ID, name: PUBLISHER.legalName },
+    priceSpecification: [
+      {
+        "@type": "UnitPriceSpecification",
+        price: p.price,
+        priceCurrency: "EUR",
+        valueAddedTaxIncluded: false,
+        unitText: "mois",
+        billingDuration: "P1M",
+        referenceQuantity: { "@type": "QuantitativeValue", value: 1, unitCode: "MON" },
+      },
+      {
+        "@type": "UnitPriceSpecification",
+        price: p.priceYearly,
+        priceCurrency: "EUR",
+        valueAddedTaxIncluded: false,
+        unitText: "an",
+        billingDuration: "P1Y",
+        referenceQuantity: { "@type": "QuantitativeValue", value: 1, unitCode: "ANN" },
+      },
+    ],
+  }));
+}
+
+/** FAQPage schema.org à partir de questions / réponses affichées sur la page. */
+export function faqPageJsonLd(faqs: readonly { q: string; a: string }[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqs.map((f) => ({
+      "@type": "Question",
+      name: f.q,
+      acceptedAnswer: { "@type": "Answer", text: f.a },
+    })),
+  };
+}
+
+/** Fil d'Ariane schema.org (chemins relatifs convertis en URL absolues www). */
+export function breadcrumbJsonLd(items: readonly { name: string; path: string }[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: items.map((item, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name: item.name,
+      item: `${PUBLIC_SITE_URL}${item.path}`,
+    })),
+  };
+}

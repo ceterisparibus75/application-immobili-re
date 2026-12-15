@@ -15,7 +15,12 @@ import {
   UserSearch,
 } from "lucide-react";
 import type { ElementType } from "react";
-import { PUBLIC_SITE_URL } from "@/lib/seo";
+import {
+  PUBLIC_SITE_URL,
+  faqPageJsonLd,
+  organizationJsonLd,
+  planOffersJsonLd,
+} from "@/lib/seo";
 
 export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
 /** URL canonique du site public (www), utilisée par les données structurées. */
@@ -344,13 +349,8 @@ export const pricingFaqs: Faq[] = [
 
 export const jsonLdOrganization = {
   "@context": "https://schema.org",
-  "@type": "Organization",
-  name: "MTG HOLDING",
-  brand: { "@type": "Brand", name: APP_NAME },
-  url: SITE_URL,
-  logo: `${SITE_URL}/logo-mygestia.svg`,
+  ...organizationJsonLd(),
   description: "Plateforme sécurisée de pilotage immobilier multi-sociétés pour SCI, holdings patrimoniales, foncières privées et family offices.",
-  address: { "@type": "PostalAddress", addressCountry: "FR" },
 };
 
 export const jsonLdSoftware = {
@@ -376,22 +376,11 @@ export const jsonLdSoftware = {
     "Portail locataire",
     "Reporting propriétaire consolidé",
   ],
-  offers: plans.map((p) => ({
-    "@type": "Offer",
-    name: p.name,
-    price: p.price,
-    priceCurrency: "EUR",
-    description: p.description,
-    url: `${SITE_URL}/pricing`,
-  })),
+  publisher: organizationJsonLd(),
+  offers: planOffersJsonLd(plans),
 };
 
-export const jsonLdFaq = {
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  mainEntity: faqs.map((f) => ({
-    "@type": "Question",
-    name: f.q,
-    acceptedAnswer: { "@type": "Answer", text: f.a },
-  })),
-};
+export const jsonLdFaq = faqPageJsonLd(faqs);
+
+/** JSON-LD de /pricing : questions de la page. */
+export const jsonLdPricingFaq = faqPageJsonLd(pricingFaqs);

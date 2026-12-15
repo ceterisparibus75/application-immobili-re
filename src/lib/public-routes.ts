@@ -25,6 +25,10 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
     pathname === "/login" ||
     pathname === "/sw.js" ||
     pathname === "/offline.html" ||
+    // Fichiers publics servis à la racine : manifeste PWA et présentation pour les robots d'IA.
+    pathname === "/manifest.json" ||
+    pathname === "/llms.txt" ||
+    pathname === "/llms-full.txt" ||
     pathname === "/contact" ||
     pathname.startsWith("/contact/")
   ) {

@@ -61,3 +61,42 @@ describe("sitemap", () => {
     }
   });
 });
+
+describe("données structurées de l'éditeur et des offres", () => {
+  it("Organization cohérente avec les mentions légales", async () => {
+    const { organizationJsonLd } = await import("./seo");
+    const org = organizationJsonLd();
+    expect(org.name).toBe("MTG HOLDING");
+    expect(org.alternateName).toBe("MyGestia");
+    expect(org.email).toBe("contact@mygestia.immo");
+    expect(org.sameAs).toEqual(["https://www.youtube.com/@mygestia"]);
+    expect(org.address).toMatchObject({
+      streetAddress: "41 rue de Paris",
+      postalCode: "97400",
+      addressLocality: "Saint-Denis",
+      addressRegion: "La Réunion",
+      addressCountry: "FR",
+    });
+  });
+
+  it("offres HT à périodicité mensuelle", async () => {
+    const { planOffersJsonLd } = await import("./seo");
+    const [offer] = planOffersJsonLd([{ name: "Starter", description: "d", price: 19, priceYearly: 190 }]);
+    expect(offer.price).toBe(19);
+    expect(offer.priceSpecification[0]).toMatchObject({
+      "@type": "UnitPriceSpecification",
+      price: 19,
+      priceCurrency: "EUR",
+      valueAddedTaxIncluded: false,
+      billingDuration: "P1M",
+      referenceQuantity: { unitCode: "MON", value: 1 },
+    });
+    expect(offer.priceSpecification[1]).toMatchObject({ price: 190, billingDuration: "P1Y" });
+  });
+
+  it("fil d'Ariane en URL absolues www", async () => {
+    const { breadcrumbJsonLd } = await import("./seo");
+    const bc = breadcrumbJsonLd([{ name: "Accueil", path: "/" }, { name: "Blog", path: "/blog" }]);
+    expect(bc.itemListElement[1]).toEqual({ "@type": "ListItem", position: 2, name: "Blog", item: "https://www.mygestia.immo/blog" });
+  });
+});

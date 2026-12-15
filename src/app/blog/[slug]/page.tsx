@@ -5,7 +5,13 @@ import { ArrowLeft, Calendar, Clock } from "lucide-react";
 import { articles, getArticleBySlug, getCategoryColor } from "../_data/articles";
 
 import { APP_NAME } from "@/lib/constants";
-import { OG_IMAGE, PUBLIC_SITE_URL as SITE_URL, publicPageMetadata } from "@/lib/seo";
+import {
+  OG_IMAGE,
+  PUBLIC_SITE_URL as SITE_URL,
+  breadcrumbJsonLd,
+  organizationJsonLd,
+  publicPageMetadata,
+} from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
 
@@ -524,23 +530,26 @@ export default async function BlogArticlePage({
   const content = ARTICLE_CONTENT[slug];
   if (!content) notFound();
 
+  // Auteur et éditeur : l'organisation éditrice (pas d'auteur nommé), identique aux mentions légales.
+  const organization = organizationJsonLd();
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Article",
     headline: article.title,
     description: article.description,
     datePublished: article.date,
+    dateModified: article.updated ?? article.date,
     inLanguage: "fr-FR",
     mainEntityOfPage: `${SITE_URL}/blog/${article.slug}`,
     image: `${SITE_URL}${OG_IMAGE.url}`,
-    author: { "@type": "Organization", name: APP_NAME, url: SITE_URL },
-    publisher: {
-      "@type": "Organization",
-      name: APP_NAME,
-      url: SITE_URL,
-      logo: { "@type": "ImageObject", url: `${SITE_URL}/logo-mygestia.svg` },
-    },
+    author: organization,
+    publisher: organization,
   };
+  const jsonLdBreadcrumb = breadcrumbJsonLd([
+    { name: "Accueil", path: "/" },
+    { name: "Blog", path: "/blog" },
+    { name: article.title, path: `/blog/${article.slug}` },
+  ]);
 
   return (
     <div className="min-h-screen bg-white">
@@ -548,6 +557,10 @@ export default async function BlogArticlePage({
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdBreadcrumb) }}
       />
 
       <Navbar />

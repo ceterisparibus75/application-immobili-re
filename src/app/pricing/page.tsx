@@ -1,8 +1,13 @@
-import { publicPageMetadata } from "@/lib/seo";
+import { breadcrumbJsonLd, publicPageMetadata } from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
 import { PricingPlans } from "@/components/landing/pricing";
-import { pricingFaqs } from "@/components/landing/data";
+import { jsonLdPricingFaq, jsonLdSoftware, pricingFaqs } from "@/components/landing/data";
+
+const jsonLdBreadcrumb = breadcrumbJsonLd([
+  { name: "Accueil", path: "/" },
+  { name: "Tarifs", path: "/pricing" },
+]);
 
 export const metadata = publicPageMetadata({
   title: "Tarifs du logiciel de gestion locative",
@@ -14,6 +19,10 @@ export const metadata = publicPageMetadata({
 export default function PricingPage() {
   return (
     <div className="min-h-screen bg-background">
+      {/* Logiciel et ses offres (prix HT mensuels et annuels lus dans plans), questions de la page, fil d'Ariane */}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdSoftware) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPricingFaq) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdBreadcrumb) }} />
       <Navbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
