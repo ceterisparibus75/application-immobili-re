@@ -77,7 +77,7 @@ export default function FacturationPage() {
           </p>
         </div>
         <InfoBox type="tip">
-          Vous pouvez aussi générer des appels de loyer manuellement depuis le bouton <strong>Générer les appels</strong>. Cela crée des brouillons pour les baux sélectionnés. Pour un cas isolé, utilisez <strong>Facture ponctuelle</strong>.
+          Vous pouvez aussi générer des appels de loyer manuellement depuis le bouton <strong>Générer les appels</strong>. Cela crée des brouillons pour les baux sélectionnés. Pour un cas isolé, utilisez <strong>Facture ponctuelle</strong>. Sa saisie est conservée en brouillon sur cet appareil : si vous quittez la page avant de créer la facture, un bandeau vous propose de la reprendre à votre retour (brouillon supprimé à la création, à la déconnexion ou au bout de 30 jours).
         </InfoBox>
       </HelpSection>
 
