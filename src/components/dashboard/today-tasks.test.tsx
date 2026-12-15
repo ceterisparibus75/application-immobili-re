@@ -26,6 +26,8 @@ function makeOverdueInvoice(overrides: Record<string, unknown> = {}) {
   return {
     id: "inv-1",
     invoiceNumber: "FAC-2024-001",
+    invoiceType: "APPEL_LOYER",
+    status: "EN_RETARD",
     totalTTC: 1200,
     dueDate: msAgo(45),
     lease: { tenant: makeTenant() },

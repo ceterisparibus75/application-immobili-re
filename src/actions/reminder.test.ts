@@ -21,6 +21,7 @@ function makeInvoice(overrides = {}) {
     societyId: SOCIETY_ID,
     leaseId: LEASE_ID,
     invoiceNumber: "FAC-2025-0001",
+    invoiceType: "APPEL_LOYER",
     status: "EN_ATTENTE",
     totalHT: 1000,
     totalTTC: 1200,
@@ -47,6 +48,42 @@ describe("sendManualReminder", () => {
     mockUnauthenticated();
     const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
     expect(result.success).toBe(false);
+  });
+
+  it("refuse de relancer un avoir (règle unique des impayés)", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ invoiceType: "AVOIR", totalTTC: -1200 }) as never);
+    const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/pas impayée/);
+    expect(prismaMock.reminder.create).not.toHaveBeenCalled();
+  });
+
+  it("refuse de relancer une facture soldée par un avoir non lettré", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
+      status: "EN_RETARD",
+      creditNotes: [{ totalTTC: -1200, status: "VALIDEE", invoiceType: "AVOIR" }],
+    }) as never);
+    const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
+    expect(result.success).toBe(false);
+    expect(prismaMock.reminder.create).not.toHaveBeenCalled();
+  });
+
+  it("relance le reste dû net d'un avoir partiel et des paiements", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
+      status: "EN_RETARD",
+      payments: [{ amount: 200 }],
+      creditNotes: [{ totalTTC: -300, status: "PAYE", invoiceType: "AVOIR" }],
+    }) as never);
+    prismaMock.reminder.create.mockResolvedValue({ id: REMINDER_ID } as never);
+    prismaMock.reminder.update.mockResolvedValue({} as never);
+    const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
+    expect(result.success).toBe(true);
+    expect(prismaMock.reminder.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ totalAmount: 700 }) })
+    );
   });
 
   it("retourne une erreur si facture introuvable", async () => {
@@ -225,11 +262,11 @@ describe("sendManualReminder", () => {
     );
   });
 
-  it("PERSONNE_MORALE + totalTTC null + invoiceNumber null + status EN_RETARD (branches lignes 73,77,80,93,104,121)", async () => {
+  it("PERSONNE_MORALE + invoiceNumber null + status EN_RETARD (branches lignes 73,77,80,93,104,121)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
       status: "EN_RETARD",
-      totalTTC: null,
+      totalTTC: 800,
       totalHT: 800,
       invoiceNumber: null,
       lease: {
@@ -251,7 +288,7 @@ describe("sendManualReminder", () => {
     const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
 
     expect(result.success).toBe(true);
-    // totalTTC null → remaining = totalHT (800)
+    // reste dû = TTC sans paiement ni avoir (800)
     expect(prismaMock.reminder.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

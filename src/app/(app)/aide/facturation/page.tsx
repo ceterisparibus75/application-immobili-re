@@ -272,6 +272,7 @@ export default function FacturationPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir les factures impayées ?</p>
             <p>Cliquez sur l'onglet <strong>Relances</strong> sur la page Facturation. Il synthétise les factures en retard et ouvre le module Relances pour l'envoi et l'historique des relances.</p>
+            <p className="mt-2">Tous les écrans (tableau de bord, rapports, relances, rapprochement) comptent les impayés de la même façon : une facture émise et non soldée (validée, envoyée, en attente, en retard, partiellement payée, relancée ou en litige), hors avoirs et quittances, dont le reste dû dépasse un centime. Le reste dû est le montant de la facture moins les paiements reçus et les avoirs émis sur elle ; pour un bail en gestion de tiers, c'est le net attendu du mandataire. Une facture est en retard quand sa date d'échéance est dépassée. Les factures en litige ne sont pas proposées à la relance, et les rapports d'impayés ne reprennent pas les dépôts de garantie.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Où voir la facturation d'un seul locataire ?</p>

@@ -1,5 +1,6 @@
 import { StatCard } from "@/components/ui/stat-card";
 import { prisma } from "@/lib/prisma";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getFullSession } from "@/lib/auth-session";
@@ -45,24 +46,18 @@ export default async function RelancesPage() {
 
   // Factures en retard (à relancer)
   const overdueInvoices = await prisma.invoice.findMany({
-    where: {
-      societyId,
-      // Certaines factures validées/envoyées peuvent être échues avant que le cron
-      // ne les marque EN_RETARD. Elles doivent rester relançables.
-      status: {
-        in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"],
-      },
-      invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-      dueDate: { lt: new Date() },
-    },
+    // Règle unique des impayés échus (src/lib/invoice-unpaid.ts) : les factures validées/envoyées
+    // échues avant que la tâche du lundi ne les marque EN_RETARD restent relançables.
+    // Choix d'écran : une facture LITIGIEUX ne se relance pas (litige en cours).
+    where: unpaidInvoiceWhere({ societyId, overdueAt: new Date(), excludeStatuses: ["LITIGIEUX"] }),
     select: {
+      ...INVOICE_REMAINING_DUE_SELECT,
       id: true,
       invoiceNumber: true,
-      totalTTC: true,
+      invoiceType: true,
       totalHT: true,
       dueDate: true,
       status: true,
-      payments: { select: { amount: true } },
       lease: {
         select: {
           id: true,
@@ -196,13 +191,18 @@ export default async function RelancesPage() {
       })),
     }));
 
-  const overdueData = overdueInvoices.map((inv) => ({
+  // Reste dû côté locataire (TTC, même en gestion de tiers) : paiements et avoirs émis déduits.
+  // « paid » = déjà réglé (paiements + avoirs) ; les factures déjà soldées sont écartées.
+  const overdueData = overdueInvoices
+    .map((inv) => ({ inv, remaining: invoiceRemainingDue(inv, { basis: "locataire" }) }))
+    .filter(({ remaining }) => remaining > UNPAID_EPSILON)
+    .map(({ inv, remaining }) => ({
     id: inv.id,
     invoiceNumber: inv.invoiceNumber,
     totalTTC: inv.totalTTC ?? inv.totalHT,
     dueDate: inv.dueDate.toISOString(),
     status: inv.status,
-    paid: inv.payments.reduce((s, p) => s + p.amount, 0),
+    paid: Math.round(((inv.totalTTC ?? inv.totalHT) - remaining) * 100) / 100,
     tenantName:
       inv.lease?.tenant?.entityType === "PERSONNE_MORALE"
         ? inv.lease.tenant.companyName ?? "—"
