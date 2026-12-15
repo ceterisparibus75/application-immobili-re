@@ -23,6 +23,9 @@ export default function PatrimoinePage() {
         <p>
           Chaque immeuble est présenté sous forme de carte avec un badge de type (habitation, bureau, commerce, mixte), le nombre de lots occupés sur le total, le revenu locatif annuel et le rendement brut (en vert si &ge; 5%, orange si 3-5%, rouge si &lt; 3%).
         </p>
+        <p>
+          Au-dessus de la liste, recherchez un immeuble par nom, adresse, ville ou code postal, filtrez par type et par ville, triez par nom, ville ou date d'ajout et passez d'une page à l'autre. Les indicateurs portent sur tous les immeubles correspondant aux critères. La page <strong>Lots</strong> fonctionne de même : recherche par numéro, étage, immeuble ou adresse, filtres statut, type et immeuble, tri par immeuble, numéro, surface ou statut, et décompte par statut. L'adresse de la page reprend vos critères : partageable, et le bouton retour restaure la vue.
+        </p>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">

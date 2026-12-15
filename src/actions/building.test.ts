@@ -6,6 +6,7 @@ import {
   updateBuilding,
   deleteBuilding,
   getBuildings,
+  getBuildingList,
   getBuildingById,
   createAdditionalAcquisition,
   deleteAdditionalAcquisition,
@@ -495,5 +496,45 @@ describe("deleteAdditionalAcquisition", () => {
     prismaMock.additionalAcquisition.findFirst.mockRejectedValue(new Error("DB error"))
     const r = await deleteAdditionalAcquisition("society-1", ACQ_ID)
     expect(r).toEqual({ success: false, error: "Erreur lors de la suppression" })
+  })
+})
+
+describe("getBuildingList (liste paginée côté serveur)", () => {
+  it("null si non authentifié", async () => {
+    mockUnauthenticated()
+    const { parseBuildingListQuery } = await import("@/lib/lists/building-list")
+    expect(await getBuildingList("society-1", parseBuildingListQuery({}))).toBeNull()
+  })
+
+  it("filtre par société, découpe la page et calcule les indicateurs sur tout l'ensemble filtré", async () => {
+    mockAuthSession(UserRole.LECTURE)
+    const { parseBuildingListQuery } = await import("@/lib/lists/building-list")
+    const building = (id: string, occupied: boolean) => ({
+      id,
+      name: id,
+      acquisitionPrice: 100000,
+      acquisitionFees: null,
+      acquisitionTaxes: null,
+      acquisitionOtherCosts: null,
+      worksCost: null,
+      additionalAcquisitions: [],
+      propertyValuations: [],
+      lots: [
+        {
+          id: `${id}-lot`,
+          status: occupied ? "OCCUPE" : "VACANT",
+          leases: occupied ? [{ id: `${id}-bail`, currentRentHT: 1000, paymentFrequency: "MENSUEL", endDate: null, rentRevisions: [] }] : [],
+        },
+      ],
+    })
+    prismaMock.building.findMany
+      .mockResolvedValueOnce([building("a", true), building("b", false), building("c", true)] as never)
+      .mockResolvedValueOnce([{ city: "Lyon" }] as never)
+
+    const r = await getBuildingList("society-1", parseBuildingListQuery({ taille: "10" }))
+    expect(r).toMatchObject({ total: 3, page: 1, cities: ["Lyon"] })
+    expect(r?.kpis).toMatchObject({ buildingCount: 3, totalLots: 3, occupiedLots: 2, totalAnnualRent: 24000, totalCost: 300000 })
+    const args = prismaMock.building.findMany.mock.calls[0][0] as { where: { societyId: string } }
+    expect(args.where.societyId).toBe("society-1")
   })
 })
