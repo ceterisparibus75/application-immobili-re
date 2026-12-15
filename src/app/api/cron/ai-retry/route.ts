@@ -1,5 +1,6 @@
 /**
- * Cron job — Relance l'analyse IA pour les documents en erreur.
+ * Cron job — Relance l'analyse IA pour les documents en erreur, 3 essais au plus
+ * par document (compteur `aiRetryCount`, src/lib/document-ai-retry.ts).
  * À appeler périodiquement (ex: toutes les heures) via Vercel Cron ou un scheduler externe.
  * Authentification : Bearer {CRON_SECRET}
  */
@@ -7,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { aiRetryCandidatesQuery } from "@/lib/document-ai-retry";
 
 export const maxDuration = 300; // 5 minutes max
 
@@ -26,16 +28,10 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Récupérer les documents en erreur avec un storagePath valide (PDF ou image)
-    const failedDocs = await prisma.document.findMany({
-      where: {
-        aiStatus: "error",
-        storagePath: { not: null },
-        mimeType: { in: ["application/pdf", "image/jpeg", "image/png", "image/webp"] },
-      },
-      select: { id: true },
-      take: 20, // Limiter par batch
-    });
+    // Documents en erreur (PDF ou image, non supprimés) essayés moins de 3 fois,
+    // les moins essayés d'abord ; 20 par passage. Chaque échec de la route
+    // d'analyse incrémente le compteur : au 3e, la tâche abandonne le document.
+    const failedDocs = await prisma.document.findMany(aiRetryCandidatesQuery());
 
     if (failedDocs.length === 0) {
       return NextResponse.json({ success: true, retried: 0, message: "Aucun document à retraiter" });

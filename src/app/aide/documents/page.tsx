@@ -180,6 +180,10 @@ export default function DocumentsPage() {
             <p className="font-semibold text-foreground mb-1">Puis-je classer automatiquement mes documents ?</p>
             <p>Oui, l'analyse IA (plan Enterprise) catégorise automatiquement les documents uploadés en 9 catégories : bail, avenant, quittance, facture, diagnostic, assurance, titre de propriété, contrat et état des lieux.</p>
           </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Que faire si la lecture IA d'un document a échoué ?</p>
+            <p>Une lecture en échec est relancée automatiquement toutes les heures, 3 essais au plus. Au-delà, l'onglet <strong>IA</strong> de la fiche du document affiche « Lecture impossible après 3 essais — relancez après avoir vérifié le fichier ». Vérifiez que le fichier s'ouvre et n'est pas protégé par un mot de passe (ou déposez-en une nouvelle version), puis cliquez sur <strong>Relancer la lecture</strong> : la lecture repart aussitôt et le compteur d'essais revient à zéro.</p>
+          </div>
         </div>
       </HelpSection>
     </HelpPageLayout>
