@@ -76,8 +76,12 @@ export default function CandidaturesPage() {
             <p>Depuis la fiche du candidat, changez le statut en &laquo; Rejeté &raquo;. La candidature sort du suivi actif mais reste dans l'historique. Vous pouvez ajouter un motif de rejet pour traçabilité.</p>
           </div>
           <div className="rounded-lg border p-4">
-            <p className="font-semibold text-foreground mb-1">Puis-je convertir une candidature acceptée en bail ?</p>
-            <p>Oui, une fois le statut passé à &laquo; Accepté &raquo;, un bouton <strong>Créer le bail</strong> apparaît. Les informations du candidat (nom, email, téléphone) sont pré-remplies dans le formulaire de bail.</p>
+            <p className="font-semibold text-foreground mb-1">Comment créer le locataire depuis une candidature ?</p>
+            <p>Sur la fiche du candidat, cliquez sur <strong>Créer le locataire</strong> : le locataire et sa fiche contact sont créés avec les coordonnées du candidat, puis vous préparez le bail depuis le module Baux. Une candidature ne se convertit qu&apos;une fois : un second clic ouvre le locataire déjà créé. Si un locataire de la société a déjà le même courriel, la conversion est refusée.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Le courriel du candidat manque : que faire ?</p>
+            <p>Le courriel est facultatif à la création d&apos;une candidature, mais nécessaire pour créer le locataire. Cliquez sur <strong>Modifier les coordonnées</strong> sur la fiche du candidat pour compléter le prénom, le nom, le courriel, le téléphone ou l&apos;employeur, puis relancez la création du locataire.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir le score moyen de mes candidatures ?</p>
