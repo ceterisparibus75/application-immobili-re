@@ -1,22 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { getActiveLeaseWhere, getLeaseOverlapWhere } from "./lease-scope";
+import { getLeaseOverlapWhere, getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyAt } from "./lease-scope";
 
 describe("lease-scope", () => {
-  it("définit le périmètre d'un bail actif à une date donnée", () => {
-    const asOf = new Date("2026-05-02T10:00:00.000Z");
-
-    // L'absence d'endDate dans le filtre est intentionnelle : les baux en
-    // tacite reconduction (endDate passée mais sans exitDate enregistré)
-    // restent actifs. La sortie effective est portée par `exitDate`,
-    // non par `endDate`.
-    expect(getActiveLeaseWhere(asOf)).toEqual({
-      deletedAt: null,
-      status: { in: ["EN_COURS", "RENOUVELE"] },
-      startDate: { lte: asOf },
-    });
-  });
-
   it("définit le périmètre d'un bail qui chevauche un exercice financier", () => {
     const from = new Date("2026-01-01T00:00:00.000Z");
     const to = new Date("2026-12-31T23:59:59.000Z");
@@ -33,9 +19,87 @@ describe("lease-scope", () => {
       OR: [
         { endDate: { gte: from }, exitDate: null },
         { endDate: { gte: from }, exitDate: { gte: from } },
-        { status: { in: ["EN_COURS", "RENOUVELE"] }, exitDate: null },
-        { status: { in: ["EN_COURS", "RENOUVELE"] }, exitDate: { gte: from } },
+        { status: { in: ["EN_COURS", "RENOUVELE", "CONTENTIEUX"] }, exitDate: null },
+        { status: { in: ["EN_COURS", "RENOUVELE", "CONTENTIEUX"] }, exitDate: { gte: from } },
       ],
     });
+  });
+
+  // Évaluateur minimal du filtre Prisma (opérateurs utilisés par getOccupyingLeaseWhere).
+  function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
+    return Object.entries(where).every(([key, cond]) => {
+      if (key === "AND") return (cond as Record<string, unknown>[]).every((w) => matches(row, w));
+      if (key === "OR") return (cond as Record<string, unknown>[]).some((w) => matches(row, w));
+      const value = row[key] as Date | string | null | undefined;
+      if (cond === null) return value == null;
+      if (typeof cond === "object" && !(cond instanceof Date)) {
+        const c = cond as { in?: string[]; lte?: Date; gte?: Date };
+        if (c.in && !c.in.includes(value as string)) return false;
+        if (c.lte && (value == null || new Date(value).getTime() > c.lte.getTime())) return false;
+        if (c.gte && (value == null || new Date(value).getTime() < c.gte.getTime())) return false;
+        return true;
+      }
+      return value === cond;
+    });
+  }
+
+  it("A198 — le filtre en requête et isLeaseOccupyingAt donnent la même réponse (contentieux compris)", () => {
+    const asOf = new Date("2026-12-16T10:00:00.000Z");
+    const d = (s: string) => new Date(s);
+    const cases = [
+      { status: "EN_COURS", startDate: d("2024-01-01"), endDate: d("2033-01-01"), exitDate: null, deletedAt: null },
+      { status: "EN_COURS", startDate: d("2027-01-01"), endDate: d("2036-01-01"), exitDate: null, deletedAt: null },
+      { status: "RENOUVELE", startDate: d("2015-01-01"), endDate: d("2024-01-01"), exitDate: null, deletedAt: null },
+      { status: "CONTENTIEUX", startDate: d("2020-01-01"), endDate: d("2023-01-01"), exitDate: null, deletedAt: null },
+      { status: "CONTENTIEUX", startDate: d("2020-01-01"), endDate: d("2029-01-01"), exitDate: d("2026-11-30"), deletedAt: null },
+      { status: "CONTENTIEUX", startDate: d("2020-01-01"), endDate: d("2029-01-01"), exitDate: d("2027-01-31"), deletedAt: null },
+      { status: "RESILIE", startDate: d("2020-01-01"), endDate: d("2027-06-30"), exitDate: null, deletedAt: null },
+      { status: "RESILIE", startDate: d("2020-01-01"), endDate: d("2029-01-01"), exitDate: d("2026-12-01"), deletedAt: null },
+      { status: "RESILIE", startDate: d("2020-01-01"), endDate: d("2029-01-01"), exitDate: d("2026-12-31"), deletedAt: null },
+      { status: "EN_NEGOCIATION", startDate: d("2026-01-01"), endDate: d("2035-01-01"), exitDate: null, deletedAt: null },
+      { status: "EN_COURS", startDate: d("2024-01-01"), endDate: d("2033-01-01"), exitDate: null, deletedAt: d("2026-10-01") },
+    ];
+    const where = getOccupyingLeaseWhere(asOf) as Record<string, unknown>;
+    for (const lease of cases) {
+      expect(matches(lease, where), JSON.stringify(lease)).toBe(isLeaseOccupyingAt(lease, asOf));
+    }
+    expect(isLeaseOccupyingAt(cases[3]!, asOf)).toBe(true);
+  });
+
+  it("A197 — un bail sur deux lots occupe ses deux lots, le loyer reste sur le lot principal", () => {
+    const asOf = new Date("2026-12-16T10:00:00.000Z");
+    const lease = {
+      id: "l1",
+      lotId: "A1",
+      status: "EN_COURS",
+      startDate: new Date("2024-01-01"),
+      endDate: new Date("2033-01-01"),
+      leaseLots: [{ lotId: "A1" }, { lotId: "A2" }],
+      amendments: [],
+    };
+    const occ = lotOccupancyAt([lease], asOf);
+    expect([...occ.keys()].sort()).toEqual(["A1", "A2"]);
+    expect(occ.get("A1")!.isPrimary).toBe(true);
+    expect(occ.get("A2")!.isPrimary).toBe(false);
+    expect(occ.get("A2")!.primaryLotId).toBe("A1");
+  });
+
+  it("A197 — lot principal changé par avenant après la date du rapport : l'ancien lot principal porte le loyer", () => {
+    const lease = {
+      id: "l1",
+      lotId: "A2",
+      status: "EN_COURS",
+      startDate: new Date("2024-01-01"),
+      endDate: new Date("2033-01-01"),
+      leaseLots: [{ lotId: "A1" }, { lotId: "A2" }],
+      amendments: [
+        { effectiveDate: new Date("2027-01-01"), amendmentType: "AVENANT_LOT", otherChanges: { newPrimaryLot: "A2", previousPrimaryLot: "A1" } },
+      ],
+    };
+    const before = lotOccupancyAt([lease], new Date("2026-12-16"));
+    expect(before.get("A1")!.isPrimary).toBe(true);
+    expect(before.get("A2")!.isPrimary).toBe(false);
+    const after = lotOccupancyAt([lease], new Date("2027-01-02"));
+    expect(after.get("A2")!.isPrimary).toBe(true);
   });
 });

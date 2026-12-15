@@ -134,6 +134,14 @@ export default function DashboardPage() {
         <p>
           Les rapports sont exportables en <strong>PDF</strong> ou <strong>Excel</strong>. Vous pouvez aussi planifier l'envoi automatique de rapports par email : l'envoi a lieu le 1er jour de chaque période (mois, trimestre, semestre ou année). Si une section n'a pas pu être générée, le courriel le signale ; si aucun destinataire n'a reçu le rapport, il est renvoyé au passage suivant.
         </p>
+        <p>
+          <strong>Situation locative, vacance locative et rentabilité par lot</strong> appliquent les mêmes règles que le reste de l&apos;application, à la date du rapport (fin de l&apos;exercice pour un exercice passé) :
+        </p>
+        <ul className="list-disc pl-6 space-y-1">
+          <li><strong>Loyer en vigueur</strong> : une révision validée ou un avenant de loyer saisi à l&apos;avance ne compte qu&apos;à partir de sa date d&apos;effet. Exemple : loyer de 1 000 € par mois, avenant enregistré en décembre qui le porte à 1 200 € au 1er janvier 2027 ; un rapport édité le 16 décembre 2026 affiche 1 000 € (12 000 € par an), celui du 1er janvier 1 200 €.</li>
+          <li><strong>Bail sur plusieurs lots</strong> : chaque lot rattaché au bail (lot principal et lots secondaires) est compté comme occupé. Le loyer reste porté par le lot principal ; un lot secondaire apparaît occupé avec la mention « inclus lot … » ou « Occupé (avec le lot …) », sans loyer, pour ne jamais compter deux fois le loyer du bail. Un lot ajouté ou retiré par avenant compte à partir de la date d&apos;effet de l&apos;avenant.</li>
+          <li><strong>Bail en contentieux</strong> : il occupe le lot tant que le locataire n&apos;est pas sorti (date de sortie renseignée et passée). Un bail résilié occupe le lot jusqu&apos;à la sortie du locataire.</li>
+        </ul>
         <InfoBox type="tip">
           Le champ email du profil propriétaire permet de recevoir automatiquement les rapports programmés. Configurez-le dans la vue Propriétaire &gt; Profil.
         </InfoBox>
@@ -167,7 +175,7 @@ export default function DashboardPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Que signifie le taux d'occupation ?</p>
-            <p>C'est le pourcentage de lots occupés par un bail actif. 100% signifie que tous les lots sont loués. En dessous de 80%, une alerte orange apparaît pour signaler un taux de vacance élevé.</p>
+            <p>C'est le pourcentage de lots occupés par un bail actif (bail en cours, renouvelé, en contentieux, ou résilié dont le locataire n'est pas encore sorti ; lots secondaires d'un bail compris). 100% signifie que tous les lots sont loués. En dessous de 80%, une alerte orange apparaît pour signaler un taux de vacance élevé.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment interpréter l'indicateur de concentration des risques ?</p>
