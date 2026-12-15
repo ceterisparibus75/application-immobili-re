@@ -7,6 +7,19 @@ import {
 } from "@/lib/action-society";
 import { LEASE_INCLUDE } from "@/actions/lease-shared";
 import { LEASE_SCOPED_DOCUMENT_CATEGORIES } from "@/lib/document-lease-association";
+import { fetchListPage, type RawSearchParams } from "@/lib/list-query";
+import {
+  buildLeaseListOrderBy,
+  buildLeaseListWhere,
+  LEASE_EXPORT_LIMIT,
+  LEASE_TYPE_LABELS,
+  parseLeaseListQuery,
+  type LeaseListQuery,
+} from "@/lib/lists/lease-list";
+import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
+import { LEASE_STATUS_LABELS } from "@/lib/labels/lease-status";
+
+const FREQ_MONTHS: Record<string, number> = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 };
 
 export async function getLeases(societyId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
@@ -19,6 +32,82 @@ export async function getLeases(societyId: string) {
     // Plafond défensif : au-delà de 500 baux, utiliser getLeasesPaginated
     take: 500,
   });
+}
+
+/**
+ * Liste des baux paginée côté serveur. Les indicateurs (baux actifs, loyer
+ * mensuel HT en vigueur) portent sur l'ensemble filtré, pas sur la page.
+ */
+export async function getLeaseList(societyId: string, query: LeaseListQuery) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return null;
+
+  const where = buildLeaseListWhere(societyId, query);
+  const orderBy = buildLeaseListOrderBy(query);
+  const activeWhere: Prisma.LeaseWhereInput = { AND: [where, { status: "EN_COURS" }] };
+
+  const [list, activeLeases, futureRevisions] = await Promise.all([
+    fetchListPage({
+      page: query.page,
+      pageSize: query.pageSize,
+      count: () => prisma.lease.count({ where }),
+      find: ({ skip, take }) => prisma.lease.findMany({ where, include: LEASE_INCLUDE, orderBy, skip, take }),
+    }),
+    // Sélection minimale : loyer en vigueur ramené au mois (révisions futures exclues).
+    prisma.lease.findMany({ where: activeWhere, select: { id: true, currentRentHT: true, paymentFrequency: true } }),
+    loadFutureValidatedRevisions(societyId),
+  ]);
+
+  const totalMensuel = activeLeases.reduce(
+    (sum, lease) =>
+      sum +
+      rentInForce({ currentRentHT: lease.currentRentHT, rentRevisions: futureRevisions.get(lease.id) }) /
+        (FREQ_MONTHS[lease.paymentFrequency] ?? 1),
+    0,
+  );
+
+  return { ...list, activeCount: activeLeases.length, totalMensuel, futureRevisions };
+}
+
+/** Lignes CSV de la liste filtrée (mêmes paramètres d'URL que la liste affichée). */
+export async function exportLeaseList(societyId: string, rawParams: RawSearchParams) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return { rows: [], truncated: false };
+  const query = parseLeaseListQuery(rawParams);
+  const [leases, futureRevisions] = await Promise.all([
+    prisma.lease.findMany({
+      where: buildLeaseListWhere(societyId, query),
+      orderBy: buildLeaseListOrderBy(query),
+      take: LEASE_EXPORT_LIMIT + 1,
+      select: {
+        id: true,
+        leaseType: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+        currentRentHT: true,
+        tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
+        lot: { select: { number: true, building: { select: { name: true } } } },
+        leaseLots: { select: { lot: { select: { number: true } } }, orderBy: { isPrimary: "desc" } },
+      },
+    }),
+    loadFutureValidatedRevisions(societyId),
+  ]);
+  const truncated = leases.length > LEASE_EXPORT_LIMIT;
+  const rows = leases.slice(0, LEASE_EXPORT_LIMIT).map((l) => ({
+    tenantName:
+      l.tenant.entityType === "PERSONNE_MORALE"
+        ? (l.tenant.companyName ?? "—")
+        : `${l.tenant.firstName ?? ""} ${l.tenant.lastName ?? ""}`.trim() || "—",
+    building: l.lot.building.name,
+    lotNumber: l.leaseLots.length > 1 ? l.leaseLots.map((ll) => ll.lot.number).join(" + ") : l.lot.number,
+    leaseType: LEASE_TYPE_LABELS[l.leaseType] ?? l.leaseType,
+    status: LEASE_STATUS_LABELS[l.status] ?? l.status,
+    startDate: l.startDate.toLocaleDateString("fr-FR"),
+    endDate: l.endDate ? l.endDate.toLocaleDateString("fr-FR") : "",
+    currentRentHT: rentInForce({ currentRentHT: l.currentRentHT, rentRevisions: futureRevisions.get(l.id) }),
+  }));
+  return { rows, truncated };
 }
 
 export async function getLeasesPaginated(
