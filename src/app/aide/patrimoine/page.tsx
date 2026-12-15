@@ -167,7 +167,7 @@ export default function PatrimoinePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Quand suis-je alerté pour un diagnostic expirant ?</p>
-            <p>L'application vous alerte 90 jours avant l'expiration d'un diagnostic avec un badge orange « Expire bientôt ». Une fois le diagnostic expiré, un badge rouge « Expiré » s'affiche pour vous inciter à le renouveler rapidement.</p>
+            <p>L'application vous alerte 90 jours avant l'expiration d'un diagnostic avec un badge orange « Expire bientôt ». Une fois le diagnostic expiré, un badge rouge « Expiré » s'affiche pour vous inciter à le renouveler rapidement. En plus, chaque membre de la société reçoit une notification 30 jours avant l'expiration, une par diagnostic : deux diagnostics du même immeuble qui expirent le même mois donnent deux notifications. Un membre ajouté à la société pendant ces 30 jours reçoit lui aussi l'alerte au passage suivant.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment planifier une maintenance ?</p>
