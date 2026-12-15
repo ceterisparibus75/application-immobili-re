@@ -11,6 +11,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { SenderDnsRecordStatusBadge, SenderStatusBadge } from "@/components/ui/status-badge";
+import { SENDER_STATUS_DESCRIPTIONS } from "@/lib/labels/sender-domain-status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,43 +39,6 @@ interface Props {
   societyId: string;
   initial: SenderOverview;
 }
-
-const STATUS_META: Record<
-  SenderOverview["status"],
-  { label: string; variant: "default" | "secondary" | "destructive" | "outline"; description: string }
-> = {
-  not_configured: {
-    label: "Non configuré",
-    variant: "outline",
-    description: "Les emails partent depuis noreply@mygestia.immo.",
-  },
-  not_started: {
-    label: "En attente DNS",
-    variant: "secondary",
-    description: "Ajoutez les enregistrements DNS ci-dessous chez votre registrar.",
-  },
-  pending: {
-    label: "Vérification en cours",
-    variant: "secondary",
-    description: "Resend propage la vérification. Cela peut prendre jusqu'à 72 h.",
-  },
-  verified: {
-    label: "Vérifié",
-    variant: "default",
-    description: "Vos emails partent depuis votre propre adresse.",
-  },
-  failed: {
-    label: "Échec",
-    variant: "destructive",
-    description:
-      "Les enregistrements DNS ne sont pas valides. Vérifiez la copie exacte des valeurs chez votre registrar.",
-  },
-  temporary_failure: {
-    label: "Erreur temporaire",
-    variant: "destructive",
-    description: "Resend n'a pas pu joindre votre DNS. Réessayez dans quelques minutes.",
-  },
-};
 
 function CopyableValue({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
@@ -108,7 +73,6 @@ export function SenderDomainCard({ societyId, initial }: Props) {
   const [senderName, setSenderName] = useState(initial.senderName ?? "");
   const [isPending, startTransition] = useTransition();
 
-  const meta = STATUS_META[overview.status];
   const isVerified = overview.status === "verified";
   const isConfigured = overview.status !== "not_configured";
 
@@ -190,18 +154,21 @@ export function SenderDomainCard({ societyId, initial }: Props) {
               <code className="text-xs">noreply@mygestia.immo</code>.
             </CardDescription>
           </div>
-          <Badge variant={meta.variant} className="shrink-0 gap-1">
-            {isVerified ? (
-              <CheckCircle2 className="h-3 w-3" />
-            ) : overview.status === "failed" || overview.status === "temporary_failure" ? (
-              <AlertTriangle className="h-3 w-3" />
-            ) : null}
-            {meta.label}
-          </Badge>
+          <SenderStatusBadge
+            status={overview.status}
+            className="shrink-0 gap-1"
+            icon={
+              isVerified ? (
+                <CheckCircle2 className="h-3 w-3" />
+              ) : overview.status === "failed" || overview.status === "temporary_failure" ? (
+                <AlertTriangle className="h-3 w-3" />
+              ) : null
+            }
+          />
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        <p className="text-xs text-muted-foreground">{meta.description}</p>
+        <p className="text-xs text-muted-foreground">{SENDER_STATUS_DESCRIPTIONS[overview.status]}</p>
 
         {/* Formulaire de saisie */}
         <div className="grid gap-3 sm:grid-cols-[2fr,1fr]">
@@ -302,16 +269,12 @@ export function SenderDomainCard({ societyId, initial }: Props) {
                         {rec.priority ?? "—"}
                       </td>
                       <td className="px-3 py-2">
-                        {rec.status === "verified" ? (
-                          <Badge variant="default" className="text-xs gap-1">
-                            <CheckCircle2 className="h-3 w-3" />
-                            OK
-                          </Badge>
-                        ) : (
-                          <Badge variant="secondary" className="text-xs">
-                            {rec.status ?? "En attente"}
-                          </Badge>
-                        )}
+                        {/* Statut Resend de l'enregistrement ; absent = pas encore vérifié. */}
+                        <SenderDnsRecordStatusBadge
+                          status={rec.status ?? "not_started"}
+                          className="text-xs gap-1"
+                          icon={rec.status === "verified" ? <CheckCircle2 className="h-3 w-3" /> : null}
+                        />
                       </td>
                     </tr>
                   ))}

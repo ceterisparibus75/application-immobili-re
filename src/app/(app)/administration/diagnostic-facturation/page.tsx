@@ -9,6 +9,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { InvoiceStatusBadge } from "@/components/ui/status-badge";
+import {
+  EMAIL_DELIVERY_PROOF_STATUS_LABELS,
+  EMAIL_DELIVERY_PROOF_STATUS_TONES,
+} from "@/lib/labels/email-delivery-proof-status";
+import { STATUS_TONE_TEXT_CLASSES, statusDisplay } from "@/lib/labels/status-tone";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import {
@@ -26,19 +32,11 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<{ month?: string; societyId?: string }>;
 
-const STATUS_LABEL: Record<string, string> = {
-  BROUILLON: "Brouillon",
-  VALIDEE: "Validée",
-  ENVOYEE: "Envoyée",
-  EN_ATTENTE: "En attente",
-  EN_RETARD: "En retard",
-  RELANCEE: "Relancée",
-  PARTIELLEMENT_PAYE: "Partiellement payée",
-  PAYE: "Payée",
-  IRRECOUVRABLE: "Irrécouvrable",
-  LITIGIEUX: "Litigieuse",
-  ANNULEE: "Annulée",
-};
+/** Couleur du statut d'une preuve d'envoi : ton de la table commune, en gras pour un échec. */
+function proofStatusTextClass(status: string): string {
+  const { tone } = statusDisplay(EMAIL_DELIVERY_PROOF_STATUS_LABELS, EMAIL_DELIVERY_PROOF_STATUS_TONES, status);
+  return tone === "danger" ? `${STATUS_TONE_TEXT_CLASSES.danger} font-medium` : STATUS_TONE_TEXT_CLASSES[tone];
+}
 
 export default async function DiagnosticFacturationPage(props: { searchParams: SearchParams }) {
   const session = await getFullSession();
@@ -273,20 +271,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                       </td>
                       <td className="py-3">
                         {r.invoice ? (
-                          <Badge
-                            variant="outline"
-                            className={`text-xs ${
-                              r.invoice.status === "PAYE"
-                                ? "bg-success-soft text-success border-success-border"
-                                : r.invoice.status === "BROUILLON"
-                                  ? "bg-warning-soft text-warning border-warning-border"
-                                  : validatedNotSent
-                                    ? "bg-danger-soft text-danger border-danger-border"
-                                    : ""
-                            }`}
-                          >
-                            {STATUS_LABEL[r.invoice.status] ?? r.invoice.status}
-                          </Badge>
+                          <InvoiceStatusBadge status={r.invoice.status} className="text-xs" />
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
                         )}
@@ -310,13 +295,13 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                               <div key={i} className="flex items-center gap-1 text-xs">
                                 {p.status === "DELIVERED" ? (
                                   <CheckCircle2 className="h-3 w-3 text-success" />
-                                ) : p.status === "BOUNCED" || p.status === "COMPLAINED" ? (
+                                ) : p.status === "BOUNCED" || p.status === "COMPLAINED" || p.status === "FAILED" ? (
                                   <XCircle className="h-3 w-3 text-danger" />
                                 ) : (
                                   <Mail className="h-3 w-3 text-muted-foreground" />
                                 )}
-                                <span className={p.status === "BOUNCED" || p.status === "COMPLAINED" ? "text-danger font-medium" : ""}>
-                                  {p.status}
+                                <span className={proofStatusTextClass(p.status)}>
+                                  {statusDisplay(EMAIL_DELIVERY_PROOF_STATUS_LABELS, EMAIL_DELIVERY_PROOF_STATUS_TONES, p.status).label}
                                 </span>
                                 <span className="text-muted-foreground truncate max-w-[140px]">
                                   {p.recipientEmail}

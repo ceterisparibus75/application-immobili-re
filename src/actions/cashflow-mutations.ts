@@ -7,7 +7,8 @@ import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { normalizeLabel } from "@/lib/normalize-label";
 import { env } from "@/lib/env";
-import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
+import { routeRetryOptions, withRetry } from "@/lib/retryable";
+import { AI_SUGGEST_CATEGORIES_MAX_DURATION_S } from "@/lib/server-action-durations";
 
 import { syncSimpleBankJournalEntryCounterpart } from "@/actions/cashflow-shared";
 import {
@@ -308,7 +309,7 @@ Règles :
 - Dépôts de garantie reçus → "depot_garantie"`,
         },
       ],
-    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
+    }), routeRetryOptions(AI_SUGGEST_CATEGORIES_MAX_DURATION_S));
 
     const text = message.content[0].type === "text" ? message.content[0].text : "";
     const jsonMatch = text.match(/\[[\s\S]*\]/);
