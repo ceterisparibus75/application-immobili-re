@@ -18,7 +18,7 @@ import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePdf } from "@/lib/invoice-pdf";
 import { generateFacturX } from "@/lib/einvoice-generator";
-import { buildEInvoiceExtras } from "@/lib/einvoicing-data";
+import { buildEInvoiceExtras, tenantSiren } from "@/lib/einvoicing-data";
 import { createClient } from "@supabase/supabase-js";
 import { createAuditLog } from "@/lib/audit";
 import * as nodePath from "path";
@@ -183,6 +183,7 @@ export async function GET(
         ? invoice.tenant.companyAddress
         : invoice.tenant.personalAddress;
 
+    const eInvoiceExtras = buildEInvoiceExtras(invoice);
     const pdfData = {
       invoiceNumber: invoice.invoiceNumber,
       invoiceType: invoice.invoiceType,
@@ -222,6 +223,7 @@ export async function GET(
         name: tenantName,
         address: tenantAddress ?? null,
         email: invoice.tenant.email ?? null,
+        siren: tenantSiren(invoice.tenant),
       },
       lotLabel,
       lines: invoice.lines.map((l) => ({
@@ -237,6 +239,9 @@ export async function GET(
         amount: p.amount,
       })),
       creditNoteForNumber: invoice.creditNoteFor?.invoiceNumber ?? null,
+      creditNoteForDate: invoice.creditNoteFor?.issueDate.toISOString() ?? null,
+      // Même donnée que le XML (BT-8) : la mention n'est imprimée que si l'option existe.
+      vatOnDebits: eInvoiceExtras.vatOnDebits ?? null,
     };
 
     // 9. Génération du PDF standard
@@ -247,7 +252,7 @@ export async function GET(
     const facturXBuffer = await generateFacturX(pdfBuffer, {
       ...pdfData,
       note: invoice.note ?? null,
-      ...buildEInvoiceExtras(invoice),
+      ...eInvoiceExtras,
     });
 
     // 11. Stockage dans Supabase (optionnel)

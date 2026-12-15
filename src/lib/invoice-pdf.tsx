@@ -2,6 +2,8 @@ import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/render
 import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
 import { shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
+import { buildInvoiceLegalMentions } from "@/lib/invoice-legal-mentions";
+import { computeAccountSituation, formatEuro, formatVatRate, issueDateLabel, sanitizeSpaces } from "@/lib/invoice-pdf-format";
 
 export type InvoicePdfData = {
   invoiceNumber: string; invoiceType: string; issueDate: string; dueDate: string;
@@ -17,11 +19,16 @@ export type InvoicePdfData = {
     signatoryName?: string | null; logoSignedUrl?: string | null;
     iban?: string | null; bic?: string | null; email?: string | null;
   } | null;
-  tenant: { name: string; address?: string | null; email?: string | null };
+  /** siren : SIREN du client (art. 242 nonies A ann. II CGI), imprimé s'il est connu. */
+  tenant: { name: string; address?: string | null; email?: string | null; siren?: string | null };
   lotLabel?: string | null;
   lines: Array<{ label: string; lotNumber?: string | null; totalHT: number; vatRate: number; totalTTC: number }>;
   payments: Array<{ paidAt: string; method?: string | null; amount: number }>;
   creditNoteForNumber?: string | null;
+  /** Date d'émission (ISO) de la facture d'origine d'un avoir. */
+  creditNoteForDate?: string | null;
+  /** Option pour la TVA sur les débits — aucune donnée en base : jamais renseignée à ce jour. */
+  vatOnDebits?: boolean | null;
   note?: string | null;
   /** Type du bail (LeaseType) : conditionne les mentions de pénalités de retard. */
   leaseType?: string | null;
@@ -78,14 +85,8 @@ const s = StyleSheet.create({
   footerPage: { fontSize: 7, color: GRAY, textAlign: "center" },
 });
 
-/**
- * Normalise les espaces insecables et etroits en espace standard —
- * Helvetica (@react-pdf) ne rend pas U+202F (NARROW NO-BREAK SPACE) qui est
- * desormais le separateur de milliers de Intl.NumberFormat("fr-FR") en Node
- * recent, et affiche un glyphe de fallback ("/").
- */
-function sanitizeSpaces(str: string) { return str.replace(/[\u00A0\u2000-\u200B\u2028\u2029\u202F\u205F\u3000]/g, " "); }
-function fmt(v: number) { return sanitizeSpaces(new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(v)); }
+// Formats français partagés (invoice-pdf-format.ts) : espaces insécables normalisées pour Helvetica.
+const fmt = formatEuro;
 function fmtNum(v: number) { return sanitizeSpaces(new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(v)); }
 function fmtDate(iso: string) { return new Date(iso).toLocaleDateString("fr-FR"); }
 
@@ -116,8 +117,8 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
   // Un avoir se SOUSTRAIT du solde du compte locataire, il ne s'y ajoute pas.
   // On force le signe à partir d'isAvoir — la BDD stocke parfois totalTTC
   // positif pour les avoirs (cf. getCreditNoteAmount).
-  const signedTotal = data.isAvoir ? -Math.abs(data.totalTTC) : data.totalTTC;
-  const totalToPay = data.previousBalance + signedTotal;
+  const mentions = buildInvoiceLegalMentions(data);
+  const situation = computeAccountSituation(data);
 
   // Mention légale : "{Forme juridique} au capital de {montant} €"
   const _noFormLabel = soc?.legalForm === "AUTRE" || soc?.legalForm === "PERSONNE_PHYSIQUE";
@@ -172,16 +173,19 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
               ? <TenantAddress address={data.tenant.address} />
               : <Text style={{ fontSize: 8, color: "#9ca3af" }}>{data.tenant.email ?? "Adresse non renseignée"}</Text>
             }
+            {mentions.buyerSiren ? <Text style={{ fontSize: 8, color: GRAY, marginTop: 2 }}>SIREN : {mentions.buyerSiren}</Text> : null}
           </View>
         </View>
 
         <Text style={s.title}>{typeTitle(data.invoiceType, data.isAvoir)}</Text>
-        <Text style={s.infoRow}>Facture n° {data.invoiceNumber}   Émise le : {fmtDate(data.issueDate)}</Text>
-        <Text style={s.infoRow}>{"Date d'échéance : "}{fmtDate(data.dueDate)}</Text>
+        <Text style={s.infoRow}>{data.isAvoir ? "Avoir" : "Facture"} n° {data.invoiceNumber}   {issueDateLabel(data.isAvoir)} : {fmtDate(data.issueDate)}</Text>
+        {data.isAvoir ? null : <Text style={s.infoRow}>{"Date d'échéance : "}{fmtDate(data.dueDate)}</Text>}
         {data.periodStart && data.periodEnd
           ? <Text style={s.infoRow}>Période du {fmtDate(data.periodStart)} au {fmtDate(data.periodEnd)}.</Text>
           : null}
-        {data.creditNoteForNumber ? <Text style={[s.infoRow, { color: GRAY }]}>Avoir pour facture {data.creditNoteForNumber}</Text> : null}
+        {mentions.originInvoice ? <Text style={s.infoRow}>{mentions.originInvoice}</Text> : null}
+        {mentions.operationCategory ? <Text style={s.infoRow}>{"Catégorie de l'opération : "}{mentions.operationCategory.toLowerCase()}</Text> : null}
+        {mentions.vatOnDebits ? <Text style={s.infoRow}>{mentions.vatOnDebits}</Text> : null}
         {data.lotLabel ? <Text style={[s.infoRow, { marginTop: 2 }]}>Lot(s) : {data.lotLabel}</Text> : null}
 
         <View style={{ marginTop: 10, marginBottom: 4 }}>
@@ -197,7 +201,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
                 <Text style={s.tdText}>{line.label}</Text>
               </View>
               <Text style={[s.colHT, s.tdText]}>{fmt(line.totalHT)}</Text>
-              <Text style={[s.colTVA, s.tdText, { color: GRAY }]}>{line.vatRate.toFixed(2)} %</Text>
+              <Text style={[s.colTVA, s.tdText, { color: GRAY }]}>{formatVatRate(line.vatRate)}</Text>
               <Text style={[s.colTTC, s.tdText]}>{fmt(line.totalTTC)}</Text>
             </View>
           ))}
@@ -222,18 +226,16 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
 
         <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginTop: 12, marginBottom: 4 }}>Situation de compte au {fmtDate(data.issueDate)}</Text>
         <Text style={{ fontSize: 8, color: GRAY, marginBottom: 6 }}>
-          {data.isAvoir
-            ? "Retrouvez ci-dessous le solde de votre compte après prise en compte de cet avoir, qui vient en déduction du montant précédemment dû."
-            : "Retrouvez ci-dessous la somme totale dont vous êtes redevable. Il s'agit du montant de votre solde précédent auquel s'ajoute le montant de cette facture."}
+          {situation.explanation}
         </Text>
         <View style={{ marginBottom: 12 }}>
           <View style={s.accountRow}><Text style={s.accountCellLeft}>Solde précédent</Text><Text style={s.accountCellRight}>{fmt(data.previousBalance)}</Text></View>
           <View style={s.accountRow}>
             <Text style={[s.accountCellLeft, { fontFamily: "Helvetica-Bold" }]}>
-              {data.isAvoir ? "Nouveau solde au " : "Total à payer au "}
-              {fmtDate(data.dueDate)}
+              {situation.label}
+              {situation.showDueDate ? " " + fmtDate(data.dueDate) : ""}
             </Text>
-            <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(Math.max(0, totalToPay - paid))}</Text>
+            <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(situation.balance)}</Text>
           </View>
         </View>
 
@@ -246,6 +248,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
 
         <View style={s.legal}>
           {soc?.vatRegime === "FRANCHISE" ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>TVA non applicable - art. 293 B du CGI</Text> : null}
+          {mentions.exemption ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>{mentions.exemption}</Text> : null}
           {shouldPrintLatePaymentPenalties(data) ? <Text>{"Pas d'escompte pour règlement anticipé. En cas de retard de paiement, une pénalité égale à 3 fois le taux intérêt légal sera exigible (Article L 441-10, alinéa 12 du Code de Commerce). Pour tout professionnel, en sus des indemnités de retard, toute somme, y compris l'acompte, non payée à sa date d'exigibilité produira de plein droit le paiement d'une indemnité forfaitaire de 40 euros due au titre des frais de recouvrement (Art. 441-6, I al. 12 du code de commerce et D. 441-5 ibidem)."}</Text> : null}
           {soc?.legalMentions ? <Text style={{ marginTop: 3 }}>{soc.legalMentions}</Text> : null}
         </View>
