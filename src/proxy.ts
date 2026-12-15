@@ -78,11 +78,7 @@ export default auth(async (req) => {
   if (
     isPublicRoute(pathname, { allowDebugRoutes: allowDebugRoute })
   ) {
-    if (pathname.startsWith("/aide")) {
-      const requestHeaders = new Headers(req.headers);
-      requestHeaders.set("x-pathname", pathname);
-      return applyPublicCsp(NextResponse.next({ request: { headers: requestHeaders } }), pathname);
-    }
+    // Centre d'aide : pages statiques hors du gabarit (app) (src/app/aide), plus besoin de x-pathname.
     return applyPublicCsp(NextResponse.next(), pathname);
   }
 
