@@ -56,7 +56,8 @@ describe("envoyerCandidaturePilote", () => {
     const envoi = mockSend.mock.calls[0][0];
     expect(envoi.to).toBe("contact@example.com");
     expect(envoi.replyTo).toBe("jeanne@example.com");
-    expect(envoi.subject).toMatch(/^Candidature pilote — SCI/);
+    expect(envoi.subject).toBe("Candidature pilote — SCI (offre Pro) · Jeanne Martin");
+    expect(envoi.text).toContain("Groupe : SCI de 3 à 20 lots (offre Pro gratuite pendant le pilote");
     expect(envoi.text).toContain("Source (utm_source) : facebook");
     expect(envoi.text).toContain("Campagne (utm_campaign) : pilote-sci");
     expect(envoi.text).toContain("Terme (utm_term) : gestion sci");
@@ -65,7 +66,7 @@ describe("envoyerCandidaturePilote", () => {
 
   it("objet « Entreprise » pour le groupe des grands patrimoines", async () => {
     await envoyerCandidaturePilote({ success: false }, form({ groupe: "entreprise" }));
-    expect(mockSend.mock.calls[0][0].subject).toMatch(/^Candidature pilote — Entreprise/);
+    expect(mockSend.mock.calls[0][0].subject).toBe("Candidature pilote — Entreprise (offre Enterprise) · Jeanne Martin");
   });
 
   it("refuse sans consentement et garde les valeurs saisies", async () => {
