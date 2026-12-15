@@ -19,7 +19,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { UserPlus } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { inviteContactAsUser } from "@/actions/contact";
+import type { ContactInvitationStatus } from "@/lib/contact-invitation";
+import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
 
 const ROLES = [
@@ -34,12 +37,17 @@ export function InviteContactButton({
   contactName,
   contactEmail,
   societyId,
+  invitation,
 }: {
   contactId: string;
   contactName: string;
   contactEmail: string | null;
   societyId: string;
+  /** État de l'invitation (A165-A166) : « à renvoyer » tant que la messagerie n'a pas accepté le courriel. */
+  invitation?: ContactInvitationStatus | null;
 }) {
+  const router = useRouter();
+  const isResend = invitation?.state === "TO_SEND" || invitation?.state === "SENT";
   const [open, setOpen] = useState(false);
   const [role, setRole] = useState("LECTURE");
   const [isPending, startTransition] = useTransition();
@@ -48,31 +56,55 @@ export function InviteContactButton({
     startTransition(async () => {
       const result = await inviteContactAsUser(societyId, contactId, role);
       if (!result.success) {
+        // Un échec d'envoi laisse le compte rattaché : l'état « à renvoyer » s'affiche.
         toast.error(result.error);
+        router.refresh();
       } else {
-        toast.success(`${contactName} a été invité(e) avec le rôle ${ROLES.find((r) => r.value === role)?.label}`);
+        toast.success(
+          isResend
+            ? `Invitation renvoyée à ${contactName}`
+            : `${contactName} a été invité(e) avec le rôle ${ROLES.find((r) => r.value === role)?.label}`,
+        );
         setOpen(false);
+        router.refresh();
       }
     });
   }
 
   if (!contactEmail) return null;
+  if (invitation?.state === "ACTIVE") {
+    return <span className="text-xs text-muted-foreground">Utilisateur de la société</span>;
+  }
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
+      {invitation?.state === "TO_SEND" && (
+        <span className="text-xs text-warning" role="status" title={invitation.error ?? undefined}>
+          Invitation à renvoyer
+        </span>
+      )}
+      {invitation?.state === "SENT" && invitation.sentAt && (
+        <span className="text-xs text-muted-foreground">
+          Invitation envoyée le {formatDate(invitation.sentAt)}
+        </span>
+      )}
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
           <UserPlus className="h-4 w-4" />
-          Inviter comme utilisateur
+          {isResend ? "Renvoyer l'invitation" : "Inviter comme utilisateur"}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Inviter {contactName}</DialogTitle>
+          <DialogTitle>{isResend ? `Renvoyer l'invitation à ${contactName}` : `Inviter ${contactName}`}</DialogTitle>
           <DialogDescription>
-            Un compte utilisateur sera créé pour {contactEmail} avec un mot de passe temporaire envoyé par email.
+            {isResend
+              ? `Un nouveau mot de passe temporaire sera envoyé à ${contactEmail}. Le rôle déjà attribué dans la société est conservé.`
+              : `Un compte utilisateur sera créé pour ${contactEmail} avec un mot de passe temporaire envoyé par email.`}
+            {invitation?.state === "TO_SEND" && invitation.error ? ` Dernier échec d'envoi : ${invitation.error}.` : ""}
           </DialogDescription>
         </DialogHeader>
+        {!isResend && (
         <div className="space-y-3 py-4">
           <div>
             <label className="text-sm font-medium mb-1.5 block">Rôle dans la société</label>
@@ -90,10 +122,11 @@ export function InviteContactButton({
             </Select>
           </div>
         </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Annuler</Button>
           <Button onClick={handleInvite} disabled={isPending}>
-            {isPending ? "Invitation…" : "Envoyer l'invitation"}
+            {isPending ? "Invitation…" : isResend ? "Renvoyer l'invitation" : "Envoyer l'invitation"}
           </Button>
         </DialogFooter>
       </DialogContent>
