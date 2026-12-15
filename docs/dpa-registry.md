@@ -23,8 +23,8 @@ clients est exposée sur https://app.mygestia.immo/dpa.
 
 | Sous-traitant | Catégorie | Localisation | URL DPA officiel | Statut | Action |
 |---|---|---|---|---|---|
-| **Supabase** | Hébergement PostgreSQL + Storage | UE (Frankfurt) | https://supabase.com/legal/dpa | 🟠 DPA standard | Vérifier que le DPA standard couvre Pro plan + Storage |
-| **Vercel** | Hébergement Next.js + CDN | UE (auto-routing) + US (fallback) | https://vercel.com/legal/dpa | 🟠 DPA standard | OK pour Pro tier. Activer "Data Residency: EU only" sur le projet. |
+| **Supabase** | Hébergement PostgreSQL + Storage | UE (Irlande, eu-west-1) | https://supabase.com/legal/dpa | 🟠 DPA standard | Vérifier que le DPA standard couvre Pro plan + Storage |
+| **Vercel** | Hébergement Next.js + CDN | Fonctions en UE (Dublin, `dub1`, depuis le 15/12/2026) ; CDN mondial pour les fichiers statiques | https://vercel.com/legal/dpa | 🟠 DPA standard | OK pour Pro tier. Activer "Data Residency: EU only" sur le projet. |
 | **Stripe** | Paiements + Billing | UE + US (transferts CCT) | https://stripe.com/legal/dpa | 🟠 DPA standard | Auto-accepté lors de l'activation du compte Stripe |
 | **Resend** | Envoi d'emails transactionnels | UE (Frankfurt + Ireland) | https://resend.com/legal/dpa | ❌ À demander | Contacter support@resend.com pour DPA bilatéral signé |
 | **Sentry** | Monitoring d'erreurs | UE (Frankfurt) — `eu.sentry.io` | https://sentry.io/legal/dpa/ | 🟠 DPA standard | Vérifier le projet est bien sur la région UE (DSN `de.sentry.io`) |
@@ -46,7 +46,7 @@ clients est exposée sur https://app.mygestia.immo/dpa.
 
 - [ ] **Resend** : demander DPA bilatéral signé (le standard suffit si vraiment urgent, mais préférer signé)
 - [ ] **Vercel** : activer "Data Residency: EU only" sur le projet `application-immobili-re`
-- [ ] **Supabase** : vérifier que le projet `db.ziehiuvtskzategrhqgs` est sur région EU (Frankfurt)
+- [x] **Supabase** : projet `ziehiuvtskzategrhqgs` en région UE `eu-west-1` (Irlande) — vérifié le 15/12/2026
 - [ ] **Anthropic** : vérifier que `metadata.user_id` n'est pas envoyé (RGPD minimisation). Activer ZDR si éligible.
 
 ### Haut (P1) — à faire dans le mois post-launch
