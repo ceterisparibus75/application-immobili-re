@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { getSocieties } from "@/actions/society";
 import { SocietyProvider } from "@/providers/society-provider";
+import { NotificationsProvider } from "@/providers/notifications-provider";
 import { TopNav } from "@/components/layout/top-nav";
 import { Header } from "@/components/layout/header";
 import { Breadcrumb } from "@/components/layout/breadcrumb";
@@ -103,6 +104,7 @@ export default async function AppLayout({
 
   return (
     <SocietyProvider initialSocieties={societies}>
+      <NotificationsProvider>
       <IdleTimeoutProvider>
         <KeyboardShortcutsProvider>
           <ConfirmDialogProvider>
@@ -121,6 +123,7 @@ export default async function AppLayout({
           </ConfirmDialogProvider>
         </KeyboardShortcutsProvider>
       </IdleTimeoutProvider>
+      </NotificationsProvider>
     </SocietyProvider>
   );
 }
