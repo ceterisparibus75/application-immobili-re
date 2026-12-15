@@ -34,7 +34,7 @@ const solutionCards = [
 
 export function Solutions() {
   return (
-    <section id="solutions" className="py-24 sm:py-32 bg-[#F9FAFB]">
+    <section id="solutions" className="py-24 sm:py-32 bg-muted">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-16">
           <p className="text-[var(--color-brand-cyan)] font-semibold text-sm tracking-wide uppercase mb-3">Solutions</p>

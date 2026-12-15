@@ -22,6 +22,7 @@ describe("isPublicRoute", () => {
     "/manifest.json",
     "/llms.txt",
     "/llms-full.txt",
+    "/a-propos",
   ])("%s est public", (path) => {
     expect(isPublicRoute(path)).toBe(true);
   });
@@ -42,6 +43,7 @@ describe("isPublicRoute", () => {
     "/logiciel-gestion-immobiliere/autre",
     "/llms.txt/autre",
     "/manifest.json.bak",
+    "/a-propos/autre",
   ])("%s n'est pas public", (path) => {
     expect(isPublicRoute(path)).toBe(false);
   });

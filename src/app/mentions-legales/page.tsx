@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { publicPageMetadata } from "@/lib/seo";
+import { PUBLISHER, publicPageMetadata } from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export const metadata = publicPageMetadata({
   title: "Mentions légales",
@@ -12,7 +13,7 @@ export const metadata = publicPageMetadata({
 
 export default function MentionsLegalesPage() {
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <Navbar />
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -23,16 +24,17 @@ export default function MentionsLegalesPage() {
             <h2 className="text-xl font-semibold mb-4">1. Éditeur du site</h2>
             <p className="text-muted-foreground">Le présent site est édité par :</p>
             <div className="mt-3 space-y-1 text-muted-foreground">
-              <p><strong className="text-foreground">Raison sociale :</strong> MTG HOLDING</p>
-              <p><strong className="text-foreground">Siège social :</strong> 41 Rue de Paris, 97400 Saint-Denis</p>
-              <p><strong className="text-foreground">RCS :</strong> 913 038 717</p>
-              <p><strong className="text-foreground">Email :</strong> contact@mygestia.immo</p>
+              <p><strong className="text-foreground">Raison sociale :</strong> {PUBLISHER.legalName}</p>
+              <p><strong className="text-foreground">Forme sociale :</strong> {PUBLISHER.legalForm} au capital de {PUBLISHER.shareCapital}</p>
+              <p><strong className="text-foreground">Siège social :</strong> {PUBLISHER.streetAddress}, {PUBLISHER.postalCode} {PUBLISHER.locality}, {PUBLISHER.region}</p>
+              <p><strong className="text-foreground">Immatriculation :</strong> RCS {PUBLISHER.rcsCity} {PUBLISHER.siren}</p>
+              <p><strong className="text-foreground">Courriel :</strong> {PUBLISHER.email}</p>
             </div>
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold mb-4">2. Directeur de publication</h2>
-            <p className="text-muted-foreground">Le directeur de publication est le représentant légal de MTG HOLDING.</p>
+            <h2 className="text-xl font-semibold mb-4">2. Directeur de la publication</h2>
+            <p className="text-muted-foreground">Le directeur de la publication est {PUBLISHER.publicationDirector}.</p>
           </section>
 
           <section>
@@ -104,6 +106,6 @@ export default function MentionsLegalesPage() {
       </main>
 
       <Footer />
-    </div>
+    </SiteVitrine>
   );
 }

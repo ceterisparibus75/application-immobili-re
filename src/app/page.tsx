@@ -23,6 +23,7 @@ import {
   jsonLdSoftware,
   jsonLdFaq,
 } from "@/components/landing/data";
+import { SiteVitrine } from "@/components/landing/site-vitrine";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Logiciel de gestion immobilière et locative pour SCI et foncières | MyGestia",
@@ -34,7 +35,7 @@ export const metadata: Metadata = publicPageMetadata({
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen bg-background">
+    <SiteVitrine>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdOrganization) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdSoftware) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdFaq) }} />
@@ -55,6 +56,6 @@ export default function HomePage() {
       <FinalCTA />
       <Footer />
       <CookieBanner />
-    </div>
+    </SiteVitrine>
   );
 }

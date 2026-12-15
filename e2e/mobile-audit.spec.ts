@@ -9,6 +9,7 @@ const publicRoutes = [
   { path: "/login", text: /se connecter|connexion/i },
   { path: "/contact", text: /contact/i },
   { path: "/mentions-legales", text: /mentions légales/i },
+  { path: "/a-propos", text: /foncière familiale/i },
   { path: "/politique-confidentialite", text: /confidentialit/i },
   { path: "/pricing", text: /starter/i },
   { path: "/blog", text: /ressources/i },

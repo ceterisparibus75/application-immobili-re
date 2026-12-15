@@ -142,6 +142,14 @@ export function robotsForHost(host: string): MetadataRoute.Robots {
  */
 export const PUBLISHER = {
   legalName: "MTG HOLDING",
+  /** Forme sociale et capital (décision du propriétaire, 15/12/2026). */
+  legalForm: "SAS",
+  shareCapital: "750 000 euros",
+  /** Numéro SIREN, déjà publié dans les mentions légales. */
+  siren: "913 038 717",
+  rcsCity: "Saint-Denis",
+  /** Directeur de la publication (mentions légales). */
+  publicationDirector: "Tra Giang Bui Duc",
   brand: SITE_NAME,
   streetAddress: "41 rue de Paris",
   postalCode: "97400",
@@ -153,6 +161,10 @@ export const PUBLISHER = {
   sameAs: ["https://www.youtube.com/@mygestia"],
   founder: { name: "Tra Giang Bui Duc", jobTitle: "Dirigeant", sameAs: "https://www.linkedin.com/in/tra-giang-bui-duc-085a35406/" },
 } as const;
+
+/** Identité légale complète : « MTG HOLDING, SAS au capital de 750 000 euros, RCS Saint-Denis 913 038 717 ». */
+export const PUBLISHER_LEGAL_IDENTITY =
+  `${PUBLISHER.legalName}, ${PUBLISHER.legalForm} au capital de ${PUBLISHER.shareCapital}, RCS ${PUBLISHER.rcsCity} ${PUBLISHER.siren}`;
 
 export const ORGANIZATION_ID = `${PUBLIC_SITE_URL}/#organization`;
 
@@ -168,6 +180,7 @@ export function organizationJsonLd() {
     url: PUBLIC_SITE_URL,
     logo: { "@type": "ImageObject", url: `${PUBLIC_SITE_URL}/logo-mygestia.svg` },
     email: PUBLISHER.email,
+    identifier: { "@type": "PropertyValue", propertyID: "SIREN", value: PUBLISHER.siren.replace(/\s/g, "") },
     sameAs: [...PUBLISHER.sameAs],
     founder: { "@type": "Person", name: PUBLISHER.founder.name, jobTitle: PUBLISHER.founder.jobTitle, sameAs: PUBLISHER.founder.sameAs },
     address: {
@@ -249,5 +262,21 @@ export function breadcrumbJsonLd(items: readonly { name: string; path: string }[
       name: item.name,
       item: `${PUBLIC_SITE_URL}${item.path}`,
     })),
+  };
+}
+
+/** Page « À propos » schema.org (AboutPage) : la page porte sur l'éditeur (nœud Organization complet). */
+export function aboutPageJsonLd({ name, description, path }: { name: string; description: string; path: string }) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "AboutPage",
+    "@id": `${PUBLIC_SITE_URL}${path}#page`,
+    name,
+    description,
+    url: `${PUBLIC_SITE_URL}${path}`,
+    inLanguage: "fr-FR",
+    isPartOf: { "@type": "WebSite", name: SITE_NAME, url: PUBLIC_SITE_URL },
+    about: { "@id": ORGANIZATION_ID },
+    mainEntity: organizationJsonLd(),
   };
 }

@@ -65,6 +65,9 @@ describe("sitemap", () => {
       expect(e.lastModified).toBeInstanceOf(Date);
     }
   });
+  it("liste la page À propos", () => {
+    expect(entries.map((e) => e.url)).toContain(`${PUBLIC_SITE_URL}/a-propos`);
+  });
   it("liste tous les articles du blog", () => {
     for (const a of articles) {
       expect(entries.map((e) => e.url)).toContain(`${PUBLIC_SITE_URL}/blog/${a.slug}`);
@@ -80,6 +83,7 @@ describe("données structurées de l'éditeur et des offres", () => {
     expect(org.alternateName).toBe("MyGestia");
     expect(org.email).toBe("contact@mygestia.immo");
     expect(org.sameAs).toEqual(["https://www.youtube.com/@mygestia"]);
+    expect(org.identifier).toEqual({ "@type": "PropertyValue", propertyID: "SIREN", value: "913038717" });
     expect(org.address).toMatchObject({
       streetAddress: "41 rue de Paris",
       postalCode: "97400",
@@ -87,6 +91,21 @@ describe("données structurées de l'éditeur et des offres", () => {
       addressRegion: "La Réunion",
       addressCountry: "FR",
     });
+  });
+
+  it("identité légale : SAS au capital de 750 000 euros, RCS Saint-Denis, directeur de la publication", async () => {
+    const { PUBLISHER, PUBLISHER_LEGAL_IDENTITY } = await import("./seo");
+    expect(PUBLISHER_LEGAL_IDENTITY).toBe("MTG HOLDING, SAS au capital de 750 000 euros, RCS Saint-Denis 913 038 717");
+    expect(PUBLISHER.publicationDirector).toBe("Tra Giang Bui Duc");
+  });
+
+  it("page À propos : AboutPage sur l'éditeur", async () => {
+    const { aboutPageJsonLd, ORGANIZATION_ID } = await import("./seo");
+    const page = aboutPageJsonLd({ name: "À propos", description: "d", path: "/a-propos" });
+    expect(page["@type"]).toBe("AboutPage");
+    expect(page.url).toBe("https://www.mygestia.immo/a-propos");
+    expect(page.about).toEqual({ "@id": ORGANIZATION_ID });
+    expect(page.mainEntity["@id"]).toBe(ORGANIZATION_ID);
   });
 
   it("offres HT à périodicité mensuelle", async () => {

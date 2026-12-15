@@ -8,7 +8,8 @@
  */
 import { articles } from "@/app/blog/_data/articles";
 import { faqs, plans, pricingFaqs, type Plan } from "@/components/landing/data";
-import { PUBLIC_SITE_URL, PUBLISHER, SITE_NAME } from "@/lib/seo";
+import { A_PROPOS, A_PROPOS_PATH } from "@/lib/a-propos";
+import { PUBLIC_SITE_URL, PUBLISHER, PUBLISHER_LEGAL_IDENTITY, SITE_NAME } from "@/lib/seo";
 import { SEO_LANDINGS, SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 
 const url = (path: string) => `${PUBLIC_SITE_URL}${path}`;
@@ -66,11 +67,12 @@ function sections(): string[] {
     "",
     "## Éditeur et contact",
     "",
+    linkLine("À propos", A_PROPOS_PATH, `origine de ${SITE_NAME} : une foncière familiale qui n'a pas trouvé les outils nécessaires et adaptés à la gestion de son patrimoine`),
     linkLine("Contact", "/contact", "demande de démonstration ou question commerciale"),
     linkLine(
       "Mentions légales",
       "/mentions-legales",
-      `éditeur ${PUBLISHER.legalName}, ${PUBLISHER.streetAddress}, ${PUBLISHER.postalCode} ${PUBLISHER.locality}, ${PUBLISHER.region} ; courriel ${PUBLISHER.email}`,
+      `éditeur ${PUBLISHER_LEGAL_IDENTITY}, ${PUBLISHER.streetAddress}, ${PUBLISHER.postalCode} ${PUBLISHER.locality}, ${PUBLISHER.region} ; directeur de la publication ${PUBLISHER.publicationDirector} ; courriel ${PUBLISHER.email}`,
     ),
     `- [Chaîne YouTube de ${SITE_NAME}](https://www.youtube.com/@mygestia): chaîne officielle`,
     `- [Tra Giang Bui Duc sur LinkedIn](https://www.linkedin.com/in/tra-giang-bui-duc-085a35406/): profil du dirigeant de ${SITE_NAME}`,
@@ -135,6 +137,13 @@ export function buildLlmsFullTxt(): string {
     ...plans.flatMap((p) => [`#### ${p.name}`, "", planLine(p), "", ...p.features.map((f) => `- ${f}`), ""]),
     ...faqBlock("Questions fréquentes — Tarifs", pricingFaqs),
     ...faqBlock("Questions fréquentes — Accueil", faqs),
+    `### ${A_PROPOS.h1}`,
+    "",
+    `Source : ${url(A_PROPOS_PATH)}`,
+    "",
+    A_PROPOS.lead,
+    "",
+    ...A_PROPOS.sections.flatMap((s) => [`#### ${s.title}`, "", ...s.paragraphs.flatMap((p) => [p, ""])]),
     ...pages,
   ].join("\n");
 }
