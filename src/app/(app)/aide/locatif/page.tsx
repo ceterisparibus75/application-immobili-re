@@ -124,7 +124,7 @@ export default function LocatifPage() {
           La page <strong>Locataires</strong> affiche un tableau paginé avec recherche et filtres avancés.
         </p>
         <p>
-          Vous pouvez filtrer par : indicateur de risque (vert/orange/rouge), statut d'assurance, type d'entité (personne physique ou morale).
+          Recherchez par nom, raison sociale ou email (plusieurs mots doivent tous être trouvés), filtrez par statut (actif ou inactif), complétude du dossier, type (particulier ou société) et accès au portail, puis triez par nom, risque, dernière connexion au portail ou date de création : le tri porte sur tous les locataires, pas seulement sur la page affichée. Le regroupement (immeuble, risque, dossier, assurance) organise la page affichée. L'adresse reprend vos critères : partageable, et le bouton retour restaure la vue.
         </p>
         <p>
           Le tableau affiche pour chaque locataire : nom (avec avatar), type d'entité, loyer total cumulé sur tous ses baux, localisation (immeuble + lots), statut d'assurance et indicateur de risque.

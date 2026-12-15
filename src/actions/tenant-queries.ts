@@ -10,6 +10,13 @@ import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
+import { fetchListPage } from "@/lib/list-query";
+import {
+  buildTenantListOrderBy,
+  buildTenantListWhere,
+  parseTenantListQuery,
+  type TenantListSort,
+} from "@/lib/lists/tenant-list";
 
 /**
  * Calcule le solde d'un locataire (montant dû).
@@ -30,159 +37,36 @@ export async function getTenantsPaginated(
     page?: number;
     pageSize?: number;
     search?: string;
-    sortBy?: string;
-    sortOrder?: "asc" | "desc";
+    sort?: TenantListSort;
+    order?: "asc" | "desc";
+    /** statut, dossier, type, portail (anciens noms status / entityType / portal acceptés). */
     filters?: Record<string, string>;
   } = {}
 ) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return { data: [], total: 0 };
 
-  const page = params.page ?? 1;
-  const pageSize = params.pageSize ?? 25;
-  const skip = (page - 1) * pageSize;
+  // Revalidation systématique (liste blanche) même pour un appel serveur.
+  const f = params.filters ?? {};
+  const query = parseTenantListQuery({
+    q: params.search,
+    page: params.page ? String(params.page) : undefined,
+    taille: params.pageSize ? String(params.pageSize) : undefined,
+    tri: params.sort,
+    ordre: params.order,
+    statut: f.statut ?? f.status,
+    dossier: f.dossier,
+    type: f.type ?? f.entityType,
+    portail: f.portail ?? f.portal,
+  });
+  const where = buildTenantListWhere(societyId, query);
+  const orderBy = buildTenantListOrderBy(query);
 
-  // Build where clause
-  const where: Record<string, unknown> = { societyId, deletedAt: null };
-  const andClauses: Record<string, unknown>[] = [];
-
-  if (params.search) {
-    const q = params.search;
-    andClauses.push({
-      OR: [
-        { firstName: { contains: q, mode: "insensitive" } },
-        { lastName: { contains: q, mode: "insensitive" } },
-        { companyName: { contains: q, mode: "insensitive" } },
-        { email: { contains: q, mode: "insensitive" } },
-      ],
-    });
-  }
-
-  if (params.filters?.status === "active") where.isActive = true;
-  else if (params.filters?.status === "inactive") where.isActive = false;
-
-  if (params.filters?.entityType) where.entityType = params.filters.entityType;
-  const now = new Date();
-  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-
-  if (params.filters?.portal === "active") {
-    where.portalAccess = { is: { isActive: true } };
-  } else if (params.filters?.portal === "no_access") {
-    where.OR = [
-      { portalAccess: { is: null } },
-      { portalAccess: { is: { isActive: false } } },
-    ];
-  } else if (params.filters?.portal === "pending") {
-    where.portalAccess = { is: { isActive: true, activationCode: { not: null } } };
-  } else if (params.filters?.portal === "never_connected") {
-    where.portalAccess = { is: { isActive: true, lastLoginAt: null } };
-  } else if (params.filters?.portal === "recent") {
-    where.portalAccess = { is: { isActive: true, lastLoginAt: { gte: thirtyDaysAgo } } };
-  } else if (params.filters?.portal === "inactive_30") {
-    where.portalAccess = { is: { isActive: true, lastLoginAt: { lt: thirtyDaysAgo } } };
-  } else if (params.filters?.portal === "inactive_90") {
-    where.portalAccess = { is: { isActive: true, lastLoginAt: { lt: ninetyDaysAgo } } };
-  }
-
-  if (params.filters?.dossier === "complete") {
-    andClauses.push({
-      NOT: { email: { contains: "a-renseigner", mode: "insensitive" } },
-    });
-    andClauses.push({
-      OR: [
-        {
-          AND: [
-            { entityType: "PERSONNE_MORALE" },
-            { companyName: { not: null } },
-            { companyName: { not: "" } },
-            { companyLegalForm: { not: null } },
-            { companyLegalForm: { not: "" } },
-            { siret: { not: null } },
-            { siret: { not: "" } },
-            { companyAddress: { not: null } },
-            { companyAddress: { not: "" } },
-            { legalRepName: { not: null } },
-            { legalRepName: { not: "" } },
-            { OR: [
-              { AND: [{ phone: { not: null } }, { phone: { not: "" } }] },
-              { AND: [{ mobile: { not: null } }, { mobile: { not: "" } }] },
-            ] },
-          ],
-        },
-        {
-          AND: [
-            { entityType: "PERSONNE_PHYSIQUE" },
-            { firstName: { not: null } },
-            { firstName: { not: "" } },
-            { lastName: { not: null } },
-            { lastName: { not: "" } },
-            { personalAddress: { not: null } },
-            { personalAddress: { not: "" } },
-            { OR: [
-              { AND: [{ phone: { not: null } }, { phone: { not: "" } }] },
-              { AND: [{ mobile: { not: null } }, { mobile: { not: "" } }] },
-            ] },
-          ],
-        },
-      ],
-    });
-  } else if (params.filters?.dossier === "critical") {
-    andClauses.push({
-      OR: [
-        { email: { contains: "a-renseigner", mode: "insensitive" } },
-        { entityType: "PERSONNE_MORALE", companyName: null },
-        { entityType: "PERSONNE_MORALE", companyName: "" },
-        { entityType: "PERSONNE_MORALE", siret: null },
-        { entityType: "PERSONNE_MORALE", siret: "" },
-        { entityType: "PERSONNE_MORALE", companyAddress: null },
-        { entityType: "PERSONNE_MORALE", companyAddress: "" },
-        { entityType: "PERSONNE_PHYSIQUE", firstName: null },
-        { entityType: "PERSONNE_PHYSIQUE", firstName: "" },
-        { entityType: "PERSONNE_PHYSIQUE", lastName: null },
-        { entityType: "PERSONNE_PHYSIQUE", lastName: "" },
-        { entityType: "PERSONNE_PHYSIQUE", personalAddress: null },
-        { entityType: "PERSONNE_PHYSIQUE", personalAddress: "" },
-      ],
-    });
-  } else if (params.filters?.dossier === "missing") {
-    andClauses.push({
-      OR: [
-        { email: { contains: "a-renseigner", mode: "insensitive" } },
-        { phone: null },
-        { phone: "" },
-        { mobile: null },
-        { mobile: "" },
-        { entityType: "PERSONNE_MORALE", companyName: null },
-        { entityType: "PERSONNE_MORALE", companyName: "" },
-        { entityType: "PERSONNE_MORALE", companyLegalForm: null },
-        { entityType: "PERSONNE_MORALE", companyLegalForm: "" },
-        { entityType: "PERSONNE_MORALE", siret: null },
-        { entityType: "PERSONNE_MORALE", siret: "" },
-        { entityType: "PERSONNE_MORALE", companyAddress: null },
-        { entityType: "PERSONNE_MORALE", companyAddress: "" },
-        { entityType: "PERSONNE_MORALE", legalRepName: null },
-        { entityType: "PERSONNE_MORALE", legalRepName: "" },
-        { entityType: "PERSONNE_PHYSIQUE", firstName: null },
-        { entityType: "PERSONNE_PHYSIQUE", firstName: "" },
-        { entityType: "PERSONNE_PHYSIQUE", lastName: null },
-        { entityType: "PERSONNE_PHYSIQUE", lastName: "" },
-        { entityType: "PERSONNE_PHYSIQUE", personalAddress: null },
-        { entityType: "PERSONNE_PHYSIQUE", personalAddress: "" },
-      ],
-    });
-  }
-  if (andClauses.length > 0) where.AND = andClauses;
-
-  // Build orderBy
-  type OrderBy = Record<string, "asc" | "desc">;
-  let orderBy: OrderBy[] = [{ companyName: "asc" }, { lastName: "asc" }];
-  if (params.sortBy) {
-    orderBy = [{ [params.sortBy]: params.sortOrder ?? "asc" }];
-  }
-
-  const [data, total] = await Promise.all([
-    prisma.tenant.findMany({
+  const { data, total, page, pageSize } = await fetchListPage({
+    page: query.page,
+    pageSize: query.pageSize,
+    count: () => prisma.tenant.count({ where }),
+    find: ({ skip, take }) => prisma.tenant.findMany({
       where,
       select: {
         id: true,
@@ -230,10 +114,9 @@ export async function getTenantsPaginated(
       },
       orderBy,
       skip,
-      take: pageSize,
+      take,
     }),
-    prisma.tenant.count({ where }),
-  ]);
+  });
 
   // Calculer les soldes en batch pour éviter N+1
   const tenantIds = data.map((t) => t.id);
@@ -243,7 +126,7 @@ export async function getTenantsPaginated(
     balance: balances.get(t.id) ?? 0,
   }));
 
-  return { data: dataWithBalance, total };
+  return { data: dataWithBalance, total, page, pageSize };
 }
 
 export async function getTenants(societyId: string) {
