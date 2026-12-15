@@ -72,7 +72,7 @@ export type InvoicePdfData = {
   } | null;
   tenant: { name: string; address?: string | null; email?: string | null; siren?: string | null };
   lotLabel?: string | null;
-  lines: Array<{ label: string; lotNumber?: string | null; totalHT: number; vatRate: number; totalTTC: number }>;
+  lines: Array<{ label: string; lotNumber?: string | null; quantity?: number | null; unitPrice?: number | null; totalHT: number; vatRate: number; totalTTC: number }>;
   payments: Array<{ paidAt: string; method?: string | null; amount: number }>;
   creditNoteForNumber?: string | null;
   creditNoteForDate?: string | null;
@@ -643,6 +643,8 @@ export async function computeInvoicePreview(
     lines: lines.map((l) => ({
       label: l.label,
       lotNumber: lotNumber || null,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
       totalHT: l.totalHT,
       vatRate: l.vatRate,
       totalTTC: l.totalTTC,
