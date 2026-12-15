@@ -89,7 +89,7 @@ export function AnomalyCell({
   if (initialCount === 0) {
     return (
       <div className="flex items-center gap-1 text-xs text-muted-foreground">
-        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+        <CheckCircle2 className="h-3.5 w-3.5 text-success" />
         <span>Aucune</span>
       </div>
     );
@@ -100,7 +100,7 @@ export function AnomalyCell({
       <DialogTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 shadow-sm transition hover:bg-amber-100 focus:outline-none focus:ring-1 focus:ring-amber-500 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/40"
+          className="inline-flex items-center gap-1 rounded-md border border-warning-border/60 bg-warning-soft px-2 py-1 text-xs font-medium text-warning shadow-sm transition hover:bg-warning-soft focus:outline-none focus:ring-1 focus:ring-warning"
           aria-label={`${initialCount} anomalie${initialCount > 1 ? "s" : ""} détectée${initialCount > 1 ? "s" : ""}`}
         >
           <AlertTriangle className="h-3.5 w-3.5" />
@@ -110,7 +110,7 @@ export function AnomalyCell({
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Shield className="h-5 w-5 text-amber-500" />
+            <Shield className="h-5 w-5 text-warning" />
             Anomalies — {accountCode} {accountLabel}
           </DialogTitle>
           <DialogDescription>
@@ -127,7 +127,7 @@ export function AnomalyCell({
 
         {!isPending && anomalies && anomalies.length === 0 && (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <CheckCircle2 className="h-4 w-4 text-success" />
             Aucune anomalie détectée actuellement sur ce compte.
           </div>
         )}

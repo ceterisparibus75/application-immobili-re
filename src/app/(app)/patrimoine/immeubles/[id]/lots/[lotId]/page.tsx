@@ -146,18 +146,18 @@ export default async function LotDetailPage({
 
       {/* Bail actif */}
       {activeLease ? (
-        <div className="rounded-md border border-[var(--color-status-positive)]/30 bg-[var(--color-status-positive-bg)] p-4">
+        <div className="rounded-md border border-success-border bg-success-soft p-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <User className="h-5 w-5 text-[var(--color-status-positive)]" />
+              <User className="h-5 w-5 text-success" />
               <div>
-                <p className="text-sm font-medium text-[var(--color-status-positive)]">
+                <p className="text-sm font-medium text-success">
                   Bail en cours —{" "}
                   {activeLease.tenant.entityType === "PERSONNE_MORALE"
                     ? activeLease.tenant.companyName
                     : `${activeLease.tenant.firstName} ${activeLease.tenant.lastName}`}
                 </p>
-                <p className="text-xs text-[var(--color-status-positive)]">
+                <p className="text-xs text-success">
                   Depuis le{" "}
                   {new Date(activeLease.startDate).toLocaleDateString("fr-FR")}
                 </p>

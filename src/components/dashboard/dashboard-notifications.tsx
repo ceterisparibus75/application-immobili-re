@@ -25,15 +25,15 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const TYPE_COLORS: Record<string, string> = {
-  BAIL_EXPIRING: "bg-yellow-100 text-yellow-800",
-  INVOICE_OVERDUE: "bg-[var(--color-status-negative-bg)] text-red-800",
-  DIAGNOSTIC_EXPIRING: "bg-[var(--color-status-caution-bg)] text-orange-800",
-  PAYMENT_RECEIVED: "bg-[var(--color-status-positive-bg)] text-green-800",
-  MAINTENANCE_COMPLETED: "bg-blue-100 text-blue-800",
-  DOCUMENT_SIGNED: "bg-purple-100 text-purple-800",
-  SEPA_PAYMENT_FAILED: "bg-[var(--color-status-negative-bg)] text-red-800",
-  SEPA_PAYMENT_CONFIRMED: "bg-[var(--color-status-positive-bg)] text-green-800",
-  INSURANCE_EXPIRING: "bg-[var(--color-status-caution-bg)] text-orange-800",
+  BAIL_EXPIRING: "bg-warning-soft text-warning",
+  INVOICE_OVERDUE: "bg-danger-soft text-danger",
+  DIAGNOSTIC_EXPIRING: "bg-warning-soft text-warning",
+  PAYMENT_RECEIVED: "bg-success-soft text-success",
+  MAINTENANCE_COMPLETED: "bg-info-soft text-info",
+  DOCUMENT_SIGNED: "bg-highlight-soft text-highlight",
+  SEPA_PAYMENT_FAILED: "bg-danger-soft text-danger",
+  SEPA_PAYMENT_CONFIRMED: "bg-success-soft text-success",
+  INSURANCE_EXPIRING: "bg-warning-soft text-warning",
 };
 
 export function DashboardNotifications() {
@@ -86,7 +86,7 @@ export function DashboardNotifications() {
           <div className="flex items-center gap-2">
             <CardTitle className="text-base">Notifications</CardTitle>
             {unreadCount > 0 && (
-              <Badge variant="destructive" className="text-[10px] px-1.5 py-0">{unreadCount}</Badge>
+              <Badge variant="destructive" className="text-xs px-1.5 py-0">{unreadCount}</Badge>
             )}
           </div>
           {unreadCount > 0 && (
@@ -124,7 +124,7 @@ export function DashboardNotifications() {
                 <div className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 mb-0.5">
-                      <Badge variant="outline" className={cn("text-[9px] px-1 py-0", TYPE_COLORS[notif.type])}>
+                      <Badge variant="outline" className={cn("text-xs px-1 py-0", TYPE_COLORS[notif.type])}>
                         {TYPE_LABELS[notif.type] ?? notif.type}
                       </Badge>
                       {!notif.isRead && <div className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />}
@@ -136,7 +136,7 @@ export function DashboardNotifications() {
                     ) : (
                       <p className="text-xs font-medium leading-tight truncate">{notif.title}</p>
                     )}
-                    <p className="text-[10px] text-muted-foreground mt-0.5">
+                    <p className="text-xs text-muted-foreground mt-0.5">
                       {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: fr })}
                     </p>
                   </div>

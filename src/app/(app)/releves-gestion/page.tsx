@@ -13,17 +13,8 @@ import {
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { StatementStatusBadge } from "@/components/ui/status-badge";
 import { FileText, Plus, Building2, Users, AlertTriangle, CheckCircle, Clock } from "lucide-react";
-
-const STATUS_CONFIG: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
-  BROUILLON: { label: "Brouillon", variant: "secondary" },
-  VALIDE: { label: "Validé", variant: "default" },
-  VERIFIE: { label: "Vérifié", variant: "outline" },
-  CONFORME: { label: "Conforme", variant: "default" },
-  LITIGE: { label: "Litige", variant: "destructive" },
-  PAYE: { label: "Payé", variant: "default" },
-  PARTIELLEMENT_PAYE: { label: "Partiellement payé", variant: "outline" },
-};
 
 export default async function RelevesGestionPage() {
   const session = await getFullSession();
@@ -106,7 +97,7 @@ export default async function RelevesGestionPage() {
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-amber-500" />
+              <Clock className="h-4 w-4 text-warning" />
               <span className="text-sm text-muted-foreground">À vérifier</span>
             </div>
             <p className="text-2xl font-bold mt-1">{pendingVerification}</p>
@@ -115,7 +106,7 @@ export default async function RelevesGestionPage() {
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2">
-              <CheckCircle className="h-4 w-4 text-emerald-500" />
+              <CheckCircle className="h-4 w-4 text-success" />
               <span className="text-sm text-muted-foreground">Conformes</span>
             </div>
             <p className="text-2xl font-bold mt-1">{conformeCount}</p>
@@ -124,7 +115,7 @@ export default async function RelevesGestionPage() {
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-red-500" />
+              <AlertTriangle className="h-4 w-4 text-danger" />
               <span className="text-sm text-muted-foreground">Litiges</span>
             </div>
             <p className="text-2xl font-bold mt-1">{inDispute}</p>
@@ -163,7 +154,6 @@ export default async function RelevesGestionPage() {
                       ? s.leases.map((sl) => sl.lease)
                       : s.lease ? [s.lease] : [];
 
-                    const statusCfg = STATUS_CONFIG[s.status] ?? { label: s.status, variant: "secondary" as const };
 
                     // Lien vers le détail : si bail unique, aller au détail par bail, sinon au global
                     const detailHref = allLeases.length === 1 && allLeases[0]
@@ -202,7 +192,7 @@ export default async function RelevesGestionPage() {
                               </div>
                             ))}
                             {allLeases.length > 1 && (
-                              <Badge variant="outline" className="text-[10px] px-1 py-0">
+                              <Badge variant="outline" className="text-xs px-1 py-0">
                                 {allLeases.length} baux
                               </Badge>
                             )}
@@ -215,7 +205,7 @@ export default async function RelevesGestionPage() {
                           {s.netAmount ? formatCurrency(s.netAmount) : "—"}
                         </TableCell>
                         <TableCell>
-                          <Badge variant={statusCfg.variant}>{statusCfg.label}</Badge>
+                          <StatementStatusBadge status={s.status} />
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
                           {formatDate(s.receivedDate)}

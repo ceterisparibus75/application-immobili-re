@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, TrendingDown, TrendingUp, Minus, SlidersHorizontal, ChevronRight, CheckCircle, Clock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/utils";
@@ -105,33 +106,15 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
         <>
           {/* Totals summary */}
           <div className="grid gap-4 sm:grid-cols-3">
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">Provisions collectées</p>
-                <p className="mt-1 text-2xl font-bold">{formatCurrency(data.totals.totalProvisions)}</p>
-                <p className="text-xs text-muted-foreground mt-1">Appels de charges {year}</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">Charges récupérables</p>
-                <p className="mt-1 text-2xl font-bold">{formatCurrency(data.totals.actualCharges)}</p>
-                <p className="text-xs text-muted-foreground mt-1">Quote-part récupérable {year}</p>
-              </CardContent>
-            </Card>
-            <Card className={data.totals.balance >= 0 ? "border-green-200 bg-green-50" : "border-red-200 bg-red-50"}>
-              <CardContent className="pt-6">
-                <p className={`text-sm ${data.totals.balance >= 0 ? "text-green-700" : "text-red-700"}`}>
-                  Solde prévisionnel
-                </p>
-                <p className={`mt-1 text-2xl font-bold ${data.totals.balance >= 0 ? "text-green-700" : "text-red-700"}`}>
-                  {data.totals.balance >= 0 ? "+" : ""}{formatCurrency(data.totals.balance)}
-                </p>
-                <p className={`text-xs mt-1 ${data.totals.balance >= 0 ? "text-green-600" : "text-red-600"}`}>
-                  {data.totals.balance >= 0 ? "Excédent de provisions" : "Déficit de provisions"}
-                </p>
-              </CardContent>
-            </Card>
+            <StatCard label="Provisions collectées" value={formatCurrency(data.totals.totalProvisions)} detail={`Appels de charges ${year}`} />
+            <StatCard label="Charges récupérables" value={formatCurrency(data.totals.actualCharges)} detail={`Quote-part récupérable ${year}`} />
+            <StatCard
+              label="Solde prévisionnel"
+              value={`${data.totals.balance >= 0 ? "+" : ""}${formatCurrency(data.totals.balance)}`}
+              valueTone={data.totals.balance >= 0 ? "success" : "danger"}
+              className={data.totals.balance >= 0 ? "border-success-border bg-success-soft" : "border-danger-border bg-danger-soft"}
+              detail={data.totals.balance >= 0 ? "Excédent de provisions" : "Déficit de provisions"}
+            />
           </div>
 
           {/* Per building table */}
@@ -187,7 +170,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                             <td className="py-3 text-right tabular-nums">{formatCurrency(row.actualCharges)}</td>
                             <td className="py-3 text-right tabular-nums">
                               <span className={`flex items-center justify-end gap-1 font-medium ${
-                                isOver ? "text-red-600" : isEven ? "text-muted-foreground" : "text-green-600"
+                                isOver ? "text-danger" : isEven ? "text-muted-foreground" : "text-success"
                               }`}>
                                 {isOver ? <TrendingDown className="h-3.5 w-3.5" /> : isEven ? <Minus className="h-3.5 w-3.5" /> : <TrendingUp className="h-3.5 w-3.5" />}
                                 {row.balance >= 0 ? "+" : ""}{formatCurrency(row.balance)}
@@ -198,11 +181,11 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                                 <div className="flex items-center justify-end gap-2">
                                   <div className="w-20 h-1.5 rounded-full bg-muted overflow-hidden">
                                     <div
-                                      className={`h-full rounded-full ${pct > 100 ? "bg-red-500" : pct > 80 ? "bg-amber-500" : "bg-green-500"}`}
+                                      className={`h-full rounded-full ${pct > 100 ? "bg-danger" : pct > 80 ? "bg-warning" : "bg-success"}`}
                                       style={{ width: `${Math.min(pct, 100)}%` }}
                                     />
                                   </div>
-                                  <span className={`text-xs tabular-nums ${pct > 100 ? "text-red-600 font-medium" : "text-muted-foreground"}`}>
+                                  <span className={`text-xs tabular-nums ${pct > 100 ? "text-danger font-medium" : "text-muted-foreground"}`}>
                                     {pct}%
                                   </span>
                                 </div>
@@ -228,7 +211,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                           <td className="pt-3 text-right tabular-nums">{formatCurrency(data.totals.totalProvisions)}</td>
                           <td className="pt-3 text-right tabular-nums">{formatCurrency(data.totals.actualCharges)}</td>
                           <td className="pt-3 text-right tabular-nums">
-                            <span className={data.totals.balance < 0 ? "text-red-600" : "text-green-600"}>
+                            <span className={data.totals.balance < 0 ? "text-danger" : "text-success"}>
                               {data.totals.balance >= 0 ? "+" : ""}{formatCurrency(data.totals.balance)}
                             </span>
                           </td>
@@ -283,7 +266,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                             </td>
                             <td className="py-2.5 text-right tabular-nums">
                               {t.hasRegularization ? (
-                                <span className={`font-medium ${t.balance > 0 ? "text-red-600" : t.balance < 0 ? "text-green-600" : "text-muted-foreground"}`}>
+                                <span className={`font-medium ${t.balance > 0 ? "text-danger" : t.balance < 0 ? "text-success" : "text-muted-foreground"}`}>
                                   {t.balance > 0 ? "+" : ""}{formatCurrency(t.balance)}
                                 </span>
                               ) : (

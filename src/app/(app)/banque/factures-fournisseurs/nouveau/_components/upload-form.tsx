@@ -164,9 +164,9 @@ export function UploadForm({ societyId }: Props) {
         className={cn(
           "relative rounded-xl border-2 border-dashed transition-all cursor-pointer",
           isDragging
-            ? "border-[var(--color-brand-blue)] bg-blue-50/50"
+            ? "border-[var(--color-brand-blue)] bg-info-soft/50"
             : selectedFiles.length > 0
-              ? "border-[var(--color-status-positive)] bg-[var(--color-status-positive-bg)]/50 cursor-default"
+              ? "border-success bg-success-soft/50 cursor-default"
               : "border-border hover:border-[var(--color-brand-blue)] hover:bg-muted/30"
         )}
       >
@@ -210,7 +210,7 @@ export function UploadForm({ societyId }: Props) {
             <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
               {selectedFiles.map((file, index) => (
                 <div key={`${file.name}-${file.size}-${index}`} className="flex items-center gap-3 rounded-lg border border-border/60 bg-background/70 px-3 py-2">
-                  <FileText className="h-4 w-4 shrink-0 text-[var(--color-status-positive)]" />
+                  <FileText className="h-4 w-4 shrink-0 text-success" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-[var(--color-brand-deep)]">{file.name}</p>
                     <p className="text-xs text-muted-foreground">{(file.size / 1024 / 1024).toFixed(2)} Mo · PDF</p>
@@ -236,7 +236,7 @@ export function UploadForm({ societyId }: Props) {
             <div
               className={cn(
                 "flex h-14 w-14 items-center justify-center rounded-xl mb-4 transition-colors",
-                isDragging ? "bg-blue-100" : "bg-muted/60"
+                isDragging ? "bg-info-soft" : "bg-muted/60"
               )}
             >
               <Upload className={cn("h-7 w-7", isDragging ? "text-[var(--color-brand-blue)]" : "text-muted-foreground")} />
@@ -272,7 +272,7 @@ export function UploadForm({ societyId }: Props) {
 
       {/* Erreur */}
       {error && (
-        <div className="flex items-start gap-2 rounded-lg bg-[var(--color-status-negative-bg)] border border-[var(--color-status-negative)]/20 px-3 py-2.5 text-sm text-[var(--color-status-negative)]">
+        <div className="flex items-start gap-2 rounded-lg bg-danger-soft border border-danger-border px-3 py-2.5 text-sm text-danger">
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>

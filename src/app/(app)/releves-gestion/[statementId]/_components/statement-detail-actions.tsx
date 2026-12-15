@@ -107,7 +107,7 @@ export function StatementDetailActions({ statementId, status, type }: Props) {
           <Button
             size="sm"
             disabled={isPending}
-            className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+            className="gap-1.5 bg-success hover:bg-success/90 text-success-foreground"
             onClick={() => action(
               () => markStatementConforme(societyId!, statementId),
               "Marqué conforme"

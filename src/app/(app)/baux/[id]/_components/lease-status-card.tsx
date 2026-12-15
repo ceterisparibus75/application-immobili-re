@@ -72,35 +72,35 @@ const STATUS_CONFIG: Record<
   EN_COURS: {
     label: "En cours",
     description: "Bail actif, loyer dû par le titulaire actuel selon les conditions convenues.",
-    color: "text-emerald-600",
+    color: "text-success",
     variant: "success",
     icon: CheckCircle2,
   },
   RESILIE: {
     label: "Résilié",
     description: "Locataire sorti : lots libérés, dernière échéance au prorata, dépôt de garantie à restituer.",
-    color: "text-gray-500",
+    color: "text-muted-foreground",
     variant: "secondary",
     icon: Ban,
   },
   RENOUVELE: {
     label: "Renouvelé",
     description: "Bail reconduit pour une nouvelle période aux mêmes conditions ou modifiées.",
-    color: "text-blue-600",
+    color: "text-info",
     variant: "default",
     icon: RefreshCcw,
   },
   EN_NEGOCIATION: {
     label: "En négociation",
     description: "Les conditions du bail sont en cours de discussion entre les parties.",
-    color: "text-amber-600",
+    color: "text-warning",
     variant: "warning",
     icon: MessageSquare,
   },
   CONTENTIEUX: {
     label: "Contentieux",
     description: "Litige en cours entre le bailleur et le locataire.",
-    color: "text-red-600",
+    color: "text-danger",
     variant: "destructive",
     icon: Gavel,
   },
@@ -618,7 +618,7 @@ export function LeaseStatusCard({
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-medium">{item.title}</p>
                         {item.badge && (
-                          <Badge variant="outline" className="text-[11px]">
+                          <Badge variant="outline" className="text-xs">
                             {item.badge}
                           </Badge>
                         )}

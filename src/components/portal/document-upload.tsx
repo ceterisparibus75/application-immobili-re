@@ -139,20 +139,20 @@ export function DocumentUpload({
   // Success state
   if (result) {
     return (
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-6 animate-fade-in">
+      <div className="rounded-xl border border-success-border bg-success-soft/50 p-6 animate-fade-in">
         <div className="flex items-start gap-3">
-          <CheckCircle2 className="h-5 w-5 text-emerald-600 mt-0.5 shrink-0" />
+          <CheckCircle2 className="h-5 w-5 text-success mt-0.5 shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-emerald-800">Document envoyé avec succès</p>
-            <p className="text-xs text-emerald-700 mt-0.5">{result.fileName}</p>
+            <p className="text-sm font-semibold text-success">Document envoyé avec succès</p>
+            <p className="text-xs text-success mt-0.5">{result.fileName}</p>
 
             {result.category && (
               <div className="mt-3 space-y-2">
                 <div className="flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-violet-500" />
-                  <span className="text-xs font-medium text-violet-700">Analyse IA</span>
+                  <Sparkles className="h-3.5 w-3.5 text-highlight" />
+                  <span className="text-xs font-medium text-highlight">Analyse IA</span>
                 </div>
-                <div className="bg-white rounded-lg p-3 border border-emerald-200/60 space-y-1.5">
+                <div className="bg-card rounded-lg p-3 border border-success-border/60 space-y-1.5">
                   <p className="text-xs">
                     <span className="text-muted-foreground">Catégorie :</span>{" "}
                     <span className="font-medium">{CATEGORY_LABELS[result.category] ?? result.category}</span>
@@ -163,7 +163,7 @@ export function DocumentUpload({
                   {result.tags && result.tags.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-1">
                       {result.tags.map((tag) => (
-                        <span key={tag} className="text-[10px] bg-violet-100 text-violet-700 px-2 py-0.5 rounded-full font-medium">
+                        <span key={tag} className="text-xs bg-highlight-soft text-highlight px-2 py-0.5 rounded-full font-medium">
                           {tag}
                         </span>
                       ))}
@@ -191,7 +191,7 @@ export function DocumentUpload({
           dragOver
             ? "border-[var(--color-brand-cyan)] bg-[var(--color-brand-light)]/50"
             : file
-            ? "border-[var(--color-brand-blue)]/40 bg-blue-50/30"
+            ? "border-[var(--color-brand-blue)]/40 bg-info-soft/30"
             : "border-border hover:border-[var(--color-brand-cyan)]/50 hover:bg-accent/30"
         )}
         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -232,7 +232,7 @@ export function DocumentUpload({
             <p className="text-sm font-medium">{label}</p>
             <p className="text-xs text-muted-foreground mt-1">{description}</p>
             {enableAI && (
-              <div className="flex items-center justify-center gap-1.5 mt-3 text-[10px] text-violet-600 font-medium">
+              <div className="flex items-center justify-center gap-1.5 mt-3 text-xs text-highlight font-medium">
                 <Sparkles className="h-3 w-3" />
                 Analyse automatique par IA
               </div>
@@ -243,7 +243,7 @@ export function DocumentUpload({
 
       {/* Error */}
       {error && (
-        <div className="flex items-start gap-2 text-sm text-red-600 bg-red-50 rounded-lg p-3">
+        <div className="flex items-start gap-2 text-sm text-danger bg-danger-soft rounded-lg p-3">
           <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
           <p className="text-xs">{error}</p>
         </div>

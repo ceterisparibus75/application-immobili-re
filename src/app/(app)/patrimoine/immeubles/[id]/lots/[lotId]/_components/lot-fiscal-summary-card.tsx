@@ -109,7 +109,7 @@ export function LotFiscalSummaryCard({ summary }: { summary: LotFiscalSummary })
                 key={idx}
                 className={`flex items-start gap-2 text-xs ${
                   note.level === "warning"
-                    ? "text-amber-700 dark:text-amber-500"
+                    ? "text-warning"
                     : "text-muted-foreground"
                 }`}
               >
@@ -125,7 +125,7 @@ export function LotFiscalSummaryCard({ summary }: { summary: LotFiscalSummary })
         )}
 
         {!hasWarning && (
-          <p className="text-[11px] text-muted-foreground pt-1">
+          <p className="text-xs text-muted-foreground pt-1">
             Synthèse indicative — à valider avec votre conseiller fiscal. Le module
             n&apos;intègre pas encore les charges au niveau immeuble (clés de
             répartition).

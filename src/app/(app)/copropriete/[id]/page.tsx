@@ -131,14 +131,14 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                     </div>
                     <div className="text-right">
                       <p className="text-sm font-mono tabular-nums font-semibold">{lot.tantiemes}</p>
-                      <p className="text-[10px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         {((lot.tantiemes / copro.totalTantiemes) * 100).toFixed(1)}%
                       </p>
                     </div>
                   </div>
                 ))}
                 {remainingTant > 0 && (
-                  <p className="text-xs text-amber-600 text-center pt-2">
+                  <p className="text-xs text-warning text-center pt-2">
                     {remainingTant} tantièmes non attribués ({((remainingTant / copro.totalTantiemes) * 100).toFixed(1)}%)
                   </p>
                 )}
@@ -166,7 +166,7 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                       <p className="text-sm font-medium">{ag.title}</p>
                       <Badge
                         variant={ag.status === "COMPLETED" ? "success" : ag.status === "IN_PROGRESS" ? "default" : "outline"}
-                        className="text-[10px]"
+                        className="text-xs"
                       >
                         {ag.status === "COMPLETED" ? "Terminée" : ag.status === "IN_PROGRESS" ? "En cours" : ag.status === "CONVOCATION_SENT" ? "Convoquée" : "Prévue"}
                       </Badge>
@@ -182,10 +182,10 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                             <span className="flex-1 truncate">
                               Rés. {res.number}: {res.title}
                             </span>
-                            <span className="text-[10px] text-muted-foreground">{MAJORITY_LABELS[res.majority]}</span>
+                            <span className="text-xs text-muted-foreground">{MAJORITY_LABELS[res.majority]}</span>
                             <Badge
                               variant={res.status === "ADOPTED" ? "success" : res.status === "REJECTED" ? "destructive" : "outline"}
-                              className="text-[9px]"
+                              className="text-xs"
                             >
                               {res.status === "ADOPTED" ? "Adoptée" : res.status === "REJECTED" ? "Rejetée" : res.status === "DEFERRED" ? "Reportée" : "En cours"}
                             </Badge>
@@ -228,7 +228,7 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                         </span>
                         <Badge
                           variant={budget.status === "APPROVED" ? "success" : budget.status === "DRAFT" ? "outline" : "default"}
-                          className="text-[10px]"
+                          className="text-xs"
                         >
                           {budget.status === "APPROVED" ? "Approuvé" : budget.status === "DRAFT" ? "Brouillon" : budget.status === "SUBMITTED" ? "Soumis" : "Rejeté"}
                         </Badge>
@@ -247,7 +247,7 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                     </div>
                     {/* Per-lot share */}
                     {budget.status === "APPROVED" && copro.lots.length > 0 && (
-                      <p className="text-[10px] text-muted-foreground mt-2">
+                      <p className="text-xs text-muted-foreground mt-2">
                         Appel moyen par lot : {formatCurrency(budget.totalAmount / copro.lots.length)} /an
                       </p>
                     )}

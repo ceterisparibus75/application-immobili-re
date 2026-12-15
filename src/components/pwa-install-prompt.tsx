@@ -111,7 +111,7 @@ export function PwaInstallPrompt() {
             {platform === "ios" && (
               <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
                 Appuyez sur{" "}
-                <Share className="inline h-3.5 w-3.5 text-blue-500" />
+                <Share className="inline h-3.5 w-3.5 text-info" />
                 {" "}puis{" "}
                 <strong>« Sur l'écran d'accueil »</strong>
               </p>

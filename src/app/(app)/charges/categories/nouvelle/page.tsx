@@ -244,7 +244,7 @@ export default function NouvelleCategorieChargePage() {
             </div>
 
             {allocationMethod === "PERSONNALISE" && (
-              <div className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+              <div className="flex items-start gap-2 rounded-md border border-info-border bg-info-soft p-3 text-sm text-info">
                 <SlidersHorizontal className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
                   Après création, vous pourrez configurer le pourcentage de chaque lot depuis la page <strong>Clés de répartition</strong>.

@@ -274,7 +274,7 @@ export function LeaseExitPanel({
                         </>
                       )}
                       {noticePreview.warnings.map((w) => (
-                        <p key={w} className="text-xs text-amber-700 flex gap-1">
+                        <p key={w} className="text-xs text-warning flex gap-1">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                           {w}
                         </p>
@@ -447,7 +447,7 @@ export function LeaseExitPanel({
                   {summary.movements.map((m) => (
                     <li key={m.id} className="flex items-center justify-between gap-2 py-1.5">
                       <div className="min-w-0">
-                        <Badge variant="outline" className="text-[10px] mr-1">
+                        <Badge variant="outline" className="text-xs mr-1">
                           {MOVEMENT_LABELS[m.type] ?? m.type}
                         </Badge>
                         <span className="text-muted-foreground">{m.reason ?? fmtDate(m.createdAt)}</span>
@@ -520,7 +520,7 @@ export function LeaseExitPanel({
                   Ajouter
                 </Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Les loyers et charges impayés sont repris du compte locataire : ne les saisissez pas en retenue.
               </p>
             </div>

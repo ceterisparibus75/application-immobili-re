@@ -117,7 +117,7 @@ export function Sidebar() {
       <nav className="flex-1 overflow-y-auto py-3 px-3">
         {navigation.map((group, groupIndex) => (
           <div key={group.title} className={cn(groupIndex > 0 && "mt-5")}>
-            <p className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-sidebar-muted/60 select-none">
+            <p className="px-3 mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-sidebar-muted/60 select-none">
               {group.title}
             </p>
             <div className="space-y-0.5">
@@ -157,7 +157,7 @@ export function Sidebar() {
 
       {/* Pied de sidebar */}
       <div className="px-4 py-3 border-t border-sidebar-border">
-        <p className="text-[10px] text-sidebar-muted/50 font-medium">MyGestia v1.0</p>
+        <p className="text-xs text-sidebar-muted/50 font-medium">MyGestia v1.0</p>
       </div>
     </aside>
   );

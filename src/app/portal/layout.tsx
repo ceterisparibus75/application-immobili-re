@@ -45,7 +45,7 @@ function PortalNav({ tenantName, initials }: { tenantName: string; initials: str
             </div>
             <div className="hidden sm:block">
               <span className="text-sm font-bold text-white">{APP_NAME}</span>
-              <span className="text-[10px] text-white/60 block -mt-0.5">Espace locataire</span>
+              <span className="text-xs text-white/60 block -mt-0.5">Espace locataire</span>
             </div>
           </Link>
 
@@ -160,7 +160,7 @@ export default async function PortalLayout({
 
   return (
     <html lang="fr" suppressHydrationWarning>
-      <body className="min-h-screen bg-[#F8FAFC] font-sans antialiased">
+      <body className="min-h-screen bg-background font-sans antialiased">
         <PortalNav tenantName={tenantName} initials={initials} />
         <main className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">{children}</main>
         <footer className="border-t mt-12 py-6 text-center text-xs text-muted-foreground">

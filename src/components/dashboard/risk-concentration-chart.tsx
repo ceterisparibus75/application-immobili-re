@@ -8,9 +8,9 @@ const HHI_THRESHOLDS = {
 };
 
 function hhiLabel(hhi: number): { text: string; color: string } {
-  if (hhi < HHI_THRESHOLDS.LOW) return { text: "Diversifié", color: "var(--color-status-positive)" };
-  if (hhi < HHI_THRESHOLDS.MEDIUM) return { text: "Modéré", color: "var(--color-status-caution)" };
-  return { text: "Concentré", color: "var(--color-status-negative)" };
+  if (hhi < HHI_THRESHOLDS.LOW) return { text: "Diversifié", color: "var(--color-success)" };
+  if (hhi < HHI_THRESHOLDS.MEDIUM) return { text: "Modéré", color: "var(--color-warning)" };
+  return { text: "Concentré", color: "var(--color-danger)" };
 }
 
 function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: number; pct: number }[]; hhi: number; label: string }) {
@@ -20,7 +20,7 @@ function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: num
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-[var(--color-brand-deep)] uppercase tracking-wide">{label}</span>
-        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full" style={{ backgroundColor: hhiInfo.color + "20", color: hhiInfo.color }}>
+        <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ backgroundColor: hhiInfo.color + "20", color: hhiInfo.color }}>
           {hhiInfo.text}
         </span>
       </div>
@@ -45,14 +45,14 @@ function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: num
       {/* Légende */}
       <div className="space-y-1">
         {items.map((item, i) => (
-          <div key={item.name} className="flex items-center justify-between text-[12px]">
+          <div key={item.name} className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-1.5 min-w-0">
               <div className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: COLORS[i % COLORS.length] }} />
               <span className="truncate text-[var(--color-brand-deep)]">{item.name}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0 ml-2">
               <span className="text-muted-foreground tabular-nums">{formatCurrency(item.annualRent)}/an</span>
-              <span className="font-semibold tabular-nums w-[42px] text-right" style={{ color: item.pct > 50 ? "var(--color-status-negative)" : item.pct > 30 ? "var(--color-status-caution)" : "var(--color-brand-deep)" }}>
+              <span className="font-semibold tabular-nums w-[42px] text-right" style={{ color: item.pct > 50 ? "var(--color-danger)" : item.pct > 30 ? "var(--color-warning)" : "var(--color-brand-deep)" }}>
                 {item.pct}%
               </span>
             </div>
@@ -64,9 +64,11 @@ function RiskBar({ items, hhi, label }: { items: { name: string; annualRent: num
 }
 
 const COLORS = [
-  "#1B4F8A", "#22B8CF", "#4C9AFF", "#36B37E",
-  "#FF8B00", "#6554C0", "#FF5630", "#00B8D9",
-  "#8993A4", "#C1C7D0",
+  "var(--color-chart-1)", "var(--color-chart-2)", "var(--color-chart-3)", "var(--color-chart-4)",
+  "var(--color-chart-5)", "var(--color-chart-6)", "var(--color-chart-7)",
+  "color-mix(in oklab, var(--color-chart-1) 55%, var(--color-card))",
+  "color-mix(in oklab, var(--color-chart-2) 55%, var(--color-card))",
+  "color-mix(in oklab, var(--color-chart-7) 55%, var(--color-card))",
 ];
 
 export function RiskConcentrationChart({ data }: { data: RiskConcentration }) {

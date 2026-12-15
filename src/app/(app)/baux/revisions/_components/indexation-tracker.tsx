@@ -61,8 +61,8 @@ const CATEGORY_STYLE: Record<IndexationCategory, { icon: typeof Clock; tone: str
   },
   PENDING: {
     icon: Clock,
-    tone: "text-blue-600 dark:text-blue-400",
-    badge: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-300",
+    tone: "text-info",
+    badge: "border-info-border bg-info-soft text-info",
   },
   AWAITING_INSEE: {
     icon: Hourglass,
@@ -71,23 +71,23 @@ const CATEGORY_STYLE: Record<IndexationCategory, { icon: typeof Clock; tone: str
   },
   BLOCKED: {
     icon: ShieldAlert,
-    tone: "text-[var(--color-status-negative)]",
-    badge: "border-[var(--color-status-negative)]/30 bg-[var(--color-status-negative)]/10 text-[var(--color-status-negative)]",
+    tone: "text-danger",
+    badge: "border-danger-border bg-danger/10 text-danger",
   },
   VALIDATED_UNNOTIFIED: {
     icon: BellOff,
-    tone: "text-[var(--color-status-caution)]",
-    badge: "border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
+    tone: "text-warning",
+    badge: "border-warning-border bg-warning-soft text-warning",
   },
   INTEGRITY: {
     icon: FileWarning,
-    tone: "text-amber-600",
-    badge: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300",
+    tone: "text-warning",
+    badge: "border-warning-border bg-warning-soft text-warning",
   },
   CHECK_ERROR: {
     icon: AlertTriangle,
-    tone: "text-[var(--color-status-negative)]",
-    badge: "border-[var(--color-status-negative)]/30 bg-[var(--color-status-negative)]/10 text-[var(--color-status-negative)]",
+    tone: "text-danger",
+    badge: "border-danger-border bg-danger/10 text-danger",
   },
 };
 
@@ -290,10 +290,10 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
       <div className="space-y-1">
         <p className="text-sm tabular-nums">{date ? formatDate(date) : "—"}</p>
         {row.scheduledDate && row.effectiveDate && row.scheduledDate !== row.effectiveDate && !row.pending && (
-          <p className="text-[11px] text-muted-foreground">échéance {formatDate(row.scheduledDate)}</p>
+          <p className="text-xs text-muted-foreground">échéance {formatDate(row.scheduledDate)}</p>
         )}
         {row.timeStatus && !row.pending && (
-          <Badge variant={row.timeStatus.variant} className="text-[10px]">
+          <Badge variant={row.timeStatus.variant} className="text-xs">
             {row.timeStatus.label}
           </Badge>
         )}
@@ -310,7 +310,7 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
         {row.categories.map((c) => {
           const style = CATEGORY_STYLE[c];
           return (
-            <span key={c} className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium", style.badge)}>
+            <span key={c} className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium", style.badge)}>
               {c === "PENDING" && row.pending?.isStale ? "À recalculer" : INDEXATION_CATEGORY_LABELS[c]}
             </span>
           );
@@ -325,13 +325,13 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
     return (
       <div className="space-y-1.5 text-xs">
         {row.pending?.isStale && (
-          <p className="flex gap-1.5 text-[var(--color-status-negative)]">
+          <p className="flex gap-1.5 text-danger">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             Le loyer a changé depuis la proposition ({formatCurrency(row.pending.previousRentHT)} → {formatCurrency(row.currentRentHT)}) : recalculez-la avant validation.
           </p>
         )}
         {block && (
-          <p className={cn("flex gap-1.5", block.code === "INDEX_NOT_PUBLISHED" || block.code === "NO_CHANGE" ? "text-muted-foreground" : "text-[var(--color-status-negative)]")}>
+          <p className={cn("flex gap-1.5", block.code === "INDEX_NOT_PUBLISHED" || block.code === "NO_CHANGE" ? "text-muted-foreground" : "text-danger")}>
             {block.code === "INDEX_NOT_PUBLISHED" ? <Hourglass className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
             <span>
               <span className="font-medium">Motif : </span>
@@ -340,13 +340,13 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
           </p>
         )}
         {visibleAlerts(row).map((a) => (
-            <p key={a.code} className="flex gap-1.5 text-amber-700 dark:text-amber-400">
+            <p key={a.code} className="flex gap-1.5 text-warning">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               {a.message}
             </p>
           ))}
         {row.integrityIssues.length > 0 && (
-          <div className="flex gap-1.5 text-amber-700 dark:text-amber-400">
+          <div className="flex gap-1.5 text-warning">
             <FileWarning className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <ul className="space-y-0.5">
               {row.integrityIssues.map((issue, i) => (
@@ -356,7 +356,7 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
           </div>
         )}
         {row.checkError && (
-          <p className="flex gap-1.5 text-[var(--color-status-negative)]">
+          <p className="flex gap-1.5 text-danger">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               <span className="font-medium">
@@ -548,10 +548,10 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
                     <p className="font-medium leading-tight">{row.tenantName}</p>
                     <p className="text-xs text-muted-foreground">{row.lotLabel}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-xs">
                         {row.indexType}
                       </Badge>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-xs">
                         {row.regimeLabel}
                       </Badge>
                     </div>
@@ -609,7 +609,7 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
                 </div>
                 {dialogRow.formula && <p className="break-words font-mono text-xs text-muted-foreground">{dialogRow.formula}</p>}
                 {dialogRow.alerts.map((a) => (
-                  <p key={a.code} className="flex gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                  <p key={a.code} className="flex gap-1.5 text-xs text-warning">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     {a.message}
                   </p>
@@ -663,17 +663,17 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
               {bulkResults && bulkSummary && (
                 <div className="space-y-3 text-sm">
                   <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-lg bg-[var(--color-status-positive)]/10 p-3">
-                      <p className="text-2xl font-bold tabular-nums text-[var(--color-status-positive)]">{bulkSummary.succeeded}</p>
+                    <div className="rounded-lg bg-success/10 p-3">
+                      <p className="text-2xl font-bold tabular-nums text-success">{bulkSummary.succeeded}</p>
                       <p className="text-xs text-muted-foreground">validée{bulkSummary.succeeded > 1 ? "s" : ""}</p>
                     </div>
-                    <div className="rounded-lg bg-[var(--color-status-negative)]/10 p-3">
-                      <p className="text-2xl font-bold tabular-nums text-[var(--color-status-negative)]">{bulkSummary.failed}</p>
+                    <div className="rounded-lg bg-danger/10 p-3">
+                      <p className="text-2xl font-bold tabular-nums text-danger">{bulkSummary.failed}</p>
                       <p className="text-xs text-muted-foreground">échec{bulkSummary.failed > 1 ? "s" : ""}</p>
                     </div>
                   </div>
                   {(bulkSummary.drafts > 0 || bulkSummary.issuedInvoices > 0) && (
-                    <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                    <p className="rounded-lg border border-warning-border bg-warning-soft p-3 text-xs text-warning">
                       Facturation impactée sur {bulkSummary.leasesWithImpact.length} bail{bulkSummary.leasesWithImpact.length > 1 ? "x" : ""} :{" "}
                       {bulkSummary.drafts} brouillon{bulkSummary.drafts > 1 ? "s" : ""} à recalculer
                       {bulkSummary.issuedInvoices > 0 ? `, ${bulkSummary.issuedInvoices} facture${bulkSummary.issuedInvoices > 1 ? "s" : ""} émise${bulkSummary.issuedInvoices > 1 ? "s" : ""} à régulariser` : ""}. Cliquez sur « Impact » pour recalculer les
@@ -686,9 +686,9 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex min-w-0 items-center gap-1.5">
                             {r.ok ? (
-                              <Check className="h-4 w-4 shrink-0 text-[var(--color-status-positive)]" />
+                              <Check className="h-4 w-4 shrink-0 text-success" />
                             ) : (
-                              <X className="h-4 w-4 shrink-0 text-[var(--color-status-negative)]" />
+                              <X className="h-4 w-4 shrink-0 text-danger" />
                             )}
                             <span className="truncate">{r.tenantName}</span>
                           </span>
@@ -720,7 +720,7 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
                             {impactLabel(r) ? ` · ${impactLabel(r)}` : ""}
                           </p>
                         ) : (
-                          <p className="pl-6 text-xs text-[var(--color-status-negative)]">{r.error}</p>
+                          <p className="pl-6 text-xs text-danger">{r.error}</p>
                         )}
                       </li>
                     ))}
@@ -765,9 +765,9 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
   function rowFragment(row: IndexationRow) {
     const details = hasDetails(row) ? rowDetails(row) : null;
     const highlight = row.pending
-      ? "bg-blue-50/40 dark:bg-blue-950/10"
+      ? "bg-info-soft/40"
       : row.categories.includes("BLOCKED") || row.categories.includes("CHECK_ERROR")
-        ? "bg-red-50/30 dark:bg-red-950/10"
+        ? "bg-danger-soft/30"
         : row.categories.includes("TO_PREPARE")
           ? "bg-primary/5"
           : "";
@@ -781,10 +781,10 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
             <p className="font-medium leading-tight">{row.tenantName}</p>
             <p className="mt-0.5 text-xs leading-tight text-muted-foreground">{row.lotLabel}</p>
             <div className="mt-1 flex flex-wrap gap-1">
-              <Badge variant="outline" className="text-[10px]">
+              <Badge variant="outline" className="text-xs">
                 {row.indexType}
               </Badge>
-              <Badge variant="secondary" className="text-[10px]" title={row.regimeIsExplicit ? "Régime défini sur le bail" : "Régime déduit du type de bail"}>
+              <Badge variant="secondary" className="text-xs" title={row.regimeIsExplicit ? "Régime défini sur le bail" : "Régime déduit du type de bail"}>
                 {row.regimeLabel}
                 {row.regimeIsExplicit ? "" : " *"}
               </Badge>

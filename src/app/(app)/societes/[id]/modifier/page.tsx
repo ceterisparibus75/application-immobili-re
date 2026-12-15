@@ -156,7 +156,7 @@ export default function ModifierSocietePage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {/* Avertissement facturation électronique B2B */}
-            <div className="flex gap-3 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200">
+            <div className="flex gap-3 rounded-md border border-info-border bg-info-soft p-3 text-sm text-info">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <p className="font-medium">Facturation électronique B2B obligatoire dès 2026</p>
@@ -179,7 +179,7 @@ export default function ModifierSocietePage() {
                 <Label htmlFor="siret">
                   SIRET *
                   {!form.siret && (
-                    <span className="ml-2 text-xs font-normal text-amber-600">— requis pour la facturation électronique</span>
+                    <span className="ml-2 text-xs font-normal text-warning">— requis pour la facturation électronique</span>
                   )}
                 </Label>
                 <Input id="siret" value={form.siret} onChange={(e) => set("siret", e.target.value)} maxLength={14} required />
@@ -221,7 +221,7 @@ export default function ModifierSocietePage() {
                 <Label htmlFor="email">
                   Email de contact
                   {!form.email && (
-                    <span className="ml-2 text-xs font-normal text-amber-600">— requis pour la facturation électronique</span>
+                    <span className="ml-2 text-xs font-normal text-warning">— requis pour la facturation électronique</span>
                   )}
                 </Label>
                 <Input id="email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="contact@societe.fr" />

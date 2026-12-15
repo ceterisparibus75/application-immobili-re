@@ -56,7 +56,7 @@ export function SectionImmeuble({
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <Building2 className="h-4 w-4 text-blue-500" />
+          <Building2 className="h-4 w-4 text-info" />
           Immeuble
         </CardTitle>
         {buildings.length > 0 && (
@@ -127,7 +127,7 @@ export function SectionLot({
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <Layers className="h-4 w-4 text-[var(--color-status-positive)]" />
+          <Layers className="h-4 w-4 text-success" />
           Lot
         </CardTitle>
         {lots.length > 0 && (
@@ -205,7 +205,7 @@ export function SectionLocataire({
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <Users className="h-4 w-4 text-purple-500" />
+          <Users className="h-4 w-4 text-highlight" />
           Locataire
         </CardTitle>
         {tenants.length > 0 && (
@@ -312,7 +312,7 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <ScrollText className="h-4 w-4 text-[var(--color-status-caution)]" />
+          <ScrollText className="h-4 w-4 text-warning" />
           Bail
         </CardTitle>
       </CardHeader>
@@ -354,7 +354,7 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
         </div>
         {form.paymentFrequency === "ANNUEL" && (
           <div className="rounded border bg-muted/30 p-2 space-y-2">
-            <p className="text-[11px] text-muted-foreground leading-snug">
+            <p className="text-xs text-muted-foreground leading-snug">
               Date contractuelle d'échéance annuelle (laisser vide pour un cycle calendaire 1er janvier — 31 décembre). La 1ère facture sera proratisée entre la date d'entrée et cette échéance.
             </p>
             <div className="grid grid-cols-2 gap-2">

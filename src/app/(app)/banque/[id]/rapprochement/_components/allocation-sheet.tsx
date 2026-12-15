@@ -227,7 +227,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                           {hasExact && (
                             <Sparkles className="inline-block h-3 w-3 ml-1.5" />
                           )}
-                          <span className="ml-1.5 text-[10px] opacity-70">
+                          <span className="ml-1.5 text-xs opacity-70">
                             ({g.invoices.length})
                           </span>
                         </button>
@@ -270,7 +270,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                             <div className="flex-1 min-w-0">
                               <p className="font-medium">
                                 {inv.invoiceNumber ?? "(brouillon)"}
-                                <Badge variant="outline" className="ml-2 text-[10px]">
+                                <Badge variant="outline" className="ml-2 text-xs">
                                   {inv.invoiceType}
                                 </Badge>
                               </p>
@@ -310,7 +310,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                       <div className="flex justify-between font-medium border-t pt-1 mt-1">
                         {isExact ? (
                           <>
-                            <span className="text-green-600 flex items-center gap-1">
+                            <span className="text-success flex items-center gap-1">
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               Somme exacte
                             </span>
@@ -323,7 +323,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                           </>
                         ) : (
                           <>
-                            <span className="text-amber-700">
+                            <span className="text-warning">
                               {creditExcess ? "Trop-perçu (→ avoir locataire)" : "Reste à ventiler"}
                             </span>
                             <span>{formatCurrency(delta)}</span>

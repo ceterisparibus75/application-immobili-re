@@ -7,7 +7,7 @@ import type { TopTenant } from "@/actions/analytics";
 
 const TOOLTIP_STYLE = {
   backgroundColor: "var(--popover)",
-  border: "1px solid var(--border)",
+  border: "1px solid var(--color-border)",
   borderRadius: "8px",
   fontSize: "12px",
   color: "var(--popover-foreground)",
@@ -32,15 +32,15 @@ export function TopTenantsChart({ data }: { data: TopTenant[] }) {
       >
         <defs>
           <linearGradient id="tenantGrad" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#1B4F8A" />
-            <stop offset="100%" stopColor="#22B8CF" />
+            <stop offset="0%" stopColor="var(--color-chart-1)" />
+            <stop offset="100%" stopColor="var(--color-chart-2)" />
           </linearGradient>
         </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" horizontal={false} />
         <XAxis
           type="number"
           tickFormatter={(v) => v >= 1000 ? `${(v/1000).toFixed(0)}k` : String(v)}
-          tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+          tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }}
           tickLine={false}
           axisLine={false}
         />
@@ -48,7 +48,7 @@ export function TopTenantsChart({ data }: { data: TopTenant[] }) {
           type="category"
           dataKey="name"
           width={100}
-          tick={{ fontSize: 11, fill: "var(--foreground)" }}
+          tick={{ fontSize: 12, fill: "var(--color-foreground)" }}
           tickLine={false}
           axisLine={false}
         />

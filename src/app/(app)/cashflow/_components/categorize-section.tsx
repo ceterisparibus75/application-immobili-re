@@ -101,7 +101,7 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
     return (
       <Card className="border-0 shadow-brand bg-card rounded-xl">
         <CardContent className="py-12 text-center">
-          <Check className="h-10 w-10 text-[var(--color-status-positive)] mx-auto mb-3" />
+          <Check className="h-10 w-10 text-success mx-auto mb-3" />
           <p className="font-semibold text-foreground">Toutes les transactions sont catégorisées</p>
           <p className="text-xs text-muted-foreground mt-1">La ventilation de vos flux est à jour.</p>
         </CardContent>
@@ -141,11 +141,11 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
               <div key={tx.id} className="flex items-center gap-3 px-4 py-3 hover:bg-accent/20 transition-colors">
                 {/* Icône direction */}
                 <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                  isDebit ? "bg-[var(--color-status-negative-bg)]" : "bg-[var(--color-status-positive-bg)]"
+                  isDebit ? "bg-danger-soft" : "bg-success-soft"
                 }`}>
                   {isDebit
-                    ? <ArrowUpRight className="h-3 w-3 text-[var(--color-status-negative)]" />
-                    : <ArrowDownLeft className="h-3 w-3 text-[var(--color-status-positive)]" />
+                    ? <ArrowUpRight className="h-3 w-3 text-danger" />
+                    : <ArrowDownLeft className="h-3 w-3 text-success" />
                   }
                 </div>
 
@@ -153,10 +153,10 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate text-foreground">{tx.label}</p>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {new Date(tx.transactionDate).toLocaleDateString("fr-FR")}
                     </span>
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       · {tx.bankAccountName}
                     </span>
                   </div>
@@ -164,7 +164,7 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
 
                 {/* Montant */}
                 <p className={`text-sm font-semibold font-mono tabular-nums shrink-0 ${
-                  isDebit ? "text-[var(--color-status-negative)]" : "text-[var(--color-status-positive)]"
+                  isDebit ? "text-danger" : "text-success"
                 }`}>
                   {isDebit ? "" : "+"}{tx.amount.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                 </p>
@@ -176,13 +176,13 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                     onValueChange={(val) => setSelections((prev) => { const n = new Map(prev); n.set(tx.id, val); return n; })}
                   >
                     <SelectTrigger className={`h-8 text-xs rounded-lg ${
-                      selected ? "border-[var(--color-brand-blue)]/40 bg-[var(--color-brand-light)]/30" : tx.suggestedCategory ? "border-amber-300" : ""
+                      selected ? "border-[var(--color-brand-blue)]/40 bg-[var(--color-brand-light)]/30" : tx.suggestedCategory ? "border-warning-border" : ""
                     }`}>
                       <SelectValue placeholder="Catégorie…" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
-                        <SelectLabel className="text-[10px]">Courant</SelectLabel>
+                        <SelectLabel className="text-xs">Courant</SelectLabel>
                         {categories.filter((cat) => (cat as { recurring?: boolean }).recurring !== false).map((cat) => (
                           <SelectItem key={cat.id} value={cat.id}>
                             <div className="flex items-center gap-2">
@@ -194,7 +194,7 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                       </SelectGroup>
                       {categories.some((cat) => (cat as { recurring?: boolean }).recurring === false) && (
                         <SelectGroup>
-                          <SelectLabel className="text-[10px]">Exceptionnel</SelectLabel>
+                          <SelectLabel className="text-xs">Exceptionnel</SelectLabel>
                           {categories.filter((cat) => (cat as { recurring?: boolean }).recurring === false).map((cat) => (
                             <SelectItem key={cat.id} value={cat.id}>
                               <div className="flex items-center gap-2">
@@ -207,7 +207,7 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                       )}
                       <SelectSeparator />
                       <SelectGroup>
-                        <SelectLabel className="text-[10px]">Neutre / Financement</SelectLabel>
+                        <SelectLabel className="text-xs">Neutre / Financement</SelectLabel>
                         {NEUTRAL_CATEGORIES.map((cat) => (
                           <SelectItem key={cat.id} value={cat.id}>
                             <div className="flex items-center gap-2">

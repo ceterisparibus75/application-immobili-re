@@ -22,12 +22,12 @@ export function SyncHealthBanner({ alerts }: { alerts: BankSyncHealthAlert[] }) 
 
   const hasDanger = alerts.some((a) => a.severity === "danger");
   const toneClass = hasDanger
-    ? "border-[var(--color-status-negative)]/30 bg-[var(--color-status-negative-bg)]/40"
-    : "border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)]/40";
+    ? "border-danger-border bg-danger-soft/40"
+    : "border-warning-border bg-warning-soft/40";
   const Icon = hasDanger ? AlertOctagon : AlertTriangle;
   const iconClass = hasDanger
-    ? "text-[var(--color-status-negative)]"
-    : "text-[var(--color-status-caution)]";
+    ? "text-danger"
+    : "text-warning";
 
   return (
     <Card className={toneClass}>
@@ -57,7 +57,7 @@ export function SyncHealthBanner({ alerts }: { alerts: BankSyncHealthAlert[] }) 
                       <span className="text-sm font-medium">
                         {alert.bankName} — {alert.accountName}
                       </span>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-xs">
                         {alert.provider}
                       </Badge>
                     </div>

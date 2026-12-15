@@ -219,7 +219,7 @@ export default async function BailDetailPage({
       </div>
 
       {term.detail && (
-        <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-100">
+        <div className="rounded-md border border-info-border bg-info-soft p-3 text-sm text-info">
           {term.detail}
         </div>
       )}
@@ -445,7 +445,7 @@ export default async function BailDetailPage({
                   <div className="flex items-center gap-2 mb-1">
                     <p className="text-sm font-medium">N° {ll.lot.number}</p>
                     {ll.isPrimary && lease.leaseLots.length > 1 && (
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-xs">
                         Principal
                       </Badge>
                     )}
@@ -502,7 +502,7 @@ export default async function BailDetailPage({
                 {financialSummary.totalAvoir > 0 && (
                   <div>
                     <p className="text-xs text-muted-foreground">Total avoirs</p>
-                    <p className="text-sm font-semibold text-emerald-600">
+                    <p className="text-sm font-semibold text-success">
                       -{financialSummary.totalAvoir.toLocaleString("fr-FR", {
                         maximumFractionDigits: 2,
                       })}{" "}
@@ -512,7 +512,7 @@ export default async function BailDetailPage({
                 )}
                 <div>
                   <p className="text-xs text-muted-foreground">Total encaissé</p>
-                  <p className="text-sm font-semibold text-emerald-600">
+                  <p className="text-sm font-semibold text-success">
                     {financialSummary.totalEncaisse.toLocaleString("fr-FR", {
                       maximumFractionDigits: 2,
                     })}{" "}
@@ -524,7 +524,7 @@ export default async function BailDetailPage({
                     {financialSummary.tenantBalance > 0 ? (
                       <AlertTriangle className="h-3 w-3 text-destructive" />
                     ) : (
-                      <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                      <CheckCircle2 className="h-3 w-3 text-success" />
                     )}
                     Solde du compte locataire
                   </p>
@@ -533,7 +533,7 @@ export default async function BailDetailPage({
                       financialSummary.tenantBalance > 0
                         ? "text-destructive"
                         : financialSummary.tenantBalance < 0
-                          ? "text-emerald-600"
+                          ? "text-success"
                           : "text-foreground"
                     }`}
                   >

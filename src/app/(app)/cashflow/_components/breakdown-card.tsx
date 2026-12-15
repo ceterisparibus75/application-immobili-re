@@ -25,10 +25,10 @@ export function BreakdownCard({ title, subtitle, data, total, emptyMessage, mont
         <div className="flex items-center justify-between">
           <div>
             <CardTitle className="text-base font-semibold text-foreground">{title}</CardTitle>
-            <p className="text-[10px] text-muted-foreground mt-0.5">{subtitle}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>
           </div>
           <div className={`flex items-center gap-1.5 text-sm font-bold tabular-nums ${
-            type === "expense" ? "text-[var(--color-status-negative)]" : "text-[var(--color-status-positive)]"
+            type === "expense" ? "text-danger" : "text-success"
           }`}>
             {type === "expense" ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownLeft className="h-3.5 w-3.5" />}
             {formatCurrency(total)}
@@ -78,7 +78,7 @@ export function BreakdownCard({ title, subtitle, data, total, emptyMessage, mont
                   <span className="font-mono text-xs tabular-nums font-semibold">
                     {formatCurrency(b.amount)}
                   </span>
-                  <span className="text-[10px] text-muted-foreground w-9 text-right tabular-nums">
+                  <span className="text-xs text-muted-foreground w-9 text-right tabular-nums">
                     {b.percentage}%
                   </span>
                 </div>

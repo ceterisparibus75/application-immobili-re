@@ -117,7 +117,7 @@ export function MobileSidebar({
                     {groupItemsBySection(group.items).map((section, index) => (
                       <div key={section.section ?? `section-${index}`} className={cn(index > 0 && "mt-2")}>
                         {section.section && (
-                          <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-sidebar-muted/60 select-none">
+                          <p className="px-3 mb-1 text-xs font-semibold uppercase tracking-[0.1em] text-sidebar-muted/60 select-none">
                             {section.section}
                           </p>
                         )}

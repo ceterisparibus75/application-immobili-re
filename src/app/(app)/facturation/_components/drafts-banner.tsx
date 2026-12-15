@@ -150,37 +150,37 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
   };
 
   return (
-    <div className="rounded-lg border-2 border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)]/50">
+    <div className="rounded-lg border-2 border-warning-border bg-warning-soft/50">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <button
           onClick={() => setExpanded(!expanded)}
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >
-          <div className="flex items-center justify-center h-8 w-8 rounded-full bg-[var(--color-status-caution-bg)]">
-            <AlertTriangle className="h-4 w-4 text-[var(--color-status-caution)]" />
+          <div className="flex items-center justify-center h-8 w-8 rounded-full bg-warning-soft">
+            <AlertTriangle className="h-4 w-4 text-warning" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-[var(--color-status-caution)]">
+            <p className="text-sm font-semibold text-warning">
               {drafts.length} brouillon{drafts.length > 1 ? "s" : ""} en attente de validation
             </p>
-            <p className="text-xs text-[var(--color-status-caution)]/70">
+            <p className="text-xs text-warning/70">
               Total : {formatCurrency(totalBrouillons)} TTC
             </p>
           </div>
-          <Badge variant="outline" className="border-[var(--color-status-caution)]/60 text-[var(--color-status-caution)] shrink-0">
+          <Badge variant="outline" className="border-warning/60 text-warning shrink-0">
             {drafts.length}
           </Badge>
           {expanded ? (
-            <ChevronUp className="h-4 w-4 text-[var(--color-status-caution)] shrink-0" />
+            <ChevronUp className="h-4 w-4 text-warning shrink-0" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-[var(--color-status-caution)] shrink-0" />
+            <ChevronDown className="h-4 w-4 text-warning shrink-0" />
           )}
         </button>
         {selectedIds.length > 0 && (
           <Button
             size="sm"
             variant="outline"
-            className="gap-1 border-[var(--color-status-caution)]/60 text-[var(--color-status-caution)] hover:bg-[var(--color-status-caution-bg)] shrink-0"
+            className="gap-1 border-warning/60 text-warning hover:bg-warning-soft shrink-0"
             onClick={handleValidateBatch}
             disabled={batchValidating}
           >
@@ -195,8 +195,8 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
       </div>
 
       {expanded && (
-        <div className="border-t border-[var(--color-status-caution)]/20">
-          <div className="flex items-center gap-2 px-4 py-2 text-xs text-[var(--color-status-caution)]/70">
+        <div className="border-t border-warning-border">
+          <div className="flex items-center gap-2 px-4 py-2 text-xs text-warning/70">
             <Checkbox
               checked={allSelected}
               onCheckedChange={toggleAll}
@@ -217,7 +217,7 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
               </span>
             )}
           </div>
-          <div className="divide-y divide-[var(--color-status-caution)]/15">
+          <div className="divide-y divide-warning/15">
             {drafts.map((draft) => {
               const isValidating = validating.has(draft.id);
               const isDeleting = deleting.has(draft.id);
@@ -231,29 +231,29 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
                     aria-label={`Sélectionner ${draftLabel(draft)}`}
                     className="shrink-0"
                   />
-                  <FileText className="h-4 w-4 text-[var(--color-status-caution)]/70 shrink-0" />
+                  <FileText className="h-4 w-4 text-warning/70 shrink-0" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <Link
                         href={`/facturation/${draft.id}`}
-                        className="text-sm font-medium hover:underline text-[var(--color-status-caution)]"
+                        className="text-sm font-medium hover:underline text-warning"
                       >
                         {draftLabel(draft)}
                       </Link>
                       {building && (
-                        <span className="text-xs text-[var(--color-status-caution)]/60 truncate">
+                        <span className="text-xs text-warning/60 truncate">
                           {building}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-[var(--color-status-caution)]/60 truncate">
+                    <p className="text-xs text-warning/60 truncate">
                       {getTenantName(draft.tenant)} — Échéance {formatDate(draft.dueDate)}
                     </p>
                   </div>
-                  <span className="text-sm font-medium text-[var(--color-status-caution)] shrink-0 hidden sm:block">
+                  <span className="text-sm font-medium text-warning shrink-0 hidden sm:block">
                     {formatCurrency(draft.totalTTC)}
                   </span>
-                  <Button asChild size="sm" variant="ghost" className="shrink-0 px-2 text-[var(--color-status-caution)] hover:bg-[var(--color-status-caution-bg)]" title="Aperçu PDF">
+                  <Button asChild size="sm" variant="ghost" className="shrink-0 px-2 text-warning hover:bg-warning-soft" title="Aperçu PDF">
                     <Link href={`/facturation/${draft.id}/apercu`} aria-label={`Aperçu de ${draftLabel(draft)}`}>
                       <Eye className="h-3.5 w-3.5" />
                     </Link>
@@ -295,7 +295,7 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
                   <Button
                     size="sm"
                     variant="outline"
-                    className="gap-1 border-[var(--color-status-caution)]/60 text-[var(--color-status-caution)] hover:bg-[var(--color-status-caution-bg)] shrink-0"
+                    className="gap-1 border-warning/60 text-warning hover:bg-warning-soft shrink-0"
                     onClick={() => handleValidate(draft.id)}
                     disabled={isValidating || isDeleting}
                   >

@@ -12,13 +12,68 @@
   --color-brand-cyan: #0E7490;
   --color-brand-light: #E0F7FA;
 
-  /* --- Status colors (muted / institutional) --- */
+  /* --- Status colors (muted / institutional) ---
+     Historique : conservées pour le site vitrine (src/components/landing). L'application
+     connectée utilise les jetons sémantiques ci-dessous (success, warning, danger, info,
+     neutral, highlight), jamais ces variables ni une couleur Tailwind brute. */
   --color-status-positive: #37685C;
   --color-status-caution: #7C5D1F;
   --color-status-negative: #A04040;
   --color-status-positive-bg: #EDF5F2;
   --color-status-caution-bg: #F5F0E5;
   --color-status-negative-bg: #F5EDED;
+
+  /* --- Jetons sémantiques de l'application connectée (15/12/2026) ---
+     Pour chaque ton T : `T` (texte, icône, aplat), `T-foreground` (texte posé sur un
+     aplat `bg-T`), `T-soft` (fond doux de badge, d'encadré), `T-border` (bordure douce).
+     Classes : text-T, bg-T, bg-T-soft, border-T-border, text-T-foreground…
+     Sens : success = payé, à jour, validé ; warning = attention, à surveiller, partiel ;
+     danger = erreur, impayé, retard ; info = information, en cours ; neutral = brouillon,
+     annulé, inactif ; highlight = IA et catégories particulières (violet).
+     Contrastes WCAG 2.1 vérifiés par calcul (test src/lib/theme-tokens.test.ts) :
+       clair (T sur carte #FFF / fond #F9FAFB / atténué #F1F5F9 / T-soft ; blanc sur T)
+         success   #2F6B4F  6,29 / 6,02 / 5,74 / 5,60 ; 6,29
+         warning   #7A5A12  6,37 / 6,09 / 5,81 / 5,76 ; 6,37
+         danger    #A63A3A  6,39 / 6,11 / 5,83 / 5,57 ; 6,39
+         info      #1F5A94  7,12 / 6,82 / 6,50 / 6,31 ; 7,12
+         neutral   #526075  6,39 / 6,11 / 5,83 / 5,83 ; 6,39
+         highlight #6B3FA0  7,38 / 7,07 / 6,74 / 6,48 ; 7,38
+     Tous ≥ 4,5:1 (AA petit texte). Les bordures T-border sont décoratives (le texte et
+     le fond doux portent l'information) : pas d'exigence 3:1. */
+  --color-success: #2F6B4F;
+  --color-success-foreground: #FFFFFF;
+  --color-success-soft: #EAF4EE;
+  --color-success-border: #A9CDB8;
+  --color-warning: #7A5A12;
+  --color-warning-foreground: #FFFFFF;
+  --color-warning-soft: #FBF3DF;
+  --color-warning-border: #E3C77F;
+  --color-danger: #A63A3A;
+  --color-danger-foreground: #FFFFFF;
+  --color-danger-soft: #FBECEC;
+  --color-danger-border: #E8B4B4;
+  --color-info: #1F5A94;
+  --color-info-foreground: #FFFFFF;
+  --color-info-soft: #EAF2FB;
+  --color-info-border: #AECBEA;
+  --color-neutral: #526075;
+  --color-neutral-foreground: #FFFFFF;
+  --color-neutral-soft: #F1F5F9;
+  --color-neutral-border: #CBD5E1;
+  --color-highlight: #6B3FA0;
+  --color-highlight-foreground: #FFFFFF;
+  --color-highlight-soft: #F3EEFA;
+  --color-highlight-border: #CDB8E8;
+
+  /* --- Palette des graphiques (recharts, SVG) : fill="var(--color-chart-N)" ---
+     Séries catégorielles ≥ 3:1 sur carte dans les deux modes (marques graphiques). */
+  --color-chart-1: #1B4F8A;
+  --color-chart-2: #0E7490;
+  --color-chart-3: #2F6B4F;
+  --color-chart-4: #9A6B12;
+  --color-chart-5: #6B3FA0;
+  --color-chart-6: #A63A3A;
+  --color-chart-7: #64748B;
 
   /* --- Mode clair --- */
   --color-background: #F9FAFB;
@@ -97,6 +152,48 @@
   --color-status-positive-bg: #052E16;
   --color-status-caution-bg: #1C1300;
   --color-status-negative-bg: #1A0505;
+
+  /* Jetons sémantiques — mode sombre (T sur carte #111827 / fond #0B1120 / atténué
+     #1E293B / T-soft ; T-foreground sur T) :
+       success   #5FD08F  9,21 / 9,78 / 7,60 / 7,97 ; 8,85
+       warning   #F2C94C 11,18 / 11,87 / 9,22 / 9,91 ; 10,82
+       danger    #F48B8B  7,53 / 7,99 / 6,21 / 7,09 ; 7,87
+       info      #8CBDF5  9,05 / 9,61 / 7,46 / 7,81 ; 9,01
+       neutral   #A3B0C2  8,06 / 8,56 / 6,65 / 6,65 ; 8,56
+       highlight #C4A6F2  8,52 / 9,04 / 7,02 / 7,83 ; 8,76
+     En sombre, l'aplat est clair : son texte est T-foreground (foncé), jamais text-white. */
+  --color-success: #5FD08F;
+  --color-success-foreground: #06210F;
+  --color-success-soft: #0E2A1E;
+  --color-success-border: #23573C;
+  --color-warning: #F2C94C;
+  --color-warning-foreground: #241A02;
+  --color-warning-soft: #2B2209;
+  --color-warning-border: #5E4A14;
+  --color-danger: #F48B8B;
+  --color-danger-foreground: #2A0709;
+  --color-danger-soft: #341416;
+  --color-danger-border: #6E2A2D;
+  --color-info: #8CBDF5;
+  --color-info-foreground: #08192E;
+  --color-info-soft: #0F2640;
+  --color-info-border: #244B7A;
+  --color-neutral: #A3B0C2;
+  --color-neutral-foreground: #0B1120;
+  --color-neutral-soft: #1E293B;
+  --color-neutral-border: #334155;
+  --color-highlight: #C4A6F2;
+  --color-highlight-foreground: #1A0F2E;
+  --color-highlight-soft: #251A3A;
+  --color-highlight-border: #4A3570;
+
+  --color-chart-1: #60A5FA;
+  --color-chart-2: #22D3EE;
+  --color-chart-3: #5FD08F;
+  --color-chart-4: #F2C94C;
+  --color-chart-5: #C4A6F2;
+  --color-chart-6: #F48B8B;
+  --color-chart-7: #94A3B8;
 }
 
 @layer base {

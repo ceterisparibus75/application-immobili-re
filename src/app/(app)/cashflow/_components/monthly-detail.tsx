@@ -34,16 +34,16 @@ export function MonthlyDetail({ data }: { data: CashflowDashboard }) {
                   : <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
                 }
                 <span className="flex-1 text-sm font-semibold text-foreground">{month.label}</span>
-                <span className="text-xs font-mono text-[var(--color-status-positive)] tabular-nums">
+                <span className="text-xs font-mono text-success tabular-nums">
                   +{formatCurrency(month.actualIncome)}
                 </span>
-                <span className="text-xs font-mono text-[var(--color-status-negative)] tabular-nums">
+                <span className="text-xs font-mono text-danger tabular-nums">
                   -{formatCurrency(month.actualExpenses)}
                 </span>
                 <span className={`text-xs font-mono font-semibold tabular-nums ml-2 px-2 py-0.5 rounded-full ${
                   net >= 0
-                    ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]"
-                    : "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]"
+                    ? "bg-success-soft text-success"
+                    : "bg-danger-soft text-danger"
                 }`}>
                   {net >= 0 ? "+" : ""}{formatCurrency(net)}
                 </span>
@@ -53,7 +53,7 @@ export function MonthlyDetail({ data }: { data: CashflowDashboard }) {
                   {/* Dépenses du mois */}
                   <div>
                     <p className="text-xs font-semibold text-muted-foreground mb-2 flex items-center gap-1.5">
-                      <ArrowUpRight className="h-3 w-3 text-[var(--color-status-negative)]" />
+                      <ArrowUpRight className="h-3 w-3 text-danger" />
                       Dépenses
                     </p>
                     {month.expenseBreakdown.length > 0 ? (
@@ -73,7 +73,7 @@ export function MonthlyDetail({ data }: { data: CashflowDashboard }) {
                   {/* Revenus du mois */}
                   <div>
                     <p className="text-xs font-semibold text-muted-foreground mb-2 flex items-center gap-1.5">
-                      <ArrowDownLeft className="h-3 w-3 text-[var(--color-status-positive)]" />
+                      <ArrowDownLeft className="h-3 w-3 text-success" />
                       Revenus
                     </p>
                     {month.incomeBreakdown.length > 0 ? (

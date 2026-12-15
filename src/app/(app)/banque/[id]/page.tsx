@@ -41,7 +41,7 @@ const CONSENT_WARNING_MS = 15 * 24 * 60 * 60 * 1000;
 function consentExpiryClass(expiresAt: Date): string {
   const now = Date.now();
   if (expiresAt.getTime() <= now) return "text-destructive";
-  if (expiresAt.getTime() <= now + CONSENT_WARNING_MS) return "text-[var(--color-status-caution)]";
+  if (expiresAt.getTime() <= now + CONSENT_WARNING_MS) return "text-warning";
   return "text-muted-foreground";
 }
 
@@ -84,13 +84,13 @@ export default async function BankAccountDetailPage({
               <h1 className="text-2xl font-semibold tracking-tight text-foreground">
                 {account.accountName}
               </h1>
-              <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                account.isActive ? "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]" : "bg-gray-100 text-gray-500"
+              <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${
+                account.isActive ? "bg-success-soft text-success" : "bg-muted text-muted-foreground"
               }`}>
                 {account.isActive ? "Actif" : "Inactif"}
               </span>
               {account.connection && (
-                <span className="inline-flex text-[10px] font-medium px-2 py-0.5 rounded-full bg-[var(--color-brand-light)] text-[var(--color-brand-blue)]">
+                <span className="inline-flex text-xs font-medium px-2 py-0.5 rounded-full bg-[var(--color-brand-light)] text-[var(--color-brand-blue)]">
                   {account.qontoAccountId ? "Qonto" : "Open Banking"} · {account.connection.institutionName}
                 </span>
               )}
@@ -153,7 +153,7 @@ export default async function BankAccountDetailPage({
               <GitMerge className="h-4 w-4" />
               Rapprochement
               {account.unreconciledCount > 0 && (
-                <span className="ml-1 inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]">
+                <span className="ml-1 inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full bg-warning-soft text-warning">
                   {account.unreconciledCount}
                 </span>
               )}
@@ -172,41 +172,41 @@ export default async function BankAccountDetailPage({
         <div className="bg-card rounded-xl p-5 shadow-brand">
           <p className="text-xs text-muted-foreground mb-1">Solde actuel</p>
           <p className={`text-2xl font-bold tabular-nums ${
-            account.currentBalance >= 0 ? "text-foreground" : "text-[var(--color-status-negative)]"
+            account.currentBalance >= 0 ? "text-foreground" : "text-danger"
           }`}>
             {account.currentBalance.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €
           </p>
         </div>
         <div className="bg-card rounded-xl p-5 shadow-brand">
           <div className="flex items-center gap-2 mb-1">
-            <div className="flex h-5 w-5 items-center justify-center rounded bg-[var(--color-status-positive-bg)]">
-              <TrendingUp className="h-3 w-3 text-[var(--color-status-positive)]" />
+            <div className="flex h-5 w-5 items-center justify-center rounded bg-success-soft">
+              <TrendingUp className="h-3 w-3 text-success" />
             </div>
             <p className="text-xs text-muted-foreground">Entrées</p>
           </div>
-          <p className="text-xl font-bold tabular-nums text-[var(--color-status-positive)]">
+          <p className="text-xl font-bold tabular-nums text-success">
             +{credits.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €
           </p>
         </div>
         <div className="bg-card rounded-xl p-5 shadow-brand">
           <div className="flex items-center gap-2 mb-1">
-            <div className="flex h-5 w-5 items-center justify-center rounded bg-[var(--color-status-negative-bg)]">
-              <TrendingDown className="h-3 w-3 text-[var(--color-status-negative)]" />
+            <div className="flex h-5 w-5 items-center justify-center rounded bg-danger-soft">
+              <TrendingDown className="h-3 w-3 text-danger" />
             </div>
             <p className="text-xs text-muted-foreground">Sorties</p>
           </div>
-          <p className="text-xl font-bold tabular-nums text-[var(--color-status-negative)]">
+          <p className="text-xl font-bold tabular-nums text-danger">
             {debits.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €
           </p>
         </div>
         <div className="bg-card rounded-xl p-5 shadow-brand">
           <div className="flex items-center gap-2 mb-1">
-            <div className="flex h-5 w-5 items-center justify-center rounded bg-[var(--color-status-caution-bg)]">
-              <Clock className="h-3 w-3 text-[var(--color-status-caution)]" />
+            <div className="flex h-5 w-5 items-center justify-center rounded bg-warning-soft">
+              <Clock className="h-3 w-3 text-warning" />
             </div>
             <p className="text-xs text-muted-foreground">Non rapprochées</p>
           </div>
-          <p className={`text-xl font-bold tabular-nums ${account.unreconciledCount > 0 ? "text-[var(--color-status-caution)]" : "text-muted-foreground"}`}>
+          <p className={`text-xl font-bold tabular-nums ${account.unreconciledCount > 0 ? "text-warning" : "text-muted-foreground"}`}>
             {account.unreconciledCount}
           </p>
         </div>
@@ -239,9 +239,9 @@ export default async function BankAccountDetailPage({
                           <p className="text-xs text-muted-foreground">{group.count} opération{group.count !== 1 ? "s" : ""}</p>
                         </div>
                         <div className="flex flex-wrap items-center gap-3 text-xs">
-                          <span className="text-[var(--color-status-positive)]">Entrées {formatCurrency(group.totalCredit)}</span>
-                          <span className="text-[var(--color-status-negative)]">Sorties {formatCurrency(group.totalDebit)}</span>
-                          <span className={group.net >= 0 ? "font-semibold text-foreground" : "font-semibold text-[var(--color-status-negative)]"}>
+                          <span className="text-success">Entrées {formatCurrency(group.totalCredit)}</span>
+                          <span className="text-danger">Sorties {formatCurrency(group.totalDebit)}</span>
+                          <span className={group.net >= 0 ? "font-semibold text-foreground" : "font-semibold text-danger"}>
                             Net {formatCurrency(group.net)}
                           </span>
                         </div>
@@ -255,12 +255,12 @@ export default async function BankAccountDetailPage({
                           >
                             <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                               isCredit
-                                ? "bg-[var(--color-status-positive-bg)]"
-                                : "bg-[var(--color-status-negative-bg)]"
+                                ? "bg-success-soft"
+                                : "bg-danger-soft"
                             }`}>
                               {isCredit
-                                ? <ArrowDownLeft className="h-3.5 w-3.5 text-[var(--color-status-positive)]" />
-                                : <ArrowUpRight className="h-3.5 w-3.5 text-[var(--color-status-negative)]" />
+                                ? <ArrowDownLeft className="h-3.5 w-3.5 text-success" />
+                                : <ArrowUpRight className="h-3.5 w-3.5 text-danger" />
                               }
                             </div>
 
@@ -278,7 +278,7 @@ export default async function BankAccountDetailPage({
                                   </span>
                                 )}
                                 {transaction.category && (
-                                  <span className="inline-flex text-[10px] font-medium px-1.5 py-0.5 rounded bg-accent text-accent-foreground">
+                                  <span className="inline-flex text-xs font-medium px-1.5 py-0.5 rounded bg-accent text-accent-foreground">
                                     {transaction.category}
                                   </span>
                                 )}
@@ -288,8 +288,8 @@ export default async function BankAccountDetailPage({
                             <div className="text-right shrink-0">
                               <p className={`text-sm font-semibold tabular-nums ${
                                 isCredit
-                                  ? "text-[var(--color-status-positive)]"
-                                  : "text-[var(--color-status-negative)]"
+                                  ? "text-success"
+                                  : "text-danger"
                               }`}>
                                 {isCredit ? "+" : ""}{transaction.amount.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                               </p>
@@ -297,7 +297,7 @@ export default async function BankAccountDetailPage({
 
                             <div className="shrink-0 w-6 flex justify-center" title={transaction.isReconciled ? "Rapproché" : "En attente"}>
                               {transaction.isReconciled
-                                ? <CheckCircle2 className="h-4 w-4 text-[var(--color-status-positive)]" />
+                                ? <CheckCircle2 className="h-4 w-4 text-success" />
                                 : <Clock className="h-4 w-4 text-muted-foreground/40" />
                               }
                             </div>
@@ -339,11 +339,11 @@ export default async function BankAccountDetailPage({
                 </p>
               </div>
               {(account.powensAccountId || account.qontoAccountId) && (
-                <div className="py-2 px-3 rounded-lg bg-[var(--color-status-positive-bg)]/50">
+                <div className="py-2 px-3 rounded-lg bg-success-soft/50">
                   <p className="text-xs text-muted-foreground">
                     {account.qontoAccountId ? "Qonto" : "Open Banking"}
                   </p>
-                  <p className="text-sm text-[var(--color-status-positive)] flex items-center gap-1">
+                  <p className="text-sm text-success flex items-center gap-1">
                     <RefreshCw className="h-3 w-3" />
                     Sync automatique active
                   </p>

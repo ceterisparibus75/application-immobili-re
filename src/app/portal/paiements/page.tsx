@@ -11,11 +11,11 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 export const metadata = { title: "Historique des paiements" };
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: typeof CheckCircle2 }> = {
-  PAYE: { label: "Payé", color: "text-[var(--color-status-positive)]", icon: CheckCircle2 },
-  ENVOYEE: { label: "En attente", color: "text-[var(--color-status-caution)]", icon: Clock },
-  EN_ATTENTE: { label: "En attente", color: "text-[var(--color-status-caution)]", icon: Clock },
+  PAYE: { label: "Payé", color: "text-success", icon: CheckCircle2 },
+  ENVOYEE: { label: "En attente", color: "text-warning", icon: Clock },
+  EN_ATTENTE: { label: "En attente", color: "text-warning", icon: Clock },
   EN_RETARD: { label: "En retard", color: "text-destructive", icon: AlertTriangle },
-  VALIDEE: { label: "Validée", color: "text-[var(--color-status-caution)]", icon: Clock },
+  VALIDEE: { label: "Validée", color: "text-warning", icon: Clock },
 };
 
 export default async function PortalPaiementsPage() {

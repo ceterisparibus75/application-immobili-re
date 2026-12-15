@@ -241,7 +241,7 @@ function EditLoanDialog({
       )}
 
       {willRegen && (
-        <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 dark:bg-amber-950/20 p-3 text-sm text-amber-800 dark:text-amber-300">
+        <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>
             {"Le tableau d'amortissement sera régénéré avec les nouveaux paramètres. Les échéances déjà pointées seront conservées."}

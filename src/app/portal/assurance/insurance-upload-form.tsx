@@ -60,7 +60,7 @@ export function InsuranceUploadForm() {
 
   if (success) {
     return (
-      <div className="flex items-center gap-3 rounded-md bg-green-100 dark:bg-green-900/30 p-4 text-green-800 dark:text-green-200">
+      <div className="flex items-center gap-3 rounded-md bg-success-soft p-4 text-success">
         <CheckCircle className="h-5 w-5" />
         <p className="text-sm font-medium">Attestation déposée avec succès</p>
       </div>

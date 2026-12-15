@@ -297,44 +297,44 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
             <p className="text-2xl font-semibold tabular-nums">{totalLeases}</p>
           </CardContent>
         </Card>
-        <Card className={noInvoice > 0 ? "border-red-200 bg-red-50/40 dark:bg-red-950/10" : ""}>
+        <Card className={noInvoice > 0 ? "border-danger-border bg-danger-soft/40" : ""}>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground flex items-center gap-1">
               <FileX className="h-3 w-3" /> Aucun appel
             </p>
-            <p className={`text-2xl font-semibold tabular-nums ${noInvoice > 0 ? "text-red-600" : ""}`}>{noInvoice}</p>
+            <p className={`text-2xl font-semibold tabular-nums ${noInvoice > 0 ? "text-danger" : ""}`}>{noInvoice}</p>
           </CardContent>
         </Card>
-        <Card className={drafts > 0 ? "border-amber-200 bg-amber-50/40 dark:bg-amber-950/10" : ""}>
+        <Card className={drafts > 0 ? "border-warning-border bg-warning-soft/40" : ""}>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground">Brouillons</p>
-            <p className={`text-2xl font-semibold tabular-nums ${drafts > 0 ? "text-amber-600" : ""}`}>{drafts}</p>
+            <p className={`text-2xl font-semibold tabular-nums ${drafts > 0 ? "text-warning" : ""}`}>{drafts}</p>
           </CardContent>
         </Card>
-        <Card className={validatedNotSent > 0 ? "border-red-200 bg-red-50/40 dark:bg-red-950/10" : ""}>
+        <Card className={validatedNotSent > 0 ? "border-danger-border bg-danger-soft/40" : ""}>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground flex items-center gap-1">
               <Clock className="h-3 w-3" /> Validés non envoyés
             </p>
-            <p className={`text-2xl font-semibold tabular-nums ${validatedNotSent > 0 ? "text-red-600" : ""}`}>{validatedNotSent}</p>
+            <p className={`text-2xl font-semibold tabular-nums ${validatedNotSent > 0 ? "text-danger" : ""}`}>{validatedNotSent}</p>
           </CardContent>
         </Card>
-        <Card className={bouncedOrFailed > 0 ? "border-red-200 bg-red-50/40 dark:bg-red-950/10" : ""}>
+        <Card className={bouncedOrFailed > 0 ? "border-danger-border bg-danger-soft/40" : ""}>
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground flex items-center gap-1">
               <XCircle className="h-3 w-3" /> Bounce / spam
             </p>
-            <p className={`text-2xl font-semibold tabular-nums ${bouncedOrFailed > 0 ? "text-red-600" : ""}`}>{bouncedOrFailed}</p>
+            <p className={`text-2xl font-semibold tabular-nums ${bouncedOrFailed > 0 ? "text-danger" : ""}`}>{bouncedOrFailed}</p>
           </CardContent>
         </Card>
-        <Card className="border-emerald-200 bg-emerald-50/40 dark:bg-emerald-950/10">
+        <Card className="border-success-border bg-success-soft/40">
           <CardContent className="p-4">
             <p className="text-xs text-muted-foreground flex items-center gap-1">
               <CheckCircle2 className="h-3 w-3" /> Envoyés OK
             </p>
-            <p className="text-2xl font-semibold tabular-nums text-emerald-600">{okSent}</p>
+            <p className="text-2xl font-semibold tabular-nums text-success">{okSent}</p>
             {sentNoProof > 0 && (
-              <p className="text-[10px] text-muted-foreground mt-0.5">
+              <p className="text-xs text-muted-foreground mt-0.5">
                 dont {sentNoProof} sans preuve Resend
               </p>
             )}
@@ -343,12 +343,12 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
       </div>
 
       {/* Alerte hardcoded — éducative */}
-      <Card className="border-amber-200 bg-amber-50/40 dark:border-amber-800 dark:bg-amber-950/10">
+      <Card className="border-warning-border bg-warning-soft/40">
         <CardContent className="flex items-start gap-3 py-4">
-          <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+          <AlertTriangle className="h-5 w-5 text-warning shrink-0 mt-0.5" />
           <div className="text-sm">
-            <p className="font-medium text-amber-900 dark:text-amber-200">Lecture du tableau</p>
-            <ul className="text-xs text-amber-800 dark:text-amber-300 mt-1 space-y-0.5 list-disc pl-4">
+            <p className="font-medium text-warning">Lecture du tableau</p>
+            <ul className="text-xs text-warning mt-1 space-y-0.5 list-disc pl-4">
               <li>« Aucun appel » = aucune <code>Invoice APPEL_LOYER</code> sur la période → le cron n&apos;a pas généré (bail non éligible, géré par tiers, ou créé après le 22 du mois précédent).</li>
               <li>« Validés non envoyés » = facture en <code>VALIDEE</code>/<code>EN_ATTENTE</code> avec <code>sentAt = null</code> → à envoyer depuis <code>/facturation</code>.</li>
               <li>« Bounce » = Resend a remonté un échec de livraison → adresse incorrecte, à corriger sur la fiche locataire.</li>
@@ -390,13 +390,13 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                     (p) => p.status === "BOUNCED" || p.status === "COMPLAINED",
                   );
                   const rowClass = isMissing
-                    ? "bg-red-50/40 dark:bg-red-950/10"
+                    ? "bg-danger-soft/40"
                     : validatedNotSent
-                      ? "bg-red-50/40 dark:bg-red-950/10"
+                      ? "bg-danger-soft/40"
                       : isDraft
-                        ? "bg-amber-50/40 dark:bg-amber-950/10"
+                        ? "bg-warning-soft/40"
                         : hasBounce
-                          ? "bg-red-50/40 dark:bg-red-950/10"
+                          ? "bg-danger-soft/40"
                           : "";
                   return (
                     <tr key={r.leaseId} className={rowClass}>
@@ -405,8 +405,8 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                         <p className="text-xs text-muted-foreground leading-tight">
                           {r.societyName} · {r.lotLabel}
                         </p>
-                        <p className="text-[11px] text-muted-foreground leading-tight">
-                          {r.tenantBillingEmail ?? r.tenantEmail ?? <span className="text-red-600 font-medium">aucun email</span>}
+                        <p className="text-xs text-muted-foreground leading-tight">
+                          {r.tenantBillingEmail ?? r.tenantEmail ?? <span className="text-danger font-medium">aucun email</span>}
                         </p>
                       </td>
                       <td className="py-3 text-right tabular-nums">{formatCurrency(r.expectedRentHT)}</td>
@@ -419,23 +419,23 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                             >
                               {r.invoice.invoiceNumber ?? "Brouillon"}
                             </Link>
-                            <p className="text-[10px] text-muted-foreground">{formatCurrency(r.invoice.totalTTC)} TTC</p>
+                            <p className="text-xs text-muted-foreground">{formatCurrency(r.invoice.totalTTC)} TTC</p>
                           </div>
                         ) : (
-                          <span className="text-xs text-red-600 font-medium">Aucune</span>
+                          <span className="text-xs text-danger font-medium">Aucune</span>
                         )}
                       </td>
                       <td className="py-3">
                         {r.invoice ? (
                           <Badge
                             variant="outline"
-                            className={`text-[10px] ${
+                            className={`text-xs ${
                               r.invoice.status === "PAYEE"
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                ? "bg-success-soft text-success border-success-border"
                                 : r.invoice.status === "BROUILLON"
-                                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                                  ? "bg-warning-soft text-warning border-warning-border"
                                   : validatedNotSent
-                                    ? "bg-red-50 text-red-700 border-red-200"
+                                    ? "bg-danger-soft text-danger border-danger-border"
                                     : ""
                             }`}
                           >
@@ -449,10 +449,10 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                         {r.invoice?.sentAt ? (
                           <div className="text-xs">
                             <p>{formatDate(r.invoice.sentAt)}</p>
-                            <p className="text-[11px] text-muted-foreground">{r.invoice.sentBy ?? "—"}</p>
+                            <p className="text-xs text-muted-foreground">{r.invoice.sentBy ?? "—"}</p>
                           </div>
                         ) : (
-                          <span className="text-xs text-red-600 font-medium">Jamais envoyée</span>
+                          <span className="text-xs text-danger font-medium">Jamais envoyée</span>
                         )}
                       </td>
                       <td className="py-3">
@@ -461,15 +461,15 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                         ) : (
                           <div className="space-y-0.5">
                             {r.proofs.map((p, i) => (
-                              <div key={i} className="flex items-center gap-1 text-[11px]">
+                              <div key={i} className="flex items-center gap-1 text-xs">
                                 {p.status === "DELIVERED" ? (
-                                  <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                  <CheckCircle2 className="h-3 w-3 text-success" />
                                 ) : p.status === "BOUNCED" || p.status === "COMPLAINED" ? (
-                                  <XCircle className="h-3 w-3 text-red-600" />
+                                  <XCircle className="h-3 w-3 text-danger" />
                                 ) : (
                                   <Mail className="h-3 w-3 text-muted-foreground" />
                                 )}
-                                <span className={p.status === "BOUNCED" || p.status === "COMPLAINED" ? "text-red-600 font-medium" : ""}>
+                                <span className={p.status === "BOUNCED" || p.status === "COMPLAINED" ? "text-danger font-medium" : ""}>
                                   {p.status}
                                 </span>
                                 <span className="text-muted-foreground truncate max-w-[140px]">
@@ -482,7 +482,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                       </td>
                       <td className="py-3 text-center">
                         {r.reminders > 0 ? (
-                          <Badge variant="outline" className="text-[10px]">
+                          <Badge variant="outline" className="text-xs">
                             {r.reminders}
                           </Badge>
                         ) : (

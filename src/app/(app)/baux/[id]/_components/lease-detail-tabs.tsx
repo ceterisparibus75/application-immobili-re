@@ -640,7 +640,7 @@ export function LeaseDetailTabs({
                       <p className="text-sm font-medium truncate">{doc.fileName}</p>
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         {doc.category && (
-                          <Badge variant="outline" className="text-[10px]">
+                          <Badge variant="outline" className="text-xs">
                             {doc.category}
                           </Badge>
                         )}

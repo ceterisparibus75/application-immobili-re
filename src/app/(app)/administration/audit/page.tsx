@@ -349,11 +349,11 @@ function AuditContent() {
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
                     <TableHead className="w-8" />
-                    <TableHead className="text-[11px] uppercase tracking-wide font-semibold">Date</TableHead>
-                    <TableHead className="text-[11px] uppercase tracking-wide font-semibold">Utilisateur</TableHead>
-                    <TableHead className="text-[11px] uppercase tracking-wide font-semibold">Action</TableHead>
-                    <TableHead className="text-[11px] uppercase tracking-wide font-semibold">Entité</TableHead>
-                    <TableHead className="text-[11px] uppercase tracking-wide font-semibold">ID Entité</TableHead>
+                    <TableHead className="text-xs uppercase tracking-wide font-semibold">Date</TableHead>
+                    <TableHead className="text-xs uppercase tracking-wide font-semibold">Utilisateur</TableHead>
+                    <TableHead className="text-xs uppercase tracking-wide font-semibold">Action</TableHead>
+                    <TableHead className="text-xs uppercase tracking-wide font-semibold">Entité</TableHead>
+                    <TableHead className="text-xs uppercase tracking-wide font-semibold">ID Entité</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

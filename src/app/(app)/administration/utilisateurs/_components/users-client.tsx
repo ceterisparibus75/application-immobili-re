@@ -110,7 +110,7 @@ function ManageUser({
         <Button
           size="sm"
           variant="ghost"
-          className="h-8 w-8 p-0 text-[var(--color-status-positive)]"
+          className="h-8 w-8 p-0 text-success"
           onClick={handleChangeRole}
           disabled={isPending}
         >
@@ -153,7 +153,7 @@ function ManageUser({
       <Button
         variant="ghost"
         size="sm"
-        className="h-8 w-8 p-0 text-[var(--color-status-caution)] hover:text-[var(--color-status-caution)] hover:bg-[var(--color-status-caution-bg)]"
+        className="h-8 w-8 p-0 text-warning hover:text-warning hover:bg-warning-soft"
         onClick={handleRemove}
         disabled={isPending}
         title="Retirer de la société"

@@ -87,7 +87,7 @@ export default async function UtilisateursPage() {
               <div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all ${
-                    isOverLimit ? "bg-destructive" : isAtLimit ? "bg-[var(--color-status-caution)]" : "bg-primary"
+                    isOverLimit ? "bg-destructive" : isAtLimit ? "bg-warning" : "bg-primary"
                   }`}
                   style={{ width: maxUsers === -1 ? "10%" : `${usagePercent}%` }}
                 />
@@ -102,17 +102,17 @@ export default async function UtilisateursPage() {
 
       {/* Alerte limite atteinte */}
       {isAtLimit && (
-        <Card className="border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)]/50">
+        <Card className="border-warning-border bg-warning-soft/50">
           <CardContent className="pt-6 pb-4">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-[var(--color-status-caution)] shrink-0 mt-0.5" />
+              <AlertTriangle className="h-5 w-5 text-warning shrink-0 mt-0.5" />
               <div className="flex-1">
-                <p className="font-medium text-[var(--color-status-caution)]">
+                <p className="font-medium text-warning">
                   {isOverLimit
                     ? `Limite dépassée : ${currentCount} utilisateurs pour ${maxUsers} autorisés`
                     : `Limite atteinte : ${currentCount}/${maxUsers} utilisateurs`}
                 </p>
-                <p className="text-sm text-[var(--color-status-caution)] mt-1">
+                <p className="text-sm text-warning mt-1">
                   Passez au plan supérieur pour ajouter plus d&apos;utilisateurs.
                 </p>
               </div>

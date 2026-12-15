@@ -204,10 +204,10 @@ export default async function FacturationPage({ searchParams }: PageProps) {
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-border/60 bg-gradient-to-br from-blue-50/80 to-card dark:from-blue-950/20 dark:to-card p-5 shadow-sm">
+        <div className="rounded-xl border border-border/60 bg-gradient-to-br from-info-soft/80 to-card dark:to-card p-5 shadow-sm">
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-              <Euro className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            <div className="h-10 w-10 rounded-lg bg-info/10 flex items-center justify-center shrink-0">
+              <Euro className="h-5 w-5 text-info" />
             </div>
             <div>
               <p className="text-2xl font-bold tabular-nums">{formatCurrencyAmountFr(totalTTC)}</p>
@@ -217,14 +217,14 @@ export default async function FacturationPage({ searchParams }: PageProps) {
         </div>
         <Link
           href="/facturation?tab=relances"
-          className="rounded-xl border border-border/60 bg-gradient-to-br from-[var(--color-status-negative-bg)]/80 to-card p-5 shadow-sm transition-colors hover:bg-accent/30"
+          className="rounded-xl border border-border/60 bg-gradient-to-br from-danger-soft/80 to-card p-5 shadow-sm transition-colors hover:bg-accent/30"
         >
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-[var(--color-status-negative-bg)] flex items-center justify-center shrink-0">
-              <AlertTriangle className="h-5 w-5 text-[var(--color-status-negative)]" />
+            <div className="h-10 w-10 rounded-lg bg-danger-soft flex items-center justify-center shrink-0">
+              <AlertTriangle className="h-5 w-5 text-danger" />
             </div>
             <div>
-              <p className="text-2xl font-bold tabular-nums text-[var(--color-status-negative)]">
+              <p className="text-2xl font-bold tabular-nums text-danger">
                 {formatCurrencyAmountFr(overdueTotal)}
               </p>
               <p className="text-xs text-muted-foreground">
@@ -235,13 +235,13 @@ export default async function FacturationPage({ searchParams }: PageProps) {
         </Link>
         <Link
           href="/facturation#a-envoyer"
-          className={`rounded-xl border border-border/60 bg-gradient-to-br from-amber-50/80 to-card p-5 shadow-sm transition-colors ${
+          className={`rounded-xl border border-border/60 bg-gradient-to-br from-warning-soft/80 to-card p-5 shadow-sm transition-colors ${
             toSendKpiCount > 0 ? "hover:bg-accent/30" : "opacity-60"
-          } dark:from-amber-950/20 dark:to-card`}
+          } dark:to-card`}
         >
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
-              <Mail className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+            <div className="h-10 w-10 rounded-lg bg-warning/10 flex items-center justify-center shrink-0">
+              <Mail className="h-5 w-5 text-warning" />
             </div>
             <div>
               <p className="text-2xl font-bold tabular-nums">{toSendKpiCount}</p>
@@ -251,11 +251,11 @@ export default async function FacturationPage({ searchParams }: PageProps) {
         </Link>
         <Link
           href="/facturation?tab=brouillons"
-          className="rounded-xl border border-border/60 bg-gradient-to-br from-violet-50/80 to-card p-5 shadow-sm transition-colors hover:bg-accent/30 dark:from-violet-950/20 dark:to-card"
+          className="rounded-xl border border-border/60 bg-gradient-to-br from-highlight-soft/80 to-card p-5 shadow-sm transition-colors hover:bg-accent/30 dark:to-card"
         >
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-violet-500/10 flex items-center justify-center shrink-0">
-              <Clock className="h-5 w-5 text-violet-600 dark:text-violet-400" />
+            <div className="h-10 w-10 rounded-lg bg-highlight/10 flex items-center justify-center shrink-0">
+              <Clock className="h-5 w-5 text-highlight" />
             </div>
             <div>
               <p className="text-2xl font-bold tabular-nums">{draftsCount}</p>
@@ -268,7 +268,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
       {(draftsCount > brouillons.length || toSendCount > toSend.length) && (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+          className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <p>

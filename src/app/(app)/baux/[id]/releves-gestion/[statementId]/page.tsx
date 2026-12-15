@@ -130,13 +130,13 @@ interface StatementData {
 function VerificationIcon({ status }: { status: string }) {
   switch (status) {
     case "OK":
-      return <CheckCircle2 className="h-4 w-4 text-emerald-600" />;
+      return <CheckCircle2 className="h-4 w-4 text-success" />;
     case "INFO":
-      return <Info className="h-4 w-4 text-blue-600" />;
+      return <Info className="h-4 w-4 text-info" />;
     case "ECART":
-      return <AlertTriangle className="h-4 w-4 text-amber-600" />;
+      return <AlertTriangle className="h-4 w-4 text-warning" />;
     case "ANOMALIE":
-      return <XCircle className="h-4 w-4 text-red-600" />;
+      return <XCircle className="h-4 w-4 text-danger" />;
     default:
       return null;
   }
@@ -149,19 +149,19 @@ function VerificationBadge({ status }: { status: string }) {
   > = {
     OK: {
       label: "OK",
-      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      className: "bg-success-soft text-success border-success-border",
     },
     INFO: {
       label: "Info",
-      className: "bg-blue-50 text-blue-700 border-blue-200",
+      className: "bg-info-soft text-info border-info-border",
     },
     ECART: {
       label: "Écart",
-      className: "bg-amber-50 text-amber-700 border-amber-200",
+      className: "bg-warning-soft text-warning border-warning-border",
     },
     ANOMALIE: {
       label: "Anomalie",
-      className: "bg-red-50 text-red-700 border-red-200",
+      className: "bg-danger-soft text-danger border-danger-border",
     },
   };
 
@@ -305,13 +305,13 @@ export default async function DetailDecompteGestionPage({
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Total encaisse</p>
-              <p className="text-sm font-semibold tabular-nums text-emerald-600">
+              <p className="text-sm font-semibold tabular-nums text-success">
                 {formatCurrency(totalEncaissements)}
               </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Honoraires</p>
-              <p className="text-sm font-semibold tabular-nums text-amber-600">
+              <p className="text-sm font-semibold tabular-nums text-warning">
                 {formatCurrency(totalHonoraires)}
               </p>
             </div>
@@ -366,8 +366,8 @@ export default async function DetailDecompteGestionPage({
                         className={`text-right tabular-nums ${
                           line.ecart != null && line.ecart !== 0
                             ? line.ecart > 0
-                              ? "text-emerald-600"
-                              : "text-red-600"
+                              ? "text-success"
+                              : "text-danger"
                             : "text-muted-foreground"
                         }`}
                       >
@@ -417,8 +417,8 @@ export default async function DetailDecompteGestionPage({
                             className={
                               gap !== 0
                                 ? gap > 0
-                                  ? "text-emerald-600"
-                                  : "text-red-600"
+                                  ? "text-success"
+                                  : "text-danger"
                                 : "text-muted-foreground"
                             }
                           >
@@ -469,7 +469,7 @@ export default async function DetailDecompteGestionPage({
                         {line.label}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {line.lineType === "ENCAISSEMENT"
                             ? "Encaissement"
                             : line.lineType === "HONORAIRES"
@@ -480,8 +480,8 @@ export default async function DetailDecompteGestionPage({
                       <TableCell
                         className={`text-right pr-5 tabular-nums font-medium ${
                           line.amount >= 0
-                            ? "text-emerald-600"
-                            : "text-red-600"
+                            ? "text-success"
+                            : "text-danger"
                         }`}
                       >
                         {formatCurrency(line.amount)}
@@ -523,13 +523,13 @@ function VerificationBanner({
 }) {
   if (status === "CONFORME") {
     return (
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 flex items-center gap-3">
-        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+      <div className="rounded-lg border border-success-border bg-success-soft p-4 flex items-center gap-3">
+        <CheckCircle2 className="h-5 w-5 text-success shrink-0" />
         <div>
-          <p className="text-sm font-semibold text-emerald-800">
+          <p className="text-sm font-semibold text-success">
             Décompte conforme
           </p>
-          <p className="text-xs text-emerald-600">
+          <p className="text-xs text-success">
             Tous les montants déclarés correspondent aux données du bail.
           </p>
         </div>
@@ -539,13 +539,13 @@ function VerificationBanner({
 
   if (status === "LITIGE") {
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 flex items-center gap-3">
-        <XCircle className="h-5 w-5 text-red-600 shrink-0" />
+      <div className="rounded-lg border border-danger-border bg-danger-soft p-4 flex items-center gap-3">
+        <XCircle className="h-5 w-5 text-danger shrink-0" />
         <div>
-          <p className="text-sm font-semibold text-red-800">
+          <p className="text-sm font-semibold text-danger">
             Litige signalé
           </p>
-          <p className="text-xs text-red-600">
+          <p className="text-xs text-danger">
             Ce décompte fait l&apos;objet d&apos;un litige. Contactez l&apos;agence pour
             clarification.
           </p>
@@ -556,13 +556,13 @@ function VerificationBanner({
 
   if (overallStatus === "CONFORME") {
     return (
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 flex items-center gap-3">
-        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+      <div className="rounded-lg border border-success-border bg-success-soft p-4 flex items-center gap-3">
+        <CheckCircle2 className="h-5 w-5 text-success shrink-0" />
         <div>
-          <p className="text-sm font-semibold text-emerald-800">
+          <p className="text-sm font-semibold text-success">
             Vérification conforme
           </p>
-          <p className="text-xs text-emerald-600">
+          <p className="text-xs text-success">
             Tous les montants déclarés correspondent aux données du bail.
             Vous pouvez marquer ce décompte comme conforme.
           </p>
@@ -573,13 +573,13 @@ function VerificationBanner({
 
   if (overallStatus === "ECART") {
     return (
-      <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 flex items-center gap-3">
-        <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
+      <div className="rounded-lg border border-warning-border bg-warning-soft p-4 flex items-center gap-3">
+        <AlertTriangle className="h-5 w-5 text-warning shrink-0" />
         <div>
-          <p className="text-sm font-semibold text-amber-800">
+          <p className="text-sm font-semibold text-warning">
             Ecarts detectes
           </p>
-          <p className="text-xs text-amber-600">
+          <p className="text-xs text-warning">
             Verifiez les lignes en jaune ci-dessous. Les ecarts peuvent
             provenir d&apos;arrondis ou de differences de calcul.
           </p>
@@ -590,13 +590,13 @@ function VerificationBanner({
 
   if (overallStatus === "ANOMALIE") {
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 flex items-center gap-3">
-        <XCircle className="h-5 w-5 text-red-600 shrink-0" />
+      <div className="rounded-lg border border-danger-border bg-danger-soft p-4 flex items-center gap-3">
+        <XCircle className="h-5 w-5 text-danger shrink-0" />
         <div>
-          <p className="text-sm font-semibold text-red-800">
+          <p className="text-sm font-semibold text-danger">
             Anomalies detectees
           </p>
-          <p className="text-xs text-red-600">
+          <p className="text-xs text-danger">
             Des ecarts significatifs ont ete detectes. Verifiez
             attentivement les lignes en rouge.
           </p>

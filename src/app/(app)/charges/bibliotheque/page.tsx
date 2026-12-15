@@ -135,9 +135,9 @@ export default async function BibliothequeChargesPage() {
                             <div className="flex-1">
                               <div className="flex items-center gap-2">
                                 <p className="text-sm font-medium">{cat.name}</p>
-                                <Badge variant="outline" className="text-[10px]">{METHOD_LABELS[cat.allocationMethod]}</Badge>
+                                <Badge variant="outline" className="text-xs">{METHOD_LABELS[cat.allocationMethod]}</Badge>
                                 {cat.nature === "MIXTE" && cat.recoverableRate != null && (
-                                  <Badge variant="secondary" className="text-[10px]">{cat.recoverableRate}%</Badge>
+                                  <Badge variant="secondary" className="text-xs">{cat.recoverableRate}%</Badge>
                                 )}
                               </div>
                               {cat.description && (

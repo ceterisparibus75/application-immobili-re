@@ -1,3 +1,5 @@
+import { INVOICE_STATUS_LABELS, INVOICE_STATUS_TONES } from "@/lib/labels/invoice-status";
+import { STATUS_TONE_BADGE_CLASSES } from "@/lib/labels/status-tone";
 import { FileText } from "lucide-react";
 import { HelpPageLayout, HelpSection, HelpStep, InfoBox } from "../_components/help-page-layout";
 
@@ -86,17 +88,17 @@ export default function FacturationPage() {
           Une facture suit un parcours précis, chaque étape étant identifiable par un badge de couleur :
         </p>
         <div className="space-y-2">
-          {[
-            { status: "Brouillon", color: "bg-gray-100 text-gray-700", desc: "Facture générée automatiquement, en attente de validation" },
-            { status: "Validée", color: "bg-blue-100 text-blue-700", desc: "Facture vérifiée, prête à être envoyée" },
-            { status: "Envoyée", color: "bg-indigo-100 text-indigo-700", desc: "Facture transmise au locataire par email" },
-            { status: "En attente", color: "bg-amber-100 text-amber-700", desc: "En attente de paiement avant la date d'échéance" },
-            { status: "Payée", color: "bg-emerald-100 text-emerald-700", desc: "Paiement reçu en totalité" },
-            { status: "Partiellement payée", color: "bg-orange-100 text-orange-700", desc: "Paiement partiel reçu, solde restant dû" },
-            { status: "En retard", color: "bg-red-100 text-red-700", desc: "Date d'échéance dépassée, paiement non reçu" },
-            { status: "Relancée", color: "bg-purple-100 text-purple-700", desc: "Une ou plusieurs relances envoyées" },
-            { status: "Annulée", color: "bg-gray-100 text-gray-500", desc: "Facture annulée (avoir émis)" },
-          ].map((s) => (
+          {([
+            ["BROUILLON", "Facture générée automatiquement, en attente de validation"],
+            ["VALIDEE", "Facture vérifiée, prête à être envoyée"],
+            ["ENVOYEE", "Facture transmise au locataire par email"],
+            ["EN_ATTENTE", "En attente de paiement avant la date d'échéance"],
+            ["PAYE", "Paiement reçu en totalité"],
+            ["PARTIELLEMENT_PAYE", "Paiement partiel reçu, solde restant dû"],
+            ["EN_RETARD", "Date d'échéance dépassée, paiement non reçu"],
+            ["RELANCEE", "Une ou plusieurs relances envoyées"],
+            ["ANNULEE", "Facture annulée (avoir émis)"],
+          ] as const).map(([code, desc]) => ({ status: INVOICE_STATUS_LABELS[code], color: STATUS_TONE_BADGE_CLASSES[INVOICE_STATUS_TONES[code]], desc })).map((s) => (
             <div key={s.status} className="flex items-center gap-3">
               <span className={`text-xs font-medium px-2.5 py-0.5 rounded-full shrink-0 ${s.color}`}>{s.status}</span>
               <span className="text-sm">{s.desc}</span>

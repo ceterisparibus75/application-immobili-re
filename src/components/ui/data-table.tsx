@@ -386,7 +386,7 @@ export function DataTable<T>({
               {columns.map((col) => (
                 <TableHead
                   key={col.key}
-                  className={`text-[11px] uppercase tracking-wide font-semibold ${
+                  className={`text-xs uppercase tracking-wide font-semibold ${
                     col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : ""
                   } ${col.sortable ? "cursor-pointer select-none" : ""} ${col.className ?? ""}`}
                   onClick={col.sortable ? () => handleSort(col.key) : undefined}

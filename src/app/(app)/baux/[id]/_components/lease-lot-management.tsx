@@ -321,7 +321,7 @@ export function LeaseLotManagement({
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm font-medium">Lot {ll.number}</span>
                   {ll.isPrimary && (
-                    <Badge variant="outline" className="text-[10px] gap-1 py-0">
+                    <Badge variant="outline" className="text-xs gap-1 py-0">
                       <Crown className="h-2.5 w-2.5" /> Principal
                     </Badge>
                   )}

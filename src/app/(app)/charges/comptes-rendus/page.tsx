@@ -119,7 +119,7 @@ export default async function ComptesRendusPage() {
                               <div className="flex flex-wrap items-center gap-2">
                                 <p className="text-sm font-medium">{tenantName}</p>
                                 {presentation.hasPartialOccupancy && (
-                                  <Badge variant="outline" className="gap-1 text-[11px]">
+                                  <Badge variant="outline" className="gap-1 text-xs">
                                     <CalendarDays className="h-3 w-3" />
                                     Prorata {presentation.prorataDays ?? "—"} j
                                   </Badge>
@@ -142,7 +142,7 @@ export default async function ComptesRendusPage() {
                                     className={
                                       report.balance >= 0
                                         ? "text-destructive"
-                                        : "text-[var(--color-status-positive)]"
+                                        : "text-success"
                                     }
                                   >
                                     {report.balance >= 0 ? "+" : ""}

@@ -286,14 +286,14 @@ export function RelancesOverdue({
                   </Link>
                   <Badge
                     variant="destructive"
-                    className="text-[10px] shrink-0"
+                    className="text-xs shrink-0"
                   >
                     J+{daysLate}
                   </Badge>
                   {!hasEmail && (
                     <Badge
                       variant="outline"
-                      className="text-[10px] shrink-0 gap-1 text-amber-600 border-amber-300"
+                      className="text-xs shrink-0 gap-1 text-warning border-warning-border"
                     >
                       <MailX className="h-2.5 w-2.5" />
                       Pas d&apos;email
@@ -306,10 +306,10 @@ export function RelancesOverdue({
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 <div className="text-right">
-                  <p className="text-sm font-semibold text-[var(--color-status-negative)] tabular-nums">
+                  <p className="text-sm font-semibold text-danger tabular-nums">
                     {fmt(remaining)}
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Éch.{" "}
                     {new Date(inv.dueDate).toLocaleDateString("fr-FR")}
                   </p>

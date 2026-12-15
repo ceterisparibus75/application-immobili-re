@@ -87,7 +87,7 @@ export function SupplierInvoicesFilters({ currentSearch, currentStatus }: Props)
             className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors border ${
               (currentStatus ?? "") === s.value
                 ? "bg-[var(--color-brand-deep)] text-white border-[var(--color-brand-deep)]"
-                : "bg-white text-muted-foreground border-border hover:border-[var(--color-brand-blue)] hover:text-[var(--color-brand-deep)]"
+                : "bg-card text-muted-foreground border-border hover:border-[var(--color-brand-blue)] hover:text-[var(--color-brand-deep)]"
             }`}
           >
             {s.label}
