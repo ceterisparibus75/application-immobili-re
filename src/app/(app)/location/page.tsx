@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
+import { countUnpaidInvoices } from "@/lib/invoice-unpaid-queries";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { getLocationGuidance } from "@/lib/module-guidance";
@@ -36,7 +37,9 @@ export default async function LocationPage() {
   const [activeLeases, activeTenants, lateInvoices, openTickets, rentLeases, futureRevisions] = await Promise.all([
     prisma.lease.count({ where: { societyId, status: "EN_COURS" } }),
     prisma.tenant.count({ where: { societyId, isActive: true } }),
-    prisma.invoice.count({ where: { societyId, status: { in: ["EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE"] } } }),
+    // Factures en retard = impayées échues, règle unique (src/lib/invoice-unpaid.ts) — l'ancien
+    // comptage incluait les avoirs et ignorait les factures validées/envoyées échues.
+    countUnpaidInvoices({ societyId, overdueAt: new Date() }),
     prisma.ticket.count({ where: { societyId, status: { in: ["OUVERT", "EN_COURS", "EN_ATTENTE"] } } }),
     prisma.lease.findMany({
       where: { societyId, status: "EN_COURS" },

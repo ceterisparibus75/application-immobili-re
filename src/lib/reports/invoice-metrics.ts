@@ -1,3 +1,6 @@
+import { invoiceOutstanding, type OutstandingCreditNote } from "@/lib/invoice-outstanding";
+import { UNPAID_INVOICE_STATUSES } from "@/lib/invoice-unpaid";
+
 export const REPORT_REVENUE_INVOICE_TYPES = [
   "APPEL_LOYER",
   "REGULARISATION_CHARGES",
@@ -15,21 +18,16 @@ export const REPORT_ACTIVE_INVOICE_STATUSES = [
   "PAYE",
 ] as const;
 
-export const REPORT_OUTSTANDING_INVOICE_STATUSES = [
-  "VALIDEE",
-  "ENVOYEE",
-  "EN_ATTENTE",
-  "EN_RETARD",
-  "PARTIELLEMENT_PAYE",
-  "RELANCEE",
-  "LITIGIEUX",
-] as const;
+/** Statuts d'une facture non soldée : règle unique `UNPAID_INVOICE_STATUSES` (src/lib/invoice-unpaid.ts). */
+export const REPORT_OUTSTANDING_INVOICE_STATUSES = UNPAID_INVOICE_STATUSES;
 
 export type ReportInvoiceWithPayments = {
   totalTTC: number;
   isThirdPartyManaged?: boolean | null;
   expectedNetAmount?: number | null;
   payments?: Array<{ amount: number | null; paidAt?: Date | string | null }> | null;
+  /** Avoirs rattachés : déduits du reste dû quand ils sont chargés (règle unique). */
+  creditNotes?: OutstandingCreditNote[] | null;
 };
 
 export function roundCurrency(amount: number): number {
@@ -53,9 +51,7 @@ export function getPaidAmountInPeriod(invoice: ReportInvoiceWithPayments, from: 
   );
 }
 
+/** Reste dû : délègue à la règle unique `invoiceOutstanding` (paiements, net de gestion de tiers, avoirs). */
 export function getOutstandingAmount(invoice: ReportInvoiceWithPayments): number {
-  const targetAmount = invoice.isThirdPartyManaged && typeof invoice.expectedNetAmount === "number"
-    ? invoice.expectedNetAmount
-    : invoice.totalTTC;
-  return Math.max(0, roundCurrency(targetAmount - getPaidAmount(invoice)));
+  return invoiceOutstanding(invoice);
 }

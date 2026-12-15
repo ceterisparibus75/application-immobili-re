@@ -787,10 +787,10 @@ describe("getOwnerAnalytics — branches manquantes", () => {
         { societyId: "soc-1", lender: "CA", amount: 50000, purchaseValue: null, amortizationLines: [{ remainingBalance: 40000, totalPayment: 400 }] },
       ] as never);
     prismaMock.invoice.findMany.mockResolvedValue([
-      { dueDate: past25Days, totalTTC: 100 },   // < 30 days
-      { dueDate: past35Days, totalTTC: 200 },   // 30-60 days
-      { dueDate: past65Days, totalTTC: 300 },   // 60-90 days
-      { dueDate: past95Days, totalTTC: 400 },   // > 90 days
+      { dueDate: past25Days, totalTTC: 100, invoiceType: "APPEL_LOYER", status: "EN_RETARD" },   // < 30 days
+      { dueDate: past35Days, totalTTC: 200, invoiceType: "APPEL_LOYER", status: "EN_RETARD" },   // 30-60 days
+      { dueDate: past65Days, totalTTC: 300, invoiceType: "APPEL_LOYER", status: "EN_RETARD" },   // 60-90 days
+      { dueDate: past95Days, totalTTC: 400, invoiceType: "APPEL_LOYER", status: "EN_RETARD" },   // > 90 days
     ] as never);
     prismaMock.lease.findMany
       .mockResolvedValueOnce([

@@ -7,7 +7,7 @@ import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
-import { invoiceOutstanding } from "@/lib/invoice-outstanding";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import {
   annualizeRent,
   calculateHhi,
@@ -115,20 +115,11 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     where: { societyId: { in: societyIds } },
     select: { name: true, lots: { select: { status: true } } },
   });
+  // Impayés échus : règle unique (src/lib/invoice-unpaid.ts) — tous les statuts émis non
+  // soldés (dont RELANCEE, LITIGIEUX, VALIDEE/ENVOYEE échues), reste dû net des avoirs.
   const overdueInvoicesPromise = prisma.invoice.findMany({
-    where: {
-      societyId: { in: societyIds },
-      invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-      OR: [
-        { status: "EN_RETARD" },
-        { status: "EN_ATTENTE", dueDate: { lt: now } },
-        { status: "PARTIELLEMENT_PAYE", dueDate: { lt: now } },
-      ],
-    },
-    select: {
-      totalTTC: true, dueDate: true, isThirdPartyManaged: true, expectedNetAmount: true,
-      payments: { select: { amount: true } },
-    },
+    where: unpaidInvoiceWhere({ societyId: societyIds, overdueAt: now }),
+    select: { ...INVOICE_REMAINING_DUE_SELECT, invoiceType: true, status: true, dueDate: true },
   });
   const buildingsForPatrimonyPromise = prisma.building.findMany({
     where: { societyId: { in: societyIds } },
@@ -232,7 +223,6 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     prisma.lease.count({ where: { societyId: { in: societyIds }, status: "EN_COURS" } }),
     prisma.diagnostic.count({ where: { building: { societyId: { in: societyIds } }, expiresAt: { lte: in90Days, gte: now } } }),
     prisma.maintenance.count({ where: { building: { societyId: { in: societyIds } }, completedAt: null } }),
-    prisma.invoice.count({ where: { societyId: { in: societyIds }, invoiceType: { notIn: ["AVOIR", "QUITTANCE"] }, status: { in: ["EN_RETARD", "EN_ATTENTE", "PARTIELLEMENT_PAYE"] }, dueDate: { lt: now } } }),
   ]);
   const managementFeesAggPromise = prisma.invoice.aggregate({
     where: {
@@ -258,7 +248,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     rawMonthly,
     [currentMonthAgg, prevMonthAgg],
     buildingsRaw,
-    overdueInvoices,
+    overdueInvoiceCandidates,
     [buildingsForPatrimony, latestValuations],
     topTenantsRaw,
     riskLeases,
@@ -268,7 +258,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     activeLeasesForRent,
     recoverableChargesAgg,
     activeLoansForDebt,
-    [totalBuildings, totalTenants, activeLeaseCount, expiringDiagnosticCount, openMaintenanceCount, unpaidInvoiceCount],
+    [totalBuildings, totalTenants, activeLeaseCount, expiringDiagnosticCount, openMaintenanceCount],
     managementFeesAgg,
     pendingRevisionCount,
     activeUnmanagedLeasesForIssue,
@@ -330,7 +320,11 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   const occupiedLots = buildingOccupancy.reduce((s, b) => s + b.occupied, 0);
   const occupancyRate = totalLots > 0 ? Math.round((occupiedLots / totalLots) * 100) : 0;
 
-  // 4. Impayés par ancienneté
+  // 4. Impayés par ancienneté (reste dû > 0,01 € selon la règle unique)
+  const overdueInvoices = overdueInvoiceCandidates
+    .map((inv) => ({ dueDate: inv.dueDate, remaining: invoiceRemainingDue(inv) }))
+    .filter((inv) => inv.remaining > UNPAID_EPSILON);
+  const unpaidInvoiceCount = overdueInvoices.length;
   const ageBuckets = [
     { label: "< 30 j", min: 0, max: 30 },
     { label: "30-60 j", min: 30, max: 60 },
@@ -342,9 +336,9 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
       const days = Math.floor((now.getTime() - new Date(inv.dueDate).getTime()) / 86400000);
       return days >= min && days < max;
     });
-    return { label, count: bucket.length, amount: bucket.reduce((s, i) => s + invoiceOutstanding(i), 0) };
+    return { label, count: bucket.length, amount: Math.round(bucket.reduce((s, i) => s + i.remaining, 0) * 100) / 100 };
   });
-  const totalOverdueAmount = Math.round(overdueInvoices.reduce((s, i) => s + invoiceOutstanding(i), 0) * 100) / 100;
+  const totalOverdueAmount = Math.round(overdueInvoices.reduce((s, i) => s + i.remaining, 0) * 100) / 100;
 
   // 5. Évolution patrimoine (cumul par date d'acquisition)
   const valuationMap = new Map<string, number>();

@@ -91,6 +91,38 @@ describe("GET /api/cron/invoice-reminder", () => {
     expect(prismaMock.reminder.create).toHaveBeenCalledOnce();
   });
 
+  it("ne relance pas une facture déjà couverte par un avoir émis non lettré", async () => {
+    prismaMock.invoice.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      {
+        id: "inv-2",
+        societyId: "soc-1",
+        tenantId: "ten-1",
+        dueDate: new Date("2026-04-10T00:00:00.000Z"),
+        totalTTC: 1000,
+        totalHT: 900,
+        payments: [{ amount: 400 }],
+        creditNotes: [{ totalTTC: -600, status: "VALIDEE", invoiceType: "AVOIR" }],
+        lease: { id: "lease-1", societyId: "soc-1" },
+        tenant: { id: "ten-1", email: "tenant@test.com" },
+      },
+    ] as never);
+    prismaMock.reminderScenario.findFirst.mockResolvedValue({
+      id: "scenario-1",
+      steps: [{ level: 1, daysAfterDue: 7, requiresValidation: false, channel: "EMAIL", subject: "Relance", bodyTemplate: "x" }],
+    } as never);
+    prismaMock.reminder.findMany.mockResolvedValue([]);
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/invoice-reminder", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+    expect(body.remindersCreated).toBe(0);
+    expect(prismaMock.reminder.create).not.toHaveBeenCalled();
+  });
+
   it("saute la relance si le scénario exige une validation manuelle", async () => {
     prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.invoice.findMany.mockResolvedValue([

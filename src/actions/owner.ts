@@ -10,7 +10,7 @@ import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
-import { invoiceOutstanding } from "@/lib/invoice-outstanding";
+import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 
 export type OwnerSocietySummary = {
   id: string;
@@ -198,18 +198,10 @@ const _fetchOwnerAnalyticsData = unstable_cache(
           },
         },
       }),
+      // Impayés échus : règle unique (src/lib/invoice-unpaid.ts).
       prisma.invoice.findMany({
-        where: {
-          societyId: { in: ids },
-          invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
-          status: { in: ["EN_ATTENTE", "PARTIELLEMENT_PAYE", "EN_RETARD"] },
-          dueDate: { lt: now },
-        },
-        select: {
-          societyId: true, dueDate: true, totalTTC: true,
-          isThirdPartyManaged: true, expectedNetAmount: true,
-          payments: { select: { amount: true } },
-        },
+        where: unpaidInvoiceWhere({ societyId: ids, overdueAt: now }),
+        select: { ...INVOICE_REMAINING_DUE_SELECT, societyId: true, dueDate: true, invoiceType: true, status: true },
       }),
       prisma.lease.findMany({
         where: {
@@ -283,7 +275,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     const revMap = new Map(monthRevAgg.map((r) => [r.societyId, r._sum.totalTTC ?? 0]));
     const overdueMap = new Map<string, number>();
     for (const inv of allOverdue) {
-      overdueMap.set(inv.societyId, (overdueMap.get(inv.societyId) ?? 0) + invoiceOutstanding(inv));
+      overdueMap.set(inv.societyId, (overdueMap.get(inv.societyId) ?? 0) + invoiceRemainingDue(inv));
     }
     const rentMap = new Map<string, number>();
     for (const l of rentLeases) {
@@ -335,7 +327,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     const buckets = { lt30: 0, lt60: 0, lt90: 0, gt90: 0 };
     for (const inv of allOverdue) {
       const days = Math.floor((now.getTime() - new Date(inv.dueDate).getTime()) / (1000 * 60 * 60 * 24));
-      const amt = invoiceOutstanding(inv);
+      const amt = invoiceRemainingDue(inv);
       if (days < 30) buckets.lt30 += amt;
       else if (days < 60) buckets.lt60 += amt;
       else if (days < 90) buckets.lt90 += amt;
