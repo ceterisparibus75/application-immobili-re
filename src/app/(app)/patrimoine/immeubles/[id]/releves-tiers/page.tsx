@@ -1,4 +1,5 @@
 import { getFullSession } from "@/lib/auth-session";
+import { StatementStatusBadge } from "@/components/ui/status-badge";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
@@ -23,36 +24,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import type { StatementStatus } from "@/generated/prisma/client";
 
 const TYPE_LABELS: Record<string, string> = {
   APPEL_FONDS: "Appel de fonds",
   DECOMPTE_CHARGES: "Décompte annuel",
-};
-
-const STATUS_LABELS: Record<StatementStatus, string> = {
-  BROUILLON: "Brouillon",
-  VALIDE: "Valide",
-  PAYE: "Paye",
-  PARTIELLEMENT_PAYE: "Partiellement paye",
-  REGULARISE: "Regularise",
-  VERIFIE: "Vérifié",
-  CONFORME: "Conforme",
-  LITIGE: "Litige",
-};
-
-const STATUS_VARIANTS: Record<
-  StatementStatus,
-  "secondary" | "default" | "success" | "warning" | "destructive" | "outline"
-> = {
-  BROUILLON: "secondary",
-  VALIDE: "default",
-  PAYE: "success",
-  PARTIELLEMENT_PAYE: "warning",
-  REGULARISE: "outline",
-  VERIFIE: "default",
-  CONFORME: "success",
-  LITIGE: "destructive",
 };
 
 export default async function RelevesTiersPage({
@@ -206,12 +181,7 @@ export default async function RelevesTiersPage({
                       </Link>
                     </TableCell>
                     <TableCell className="text-center">
-                      <Badge
-                        variant={STATUS_VARIANTS[statement.status]}
-                        className="text-xs"
-                      >
-                        {STATUS_LABELS[statement.status] ?? statement.status}
-                      </Badge>
+                      <StatementStatusBadge status={statement.status} className="text-xs" />
                     </TableCell>
                     <TableCell>
                       <Link

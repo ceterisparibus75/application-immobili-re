@@ -9,7 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { LoanStatusBadge } from "@/components/ui/status-badge";
 import { Plus, Landmark, TrendingDown, CheckCircle, CalendarCheck, Clock } from "lucide-react";
 import Link from "next/link";
 import { buildLenderMapping } from "@/lib/utils";
@@ -21,12 +21,6 @@ import { requirePageSocietyAccess } from "@/lib/active-society";
 
 
 export const metadata = { title: "Emprunts" };
-
-const STATUS_LABELS: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
-  EN_COURS: { label: "En cours", variant: "default" },
-  TERMINE: { label: "Terminé", variant: "secondary" },
-  REMBOURSE_ANTICIPE: { label: "Remboursé par anticipation", variant: "outline" },
-};
 
 const TYPE_LABELS: Record<string, string> = {
   AMORTISSABLE: "Amortissable",
@@ -229,7 +223,6 @@ export default async function EmpruntsPage() {
                           const remaining = isCC ? (loan.currentBalance ?? 0) : (last?.remainingBalance ?? loan.amount);
                           const paid = isCC ? (loan.amount - remaining) : (loan.amount - remaining);
                           const progress = loan.amount > 0 ? Math.max(0, (paid / loan.amount) * 100) : 0;
-                          const statusInfo = STATUS_LABELS[loan.status];
                           const currentPeriod = last?.period ?? 0;
                           const remainingMonths = loan.durationMonths - currentPeriod;
                           const remainingYears = Math.floor(remainingMonths / 12);
@@ -284,9 +277,7 @@ export default async function EmpruntsPage() {
                                 )}
                               </td>
                               <td className="py-3 px-4 text-center">
-                                <Badge variant={statusInfo?.variant ?? "outline"} className="shrink-0">
-                                  {statusInfo?.label ?? loan.status}
-                                </Badge>
+                                <LoanStatusBadge status={loan.status} className="shrink-0" />
                               </td>
                             </tr>
                           );

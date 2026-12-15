@@ -4,6 +4,7 @@ import { getTickets } from "@/actions/ticket";
 export const metadata: Metadata = { title: "Tickets locataires" };
 
 import { Badge } from "@/components/ui/badge";
+import { TicketPriorityBadge, TicketStatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -15,36 +16,6 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { TenantEntityType } from "@/generated/prisma/client";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const STATUS_LABELS: Record<string, string> = {
-  OUVERT: "Ouvert",
-  EN_COURS: "En cours",
-  EN_ATTENTE: "En attente",
-  RESOLU: "Résolu",
-  FERME: "Ferme",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "secondary" | "destructive" | "outline" | "warning"> = {
-  OUVERT: "destructive",
-  EN_COURS: "default",
-  EN_ATTENTE: "secondary",
-  RESOLU: "outline",
-  FERME: "secondary",
-};
-
-const PRIORITY_LABELS: Record<string, string> = {
-  BASSE: "Basse",
-  NORMALE: "Normale",
-  HAUTE: "Haute",
-  URGENTE: "Urgente",
-};
-
-const PRIORITY_VARIANTS: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  BASSE: "outline",
-  NORMALE: "secondary",
-  HAUTE: "default",
-  URGENTE: "destructive",
-};
 
 const CATEGORY_LABELS: Record<string, string> = {
   MAINTENANCE: "Maintenance",
@@ -127,12 +98,8 @@ export default async function TicketsPage() {
                         <span className="text-xs font-mono text-muted-foreground">
                           {ticket.ticketNumber}
                         </span>
-                        <Badge variant={STATUS_VARIANTS[ticket.status] ?? "default"} className="text-xs">
-                          {STATUS_LABELS[ticket.status] ?? ticket.status}
-                        </Badge>
-                        <Badge variant={PRIORITY_VARIANTS[ticket.priority] ?? "secondary"} className="text-xs">
-                          {PRIORITY_LABELS[ticket.priority] ?? ticket.priority}
-                        </Badge>
+                        <TicketStatusBadge status={ticket.status} className="text-xs" />
+                        <TicketPriorityBadge status={ticket.priority} className="text-xs" />
                         <Badge variant="outline" className="text-xs">
                           {CATEGORY_LABELS[ticket.category] ?? ticket.category}
                         </Badge>
