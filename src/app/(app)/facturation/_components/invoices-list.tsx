@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +30,7 @@ import { toast } from "sonner";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { InvoiceStatus, InvoiceType, TenantEntityType } from "@/generated/prisma/client";
 import { INVOICE_STATUS_LABELS, INVOICE_STATUS_VARIANTS } from "@/lib/labels/invoice-status";
+import { INVOICE_TYPE_LABELS } from "@/lib/lists/invoice-list";
 
 type InvoiceItem = {
   id: string;
@@ -58,14 +59,7 @@ type InvoiceItem = {
 
 type DeliveryStatus = { status: string | null; label: string | null };
 
-const TYPE_LABELS: Record<InvoiceType, string> = {
-  APPEL_LOYER: "Appel loyer",
-  QUITTANCE: "Quittance",
-  REGULARISATION_CHARGES: "Régul. charges",
-  DEPOT_DE_GARANTIE: "Dépôt garantie",
-  REFACTURATION: "Refacturation",
-  AVOIR: "Avoir",
-};
+const TYPE_LABELS: Record<InvoiceType, string> = INVOICE_TYPE_LABELS;
 
 const DELIVERY_LABELS: Record<string, string> = {
   delivered: "Transmis",
@@ -247,6 +241,19 @@ type InvoicesListProps = {
   enableBulkDownload?: boolean;
   /** Société active : active l'émission d'avoirs par lot sur la sélection (registre des factures). */
   creditNoteSocietyId?: string;
+  /**
+   * Mode serveur (registres paginés) : `invoices` est la page déjà filtrée,
+   * triée et paginée en base ; les filtres locaux sont remplacés par la barre
+   * `toolbar` (paramètres d'URL) et la pagination `pagination`.
+   */
+  server?: {
+    toolbar: ReactNode;
+    pagination: ReactNode;
+    total: number;
+    totalTTC: number;
+    resetHref: string;
+    hasFilters: boolean;
+  };
 };
 
 export function InvoicesList({
@@ -258,6 +265,7 @@ export function InvoicesList({
   enableBulkSend = false,
   enableBulkDownload = false,
   creditNoteSocietyId,
+  server,
 }: InvoicesListProps) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -338,6 +346,7 @@ export function InvoicesList({
   );
 
   const visibleInvoices = useMemo(() => {
+    if (server) return invoices;
     const normalizedQuery = query.trim().toLocaleLowerCase("fr-FR");
     const { from: periodFrom, to: periodTo } = periodRange;
 
@@ -362,9 +371,11 @@ export function InvoicesList({
 
       return haystack.includes(normalizedQuery);
     });
-  }, [buildingFilter, invoices, periodRange, query, statusFilter, typeFilter]);
+  }, [buildingFilter, invoices, periodRange, query, server, statusFilter, typeFilter]);
 
   const sortedInvoices = useMemo(() => {
+    // Mode serveur : l'ordre choisi (tri d'URL) est déjà appliqué en base.
+    if (server) return visibleInvoices;
     const statusRank: Partial<Record<InvoiceStatus, number>> = {
       EN_RETARD: 0,
       LITIGIEUX: 1,
@@ -385,7 +396,7 @@ export function InvoicesList({
       if (rankA !== rankB) return rankA - rankB;
       return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
     });
-  }, [visibleInvoices]);
+  }, [server, visibleInvoices]);
 
   const visibleSendableIds = useMemo(
     () => visibleInvoices.filter(canSendInvoice).map((invoice) => invoice.id),
@@ -625,7 +636,16 @@ export function InvoicesList({
             <div>
               <CardTitle className="text-base">{title}</CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
-                {visibleInvoices.length} {visibleInvoices.length > 1 ? itemLabelPlural : itemLabel} affichée{visibleInvoices.length > 1 ? "s" : ""} sur {invoices.length}
+                {server ? (
+                  <>
+                    {server.total.toLocaleString("fr-FR")} {server.total > 1 ? itemLabelPlural : itemLabel}
+                    {server.hasFilters ? " correspondant aux critères" : ""} · {formatCurrency(server.totalTTC)} TTC
+                  </>
+                ) : (
+                  <>
+                    {visibleInvoices.length} {visibleInvoices.length > 1 ? itemLabelPlural : itemLabel} affichée{visibleInvoices.length > 1 ? "s" : ""} sur {invoices.length}
+                  </>
+                )}
               </p>
             </div>
             {enableBulkSend && (
@@ -650,6 +670,8 @@ export function InvoicesList({
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          {server ? server.toolbar : (
+          <>
           <div className="grid gap-2 xl:grid-cols-[minmax(14rem,1fr)_10rem_10rem_12rem_12rem_auto]">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -718,6 +740,8 @@ export function InvoicesList({
               Filtrage sur la date d&apos;échéance des factures ({PERIOD_OPTIONS.find((p) => p.value === periodPreset)?.label.toLowerCase()}).
             </p>
           )}
+          </>
+          )}
 
           {enableSelection && (
             <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2">
@@ -729,7 +753,11 @@ export function InvoicesList({
                 aria-label={`Sélectionner les ${itemLabelPlural} affichées`}
               />
               <label htmlFor="select-visible-invoices" className="cursor-pointer select-none text-sm">
-                {enableBulkSend ? "Sélectionner les factures envoyables" : `Sélectionner les ${itemLabelPlural}`}
+                {enableBulkSend
+                  ? "Sélectionner les factures envoyables"
+                  : server
+                    ? `Sélectionner les ${itemLabelPlural} de cette page`
+                    : `Sélectionner les ${itemLabelPlural}`}
               </label>
               <span className="text-xs text-muted-foreground">
                 {visibleSelectableIds.length} disponible{visibleSelectableIds.length > 1 ? "s" : ""}
@@ -780,10 +808,21 @@ export function InvoicesList({
                 Modifiez la recherche ou les filtres pour retrouver vos factures.
               </p>
             </div>
-            <Button variant="outline" onClick={resetFilters}>
-              <FilterX className="size-4" />
-              Réinitialiser les filtres
-            </Button>
+            {server ? (
+              server.hasFilters && (
+                <Button variant="outline" asChild>
+                  <Link href={server.resetHref}>
+                    <FilterX className="size-4" />
+                    Réinitialiser les filtres
+                  </Link>
+                </Button>
+              )
+            ) : (
+              <Button variant="outline" onClick={resetFilters}>
+                <FilterX className="size-4" />
+                Réinitialiser les filtres
+              </Button>
+            )}
           </CardContent>
         </Card>
       ) : (
@@ -793,7 +832,9 @@ export function InvoicesList({
               <FileText className="size-4 text-muted-foreground" />
               {listTitle ?? `Registre des ${itemLabelPlural}`}
               <Badge variant="outline" className="ml-auto">
-                {sortedInvoices.length} {sortedInvoices.length > 1 ? itemLabelPlural : itemLabel}
+                {server
+                  ? `${sortedInvoices.length} sur ${server.total.toLocaleString("fr-FR")}`
+                  : `${sortedInvoices.length} ${sortedInvoices.length > 1 ? itemLabelPlural : itemLabel}`}
               </Badge>
             </CardTitle>
           </CardHeader>
@@ -872,6 +913,7 @@ export function InvoicesList({
           </CardContent>
         </Card>
       )}
+      {server?.pagination}
     </div>
   );
 }

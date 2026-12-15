@@ -1,22 +1,19 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
-import { DataTable, type DataTableColumn, type FilterOption } from "@/components/ui/data-table";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import {
+  ListSearch,
+  ListSelectFilter,
+  ListSortSelect,
+  ListToolbar,
+  useListHref,
+  type ListSelectOption,
+} from "@/components/lists/list-toolbar";
+import { TENANT_SORT_OPTIONS } from "@/lib/lists/tenant-list";
 import { AlertTriangle, Building2, CheckCircle2, ClipboardCheck, User } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
-
-export type TenantViewSort =
-  | "alpha"
-  | "entry-desc"
-  | "entry-asc"
-  | "building"
-  | "balance-desc"
-  | "rent-desc"
-  | "risk"
-  | "dossier"
-  | "last-login-desc";
 
 export type TenantGroupBy = "none" | "building" | "risk" | "dossier" | "insurance";
 
@@ -61,25 +58,10 @@ interface Props {
   total: number;
   page: number;
   pageSize: number;
-  sortBy?: string;
-  sortOrder?: "asc" | "desc";
-  search?: string;
-  activeFilters?: Record<string, string>;
-  viewSort?: TenantViewSort;
+  /** Paramètres d'URL courants (recherche, filtres, tri, page). */
+  current: Record<string, string>;
   groupBy?: TenantGroupBy;
 }
-
-const SORT_OPTIONS: { value: TenantViewSort; label: string }[] = [
-  { value: "alpha", label: "Alphabétique" },
-  { value: "entry-desc", label: "Date d'entrée récente" },
-  { value: "entry-asc", label: "Date d'entrée ancienne" },
-  { value: "building", label: "Immeuble" },
-  { value: "balance-desc", label: "Solde décroissant" },
-  { value: "rent-desc", label: "Loyer décroissant" },
-  { value: "risk", label: "Risque" },
-  { value: "dossier", label: "Dossier incomplet" },
-  { value: "last-login-desc", label: "Dernière connexion" },
-];
 
 const GROUP_OPTIONS: { value: TenantGroupBy; label: string }[] = [
   { value: "none", label: "Aucun" },
@@ -103,12 +85,6 @@ const DOSSIER_ORDER: Record<TenantRow["dossier"]["status"], number> = {
 
 function compareText(a?: string | null, b?: string | null) {
   return (a ?? "").localeCompare(b ?? "", "fr", { sensitivity: "base" });
-}
-
-function compareDate(a?: string | null, b?: string | null) {
-  const left = a ? new Date(a).getTime() : 0;
-  const right = b ? new Date(b).getTime() : 0;
-  return left - right;
 }
 
 function portalStatus(row: TenantRow): {
@@ -138,33 +114,13 @@ function portalStatus(row: TenantRow): {
   return { label: "Accès actif", detail: `Dernière connexion ${row.portal.lastLoginAtLabel}`, variant: "success" };
 }
 
-function sortTenants(tenants: TenantRow[], viewSort: TenantViewSort, groupBy: TenantGroupBy) {
-  return [...tenants].sort((a, b) => {
-    const groupCompare = groupBy === "none" ? 0 : compareGroup(a, b, groupBy);
-    if (groupCompare !== 0) return groupCompare;
-
-    switch (viewSort) {
-      case "entry-desc":
-        return compareDate(b.entryDate, a.entryDate) || compareText(a.name, b.name);
-      case "entry-asc":
-        return compareDate(a.entryDate, b.entryDate) || compareText(a.name, b.name);
-      case "building":
-        return compareText(a.buildingName, b.buildingName) || compareText(a.name, b.name);
-      case "balance-desc":
-        return b.balance - a.balance || compareText(a.name, b.name);
-      case "rent-desc":
-        return b.totalRent - a.totalRent || compareText(a.name, b.name);
-      case "risk":
-        return RISK_ORDER[a.riskVariant] - RISK_ORDER[b.riskVariant] || compareText(a.name, b.name);
-      case "dossier":
-        return DOSSIER_ORDER[a.dossier.status] - DOSSIER_ORDER[b.dossier.status] || compareText(a.name, b.name);
-      case "last-login-desc":
-        return compareDate(b.portal?.lastLoginAt, a.portal?.lastLoginAt) || compareText(a.name, b.name);
-      case "alpha":
-      default:
-        return compareText(a.name, b.name);
-    }
-  });
+/**
+ * L'ordre vient du serveur (tri d'URL appliqué en base, toutes pages) ; seul
+ * le regroupement d'affichage réordonne la page, de façon stable.
+ */
+function sortTenants(tenants: TenantRow[], groupBy: TenantGroupBy) {
+  if (groupBy === "none") return tenants;
+  return [...tenants].sort((a, b) => compareGroup(a, b, groupBy));
 }
 
 function compareGroup(a: TenantRow, b: TenantRow, groupBy: TenantGroupBy) {
@@ -329,9 +285,10 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
   ];
 }
 
-const FILTERS: FilterOption[] = [
+const FILTERS: { key: string; label: string; allLabel: string; options: ListSelectOption[] }[] = [
   {
-    key: "status",
+    key: "statut",
+    allLabel: "Tous les statuts",
     label: "Statut",
     options: [
       { value: "active", label: "Actifs" },
@@ -341,6 +298,7 @@ const FILTERS: FilterOption[] = [
   {
     key: "dossier",
     label: "Dossier",
+    allLabel: "Tous les dossiers",
     options: [
       { value: "complete", label: "Complets" },
       { value: "missing", label: "À compléter" },
@@ -348,16 +306,18 @@ const FILTERS: FilterOption[] = [
     ],
   },
   {
-    key: "entityType",
+    key: "type",
     label: "Type",
+    allLabel: "Tous les types",
     options: [
       { value: "PERSONNE_PHYSIQUE", label: "Particulier" },
       { value: "PERSONNE_MORALE", label: "Société" },
     ],
   },
   {
-    key: "portal",
+    key: "portail",
     label: "Portail",
+    allLabel: "Tous les accès",
     options: [
       { value: "active", label: "Accès activé" },
       { value: "no_access", label: "Sans accès" },
@@ -375,57 +335,33 @@ export function TenantsDataTable({
   total,
   page,
   pageSize,
-  sortBy,
-  sortOrder,
-  search,
-  activeFilters,
-  viewSort = "alpha",
+  current,
   groupBy = "none",
 }: Props) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
   const columns = useMemo(() => buildColumns(groupBy), [groupBy]);
-  const sortedTenants = useMemo(() => sortTenants(tenants, viewSort, groupBy), [tenants, viewSort, groupBy]);
-
-  function updateViewParam(key: "viewSort" | "groupBy", value: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    if ((key === "viewSort" && value === "alpha") || (key === "groupBy" && value === "none")) {
-      params.delete(key);
-    } else {
-      params.set(key, value);
-    }
-    params.set("page", "1");
-    router.push(`${pathname}?${params.toString()}`, { scroll: false });
-  }
+  const sortedTenants = useMemo(() => sortTenants(tenants, groupBy), [tenants, groupBy]);
+  const { navigate } = useListHref(current);
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Présentation
-        </span>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Trier par</span>
-          <select
-            value={viewSort}
-            onChange={(e) => updateViewParam("viewSort", e.target.value)}
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            {SORT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Regrouper par</span>
+      <ListToolbar current={current} viewKeys={["groupBy"]} label="Rechercher et filtrer les locataires">
+        <ListSearch label="Rechercher un locataire" placeholder="Nom, raison sociale, email…" />
+        {FILTERS.map((filter) => (
+          <ListSelectFilter
+            key={filter.key}
+            paramKey={filter.key}
+            label={filter.label}
+            allLabel={filter.allLabel}
+            options={filter.options}
+          />
+        ))}
+        <ListSortSelect options={[...TENANT_SORT_OPTIONS]} defaultSort="nom" defaultOrder="asc" />
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          Regrouper la page par
           <select
             value={groupBy}
-            onChange={(e) => updateViewParam("groupBy", e.target.value)}
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            onChange={(e) => navigate({ groupBy: e.target.value === "none" ? null : e.target.value }, { resetPage: false })}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {GROUP_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -434,7 +370,7 @@ export function TenantsDataTable({
             ))}
           </select>
         </label>
-      </div>
+      </ListToolbar>
 
       <DataTable
         columns={columns}
@@ -442,11 +378,8 @@ export function TenantsDataTable({
         total={total}
         page={page}
         pageSize={pageSize}
-        sortBy={sortBy}
-        sortOrder={sortOrder}
-        search={search}
-        filters={FILTERS}
-        activeFilters={activeFilters}
+        hideToolbar
+        hidePagination
         rowKey={(r) => r.id}
         rowHref={(r) => `/locataires/${r.id}`}
         emptyMessage="Aucun locataire trouvé"

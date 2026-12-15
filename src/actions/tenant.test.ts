@@ -413,7 +413,13 @@ describe("getTenantsPaginated", () => {
 
     await getTenantsPaginated(SOCIETY_ID, { filters: { status: "active" } });
     expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ isActive: true }) })
+      expect.objectContaining({
+        where: expect.objectContaining({
+          societyId: SOCIETY_ID,
+          deletedAt: null,
+          AND: expect.arrayContaining([{ isActive: true }]),
+        }),
+      })
     );
   });
 });
@@ -972,22 +978,28 @@ describe("getTenantsPaginated — filtres supplementaires", () => {
   it("applique le filtre statut inactif (ligne 408)", async () => {
     await getTenantsPaginated(SOCIETY_ID, { filters: { status: "inactive" } });
     expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ isActive: false }) })
+      expect.objectContaining({ where: expect.objectContaining({ AND: expect.arrayContaining([{ isActive: false }]) }) })
     );
   });
 
   it("applique le filtre entityType (ligne 410)", async () => {
     await getTenantsPaginated(SOCIETY_ID, { filters: { entityType: "PERSONNE_MORALE" } });
     expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ entityType: "PERSONNE_MORALE" }) })
+      expect.objectContaining({ where: expect.objectContaining({ AND: expect.arrayContaining([{ entityType: "PERSONNE_MORALE" }]) }) })
     );
   });
 
-  it("applique un tri personnalise (ligne 416)", async () => {
-    await getTenantsPaginated(SOCIETY_ID, { sortBy: "email", sortOrder: "desc" });
+  it("applique un tri de la liste blanche (création, récents d'abord)", async () => {
+    await getTenantsPaginated(SOCIETY_ID, { sort: "creation", order: "desc" });
     expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ orderBy: [{ email: "desc" }] })
+      expect.objectContaining({ orderBy: [{ createdAt: "desc" }, { id: "desc" }] })
     );
+  });
+
+  it("ignore un tri hors liste blanche (colonne arbitraire)", async () => {
+    await getTenantsPaginated(SOCIETY_ID, { sort: "email" as never });
+    const args = prismaMock.tenant.findMany.mock.calls[0][0] as { orderBy: unknown };
+    expect(JSON.stringify(args.orderBy)).not.toContain("email");
   });
 });
 
@@ -1491,16 +1503,15 @@ describe("updateTenant — branches lignes 280,283-307", () => {
 
 // --- getTenantsPaginated — sortBy sans sortOrder (ligne 424 right branch) ---
 
-describe("getTenantsPaginated — sortBy sans sortOrder (ligne 424 right branch)", () => {
-  it("utilise 'asc' par defaut si sortOrder est absent", async () => {
+describe("getTenantsPaginated — tri par défaut", () => {
+  it("trie par nom croissant si aucun tri n'est demandé", async () => {
     prismaMock.tenant.findMany.mockResolvedValue([]);
     prismaMock.tenant.count.mockResolvedValue(0 as never);
     prismaMock.invoice.findMany.mockResolvedValue([]);
 
-    await getTenantsPaginated(SOCIETY_ID, { sortBy: "lastName" });
-    expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ orderBy: [{ lastName: "asc" }] })
-    );
+    await getTenantsPaginated(SOCIETY_ID, {});
+    const args = prismaMock.tenant.findMany.mock.calls[0][0] as { orderBy: unknown[] };
+    expect(args.orderBy[0]).toEqual({ companyName: { sort: "asc", nulls: "last" } });
   });
 });
 

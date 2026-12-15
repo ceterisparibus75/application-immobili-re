@@ -5,9 +5,11 @@ import Link from "next/link";
 import { ExportLocataires } from "@/components/exports/export-locataires";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { parsePaginationParams } from "@/lib/pagination";
+import { flattenSearchParams, hasActiveListFilters } from "@/lib/list-query";
+import { parseTenantListQuery } from "@/lib/lists/tenant-list";
+import { ListPagination } from "@/components/lists/list-pagination";
 import type { RiskIndicator, TenantEntityType } from "@/generated/prisma/client";
-import { TenantsDataTable, type TenantGroupBy, type TenantViewSort } from "./_components/tenants-data-table";
+import { TenantsDataTable, type TenantGroupBy } from "./_components/tenants-data-table";
 import { LocatairesEmptyState } from "./_components/locataires-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
@@ -114,24 +116,7 @@ function dossierCompleteness(tenant: {
   };
 }
 
-const TENANT_VIEW_SORTS = new Set<TenantViewSort>([
-  "alpha",
-  "entry-desc",
-  "entry-asc",
-  "building",
-  "balance-desc",
-  "rent-desc",
-  "risk",
-  "dossier",
-  "last-login-desc",
-]);
-
 const TENANT_GROUPS = new Set<TenantGroupBy>(["none", "building", "risk", "dossier", "insurance"]);
-
-function parseTenantViewSort(value: string | string[] | undefined): TenantViewSort {
-  const raw = Array.isArray(value) ? value[0] : value;
-  return raw && TENANT_VIEW_SORTS.has(raw as TenantViewSort) ? (raw as TenantViewSort) : "alpha";
-}
 
 function parseTenantGroupBy(value: string | string[] | undefined): TenantGroupBy {
   const raw = Array.isArray(value) ? value[0] : value;
@@ -159,16 +144,20 @@ export default async function LocatairesPage({ searchParams }: PageProps) {
   if (!societyId) redirect("/societes");
 
   const resolvedParams = await searchParams;
-  const pagination = parsePaginationParams(resolvedParams);
-  const viewSort = parseTenantViewSort(resolvedParams.viewSort);
+  const query = parseTenantListQuery(resolvedParams);
+  const current = flattenSearchParams(resolvedParams);
   const groupBy = parseTenantGroupBy(resolvedParams.groupBy);
 
-  const { data: tenants, total } = await getTenantsPaginated(societyId, {
-    page: pagination.page,
-    pageSize: pagination.pageSize,
-    search: pagination.search,
-    filters: pagination.filters,
+  const result = await getTenantsPaginated(societyId, {
+    page: query.page,
+    pageSize: query.pageSize,
+    search: query.q,
+    sort: query.sort,
+    order: query.order,
+    filters: query.filters,
   });
+  const { data: tenants, total } = result;
+  const page = ("page" in result ? result.page : undefined) ?? 1;
 
   // Serialize dates for client component
   const serialized = tenants.map((t) => {
@@ -243,19 +232,28 @@ export default async function LocatairesPage({ searchParams }: PageProps) {
         </div>
       </div>
 
-      {total === 0 && !pagination.search && Object.keys(pagination.filters ?? {}).length === 0 ? (
+      {total === 0 && !hasActiveListFilters(current, ["groupBy"]) ? (
         <LocatairesEmptyState />
       ) : (
-        <TenantsDataTable
-          tenants={serialized}
-          total={total}
-          page={pagination.page}
-          pageSize={pagination.pageSize}
-          search={pagination.search}
-          activeFilters={pagination.filters}
-          viewSort={viewSort}
-          groupBy={groupBy}
-        />
+        <div className="space-y-3">
+          <TenantsDataTable
+            tenants={serialized}
+            total={total}
+            page={page}
+            pageSize={query.pageSize}
+            current={current}
+            groupBy={groupBy}
+          />
+          <ListPagination
+            pathname="/locataires"
+            current={current}
+            total={total}
+            page={page}
+            pageSize={query.pageSize}
+            itemLabel="locataire"
+            itemLabelPlural="locataires"
+          />
+        </div>
       )}
     </div>
   );

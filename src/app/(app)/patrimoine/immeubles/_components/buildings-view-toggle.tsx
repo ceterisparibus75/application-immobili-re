@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { BUILDING_TYPE_LABELS as SHARED_BUILDING_TYPE_LABELS } from "@/lib/lists/building-list";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,13 +36,7 @@ export type BuildingSummary = {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const BUILDING_TYPE_LABELS: Record<string, string> = {
-  BUREAU: "Bureau",
-  COMMERCE: "Commerce",
-  MIXTE: "Mixte",
-  ENTREPOT: "Entrepôt",
-  RESIDENTIEL: "Résidentiel",
-};
+const BUILDING_TYPE_LABELS: Record<string, string> = SHARED_BUILDING_TYPE_LABELS;
 
 function OccupancyBadge({
   occupied,

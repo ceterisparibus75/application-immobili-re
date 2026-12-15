@@ -4,6 +4,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import {
   getInvoices,
+  getInvoiceList,
   getInvoiceById,
   getActiveLeasesForInvoicing,
   getLeaseForInvoice,
@@ -91,5 +92,33 @@ describe("getLeaseForInvoice", () => {
 
     const result = await getLeaseForInvoice(SOCIETY_ID, LEASE_ID);
     expect(result).toBeNull();
+  });
+});
+
+describe("getInvoiceList (registre paginé côté serveur)", () => {
+  it("retourne une liste vide si non authentifié, sans requête", async () => {
+    mockUnauthenticated();
+    const { parseInvoiceListQuery } = await import("@/lib/lists/invoice-list");
+    const result = await getInvoiceList(SOCIETY_ID, "factures", parseInvoiceListQuery({}));
+    expect(result).toMatchObject({ data: [], total: 0 });
+    expect(prismaMock.invoice.findMany).not.toHaveBeenCalled();
+  });
+
+  it("filtre par société, pagine et totalise l'ensemble filtré", async () => {
+    mockAuthSession("LECTURE", SOCIETY_ID);
+    const { parseInvoiceListQuery } = await import("@/lib/lists/invoice-list");
+    prismaMock.invoice.count.mockResolvedValue(60 as never);
+    prismaMock.invoice.findMany.mockResolvedValue([{ id: INVOICE_ID }] as never);
+    prismaMock.invoice.aggregate.mockResolvedValue({ _sum: { totalTTC: 1234.567 } } as never);
+
+    const result = await getInvoiceList(SOCIETY_ID, "factures", parseInvoiceListQuery({ page: "2", taille: "25", q: "dupont" }));
+
+    expect(result).toMatchObject({ total: 60, page: 2, pageSize: 25, totalPages: 3, totalTTC: 1234.57 });
+    const args = prismaMock.invoice.findMany.mock.calls[0][0] as { where: { societyId: string }; skip: number; take: number };
+    expect(args.where.societyId).toBe(SOCIETY_ID);
+    expect(args.skip).toBe(25);
+    expect(args.take).toBe(25);
+    const aggregateArgs = prismaMock.invoice.aggregate.mock.calls[0][0] as { where: { societyId: string } };
+    expect(aggregateArgs.where.societyId).toBe(SOCIETY_ID);
   });
 });

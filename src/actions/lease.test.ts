@@ -6,6 +6,7 @@ import {
   transferLeaseTenant,
   deleteLease,
   getLeases,
+  getLeaseList,
   getLeaseById,
   getLeaseFinancialSummary,
   getLeaseDocuments,
@@ -948,5 +949,33 @@ describe("createLease / updateLease — cloisonnement contact et modèle (anti-I
     const r = await updateLease("society-1", { id: VALID_CUID, managingContactId: FOREIGN_ID })
     expect(r).toEqual({ success: false, error: "Contact introuvable dans cette société" })
     expect(prismaMock.lease.update).not.toHaveBeenCalled()
+  })
+})
+
+describe("getLeaseList (liste paginée côté serveur)", () => {
+  it("null si non authentifié", async () => {
+    mockUnauthenticated()
+    const { parseLeaseListQuery } = await import("@/lib/lists/lease-list")
+    expect(await getLeaseList("society-1", parseLeaseListQuery({}))).toBeNull()
+  })
+
+  it("filtre par société, pagine, indicateurs sur l'ensemble filtré", async () => {
+    mockAuthSession(UserRole.LECTURE)
+    const { parseLeaseListQuery } = await import("@/lib/lists/lease-list")
+    prismaMock.lease.count.mockResolvedValue(30 as never)
+    prismaMock.lease.findMany
+      .mockResolvedValueOnce([{ id: "l1" }] as never) // page
+      .mockResolvedValueOnce([
+        { id: "a", currentRentHT: 1200, paymentFrequency: "MENSUEL" },
+        { id: "b", currentRentHT: 3000, paymentFrequency: "TRIMESTRIEL" },
+      ] as never) // baux actifs filtrés (indicateurs)
+    prismaMock.rentRevision.findMany.mockResolvedValue([] as never)
+
+    const r = await getLeaseList("society-1", parseLeaseListQuery({ page: "2", taille: "25", statut: "EN_COURS" }))
+    expect(r).toMatchObject({ total: 30, page: 2, pageSize: 25, activeCount: 2, totalMensuel: 2200 })
+    const pageArgs = prismaMock.lease.findMany.mock.calls[0][0] as { where: { societyId: string; deletedAt: null }; skip: number }
+    expect(pageArgs.where.societyId).toBe("society-1")
+    expect(pageArgs.where.deletedAt).toBeNull()
+    expect(pageArgs.skip).toBe(25)
   })
 })

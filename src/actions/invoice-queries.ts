@@ -3,6 +3,17 @@
 import { prisma } from "@/lib/prisma";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import type { Prisma } from "@/generated/prisma/client";
+import { fetchListPage, type RawSearchParams } from "@/lib/list-query";
+import {
+  buildInvoiceListOrderBy,
+  buildInvoiceListWhere,
+  INVOICE_EXPORT_LIMIT,
+  INVOICE_QUEUE_LIMIT,
+  parseInvoiceListQuery,
+  type InvoiceListQuery,
+  type InvoiceRegister,
+} from "@/lib/lists/invoice-list";
+import { roundCurrency } from "@/lib/invoice-kpis";
 
 const INVOICE_INCLUDE = {
   tenant: {
@@ -44,6 +55,137 @@ export async function getInvoices(societyId: string) {
     // Plafond défensif : au-delà de 500 factures, utiliser getInvoicesPaginated
     take: 500,
   });
+}
+
+/**
+ * Registre paginé côté serveur (onglets Factures / Quittances) : recherche,
+ * filtres, tri et pagination appliqués en base ; aucune facture n'est hors
+ * d'atteinte, quelle que soit son ancienneté.
+ */
+export async function getInvoiceList(
+  societyId: string,
+  register: InvoiceRegister,
+  query: InvoiceListQuery,
+) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return { data: [], total: 0, page: 1, pageSize: query.pageSize, totalPages: 1, totalTTC: 0 };
+
+  const where = buildInvoiceListWhere(societyId, register, query);
+  const orderBy = buildInvoiceListOrderBy(query);
+  const [list, sums] = await Promise.all([
+    fetchListPage({
+      page: query.page,
+      pageSize: query.pageSize,
+      count: () => prisma.invoice.count({ where }),
+      find: ({ skip, take }) =>
+        prisma.invoice.findMany({ where, include: INVOICE_INCLUDE, orderBy, skip, take }),
+    }),
+    // Total TTC de l'ensemble filtré (toutes pages), pas seulement de la page affichée.
+    prisma.invoice.aggregate({ where, _sum: { totalTTC: true } }),
+  ]);
+  return { ...list, totalTTC: roundCurrency(sums._sum.totalTTC ?? 0) };
+}
+
+/**
+ * Files de travail et indicateurs de la page Facturation, calculés en base
+ * sur toutes les factures de la société (plus de plafond de 500 factures).
+ */
+export async function getFacturationOverview(societyId: string) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return null;
+
+  const toSendWhere: Prisma.InvoiceWhereInput = {
+    societyId,
+    invoiceType: { not: "QUITTANCE" },
+    status: { in: ["VALIDEE", "EN_ATTENTE"] },
+    sentAt: null,
+  };
+  const draftsWhere: Prisma.InvoiceWhereInput = { societyId, status: "BROUILLON" };
+
+  const [invoiceCount, billed, drafts, draftsCount, toSend, toSendCount, toSendKpiCount] = await Promise.all([
+    prisma.invoice.count({ where: { societyId } }),
+    // « Total TTC facturé » : même règle que isIssuedInvoiceForBillingKpi.
+    prisma.invoice.aggregate({
+      where: {
+        societyId,
+        invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
+        status: { notIn: ["BROUILLON", "ANNULEE"] },
+      },
+      _sum: { totalTTC: true },
+    }),
+    prisma.invoice.findMany({
+      where: draftsWhere,
+      include: INVOICE_INCLUDE,
+      orderBy: [{ dueDate: "desc" }, { id: "desc" }],
+      take: INVOICE_QUEUE_LIMIT,
+    }),
+    prisma.invoice.count({ where: draftsWhere }),
+    prisma.invoice.findMany({
+      where: toSendWhere,
+      include: INVOICE_INCLUDE,
+      orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+      take: INVOICE_QUEUE_LIMIT,
+    }),
+    prisma.invoice.count({ where: toSendWhere }),
+    // Indicateur « À envoyer (validées) » : avoirs exclus, comme auparavant.
+    prisma.invoice.count({ where: { ...toSendWhere, invoiceType: { notIn: ["QUITTANCE", "AVOIR"] } } }),
+  ]);
+
+  return {
+    invoiceCount,
+    totalTTC: roundCurrency(billed._sum.totalTTC ?? 0),
+    drafts,
+    draftsCount,
+    toSend,
+    toSendCount,
+    toSendKpiCount,
+  };
+}
+
+/** Lignes CSV du registre filtré (mêmes paramètres d'URL que la liste affichée). */
+export async function exportInvoiceList(
+  societyId: string,
+  register: InvoiceRegister,
+  rawParams: RawSearchParams,
+) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return { rows: [], truncated: false };
+  const query = parseInvoiceListQuery(rawParams);
+  const where = buildInvoiceListWhere(societyId, register, query);
+  const invoices = await prisma.invoice.findMany({
+    where,
+    orderBy: buildInvoiceListOrderBy(query),
+    take: INVOICE_EXPORT_LIMIT + 1,
+    select: {
+      invoiceNumber: true,
+      status: true,
+      invoiceType: true,
+      issueDate: true,
+      dueDate: true,
+      totalHT: true,
+      totalTTC: true,
+      tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
+      lease: { select: { lot: { select: { number: true, building: { select: { name: true } } } } } },
+      building: { select: { name: true } },
+    },
+  });
+  const truncated = invoices.length > INVOICE_EXPORT_LIMIT;
+  const rows = invoices.slice(0, INVOICE_EXPORT_LIMIT).map((inv) => ({
+    invoiceNumber: inv.invoiceNumber,
+    status: inv.status,
+    invoiceType: inv.invoiceType,
+    tenantName:
+      inv.tenant.entityType === "PERSONNE_MORALE"
+        ? (inv.tenant.companyName ?? "—")
+        : `${inv.tenant.firstName ?? ""} ${inv.tenant.lastName ?? ""}`.trim() || "—",
+    building: inv.lease?.lot?.building?.name ?? inv.building?.name ?? "—",
+    lot: inv.lease?.lot?.number ?? "",
+    issueDate: inv.issueDate.toLocaleDateString("fr-FR"),
+    dueDate: inv.dueDate.toLocaleDateString("fr-FR"),
+    totalHT: inv.totalHT,
+    totalTTC: inv.totalTTC,
+  }));
+  return { rows, truncated };
 }
 
 export async function getInvoicesPaginated(

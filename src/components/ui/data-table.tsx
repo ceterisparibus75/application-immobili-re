@@ -93,6 +93,13 @@ export interface DataTableProps<T> {
   renderCard?: (row: T, index: number) => ReactNode;
   /** Force table-layout: fixed so column widths and truncation are respected */
   tableFixed?: boolean;
+  /**
+   * Masque la barre (recherche / filtres) et le pied de pagination intégrés :
+   * la liste utilise alors ListToolbar et ListPagination (src/components/lists),
+   * mécanisme commun des listes paginées côté serveur.
+   */
+  hideToolbar?: boolean;
+  hidePagination?: boolean;
 }
 
 /* ────────────────────────── Component ────────────────────────── */
@@ -122,6 +129,8 @@ export function DataTable<T>({
   showDensityToggle,
   renderCard,
   tableFixed,
+  hideToolbar,
+  hidePagination,
 }: DataTableProps<T>) {
   const router = useRouter();
   const pathname = usePathname();
@@ -249,6 +258,7 @@ export function DataTable<T>({
   return (
     <div className="space-y-3">
       {/* ── Toolbar ── */}
+      {!hideToolbar && (
       <div className="flex flex-wrap items-center gap-2">
         {/* Search */}
         <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -299,6 +309,7 @@ export function DataTable<T>({
           )}
         </div>
       </div>
+      )}
 
       {/* ── Bulk action bar ── */}
       {selectable && selectedKeys.size > 0 && bulkActions && bulkActions.length > 0 && (
@@ -482,6 +493,7 @@ export function DataTable<T>({
       )}
 
       {/* ── Pagination footer ── */}
+      {!hidePagination && (
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground px-1">
         <div className="flex items-center gap-2">
           <span>
@@ -548,6 +560,7 @@ export function DataTable<T>({
           </Button>
         </div>
       </div>
+      )}
     </div>
   );
 }
