@@ -132,8 +132,8 @@ function ConfirmForm() {
   if (success) {
     return (
       <div className="text-center space-y-4">
-        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-green-100 mx-auto">
-          <Check className="h-7 w-7 text-green-600" />
+        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-success-soft mx-auto">
+          <Check className="h-7 w-7 text-success" />
         </div>
         <div>
           <h2 className="text-lg font-bold">Compte activé !</h2>
@@ -235,8 +235,8 @@ function ConfirmForm() {
                 { check: passwordChecks.digit, label: "Un chiffre" },
                 { check: passwordChecks.special, label: "Un caractère spécial" },
               ].map(({ check, label }) => (
-                <div key={label} className={`flex items-center gap-2 text-xs ${check ? "text-green-600" : "text-muted-foreground"}`}>
-                  <div className={`h-1.5 w-1.5 rounded-full ${check ? "bg-green-500" : "bg-muted-foreground/30"}`} />
+                <div key={label} className={`flex items-center gap-2 text-xs ${check ? "text-success" : "text-muted-foreground"}`}>
+                  <div className={`h-1.5 w-1.5 rounded-full ${check ? "bg-success" : "bg-muted-foreground/30"}`} />
                   {label}
                 </div>
               ))}

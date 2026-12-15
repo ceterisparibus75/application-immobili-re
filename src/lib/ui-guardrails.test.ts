@@ -6,14 +6,15 @@ import { describe, expect, it } from "vitest";
 /**
  * Garde-fou visuel de l'application connectée (décision « passe globale » du 15/12/2026) :
  * aucune couleur Tailwind brute, aucune ancienne variable --color-status-*, aucune
- * couleur hexadécimale arbitraire en classe et aucun texte de moins de 12 px dans
- * src/app/(app), src/app/portal et src/components (hors site vitrine src/components/landing).
+ * couleur hexadécimale arbitraire (en classe ou en style inline) et aucun texte de moins de
+ * 12 px dans src/app/(app), src/app/(auth) (connexion, inscription, mot de passe),
+ * src/app/portal et src/components (hors site vitrine src/components/landing).
  * Couleurs : jetons sémantiques de globals.css (success, warning, danger, info, neutral,
  * highlight, muted, primary…). Taille minimale : text-xs (12 px).
  */
 
 const SRC = resolve(__dirname, "..");
-const RACINES = ["app/(app)", "app/portal", "components"].map((r) => join(SRC, r));
+const RACINES = ["app/(app)", "app/(auth)", "app/portal", "components"].map((r) => join(SRC, r));
 const HORS_PERIMETRE = [join(SRC, "components/landing")];
 
 /**
@@ -30,6 +31,17 @@ const EXCEPTIONS: { fichier: string; motif: string; raison: string }[] = [
     fichier: "components/valuation/comparables-map.tsx",
     motif: "bg-[#E07B39]",
     raison: "légende identique au marqueur Leaflet dessiné en HTML brut (hors classes Tailwind)",
+  },
+  {
+    fichier: "app/(auth)/layout.tsx",
+    motif: "65%, #1a6fa8",
+    raison:
+      "dégradé du panneau de marque des pages de connexion, toujours sombre : les jetons --color-brand-* s'éclaircissent en mode sombre",
+  },
+  {
+    fichier: "app/(auth)/layout.tsx",
+    motif: "text-cyan-400",
+    raison: "coches de la liste d'arguments sur le panneau de marque toujours sombre (le jeton success foncerait en clair)",
   },
 ];
 
@@ -53,7 +65,14 @@ const REGLES: { nom: string; motif: RegExp }[] = [
     motif: new RegExp(`(?<![\\w-])(?:[a-z0-9-]+:)*(?:${UTILITAIRES})-(?:${PALETTE})-\\d{2,3}(?:\\/\\d+)?(?![\\w-])`, "g"),
   },
   { nom: "ancienne variable --color-status-* (réservée au site vitrine)", motif: /--color-status-[a-z-]+/g },
-  { nom: "couleur hexadécimale arbitraire en classe", motif: /(?<![\w-])(?:[a-z0-9-]+:)*(?:text|bg|border|ring|fill|stroke|from|via|to)-\[#[0-9a-fA-F]{3,8}\]/g },
+  {
+    nom: "couleur hexadécimale arbitraire en classe",
+    motif: /(?<![\w-])(?:[a-z0-9-]+:)*(?:text|bg|border|ring|fill|stroke|from|via|to)-\[[^\]\s"'`]*#[0-9a-fA-F]{3,8}[^\]\s"'`]*\]/g,
+  },
+  {
+    nom: "couleur hexadécimale en style inline",
+    motif: /(?:background|backgroundColor|color|borderColor|fill|stroke)\s*:\s*["'`][^"'`]*#[0-9a-fA-F]{3,8}/g,
+  },
   { nom: "texte de moins de 12 px (minimum text-xs)", motif: /(?<![\w-])(?:[a-z0-9-]+:)*text-\[(?:[0-9]|1[01])(?:\.\d+)?px\]/g },
   { nom: "texte en rem de moins de 0,75rem", motif: /(?<![\w-])(?:[a-z0-9-]+:)*text-\[0?\.(?:[0-6]\d*|7[0-4]\d*)rem\]/g },
   { nom: "fontSize de graphique de moins de 12", motif: /fontSize[=:]\s*\{?\s*(?:[0-9]|1[01])(?![\d.])/g },
@@ -92,11 +111,13 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
   });
 
   it("les règles détectent bien les cas visés", () => {
-    const echantillon = 'className="text-green-600 dark:bg-sky-50/40 hover:border-amber-200 text-[10px] text-[11px]" fontSize={10}';
+    const echantillon = 'className="text-green-600 dark:bg-sky-50/40 hover:border-amber-200 text-[10px] text-[11px] bg-[linear-gradient(145deg,#F0F9FF_0%,#FFF_100%)]" fontSize={10} style={{ background: "linear-gradient(#0C2340, #1B4F8A)" }}';
     const trouvés = REGLES.flatMap((r) => [...echantillon.matchAll(r.motif)].map((m) => m[0]));
     expect(trouvés).toEqual(
       expect.arrayContaining(["text-green-600", "dark:bg-sky-50/40", "hover:border-amber-200", "text-[10px]", "text-[11px]", "fontSize={10"]),
     );
+    expect(trouvés.some((t) => t.startsWith("bg-[linear-gradient("))).toBe(true);
+    expect(trouvés.some((t) => t.startsWith('background: "linear-gradient(#0C2340'))).toBe(true);
     const autorises = 'className="text-success bg-warning-soft border-danger-border text-xs text-[13px]" fontSize={12}';
     expect(REGLES.flatMap((r) => [...autorises.matchAll(r.motif)])).toEqual([]);
   });
