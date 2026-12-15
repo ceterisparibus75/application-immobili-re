@@ -30,11 +30,14 @@ import {
   type LeaseType,
   type CreateLeaseInput,
   type IndexationRegimeValue,
+  resolveLeaseIndexationRegime,
 } from "@/validations/lease";
 import {
   IndexationClauseFields,
   type ComparisonIndexModeValue,
 } from "@/components/revisions/indexation-clause-fields";
+import { IndexationBoundsDisclosure } from "@/components/revisions/indexation-bounds-disclosure";
+import { checkIndexationClauseInput } from "@/lib/indexation-clause-input";
 import { toast } from "sonner";
 import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-status";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
@@ -184,6 +187,8 @@ export default function BailRapidePage() {
   // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
   const [errorField, setErrorField] = useState<string | null>(null);
   const errorRef = useScrollToError(error);
+  // Incrémenté à chaque envoi refusé : rouvre le bloc plancher/plafond et y remet le focus.
+  const [submitAttempt, setSubmitAttempt] = useState(0);
   const [lots, setLots] = useState<LotOption[]>([]);
   const [tenants, setTenants] = useState<TenantOption[]>([]);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
@@ -213,6 +218,9 @@ export default function BailRapidePage() {
   const [indexationRegime, setIndexationRegime] = useState<IndexationRegimeValue | "">("");
   const [tenantIsSme, setTenantIsSme] = useState(false);
   const [comparisonIndexMode, setComparisonIndexMode] = useState<ComparisonIndexModeValue | "">("");
+  const [indexationUpOnly, setIndexationUpOnly] = useState(false);
+  const [indexationFloorPct, setIndexationFloorPct] = useState("");
+  const [indexationCapPct, setIndexationCapPct] = useState("");
   const [revisionFrequency, setRevisionFrequency] = useState("12");
   const [revisionDateBasis, setRevisionDateBasis] = useState("DATE_SIGNATURE");
   const [revisionCustomMonth, setRevisionCustomMonth] = useState("1");
@@ -323,6 +331,7 @@ export default function BailRapidePage() {
     function fail(message: string, fieldId: string | null = null) {
       setError(message);
       setErrorField(fieldId);
+      setSubmitAttempt((n) => n + 1);
     }
     if (!activeSociety) { fail("Aucune société sélectionnée"); return; }
     if (selectedLotIds.length === 0) { fail("Sélectionnez au moins un lot", "lots-group"); return; }
@@ -352,6 +361,11 @@ export default function BailRapidePage() {
     ];
     const numberError = checkNumberFields(numberRules);
     if (numberError) { fail(numberError.message, numberError.id); return; }
+    // Plancher / plafond d'indexation (bloc replié, affiché seulement avec un indice) :
+    // même contrôle que le bail complet — saisie illisible, hors ±50 % ou plancher >
+    // plafond bloquent l'envoi, champ vide permis.
+    const clauseError = indexType ? checkIndexationClauseInput(indexationFloorPct, indexationCapPct)[0] : undefined;
+    if (clauseError) { fail(clauseError.message, clauseError.id); return; }
 
     setError("");
     setErrorField(null);
@@ -379,6 +393,9 @@ export default function BailRapidePage() {
       indexationRegime: indexType ? indexationRegime || null : null,
       tenantIsSme: indexType ? tenantIsSme : false,
       comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
+      indexationUpOnly: indexType ? indexationUpOnly : false,
+      indexationFloorPct: indexType && indexationFloorPct.trim() !== "" ? numberOrNull(indexationFloorPct) : null,
+      indexationCapPct: indexType && indexationCapPct.trim() !== "" ? numberOrNull(indexationCapPct) : null,
       revisionFrequency: numberOr(revisionFrequency, 12),
       revisionDateBasis: revisionDateBasis as "DATE_SIGNATURE" | "DATE_ENTREE" | "PREMIER_JANVIER" | "DATE_PERSONNALISEE",
       revisionCustomMonth: numberOrNull(revisionCustomMonth),
@@ -693,6 +710,19 @@ export default function BailRapidePage() {
               onComparisonIndexModeChange={setComparisonIndexMode}
               onSuggestFrequency={(months) => setRevisionFrequency(String(months))}
             />
+            {indexType && (
+              <IndexationBoundsDisclosure
+                regime={resolveLeaseIndexationRegime(indexationRegime || null, leaseType)}
+                upOnly={indexationUpOnly}
+                onUpOnlyChange={setIndexationUpOnly}
+                floorPct={indexationFloorPct}
+                onFloorPctChange={setIndexationFloorPct}
+                capPct={indexationCapPct}
+                onCapPctChange={setIndexationCapPct}
+                errorField={errorField}
+                focusRequest={submitAttempt}
+              />
+            )}
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="revisionFrequency">Fréquence de révision (mois)</Label>

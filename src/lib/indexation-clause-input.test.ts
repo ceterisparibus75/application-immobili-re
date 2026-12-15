@@ -46,8 +46,12 @@ describe("plancher et plafond d'indexation à l'envoi", () => {
     for (const id of ids) expect(source).toContain(`id="${id}"`);
   });
 
-  it("bloque l'envoi des pages bail complet et modifier", () => {
-    for (const page of ["../app/(app)/baux/nouveau/complet/page.tsx", "../app/(app)/baux/[id]/modifier/page.tsx"]) {
+  it("bloque l'envoi des pages bail complet, bail rapide et modifier", () => {
+    for (const page of [
+      "../app/(app)/baux/nouveau/complet/page.tsx",
+      "../app/(app)/baux/nouveau/rapide/page.tsx",
+      "../app/(app)/baux/[id]/modifier/page.tsx",
+    ]) {
       const source = readFileSync(resolve(__dirname, page), "utf8");
       expect(source).toMatch(/checkIndexationClauseInput\(indexationFloorPct, indexationCapPct\)/);
     }
