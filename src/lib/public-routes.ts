@@ -34,6 +34,9 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
     pathname === "/llms-full.txt" ||
     // Page « À propos » du site vitrine (chemin exact).
     pathname === "/a-propos" ||
+    // Pages d'arrivée du programme pilote (campagnes, noindex) : chemins exacts.
+    pathname === "/pilote" ||
+    pathname === "/pilote/sci" ||
     pathname === "/contact" ||
     pathname.startsWith("/contact/")
   ) {
