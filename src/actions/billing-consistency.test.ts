@@ -1,7 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, type Mock } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { getBillingConsistencyReport } from "./billing-consistency";
+
+const groupByMock = () => prismaMock.invoice.groupBy as unknown as Mock;
 
 const S = "clh3x2z4k0000qh8g7z1y2v3t";
 
@@ -49,14 +51,44 @@ describe("getBillingConsistencyReport", () => {
       ["PAYEE_NON_COUVERTE", 0],
       ["NON_SOLDEE_COUVERTE", 1],
       ["QUITTANCE_APPEL_NON_PAYE", 0],
+      ["APPEL_LOYER_DOUBLE", 0],
     ]);
     for (const call of prismaMock.invoice.findMany.mock.calls) {
       const where = (call[0] as { where: { societyId: unknown } }).where;
       expect(where.societyId).toBe(S);
     }
+    const groupBy = groupByMock().mock.calls[0]![0] as { where: { societyId: unknown } };
+    expect(groupBy.where.societyId).toBe(S);
     // Lecture seule : aucune écriture.
     expect(prismaMock.invoice.update).not.toHaveBeenCalled();
     expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("appels de loyer en double : seuls les groupes repérés sont chargés, bornés à la société", async () => {
+    mockAuthSession("ADMIN_SOCIETE", S);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: S, society: { name: "SCI Test" } }] as never);
+    const tenant = { entityType: "PERSONNE_MORALE", companyName: "ALTO", firstName: null, lastName: null };
+    const g = { leaseId: "l1", periodStart: new Date("2026-04-01"), periodEnd: new Date("2026-04-30") };
+    prismaMock.invoice.findMany
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never)
+      // appels des groupes en double
+      .mockResolvedValueOnce([
+        { id: "a", invoiceNumber: "F-1", status: "ENVOYEE", totalTTC: 500, payments: [], creditNotes: [], tenant, ...g },
+        { id: "b", invoiceNumber: "F-2", status: "PAYE", totalTTC: 500, payments: [{ amount: 500 }], creditNotes: [], tenant, ...g },
+      ] as never);
+    groupByMock().mockResolvedValue([g]);
+
+    const result = await getBillingConsistencyReport();
+    const check = result.data![0]!.checks.find((c) => c.kind === "APPEL_LOYER_DOUBLE")!;
+    expect(check.count).toBe(1);
+    expect(check.rows[0]!.related!.map((r) => [r.invoiceNumber, r.status, r.paid])).toEqual([["F-1", "ENVOYEE", 0], ["F-2", "PAYE", 500]]);
+    const last = prismaMock.invoice.findMany.mock.calls.at(-1)![0] as { where: { societyId: unknown; OR: unknown } };
+    expect(last.where.societyId).toBe(S);
+    expect(last.where.OR).toEqual([g]);
   });
 
   it("écarte une société où le rôle n'est plus suffisant", async () => {

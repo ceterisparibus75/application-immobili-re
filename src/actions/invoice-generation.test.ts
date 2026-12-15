@@ -338,10 +338,16 @@ describe("generateInvoiceFromLease", () => {
       chargeProvisions: [],
       lot: { number: "12", building: { name: "Résidence Les Pins" } },
     } as never);
-    prismaMock.invoice.findFirst.mockResolvedValue({
+    prismaMock.invoice.findMany.mockResolvedValue([{
       id: "existing-inv",
       invoiceNumber: "FAC-2025-001",
-    } as never);
+      status: "ENVOYEE",
+      totalTTC: 800,
+      leaseId: LEASE_ID,
+      periodStart: new Date("2025-01-01"),
+      periodEnd: new Date("2025-01-31"),
+      creditNotes: [],
+    }] as never);
 
     const result = await generateInvoiceFromLease(SOCIETY_ID, {
       leaseId: LEASE_ID,
@@ -349,6 +355,11 @@ describe("generateInvoiceFromLease", () => {
     });
     expect(result.success).toBe(false);
     expect(result.error).toContain("FAC-2025-001");
+    expect(result.error).toContain("avoir total");
+    // Les appels annulés ne sont jamais chargés comme bloquants.
+    const where = (prismaMock.invoice.findMany.mock.calls[0]![0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({ societyId: SOCIETY_ID, leaseId: LEASE_ID, invoiceType: "APPEL_LOYER", status: { notIn: ["ANNULEE"] } });
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 
   it("génère une facture avec succès", async () => {
@@ -589,6 +600,43 @@ describe("generateBatchInvoices", () => {
     expect(result.success).toBe(true);
     expect(result.data?.skipped).toBe(1);
     expect(result.data?.created).toBe(0);
+  });
+
+  it("saute un bail dont l'appel proratisé (début ramené à l'entrée) est déjà émis, compté « déjà émis »", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        id: LEASE_ID, tenantId: TENANT_ID, startDate: new Date("2025-01-10"), paymentFrequency: "MENSUEL",
+        billingTerm: "ECHU", currentRentHT: 800, vatApplicable: false, vatRate: 0, rentFreeMonths: 0,
+        progressiveRent: false, rentSteps: [], chargeProvisions: [], lot: { number: "1", building: { name: "Immeuble A" } },
+      },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([{
+      id: "inv-1", invoiceNumber: "FAC-2025-0001", status: "ENVOYEE", totalTTC: 568, leaseId: LEASE_ID,
+      periodStart: new Date("2025-01-10"), periodEnd: new Date("2025-01-31"), creditNotes: [],
+    }] as never);
+
+    const result = await generateBatchInvoices(SOCIETY_ID, { periodMonth: "2025-01" });
+    expect(result.data).toMatchObject({ created: 0, skipped: 1, alreadyIssued: 1 });
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("réémet l'appel d'une période dont l'appel est neutralisé par un avoir total", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        id: LEASE_ID, tenantId: TENANT_ID, startDate: new Date("2024-01-01"), paymentFrequency: "MENSUEL",
+        billingTerm: "ECHU", currentRentHT: 800, vatApplicable: false, vatRate: 0, rentFreeMonths: 0,
+        progressiveRent: false, rentSteps: [], chargeProvisions: [], lot: { number: "1", building: { name: "Immeuble A" } },
+      },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([{
+      id: "inv-1", invoiceNumber: "FAC-2025-0001", status: "PAYE", totalTTC: 800, leaseId: LEASE_ID,
+      periodStart: new Date("2025-01-01"), periodEnd: new Date("2025-01-31"),
+      creditNotes: [{ totalTTC: -800, status: "PAYE", invoiceType: "AVOIR" }],
+    }] as never);
+    prismaMock.invoice.create.mockResolvedValue({ id: "new" } as never);
+
+    const result = await generateBatchInvoices(SOCIETY_ID, { periodMonth: "2025-01" });
+    expect(result.data).toMatchObject({ created: 1, skipped: 0, alreadyIssued: 0 });
   });
 
   it("ignore les baux exclus pour la période de génération", async () => {

@@ -389,12 +389,28 @@ describe("validateInvoice", () => {
       { lastValue: 1, invoicePrefix: "FAC" },
     ] as never);
     prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAC-2026-0001" } as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
 
     const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
     expect(result.success).toBe(true);
     expect(prismaMock.invoice.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "VALIDEE", invoiceNumber: "FAC-2026-0001" }) })
     );
+  });
+
+  it("refuse de valider un appel de loyer si un appel émis existe pour le même bail et la même période", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status: "BROUILLON", invoiceNumber: null }) as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { id: "other", invoiceNumber: "FAC-2025-0003", status: "ENVOYEE", totalTTC: 800, leaseId: "lease-1", periodStart: new Date("2025-01-01"), periodEnd: new Date("2025-01-31"), creditNotes: [] },
+    ] as never);
+
+    const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("FAC-2025-0003");
+    const where = (prismaMock.invoice.findMany.mock.calls[0]![0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({ societyId: SOCIETY_ID, leaseId: "lease-1", invoiceType: "APPEL_LOYER", status: { notIn: ["BROUILLON", "ANNULEE"] } });
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
   });
 
   it("lettre l'avoir validé sur sa facture d'origine : facture et avoir soldés", async () => {
@@ -593,6 +609,29 @@ describe("validateBatchInvoices", () => {
     const result = await validateBatchInvoices(SOCIETY_ID, ["id1", "id2", "id3"]);
     expect(result.success).toBe(true);
     expect(result.data?.validated).toBe(3);
+  });
+
+  it("écarte un second appel de loyer du même bail et de la même période (lot ou base)", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    const appel = (id: string) => ({
+      id, invoiceNumber: null, invoiceType: "APPEL_LOYER", totalTTC: 800, creditNoteForId: null,
+      leaseId: "lease-1", periodStart: new Date("2025-02-01"), periodEnd: new Date("2025-02-28"),
+    });
+    prismaMock.invoice.findMany
+      .mockResolvedValueOnce([appel("d1"), appel("d2"), { ...appel("d3"), periodStart: new Date("2025-03-01"), periodEnd: new Date("2025-03-31") }] as never)
+      // d1 : rien en base
+      .mockResolvedValueOnce([] as never)
+      // d3 : appel émis neutralisé par un avoir total → ne bloque pas
+      .mockResolvedValueOnce([{ id: "old", invoiceNumber: "FAC-9", status: "PAYE", totalTTC: 800, leaseId: "lease-1", periodStart: new Date("2025-03-01"), periodEnd: new Date("2025-03-31"), creditNotes: [{ totalTTC: -800, status: "PAYE", invoiceType: "AVOIR" }] }] as never);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
+    prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 1, invoicePrefix: "FAC" }] as never);
+    prismaMock.invoice.update.mockResolvedValue({} as never);
+
+    const result = await validateBatchInvoices(SOCIETY_ID, ["d1", "d2", "d3"]);
+    expect(result.success).toBe(true);
+    expect(result.data?.validated).toBe(2);
+    expect(result.data?.ecartes).toEqual([{ id: "d2", motif: expect.stringContaining("même période") }]);
   });
 
   it("retourne une erreur si rôle insuffisant pour validateBatchInvoices (lignes 497-498)", async () => {
