@@ -51,6 +51,10 @@ export default function LocatifPage() {
         <InfoBox type="info">
           Le changement de locataire en cours de bail se traite depuis l'onglet <strong>Vie du bail</strong>. Il conserve le même bail, enregistre le nouveau titulaire et garde l'historique de l'ancien locataire.
         </InfoBox>
+
+        <InfoBox type="tip">
+          Brouillon automatique : pendant la saisie d'un <strong>bail complet</strong>, votre saisie est conservée sur cet appareil. Si vous quittez la page avant d'avoir créé le bail, un bandeau vous propose de <strong>Reprendre le brouillon</strong> ou de l'<strong>Ignorer</strong> à votre retour. Le brouillon est propre à votre compte et à la société active, supprimé dès la création du bail, à la déconnexion, ou au bout de 30 jours.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="fiche-bail" title="Fiche bail détaillée">
