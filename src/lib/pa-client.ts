@@ -20,6 +20,21 @@
  */
 
 import { env } from "@/lib/env";
+import {
+  FLOW_STATUSES,
+  flowMatchesRecipient,
+  flowStatusFromEvents,
+  recipientMismatchReason,
+} from "@/lib/einvoicing-flow-rules";
+
+export {
+  advanceFlowStatus,
+  flowMatchesRecipient,
+  flowStatusFromEvents,
+  mapSuperPdpStatusCode,
+  SUPER_PDP_STATUS_CODES,
+  TERMINAL_FLOW_STATUSES,
+} from "@/lib/einvoicing-flow-rules";
 
 // ---------------------------------------------------------------------------
 // Cache token OAuth2 PA
@@ -95,6 +110,12 @@ export interface FlowParty {
   siret?: string;
   name: string;
   vatNumber?: string; // numéro TVA intracommunautaire
+  /**
+   * Identifiants SIREN (9 chiffres) / SIRET (14 chiffres) lus dans la facture
+   * reçue : identifiant légal (BT-30 / BT-47), identifiants (BT-29 / BT-46),
+   * adresse électronique (BT-34 / BT-49). Sert au contrôle du destinataire.
+   */
+  identifiers?: string[];
 }
 
 export interface SubmitInvoiceMetadata {
@@ -137,22 +158,48 @@ export interface Flow {
   depositedAt: string;
   updatedAt?: string;
   downloadUrl?: string;
+  /** Sens de la facture pour la société du jeton : « in » reçue, « out » émise. */
+  direction?: "in" | "out";
+  /** Date du premier événement « Encaissée » (fr:212), s'il existe. */
+  paidAt?: string;
+  /** Codes de statut reçus absents de la table de correspondance (ignorés). */
+  unknownStatusCodes?: string[];
 }
 
+/**
+ * Recherche des factures (SUPER PDP, GET /v1.beta/invoices — référence OpenAPI
+ * https://api.superpdp.tech/openapi/superpdp.json).
+ *
+ * L'API ne filtre ni par SIRET ni par statut : la société est celle du jeton
+ * (OAuth par société). Le filtre `siret` est donc appliqué par le client sur le
+ * destinataire de chaque facture (identifiants de l'acheteur, BT-46 / BT-47 /
+ * BT-49) : une facture dont l'acheteur ne correspond pas n'est pas renvoyée
+ * dans `flows` mais dans `excluded` (A107, audit Codex du 17/12/2026).
+ */
 export interface SearchFlowsParams {
-  siret: string;             // SIRET du destinataire (réception) ou émetteur (émission)
-  statuses?: FlowStatus[];
-  dateFrom?: string;         // ISO 8601
-  dateTo?: string;
-  page?: number;
-  pageSize?: number;
+  /** SIRET de la société destinataire : seules ses factures sont renvoyées. */
+  siret: string;
+  /** « in » = factures reçues, « out » = émises. Défaut : les deux. */
+  direction?: "in" | "out";
+  /**
+   * Curseur : identifiant SUPER PDP de la dernière facture lue
+   * (`starting_after_id`, tri croissant). Absent = première page.
+   */
+  startingAfterId?: string;
+  /** Taille de page (`limit`, 100 par défaut, 1 000 au plus). */
+  limit?: number;
 }
 
 export interface SearchFlowsResult {
   flows: Flow[];
+  /** Factures de la page écartées par le filtre de destinataire. */
+  excluded: Array<{ flowId: string; invoiceNumber: string; reason: string }>;
+  /** Nombre total de factures (toutes pages, avant filtre de destinataire). */
   total: number;
-  page: number;
-  pageSize: number;
+  /** `has_after` de l'API : d'autres factures suivent ce curseur. */
+  hasMore: boolean;
+  /** Identifiant de la dernière facture de la page (curseur suivant), même écartée. */
+  nextCursor: string | null;
 }
 
 export type DocType = "Original" | "ReadableView" | "Converted";
@@ -345,50 +392,64 @@ export class PAClient {
   // ── Flow Service — Réception ──────────────────────────────────────────────
 
   /**
-   * Récupère les factures reçues ou émises (pagination par curseur).
-   * SUPER PDP utilise GET /v1.beta/invoices?order=desc&starting_after_id=X
+   * Récupère une page de factures (pagination par curseur, A108).
+   * SUPER PDP : GET /v1.beta/invoices?order=asc&starting_after_id=<dernier id lu>
+   * renvoie { data, count, has_before, has_after }. Le curseur est l'identifiant
+   * de la dernière facture lue (et non un numéro de page) : tri croissant par
+   * identifiant, aucune facture omise ni relue entre deux pages.
    */
   async searchFlows(params: SearchFlowsParams, societyAccessToken?: string): Promise<SearchFlowsResult> {
-    const qs = new URLSearchParams({ order: "desc" });
-    if (params.page && params.page > 0) {
-      qs.set("starting_after_id", String(params.page));
+    const qs = new URLSearchParams({ order: "asc", limit: String(params.limit ?? 100) });
+    if (params.direction) qs.set("direction", params.direction);
+    if (params.startingAfterId) qs.set("starting_after_id", params.startingAfterId);
+    for (const expand of ["en_invoice", "en_invoice.seller", "en_invoice.buyer", "events"]) {
+      qs.append("expand[]", expand);
     }
 
-    // SUPER PDP retourne { data: [...], count: N, has_before: bool, has_after: bool }
-    const raw = await this.fetch<{ data?: unknown[]; count?: number } | unknown[]>(
+    const raw = await this.fetch<{ data?: unknown[]; count?: number; has_after?: boolean } | unknown[]>(
       `/v1.beta/invoices?${qs.toString()}`,
       {},
       societyAccessToken
     );
 
-    const invoices = Array.isArray(raw)
-      ? raw
-      : ((raw as { data?: unknown[] }).data ?? []);
+    const invoices = Array.isArray(raw) ? raw : (raw?.data ?? []);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mapped = invoices.map((i) => mapSuperPdpInvoice(i as any));
+    const flows: Flow[] = [];
+    const excluded: SearchFlowsResult["excluded"] = [];
+    for (const flow of mapped) {
+      if (flowMatchesRecipient(flow, params.siret)) flows.push(flow);
+      else excluded.push({ flowId: flow.flowId, invoiceNumber: flow.invoiceNumber, reason: recipientMismatchReason(flow, params.siret) });
+    }
+    const last = mapped[mapped.length - 1];
 
     return {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      flows: invoices.map((i) => mapSuperPdpInvoice(i as any)),
-      total: Array.isArray(raw) ? invoices.length : ((raw as { count?: number }).count ?? invoices.length),
-      page: params.page ?? 0,
-      pageSize: params.pageSize ?? 50,
+      flows,
+      excluded,
+      total: Array.isArray(raw) ? invoices.length : (raw?.count ?? invoices.length),
+      hasMore: !Array.isArray(raw) && raw?.has_after === true && !!last?.flowId,
+      nextCursor: last?.flowId ? last.flowId : null,
     };
   }
 
   /**
-   * Télécharge le fichier d'une facture.
-   * SUPER PDP retourne les détails via GET /v1.beta/invoices/{id}.
+   * Télécharge le fichier d'une facture avec le jeton de la société.
+   * SUPER PDP : GET /v1.beta/invoices/{id}?format=original (fichier d'origine :
+   * CII, UBL ou Factur-X) ou ?format=factur-x (version lisible PDF).
    */
   async downloadFlowDocument(
     flowId: string,
-    _docType: DocType = "Original"
+    docType: DocType = "Original",
+    societyAccessToken?: string
   ): Promise<Buffer | null> {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const data = await this.fetch<any>(`/v1.beta/invoices/${flowId}`);
-      if (!data?.file_url) return null;
-
-      const headers = await this.headers();
-      const res = await fetch(data.file_url, { headers });
+      const format = docType === "Original" ? "original" : "factur-x";
+      const headers = await this.headers(societyAccessToken);
+      headers.Accept = docType === "Original" ? "application/pdf, application/xml" : "application/pdf";
+      const res = await fetch(
+        `${this.baseUrl}/v1.beta/invoices/${encodeURIComponent(flowId)}?format=${format}`,
+        { headers }
+      );
       if (!res.ok) return null;
       return Buffer.from(await res.arrayBuffer());
     } catch {
@@ -447,34 +508,65 @@ export class PAClient {
 // Helpers de mapping SUPER PDP ↔ types internes
 // ---------------------------------------------------------------------------
 
+const IDENTIFIER_DIGITS = /^(\d{14}|\d{9})(?!\d)/;
+
+/** SIREN / SIRET (chiffres seuls) d'un identifiant de partie, ou null. */
+function identifierDigits(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = IDENTIFIER_DIGITS.exec(value.replace(/\s/g, ""));
+  return match ? match[1] : null;
+}
+
+/** Identifiants SIREN / SIRET d'une partie (vendeur ou acheteur) de l'EN 16931. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function mapSuperPdpInvoice(d: any): Flow {
+function partyIdentifiers(party: any): string[] {
+  if (!party) return [];
+  const values = [
+    party.legal_registration_identifier?.value,
+    ...(Array.isArray(party.identifiers) ? party.identifiers.map((i: { value?: unknown }) => i?.value) : []),
+    party.electronic_address?.value,
+  ];
+  return [...new Set(values.map(identifierDigits).filter((v): v is string => !!v))];
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapParty(party: any): FlowParty {
+  const identifiers = partyIdentifiers(party);
+  const siret = identifiers.find((id) => id.length === 14);
   return {
-    flowId: d.id ?? "",
-    invoiceNumber: d.invoice_number ?? d.number ?? "",
-    seller: { siren: "", name: d.seller_name ?? "" },
-    buyer: d.buyer_name ? { siren: "", name: d.buyer_name } : undefined,
-    issueDate: d.issue_date ?? d.created_at ?? "",
-    dueDate: d.due_date ?? undefined,
-    totalTTC: d.total_amount ?? 0,
-    currency: d.currency_code ?? "EUR",
-    status: mapSuperPdpStatus(d.status ?? d.lifecycle_status),
-    depositedAt: d.created_at ?? "",
-    updatedAt: d.updated_at ?? undefined,
-    downloadUrl: d.file_url ?? undefined,
+    siren: identifiers.find((id) => id.length === 9) ?? siret?.slice(0, 9) ?? "",
+    ...(siret ? { siret } : {}),
+    name: party?.name ?? "",
+    ...(party?.vat_identifier ? { vatNumber: party.vat_identifier } : {}),
+    identifiers,
   };
 }
 
-function mapSuperPdpStatus(raw: string | undefined): FlowStatus {
-  if (!raw) return "DEPOSEE";
-  const s = raw.toLowerCase();
-  if (s.includes("received") || s.includes("recue")) return "RECUE";
-  if (s.includes("paid") || s.includes("paye")) return "PAYEE";
-  if (s.includes("reject") || s.includes("refus")) return "REFUSEE";
-  if (s.includes("accepted") || s.includes("valid")) return "VALIDEE";
-  if (s.includes("transmis")) return "TRANSMISE";
-  if (s.includes("payment") || s.includes("paiement")) return "EN_COURS_DE_PAIEMENT";
-  return "DEPOSEE";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapSuperPdpInvoice(d: any): Flow {
+  const en = d?.en_invoice ?? {};
+  const derived = flowStatusFromEvents(d?.events);
+  const fallback = typeof d?.status === "string" && (FLOW_STATUSES as readonly string[]).includes(d.status)
+    ? (d.status as FlowStatus)
+    : null;
+  const total = Number(en.totals?.total_with_vat ?? d?.total_amount ?? 0);
+  return {
+    flowId: d?.id != null ? String(d.id) : "",
+    invoiceNumber: en.number ?? d?.invoice_number ?? "",
+    seller: en.seller ? mapParty(en.seller) : { siren: "", name: d?.seller_name ?? "" },
+    buyer: en.buyer ? mapParty(en.buyer) : d?.buyer_name ? { siren: "", name: d.buyer_name, identifiers: [] } : undefined,
+    issueDate: en.issue_date ?? d?.issue_date ?? d?.created_at ?? "",
+    dueDate: en.payment_due_date ?? d?.due_date ?? undefined,
+    totalTTC: Number.isFinite(total) ? total : 0,
+    currency: en.currency_code ?? d?.currency_code ?? "EUR",
+    status: derived.status ?? fallback ?? "DEPOSEE",
+    depositedAt: d?.created_at ?? "",
+    updatedAt: d?.updated_at ?? undefined,
+    downloadUrl: d?.file_url ?? undefined,
+    ...(d?.direction === "in" || d?.direction === "out" ? { direction: d.direction } : {}),
+    ...(derived.paidAt ? { paidAt: derived.paidAt } : {}),
+    ...(derived.unknown.length > 0 ? { unknownStatusCodes: derived.unknown } : {}),
+  };
 }
 
 /** Identifiant SUPER PDP de la facture : entier dans l'API (invoice_id). */

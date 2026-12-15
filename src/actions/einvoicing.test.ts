@@ -513,9 +513,10 @@ describe("einvoicing actions", () => {
 
     const result = await syncReceivedInvoices(SOCIETY_ID);
 
-    expect(result).toEqual({ success: true, data: { created: 0, updated: 0 } });
+    expect(result).toEqual({ success: true, data: { created: 0, updated: 0, skipped: 0 } });
     expect(paClient.searchFlows).toHaveBeenCalledWith(
-      expect.objectContaining({ siret: "12345678901234", page: 0, pageSize: 50 })
+      expect.objectContaining({ siret: "12345678901234", direction: "in" }),
+      undefined // aucun jeton de société : identifiants globaux
     );
   });
 
@@ -544,6 +545,7 @@ describe("einvoicing actions", () => {
             totalTTC: 1200,
             currency: "EUR",
             seller: { name: "Fournisseur PA", siret: "55566677700012" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           },
         ],
       }),
@@ -553,9 +555,8 @@ describe("einvoicing actions", () => {
       updateFlowStatus: vi.fn().mockResolvedValue(undefined),
     };
     getPAClient.mockReturnValue(paClient);
+    prismaMock.supplierInvoice.findUnique.mockResolvedValueOnce(null);
     prismaMock.supplierInvoice.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
         id: SUPPLIER_INVOICE_ID,
         ppfInvoiceId: "FLOW-CII-001",
@@ -572,7 +573,7 @@ describe("einvoicing actions", () => {
       1200
     );
 
-    expect(syncResult).toEqual({ success: true, data: { created: 1, updated: 0 } });
+    expect(syncResult).toEqual({ success: true, data: { created: 1, updated: 0, skipped: 0 } });
     expect(upload).toHaveBeenNthCalledWith(
       1,
       "supplier-invoices/society-1/2026/FA_2026_001_FLOW-CII-001.xml",
@@ -750,14 +751,14 @@ describe("einvoicing actions", () => {
             totalTTC: 500,
             currency: "EUR",
             seller: { name: "Fournisseur", siret: "55566677700001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
     };
     getPAClient.mockReturnValue(paClient);
-    prismaMock.supplierInvoice.findFirst
-      .mockResolvedValueOnce(null) // lastSync
-      .mockResolvedValueOnce({ id: "existing-1", ppfStatus: "MISE_A_DISPOSITION" } as never); // existing with different status
+    prismaMock.supplierInvoice.findUnique
+      .mockResolvedValueOnce({ id: "existing-1", societyId: SOCIETY_ID, status: "PENDING_REVIEW", ppfStatus: "MISE_A_DISPOSITION" } as never); // existing with different status
     prismaMock.supplierInvoice.update.mockResolvedValue({} as never);
 
     const result = await syncReceivedInvoices(SOCIETY_ID);
@@ -789,20 +790,18 @@ describe("einvoicing actions", () => {
             totalTTC: 2400,
             currency: "EUR",
             seller: { name: "Fournisseur Externe SA", siret: "55566677700001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
     };
     getPAClient.mockReturnValue(paClient);
-    // lastSync (supplierInvoice.findFirst) → null, then existing check → null
-    prismaMock.supplierInvoice.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null);
+    prismaMock.supplierInvoice.findUnique.mockResolvedValueOnce(null);
     prismaMock.supplierInvoice.create.mockResolvedValue({} as never);
 
     const result = await syncReceivedInvoices(SOCIETY_ID);
 
-    expect(result).toEqual({ success: true, data: { created: 1, updated: 0 } });
+    expect(result).toEqual({ success: true, data: { created: 1, updated: 0, skipped: 0 } });
     expect(prismaMock.supplierInvoice.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         societyId: SOCIETY_ID,
@@ -871,6 +870,7 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-CII-001", format: "CII",
             totalTTC: 500, currency: "EUR",
             seller: { name: "Fournisseur CII", siret: "11122233300001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
@@ -904,6 +904,7 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-FX-001", format: "FACTURX",
             totalTTC: 300, currency: "EUR",
             seller: { name: "Fournisseur FX", siret: "22233344400001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
@@ -1551,14 +1552,14 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-SAME-001", format: "FACTURX",
             totalTTC: 500, currency: "EUR",
             seller: { name: "Fournisseur", siret: "55566677700001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
     };
     getPAClient.mockReturnValue(paClient);
-    prismaMock.supplierInvoice.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "existing-1", ppfStatus: "RECUE" } as never); // same status → no update
+    prismaMock.supplierInvoice.findUnique
+      .mockResolvedValueOnce({ id: "existing-1", societyId: SOCIETY_ID, status: "PENDING_REVIEW", ppfStatus: "RECUE" } as never); // same status → no update
 
     const result = await syncReceivedInvoices(SOCIETY_ID);
     expect(result.success).toBe(true);
@@ -1566,7 +1567,7 @@ describe("einvoicing actions", () => {
     expect(prismaMock.supplierInvoice.update).not.toHaveBeenCalled();
   });
 
-  it("syncReceivedInvoices continue la pagination si 50 flux retournés (B13 arm1 — hasMore stays true)", async () => {
+  it("syncReceivedInvoices lit la page suivante avec le curseur renvoyé (A108)", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
     prismaMock.society.findFirst.mockResolvedValue({ siret: "12345678901234", ppfRegisteredAt: new Date() } as never);
     const baseFlow = {
@@ -1575,10 +1576,15 @@ describe("einvoicing actions", () => {
       invoiceNumber: "FA-BULK", format: "FACTURX",
       totalTTC: 100, currency: "EUR",
       seller: { name: "Bulk Corp", siret: "11100000000001" },
+      buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
     };
     const paClient = {
       searchFlows: vi.fn()
-        .mockResolvedValueOnce({ flows: Array(50).fill(baseFlow).map((f, i) => ({ ...f, flowId: `ppf-bulk-${i}` })) })
+        .mockResolvedValueOnce({
+          flows: Array(50).fill(baseFlow).map((f, i) => ({ ...f, flowId: `ppf-bulk-${i}` })),
+          hasMore: true,
+          nextCursor: "ppf-bulk-49",
+        })
         .mockResolvedValueOnce({ flows: [] }),
       downloadFlowDocument: vi.fn().mockResolvedValue(null), // supabase may be non-null from prior test
     };
@@ -1588,10 +1594,11 @@ describe("einvoicing actions", () => {
 
     const result = await syncReceivedInvoices(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(paClient.searchFlows).toHaveBeenCalledTimes(2); // second call because hasMore stayed true
+    expect(paClient.searchFlows).toHaveBeenCalledTimes(2); // has_after : page suivante
+    expect(paClient.searchFlows.mock.calls[1][0]).toMatchObject({ startingAfterId: "ppf-bulk-49" }); // vrai curseur (A108)
   });
 
-  it("syncReceivedInvoices utilise PENDING_REVIEW pour un statut PPF non mappé (B16 arm1)", async () => {
+  it("syncReceivedInvoices laisse inchangée une facture dont le statut PPF n'est pas reconnu (A110)", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
     prismaMock.society.findFirst.mockResolvedValue({ siret: "12345678901234", ppfRegisteredAt: new Date() } as never);
     const paClient = {
@@ -1603,22 +1610,21 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-UNK-001", format: "FACTURX",
             totalTTC: 100, currency: "EUR",
             seller: { name: "Inconnu", siret: "99900000000001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
     };
     getPAClient.mockReturnValue(paClient);
-    prismaMock.supplierInvoice.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "existing-unk", ppfStatus: "MISE_A_DISPOSITION" } as never); // different status → update
+    prismaMock.supplierInvoice.findUnique
+      .mockResolvedValueOnce({ id: "existing-unk", societyId: SOCIETY_ID, status: "PENDING_REVIEW", ppfStatus: "MISE_A_DISPOSITION" } as never);
 
     prismaMock.supplierInvoice.update.mockResolvedValue({} as never);
 
     const result = await syncReceivedInvoices(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(prismaMock.supplierInvoice.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "PENDING_REVIEW" }) })
-    );
+    // Statut inconnu : rien ne change (A110, audit Codex du 17/12/2026).
+    expect(prismaMock.supplierInvoice.update).not.toHaveBeenCalled();
   });
 
   it("syncReceivedInvoices crée une facture avec dueDate/currency/seller.siret null (B27/B28/B29 arm1)", async () => {
@@ -1635,15 +1641,14 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-NULL-001", format: "FACTURX",
             totalTTC: 100,
             seller: { name: "Vendeur", siret: null }, // B29 arm1
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
       downloadFlowDocument: vi.fn().mockResolvedValue(null), // supabase may be non-null from prior test
     };
     getPAClient.mockReturnValue(paClient);
-    prismaMock.supplierInvoice.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null);
+    prismaMock.supplierInvoice.findUnique.mockResolvedValueOnce(null);
     prismaMock.supplierInvoice.create.mockResolvedValue({} as never);
 
     const result = await syncReceivedInvoices(SOCIETY_ID);
@@ -1676,6 +1681,7 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-NODOC-001", format: "CII",
             totalTTC: 100, currency: "EUR",
             seller: { name: "Vendeur", siret: "11122233300001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
@@ -1707,6 +1713,7 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-UFAIL-001", format: "FACTURX",
             totalTTC: 100, currency: "EUR",
             seller: { name: "Vendeur", siret: "11122233300001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
@@ -1738,6 +1745,7 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-NOPDF-001", format: "CII", // non-FACTURX → downloads readable view
             totalTTC: 100, currency: "EUR",
             seller: { name: "Vendeur", siret: "11122233300001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
@@ -1773,6 +1781,7 @@ describe("einvoicing actions", () => {
             invoiceNumber: "FA-PDFFAIL-001", format: "UBL",
             totalTTC: 100, currency: "EUR",
             seller: { name: "Vendeur", siret: "11122233300001" },
+            buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
           }],
         })
         .mockResolvedValueOnce({ flows: [] }),
@@ -1808,6 +1817,7 @@ describe("einvoicing actions", () => {
               invoiceNumber: "FA-NOSUPA-001", format: "FACTURX",
               totalTTC: 100, currency: "EUR",
               seller: { name: "Vendeur", siret: "11122233300001" },
+              buyer: { siren: "123456789", name: "Société", identifiers: ["12345678901234"] },
             }],
           })
           .mockResolvedValueOnce({ flows: [] }),

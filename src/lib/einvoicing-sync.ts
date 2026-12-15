@@ -1,17 +1,43 @@
 // Réception des factures électroniques (plateforme agréée) — module serveur
 // interne, volontairement hors "use server" : pas de contrôle d'accès ici,
 // la fonction ne doit pas être exposée comme Server Action.
+//
+// Audit Codex du 17/12/2026 :
+// - A107 : synchronisation société par société avec le jeton OAuth de la
+//   société ; filtre du destinataire appliqué par le client (l'API SUPER PDP ne
+//   filtre pas par SIRET) puis contrôlé de nouveau avant l'enregistrement. Une
+//   facture dont l'acheteur n'est pas la société n'est pas enregistrée, elle
+//   est journalisée.
+// - A108 : pagination par le vrai curseur (`starting_after_id` = identifiant
+//   de la dernière facture lue), relecture idempotente (`ppfInvoiceId` unique).
+// - A109 : une facture reçue déjà « Encaissée » (fr:212) est créée au statut
+//   payé, comme le fait la synchronisation d'une facture existante.
+// - A110 : statuts par table exacte (`pa-client.ts`), transitions monotones :
+//   jamais de retour d'un état payé vers un état non payé par synchronisation,
+//   sauf refus ou rejet explicite.
 
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
-import { getPAClient } from "@/lib/pa-client";
+import { getPAClient, type Flow, type FlowStatus } from "@/lib/pa-client";
+import {
+  advanceFlowStatus,
+  FLOW_STATUSES,
+  flowMatchesRecipient,
+  nextSupplierStatus,
+  supplierStatusForFlow,
+} from "@/lib/einvoicing-flow-rules";
+import { getSocietyAccessToken } from "@/lib/pa-oauth";
 import { env } from "@/lib/env";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const STORAGE_BUCKET = "documents";
+/** Taille de page demandée à la plateforme (maximum de l'API : 1 000). */
+export const SYNC_PAGE_SIZE = 100;
+/** Garde-fou : nombre maximal de pages lues par passage (10 000 factures). */
+export const SYNC_MAX_PAGES = 100;
 
 function getSupabase() {
   const url = env.NEXT_PUBLIC_SUPABASE_URL;
@@ -20,120 +46,149 @@ function getSupabase() {
   return createClient(url, key);
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: string }).code === "P2002";
+}
+
+function isPdf(buffer: Buffer): boolean {
+  return buffer.subarray(0, 4).toString("latin1") === "%PDF";
+}
+
+/** Paiement constaté par la plateforme (statut « Encaissée », fr:212). */
+function paidData(flow: Flow) {
+  const paidAt = flow.paidAt ? new Date(flow.paidAt) : null;
+  return {
+    paymentStatus: "CONFIRMED" as const,
+    ...(paidAt && !Number.isNaN(paidAt.getTime()) ? { paymentExecutedAt: paidAt } : {}),
+  };
+}
+
 /**
  * Synchronise les factures reçues de la plateforme agréée pour une société.
  * Aucun contrôle d'accès ici : appelée par syncReceivedInvoices (après
- * requireSocietyActionContext) et par le cron /api/cron/sync-einvoices.
+ * requireSocietyActionContext) et par le cron /api/cron/sync-einvoices, qui
+ * l'appelle société par société.
  */
 export async function syncReceivedInvoicesForSociety(
   societyId: string,
   siret: string,
   userId = "system"
-): Promise<ActionResult<{ created: number; updated: number }>> {
+): Promise<ActionResult<{ created: number; updated: number; skipped: number }>> {
   const pa = getPAClient()!;
   const supabase = getSupabase();
   let created = 0;
   let updated = 0;
-  let page = 0;
-  let hasMore = true;
+  let skipped = 0;
 
-  // Récupérer la date du dernier sync pour un polling incrémental
-  const lastSync = await prisma.supplierInvoice.findFirst({
-    where: { societyId, ppfInvoiceId: { not: null } },
-    orderBy: { ppfSyncedAt: "desc" },
-    select: { ppfSyncedAt: true },
-  });
-  const since = lastSync?.ppfSyncedAt?.toISOString();
+  // Jeton OAuth propre à la société (A107). Sans jeton (société pas encore
+  // connectée), les identifiants globaux de la plateforme sont utilisés : le
+  // contrôle du destinataire ci-dessous écarte alors toute facture d'une autre
+  // société.
+  const token = (await getSocietyAccessToken(societyId)) ?? undefined;
+  if (!token) {
+    console.warn(`[einvoicing-sync] Société ${societyId} : aucun jeton SUPER PDP, identifiants globaux utilisés`);
+  }
 
-  while (hasMore) {
-    const result = await pa.searchFlows({
-      siret,
-      statuses: ["MISE_A_DISPOSITION", "RECUE", "REFUSEE", "EN_COURS_DE_PAIEMENT", "PAYEE"],
-      dateFrom: since,
-      page,
-      pageSize: 50,
+  async function syncFlow(flow: Flow): Promise<"created" | "updated" | "unchanged" | "skipped"> {
+    // Contrôle du destinataire avant tout enregistrement (A107), même si le
+    // client l'a déjà appliqué.
+    if (flow.direction === "out" || !flowMatchesRecipient(flow, siret)) {
+      console.warn(
+        `[einvoicing-sync] Société ${societyId} : facture ${flow.invoiceNumber || flow.flowId} (SUPER PDP ${flow.flowId}) non enregistrée — destinataire ${(flow.buyer?.identifiers ?? []).join(", ") || "inconnu"} différent de ${siret}`
+      );
+      return "skipped";
+    }
+
+    // `ppfInvoiceId` est unique : la relecture d'une facture est idempotente.
+    const existing = await prisma.supplierInvoice.findUnique({
+      where: { ppfInvoiceId: flow.flowId },
+      select: { id: true, societyId: true, ppfStatus: true, status: true },
     });
 
-    const flows = result.flows ?? [];
-    if (flows.length < 50) hasMore = false;
-    page++;
-
-    for (const flow of flows) {
-      const existing = await prisma.supplierInvoice.findFirst({
-        where: { ppfInvoiceId: flow.flowId, societyId },
-        select: { id: true, ppfStatus: true },
+    if (existing) {
+      if (existing.societyId !== societyId) {
+        console.warn(
+          `[einvoicing-sync] Facture SUPER PDP ${flow.flowId} déjà rattachée à une autre société : ignorée pour ${societyId}`
+        );
+        return "skipped";
+      }
+      // Statut de la plateforme monotone lui aussi : un ancien événement relu
+      // ne fait pas revenir « PAYEE » à « RECUE ».
+      const known = (FLOW_STATUSES as readonly string[]).includes(existing.ppfStatus ?? "")
+        ? (existing.ppfStatus as FlowStatus)
+        : null;
+      const ppfStatus = advanceFlowStatus(known, flow.status);
+      const nextStatus = nextSupplierStatus(existing.status, supplierStatusForFlow(ppfStatus));
+      if (existing.ppfStatus === ppfStatus && !nextStatus) return "unchanged";
+      if (existing.status === "PAID" && nextStatus === "REJECTED") {
+        console.warn(`[einvoicing-sync] Facture SUPER PDP ${flow.flowId} payée puis ${ppfStatus} par la plateforme`);
+      }
+      await prisma.supplierInvoice.update({
+        where: { id: existing.id },
+        data: {
+          ppfStatus,
+          ppfSyncedAt: new Date(),
+          ...(nextStatus ? { status: nextStatus } : {}),
+          ...(nextStatus === "PAID" ? paidData(flow) : {}),
+        },
       });
+      return "updated";
+    }
 
-      if (existing) {
-        if (existing.ppfStatus !== flow.status) {
-          const statusMap: Record<string, "PENDING_REVIEW" | "VALIDATED" | "REJECTED" | "PAID"> = {
-            MISE_A_DISPOSITION: "PENDING_REVIEW",
-            RECUE: "PENDING_REVIEW",
-            REFUSEE: "REJECTED",
-            EN_COURS_DE_PAIEMENT: "VALIDATED",
-            PAYEE: "PAID",
-          };
-          await prisma.supplierInvoice.update({
-            where: { id: existing.id },
-            data: {
-              ppfStatus: flow.status,
-              ppfSyncedAt: new Date(),
-              status: statusMap[flow.status] ?? "PENDING_REVIEW",
-            },
-          });
-          updated++;
+    // Nouvelle facture — télécharger le fichier avec le jeton de la société
+    let storagePath = "";
+    let xmlStoragePath: string | null = null;
+
+    const issued = new Date(flow.issueDate);
+    const validIssued = !Number.isNaN(issued.getTime());
+    const year = validIssued ? issued.getFullYear() : new Date().getFullYear();
+    const safeName = (flow.invoiceNumber || flow.flowId).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60);
+
+    if (supabase) {
+      // Document original (Factur-X PDF, ou XML CII / UBL)
+      const docBuffer = await pa.downloadFlowDocument(flow.flowId, "Original", token);
+      let originalIsPdf = false;
+      if (docBuffer) {
+        originalIsPdf = isPdf(docBuffer);
+        const ext = originalIsPdf ? "pdf" : "xml";
+        const path = `supplier-invoices/${societyId}/${year}/${safeName}_${flow.flowId}.${ext}`;
+        const { error } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .upload(path, docBuffer, { contentType: originalIsPdf ? "application/pdf" : "application/xml", upsert: false });
+        if (!error) {
+          if (originalIsPdf) storagePath = path;
+          else xmlStoragePath = path;
         }
-        continue;
       }
 
-      // Nouvelle facture — télécharger le fichier
-      let storagePath = "";
-      let xmlStoragePath: string | null = null;
-
-      const year = new Date(flow.issueDate).getFullYear();
-      const safeName = flow.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60);
-
-      if (supabase) {
-        // Document original (Factur-X PDF ou XML)
-        const docBuffer = await pa.downloadFlowDocument(flow.flowId, "Original");
-        if (docBuffer) {
-          const isXml = flow.format === "UBL" || flow.format === "CII";
-          const ext = isXml ? "xml" : "pdf";
-          const path = `supplier-invoices/${societyId}/${year}/${safeName}_${flow.flowId}.${ext}`;
-          const mime = isXml ? "application/xml" : "application/pdf";
+      // Version lisible PDF (si l'original n'est pas un PDF)
+      if (!originalIsPdf) {
+        const pdfBuffer = await pa.downloadFlowDocument(flow.flowId, "ReadableView", token);
+        if (pdfBuffer) {
+          const pdfPath = `supplier-invoices/${societyId}/${year}/${safeName}_${flow.flowId}.pdf`;
           const { error } = await supabase.storage
             .from(STORAGE_BUCKET)
-            .upload(path, docBuffer, { contentType: mime, upsert: false });
-          if (!error) {
-            if (isXml) xmlStoragePath = path;
-            else storagePath = path;
-          }
-        }
-
-        // Version lisible PDF (si format XML)
-        if (flow.format !== "FACTURX") {
-          const pdfBuffer = await pa.downloadFlowDocument(flow.flowId, "ReadableView");
-          if (pdfBuffer) {
-            const pdfPath = `supplier-invoices/${societyId}/${year}/${safeName}_${flow.flowId}.pdf`;
-            const { error } = await supabase.storage
-              .from(STORAGE_BUCKET)
-              .upload(pdfPath, pdfBuffer, { contentType: "application/pdf", upsert: false });
-            if (!error) storagePath = pdfPath;
-          }
+            .upload(pdfPath, pdfBuffer, { contentType: "application/pdf", upsert: false });
+          if (!error) storagePath = pdfPath;
         }
       }
+    }
 
+    // Statut initial d'après la plateforme (A109) : une facture déjà
+    // encaissée n'est plus créée « en attente de validation ».
+    const initialStatus = supplierStatusForFlow(flow.status);
+    try {
       await prisma.supplierInvoice.create({
         data: {
           societyId,
-          invoiceNumber: flow.invoiceNumber,
-          invoiceDate: new Date(flow.issueDate),
+          invoiceNumber: flow.invoiceNumber || null,
+          invoiceDate: validIssued ? issued : null,
           dueDate: flow.dueDate ? new Date(flow.dueDate) : null,
           amountTTC: flow.totalTTC,
           currency: flow.currency ?? "EUR",
-          supplierName: flow.seller.name,
+          supplierName: flow.seller.name || null,
           supplierSiret: flow.seller.siret ?? null,
-          fileName: `${safeName}.${storagePath.endsWith(".xml") ? "xml" : "pdf"}`,
+          fileName: `${safeName}.${!storagePath && xmlStoragePath ? "xml" : "pdf"}`,
           fileUrl: storagePath,
           storagePath,
           source: "ppf_einvoice",
@@ -141,10 +196,43 @@ export async function syncReceivedInvoicesForSociety(
           ppfStatus: flow.status,
           ppfSyncedAt: new Date(),
           ...(xmlStoragePath ? { xmlStoragePath } : {}),
-          status: "PENDING_REVIEW",
+          status: initialStatus,
+          ...(initialStatus === "PAID" ? paidData(flow) : {}),
         },
       });
-      created++;
+    } catch (error) {
+      // Créée entre-temps par un passage simultané : relecture idempotente.
+      if (isUniqueViolation(error)) return "unchanged";
+      throw error;
+    }
+    return "created";
+  }
+
+  let cursor: string | undefined;
+  for (let pageIndex = 0; pageIndex < SYNC_MAX_PAGES; pageIndex++) {
+    const result = await pa.searchFlows(
+      { siret, direction: "in", startingAfterId: cursor, limit: SYNC_PAGE_SIZE },
+      token
+    );
+
+    for (const rejected of result.excluded ?? []) {
+      skipped++;
+      console.warn(
+        `[einvoicing-sync] Société ${societyId} : facture ${rejected.invoiceNumber || rejected.flowId} (SUPER PDP ${rejected.flowId}) non enregistrée — ${rejected.reason}`
+      );
+    }
+
+    for (const flow of result.flows ?? []) {
+      const outcome = await syncFlow(flow);
+      if (outcome === "created") created++;
+      else if (outcome === "updated") updated++;
+      else if (outcome === "skipped") skipped++;
+    }
+
+    if (!result.hasMore || !result.nextCursor || result.nextCursor === cursor) break;
+    cursor = result.nextCursor;
+    if (pageIndex === SYNC_MAX_PAGES - 1) {
+      console.warn(`[einvoicing-sync] Société ${societyId} : ${SYNC_MAX_PAGES} pages lues, suite au prochain passage`);
     }
   }
 
@@ -155,11 +243,11 @@ export async function syncReceivedInvoicesForSociety(
       action: "UPDATE",
       entity: "SupplierInvoice",
       entityId: societyId,
-      details: { created, updated, source: "ppf_einvoice" },
+      details: { created, updated, skipped, source: "ppf_einvoice" },
     });
     revalidatePath("/banque/factures-fournisseurs");
     revalidateSocietyAnalytics(societyId);
   }
 
-  return { success: true, data: { created, updated } };
+  return { success: true, data: { created, updated, skipped } };
 }
