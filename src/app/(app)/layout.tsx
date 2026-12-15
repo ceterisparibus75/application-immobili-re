@@ -38,10 +38,6 @@ export default async function AppLayout({
   const h = await headers();
   const pathname = h.get("x-pathname") ?? "";
 
-  if (pathname.startsWith("/aide")) {
-    return <>{children}</>;
-  }
-
   const session = await auth();
   if (!session?.user) {
     redirect("/login");
