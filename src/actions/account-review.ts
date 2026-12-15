@@ -29,7 +29,9 @@ import {
   buildAccountReviewBoard,
   getAccountReviewCycle,
   type AccountReviewBoard,
+  type AccountReviewFreshness,
   type AccountReviewRow,
+  type AccountReviewUpdate,
 } from "@/lib/account-review-utils";
 
 export type {
@@ -37,6 +39,7 @@ export type {
   AccountReviewCycle,
   AccountReviewFreshness,
   AccountReviewRow,
+  AccountReviewUpdate,
 } from "@/lib/account-review-utils";
 
 const updateReviewSchema = z.object({
@@ -141,7 +144,7 @@ export async function getAccountReviewBoard(
 export async function updateAccountReview(
   societyId: string,
   input: z.infer<typeof updateReviewSchema>
-): Promise<ActionResult> {
+): Promise<ActionResult<AccountReviewUpdate>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -187,7 +190,7 @@ export async function updateAccountReview(
 
       const existing = await tx.accountReview.findUnique({
         where: reviewKey,
-        select: { status: true, note: true, reviewedAt: true },
+        select: { status: true, note: true, reviewedAt: true, reviewedById: true, reviewedFingerprint: true },
       });
       const status = parsed.data.status ?? existing?.status ?? "TODO";
       const note = parsed.data.note === undefined
@@ -201,18 +204,26 @@ export async function updateAccountReview(
         && (existing?.status !== "REVIEWED" || !existing.reviewedAt || parsed.data.revalidate === true);
 
       let reviewedFingerprint: AccountMovementFingerprint | null = null;
-      if (stamp) {
-        // Empreinte des mouvements validés (A161) : la révision redevient « à revoir » dès
-        // qu'ils changent. Refus si l'écran affichait d'autres mouvements que ceux en base.
+      let freshness: AccountReviewFreshness | null = null;
+      if (status === "REVIEWED") {
         const fingerprints = await loadAccountMovementFingerprints(tx, societyId, fiscalYear, [account.id]);
-        reviewedFingerprint = fingerprints.get(account.id) ?? emptyMovementFingerprint();
-        if (parsed.data.movementsHash && parsed.data.movementsHash !== reviewedFingerprint.hash) {
-          return { error: MOVEMENTS_CHANGED_BEFORE_VALIDATION } as const;
+        const current = fingerprints.get(account.id) ?? emptyMovementFingerprint();
+        if (stamp) {
+          // Empreinte des mouvements validés (A161) : la révision redevient « à revoir » dès
+          // qu'ils changent. Refus si l'écran affichait d'autres mouvements que ceux en base.
+          if (parsed.data.movementsHash && parsed.data.movementsHash !== current.hash) {
+            return { error: MOVEMENTS_CHANGED_BEFORE_VALIDATION } as const;
+          }
+          reviewedFingerprint = current;
+          freshness = "CURRENT";
+        } else {
+          freshness = reviewFreshness(existing?.reviewedFingerprint, current);
         }
       }
 
+      const stampedAt = new Date();
       const reviewFields = stamp
-        ? { reviewedAt: new Date(), reviewedById: context.userId, reviewedFingerprint: reviewedFingerprint ?? Prisma.DbNull }
+        ? { reviewedAt: stampedAt, reviewedById: context.userId, reviewedFingerprint: reviewedFingerprint ?? Prisma.DbNull }
         : status === "REVIEWED"
           ? {}
           : { reviewedAt: null, reviewedById: null, reviewedFingerprint: Prisma.DbNull };
@@ -229,7 +240,15 @@ export async function updateAccountReview(
           ...reviewFields,
         },
       });
-      return { status, reviewedFingerprint, noteOnly: parsed.data.status === undefined } as const;
+      const review: AccountReviewUpdate = {
+        accountId: parsed.data.accountId,
+        status,
+        note,
+        reviewedAt: stamp ? stampedAt : status === "REVIEWED" ? existing?.reviewedAt ?? null : null,
+        reviewedById: stamp ? context.userId : status === "REVIEWED" ? existing?.reviewedById ?? null : null,
+        freshness,
+      };
+      return { status, reviewedFingerprint, noteOnly: parsed.data.status === undefined, review } as const;
     });
     if ("error" in outcome) return { success: false, error: outcome.error };
     const { reviewedFingerprint } = outcome;
@@ -254,7 +273,8 @@ export async function updateAccountReview(
     });
 
     revalidatePath("/comptabilite/revision");
-    return { success: true };
+    // La page applique ces champs à la seule ligne concernée, sans recharger le tableau (A164).
+    return { success: true, data: outcome.review };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

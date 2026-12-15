@@ -250,3 +250,28 @@ describe("A163 — une note ne change ni le réviseur ni la date de révision", 
     expect(update.note).toBe("Rapprochement bancaire au 31/12 contrôlé");
   });
 });
+
+describe("A164 — l'enregistrement renvoie la ligne mise à jour", () => {
+  it("une note sur un compte revu dont les mouvements ont changé renvoie l'état « à revoir »", async () => {
+    const [stored512] = await validateBothAccounts(100);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(linesFor(9800) as never);
+    prismaMock.accountingAccount.findFirst.mockResolvedValue({ id: ACC_512 } as never);
+    prismaMock.accountReview.findUnique.mockResolvedValue(stored512 as never);
+    prismaMock.accountReview.upsert.mockResolvedValue({ id: "review-512" } as never);
+
+    const result = await updateAccountReview(SOCIETY_ID, {
+      fiscalYearId: FISCAL_YEAR_ID,
+      accountId: ACC_512,
+      note: "Écart de 9 700 € à expliquer",
+    });
+
+    expect(result.data).toEqual({
+      accountId: ACC_512,
+      status: "REVIEWED",
+      note: "Écart de 9 700 € à expliquer",
+      reviewedAt: stored512.reviewedAt,
+      reviewedById: stored512.reviewedById,
+      freshness: "MOVEMENTS_CHANGED",
+    });
+  });
+});

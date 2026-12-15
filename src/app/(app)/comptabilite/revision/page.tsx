@@ -19,7 +19,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useSociety } from "@/providers/society-provider";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { filterAccountReviewRows } from "@/lib/account-review-utils";
+import {
+  applyAccountReviewUpdate,
+  filterAccountReviewRows,
+  mergeSavedNote,
+} from "@/lib/account-review-utils";
 import { AnomalyCell } from "./_components/anomaly-cell";
 import { AccountReviewStatusBadge } from "@/components/ui/status-badge";
 import { ACCOUNT_REVIEW_STATUS_OPTIONS } from "@/lib/labels/accounting-status";
@@ -138,9 +142,13 @@ export default function AccountRevisionPage() {
         // Mouvements affichés : la validation est refusée s'ils ont changé entre-temps (A161).
         movementsHash: row.movementsHash,
       });
-      if (result.success) {
+      if (result.success && result.data) {
+        const saved = result.data;
         toast.success("Révision mise à jour");
-        load(fiscalYearId);
+        // Seule la ligne enregistrée est mise à jour : pas de rechargement, les observations
+        // en cours des autres comptes sont conservées (A164).
+        setBoard((current) => (current ? applyAccountReviewUpdate(current, saved) : current));
+        setNotes((current) => mergeSavedNote(current, saved));
       } else {
         toast.error(result.error ?? "Erreur lors de la mise à jour");
       }

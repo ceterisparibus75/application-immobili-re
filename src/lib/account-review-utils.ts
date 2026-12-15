@@ -37,6 +37,12 @@ export type AccountReviewRow = {
   freshness: AccountReviewFreshness | null;
 };
 
+/** Champs d'une révision renvoyés après un enregistrement (A164). */
+export type AccountReviewUpdate = Pick<
+  AccountReviewRow,
+  "accountId" | "status" | "note" | "reviewedAt" | "reviewedById" | "freshness"
+>;
+
 export type AccountReviewStats = {
   total: number;
   todo: number;
@@ -146,6 +152,29 @@ export function buildAccountReviewBoard(
     cycleStats,
     cycleChecklist,
   };
+}
+
+/**
+ * Applique un enregistrement à la seule ligne concernée et recalcule les synthèses (A164) :
+ * les autres lignes restent identiques (même objet).
+ */
+export function applyAccountReviewUpdate(
+  board: AccountReviewBoard,
+  update: AccountReviewUpdate,
+): AccountReviewBoard {
+  const rows = board.rows.map((row) => (row.accountId === update.accountId ? { ...row, ...update } : row));
+  return buildAccountReviewBoard(board.fiscalYearId, board.fiscalYearClosed, rows);
+}
+
+/**
+ * Notes saisies après un enregistrement (A164) : seule la note du compte enregistré prend la
+ * valeur retenue par le serveur ; les observations en cours des autres comptes sont conservées.
+ */
+export function mergeSavedNote(
+  notes: Record<string, string>,
+  update: Pick<AccountReviewUpdate, "accountId" | "note">,
+): Record<string, string> {
+  return { ...notes, [update.accountId]: update.note ?? "" };
 }
 
 export function filterAccountReviewRows(
