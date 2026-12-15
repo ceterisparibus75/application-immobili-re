@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId, cloneElement, isValidElement, type ReactElement } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { importFromPdf, type ImportInput } from "@/actions/import";
@@ -43,6 +43,9 @@ import {
   type ComparisonIndexModeValue,
 } from "@/components/revisions/indexation-clause-fields";
 import { toast } from "sonner";
+import { getLeaseLegalIssues } from "@/validations/lease-legal";
+import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
+import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 // ── Options statiques ─────────────────────────────────────────────
 
@@ -204,14 +207,33 @@ function emptyTenantForm(): TenantForm {
   };
 }
 
-function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
+type FieldControlProps = { id?: string; "aria-invalid"?: boolean };
+
+/**
+ * Libellé + champ : le libellé est relié au champ (htmlFor/id) et le champ
+ * reçoit aria-invalid quand l'erreur affichée le concerne.
+ */
+function FieldRow({ label, fieldId, invalid, hint, children }: {
+  label: string;
+  fieldId?: string;
+  invalid?: boolean;
+  hint?: string;
+  children: ReactElement<FieldControlProps>;
+}) {
+  const autoId = useId();
+  const id = fieldId ?? autoId;
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
-      {children}
+      <Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>
+      {isValidElement(children)
+        ? cloneElement(children, { id, "aria-invalid": invalid || undefined })
+        : children}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
+
+type StepError = { message: string; field?: string };
 
 function tenantLabel(t: TenantOption) {
   return t.entityType === "PERSONNE_MORALE"
@@ -228,6 +250,9 @@ export default function BailCompletPage() {
   const [step, setStep] = useState<Step>(1);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const errorRef = useScrollToError(error);
 
   // Données
   const [buildings, setBuildings] = useState<BuildingOption[]>([]);
@@ -252,8 +277,9 @@ export default function BailCompletPage() {
   const [leaseType, setLeaseType] = useState<LeaseType>("HABITATION");
   const [destination, setDestination] = useState("");
   const [startDate, setStartDate] = useState("");
-  const [durationMonths, setDurationMonths] = useState(36);
+  const [durationMonths, setDurationMonths] = useState("36");
   const [frequency, setFrequency] = useState("MENSUEL");
+  const [billingTerm, setBillingTerm] = useState<"A_ECHOIR" | "ECHU">("A_ECHOIR");
   const [vatApplicable, setVatApplicable] = useState(false);
   const [vatRate, setVatRate] = useState("20");
   const [baseRentHT, setBaseRentHT] = useState("");
@@ -281,7 +307,7 @@ export default function BailCompletPage() {
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
   const [managingContactId, setManagingContactId] = useState("");
   const [managementFeeType] = useState<"POURCENTAGE" | "FORFAIT">("POURCENTAGE");
-  const [managementFeeValue, setManagementFeeValue] = useState<number>(0);
+  const [managementFeeValue, setManagementFeeValue] = useState("0");
   const [managementFeeBasis, setManagementFeeBasis] = useState<"LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC">("LOYER_HT");
   const [managementFeeVatRate] = useState<number>(20);
 
@@ -323,7 +349,7 @@ export default function BailCompletPage() {
 
   function handleLeaseTypeChange(type: LeaseType) {
     setLeaseType(type);
-    setDurationMonths(getDefaultDuration(type));
+    setDurationMonths(String(getDefaultDuration(type)));
     const vat = getDefaultVat(type);
     setVatApplicable(vat.applicable);
     const idx = getDefaultIndexType(type);
@@ -336,60 +362,108 @@ export default function BailCompletPage() {
 
   const availableSecondaryLots = existingLotsForBuilding.filter((l) => l.id !== existingLotId);
 
+  // Contrôles légaux bloquants (B10), affichés en direct à l'étape 3 comme
+  // dans le bail rapide ; les avertissements sont renvoyés par le serveur.
+  const legalErrors = getLeaseLegalIssues({
+    leaseType,
+    baseRentHT: numberOr(baseRentHT, 0),
+    depositAmount: numberOr(depositAmount, 0),
+    durationMonths: numberOr(durationMonths, 0),
+    paymentFrequency: frequency,
+    billingTerm,
+    vatApplicable,
+    landlordLegalForm: "PERSONNE_PHYSIQUE",
+  }).errors;
+
   // ── Validation par étape ──
 
-  function validateStep1(): string | null {
+  function validateStep1(): StepError | null {
     if (!useExistingBuilding) {
-      if (!buildingForm.name) return "Nom de l'immeuble requis";
-      if (!buildingForm.addressLine1) return "Adresse requise";
-      if (!buildingForm.city) return "Ville requise";
-      if (!buildingForm.postalCode) return "Code postal requis";
-    } else if (!existingBuildingId) return "Sélectionnez un immeuble";
+      if (!buildingForm.name) return { message: "Nom de l'immeuble requis", field: "building-name" };
+      if (!buildingForm.addressLine1) return { message: "Adresse requise", field: "building-address" };
+      if (!buildingForm.city) return { message: "Ville requise", field: "building-city" };
+      if (!buildingForm.postalCode) return { message: "Code postal requis", field: "building-postal-code" };
+    } else if (!existingBuildingId) return { message: "Sélectionnez un immeuble", field: "existing-building" };
     if (!useExistingLot) {
-      if (!lotForm.number) return "Numéro de lot requis";
-      if (!lotForm.area || Number.isNaN(parseFloat(lotForm.area))) return "Surface requise";
-    } else if (!existingLotId) return "Sélectionnez un lot";
+      if (!lotForm.number) return { message: "Numéro de lot requis", field: "lot-number" };
+      const areaError = checkNumberFields([{ id: "lot-area", label: "Surface (m²)", value: lotForm.area, required: true, min: 0 }]);
+      if (areaError) return { message: areaError.message, field: areaError.id };
+    } else if (!existingLotId) return { message: "Sélectionnez un lot", field: "existing-lot" };
     return null;
   }
 
-  function validateStep2(): string | null {
+  function validateStep2(): StepError | null {
     if (!useExistingTenant) {
-      if (!tenantForm.email) return "Email du locataire requis";
-      if (tenantForm.entityType === "PERSONNE_MORALE" && !tenantForm.companyName) return "Raison sociale requise";
-      if (tenantForm.entityType === "PERSONNE_PHYSIQUE" && (!tenantForm.firstName || !tenantForm.lastName)) return "Prénom et nom requis";
-    } else if (!existingTenantId) return "Sélectionnez un locataire";
+      if (!tenantForm.email) return { message: "Email du locataire requis", field: "tenant-email" };
+      if (tenantForm.entityType === "PERSONNE_MORALE" && !tenantForm.companyName) return { message: "Raison sociale requise", field: "tenant-company-name" };
+      if (tenantForm.entityType === "PERSONNE_PHYSIQUE" && !tenantForm.firstName) return { message: "Prénom et nom requis", field: "tenant-first-name" };
+      if (tenantForm.entityType === "PERSONNE_PHYSIQUE" && !tenantForm.lastName) return { message: "Prénom et nom requis", field: "tenant-last-name" };
+    } else if (!existingTenantId) return { message: "Sélectionnez un locataire", field: "existing-tenant" };
     return null;
   }
 
-  function validateStep3(): string | null {
-    if (!startDate) return "Date de début requise";
-    if (!baseRentHT || Number.isNaN(parseFloat(baseRentHT))) return "Loyer HT requis";
+  function validateStep3(): StepError | null {
+    if (!startDate) return { message: "Date de début requise", field: "startDate" };
+    // Saisies numériques : contrôlées et converties seulement à l'envoi.
+    const isFixedRate = indexType === "POURCENTAGE_FIXE";
+    const numberRules: NumberFieldRule[] = [
+      { id: "durationMonths", label: "Durée (mois)", value: durationMonths, required: true, integer: true, min: 1 },
+      ...(frequency === "ANNUEL"
+        ? [
+            { id: "billingAnchorDay", label: "Jour d'échéance annuelle", value: billingAnchorDay, integer: true, min: 1, max: 31 },
+            { id: "billingAnchorMonth", label: "Mois d'échéance annuelle", value: billingAnchorMonth, integer: true, min: 1, max: 12 },
+          ]
+        : []),
+      { id: "baseRentHT", label: "Loyer HT", value: baseRentHT, required: true, min: 0 },
+      { id: "depositAmount", label: "Dépôt de garantie", value: depositAmount, min: 0 },
+      ...(vatApplicable ? [{ id: "vatRate", label: "Taux de TVA", value: vatRate, min: 0, max: 100 }] : []),
+      { id: "rentFreeMonths", label: "Franchise", value: rentFreeMonths, min: 0 },
+      { id: "entryFee", label: "Pas-de-porte", value: entryFee, min: 0 },
+      isFixedRate
+        ? { id: "fixedAnnualIndexationRate", label: "Taux annuel d'indexation", value: fixedAnnualIndexationRate, min: -50, max: 50 }
+        : { id: "baseIndexValue", label: "Valeur de l'indice", value: baseIndexValue, min: 0 },
+      { id: "revisionFrequency", label: "Fréquence de révision", value: revisionFrequency, integer: true, min: 1 },
+      ...(revisionDateBasis === "DATE_PERSONNALISEE"
+        ? [{ id: "revisionCustomDay", label: "Jour de révision", value: revisionCustomDay, integer: true, min: 1, max: 31 }]
+        : []),
+      ...(isThirdPartyManaged
+        ? [{ id: "managementFeeValue", label: "Honoraires de gestion", value: managementFeeValue, min: 0 }]
+        : []),
+    ];
+    const numberError = checkNumberFields(numberRules);
+    if (numberError) return { message: numberError.message, field: numberError.id };
+    if (legalErrors.length > 0) return { message: legalErrors[0] };
     return null;
+  }
+
+  function showError(err: StepError | null): boolean {
+    setError(err?.message ?? "");
+    setErrorField(err?.field ?? null);
+    return err !== null;
   }
 
   function goNext() {
-    let err: string | null = null;
+    let err: StepError | null = null;
     if (step === 1) err = validateStep1();
     if (step === 2) err = validateStep2();
     if (step === 3) err = validateStep3();
-    if (err) { setError(err); return; }
-    setError("");
+    if (showError(err)) return;
     setStep((s) => Math.min(s + 1, 4) as Step);
   }
 
   function goBack() {
-    setError("");
+    showError(null);
     setStep((s) => Math.max(s - 1, 1) as Step);
   }
 
   // ── Submit ──
 
   async function handleSubmit() {
-    if (!activeSociety) { setError("Aucune société sélectionnée"); return; }
+    if (!activeSociety) { showError({ message: "Aucune société sélectionnée" }); return; }
     const err3 = validateStep3();
-    if (err3) { setError(err3); return; }
+    if (err3) { setStep(3); showError(err3); return; }
 
-    setError("");
+    showError(null);
     setIsLoading(true);
 
     const input: ImportInput = {
@@ -405,7 +479,7 @@ export default function BailCompletPage() {
         existingId: useExistingLot ? existingLotId : undefined,
         number: lotForm.number,
         lotType: lotForm.lotType as ImportInput["lot"]["lotType"],
-        area: parseFloat(lotForm.area),
+        area: numberOr(lotForm.area, 0),
         floor: lotForm.floor || null,
         position: lotForm.position || null,
         dpeClass: lotForm.dpeClass || null,
@@ -430,35 +504,36 @@ export default function BailCompletPage() {
         leaseType,
         destination: (destination || null) as ImportInput["lease"]["destination"],
         startDate,
-        durationMonths,
-        baseRentHT: parseFloat(baseRentHT),
-        depositAmount: depositAmount ? parseFloat(depositAmount) : 0,
+        durationMonths: numberOr(durationMonths, 1),
+        baseRentHT: numberOr(baseRentHT, 0),
+        depositAmount: numberOr(depositAmount, 0),
         paymentFrequency: frequency as ImportInput["lease"]["paymentFrequency"],
+        billingTerm,
         vatApplicable,
-        vatRate: vatRate ? parseFloat(vatRate) : 0,
+        vatRate: numberOr(vatRate, 0),
         indexType: (indexType || null) as ImportInput["lease"]["indexType"],
-        baseIndexValue: baseIndexValue ? parseFloat(baseIndexValue) : null,
+        baseIndexValue: numberOrNull(baseIndexValue),
         baseIndexQuarter: baseIndexQuarter || null,
-        fixedAnnualIndexationRate: fixedAnnualIndexationRate ? parseFloat(fixedAnnualIndexationRate) : null,
+        fixedAnnualIndexationRate: numberOrNull(fixedAnnualIndexationRate),
         indexationRegime: indexType ? indexationRegime || null : null,
         tenantIsSme: indexType ? tenantIsSme : false,
         comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
         indexationUpOnly: indexType ? indexationUpOnly : false,
-        indexationFloorPct: indexType && indexationFloorPct.trim() !== "" ? parseFloat(indexationFloorPct) : null,
-        indexationCapPct: indexType && indexationCapPct.trim() !== "" ? parseFloat(indexationCapPct) : null,
-        billingAnchorMonth: billingAnchorMonth ? parseInt(billingAnchorMonth) : null,
-        billingAnchorDay: billingAnchorDay ? parseInt(billingAnchorDay) : null,
-        revisionFrequency: revisionFrequency ? parseInt(revisionFrequency) : 12,
+        indexationFloorPct: indexType && indexationFloorPct.trim() !== "" ? numberOrNull(indexationFloorPct) : null,
+        indexationCapPct: indexType && indexationCapPct.trim() !== "" ? numberOrNull(indexationCapPct) : null,
+        billingAnchorMonth: numberOrNull(billingAnchorMonth),
+        billingAnchorDay: numberOrNull(billingAnchorDay),
+        revisionFrequency: numberOr(revisionFrequency, 12),
         revisionDateBasis: revisionDateBasis as ImportInput["lease"]["revisionDateBasis"],
-        revisionCustomMonth: revisionCustomMonth ? parseInt(revisionCustomMonth) : null,
-        revisionCustomDay: revisionCustomDay ? parseInt(revisionCustomDay) : null,
-        rentFreeMonths: rentFreeMonths ? parseFloat(rentFreeMonths) : 0,
-        entryFee: entryFee ? parseFloat(entryFee) : 0,
+        revisionCustomMonth: numberOrNull(revisionCustomMonth),
+        revisionCustomDay: numberOrNull(revisionCustomDay),
+        rentFreeMonths: numberOr(rentFreeMonths, 0),
+        entryFee: numberOr(entryFee, 0),
         tenantWorksClauses: tenantWorksClauses || null,
         isThirdPartyManaged,
         managingContactId: isThirdPartyManaged ? managingContactId || null : null,
         managementFeeType: isThirdPartyManaged ? managementFeeType : null,
-        managementFeeValue: isThirdPartyManaged ? managementFeeValue : null,
+        managementFeeValue: isThirdPartyManaged ? numberOr(managementFeeValue, 0) : null,
         managementFeeBasis: isThirdPartyManaged && managementFeeType === "POURCENTAGE" ? managementFeeBasis : null,
         managementFeeVatRate: isThirdPartyManaged ? managementFeeVatRate : null,
       },
@@ -472,7 +547,7 @@ export default function BailCompletPage() {
       router.push(`/baux/${result.data.leaseId}`);
     } else {
       setIsLoading(false);
-      setError(result.error ?? "Erreur lors de la création");
+      showError({ message: result.error ?? "Erreur lors de la création" });
     }
   }
 
@@ -482,9 +557,9 @@ export default function BailCompletPage() {
     <div className="space-y-6 max-w-3xl">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Link href="/baux/nouveau">
-          <Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button>
-        </Link>
+        <Button variant="ghost" size="icon" asChild>
+          <Link href="/baux/nouveau" aria-label="Retour au choix du type de création"><ArrowLeft className="h-4 w-4" /></Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Bail complet</h1>
           <p className="text-muted-foreground">
@@ -499,7 +574,7 @@ export default function BailCompletPage() {
           <button
             key={s}
             type="button"
-            onClick={() => { if (s < step) { setError(""); setStep(s); } }}
+            onClick={() => { if (s < step) { showError(null); setStep(s); } }}
             className={cn(
               "flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
               step === s
@@ -515,7 +590,9 @@ export default function BailCompletPage() {
         ))}
       </div>
 
-      {error && <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
+      {error && (
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">{error}</div>
+      )}
 
       {/* ────────────── Étape 1 : Immeuble & Lot ──────────────── */}
       {step === 1 && (
@@ -535,7 +612,7 @@ export default function BailCompletPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               {useExistingBuilding ? (
-                <FieldRow label="Immeuble *">
+                <FieldRow label="Immeuble *" fieldId="existing-building" invalid={errorField === "existing-building"}>
                   <NativeSelect
                     value={existingBuildingId}
                     onChange={(e) => { setExistingBuildingId(e.target.value); setUseExistingBuilding(Boolean(e.target.value)); }}
@@ -545,17 +622,17 @@ export default function BailCompletPage() {
                 </FieldRow>
               ) : (
                 <>
-                  <FieldRow label="Nom *">
+                  <FieldRow label="Nom *" fieldId="building-name" invalid={errorField === "building-name"}>
                     <Input value={buildingForm.name} onChange={(e) => setBuildingForm((f) => ({ ...f, name: e.target.value }))} placeholder="Ex : Immeuble du Centre" className="h-8 text-sm" />
                   </FieldRow>
-                  <FieldRow label="Adresse *">
+                  <FieldRow label="Adresse *" fieldId="building-address" invalid={errorField === "building-address"}>
                     <Input value={buildingForm.addressLine1} onChange={(e) => setBuildingForm((f) => ({ ...f, addressLine1: e.target.value }))} placeholder="12 rue de la Paix" className="h-8 text-sm" />
                   </FieldRow>
                   <div className="grid grid-cols-2 gap-2">
-                    <FieldRow label="Ville *">
+                    <FieldRow label="Ville *" fieldId="building-city" invalid={errorField === "building-city"}>
                       <Input value={buildingForm.city} onChange={(e) => setBuildingForm((f) => ({ ...f, city: e.target.value }))} className="h-8 text-sm" />
                     </FieldRow>
-                    <FieldRow label="Code postal *">
+                    <FieldRow label="Code postal *" fieldId="building-postal-code" invalid={errorField === "building-postal-code"}>
                       <Input value={buildingForm.postalCode} onChange={(e) => setBuildingForm((f) => ({ ...f, postalCode: e.target.value }))} className="h-8 text-sm" />
                     </FieldRow>
                   </div>
@@ -582,7 +659,7 @@ export default function BailCompletPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               {useExistingLot ? (
-                <FieldRow label="Lot *">
+                <FieldRow label="Lot *" fieldId="existing-lot" invalid={errorField === "existing-lot"}>
                   <NativeSelect
                     value={existingLotId}
                     onChange={(e) => { setExistingLotId(e.target.value); setUseExistingLot(Boolean(e.target.value)); syncBuildingFromLot(e.target.value); }}
@@ -593,11 +670,11 @@ export default function BailCompletPage() {
               ) : (
                 <>
                   <div className="grid grid-cols-2 gap-2">
-                    <FieldRow label="Numéro *">
+                    <FieldRow label="Numéro *" fieldId="lot-number" invalid={errorField === "lot-number"}>
                       <Input value={lotForm.number} onChange={(e) => setLotForm((f) => ({ ...f, number: e.target.value }))} placeholder="A1" className="h-8 text-sm" />
                     </FieldRow>
-                    <FieldRow label="Surface (m²) *">
-                      <Input type="number" value={lotForm.area} onChange={(e) => setLotForm((f) => ({ ...f, area: e.target.value }))} placeholder="120" className="h-8 text-sm" />
+                    <FieldRow label="Surface (m²) *" fieldId="lot-area" invalid={errorField === "lot-area"}>
+                      <Input type="text" inputMode="decimal" value={lotForm.area} onChange={(e) => setLotForm((f) => ({ ...f, area: e.target.value }))} placeholder="120" className="h-8 text-sm" />
                     </FieldRow>
                   </div>
                   <FieldRow label="Type *">
@@ -611,16 +688,16 @@ export default function BailCompletPage() {
                       <Input value={lotForm.position} onChange={(e) => setLotForm((f) => ({ ...f, position: e.target.value }))} placeholder="Aile droite" className="h-8 text-sm" />
                     </FieldRow>
                   </div>
-                  <FieldRow label="Classe DPE">
+                  <FieldRow
+                    label="Classe DPE"
+                    hint="Classes F et G (logement) : loyer gelé, aucune révision possible depuis le 24/08/2022."
+                  >
                     <NativeSelect
                       value={lotForm.dpeClass}
                       onChange={(e) => setLotForm((f) => ({ ...f, dpeClass: e.target.value }))}
                       options={DPE_CLASS_OPTIONS}
                       placeholder="Non renseignée"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      Classes F et G (logement) : loyer gelé, aucune révision possible depuis le 24/08/2022.
-                    </p>
                   </FieldRow>
                 </>
               )}
@@ -628,8 +705,8 @@ export default function BailCompletPage() {
               {/* Lots secondaires */}
               {availableSecondaryLots.length > 0 && (
                 <div className="mt-4 space-y-2 border-t pt-3">
-                  <Label className="text-xs text-muted-foreground">Lots secondaires (optionnel)</Label>
-                  <div className="max-h-32 space-y-1 overflow-y-auto rounded-md border border-input p-2">
+                  <Label id="secondary-lots-label" className="text-xs text-muted-foreground">Lots secondaires (optionnel)</Label>
+                  <div role="group" aria-labelledby="secondary-lots-label" className="max-h-32 space-y-1 overflow-y-auto rounded-md border border-input p-2">
                     {availableSecondaryLots.map((lot) => {
                       const checked = secondaryLotIds.includes(lot.id);
                       return (
@@ -663,7 +740,7 @@ export default function BailCompletPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             {useExistingTenant ? (
-              <FieldRow label="Locataire *">
+              <FieldRow label="Locataire *" fieldId="existing-tenant" invalid={errorField === "existing-tenant"}>
                 <NativeSelect
                   value={existingTenantId}
                   onChange={(e) => { setExistingTenantId(e.target.value); setUseExistingTenant(Boolean(e.target.value)); }}
@@ -686,7 +763,7 @@ export default function BailCompletPage() {
 
                 {tenantForm.entityType === "PERSONNE_MORALE" ? (
                   <>
-                    <FieldRow label="Raison sociale *">
+                    <FieldRow label="Raison sociale *" fieldId="tenant-company-name" invalid={errorField === "tenant-company-name"}>
                       <Input value={tenantForm.companyName} onChange={(e) => setTenantForm((f) => ({ ...f, companyName: e.target.value }))} placeholder="Société ACME" className="h-8 text-sm" />
                     </FieldRow>
                     <div className="grid grid-cols-2 gap-2">
@@ -708,17 +785,17 @@ export default function BailCompletPage() {
                   </>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
-                    <FieldRow label="Prénom *">
+                    <FieldRow label="Prénom *" fieldId="tenant-first-name" invalid={errorField === "tenant-first-name"}>
                       <Input value={tenantForm.firstName} onChange={(e) => setTenantForm((f) => ({ ...f, firstName: e.target.value }))} className="h-8 text-sm" />
                     </FieldRow>
-                    <FieldRow label="Nom *">
+                    <FieldRow label="Nom *" fieldId="tenant-last-name" invalid={errorField === "tenant-last-name"}>
                       <Input value={tenantForm.lastName} onChange={(e) => setTenantForm((f) => ({ ...f, lastName: e.target.value }))} className="h-8 text-sm" />
                     </FieldRow>
                   </div>
                 )}
 
                 <Separator />
-                <FieldRow label="Email *">
+                <FieldRow label="Email *" fieldId="tenant-email" invalid={errorField === "tenant-email"}>
                   <Input type="email" value={tenantForm.email} onChange={(e) => setTenantForm((f) => ({ ...f, email: e.target.value }))} placeholder="contact@societe.fr" className="h-8 text-sm" />
                 </FieldRow>
                 <div className="grid grid-cols-2 gap-2">
@@ -743,8 +820,8 @@ export default function BailCompletPage() {
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label>Type de bail *</Label>
-                  <select value={leaseType} onChange={(e) => handleLeaseTypeChange(e.target.value as LeaseType)} required className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Label htmlFor="leaseType">Type de bail *</Label>
+                  <select id="leaseType" value={leaseType} onChange={(e) => handleLeaseTypeChange(e.target.value as LeaseType)} required className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     {LEASE_TYPE_OPTIONS.map((group) => (
                       <optgroup key={group.group} label={group.group}>
                         {group.items.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
@@ -753,24 +830,29 @@ export default function BailCompletPage() {
                   </select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Destination</Label>
-                  <NativeSelect options={DESTINATION_OPTIONS} value={destination} onChange={(e) => setDestination(e.target.value)} />
+                  <Label htmlFor="destination">Destination</Label>
+                  <NativeSelect id="destination" options={DESTINATION_OPTIONS} value={destination} onChange={(e) => setDestination(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label>Durée (mois) *</Label>
-                  <Input type="number" min={1} value={durationMonths} onChange={(e) => setDurationMonths(parseInt(e.target.value) || 1)} required />
+                  <Label htmlFor="durationMonths">Durée (mois) *</Label>
+                  <Input id="durationMonths" type="text" inputMode="numeric" value={durationMonths} onChange={(e) => setDurationMonths(e.target.value)} aria-invalid={errorField === "durationMonths" || undefined} required />
                 </div>
                 <div className="space-y-2">
-                  <Label>Date de début *</Label>
-                  <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
+                  <Label htmlFor="startDate">Date de début *</Label>
+                  <Input id="startDate" aria-invalid={errorField === "startDate" || undefined} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
                 </div>
                 <div className="space-y-2">
-                  <Label>Fréquence</Label>
-                  <NativeSelect options={PAYMENT_FREQUENCIES} value={frequency} onChange={(e) => setFrequency(e.target.value)} />
+                  <Label htmlFor="paymentFrequency">Fréquence de paiement</Label>
+                  <NativeSelect id="paymentFrequency" options={PAYMENT_FREQUENCIES} value={frequency} onChange={(e) => setFrequency(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label>Terme</Label>
-                  <NativeSelect options={BILLING_TERMS} defaultValue="A_ECHOIR" />
+                  <Label htmlFor="billingTerm">Terme de facturation</Label>
+                  <NativeSelect
+                    id="billingTerm"
+                    options={BILLING_TERMS}
+                    value={billingTerm}
+                    onChange={(e) => setBillingTerm(e.target.value === "ECHU" ? "ECHU" : "A_ECHOIR")}
+                  />
                 </div>
               </div>
               {frequency === "ANNUEL" && (
@@ -783,12 +865,12 @@ export default function BailCompletPage() {
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
-                      <Label>Jour</Label>
-                      <Input type="number" min={1} max={31} value={billingAnchorDay} onChange={(e) => setBillingAnchorDay(e.target.value)} placeholder="1" />
+                      <Label htmlFor="billingAnchorDay">Jour</Label>
+                      <Input id="billingAnchorDay" type="text" inputMode="numeric" aria-invalid={errorField === "billingAnchorDay" || undefined} value={billingAnchorDay} onChange={(e) => setBillingAnchorDay(e.target.value)} placeholder="1" />
                     </div>
                     <div className="space-y-2">
-                      <Label>Mois</Label>
-                      <Input type="number" min={1} max={12} value={billingAnchorMonth} onChange={(e) => setBillingAnchorMonth(e.target.value)} placeholder="7 (juillet)" />
+                      <Label htmlFor="billingAnchorMonth">Mois</Label>
+                      <Input id="billingAnchorMonth" type="text" inputMode="numeric" aria-invalid={errorField === "billingAnchorMonth" || undefined} value={billingAnchorMonth} onChange={(e) => setBillingAnchorMonth(e.target.value)} placeholder="7 (juillet)" />
                     </div>
                   </div>
                 </div>
@@ -801,12 +883,12 @@ export default function BailCompletPage() {
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label>Loyer HT (€/{FREQ_PERIOD_LABELS[frequency] ?? "mois"}) *</Label>
-                  <Input type="number" min={0} step={0.01} value={baseRentHT} onChange={(e) => setBaseRentHT(e.target.value)} required />
+                  <Label htmlFor="baseRentHT">Loyer HT (€/{FREQ_PERIOD_LABELS[frequency] ?? "mois"}) *</Label>
+                  <Input id="baseRentHT" type="text" inputMode="decimal" placeholder="0,00" aria-invalid={errorField === "baseRentHT" || undefined} value={baseRentHT} onChange={(e) => setBaseRentHT(e.target.value)} required />
                 </div>
                 <div className="space-y-2">
-                  <Label>Dépôt de garantie (€)</Label>
-                  <Input type="number" min={0} step={0.01} value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} />
+                  <Label htmlFor="depositAmount">Dépôt de garantie (€)</Label>
+                  <Input id="depositAmount" type="text" inputMode="decimal" placeholder="0,00" aria-invalid={errorField === "depositAmount" || undefined} value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} />
                 </div>
               </div>
               <div className="flex items-center gap-3">
@@ -814,7 +896,8 @@ export default function BailCompletPage() {
                 <Label htmlFor="vat">TVA applicable</Label>
                 {vatApplicable && (
                   <div className="flex items-center gap-2 ml-4">
-                    <Input type="number" min={0} max={100} step={0.1} value={vatRate} onChange={(e) => setVatRate(e.target.value)} className="w-20" />
+                    <Label htmlFor="vatRate" className="sr-only">Taux de TVA (%)</Label>
+                    <Input id="vatRate" type="text" inputMode="decimal" aria-invalid={errorField === "vatRate" || undefined} value={vatRate} onChange={(e) => setVatRate(e.target.value)} className="w-20" />
                     <span className="text-sm text-muted-foreground">%</span>
                   </div>
                 )}
@@ -822,14 +905,21 @@ export default function BailCompletPage() {
               <Separator />
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label>Franchise (mois)</Label>
-                  <Input type="number" min={0} step={0.5} value={rentFreeMonths} onChange={(e) => setRentFreeMonths(e.target.value)} />
+                  <Label htmlFor="rentFreeMonths">Franchise (mois)</Label>
+                  <Input id="rentFreeMonths" type="text" inputMode="decimal" aria-invalid={errorField === "rentFreeMonths" || undefined} value={rentFreeMonths} onChange={(e) => setRentFreeMonths(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label>Pas-de-porte (€)</Label>
-                  <Input type="number" min={0} step={0.01} value={entryFee} onChange={(e) => setEntryFee(e.target.value)} />
+                  <Label htmlFor="entryFee">Pas-de-porte (€)</Label>
+                  <Input id="entryFee" type="text" inputMode="decimal" aria-invalid={errorField === "entryFee" || undefined} value={entryFee} onChange={(e) => setEntryFee(e.target.value)} />
                 </div>
               </div>
+              {legalErrors.length > 0 && (
+                <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive space-y-1">
+                  {legalErrors.map((message) => (
+                    <p key={message}>{message}</p>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -838,18 +928,18 @@ export default function BailCompletPage() {
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="space-y-2">
-                  <Label>Indice</Label>
-                  <NativeSelect options={INDEX_TYPES_LIST} value={indexType} onChange={(e) => setIndexType(e.target.value)} placeholder="Sans indexation" />
+                  <Label htmlFor="indexType">Indice</Label>
+                  <NativeSelect id="indexType" options={INDEX_TYPES_LIST} value={indexType} onChange={(e) => setIndexType(e.target.value)} placeholder="Sans indexation" />
                 </div>
                 {indexType === "POURCENTAGE_FIXE" ? (
                   <div className="space-y-2 md:col-span-2">
-                    <Label>Taux annuel (%)</Label>
+                    <Label htmlFor="fixedAnnualIndexationRate">Taux annuel (%)</Label>
                     <Input
-                      type="number"
-                      step={0.01}
-                      min={-50}
-                      max={50}
-                      placeholder="Ex: 2 pour +2%/an"
+                      id="fixedAnnualIndexationRate"
+                      type="text"
+                      inputMode="decimal"
+                      aria-invalid={errorField === "fixedAnnualIndexationRate" || undefined}
+                      placeholder="Ex : 2 pour +2 %/an"
                       value={fixedAnnualIndexationRate}
                       onChange={(e) => setFixedAnnualIndexationRate(e.target.value)}
                     />
@@ -860,12 +950,12 @@ export default function BailCompletPage() {
                 ) : (
                   <>
                     <div className="space-y-2">
-                      <Label>Valeur</Label>
-                      <Input type="number" step={0.01} placeholder="132.45" value={baseIndexValue} onChange={(e) => setBaseIndexValue(e.target.value)} />
+                      <Label htmlFor="baseIndexValue">Valeur</Label>
+                      <Input id="baseIndexValue" type="text" inputMode="decimal" aria-invalid={errorField === "baseIndexValue" || undefined} placeholder="132,45" value={baseIndexValue} onChange={(e) => setBaseIndexValue(e.target.value)} />
                     </div>
                     <div className="space-y-2">
-                      <Label>Trimestre</Label>
-                      <Input placeholder="T1 2024" value={baseIndexQuarter} onChange={(e) => setBaseIndexQuarter(e.target.value)} />
+                      <Label htmlFor="baseIndexQuarter">Trimestre</Label>
+                      <Input id="baseIndexQuarter" placeholder="T1 2024" value={baseIndexQuarter} onChange={(e) => setBaseIndexQuarter(e.target.value)} />
                     </div>
                   </>
                 )}
@@ -889,23 +979,24 @@ export default function BailCompletPage() {
               />
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label>Fréquence révision (mois)</Label>
-                  <Input type="number" min={1} value={revisionFrequency} onChange={(e) => setRevisionFrequency(e.target.value)} className="w-32" />
+                  <Label htmlFor="revisionFrequency">Fréquence de révision (mois)</Label>
+                  <Input id="revisionFrequency" type="text" inputMode="numeric" aria-invalid={errorField === "revisionFrequency" || undefined} value={revisionFrequency} onChange={(e) => setRevisionFrequency(e.target.value)} className="w-32" />
                 </div>
                 <div className="space-y-2">
-                  <Label>Date de révision</Label>
-                  <NativeSelect options={REVISION_DATE_BASIS_OPTIONS} value={revisionDateBasis} onChange={(e) => setRevisionDateBasis(e.target.value)} />
+                  <Label htmlFor="revisionDateBasis">Date de révision</Label>
+                  <NativeSelect id="revisionDateBasis" options={REVISION_DATE_BASIS_OPTIONS} value={revisionDateBasis} onChange={(e) => setRevisionDateBasis(e.target.value)} />
                 </div>
               </div>
               {revisionDateBasis === "DATE_PERSONNALISEE" && (
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label>Jour</Label>
-                    <Input type="number" min={1} max={31} value={revisionCustomDay} onChange={(e) => setRevisionCustomDay(e.target.value)} className="w-24" />
+                    <Label htmlFor="revisionCustomDay">Jour</Label>
+                    <Input id="revisionCustomDay" type="text" inputMode="numeric" aria-invalid={errorField === "revisionCustomDay" || undefined} value={revisionCustomDay} onChange={(e) => setRevisionCustomDay(e.target.value)} className="w-24" />
                   </div>
                   <div className="space-y-2">
-                    <Label>Mois</Label>
+                    <Label htmlFor="revisionCustomMonth">Mois</Label>
                     <NativeSelect
+                      id="revisionCustomMonth"
                       options={[
                         { value: "1", label: "Janvier" }, { value: "2", label: "Février" }, { value: "3", label: "Mars" },
                         { value: "4", label: "Avril" }, { value: "5", label: "Mai" }, { value: "6", label: "Juin" },
@@ -925,8 +1016,8 @@ export default function BailCompletPage() {
             <CardHeader><CardTitle>Clauses et gestion tiers</CardTitle></CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                <Label>Travaux et aménagements autorisés</Label>
-                <Textarea rows={3} placeholder="Travaux autorisés, conditions de restitution..." value={tenantWorksClauses} onChange={(e) => setTenantWorksClauses(e.target.value)} />
+                <Label htmlFor="tenantWorksClauses">Travaux et aménagements autorisés</Label>
+                <Textarea id="tenantWorksClauses" rows={3} placeholder="Travaux autorisés, conditions de restitution..." value={tenantWorksClauses} onChange={(e) => setTenantWorksClauses(e.target.value)} />
               </div>
               <Separator />
               <div className="flex items-center gap-3">
@@ -936,8 +1027,9 @@ export default function BailCompletPage() {
               {isThirdPartyManaged && (
                 <div className="space-y-4 border-t pt-4">
                   <div className="space-y-2">
-                    <Label>Agence de gestion</Label>
+                    <Label htmlFor="managingContactId">Agence de gestion</Label>
                     <NativeSelect
+                      id="managingContactId"
                       options={agencies.map((a) => ({ value: a.id, label: a.company ? `${a.name} — ${a.company}` : a.name }))}
                       value={managingContactId}
                       onChange={(e) => setManagingContactId(e.target.value)}
@@ -946,13 +1038,13 @@ export default function BailCompletPage() {
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
-                      <Label>{managementFeeType === "POURCENTAGE" ? "Taux (%)" : "Montant (€)"}</Label>
-                      <Input type="number" min={0} value={managementFeeValue} onChange={(e) => setManagementFeeValue(parseFloat(e.target.value) || 0)} />
+                      <Label htmlFor="managementFeeValue">{managementFeeType === "POURCENTAGE" ? "Taux (%)" : "Montant (€)"}</Label>
+                      <Input id="managementFeeValue" type="text" inputMode="decimal" aria-invalid={errorField === "managementFeeValue" || undefined} value={managementFeeValue} onChange={(e) => setManagementFeeValue(e.target.value)} />
                     </div>
                     {managementFeeType === "POURCENTAGE" && (
                       <div className="space-y-2">
-                        <Label>Base de calcul</Label>
-                        <NativeSelect options={FEE_BASIS_OPTIONS} value={managementFeeBasis} onChange={(e) => setManagementFeeBasis(e.target.value as "LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC")} />
+                        <Label htmlFor="managementFeeBasis">Base de calcul</Label>
+                        <NativeSelect id="managementFeeBasis" options={FEE_BASIS_OPTIONS} value={managementFeeBasis} onChange={(e) => setManagementFeeBasis(e.target.value as "LOYER_HT" | "LOYER_CHARGES_HT" | "TOTAL_TTC")} />
                       </div>
                     )}
                   </div>
@@ -1043,6 +1135,10 @@ export default function BailCompletPage() {
                 <p className="font-medium">{depositAmount ? `${depositAmount} €` : "Aucun"}</p>
               </div>
               <div>
+                <p className="text-muted-foreground">Terme de facturation</p>
+                <p className="font-medium">{BILLING_TERMS.find((t) => t.value === billingTerm)?.label ?? billingTerm}</p>
+              </div>
+              <div>
                 <p className="text-muted-foreground">Indexation</p>
                 <p className="font-medium">{indexType || "Sans"}</p>
               </div>
@@ -1068,7 +1164,7 @@ export default function BailCompletPage() {
           {step === 1 ? "Annuler" : "Précédent"}
         </Button>
         {step < 4 ? (
-          <Button onClick={goNext}>
+          <Button onClick={goNext} disabled={step === 3 && legalErrors.length > 0}>
             Suivant
             <ArrowRight className="h-4 w-4 ml-1" />
           </Button>
