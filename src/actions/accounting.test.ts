@@ -596,7 +596,7 @@ describe("getGrandLivre", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           journalEntry: expect.objectContaining({
-            entryDate: expect.objectContaining({ lte: expect.any(Date) }),
+            entryDate: { lt: new Date("2025-12-31T23:00:00.000Z") },
           }),
         }),
       })
@@ -612,7 +612,10 @@ describe("getGrandLivre", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           journalEntry: expect.objectContaining({
-            entryDate: expect.objectContaining({ gte: expect.any(Date), lte: expect.any(Date) }),
+            entryDate: {
+              gte: new Date("2024-12-31T23:00:00.000Z"),
+              lt: new Date("2025-12-31T23:00:00.000Z"),
+            },
           }),
         }),
       })

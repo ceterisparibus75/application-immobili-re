@@ -1,3 +1,5 @@
+import { formatAccountingDate, getAccountingDateParts } from "@/lib/accounting-dates";
+
 export type GrandLivreExportRow = {
   id: string;
   accountCode: string;
@@ -74,10 +76,54 @@ function roundCents(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** Date d'une ligne du grand livre : jour comptable Europe/Paris, JJ/MM/AAAA. */
 export function formatGrandLivreDate(value: string | Date): string {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris" }).format(date);
+  return formatAccountingDate(value);
+}
+
+/**
+ * Plafond de lignes par appel de `getGrandLivre` (pagination serveur). Un
+ * export ne demande jamais plus : il parcourt toutes les pages.
+ */
+export const GRAND_LIVRE_MAX_PAGE_SIZE = 1000;
+
+export class GrandLivreExportIncompleteError extends Error {
+  constructor(public readonly received: number, public readonly expected: number) {
+    super(
+      `Export du grand livre incomplet : ${received.toLocaleString("fr-FR")} ligne(s) récupérée(s) sur ${expected.toLocaleString("fr-FR")}. Relancez l'export.`
+    );
+    this.name = "GrandLivreExportIncompleteError";
+  }
+}
+
+/**
+ * Récupère TOUTES les lignes du grand livre filtré en parcourant la pagination
+ * serveur jusqu'au bout (A15, audit du 17/12/2026 : l'export demandait 10 000
+ * lignes, le serveur en rendait 1 000 et le reste était perdu en silence).
+ *
+ * Lève `GrandLivreExportIncompleteError` si le nombre de lignes reçues ne
+ * correspond pas au total annoncé (écritures ajoutées ou supprimées pendant
+ * l'export, page vide prématurée) : un export n'est jamais tronqué en silence.
+ */
+export async function fetchAllGrandLivreRows<T>(
+  fetchPage: (page: number, pageSize: number) => Promise<{ data: T[]; total: number }>,
+  pageSize: number = GRAND_LIVRE_MAX_PAGE_SIZE
+): Promise<T[]> {
+  const size = Math.max(1, Math.min(GRAND_LIVRE_MAX_PAGE_SIZE, Math.floor(pageSize)));
+  const first = await fetchPage(1, size);
+  const expected = first.total;
+  const rows: T[] = [...first.data];
+  const pageCount = Math.ceil(expected / size);
+
+  for (let page = 2; page <= pageCount; page += 1) {
+    const next = await fetchPage(page, size);
+    if (next.total !== expected) throw new GrandLivreExportIncompleteError(rows.length, next.total);
+    if (next.data.length === 0) break;
+    rows.push(...next.data);
+  }
+
+  if (rows.length !== expected) throw new GrandLivreExportIncompleteError(rows.length, expected);
+  return rows;
 }
 
 export function formatGrandLivreAmount(value: number): string {
@@ -167,9 +213,12 @@ export function grandLivreRowsToAccountingText(rows: GrandLivreExportRow[]): str
   for (const row of rows) {
     const date = toDate(row.date);
     const dateLabel = date ? formatGrandLivreDate(date) : "";
-    const year = date ? String(date.getFullYear()) : "";
-    const month = date ? String(date.getMonth() + 1) : "";
-    const day = date ? String(date.getDate()) : "";
+    // Année / mois / jour du jour comptable parisien, comme la colonne Date
+    // (les getters locaux d'un serveur UTC décalaient d'un jour, A19).
+    const parts = date ? getAccountingDateParts(date) : null;
+    const year = parts ? String(parts.year) : "";
+    const month = parts ? String(parts.month) : "";
+    const day = parts ? String(parts.day) : "";
     const values: Record<string, string> = {
       accountCode: row.accountCode,
       accountLabel: row.accountLabel,

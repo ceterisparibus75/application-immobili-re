@@ -26,6 +26,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { startOfAccountingDay, startOfNextAccountingDay } from "@/lib/accounting-dates";
 
 export type OrphanEntry = {
   id: string;
@@ -211,8 +212,8 @@ export async function createCoveringFiscalYearAndAttach(
           { year },
           {
             AND: [
-              { startDate: { lte: maxDate } },
-              { endDate: { gte: minDate } },
+              { startDate: { lt: startOfNextAccountingDay(maxDate) } },
+              { endDate: { gte: startOfAccountingDay(minDate) } },
             ],
           },
         ],

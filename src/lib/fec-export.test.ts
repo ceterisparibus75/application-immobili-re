@@ -203,10 +203,10 @@ describe("generateFec", () => {
     expect(prismaMock.journalEntry.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          entryDate: expect.objectContaining({
-            gte: expect.any(Date),
-            lte: expect.any(Date),
-          }),
+          entryDate: {
+            gte: new Date("2024-12-31T23:00:00.000Z"),
+            lt: new Date("2025-06-30T22:00:00.000Z"),
+          },
         }),
       })
     );
@@ -351,8 +351,8 @@ describe("generateFec", () => {
   it("filtre avec dateTo uniquement (B8 arm1: pas de dateFrom, B9 arm0)", async () => {
     prismaMock.journalEntry.findMany.mockResolvedValue([makeEntry()] as never);
     await generateFec(SOCIETY_ID, { dateTo: new Date("2025-12-31") });
-    const callArgs = prismaMock.journalEntry.findMany.mock.calls[0][0] as { where?: { entryDate?: { gte?: Date; lte?: Date } } };
-    expect(callArgs.where?.entryDate?.lte).toBeDefined(); // dateTo set
+    const callArgs = prismaMock.journalEntry.findMany.mock.calls[0][0] as { where?: { entryDate?: { gte?: Date; lt?: Date } } };
+    expect(callArgs.where?.entryDate?.lt).toBeDefined(); // dateTo set (fin exclusive au lendemain)
     expect(callArgs.where?.entryDate?.gte).toBeUndefined(); // no dateFrom
   });
 
@@ -434,10 +434,9 @@ describe("generateFec", () => {
       const dataLines = result.content.split("\n").slice(1).filter(Boolean);
       // Premier bloc : numero persiste 00000001
       expect(dataLines[0].split("\t")[2]).toBe("00000001");
-      // Second bloc : numero calcule a la volee -> 00000001 (compteur
-      // provisoire independant), confirme que le fallback n'utilise pas la
-      // sequence du premier
-      expect(dataLines[2].split("\t")[2]).toBe("00000001");
+      // Second bloc : numero calcule a la volee, apres le plus grand numero
+      // persiste -> 00000002 (jamais de doublon, A18)
+      expect(dataLines[2].split("\t")[2]).toBe("00000002");
     });
 
     it("mélange auxiliaire/non-auxiliaire dans une même écriture", async () => {

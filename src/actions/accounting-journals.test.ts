@@ -139,9 +139,10 @@ describe("getJournalSummary", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           societyId: SOCIETY_ID,
+          // Jours entiers Europe/Paris, journée de clôture incluse (A17).
           entryDate: {
-            gte: new Date("2025-01-01"),
-            lte: new Date("2025-12-31"),
+            gte: new Date("2024-12-31T23:00:00.000Z"),
+            lt: new Date("2025-12-31T23:00:00.000Z"),
           },
         }),
       })
