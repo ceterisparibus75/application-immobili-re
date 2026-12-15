@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { ChevronRight } from "lucide-react";
 import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
 import { INDEXATION_CAP_FIELD_ID, INDEXATION_FLOOR_FIELD_ID } from "@/lib/indexation-clause-input";
@@ -40,13 +40,12 @@ export function IndexationBoundsDisclosure({
   errorField: string | null;
   focusRequest: number;
 }) {
-  const [open, setOpen] = useState(false);
+  // Bloc non contrôlé (fermé à l'arrivée) : seul l'envoi refusé l'ouvre, par le DOM.
   const detailsRef = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
     if (!isIndexationBoundsField(errorField) || !errorField) return;
     if (detailsRef.current) detailsRef.current.open = true;
-    setOpen(true);
     // Après les effets du formulaire (dont `useScrollToError`, qui place le focus
     // sur le bloc d'erreur) : le focus finit sur le champ fautif.
     const timer = setTimeout(() => {
@@ -62,8 +61,6 @@ export function IndexationBoundsDisclosure({
   return (
     <details
       ref={detailsRef}
-      open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
       className="group rounded-md border"
     >
       <summary className="flex cursor-pointer select-none list-none items-center gap-2 px-3 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
