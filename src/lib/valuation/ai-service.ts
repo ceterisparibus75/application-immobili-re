@@ -24,7 +24,7 @@ export async function callClaude(
 ): Promise<{ result: AiValuationResult; rawResponse: string; durationMs: number; tokenCount: number }> {
   assertAnthropicKey();
 
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const userMessage = `Voici les données de l'immeuble à évaluer :\n\n${JSON.stringify(input, null, 2)}`;
 
   const start = Date.now();
@@ -103,7 +103,7 @@ export async function callClaudeRentValuation(
 ): Promise<{ result: AiRentValuationResult; rawResponse: string; durationMs: number; tokenCount: number }> {
   assertAnthropicKey();
 
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const userMessage = `Voici les données du bail à évaluer :\n\n${JSON.stringify(input, null, 2)}`;
 
   const start = Date.now();
@@ -192,7 +192,7 @@ export async function extractReportData(
     // pdf-parse peut échouer sur certains PDFs
   }
 
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const start = Date.now();
 
   if (textContent.length < 100) {

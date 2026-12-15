@@ -64,7 +64,7 @@ Pour metadata : inclus uniquement les informations cles extraites du document (d
 Si une information n est pas dans le document, ne l inclus pas.`;
 
   const start = Date.now();
-  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const response = await withRetry(() =>
     anthropic.messages.create({
       model: "claude-sonnet-4-6",
@@ -122,7 +122,7 @@ export async function chatWithDocument(
   }));
 
   const start = Date.now();
-  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const response = await withRetry(() =>
     anthropic.messages.create({
       model: "claude-sonnet-4-6",

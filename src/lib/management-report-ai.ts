@@ -107,7 +107,7 @@ Si une information n est pas trouvee, mets null pour les champs texte et 0 pour 
 Les alertes doivent etre en francais et precises (montant attendu vs montant trouve).`;
 
   const start = Date.now();
-  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const response = await withRetry(() =>
     anthropic.messages.create({
       model: "claude-sonnet-4-6",
@@ -183,7 +183,7 @@ Pour confidence : score entre 0 et 1 indiquant la fiabilite de l extraction.
 Si une information n est pas trouvee, mets null pour les champs texte et 0 pour les nombres.`;
 
   const start = Date.now();
-  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const response = await withRetry(() =>
     anthropic.messages.create({
       model: "claude-sonnet-4-6",
