@@ -93,11 +93,11 @@ function SignupForm() {
               Vérifiez votre boîte de réception et vos spams.
             </p>
           </div>
-          <Link href="/login">
-            <Button className="w-full h-11 rounded-xl font-semibold text-sm mt-2">
+          <Button asChild className="w-full h-11 rounded-xl font-semibold text-sm mt-2">
+            <Link href="/login">
               Se connecter
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       );
     }
@@ -137,11 +137,11 @@ function SignupForm() {
         </Button>
 
         <div className="flex gap-3">
-          <Link href="/login" className="flex-1">
-            <Button variant="outline" className="w-full h-11 rounded-xl text-sm">
+          <Button asChild variant="outline" className="w-full h-11 rounded-xl text-sm flex-1">
+            <Link href="/login">
               Se connecter
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <Button
             variant="ghost"
             className="flex-1 h-11 rounded-xl text-sm"
