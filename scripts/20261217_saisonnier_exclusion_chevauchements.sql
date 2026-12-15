@@ -26,9 +26,9 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 DO $$
 DECLARE
-  overlaps integer;
+  nb_chevauchements integer;
 BEGIN
-  SELECT count(*) INTO overlaps
+  SELECT count(*) INTO nb_chevauchements
   FROM "SeasonalBooking" a
   JOIN "SeasonalBooking" b
     ON a."propertyId" = b."propertyId"
@@ -38,8 +38,8 @@ BEGIN
   WHERE a.status NOT IN ('CANCELLED', 'NO_SHOW')
     AND b.status NOT IN ('CANCELLED', 'NO_SHOW');
 
-  IF overlaps > 0 THEN
-    RAISE EXCEPTION 'Contrainte non créée : % paire(s) de réservations se chevauchent déjà. Les traiter avant de relancer le script.', overlaps;
+  IF nb_chevauchements > 0 THEN
+    RAISE EXCEPTION 'Contrainte non créée : % paire(s) de réservations se chevauchent déjà. Les traiter avant de relancer le script.', nb_chevauchements;
   END IF;
 
   IF NOT EXISTS (
