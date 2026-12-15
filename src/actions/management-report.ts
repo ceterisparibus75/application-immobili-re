@@ -21,6 +21,7 @@ import { consumeAiQuota } from "@/lib/ai-quota";
 // Numérotation partagée (table de compteurs) : l'ancienne copie locale
 // « lecture puis mise à jour » n'était pas atomique (doublons possibles).
 import { getNextInvoiceNumber } from "@/actions/invoice-shared";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -409,6 +410,7 @@ export async function confirmManagementReport(
 
     revalidatePath(`/baux/${leaseId}`);
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: result };
   } catch (error) {

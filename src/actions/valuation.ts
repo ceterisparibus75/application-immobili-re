@@ -28,6 +28,7 @@ import { searchDvfTransactions } from "@/lib/valuation/dvf-service";
 import { callClaude, callOpenAI, extractReportData } from "@/lib/valuation/ai-service";
 import type { AiValuationResult } from "@/lib/valuation/types";
 import { consumeAiQuota } from "@/lib/ai-quota";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // ============================================================
 // Création d'une évaluation
@@ -278,6 +279,7 @@ export async function runAiAnalysis(
     revalidatePath(`/patrimoine/immeubles/${valuation.buildingId}`);
     revalidatePath("/dashboard");
     revalidatePath("/proprietaire");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { analysisCount } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -520,6 +522,7 @@ export async function updateValuationResults(
     revalidatePath(`/patrimoine/immeubles/${valuation.buildingId}/valorisation`);
     revalidatePath(`/patrimoine/immeubles/${valuation.buildingId}`);
     revalidatePath("/dashboard");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -576,6 +579,7 @@ export async function batchCreatePropertyValuations(
 
     revalidatePath("/patrimoine");
     revalidatePath("/dashboard");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { created, skipped, errors } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -824,6 +828,7 @@ export async function rerunAllValuations(): Promise<ActionResult<{ created: numb
 
     revalidatePath("/proprietaire");
     revalidatePath("/patrimoine/immeubles");
+    societyIds.forEach(revalidateSocietyAnalytics);
     return { success: true, data: { created, errors } };
   } catch (error) {
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

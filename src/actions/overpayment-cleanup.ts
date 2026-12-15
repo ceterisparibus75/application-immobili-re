@@ -22,6 +22,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const BUGGY_LABEL = "Avoir — trop-perçu sur virement";
 
@@ -174,6 +175,7 @@ export async function deleteOverpaymentAdjustments(
     revalidatePath("/administration/trop-percu");
     revalidatePath("/locataires");
     revalidatePath("/comptabilite");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { deleted: result.count } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };

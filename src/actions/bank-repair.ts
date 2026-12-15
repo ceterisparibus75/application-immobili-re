@@ -9,6 +9,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -259,6 +260,7 @@ export async function repairOverAllocation(
     revalidatePath("/facturation");
     revalidatePath("/locataires");
     revalidatePath("/administration/reparation-paiements");
+    revalidateSocietyAnalytics(societyId);
 
     return {
       success: true,

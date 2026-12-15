@@ -35,6 +35,7 @@ import { getLeaseTermStatus } from "@/lib/lease-term";
 import { monthlyRentFromPeriodRent } from "@/validations/lease-legal";
 import { computeRentForPeriod, validatedRevisionsSelect } from "@/lib/rent-period";
 import { computeTenantBalances } from "@/lib/tenant-balances";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
@@ -47,9 +48,10 @@ function handleError(error: unknown, scope: string, fallback: string): { success
   return { success: false, error: fallback };
 }
 
-function revalidateLease(leaseId: string, tenantId?: string) {
+function revalidateLease(societyId: string, leaseId: string, tenantId?: string) {
   revalidatePath("/baux");
   revalidatePath(`/baux/${leaseId}`);
+  revalidateSocietyAnalytics(societyId);
   if (tenantId) revalidatePath(`/locataires/${tenantId}`);
 }
 
@@ -130,7 +132,7 @@ export async function recordLeaseNotice(
       },
     });
 
-    revalidateLease(lease.id, lease.tenantId);
+    revalidateLease(societyId, lease.id, lease.tenantId);
     return {
       success: true,
       data: { eventId: event.id, exitDate: notice.exitDate?.toISOString() ?? null, warnings: notice.warnings },
@@ -326,9 +328,10 @@ export async function recordLeaseExit(
       },
     });
 
-    revalidateLease(lease.id, lease.tenantId);
+    revalidateLease(societyId, lease.id, lease.tenantId);
     revalidatePath("/facturation");
     revalidatePath("/patrimoine/immeubles");
+    revalidateSocietyAnalytics(societyId);
     return {
       success: true,
       data: { finalInvoiceId: created, depositRefundDueDate: depositRefundDueDate.toISOString(), warnings },
@@ -374,7 +377,7 @@ export async function addDepositRetention(
       entityId: movement.id,
       details: { leaseId: lease.id, type: "RETENUE", amount: parsed.data.amount, reason: parsed.data.reason },
     });
-    revalidateLease(lease.id, lease.tenantId);
+    revalidateLease(societyId, lease.id, lease.tenantId);
     return { success: true, data: { id: movement.id } };
   } catch (error) {
     return handleError(error, "addDepositRetention", "Erreur lors de l'ajout de la retenue");
@@ -405,7 +408,7 @@ export async function deleteDepositMovement(societyId: string, movementId: strin
       entityId: movement.id,
       details: { leaseId: movement.leaseId, type: movement.type, amount: movement.amount },
     });
-    revalidateLease(movement.leaseId);
+    revalidateLease(societyId, movement.leaseId);
     return { success: true };
   } catch (error) {
     return handleError(error, "deleteDepositMovement", "Erreur lors de la suppression du mouvement");
@@ -478,7 +481,7 @@ export async function recordDepositRefund(
         latePenalty: summary.latePenalty.amount,
       },
     });
-    revalidateLease(summary.leaseId, summary.tenantId);
+    revalidateLease(societyId, summary.leaseId, summary.tenantId);
     return { success: true, data: { id: movement.id, latePenalty: summary.latePenalty.amount } };
   } catch (error) {
     return handleError(error, "recordDepositRefund", "Erreur lors de l'enregistrement de la restitution");

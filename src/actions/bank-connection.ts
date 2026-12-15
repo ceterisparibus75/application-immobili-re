@@ -27,6 +27,7 @@ import {
   syncQontoTransactionsInternal,
 } from "@/lib/bank-sync";
 import { env } from "@/lib/env";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // ─── Liste des connecteurs (banques disponibles) ─────────────────────────────
 
@@ -355,6 +356,7 @@ export async function syncOpenBankingAccounts(
     }
     revalidatePath("/banque");
     revalidatePath("/cashflow");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { synced } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
@@ -518,6 +520,7 @@ export async function syncAllAccounts(
 
     revalidatePath("/banque");
     revalidatePath("/cashflow");
+    revalidateSocietyAnalytics(societyId);
     return {
       success: true,
       data: { totalImported, accountsSynced, accountsFailed, details, dateWarning },
@@ -589,6 +592,7 @@ export async function syncAccountTransactions(
     revalidatePath("/banque");
     revalidatePath("/banque/" + bankAccountId);
     revalidatePath("/cashflow");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { imported } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -683,6 +687,7 @@ export async function connectQonto(
     });
 
     revalidatePath("/banque");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { connectionId: connection.id, accountsCreated } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -736,6 +741,7 @@ export async function syncQontoAccountTransactions(
     revalidatePath("/banque");
     revalidatePath("/banque/" + bankAccountId);
     revalidatePath("/cashflow");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { imported } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -757,6 +763,7 @@ export async function deleteBankConnection(societyId: string, connectionId: stri
       entity: "BankConnection", entityId: connectionId,
       details: { institutionName: connection.institutionName } });
     revalidatePath("/banque");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };

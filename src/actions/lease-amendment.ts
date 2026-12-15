@@ -12,6 +12,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { assertLotsInSociety } from "@/lib/society-ownership";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const idSchema = z.string().trim().min(1, "Identifiant invalide").max(64, "Identifiant invalide");
 
@@ -187,6 +188,7 @@ export async function createLeaseAmendment(
 
     revalidatePath("/baux");
     revalidatePath(`/baux/${input.leaseId}`);
+    revalidateSocietyAnalytics(societyId);
     return {
       success: true,
       data: { id: amendment.id, amendmentNumber: amendment.amendmentNumber },

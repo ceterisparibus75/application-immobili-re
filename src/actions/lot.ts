@@ -20,6 +20,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export async function createLot(
   societyId: string,
@@ -92,6 +93,7 @@ export async function createLot(
 
     revalidatePath(`/patrimoine/immeubles/${data.buildingId}`);
     revalidatePath("/patrimoine/lots");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: lot.id } };
   } catch (error) {
@@ -153,6 +155,7 @@ export async function updateLot(
     revalidatePath(`/patrimoine/immeubles/${lot.buildingId}`);
     revalidatePath(`/patrimoine/immeubles/${lot.buildingId}/lots/${id}`);
     revalidatePath("/patrimoine/lots");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {
@@ -200,6 +203,7 @@ export async function deleteLot(
 
     revalidatePath(`/patrimoine/immeubles/${lot.buildingId}`);
     revalidatePath("/patrimoine/immeubles");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };

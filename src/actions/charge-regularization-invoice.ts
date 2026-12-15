@@ -7,6 +7,7 @@ import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
 import { regularizationAmounts, roundMoney } from "@/actions/charge-shared";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /**
  * Génère le document issu d'une régularisation finalisée :
@@ -122,6 +123,7 @@ export async function generateInvoiceFromRegularization(
 
     revalidatePath("/charges/comptes-rendus");
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { invoiceId: invoice.id, invoiceType } };
   } catch (error) {

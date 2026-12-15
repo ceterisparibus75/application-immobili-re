@@ -13,6 +13,7 @@ import { buildStorageFileName } from "@/lib/storage-path";
 import { logNonBlocking } from "@/lib/non-blocking-log";
 import { env } from "@/lib/env";
 import { getNextReceiptNumber } from "@/actions/invoice-shared";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /**
  * Génère automatiquement une quittance depuis un appel de loyer payé,
@@ -114,6 +115,7 @@ export async function generateAndSendQuittance(
 
     revalidatePath("/facturation");
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
     if (paidInvoice.tenantId) {
       revalidatePath(`/locataires/${paidInvoice.tenantId}`);
     }

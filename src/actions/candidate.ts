@@ -20,6 +20,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 function candidateRiskIndicator(score?: number | null): "VERT" | "ORANGE" | "ROUGE" {
   if (score === null || score === undefined) return "VERT";
@@ -346,6 +347,7 @@ export async function convertCandidateToTenant(
     revalidatePath(`/candidatures/${candidate.id}`);
     revalidatePath("/locataires");
     revalidatePath("/location/mise-en-location");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { tenantId: tenant.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };

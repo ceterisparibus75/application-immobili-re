@@ -24,6 +24,7 @@ import {
   recalculateDraftsForRevisionSchema,
 } from "@/validations/revision-invoice-impact";
 import type { InvoiceStatus } from "@/generated/prisma/client";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /**
  * - RECALCULABLE : brouillon, recalculable par `recalculateDraftsForRevision`
@@ -300,9 +301,11 @@ export async function recalculateDraftsForRevision(
 
     if (updated.length > 0) {
       revalidatePath("/facturation");
+      revalidateSocietyAnalytics(societyId);
       for (const u of updated) revalidatePath(`/facturation/${u.invoiceId}`);
       revalidatePath(`/baux/${revision.leaseId}`);
       revalidatePath("/baux/revisions");
+      revalidateSocietyAnalytics(societyId);
     }
 
     return { success: true, data: { updated, skipped } };

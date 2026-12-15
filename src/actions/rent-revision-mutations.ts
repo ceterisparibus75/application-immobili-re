@@ -41,6 +41,7 @@ import {
   storeRevisionLetter,
 } from "@/lib/revision-letter-server";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /** Conflit détecté dans la transaction (double validation, loyer modifié). */
 class RevisionConflictError extends Error {}
@@ -57,10 +58,11 @@ function handleActionError(error: unknown, label: string, fallback: string): { s
   return { success: false, error: fallback };
 }
 
-function revalidateRevisionPaths(leaseId: string) {
+function revalidateRevisionPaths(societyId: string, leaseId: string) {
   revalidatePath("/baux");
   revalidatePath(`/baux/${leaseId}`);
   revalidatePath("/baux/revisions");
+  revalidateSocietyAnalytics(societyId);
 }
 
 /** Trimestre du nouvel indice : champs structurés, sinon formule "[T3 2025]". */
@@ -167,7 +169,7 @@ export async function validateRevision(
       },
     });
 
-    revalidateRevisionPaths(revision.leaseId);
+    revalidateRevisionPaths(societyId, revision.leaseId);
     return { success: true, data: { newRentHT: revision.newRentHT, effectiveDate: effectiveDate.toISOString() } };
   } catch (error) {
     return handleActionError(error, "validateRevision", "Erreur lors de la validation de la révision");
@@ -234,7 +236,7 @@ async function closePendingRevision(
     },
   });
 
-  revalidateRevisionPaths(revision.leaseId);
+  revalidateRevisionPaths(societyId, revision.leaseId);
   return { success: true };
 }
 
@@ -402,7 +404,7 @@ export async function createManualRevision(
       },
     });
 
-    revalidateRevisionPaths(lease.id);
+    revalidateRevisionPaths(societyId, lease.id);
     return { success: true, data: created };
   } catch (error) {
     return handleActionError(error, "createManualRevision", "Erreur lors de la création de la révision");
@@ -471,7 +473,7 @@ export async function recalculateRevision(
       },
     });
 
-    revalidateRevisionPaths(loaded.lease.id);
+    revalidateRevisionPaths(societyId, loaded.lease.id);
     return { success: true, data: created };
   } catch (error) {
     return handleActionError(error, "recalculateRevision", "Erreur lors du recalcul de la révision");
@@ -527,7 +529,7 @@ export async function markRevisionNotified(
       },
     });
 
-    revalidateRevisionPaths(revision.leaseId);
+    revalidateRevisionPaths(societyId, revision.leaseId);
     return { success: true };
   } catch (error) {
     return handleActionError(error, "markRevisionNotified", "Erreur lors de l'enregistrement de la notification");
@@ -650,7 +652,7 @@ export async function sendRevisionNotification(
       },
     });
 
-    revalidateRevisionPaths(revision.lease.id);
+    revalidateRevisionPaths(societyId, revision.lease.id);
     return { success: true, data: { sent: true, letterStored: Boolean(storagePath) } };
   } catch (error) {
     return handleActionError(error, "sendRevisionNotification", "Erreur lors de l'envoi de la notification");

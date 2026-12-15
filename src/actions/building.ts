@@ -27,6 +27,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export async function createBuilding(
   societyId: string,
@@ -83,6 +84,7 @@ export async function createBuilding(
 
     revalidatePath("/patrimoine/immeubles");
     revalidatePath("/dashboard");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: building.id } };
   } catch (error) {
@@ -150,6 +152,7 @@ export async function updateBuilding(
 
     revalidatePath("/patrimoine/immeubles");
     revalidatePath(`/patrimoine/immeubles/${id}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {
@@ -202,6 +205,7 @@ export async function deleteBuilding(
     });
 
     revalidatePath("/patrimoine/immeubles");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {

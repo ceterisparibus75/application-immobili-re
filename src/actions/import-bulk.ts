@@ -19,6 +19,7 @@ import {
   type ImportEntityType,
 } from "@/validations/import";
 import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export type ParsedFileResult = {
   headers: string[];
@@ -562,6 +563,7 @@ export async function importEntities(
     revalidatePath("/locataires");
     revalidatePath("/contacts");
     revalidatePath("/dashboard");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { imported, errors } };
   } catch (error) {

@@ -26,6 +26,7 @@ import {
 import { formatTenantName, generateLeaseNumber } from "@/actions/lease-shared";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
 const TRACKED_LEASE_FIELDS = [
@@ -249,6 +250,7 @@ export async function createLease(
     });
 
     revalidatePath("/baux");
+    revalidateSocietyAnalytics(societyId);
     for (const lot of lots) {
       revalidatePath(`/patrimoine/immeubles/${lot.buildingId}`);
     }
@@ -382,6 +384,7 @@ export async function updateLease(
 
     revalidatePath("/baux");
     revalidatePath(`/baux/${id}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { warnings: legalWarnings } };
   } catch (error) {
@@ -558,6 +561,7 @@ export async function transferLeaseTenant(
     revalidatePath(`/locataires/${oldTenantId}`);
     revalidatePath(`/locataires/${newTenantId}`);
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { oldTenantId, newTenantId } };
   } catch (error) {
@@ -632,6 +636,7 @@ export async function deleteLease(
 
     revalidatePath("/baux");
     revalidatePath(`/patrimoine/immeubles`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };

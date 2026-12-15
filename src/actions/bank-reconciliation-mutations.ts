@@ -32,6 +32,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
 // une facture en brouillon ou annulée, ni sur un avoir ou une quittance (ce ne
@@ -206,10 +207,12 @@ export async function autoReconcile(
     revalidatePath("/comptabilite");
     revalidatePath("/facturation");
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
     // En auto, on ne connaît pas la liste exacte des locataires impactés —
     // on invalide le segment /locataires/[id] en entier pour que chaque fiche
     // locataire soit re-fetchée au prochain rendu.
     revalidatePath("/locataires/[id]", "page");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { matched } };
   } catch (error) {
@@ -315,6 +318,7 @@ export async function manualReconcile(
     revalidatePath("/comptabilite");
     revalidatePath("/facturation");
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
     if (payment.invoiceId) {
       const invoice = await prisma.invoice.findUnique({
         where: { id: payment.invoiceId },
@@ -493,6 +497,7 @@ export async function unreconcile(
     revalidatePath("/comptabilite");
     revalidatePath("/facturation");
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {
@@ -654,6 +659,7 @@ export async function generateMissingBankJournalEntries(
     revalidatePath("/banque");
     revalidatePath("/banque/controle-comptable");
     revalidatePath("/comptabilite");
+    revalidateSocietyAnalytics(societyId);
     if (bankAccountId) {
       revalidatePath(`/banque/${bankAccountId}`);
       revalidatePath(`/banque/${bankAccountId}/rapprochement`);
@@ -811,6 +817,7 @@ export async function reconcileWithSupplierInvoice(
     revalidatePath(`/banque/${transaction.bankAccountId}/rapprochement`);
     revalidatePath("/banque/factures-fournisseurs");
     revalidatePath("/comptabilite");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -946,6 +953,7 @@ export async function reconcileWithBalanceAdjustment(
     revalidatePath("/comptabilite");
     revalidatePath("/locataires");
     revalidatePath(`/locataires/${adjustment.tenantId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {
@@ -1028,6 +1036,7 @@ export async function reconcileWithJournalEntry(
     revalidatePath(`/banque/${transaction.bankAccountId}`);
     revalidatePath(`/banque/${transaction.bankAccountId}/rapprochement`);
     revalidatePath("/comptabilite");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -1140,6 +1149,7 @@ export async function reconcileWithInvoice(
     revalidatePath("/comptabilite");
     revalidatePath("/facturation");
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
     if (invoice.tenantId) {
       revalidatePath(`/locataires/${invoice.tenantId}`);
     }
@@ -1340,6 +1350,7 @@ export async function reconcileWithLoanLine(
     revalidatePath(`/banque/${transaction.bankAccountId}/rapprochement`);
     revalidatePath("/comptabilite");
     revalidatePath("/emprunts");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -1556,6 +1567,7 @@ export async function reconcileTransactionWithAllocations(
     revalidatePath("/comptabilite");
     revalidatePath("/facturation");
     revalidatePath(`/locataires/${tenantId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: created };
   } catch (error) {
@@ -1684,6 +1696,7 @@ export async function closeTransactionWithSurplusCredit(
     revalidatePath("/comptabilite");
     revalidatePath("/facturation");
     revalidatePath(`/locataires/${tenantId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { creditedAmount: remaining, tenantId } };
   } catch (error) {

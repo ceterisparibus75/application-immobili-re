@@ -13,6 +13,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const LEVEL_MAP: Record<ReminderLevel, 1 | 2 | 3> = {
   RELANCE_1: 1,
@@ -182,6 +183,7 @@ export async function sendManualReminder(
     revalidatePath("/relances");
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
 
     if (!emailResult.success) {
       return {

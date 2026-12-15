@@ -35,6 +35,7 @@ import { env } from "@/lib/env";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { syncReceivedInvoicesForSociety } from "@/lib/einvoicing-sync";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // ---------------------------------------------------------------------------
 // Guards de configuration
@@ -440,6 +441,7 @@ async function _updateFlowStatus(
     });
 
     revalidatePath("/banque/factures-fournisseurs");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
