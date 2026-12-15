@@ -35,7 +35,8 @@ function LoginForm() {
         router.refresh();
       }
     } catch {
-      setError("Une erreur est survenue");
+      // La requête n'a pas pu partir (page ouverte avant une mise à jour, réseau coupé).
+      setError("Connexion impossible pour le moment. Rechargez la page puis réessayez.");
     } finally {
       setIsLoading(false);
     }
