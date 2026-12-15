@@ -20,8 +20,10 @@ const features = [
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen bg-[linear-gradient(145deg,#F0F9FF_0%,#F9FAFB_100%)] dark:bg-none dark:bg-background">
-      {/* Panneau gauche — visible lg+ uniquement */}
+    <div className="flex min-h-screen bg-linear-145 from-info-soft to-background">
+      {/* Panneau gauche — visible lg+ uniquement. Toujours sombre, quel que soit le thème :
+          dégradé de marque en dur (les jetons --color-brand-* s'éclaircissent en mode sombre)
+          et textes blancs / pastilles cyan clair (exceptions du garde-fou ui-guardrails.test.ts). */}
       <div
         className="hidden lg:flex lg:w-[460px] xl:w-[520px] shrink-0 flex-col justify-between p-12"
         style={{

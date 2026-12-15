@@ -45,7 +45,7 @@ function LoginForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {idleMessage && (
-        <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800 text-center">
+        <div className="rounded-xl bg-warning-soft border border-warning-border p-3 text-sm text-warning text-center">
           {idleMessage}
         </div>
       )}
