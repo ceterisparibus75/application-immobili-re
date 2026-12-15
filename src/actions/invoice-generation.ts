@@ -523,6 +523,11 @@ export async function generateBatchInvoices(
             ? { month: lease.billingAnchorMonth, day: lease.billingAnchorDay }
             : null;
         const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease });
+        // Période entièrement hors occupation (sortie programmée passée) : rien à facturer.
+        if (prorated.occupancy.occupiedDays === 0) {
+          skipped++;
+          continue;
+        }
         periodStart = rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, !!batchAnchor);
 
         const { issueDate, dueDate } = computeIssueDueDate(
