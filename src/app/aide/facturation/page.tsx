@@ -117,6 +117,7 @@ export default function FacturationPage() {
       </HelpSection>
 
       <HelpSection id="paiements" title="Enregistrement des paiements">
+        <p>Le reste à payer concerne uniquement la facture ouverte. La situation du compte tient compte de tous les baux de ce locataire dans la société, y compris les avoirs et les virements répartis entre plusieurs factures. Le solde est recalculé à la génération du PDF.</p>
         <p>
           Lorsqu'un locataire paie son loyer, vous enregistrez le paiement dans {APP_NAME}. L'application gère les paiements totaux, partiels et multi-factures.
         </p>

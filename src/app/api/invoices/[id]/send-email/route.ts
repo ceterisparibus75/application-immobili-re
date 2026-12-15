@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadReceiptPayments, receiptPaidAt } from "@/lib/receipt-payments";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
+import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
@@ -128,35 +129,9 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         ? invoice.tenant.companyAddress
         : invoice.tenant.personalAddress;
 
-    let previousBalance = 0;
-    if (invoice.lease?.id) {
-      const [unpaid, adjustments] = await Promise.all([
-        prisma.invoice.findMany({
-          where: {
-            societyId: context.societyId,
-            leaseId: invoice.lease.id,
-            id: { not: invoice.id },
-            // Une quittance n'est pas une dette : elle n'a plus de paiement propre (15/12/2026).
-            invoiceType: { not: "QUITTANCE" },
-            status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
-          },
-          select: { totalTTC: true, payments: { select: { amount: true } } },
-        }),
-        prisma.tenantBalanceAdjustment.findMany({
-          where: {
-            societyId: context.societyId,
-            tenantId: invoice.tenantId,
-            dueDate: { lte: invoice.issueDate },
-            OR: [{ leaseId: invoice.lease.id }, { leaseId: null }],
-          },
-          select: { amount: true },
-        }),
-      ]);
-      previousBalance = unpaid.reduce((sum, inv) => {
-        const paid = inv.payments.reduce((a, pp) => a + pp.amount, 0);
-        return sum + (inv.totalTTC - paid);
-      }, adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0));
-    }
+    const previousBalance = await computeInvoicePreviousBalance(
+      context.societyId, invoice.tenantId, { excludeInvoiceId: invoice.id },
+    );
 
     // Quittance : règlements lus sur l'appel de loyer constaté, jamais sur un paiement
     // propre (décision du 15/12/2026, src/lib/receipt-payments.ts).
