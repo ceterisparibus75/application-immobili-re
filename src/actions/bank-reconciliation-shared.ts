@@ -15,6 +15,15 @@ import { getCategoryLabel } from "@/lib/cashflow-categories";
 // TYPES
 // ============================================================
 
+/**
+ * Marqueur explicite (Payment.notes) d'un paiement créé par le rapprochement
+ * bancaire lui-même (« Rapprocher avec une facture », ventilation) — règle du
+ * 17/12/2026, anomalie A09. Seul un paiement portant ce marqueur peut être
+ * supprimé quand on annule son rapprochement ; tout autre paiement (carte,
+ * chèque, saisie manuelle, historique sans marqueur) est seulement détaché.
+ */
+export const RECONCILIATION_PAYMENT_NOTE = "Paiement créé par le rapprochement bancaire";
+
 export type AccountFallback = AccountingAccountFallback;
 
 export type AccountingJournalClient = Pick<
@@ -177,10 +186,37 @@ export function isPositiveAccountingAmount(value: number): boolean {
   return roundCents(value) > 0.01;
 }
 
+/**
+ * Égalité au centime près (anomalie A20, 17/12/2026). L'ancienne tolérance de
+ * 2 % acceptait un débit de 985 € pour une échéance d'emprunt de 1 000 € et
+ * préparait une écriture débit 1 000 € / crédit 985 € : l'échéance n'est
+ * rapprochée (et proposée) que si le montant est exact.
+ */
 export function amountMatches(actual: number, expected: number): boolean {
-  const expectedRounded = roundCents(expected);
-  const tolerance = Math.max(0.01, expectedRounded * 0.02);
-  return Math.abs(roundCents(actual) - expectedRounded) <= tolerance;
+  return Math.abs(roundCents(actual) - roundCents(expected)) < 0.005;
+}
+
+/** Écriture dont le total des débits diffère du total des crédits. */
+export class UnbalancedJournalEntryError extends Error {
+  constructor(debit: number, credit: number) {
+    super(
+      `Écriture déséquilibrée : débit ${debit.toFixed(2)} € et crédit ${credit.toFixed(2)} €. Le rapprochement n'a pas été enregistré.`
+    );
+    this.name = "UnbalancedJournalEntryError";
+  }
+}
+
+/**
+ * Contrôle d'équilibre (débit = crédit, au centime près) à appeler avant toute
+ * création d'écriture du module de rapprochement bancaire.
+ */
+export function assertBalancedJournalLines<T extends { debit: number; credit: number }>(lines: T[]): T[] {
+  const debit = roundCents(lines.reduce((sum, line) => sum + (line.debit ?? 0), 0));
+  const credit = roundCents(lines.reduce((sum, line) => sum + (line.credit ?? 0), 0));
+  if (Math.abs(debit - credit) >= 0.005 || debit <= 0) {
+    throw new UnbalancedJournalEntryError(debit, credit);
+  }
+  return lines;
 }
 
 export function findLoanComponentMatch(
@@ -326,7 +362,7 @@ export async function createBankJournalEntryForTransaction(
   transaction: BankJournalTransaction,
   options: { linkTransaction?: boolean } = {}
 ): Promise<string> {
-  const amount = Math.abs(transaction.amount);
+  const amount = roundCents(Math.abs(transaction.amount));
   const isIncome = transaction.amount > 0;
   const hasInvoice = transaction.reconciliations.length > 0;
   const mappings = hasInvoice ? [] : await loadMappingsForSociety(societyId);
@@ -394,7 +430,7 @@ export async function createBankJournalEntryForTransaction(
       entryDate: transaction.transactionDate,
       label: transaction.label,
       reference: transaction.reference ?? undefined,
-      lines: { create: journalLines },
+      lines: { create: assertBalancedJournalLines(journalLines) },
     },
   });
 

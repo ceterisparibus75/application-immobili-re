@@ -2,6 +2,7 @@
 
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
+import { lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { createSepaMandateForTenant, createPayment, cancelMandate } from "@/lib/gocardless-sepa";
@@ -97,42 +98,62 @@ export async function triggerSepaPayment(
     if (!mandate) return { success: false, error: "Mandat introuvable" };
     if (mandate.status !== "ACTIVE") return { success: false, error: "Mandat non actif" };
 
-    const invoice = await prisma.invoice.findFirst({
-      where: { id: parsed.data.invoiceId, societyId },
-      include: { payments: INVOICE_REMAINING_DUE_SELECT.payments, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
+    // Réservation sous verrou (anomalie A01, 17/12/2026) : la facture est
+    // verrouillée, le reste dû et l'absence de prélèvement en cours sont relus
+    // sous verrou, puis la facture passe en PENDING_SUBMISSION avant tout appel
+    // à GoCardless. Deux demandes simultanées sont sérialisées : la seconde voit
+    // la réservation de la première et est refusée.
+    const claim = await prisma.$transaction(async (tx) => {
+      await lockInvoices(tx, [parsed.data.invoiceId]);
+      const invoice = await tx.invoice.findFirst({
+        where: { id: parsed.data.invoiceId, societyId },
+        include: { payments: INVOICE_REMAINING_DUE_SELECT.payments, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
+      });
+      if (!invoice) throw new PaymentConflictError("Facture introuvable");
+      // Une quittance n'a plus de paiement propre (15/12/2026) : son reste dû apparent n'est pas une dette.
+      if (invoice.invoiceType === "QUITTANCE" || invoice.invoiceType === "AVOIR") {
+        throw new PaymentConflictError("Une quittance ou un avoir ne peut pas être prélevé");
+      }
+      // Le mandat doit être celui du locataire facturé : on ne prélève jamais
+      // le compte d'un autre locataire pour régler cette facture.
+      if (mandate.tenantId !== invoice.tenantId) {
+        throw new PaymentConflictError("Le mandat n'appartient pas au locataire de la facture");
+      }
+      if (invoice.sepaStatus === "PENDING_SUBMISSION" || invoice.sepaStatus === "SUBMITTED") {
+        throw new PaymentConflictError("Un prélèvement est déjà en cours pour cette facture.");
+      }
+      // Le montant prélevé ne peut pas dépasser le reste dû.
+      const remainingDue = invoiceRemainingDue(invoice, { basis: "locataire" });
+      if (remainingDue <= 0) throw new PaymentConflictError("Cette facture est déjà réglée");
+      const amountEuros = parsed.data.amount ?? remainingDue;
+      if (amountEuros > remainingDue + 0.005) {
+        throw new PaymentConflictError("Le montant dépasse le reste dû sur la facture");
+      }
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: { sepaStatus: "PENDING_SUBMISSION", sepaPaymentId: null },
+      });
+      return {
+        invoice,
+        amountEuros,
+        previous: { sepaStatus: invoice.sepaStatus ?? null, sepaPaymentId: invoice.sepaPaymentId ?? null },
+      };
     });
-    if (!invoice) return { success: false, error: "Facture introuvable" };
-    // Une quittance n'a plus de paiement propre (15/12/2026) : son reste dû apparent n'est pas une dette.
-    if (invoice.invoiceType === "QUITTANCE" || invoice.invoiceType === "AVOIR") {
-      return { success: false, error: "Une quittance ou un avoir ne peut pas être prélevé" };
-    }
+    const { invoice, amountEuros } = claim;
 
-    // Le mandat doit être celui du locataire facturé : on ne prélève jamais
-    // le compte d'un autre locataire pour régler cette facture.
-    if (mandate.tenantId !== invoice.tenantId) {
-      return { success: false, error: "Le mandat n'appartient pas au locataire de la facture" };
+    let payment: { id: string };
+    try {
+      payment = await createPayment({
+        mandateId: mandate.gocardlessId,
+        amountEuros,
+        description: parsed.data.description ?? `Facture ${invoice.invoiceNumber}`,
+        chargeDate: parsed.data.chargeDate,
+      });
+    } catch (error) {
+      // GoCardless a refusé : la réservation est levée, l'état antérieur rétabli.
+      await prisma.invoice.update({ where: { id: invoice.id }, data: claim.previous });
+      throw error;
     }
-
-    if (invoice.sepaStatus === "PENDING_SUBMISSION" || invoice.sepaStatus === "SUBMITTED") {
-      return { success: false, error: "Un prélèvement est déjà en cours pour cette facture." };
-    }
-
-    // Le montant prélevé ne peut pas dépasser le reste dû.
-    const remainingDue = invoiceRemainingDue(invoice, { basis: "locataire" });
-    if (remainingDue <= 0) {
-      return { success: false, error: "Cette facture est déjà réglée" };
-    }
-    const amountEuros = parsed.data.amount ?? remainingDue;
-    if (amountEuros > remainingDue + 0.005) {
-      return { success: false, error: "Le montant dépasse le reste dû sur la facture" };
-    }
-
-    const payment = await createPayment({
-      mandateId: mandate.gocardlessId,
-      amountEuros,
-      description: parsed.data.description ?? `Facture ${invoice.invoiceNumber}`,
-      chargeDate: parsed.data.chargeDate,
-    });
 
     await prisma.invoice.update({
       where: { id: invoice.id },
@@ -157,6 +178,7 @@ export async function triggerSepaPayment(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
     console.error("[triggerSepaPayment]", error);
     return { success: false, error: "Erreur lors du déclenchement du prélèvement" };
   }
