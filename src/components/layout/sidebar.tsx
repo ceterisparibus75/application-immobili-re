@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SocietySwitcher } from "./society-switcher";
+import { LogoMyGestia } from "@/components/layout/logo-mygestia";
 
 const navigation = [
   {
@@ -103,8 +104,7 @@ export function Sidebar() {
       {/* Logo */}
       <div className="flex items-center gap-3 px-5 h-16 border-b border-sidebar-border">
         <Link href="/proprietaire" className="flex items-center gap-2.5">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo-mygestia.svg" alt="MyGestia" className="h-8" width={124} height={32} />
+          <LogoMyGestia className="h-8" width={124} height={32} />
         </Link>
       </div>
 
