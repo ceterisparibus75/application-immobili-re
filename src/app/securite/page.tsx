@@ -15,8 +15,9 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import type { Metadata } from "next";
 
-import { APP_NAME } from "@/lib/constants";
 import { publicPageMetadata } from "@/lib/seo";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Sécurité et conformité des données",
@@ -67,7 +68,7 @@ const encryptionItems = [
   },
   {
     icon: Eye,
-    title: "Audit logs exhaustifs",
+    title: "Journal d'audit exhaustif",
     description:
       "Chaque création, modification et suppression est enregistrée dans un journal d'audit horodaté, associé à l'utilisateur et à la société. Conservation conforme pendant 12 mois.",
   },
@@ -103,44 +104,7 @@ const complianceItems = [
 export default function SecurityPage() {
   return (
     <div className="min-h-screen bg-background">
-      {/* Navbar */}
-      <header className="sticky top-0 z-50 border-b border-border/60 bg-white/80 backdrop-blur-lg">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2.5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo-mygestia.svg" alt={APP_NAME} className="h-9" width={140} height={36} />
-          </Link>
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium">
-            <Link href="/#solutions" className="text-muted-foreground hover:text-[var(--color-brand-deep)] transition-colors">
-              Solutions
-            </Link>
-            <Link href="/#fonctionnalites" className="text-muted-foreground hover:text-[var(--color-brand-deep)] transition-colors">
-              Fonctionnalités
-            </Link>
-            <Link href="/pricing" className="text-muted-foreground hover:text-[var(--color-brand-deep)] transition-colors">
-              Tarifs
-            </Link>
-            <Link href="/securite" className="text-[var(--color-brand-deep)] font-semibold">
-              Sécurité
-            </Link>
-            <Link href="/contact" className="text-muted-foreground hover:text-[var(--color-brand-deep)] transition-colors">
-              Contact
-            </Link>
-          </nav>
-          <div className="flex items-center gap-3">
-            <Link href="/login">
-              <Button variant="ghost" size="sm" className="text-[var(--color-brand-deep)] font-semibold">
-                Se connecter
-              </Button>
-            </Link>
-            <Link href="/signup">
-              <Button size="sm" className="gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg">
-                Essai gratuit <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </header>
+      <Navbar />
 
       {/* Hero */}
       <section className="relative overflow-hidden bg-white">
@@ -264,7 +228,7 @@ export default function SecurityPage() {
               { label: "Authentification", value: "MFA (TOTP)" },
               { label: "RGPD", value: "Conforme" },
               { label: "Export FEC", value: "Natif" },
-              { label: "Audit logs", value: "12 mois" },
+              { label: "Journal d'audit", value: "12 mois" },
             ].map((item) => (
               <div key={item.label} className="text-center p-4 rounded-lg bg-[#F9FAFB]">
                 <p className="text-xs font-semibold text-[#94A3B8] uppercase tracking-wide mb-1">{item.label}</p>
@@ -308,17 +272,7 @@ export default function SecurityPage() {
         </div>
       </section>
 
-      {/* Footer minimaliste */}
-      <footer className="border-t border-border/60 py-8 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row justify-between items-center gap-4 text-sm text-muted-foreground">
-          <p>&copy; {new Date().getFullYear()} MTG HOLDING · {APP_NAME}. Tous droits réservés.</p>
-          <div className="flex items-center gap-6">
-            <Link href="/mentions-legales" className="hover:text-foreground transition-colors">Mentions légales</Link>
-            <Link href="/politique-confidentialite" className="hover:text-foreground transition-colors">Confidentialité</Link>
-            <Link href="/" className="hover:text-foreground transition-colors">Accueil</Link>
-          </div>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

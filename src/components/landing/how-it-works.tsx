@@ -35,7 +35,7 @@ export function HowItWorks() {
         <div className="text-center mt-12">
           <Link href="/signup">
             <Button size="lg" className="gap-2 bg-brand-gradient-soft hover:opacity-90 text-white rounded-lg shadow-brand-lg">
-              Démarrer l&apos;évaluation <ArrowRight className="h-4 w-4" />
+              Démarrer l&apos;essai gratuit <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
         </div>

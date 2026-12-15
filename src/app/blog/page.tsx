@@ -5,6 +5,8 @@ import { articles, getCategoryColor } from "./_data/articles";
 
 import { APP_NAME } from "@/lib/constants";
 import { publicPageMetadata } from "@/lib/seo";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Blog — gestion locative, réglementation et fiscalité immobilière",
@@ -24,40 +26,7 @@ function formatDateFr(dateStr: string): string {
 export default function BlogPage() {
   return (
     <div className="min-h-screen bg-white">
-      {/* Header */}
-      <header className="border-b border-gray-100">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <Link href="/" className="text-xl font-bold text-gray-900">
-            {APP_NAME}
-          </Link>
-          <nav className="flex items-center gap-6">
-            <Link
-              href="/"
-              className="text-sm text-gray-600 transition-colors hover:text-gray-900"
-            >
-              Accueil
-            </Link>
-            <Link
-              href="/pricing"
-              className="text-sm text-gray-600 transition-colors hover:text-gray-900"
-            >
-              Tarifs
-            </Link>
-            <Link
-              href="/contact"
-              className="text-sm text-gray-600 transition-colors hover:text-gray-900"
-            >
-              Contact
-            </Link>
-            <Link
-              href="/login"
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-            >
-              Se connecter
-            </Link>
-          </nav>
-        </div>
-      </header>
+      <Navbar />
 
       {/* Hero */}
       <section className="bg-gradient-to-b from-slate-50 to-white py-16 sm:py-24">
@@ -129,10 +98,10 @@ export default function BlogPage() {
           </p>
           <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
-              href="/login"
+              href="/signup"
               className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-blue-700"
             >
-              Essayer gratuitement
+              Démarrer l&apos;essai gratuit
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
@@ -145,12 +114,7 @@ export default function BlogPage() {
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="border-t border-gray-200 py-8">
-        <div className="mx-auto max-w-6xl px-6 text-center text-sm text-gray-500">
-          &copy; {new Date().getFullYear()} {APP_NAME}. Tous droits réservés.
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { prisma } from "@/lib/prisma";
 import { isSocietyBillingExempt } from "@/lib/plan-limits";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 const LOT_TYPE_LABELS: Record<string, string> = {
   LOCAL_COMMERCIAL: "Local commercial",
@@ -72,18 +74,7 @@ export default async function LocauxPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-primary" />
-            <span className="font-bold text-lg">MyGestia</span>
-          </Link>
-          <nav className="flex items-center gap-6 text-sm">
-            <Link href="/contact" className="text-muted-foreground hover:text-foreground">Contact</Link>
-            <Link href="/login"><Button variant="outline" size="sm">Espace gestion</Button></Link>
-          </nav>
-        </div>
-      </header>
+      <Navbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="mb-10">
@@ -138,15 +129,7 @@ export default async function LocauxPage() {
         )}
       </main>
 
-      <footer className="border-t py-8 mt-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row justify-between gap-4 text-sm text-muted-foreground">
-          <p>&copy; {new Date().getFullYear()} MyGestia.</p>
-          <div className="flex gap-4">
-            <Link href="/mentions-legales" className="hover:text-foreground">Mentions légales</Link>
-            <Link href="/politique-confidentialite" className="hover:text-foreground">Confidentialité</Link>
-          </div>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

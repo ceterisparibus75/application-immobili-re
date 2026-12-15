@@ -126,7 +126,7 @@ export const features: Feature[] = [
     icon: Workflow,
     title: "Automatisation opérationnelle",
     description:
-      "Crons métier, relances, alertes diagnostics, assurances, baux, rapports et révisions pour réduire les tâches récurrentes.",
+      "Tâches planifiées, relances, alertes diagnostics, assurances, baux, rapports et révisions pour réduire les tâches récurrentes.",
   },
   {
     icon: UserSearch,
@@ -144,7 +144,7 @@ export const features: Feature[] = [
     icon: Shield,
     title: "Environnement sécurisé et conforme",
     description:
-      "Chiffrement AES-256-GCM, authentification multifactorielle, logs d\u2019audit exhaustifs, conformité RGPD native, données hébergées dans l\u2019Union européenne.",
+      "Chiffrement AES-256-GCM, authentification multifactorielle, journal d\u2019audit exhaustif, conformité RGPD native, données hébergées dans l\u2019Union européenne.",
   },
 ];
 
@@ -266,7 +266,7 @@ export const plans: Plan[] = [
 
 export const faqs: Faq[] = [
   {
-    q: "La période d'évaluation est-elle sans engagement ?",
+    q: "L'essai gratuit est-il sans engagement ?",
     a: "Oui. 14 jours d'accès complet à l'ensemble des fonctionnalités, sans carte bancaire. Aucun engagement contractuel.",
   },
   {
@@ -275,7 +275,7 @@ export const faqs: Faq[] = [
   },
   {
     q: "Quelle est la politique de sécurité des données ?",
-    a: "Chiffrement AES-256-GCM pour les données bancaires, authentification multifacteur, audit logs exhaustifs, données hébergées dans l'Union européenne et conformité RGPD native. Consultez notre page Sécurité & Conformité pour le détail.",
+    a: "Chiffrement AES-256-GCM pour les données bancaires, authentification multifacteur, journal d'audit exhaustif, données hébergées dans l'Union européenne et conformité RGPD native. Consultez notre page Sécurité & Conformité pour le détail.",
   },
   {
     q: "L'export FEC est-il conforme aux exigences fiscales ?",
@@ -283,7 +283,7 @@ export const faqs: Faq[] = [
   },
   {
     q: "Proposez-vous un accompagnement au déploiement ?",
-    a: "Les clients Enterprise bénéficient d'un onboarding personnalisé avec un interlocuteur dédié. Les autres plans disposent d'une documentation complète et d'un support par email.",
+    a: "Les clients Enterprise bénéficient d'un accompagnement personnalisé à la prise en main avec un interlocuteur dédié. Les autres plans disposent d'une documentation complète et d'un support par email.",
   },
   {
     q: "Puis-je gérer plusieurs sociétés et structures juridiques ?",

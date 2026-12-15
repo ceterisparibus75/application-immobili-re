@@ -1,8 +1,9 @@
-import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo";
 
 import { APP_NAME } from "@/lib/constants";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 export const metadata = publicPageMetadata({
   title: "Conditions générales d'utilisation",
@@ -14,18 +15,7 @@ export const metadata = publicPageMetadata({
 export default function CGUPage() {
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-primary" />
-            <span className="font-bold text-lg">{APP_NAME}</span>
-          </Link>
-          <nav className="flex items-center gap-6 text-sm">
-            <Link href="/cgv" className="text-muted-foreground hover:text-foreground">CGV</Link>
-            <Link href="/mentions-legales" className="text-muted-foreground hover:text-foreground">Mentions légales</Link>
-          </nav>
-        </div>
-      </header>
+      <Navbar />
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="text-3xl font-bold mb-2">Conditions Générales d&apos;Utilisation</h1>
@@ -137,7 +127,7 @@ export default function CGUPage() {
             <h2 className="text-xl font-semibold mb-4">10. Fonctionnalités d&apos;intelligence artificielle</h2>
             <div className="space-y-3 text-muted-foreground">
               <p>
-                Le Service intégré des fonctionnalités optionnelles d&apos;intelligence artificielle (IA), accessibles exclusivement avec le plan ENTERPRISE. Ces fonctionnalités comprennent :
+                Le Service intégré des fonctionnalités optionnelles d&apos;intelligence artificielle (IA), accessibles exclusivement avec le plan Enterprise. Ces fonctionnalités comprennent :
               </p>
               <ul className="list-disc pl-6 space-y-2">
                 <li><strong className="text-foreground">Analyse de documents</strong> : classification automatique, extraction de résumé, identification de tags et de catégorie (bail, avenant, quittance, facture, diagnostic, assurance, titre de propriété, contrat, état des lieux).</li>
@@ -160,13 +150,15 @@ export default function CGUPage() {
           </section>
         </div>
 
-        <div className="mt-12 pt-8 border-t text-xs text-muted-foreground flex gap-4">
+        <div className="mt-12 pt-8 border-t text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-2">
           <Link href="/cgv" className="hover:underline">Conditions Générales de Vente</Link>
           <Link href="/dpa" className="hover:underline">Accord de traitement des données</Link>
           <Link href="/politique-confidentialite" className="hover:underline">Politique de confidentialité</Link>
           <Link href="/mentions-legales" className="hover:underline">Mentions légales</Link>
         </div>
       </main>
+
+      <Footer />
     </div>
   );
 }

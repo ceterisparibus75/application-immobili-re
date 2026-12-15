@@ -1,8 +1,9 @@
-import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo";
 
 import { APP_NAME } from "@/lib/constants";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 export const metadata = publicPageMetadata({
   title: "Conditions générales de vente",
@@ -14,18 +15,7 @@ export const metadata = publicPageMetadata({
 export default function CGVPage() {
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-primary" />
-            <span className="font-bold text-lg">{APP_NAME}</span>
-          </Link>
-          <nav className="flex items-center gap-6 text-sm">
-            <Link href="/cgu" className="text-muted-foreground hover:text-foreground">CGU</Link>
-            <Link href="/mentions-legales" className="text-muted-foreground hover:text-foreground">Mentions légales</Link>
-          </nav>
-        </div>
-      </header>
+      <Navbar />
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="text-3xl font-bold mb-2">Conditions Générales de Vente</h1>
@@ -138,7 +128,7 @@ export default function CGVPage() {
             <h2 className="text-xl font-semibold mb-4">12. Fonctionnalités d&apos;intelligence artificielle</h2>
             <div className="space-y-3 text-muted-foreground">
               <p>
-                Le plan ENTERPRISE inclut des fonctionnalités d&apos;intelligence artificielle (IA) alimentées par l&apos;API Claude d&apos;Anthropic. Ces fonctionnalités sont optionnelles et comprennent :
+                Le plan Enterprise inclut des fonctionnalités d&apos;intelligence artificielle (IA) alimentées par l&apos;API Claude d&apos;Anthropic. Ces fonctionnalités sont optionnelles et comprennent :
               </p>
               <ul className="list-disc pl-6 space-y-1">
                 <li>Analyse automatique de documents (classification, extraction de résumé et de métadonnées)</li>
@@ -146,7 +136,7 @@ export default function CGVPage() {
                 <li>Prédiction de paiements et analyse de risques locatifs</li>
                 <li>Évaluation patrimoniale assistée (estimation de loyers, valeur vénale, analyse SWOT)</li>
               </ul>
-              <p><strong className="text-foreground">Tarification :</strong> les fonctionnalités IA sont incluses dans l&apos;abonnement ENTERPRISE sans coût supplémentaire. L&apos;Éditeur se réserve le droit d&apos;introduire des limites d&apos;utilisation (nombre de requêtes par mois) ou une tarification spécifique à l&apos;usage, avec un préavis de 30 jours.</p>
+              <p><strong className="text-foreground">Tarification :</strong> les fonctionnalités IA sont incluses dans l&apos;abonnement Enterprise sans coût supplémentaire. L&apos;Éditeur se réserve le droit d&apos;introduire des limites d&apos;utilisation (nombre de requêtes par mois) ou une tarification spécifique à l&apos;usage, avec un préavis de 30 jours.</p>
               <p><strong className="text-foreground">Disponibilité :</strong> les fonctionnalités IA dépendent de la disponibilité du fournisseur tiers (Anthropic). L&apos;Éditeur ne garantit pas une disponibilité ininterrompue de ces fonctionnalités et ne saurait être tenu responsable des interruptions liées au fournisseur IA.</p>
               <p><strong className="text-foreground">Limitations :</strong> les résultats générés par l&apos;IA sont fournis &quot;en l&apos;état&quot;, à titre informatif, et ne se substituent pas à l&apos;expertise humaine. L&apos;Éditeur ne garantit pas l&apos;exactitude, l&apos;exhaustivité ou la pertinence des résultats de l&apos;IA.</p>
             </div>
@@ -160,13 +150,15 @@ export default function CGVPage() {
           </section>
         </div>
 
-        <div className="mt-12 pt-8 border-t text-xs text-muted-foreground flex gap-4">
+        <div className="mt-12 pt-8 border-t text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-2">
           <Link href="/cgu" className="hover:underline">Conditions Générales d&apos;Utilisation</Link>
           <Link href="/dpa" className="hover:underline">Accord de traitement des données</Link>
           <Link href="/politique-confidentialite" className="hover:underline">Politique de confidentialité</Link>
           <Link href="/mentions-legales" className="hover:underline">Mentions légales</Link>
         </div>
       </main>
+
+      <Footer />
     </div>
   );
 }

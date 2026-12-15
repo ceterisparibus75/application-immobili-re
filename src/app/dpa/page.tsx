@@ -1,8 +1,9 @@
-import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo";
 
 import { APP_NAME } from "@/lib/constants";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 
 export const metadata = publicPageMetadata({
   title: "Accord de traitement des données (DPA)",
@@ -14,18 +15,7 @@ export const metadata = publicPageMetadata({
 export default function DPAPage() {
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-primary" />
-            <span className="font-bold text-lg">{APP_NAME}</span>
-          </Link>
-          <nav className="flex items-center gap-6 text-sm">
-            <Link href="/cgu" className="text-muted-foreground hover:text-foreground">CGU</Link>
-            <Link href="/politique-confidentialite" className="text-muted-foreground hover:text-foreground">Confidentialité</Link>
-          </nav>
-        </div>
-      </header>
+      <Navbar />
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="text-3xl font-bold mb-2">Accord de Traitement des Données (DPA)</h1>
@@ -60,9 +50,9 @@ export default function DPAPage() {
               <li>Envoi de communications (relances, notifications, documents)</li>
               <li>Génération de documents (factures, quittances, lettres)</li>
               <li>Conformité réglementaire (diagnostics, indices, charges)</li>
-              <li>Analyse automatique de documents par intelligence artificielle (plan ENTERPRISE uniquement)</li>
-              <li>Génération assistée de courriers par intelligence artificielle (plan ENTERPRISE uniquement)</li>
-              <li>Prédiction de paiements et évaluation patrimoniale par intelligence artificielle (plan ENTERPRISE uniquement)</li>
+              <li>Analyse automatique de documents par intelligence artificielle (plan Enterprise uniquement)</li>
+              <li>Génération assistée de courriers par intelligence artificielle (plan Enterprise uniquement)</li>
+              <li>Prédiction de paiements et évaluation patrimoniale par intelligence artificielle (plan Enterprise uniquement)</li>
             </ul>
           </section>
 
@@ -213,7 +203,7 @@ export default function DPAPage() {
                   </tr>
                   <tr>
                     <td className="py-2 pr-4">Anthropic</td>
-                    <td className="py-2 pr-4">Intelligence artificielle — analyse de documents, génération de courriers, prédiction de paiements, évaluation patrimoniale (plan ENTERPRISE uniquement)</td>
+                    <td className="py-2 pr-4">Intelligence artificielle — analyse de documents, génération de courriers, prédiction de paiements, évaluation patrimoniale (plan Enterprise uniquement)</td>
                     <td className="py-2">US (clauses contractuelles types)</td>
                   </tr>
                 </tbody>
@@ -275,7 +265,7 @@ export default function DPAPage() {
           <section>
             <h2 className="text-xl font-semibold mb-4">13. Traitements liés à l&apos;intelligence artificielle</h2>
             <div className="space-y-3 text-muted-foreground">
-              <p>Le Service intégré des fonctionnalités optionnelles d&apos;intelligence artificielle (IA), réservées au plan ENTERPRISE, faisant appel au sous-traitant Anthropic (API Claude).</p>
+              <p>Le Service intégré des fonctionnalités optionnelles d&apos;intelligence artificielle (IA), réservées au plan Enterprise, faisant appel au sous-traitant Anthropic (API Claude).</p>
               <p><strong className="text-foreground">Données transmises :</strong> conformément au principe de minimisation (article 5.1.c du RGPD), seules les données strictement nécessaires sont transmises à Anthropic pour chaque traitement. Selon la fonctionnalité :</p>
               <ul className="list-disc pl-6 space-y-1">
                 <li>Analyse de documents : contenu textuel du document à analyser</li>
@@ -306,13 +296,15 @@ export default function DPAPage() {
           </section>
         </div>
 
-        <div className="mt-12 pt-8 border-t text-xs text-muted-foreground flex gap-4">
+        <div className="mt-12 pt-8 border-t text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-2">
           <Link href="/cgu" className="hover:underline">Conditions Générales d&apos;Utilisation</Link>
           <Link href="/cgv" className="hover:underline">Conditions Générales de Vente</Link>
           <Link href="/politique-confidentialite" className="hover:underline">Politique de confidentialité</Link>
           <Link href="/mentions-legales" className="hover:underline">Mentions légales</Link>
         </div>
       </main>
+
+      <Footer />
     </div>
   );
 }
