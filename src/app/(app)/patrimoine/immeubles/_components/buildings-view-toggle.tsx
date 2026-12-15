@@ -244,12 +244,14 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {buildings.map((b) => {
-        const occupancyColor =
+        const occupancyTone =
           b.occupancyPct === 100
-            ? "var(--color-success)"
+            ? "success"
             : b.occupancyPct >= 70
-              ? "var(--color-warning)"
-              : "var(--color-danger)";
+              ? "warning"
+              : "danger";
+        const occupancyText = { success: "text-success", warning: "text-warning", danger: "text-danger" }[occupancyTone];
+        const occupancyBar = { success: "bg-success", warning: "bg-warning", danger: "bg-danger" }[occupancyTone];
 
         return (
           <Link
@@ -286,19 +288,15 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs text-muted-foreground">Occupation</span>
                 <span
-                  className="text-xs font-semibold tabular-nums"
-                  style={{ color: occupancyColor }}
+                  className={`text-xs font-semibold tabular-nums ${occupancyText}`}
                 >
                   {b.occupiedLots}/{b.totalLots} lots · {b.occupancyPct}%
                 </span>
               </div>
               <div className="h-1.5 rounded-full bg-muted overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all"
-                  style={{
-                    width: `${b.occupancyPct}%`,
-                    background: occupancyColor,
-                  }}
+                  className={`h-full rounded-full transition-all ${occupancyBar}`}
+                  style={{ width: `${b.occupancyPct}%` }}
                 />
               </div>
             </div>
@@ -314,17 +312,15 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
               <div className="bg-card px-3 py-2.5">
                 <p className="text-xs text-muted-foreground mb-0.5">Rendement</p>
                 <p
-                  className="text-sm font-semibold tabular-nums"
-                  style={{
-                    color:
-                      b.rendement !== null
-                        ? b.rendement >= 5
-                          ? "var(--color-success)"
-                          : b.rendement >= 3
-                            ? "var(--color-warning)"
-                            : "var(--color-danger)"
-                        : undefined,
-                  }}
+                  className={`text-sm font-semibold tabular-nums ${
+                    b.rendement !== null
+                      ? b.rendement >= 5
+                        ? "text-success"
+                        : b.rendement >= 3
+                          ? "text-warning"
+                          : "text-danger"
+                      : ""
+                  }`}
                 >
                   {b.rendement !== null ? `${b.rendement}%` : "—"}
                 </p>
@@ -341,13 +337,9 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
                 <div className="bg-card px-3 py-2.5">
                   <p className="text-xs text-muted-foreground mb-0.5">Variation</p>
                   <p
-                    className="text-sm font-semibold tabular-nums"
-                    style={{
-                      color:
-                        b.variation >= 0
-                          ? "var(--color-success)"
-                          : "var(--color-danger)",
-                    }}
+                    className={`text-sm font-semibold tabular-nums ${
+                      b.variation >= 0 ? "text-success" : "text-danger"
+                    }`}
                   >
                     {b.variation >= 0 ? "+" : ""}
                     {b.variation.toFixed(1)}%

@@ -71,29 +71,18 @@ export function LeaseTimelineBar({
       {/* Label + statut */}
       <div className="flex items-center justify-between mb-3">
         <p
-          className="text-xs font-semibold uppercase tracking-[0.09em]"
-          style={{ color: "var(--color-brand-blue)" }}
+          className="text-xs font-semibold uppercase tracking-[0.09em] text-brand-blue"
         >
           Progression du bail
         </p>
         <span
-          className="text-xs font-semibold px-2 py-0.5 rounded-full"
-          style={
+          className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
             isExpired
-              ? {
-                  background: "var(--color-danger-soft)",
-                  color: "var(--color-danger)",
-                }
+              ? "bg-danger-soft text-danger"
               : daysRemaining <= 90
-                ? {
-                    background: "var(--color-warning-soft)",
-                    color: "var(--color-warning)",
-                  }
-                : {
-                    background: "var(--color-success-soft)",
-                    color: "var(--color-success)",
-                  }
-          }
+                ? "bg-warning-soft text-warning"
+                : "bg-success-soft text-success"
+          }`}
         >
           {isExpired
             ? "Expiré"
@@ -122,11 +111,10 @@ export function LeaseTimelineBar({
         {revisionPcts.map((p, i) => (
           <div
             key={`rev-${i}`}
-            className="absolute w-2 h-2 rounded-full border-2 border-white z-10"
+            className="absolute w-2 h-2 rounded-full border-2 border-white z-10 bg-warning"
             style={{
               left: `${p}%`,
               transform: "translateX(-50%)",
-              background: "var(--color-warning)",
             }}
             title={`Révision n°${i + 1}`}
           />
@@ -136,11 +124,10 @@ export function LeaseTimelineBar({
         {stepPcts.map((s, i) => (
           <div
             key={`step-${i}`}
-            className="absolute w-2.5 h-2.5 rounded-sm border-2 border-white z-10 rotate-45"
+            className="absolute w-2.5 h-2.5 rounded-sm border-2 border-white z-10 rotate-45 bg-brand-cyan"
             style={{
               left: `${s.pct}%`,
               transform: "translateX(-50%) rotate(45deg)",
-              background: "var(--color-brand-cyan)",
             }}
             title={`Palier ${i + 1} : ${s.amount.toLocaleString("fr-FR", { maximumFractionDigits: 0 })} €`}
           />
@@ -153,8 +140,7 @@ export function LeaseTimelineBar({
             style={{ left: `${todayPct}%`, transform: "translateX(-50%)" }}
           >
             <div
-              className="w-3.5 h-3.5 rounded-full border-2 border-white shadow-sm"
-              style={{ background: "var(--color-brand-blue)" }}
+              className="w-3.5 h-3.5 rounded-full border-2 border-white shadow-sm bg-brand-blue"
             />
           </div>
         )}
@@ -174,8 +160,7 @@ export function LeaseTimelineBar({
           {revisionPcts.length > 0 && (
             <span className="flex items-center gap-1">
               <span
-                className="inline-block w-2 h-2 rounded-full"
-                style={{ background: "var(--color-warning)" }}
+                className="inline-block w-2 h-2 rounded-full bg-warning"
               />
               Révision
             </span>
@@ -183,8 +168,7 @@ export function LeaseTimelineBar({
           {stepPcts.length > 0 && (
             <span className="flex items-center gap-1">
               <span
-                className="inline-block w-2 h-2 rounded-sm rotate-45"
-                style={{ background: "var(--color-brand-cyan)" }}
+                className="inline-block w-2 h-2 rounded-sm rotate-45 bg-brand-cyan"
               />
               Palier
             </span>
@@ -192,8 +176,7 @@ export function LeaseTimelineBar({
           {isActive && (
             <span className="flex items-center gap-1">
               <span
-                className="inline-block w-2.5 h-2.5 rounded-full"
-                style={{ background: "var(--color-brand-blue)" }}
+                className="inline-block w-2.5 h-2.5 rounded-full bg-brand-blue"
               />
               Auj.
             </span>

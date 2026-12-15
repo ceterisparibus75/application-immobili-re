@@ -18,6 +18,11 @@ import { describe, expect, it } from "vitest";
  * un gestionnaire (champ impossible à vider, virgule refusée) — src/lib/number-input.ts.
  * Lien présenté en bouton : `<Button asChild><Link …>…</Link></Button>`, jamais
  * `<Link><Button>` ni `<a><Button>` (bouton dans un lien : HTML invalide, double tabulation).
+ * Couleur de jeton : une classe (`text-danger`, `bg-success-soft`, `border-warning/30`), jamais
+ * `style={{ color: "var(--color-…)" }}` ni une table `{ color: "var(--color-…)" }` passée en style.
+ * Restent permis : les props de graphiques (`fill="var(--color-chart-1)"`, `stroke`, `tick={{ fill }}`)
+ * et les couleurs réellement dynamiques (choisies par l'utilisateur, palette de catégories,
+ * couleur de série renvoyée par recharts), qui ne s'écrivent pas en `var(--color-…)` littéral.
  */
 
 const SRC = resolve(__dirname, "..");
@@ -82,6 +87,11 @@ const REGLES: { nom: string; motif: RegExp }[] = [
     motif: /(?<![\w-])(?:[a-z0-9-]+:)*(?:text|bg|border|ring|fill|stroke|from|via|to)-\[[^\]\s"'`]*#[0-9a-fA-F]{3,8}[^\]\s"'`]*\]/g,
   },
   {
+    // Couleur de jeton déclarée pour un style (objet de style ou table de couleurs) : passer par une classe.
+    nom: "couleur de jeton en style inline (utiliser une classe : text-danger, bg-success-soft…)",
+    motif: /(?:color|background|backgroundColor|borderColor|border(?:Top|Right|Bottom|Left)Color|outlineColor)\s*:\s*["'`][^"'`]*var\(--color-/g,
+  },
+  {
     nom: "couleur hexadécimale en style inline",
     motif: /(?:background|backgroundColor|color|borderColor|fill|stroke)\s*:\s*["'`][^"'`]*#[0-9a-fA-F]{3,8}/g,
   },
@@ -130,6 +140,22 @@ function violations(): string[] {
 /** `<Link …>` ou `<a …>` dont le premier enfant est un `<Button` (sur plusieurs lignes). */
 const LIEN_BOUTON = /<(?:Link|a)\b(?:=>|[^>])*>\s*<Button\b/g;
 
+/** `style={{ … var(--color-… }}` statique, sur une ou plusieurs lignes (objet de style sans accolade imbriquée). */
+const STYLE_JETON = /style=\{\{[^}]*var\(--color-/g;
+
+function stylesJetons(): string[] {
+  return RACINES.flatMap(fichiers).flatMap((f) => {
+    const rel = relative(SRC, f);
+    const contenu = readFileSync(f, "utf8");
+    return [...contenu.matchAll(STYLE_JETON)]
+      .filter((m) => !EXCEPTIONS.some((e) => e.fichier === rel && m[0].endsWith(e.motif)))
+      .map((m) => {
+        const ligne = contenu.slice(0, m.index).split("\n").length;
+        return `${rel}:${ligne} — couleur de jeton en style inline (utiliser une classe : text-danger, bg-success-soft…)`;
+      });
+  });
+}
+
 function liensBoutons(): string[] {
   return RACINES.flatMap(fichiers).flatMap((f) => {
     const contenu = readFileSync(f, "utf8");
@@ -157,6 +183,10 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
 
   it("aucun confirm() natif (useConfirm à la place)", () => {
     expect(confirmsNatifs()).toEqual([]);
+  });
+
+  it("aucune couleur de jeton en style inline (classe de jeton à la place)", () => {
+    expect(stylesJetons()).toEqual([]);
   });
 
   it("aucun bouton imbriqué dans un lien (<Button asChild> à la place)", () => {
@@ -191,6 +221,13 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
     expect(trouvés.some((t) => t.startsWith("bg-[linear-gradient("))).toBe(true);
     expect(trouvés.some((t) => t.startsWith('background: "linear-gradient(#0C2340'))).toBe(true);
     expect(trouvés.some((t) => t.endsWith("bg-primary text-white"))).toBe(true);
+    const stylesInline = '<p style={{ color: "var(--color-danger)" }} />\n<span\n  style={{\n    color:\n      ok ? "var(--color-success)" : "var(--color-danger)",\n  }}\n/>';
+    expect([...stylesInline.matchAll(STYLE_JETON)]).toHaveLength(2);
+    const tableStyle = '{ color: "var(--color-warning)", bg: "x", background: `var(--color-info-soft)` }';
+    expect(REGLES.flatMap((r) => [...tableStyle.matchAll(r.motif)])).toHaveLength(2);
+    const permis = '<Bar fill="var(--color-chart-1)" /> tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }} <i style={{ backgroundColor: cat.color, width: `${p}%` }} />';
+    expect([...permis.matchAll(STYLE_JETON)]).toHaveLength(0);
+    expect(REGLES.flatMap((r) => [...permis.matchAll(r.motif)])).toEqual([]);
     const autorises = 'className="text-success bg-warning-soft border-danger-border text-xs text-[13px] bg-primary text-primary-foreground hover:bg-primary/90" fontSize={12}';
     expect(REGLES.flatMap((r) => [...autorises.matchAll(r.motif)])).toEqual([]);
   });

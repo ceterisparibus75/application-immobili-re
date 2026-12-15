@@ -15,10 +15,11 @@ import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/utils";
 import { CalendarClock, TrendingDown } from "lucide-react";
 
-const URGENCY_COLOR: Record<"critical" | "soon" | "normal", string> = {
-  critical: "var(--color-danger)",
-  soon: "var(--color-warning)",
-  normal: "var(--color-brand-blue)",
+// Classes de jetons par urgence : `bg` (barre et pastille de légende), `text` (durée).
+const URGENCY_CLASSES: Record<"critical" | "soon" | "normal", { bg: string; text: string }> = {
+  critical: { bg: "bg-danger", text: "text-danger" },
+  soon: { bg: "bg-warning", text: "text-warning" },
+  normal: { bg: "bg-brand-blue", text: "text-brand-blue" },
 };
 
 const URGENCY_LABEL: Record<"critical" | "soon" | "normal", string> = {
@@ -92,7 +93,7 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
         </CardHeader>
         <CardContent className="space-y-3">
           {sortedTimeline.map((loan) => {
-            const color = URGENCY_COLOR[loan.urgency];
+            const urgency = URGENCY_CLASSES[loan.urgency];
             const barPct = maxMonths > 0 ? (loan.monthsRemaining / maxMonths) * 100 : 0;
             const years = Math.floor(loan.monthsRemaining / 12);
             const months = loan.monthsRemaining % 12;
@@ -121,12 +122,11 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
                 </div>
                 <div className="relative h-3 w-full rounded-full bg-muted overflow-hidden">
                   <div
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${barPct}%`, backgroundColor: color, opacity: 0.85 }}
+                    className={`h-full rounded-full transition-all opacity-85 ${urgency.bg}`}
+                    style={{ width: `${barPct}%` }}
                   />
                   <span
-                    className="absolute right-1 top-0 text-xs leading-3 font-semibold"
-                    style={{ color, lineHeight: "12px" }}
+                    className={`absolute right-1 top-0 text-xs leading-3 font-semibold ${urgency.text}`}
                   >
                     {durationLabel}
                   </span>
@@ -139,8 +139,7 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
             {(["critical", "soon", "normal"] as const).map((u) => (
               <span key={u} className="flex items-center gap-1 text-xs text-muted-foreground">
                 <span
-                  className="inline-block h-2 w-2 rounded-full"
-                  style={{ backgroundColor: URGENCY_COLOR[u] }}
+                  className={`inline-block h-2 w-2 rounded-full ${URGENCY_CLASSES[u].bg}`}
                 />
                 {URGENCY_LABEL[u]}
               </span>
