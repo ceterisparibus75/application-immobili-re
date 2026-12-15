@@ -282,7 +282,7 @@ export function InvoicesList({
   const [avoirEnCours, setAvoirEnCours] = useState(false);
   const enableSelection = enableBulkSend || enableBulkDownload;
   const [localSentIds, setLocalSentIds] = useState<Set<string>>(new Set());
-  const [deliveryStatuses, setDeliveryStatuses] = useState<Record<string, DeliveryStatus>>({});
+  const [fetchedStatuses, setFetchedStatuses] = useState<Record<string, DeliveryStatus>>({});
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | InvoiceStatus>("all");
   const [typeFilter, setTypeFilter] = useState<"all" | InvoiceType>("all");
@@ -291,22 +291,29 @@ export function InvoicesList({
   const [customFrom, setCustomFrom] = useState<string>("");
   const [customTo, setCustomTo] = useState<string>("");
 
-  useEffect(() => {
-    const sentInvoices = invoices.filter((invoice) => invoice.resendEmailId);
-    if (sentInvoices.length === 0) return;
-
-    // Statuts définitifs déjà mémorisés : affichés tout de suite, sans appel.
+  // Statuts définitifs déjà mémorisés : calculés à l'affichage, sans appel.
+  const knownStatuses = useMemo(() => {
     const known: Record<string, DeliveryStatus> = {};
-    const toFetch: string[] = [];
-    for (const invoice of sentInvoices) {
+    for (const invoice of invoices) {
       const stored = invoice.emailDeliveryStatus;
-      if (stored && FINAL_DELIVERY_STATUSES.has(stored)) {
+      if (invoice.resendEmailId && stored && FINAL_DELIVERY_STATUSES.has(stored)) {
         known[invoice.id] = { status: stored, label: DELIVERY_LABELS[stored] ?? stored };
-      } else {
-        toFetch.push(invoice.id);
       }
     }
-    if (Object.keys(known).length > 0) setDeliveryStatuses((prev) => ({ ...prev, ...known }));
+    return known;
+  }, [invoices]);
+  const deliveryStatuses = useMemo(
+    () => ({ ...knownStatuses, ...fetchedStatuses }),
+    [knownStatuses, fetchedStatuses]
+  );
+
+  useEffect(() => {
+    const toFetch = invoices
+      .filter((invoice) => {
+        const stored = invoice.emailDeliveryStatus;
+        return invoice.resendEmailId && !(stored && FINAL_DELIVERY_STATUSES.has(stored));
+      })
+      .map((invoice) => invoice.id);
     if (toFetch.length === 0) return;
 
     // Les autres : un seul appel groupé par tranche de 200 (au lieu d'un appel par facture).
@@ -322,7 +329,7 @@ export function InvoicesList({
           if (!response.ok) continue;
           const data = (await response.json()) as { statuses?: Record<string, DeliveryStatus> };
           if (!cancelled && data.statuses) {
-            setDeliveryStatuses((prev) => ({ ...prev, ...data.statuses }));
+            setFetchedStatuses((prev) => ({ ...prev, ...data.statuses }));
           }
         } catch {
           // Statut email non critique pour l'affichage de masse.
@@ -516,7 +523,7 @@ export function InvoicesList({
         if (response.ok) {
           ok++;
           setLocalSentIds((prev) => new Set([...prev, id]));
-          setDeliveryStatuses((prev) => ({ ...prev, [id]: { status: "sent", label: "Envoyé" } }));
+          setFetchedStatuses((prev) => ({ ...prev, [id]: { status: "sent", label: "Envoyé" } }));
         } else {
           const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
           const invoice = invoices.find((item) => item.id === id);
