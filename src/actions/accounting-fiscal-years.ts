@@ -21,6 +21,12 @@ import {
 } from "@/actions/accounting-shared";
 import { assignFecNumbersToFiscalYear } from "@/actions/accounting-fec-numbering";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
+import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
+import {
+  findFiscalYearOverlapError,
+  lockSocietyFiscalYears,
+  validateFiscalYearBounds,
+} from "@/lib/fiscal-year-period";
 
 // ─── Exercices fiscaux ────────────────────────────────────────────────────────
 
@@ -55,19 +61,33 @@ export async function createFiscalYear(
     const parsed = createFiscalYearSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
-    const existing = await prisma.fiscalYear.findUnique({
-      where: { societyId_year: { societyId, year: parsed.data.year } },
-    });
-    if (existing) return { success: false, error: `L'exercice ${parsed.data.year} existe déjà` };
+    const period = {
+      startDate: new Date(parsed.data.startDate),
+      endDate: new Date(parsed.data.endDate),
+    };
+    // Bornes en jours civils de Paris : début ≤ fin, 24 mois au plus (A121).
+    const boundsError = validateFiscalYearBounds(period);
+    if (boundsError) return { success: false, error: boundsError };
 
-    const fiscalYear = await prisma.fiscalYear.create({
-      data: {
-        societyId,
-        year: parsed.data.year,
-        startDate: new Date(parsed.data.startDate),
-        endDate: new Date(parsed.data.endDate),
-      },
+    // Unicité de l'année et absence de chevauchement contrôlées sous verrou de
+    // la société : deux créations simultanées ne peuvent pas se chevaucher.
+    const outcome = await prisma.$transaction(async (tx) => {
+      await lockSocietyFiscalYears(tx, societyId);
+      const existing = await tx.fiscalYear.findUnique({
+        where: { societyId_year: { societyId, year: parsed.data.year } },
+        select: { id: true },
+      });
+      if (existing) return { error: `L'exercice ${parsed.data.year} existe déjà` } as const;
+      const overlapError = await findFiscalYearOverlapError(tx, societyId, period);
+      if (overlapError) return { error: overlapError } as const;
+      const created = await tx.fiscalYear.create({
+        data: { societyId, year: parsed.data.year, ...period },
+        select: { id: true },
+      });
+      return { fiscalYear: created } as const;
     });
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const { fiscalYear } = outcome;
 
     await createAuditLog({
       societyId,
@@ -88,26 +108,74 @@ export async function createFiscalYear(
   }
 }
 
+// Attribution systematique des numeros FEC (EcritureNum) a la cloture.
+// Garantit l'inalterabilite CGI art. 54 : tout re-export du FEC produira
+// le meme fichier. Idempotent : si deja numerote, no-op.
+// On ne fait pas remonter l'erreur en cas d'echec (la cloture reste
+// valide), mais on la logue : l'admin pourra relancer manuellement
+// assignFecNumbersToFiscalYear plus tard.
+async function assignFecNumbersAfterClose(societyId: string, fiscalYearId: string): Promise<void> {
+  try {
+    const numbering = await assignFecNumbersToFiscalYear(societyId, fiscalYearId);
+    if (!numbering.success) {
+      console.warn(
+        "[closeFiscalYear] Numerotation FEC non appliquee automatiquement :",
+        numbering.error
+      );
+    }
+  } catch (error) {
+    console.warn("[closeFiscalYear] Numerotation FEC a echoue :", error);
+  }
+}
+
 export async function closeFiscalYear(societyId: string, fiscalYearId: string): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
     const checklist = await buildFiscalYearCloseChecklist(societyId, fiscalYearId);
     if (!checklist) return { success: false, error: "Exercice introuvable" };
-    if (checklist.isClosed) return { success: false, error: "Cet exercice est déjà clôturé" };
+    if (checklist.isClosed) {
+      // Réparation (A104) : une clôture interrompue entre le verrouillage de
+      // l'exercice et celui de ses écritures (code antérieur, deux requêtes
+      // séparées) laissait des écritures modifiables. Un nouvel essai les
+      // verrouille au lieu de refuser.
+      const repaired = await prisma.journalEntry.updateMany({
+        where: { societyId, fiscalYearId, status: { not: "CLOTUREE" } },
+        data: { status: "CLOTUREE" },
+      });
+      if (repaired.count === 0) return { success: false, error: "Cet exercice est déjà clôturé" };
+      await createAuditLog({
+        societyId,
+        userId: context.userId,
+        action: "UPDATE",
+        entity: "FiscalYear",
+        entityId: fiscalYearId,
+        details: { action: "close-repair", year: checklist.year, lockedEntries: repaired.count },
+      });
+      await assignFecNumbersAfterClose(societyId, fiscalYearId);
+      revalidatePath("/comptabilite");
+      return { success: true };
+    }
     const blockingCheck = checklist.checks.find((check) => check.status === "BLOCKING");
     if (blockingCheck) return { success: false, error: blockingCheck.detail };
 
-    await prisma.fiscalYear.update({
-      where: { id: fiscalYearId },
-      data: { isClosed: true, closedAt: new Date(), closedById: context.userId },
+    // Clôture de l'exercice ET verrouillage de ses écritures dans une seule
+    // transaction (A104) : une panne entre les deux ne laisse plus un exercice
+    // clôturé aux écritures modifiables. La mise à jour conditionnelle
+    // (isClosed: false) écarte une seconde clôture simultanée.
+    const closed = await prisma.$transaction(async (tx) => {
+      const marked = await tx.fiscalYear.updateMany({
+        where: { id: fiscalYearId, societyId, isClosed: false },
+        data: { isClosed: true, closedAt: new Date(), closedById: context.userId },
+      });
+      if (marked.count === 0) return false;
+      await tx.journalEntry.updateMany({
+        where: { societyId, fiscalYearId },
+        data: { status: "CLOTUREE" },
+      });
+      return true;
     });
-
-    // Marquer toutes les écritures comme CLOTUREES
-    await prisma.journalEntry.updateMany({
-      where: { societyId, fiscalYearId },
-      data: { status: "CLOTUREE" },
-    });
+    if (!closed) return { success: false, error: "Cet exercice est déjà clôturé" };
 
     await createAuditLog({
       societyId,
@@ -118,23 +186,7 @@ export async function closeFiscalYear(societyId: string, fiscalYearId: string): 
       details: { action: "close", year: checklist.year },
     });
 
-    // Attribution systematique des numeros FEC (EcritureNum) a la cloture.
-    // Garantit l'inalterabilite CGI art. 54 : tout re-export du FEC produira
-    // le meme fichier. Idempotent : si deja numerote, no-op.
-    // On ne fait pas remonter l'erreur en cas d'echec (la cloture reste
-    // valide), mais on la logue : l'admin pourra relancer manuellement
-    // assignFecNumbersToFiscalYear plus tard.
-    try {
-      const numbering = await assignFecNumbersToFiscalYear(societyId, fiscalYearId);
-      if (!numbering.success) {
-        console.warn(
-          "[closeFiscalYear] Numerotation FEC non appliquee automatiquement :",
-          numbering.error
-        );
-      }
-    } catch (error) {
-      console.warn("[closeFiscalYear] Numerotation FEC a echoue :", error);
-    }
+    await assignFecNumbersAfterClose(societyId, fiscalYearId);
 
     revalidatePath("/comptabilite");
     return { success: true };
@@ -193,6 +245,8 @@ export async function generateOpeningEntries(
     }
 
     const reference = `opening:${source.id}:${target.id}`;
+    // Lecture rapide hors verrou : évite le calcul si les à-nouveaux existent.
+    // Le contrôle qui fait foi est refait sous verrou plus bas (A105).
     const existing = await prisma.journalEntry.findFirst({
       where: { societyId, reference },
       select: { id: true },
@@ -244,7 +298,8 @@ export async function generateOpeningEntries(
       if (!["1", "2", "3", "4", "5"].includes(account.type)) continue;
 
       const balance = roundCents(account.debit - account.credit);
-      if (Math.abs(balance) <= 0.01) continue;
+      // Centimes entiers, sans tolérance (A106) : un solde de 0,01 € est reporté.
+      if (isZeroAmount(balance)) continue;
       openingLines.push({
         accountId: account.accountId,
         debit: balance > 0 ? balance : 0,
@@ -262,26 +317,39 @@ export async function generateOpeningEntries(
       openingLines.push({ accountId: resultAccount.id, debit: Math.abs(result), credit: 0, label: "Résultat déficitaire reporté" });
     }
 
-    const debit = roundCents(openingLines.reduce((sum, line) => sum + line.debit, 0));
-    const credit = roundCents(openingLines.reduce((sum, line) => sum + line.credit, 0));
-    if (openingLines.length < 2 || Math.abs(debit - credit) > 0.01) {
+    if (openingLines.length < 2 || !linesBalanceInCents(openingLines)) {
       return { success: false, error: "Impossible de générer des à-nouveaux équilibrés" };
     }
 
-    const entry = await prisma.journalEntry.create({
-      data: {
-        societyId,
-        fiscalYearId: target.id,
-        journalType: "AN",
-        entryDate: target.startDate,
-        piece: `AN-${target.year}`,
-        label: `À-nouveaux ${target.year}`,
-        reference,
-        status: "BROUILLON",
-        lines: { create: balancedLines(openingLines) },
-      },
-      select: { id: true },
+    // Verrou de ligne sur l'exercice cible, puis contrôle d'existence sous
+    // verrou (A105) : deux générations simultanées créaient deux écritures
+    // d'à-nouveaux identiques. La seconde attend la première et retrouve son
+    // écriture.
+    const generated = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "FiscalYear" WHERE "id" = ${target.id} FOR UPDATE`;
+      const already = await tx.journalEntry.findFirst({
+        where: { societyId, reference },
+        select: { id: true },
+      });
+      if (already) return { id: already.id, alreadyExists: true };
+      const created = await tx.journalEntry.create({
+        data: {
+          societyId,
+          fiscalYearId: target.id,
+          journalType: "AN",
+          entryDate: target.startDate,
+          piece: `AN-${target.year}`,
+          label: `À-nouveaux ${target.year}`,
+          reference,
+          status: "BROUILLON",
+          lines: { create: balancedLines(openingLines) },
+        },
+        select: { id: true },
+      });
+      return { id: created.id, alreadyExists: false };
     });
+    if (generated.alreadyExists) return { success: true, data: generated };
+    const entry = { id: generated.id };
 
     await createAuditLog({
       societyId,

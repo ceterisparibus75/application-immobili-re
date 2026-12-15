@@ -30,19 +30,56 @@ export class NoOpenFiscalYearError extends Error {
   }
 }
 
+/**
+ * Plusieurs exercices de la société couvrent la même date (données antérieures
+ * au contrôle de chevauchement, audit Codex du 17/12/2026, A121). Avant, le
+ * premier trouvé était retenu au hasard. Sous-classe de `NoOpenFiscalYearError`
+ * pour que les actions existantes, qui affichent déjà le message de cette
+ * erreur, affichent celui-ci sans autre modification.
+ */
+export class AmbiguousFiscalYearError extends NoOpenFiscalYearError {
+  constructor(entryDate: Date, public readonly years: number[]) {
+    super(entryDate);
+    this.message = `Plusieurs exercices couvrent le ${formatAccountingDate(entryDate)} (${years.join(", ")}) : corrigez leurs dates avant de passer cette écriture.`;
+    this.name = "AmbiguousFiscalYearError";
+  }
+}
+
+/**
+ * Exercice de la société qui couvre le jour comptable `date` (bornes
+ * incluses). Lève `AmbiguousFiscalYearError` si plusieurs exercices le
+ * couvrent, au lieu de prendre le premier (A121).
+ */
+export async function findFiscalYearForDate(
+  client: FiscalYearClient,
+  societyId: string,
+  date: Date
+): Promise<{ id: string; isClosed: boolean } | null> {
+  // Jour de clôture inclus en entier (A17, audit du 17/12/2026).
+  const where = { societyId, ...fiscalYearCoversDateWhere(date) };
+  const fiscalYear = await client.fiscalYear.findFirst({
+    where,
+    select: { id: true, isClosed: true },
+  });
+  if (!fiscalYear) return null;
+  const matches = await client.fiscalYear.count({ where });
+  if (matches > 1) {
+    const years = await client.fiscalYear.findMany({
+      where,
+      select: { year: true },
+      orderBy: { startDate: "asc" },
+    });
+    throw new AmbiguousFiscalYearError(date, years.map((fy) => fy.year));
+  }
+  return fiscalYear;
+}
+
 export async function resolveOpenFiscalYearIdForDate(
   client: FiscalYearClient,
   societyId: string,
   entryDate: Date
 ): Promise<string | null> {
-  const fiscalYear = await client.fiscalYear.findFirst({
-    where: {
-      societyId,
-      // Jour de clôture inclus en entier (A17, audit du 17/12/2026).
-      ...fiscalYearCoversDateWhere(entryDate),
-    },
-    select: { id: true, isClosed: true },
-  });
+  const fiscalYear = await findFiscalYearForDate(client, societyId, entryDate);
 
   if (fiscalYear?.isClosed) throw new ClosedFiscalYearError();
   return fiscalYear?.id ?? null;

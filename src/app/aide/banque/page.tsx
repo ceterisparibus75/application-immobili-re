@@ -147,6 +147,9 @@ export default function BanquePage() {
         <p>
           La clôture d'un exercice fige toutes les écritures et génère les à-nouveaux pour l'exercice suivant. Cette opération est irréversible : vérifiez bien que tous les brouillons sont validés avant de clôturer.
         </p>
+        <p>
+          Un exercice commence au plus tard le jour où il se termine, dure 24 mois au plus et ne peut pas chevaucher un autre exercice de la société : le message d'erreur cite l'exercice en conflit. La balance doit être équilibrée au centime près pour clôturer. Si une clôture a été interrompue et que des écritures sont restées modifiables, relancez la clôture : elle les fige.
+        </p>
       </HelpSection>
 
       <HelpSection id="cashflow" title="Module Cash-flow">
