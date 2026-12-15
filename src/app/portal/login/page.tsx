@@ -82,7 +82,7 @@ export default function PortalLoginPage() {
       </CardHeader>
       <CardContent>
         {error && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive mb-4">
+          <div className="rounded-md border border-danger-border bg-danger-soft p-3 text-sm text-danger mb-4">
             {error}
           </div>
         )}
