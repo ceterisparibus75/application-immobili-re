@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -165,12 +166,12 @@ export async function POST(req: NextRequest) {
       isValidated: false,
       status: "BROUILLON",
       lines: {
-        create: parsed.data.lines.map((l) => ({
+        create: balancedLines(parsed.data.lines.map((l) => ({
           accountId: l.accountId,
           label: l.label ?? null,
           debit: l.debit,
           credit: l.credit,
-        })),
+        }))),
       },
     },
   });

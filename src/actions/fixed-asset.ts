@@ -13,6 +13,7 @@ import {
 } from "@/lib/fixed-assets";
 import { ForbiddenError } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { balancedLines, JournalBalanceError } from "@/lib/journal-balance";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -222,7 +223,7 @@ export async function postFixedAssetDepreciation(
             reference: asset.id,
             status: "BROUILLON",
             lines: {
-              create: [
+              create: balancedLines([
                 {
                   accountId: asset.expenseAccountId,
                   debit: line.amount,
@@ -235,7 +236,7 @@ export async function postFixedAssetDepreciation(
                   credit: line.amount,
                   label: `Amortissement cumulé ${line.fiscalYear} - ${asset.name}`,
                 },
-              ],
+              ]),
             },
           },
           select: { id: true },
@@ -282,6 +283,7 @@ export async function postFixedAssetDepreciation(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[postFixedAssetDepreciation]", error);
     return { success: false, error: "Erreur lors de la génération des dotations" };
   }
