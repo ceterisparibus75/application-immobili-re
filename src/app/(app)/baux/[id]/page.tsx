@@ -382,8 +382,6 @@ export default async function BailDetailPage({
               leaseType={lease.leaseType}
               leaseStartDate={lease.startDate.toISOString()}
               currentTermEnd={term.currentTermEnd?.toISOString() ?? null}
-              paymentFrequency={lease.paymentFrequency}
-              periodRentHT={lease.currentRentHT}
               summary={exitSummary}
             />
           )}
