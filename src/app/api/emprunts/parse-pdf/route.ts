@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { jsonrepair } from "jsonrepair";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
+import { openStreamWithRetry, routeRetryOptions, UNDECLARED_ROUTE_DURATION_S } from "@/lib/retryable";
 import { isAllowedTemporaryPath, isSocietyDocumentPath } from "@/lib/storage-paths";
 import { aiQuotaResponse } from "@/lib/ai-quota";
 
@@ -135,7 +136,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : openStreamWithRetry */ });
 
     let fileBuffer: Buffer;
     const contentType = req.headers.get("content-type") ?? "";
@@ -204,7 +205,9 @@ export async function POST(req: NextRequest) {
     // Utiliser le streaming pour supporter les réponses longues (65536 tokens)
     const aiQuota = await aiQuotaResponse(context.societyId);
     if (aiQuota) return aiQuota;
-    const stream = anthropic.messages.stream({
+    // Nouveaux essais plafonnés sur l'ouverture du flux seulement (jusqu'à la réponse
+    // HTTP) : une erreur pendant la lecture (finalMessage) n'est jamais relancée.
+    const stream = await openStreamWithRetry(() => anthropic.messages.stream({
       model: "claude-sonnet-4-6",
       max_tokens: 65536,
       messages: [
@@ -223,7 +226,7 @@ export async function POST(req: NextRequest) {
           ],
         },
       ],
-    });
+    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
 
     const finalMessage = await stream.finalMessage();
     const rawText =

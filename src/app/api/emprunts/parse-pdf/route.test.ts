@@ -46,6 +46,7 @@ function makeRequest(file: File | null = makePdfFile()) {
 
 function mockAnthropicText(text: string) {
   anthropicMessagesStream.mockReturnValue({
+    withResponse: vi.fn().mockResolvedValue({}),
     finalMessage: vi.fn().mockResolvedValue({
       content: [{ type: "text", text }],
     }),
@@ -172,6 +173,44 @@ describe("POST /api/emprunts/parse-pdf", () => {
       allBalanceConstant: false,
       detectedLoanType: "AMORTISSABLE",
     });
+  });
+
+  it("ouverture du flux en surcharge (529) : nouvel essai, puis réponse", async () => {
+    let opened = 0;
+    anthropicMessagesStream.mockImplementation(() => {
+      opened++;
+      const overloaded = opened === 1;
+      return {
+        withResponse: async () => {
+          if (overloaded) throw Object.assign(new Error("Overloaded"), { status: 529 });
+          return {};
+        },
+        finalMessage: async () => ({ content: [{ type: "text", text: JSON.stringify(loanPayload()) }] }),
+      };
+    });
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    expect(opened).toBe(2);
+  });
+
+  it("erreur pendant la lecture du flux : jamais relancée", async () => {
+    let opened = 0;
+    anthropicMessagesStream.mockImplementation(() => {
+      opened++;
+      return {
+        withResponse: async () => ({}),
+        finalMessage: async () => {
+          throw Object.assign(new Error("Overloaded"), { status: 529 });
+        },
+      };
+    });
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(500);
+    expect(opened).toBe(1);
   });
 
   it("ne loggue pas les erreurs Anthropic hors mode debug", async () => {

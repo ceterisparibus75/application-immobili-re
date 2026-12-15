@@ -18,6 +18,13 @@
  * `maxRetries: 0` : sinon les essais internes du SDK (2 par défaut) se
  * multipliaient avec ceux-ci (jusqu'à 12 appels pour une seule demande).
  *
+ * Routes et actions (durée maximale de la fonction, `maxDuration`) :
+ * `withRetry(fn, routeRetryOptions(maxDuration))` — aucun nouvel essai n'est
+ * lancé passé la moitié de la durée maximale (`maxElapsedMs`), attente cumulée
+ * bornée au quart. Flux (`messages.stream`) : `openStreamWithRetry`, qui ne
+ * réessaie que l'ouverture (jusqu'à la réponse HTTP), jamais une lecture déjà
+ * commencée.
+ *
  * Usage : await withRetry(() => anthropic.messages.create(...))
  */
 
@@ -30,8 +37,15 @@ export interface RetryOptions {
   /** Attente cumulée maximale sur l'ensemble des nouveaux essais. */
   maxTotalDelayMs?: number;
   shouldRetry?: (error: unknown) => boolean;
+  /**
+   * Temps écoulé (depuis le premier appel, attentes comprises) au-delà duquel
+   * aucun nouvel essai n'est lancé : protège la durée maximale d'une route.
+   */
+  maxElapsedMs?: number;
   /** Remplaçable pour les tests. */
   sleep?: (ms: number) => Promise<void>;
+  /** Horloge, remplaçable pour les tests. */
+  now?: () => number;
 }
 
 export const MAX_RETRIES = 5;
@@ -177,11 +191,14 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
     baseDelayMs = DEFAULT_BASE_DELAY_MS,
     maxDelayMs = DEFAULT_MAX_DELAY_MS,
     maxTotalDelayMs = DEFAULT_MAX_TOTAL_DELAY_MS,
+    maxElapsedMs,
     shouldRetry = isRetryableError,
     sleep = defaultSleep,
+    now = Date.now,
   } = options;
   const retries = Math.max(0, Math.min(options.retries ?? DEFAULT_RETRIES, MAX_RETRIES));
 
+  const startedAt = now();
   let waited = 0;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -191,8 +208,49 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
       const delay = computeRetryDelay(error, attempt, { baseDelayMs, maxDelayMs });
       // Budget total dépassé : l'erreur est rendue maintenant plutôt qu'après une attente inutile.
       if (waited + delay > maxTotalDelayMs) throw error;
+      // Durée de la route : pas de nouvel essai qui commencerait trop tard pour aboutir.
+      if (maxElapsedMs !== undefined && now() - startedAt + delay > maxElapsedMs) throw error;
       waited += delay;
       await sleep(delay);
     }
   }
+}
+
+/**
+ * Routes et actions sans `maxDuration` déclaré : la durée par défaut de la
+ * plateforme s'applique ; les nouveaux essais la prennent à 60 s par prudence.
+ */
+export const UNDECLARED_ROUTE_DURATION_S = 60;
+
+/**
+ * Options de `withRetry` pour un appel fait dans une route ou une action dont la
+ * fonction est limitée à `maxDurationSeconds` : aucun nouvel essai lancé après la
+ * moitié de cette durée, attente cumulée au plus le quart (et jamais plus que le
+ * plafond par défaut de 30 s).
+ */
+export function routeRetryOptions(maxDurationSeconds: number): Pick<RetryOptions, "maxElapsedMs" | "maxTotalDelayMs"> {
+  const budgetMs = Math.max(0, maxDurationSeconds) * 1000;
+  return {
+    maxElapsedMs: budgetMs / 2,
+    maxTotalDelayMs: Math.min(DEFAULT_MAX_TOTAL_DELAY_MS, budgetMs / 4),
+  };
+}
+
+/**
+ * Ouvre un flux (ex. `anthropic.messages.stream(...)`) avec nouveaux essais
+ * plafonnés sur l'OUVERTURE seulement : le flux est considéré ouvert quand la
+ * réponse HTTP est reçue (`withResponse()`) ; une erreur à ce stade (429, 529,
+ * coupure de connexion) relance l'ouverture. Le flux rendu est ensuite lu par
+ * l'appelant (`finalMessage()`…) : une erreur pendant la lecture n'est jamais
+ * réessayée (tokens déjà produits et facturés).
+ */
+export async function openStreamWithRetry<S extends { withResponse: () => Promise<unknown> }>(
+  open: () => S,
+  options: RetryOptions = {},
+): Promise<S> {
+  return withRetry(async () => {
+    const stream = open();
+    await stream.withResponse();
+    return stream;
+  }, options);
 }
