@@ -45,3 +45,12 @@ WHERE r."paymentId" = p.id
   AND abs(p.amount - r.amount) < 0.005
   AND NOT EXISTS (SELECT 1 FROM "JournalEntry" j WHERE j.reference = 'payment:' || p.id)
   AND (SELECT count(*) FROM "BankReconciliation" r2 WHERE r2."paymentId" = p.id) = 1;
+
+-- 3. Contrôle : attendu 165 paiements marqués (au 16/12/2026), 0 restant à marquer.
+SELECT
+  (SELECT count(*) FROM "Payment" WHERE notes = 'Paiement créé par le rapprochement bancaire') AS marques,
+  (SELECT count(*) FROM "BankReconciliation" r JOIN "Payment" p ON p.id = r."paymentId" JOIN "BankTransaction" t ON t.id = r."transactionId"
+    WHERE p.method = 'virement' AND p.notes IS NULL AND p."paidAt" = t."transactionDate"
+      AND p.reference IS NOT DISTINCT FROM t.reference AND abs(p.amount - r.amount) < 0.005
+      AND NOT EXISTS (SELECT 1 FROM "JournalEntry" j WHERE j.reference = 'payment:' || p.id)
+      AND (SELECT count(*) FROM "BankReconciliation" r2 WHERE r2."paymentId" = p.id) = 1) AS restants;
