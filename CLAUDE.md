@@ -42,6 +42,13 @@ Correctifs A01 à A11 et A20 de l'audit Codex (branche `chantier/paiements-concu
 - **Échéances d'emprunt** (A20) : `amountMatches` exige l'égalité au centime (fini la tolérance de 2 % qui créait débit 1 000 € / crédit 985 €) — pour le rapprochement comme pour les suggestions. Choix : refuser plutôt qu'absorber l'écart, faute de compte d'écart dans le plan comptable de l'application et pour ne pas modifier d'office intérêts ou assurance. Toute écriture du module de rapprochement passe par `assertBalancedJournalLines` (débit = crédit au centime, sinon `UnbalancedJournalEntryError` : « Écriture déséquilibrée : débit … € et crédit … €. Le rapprochement n'a pas été enregistré. »).
 - **Constat production (lecture seule, 17/12/2026)** : aucune transaction dont les affectations dépassent le montant, aucun virement réparti entre plusieurs locataires, aucun paiement en double (y compris sessions Stripe et GoCardless), aucun mandat SEPA ; 20 transactions rapprochées sans écriture BQUE ; 11 transactions closes avec surplus implicite (132,68 € au total, un seul locataire chacune) ; 2 reprises rapprochées (6 055,67 €) comptées à tort dans les rapports d'impayés jusqu'à ce correctif ; 168 paiements que l'ancienne règle des deux minutes aurait supprimés à l'annulation (tous des virements).
 
+## Création de bail (audit Codex du 16/12/2026, A208–A215)
+
+Branche `chantier/creation-bail`. Scénarios de l'audit repris en tests.
+
+- **TVA saisie (A208)** — `src/lib/lease-vat-input.ts` : un taux saisi ou lu par l'IA est conservé, **0 compris** ; seule une valeur absente prend le défaut (`resolveLeaseVatRate` : défaut du type de bail via `getDefaultVat`, donc aucune TVA sur un bail d'habitation ; `resolveManagementFeeVatRate` : 20 % pour les honoraires). Jamais de `|| 20` : 1 000 € HT à 0 % devenaient 1 200 € TTC. Appliqué à l'import PDF (`buildImportInput` et `aiToForm`, `src/app/(app)/import/_components/import-helpers.ts`), au bail rapide et au bail complet.
+- **Archivage du PDF importé (A209)** — `archiveImportedLeasePdf` (`src/app/(app)/import/_components/import-archive.ts`) rend un résultat distinct de la création du bail (HTTP 4xx/5xx ou coupure = échec). L'écran de fin affiche « Bail créé » puis, en cas d'échec, « Le bail est créé, mais le PDF n'a pas été archivé » avec **Déposer à nouveau le même PDF** / **Choisir un autre PDF**, rattachés au bail déjà créé (aucun nouvel import).
+
 ## Environnement de développement
 
 **Plateforme cible : macOS.** Dev exclusivement sur macOS (Darwin) — l'historique du repo a démarré sur Windows mais le développement actuel se fait sur Mac.
