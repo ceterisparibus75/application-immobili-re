@@ -40,12 +40,22 @@ type OverdueInvoice = {
 
 interface FacturationTabsProps {
   initialTab: FacturationTab;
-  invoices: Invoice[];
+  /** File « à envoyer » : factures et avoirs validés non transmis (hors quittances). */
+  invoicesToSend: Invoice[];
+  invoicesToSendCount: number;
   brouillons: Invoice[];
+  brouillonsCount: number;
   overdueInvoices: OverdueInvoice[];
   societyId: string;
   overdueCount: number;
   failedDeliveries: FailedInvoiceDeliveryItem[];
+  /**
+   * Registre paginé côté serveur de l'onglet actif (Factures ou Quittances),
+   * avec sa barre de recherche et sa pagination ; null sinon.
+   */
+  register: ReactNode;
+  /** Nombre de factures / quittances émises du registre actif, tous filtres levés (état vide). */
+  registerUnfilteredCount: number;
 }
 
 type FacturationTab = "a-traiter" | "brouillons" | "factures" | "relances" | "quittances";
@@ -144,27 +154,25 @@ function QueueCard({
 
 export function FacturationTabs({
   initialTab,
-  invoices,
+  invoicesToSend,
+  invoicesToSendCount,
   brouillons,
+  brouillonsCount,
   overdueInvoices,
   societyId,
   overdueCount,
   failedDeliveries,
+  register,
+  registerUnfilteredCount,
 }: FacturationTabsProps) {
   const failedCount = failedDeliveries.length;
-  const issuedInvoices = invoices.filter((i) => i.status !== "BROUILLON");
-  const quittances = issuedInvoices.filter((i) => i.invoiceType === "QUITTANCE");
-  const billingInvoices = issuedInvoices.filter((i) => i.invoiceType !== "QUITTANCE");
-  const invoicesToSend = billingInvoices.filter(
-    (i) => (i.status === "VALIDEE" || i.status === "EN_ATTENTE") && !i.sentAt
-  );
   const overdueTotal = overdueInvoices.reduce(
     (sum, invoice) => sum + invoice.totalTTC - invoice.payments.reduce((paid, payment) => paid + payment.amount, 0),
     0
   );
   const hasWork =
-    brouillons.length > 0 ||
-    invoicesToSend.length > 0 ||
+    brouillonsCount > 0 ||
+    invoicesToSendCount > 0 ||
     overdueCount > 0 ||
     failedCount > 0;
 
@@ -175,15 +183,15 @@ export function FacturationTabs({
           À traiter
           {hasWork && (
             <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-[10px]">
-              {brouillons.length + invoicesToSend.length + overdueCount + failedCount}
+              {brouillonsCount + invoicesToSendCount + overdueCount + failedCount}
             </Badge>
           )}
         </FacturationTabLink>
         <FacturationTabLink value="brouillons" active={initialTab === "brouillons"}>
           Brouillons
-          {brouillons.length > 0 && (
+          {brouillonsCount > 0 && (
             <Badge variant="outline" className="h-5 min-w-5 px-1.5 text-[10px]">
-              {brouillons.length}
+              {brouillonsCount}
             </Badge>
           )}
         </FacturationTabLink>
@@ -209,19 +217,19 @@ export function FacturationTabs({
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
             <QueueCard
               title="Brouillons"
-              count={brouillons.length}
+              count={brouillonsCount}
               detail="Factures à contrôler puis valider"
               href="/facturation?tab=brouillons"
               icon={<FileClock className="size-4" />}
-              tone={brouillons.length > 0 ? "warning" : "default"}
+              tone={brouillonsCount > 0 ? "warning" : "default"}
             />
             <QueueCard
               title="À envoyer"
-              count={invoicesToSend.length}
+              count={invoicesToSendCount}
               detail="Validées mais pas encore transmises"
               href="/facturation#a-envoyer"
               icon={<Mail className="size-4" />}
-              disabled={invoicesToSend.length === 0}
+              disabled={invoicesToSendCount === 0}
             />
             <QueueCard
               title="Emails non délivrés"
@@ -343,7 +351,7 @@ export function FacturationTabs({
       {/* Onglet Factures */}
       {initialTab === "factures" && (
         <div className="space-y-6 mt-6">
-          {billingInvoices.length === 0 ? (
+          {registerUnfilteredCount === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -370,14 +378,7 @@ export function FacturationTabs({
               </CardContent>
             </Card>
           ) : (
-            <InvoicesList
-              invoices={billingInvoices}
-              title="Registre des factures"
-              itemLabel="facture"
-              itemLabelPlural="factures"
-              enableBulkDownload
-              creditNoteSocietyId={societyId}
-            />
+            register
           )}
         </div>
       )}
@@ -425,7 +426,7 @@ export function FacturationTabs({
           <div className="flex justify-end">
             <MissingQuittancesButton societyId={societyId} />
           </div>
-          {quittances.length === 0 ? (
+          {registerUnfilteredCount === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -438,13 +439,7 @@ export function FacturationTabs({
               </CardContent>
             </Card>
           ) : (
-            <InvoicesList
-              invoices={quittances}
-              title="Registre des quittances"
-              itemLabel="quittance"
-              itemLabelPlural="quittances"
-              enableBulkDownload
-            />
+            register
           )}
         </div>
       )}

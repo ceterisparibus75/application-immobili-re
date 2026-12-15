@@ -15,6 +15,13 @@ import {
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import type { Prisma } from "@/generated/prisma/client";
+import { clampPage, pageWindow, totalPages } from "@/lib/list-query";
+import {
+  buildBuildingListOrderBy,
+  buildBuildingListWhere,
+  computeBuildingsKpis,
+  type BuildingListQuery,
+} from "@/lib/lists/building-list";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
@@ -288,6 +295,53 @@ export async function getBuildings(societyId: string) {
   });
 
   return buildings.map(computeBuildingMetrics);
+}
+
+/**
+ * Liste des immeubles paginée côté serveur. Les indicateurs (lots,
+ * occupation, revenus, coût complet, valeur vénale) portent sur l'ensemble
+ * filtré et exigent le loyer en vigueur et le coût de chaque immeuble (non
+ * agrégeables en SQL) : l'ensemble filtré est donc chargé une fois, trié en
+ * base, puis découpé en pages sur le serveur (un patrimoine compte rarement
+ * plus de quelques centaines d'immeubles).
+ */
+export async function getBuildingList(societyId: string, query: BuildingListQuery) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return null;
+
+  const where = buildBuildingListWhere(societyId, query);
+  const orderBy = buildBuildingListOrderBy(query);
+  const [allFiltered, cityRows] = await Promise.all([
+    prisma.building.findMany({ where, include: BUILDING_INCLUDE, orderBy }),
+    // Villes de la société (options du filtre), indépendamment des autres critères.
+    prisma.building.findMany({ where: { societyId }, select: { city: true }, distinct: ["city"], orderBy: { city: "asc" } }),
+  ]);
+
+  const kpis = computeBuildingsKpis(
+    allFiltered.map((b) => {
+      const m = computeBuildingMetrics(b);
+      return {
+        occupiedLots: m.occupiedLots,
+        totalLots: m.totalLots,
+        annualRent: m.annualRent,
+        totalCost: m.totalCost,
+        venalValue: b.propertyValuations?.[0]?.estimatedValueMid ?? null,
+      };
+    }),
+  );
+
+  const total = allFiltered.length;
+  const page = clampPage(query.page, total, query.pageSize);
+  const { skip, take } = pageWindow(page, query.pageSize);
+  return {
+    data: allFiltered.slice(skip, skip + take).map(computeBuildingMetrics),
+    total,
+    page,
+    pageSize: query.pageSize,
+    totalPages: totalPages(total, query.pageSize),
+    kpis,
+    cities: cityRows.map((r) => r.city).filter(Boolean),
+  };
 }
 
 export async function getBuildingsPaginated(

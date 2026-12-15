@@ -1,4 +1,4 @@
-﻿import { getLeases } from "@/actions/lease";
+﻿import { getLeaseList } from "@/actions/lease";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -17,7 +17,12 @@ import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-s
 import { BauxViewToggle, type BuildingGroupSummary, type LeaseSummary } from "./_components/baux-view-toggle";
 import { getLeasesIndexationStatus } from "@/actions/rent-revision-list";
 import type { LeaseIndexationListStatus } from "@/lib/revision-list-status";
-import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
+import { rentInForce } from "@/lib/rent-in-force";
+import { prisma } from "@/lib/prisma";
+import { flattenSearchParams, hasActiveListFilters } from "@/lib/list-query";
+import { LEASE_TYPE_LABELS, parseLeaseListQuery } from "@/lib/lists/lease-list";
+import { ListPagination } from "@/components/lists/list-pagination";
+import { BauxListToolbar } from "./_components/baux-list-toolbar";
 import type { ValidatedRevisionLike } from "@/lib/rent-period";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { getLeaseTermStatus } from "@/lib/lease-term";
@@ -62,29 +67,7 @@ function NewLeaseMenu({ align = "end" }: { align?: "start" | "center" | "end" })
 }
 
 
-const TYPE_LABELS: Record<LeaseType, string> = {
-  HABITATION: "Habitation",
-  MEUBLE: "Meublé",
-  ETUDIANT: "Étudiant",
-  MOBILITE: "Mobilité",
-  COLOCATION: "Colocation",
-  SAISONNIER: "Saisonnier",
-  LOGEMENT_FONCTION: "Logement fonction",
-  ANAH: "ANAH",
-  CIVIL: "Civil",
-  GLISSANT: "Glissant",
-  SOUS_LOCATION: "Sous-location",
-  COMMERCIAL_369: "3-6-9",
-  DEROGATOIRE: "Dérogatoire",
-  PRECAIRE: "Précaire",
-  BAIL_PROFESSIONNEL: "Professionnel",
-  MIXTE: "Mixte",
-  EMPHYTEOTIQUE: "Emphytéotique",
-  CONSTRUCTION: "Construction",
-  REHABILITATION: "Réhabilitation",
-  BRS: "BRS",
-  RURAL: "Rural",
-};
+const TYPE_LABELS: Record<LeaseType, string> = LEASE_TYPE_LABELS;
 
 const DESTINATION_LABELS: Record<LeaseDestination, string> = {
   HABITATION: "Habitation",
@@ -103,13 +86,6 @@ const DESTINATION_LABELS: Record<LeaseDestination, string> = {
   AUTRE: "Autre",
 };
 
-const FREQ_MULTIPLIER: Record<string, number> = {
-  MENSUEL: 1,
-  TRIMESTRIEL: 3,
-  SEMESTRIEL: 6,
-  ANNUEL: 12,
-};
-
 function tenantName(t: {
   entityType: TenantEntityType;
   companyName?: string | null;
@@ -121,7 +97,7 @@ function tenantName(t: {
     : `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim() || "—";
 }
 
-type Lease = Awaited<ReturnType<typeof getLeases>>[number];
+type Lease = NonNullable<Awaited<ReturnType<typeof getLeaseList>>>["data"][number];
 
 interface BuildingGroup {
   buildingId: string;
@@ -148,9 +124,8 @@ function groupByBuilding(leases: Lease[]): BuildingGroup[] {
     group.leases.push(lease);
   }
 
-  return Array.from(map.values()).sort((a, b) =>
-    a.buildingName.localeCompare(b.buildingName, "fr"),
-  );
+  // Ordre de première apparition : le tri choisi (tri d'URL, appliqué en base) est conservé.
+  return Array.from(map.values());
 }
 
 /** Révisions validées à effet futur, par bail (loyer en vigueur). */
@@ -159,13 +134,6 @@ type FutureRevisions = Map<string, ValidatedRevisionLike[]>;
 /** Loyer en vigueur aujourd'hui : une révision validée en avance n'apparaît qu'à sa date d'effet. */
 function leaseRentInForce(lease: Lease, future: FutureRevisions): number {
   return rentInForce({ currentRentHT: lease.currentRentHT, rentRevisions: future.get(lease.id) });
-}
-
-function monthlyTotal(leases: Lease[], future: FutureRevisions): number {
-  return leases.reduce(
-    (sum, l) => sum + leaseRentInForce(l, future) / (FREQ_MULTIPLIER[l.paymentFrequency] ?? 1),
-    0,
-  );
 }
 
 function formatCurrency(amount: number): string {
@@ -232,21 +200,31 @@ function toBuildingGroupSummaries(
   }));
 }
 
-export default async function BauxPage() {
+interface PageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export default async function BauxPage({ searchParams }: PageProps) {
   const headersList = await headers();
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
 
-  const [leases, indexationResult] = await Promise.all([
-    getLeases(societyId),
+  const rawParams = await searchParams;
+  const query = parseLeaseListQuery(rawParams);
+  const current = flattenSearchParams(rawParams);
+  const hasFilters = hasActiveListFilters(current);
+
+  const [list, indexationResult, buildings] = await Promise.all([
+    getLeaseList(societyId, query),
     getLeasesIndexationStatus(societyId),
+    prisma.building.findMany({ where: { societyId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ]);
+  if (!list) redirect("/societes");
+  const leases = list.data;
   const indexationStatuses: IndexationStatuses =
     indexationResult.success && indexationResult.data ? indexationResult.data : {};
-  // getLeases a contrôlé l'accès à la société (liste vide sinon).
-  const futureRevisions: FutureRevisions =
-    leases.length > 0 ? await loadFutureValidatedRevisions(societyId) : new Map();
+  const futureRevisions: FutureRevisions = list.futureRevisions;
 
   const actifs = leases.filter((l) => l.status === "EN_COURS");
   const autres = leases.filter((l) => l.status !== "EN_COURS");
@@ -254,23 +232,12 @@ export default async function BauxPage() {
   const actifsGrouped = groupByBuilding(actifs);
   const autresGrouped = groupByBuilding(autres);
 
-  const totalMensuel = monthlyTotal(actifs, futureRevisions);
+  // Indicateurs sur l'ensemble filtré (toutes pages), calculés par getLeaseList.
+  const totalMensuel = list.totalMensuel;
+  const activeCount = list.activeCount;
 
   const actifsGroupedSummary = toBuildingGroupSummaries(actifsGrouped, indexationStatuses, futureRevisions);
   const autresGroupedSummary = toBuildingGroupSummaries(autresGrouped, indexationStatuses, futureRevisions);
-
-  const exportData = leases.map((l) => ({
-    tenantName: tenantName(l.tenant),
-    building: l.lot.building.name,
-    lotNumber: l.leaseLots.length > 1
-      ? l.leaseLots.map((ll) => ll.lot.number).join(" + ")
-      : l.lot.number,
-    leaseType: TYPE_LABELS[l.leaseType] ?? l.leaseType,
-    status: l.status,
-    startDate: l.startDate.toLocaleDateString("fr-FR"),
-    endDate: l.endDate ? l.endDate.toLocaleDateString("fr-FR") : "",
-    currentRentHT: leaseRentInForce(l, futureRevisions),
-  }));
 
   return (
     <div className="space-y-6">
@@ -279,14 +246,15 @@ export default async function BauxPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Gestion des baux</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {actifs.length} {actifs.length > 1 ? "baux actifs" : "bail actif"}
-            {actifs.length > 0 && (
+            {list.total} {list.total > 1 ? "baux" : "bail"}{hasFilters ? " correspondant aux critères" : ""} · {activeCount}{" "}
+            {activeCount > 1 ? "actifs" : "actif"}
+            {activeCount > 0 && (
               <span className="ml-1.5">· {formatCurrency(totalMensuel)} &euro; HT/mois</span>
             )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ExportBaux data={exportData} />
+          <ExportBaux societyId={societyId} current={current} />
           <Button variant="outline" size="sm" asChild>
             <Link href="/baux/import">
               <Upload className="h-4 w-4" />
@@ -297,7 +265,7 @@ export default async function BauxPage() {
         </div>
       </div>
 
-      {leases.length === 0 ? (
+      {list.total === 0 && !hasFilters ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-16">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/8 mb-4">
@@ -319,11 +287,32 @@ export default async function BauxPage() {
           </CardContent>
         </Card>
       ) : (
-        <BauxViewToggle
-          actifsGrouped={actifsGroupedSummary}
-          autresGrouped={autresGroupedSummary}
-          totalMensuel={totalMensuel}
-        />
+        <div className="space-y-4">
+          <BauxListToolbar current={current} buildings={buildings.map((b) => ({ value: b.id, label: b.name }))} />
+          {leases.length === 0 ? (
+            <Card>
+              <CardContent className="py-12 text-center text-sm text-muted-foreground">
+                Aucun bail ne correspond à ces critères. Modifiez la recherche ou réinitialisez les filtres.
+              </CardContent>
+            </Card>
+          ) : (
+            <BauxViewToggle
+              actifsGrouped={actifsGroupedSummary}
+              autresGrouped={autresGroupedSummary}
+              totalMensuel={totalMensuel}
+              activeCount={activeCount}
+            />
+          )}
+          <ListPagination
+            pathname="/baux"
+            current={current}
+            total={list.total}
+            page={list.page}
+            pageSize={list.pageSize}
+            itemLabel="bail"
+            itemLabelPlural="baux"
+          />
+        </div>
       )}
     </div>
   );

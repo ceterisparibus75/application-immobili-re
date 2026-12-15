@@ -13,6 +13,8 @@ import {
 } from "@/validations/lot";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
+import { fetchListPage } from "@/lib/list-query";
+import { buildLotListOrderBy, buildLotListWhere, type LotListQuery } from "@/lib/lists/lot-list";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
@@ -224,6 +226,46 @@ export async function getLots(societyId: string) {
     },
     orderBy: [{ building: { name: "asc" } }, { number: "asc" }],
   });
+}
+
+/**
+ * Liste des lots paginée côté serveur ; décompte par statut sur l'ensemble
+ * filtré (toutes pages).
+ */
+export async function getLotList(societyId: string, query: LotListQuery) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return null;
+
+  const where = buildLotListWhere(societyId, query);
+  const orderBy = buildLotListOrderBy(query);
+  const [list, byStatus] = await Promise.all([
+    fetchListPage({
+      page: query.page,
+      pageSize: query.pageSize,
+      count: () => prisma.lot.count({ where }),
+      find: ({ skip, take }) =>
+        prisma.lot.findMany({
+          where,
+          include: {
+            building: { select: { id: true, name: true, city: true } },
+            leases: {
+              where: { status: "EN_COURS" },
+              select: { currentRentHT: true, paymentFrequency: true },
+              take: 1,
+            },
+            _count: { select: { leases: true } },
+          },
+          orderBy,
+          skip,
+          take,
+        }),
+    }),
+    prisma.lot.groupBy({ by: ["status"], where, _count: { _all: true } }),
+  ]);
+
+  const statusCounts: Record<string, number> = {};
+  for (const row of byStatus) statusCounts[row.status] = row._count._all;
+  return { ...list, statusCounts };
 }
 
 export async function getLotById(societyId: string, lotId: string) {

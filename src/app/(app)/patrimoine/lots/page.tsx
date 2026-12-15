@@ -1,4 +1,4 @@
-import { getLots } from "@/actions/lot";
+import { getLotList } from "@/actions/lot";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +11,15 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { LotType, LotStatus, PaymentFrequency } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
+import { flattenSearchParams, hasActiveListFilters } from "@/lib/list-query";
+import {
+  LOT_STATUS_LABELS as SHARED_LOT_STATUS_LABELS,
+  LOT_TYPE_LABELS as SHARED_LOT_TYPE_LABELS,
+  parseLotListQuery,
+} from "@/lib/lists/lot-list";
+import { ListPagination } from "@/components/lists/list-pagination";
+import { LotsListToolbar } from "../_components/patrimoine-list-toolbars";
 import { LotsEmptyState } from "./_components/lots-empty-state";
 import { Upload } from "lucide-react";
 import { requirePageSocietyAccess } from "@/lib/active-society";
@@ -24,26 +33,9 @@ const FREQUENCY_SHORT: Record<PaymentFrequency, string> = {
 
 export const metadata = { title: "Lots" };
 
-const LOT_TYPE_LABELS: Record<LotType, string> = {
-  LOCAL_COMMERCIAL: "Local commercial",
-  BUREAUX: "Bureaux",
-  LOCAL_ACTIVITE: "Local d'activité",
-  RESERVE: "Réserve",
-  PARKING: "Parking",
-  CAVE: "Cave",
-  TERRASSE: "Terrasse",
-  ENTREPOT: "Entrepôt",
-  APPARTEMENT: "Appartement",
-  MAISON: "Maison",
-  STUDIO: "Studio",
-};
+const LOT_TYPE_LABELS: Record<LotType, string> = SHARED_LOT_TYPE_LABELS;
 
-const LOT_STATUS_LABELS: Record<LotStatus, string> = {
-  VACANT: "Vacant",
-  OCCUPE: "Occupé",
-  EN_TRAVAUX: "En travaux",
-  RESERVE: "Réservé",
-};
+const LOT_STATUS_LABELS: Record<LotStatus, string> = SHARED_LOT_STATUS_LABELS;
 
 const LOT_STATUS_VARIANTS: Record<
   LotStatus,
@@ -55,7 +47,11 @@ const LOT_STATUS_VARIANTS: Record<
   RESERVE: "default",
 };
 
-export default async function LotsPage() {
+interface PageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export default async function LotsPage({ searchParams }: PageProps) {
   const headersList = await headers();
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
@@ -63,9 +59,27 @@ export default async function LotsPage() {
     redirect("/societes");
   }
 
-  const lots = await getLots(societyId);
+  const rawParams = await searchParams;
+  const query = parseLotListQuery(rawParams);
+  const current = flattenSearchParams(rawParams);
+  const hasFilters = hasActiveListFilters(current);
 
-  // Grouper par immeuble
+  const [list, buildings] = await Promise.all([
+    getLotList(societyId, query),
+    prisma.building.findMany({ where: { societyId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+  ]);
+  if (!list) redirect("/societes");
+  const lots = list.data;
+  const statusSummary = (Object.keys(LOT_STATUS_LABELS) as LotStatus[])
+    .filter((status) => (list.statusCounts[status] ?? 0) > 0)
+    .map((status) => {
+      const count = list.statusCounts[status] ?? 0;
+      const label = LOT_STATUS_LABELS[status].toLowerCase();
+      return `${count} ${count > 1 && !label.endsWith("x") ? `${label}s` : label}`;
+    })
+    .join(" · ");
+
+  // Grouper la page par immeuble (ordre de première apparition : le tri choisi est conservé)
   const byBuilding = lots.reduce<
     Record<string, { building: { id: string; name: string; city: string }; lots: typeof lots }>
   >((acc, lot) => {
@@ -83,7 +97,8 @@ export default async function LotsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Lots</h1>
           <p className="text-muted-foreground">
-            {lots.length} lot{lots.length !== 1 ? "s" : ""} au total
+            {list.total} lot{list.total !== 1 ? "s" : ""}{hasFilters ? " correspondant aux critères" : " au total"}
+            {statusSummary && <span className="ml-1.5">· {statusSummary}</span>}
           </p>
         </div>
         <Button variant="outline" asChild>
@@ -94,10 +109,16 @@ export default async function LotsPage() {
         </Button>
       </div>
 
-      {lots.length === 0 ? (
+      {list.total === 0 && !hasFilters ? (
         <LotsEmptyState />
       ) : (
         <div className="space-y-6">
+          <LotsListToolbar current={current} buildings={buildings.map((b) => ({ value: b.id, label: b.name }))} />
+          {lots.length === 0 && (
+            <div className="rounded-xl border bg-card py-12 text-center text-sm text-muted-foreground">
+              Aucun lot ne correspond à ces critères. Modifiez la recherche ou réinitialisez les filtres.
+            </div>
+          )}
           {Object.values(byBuilding).map(({ building, lots: buildingLots }) => (
             <Card key={building.id}>
               <CardHeader>
@@ -159,6 +180,15 @@ export default async function LotsPage() {
               </CardContent>
             </Card>
           ))}
+          <ListPagination
+            pathname="/patrimoine/lots"
+            current={current}
+            total={list.total}
+            page={list.page}
+            pageSize={list.pageSize}
+            itemLabel="lot"
+            itemLabelPlural="lots"
+          />
         </div>
       )}
     </div>

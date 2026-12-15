@@ -275,10 +275,14 @@ export function BauxViewToggle({
   actifsGrouped,
   autresGrouped,
   totalMensuel,
+  activeCount,
 }: {
   actifsGrouped: BuildingGroupSummary[];
   autresGrouped: BuildingGroupSummary[];
+  /** Loyer mensuel HT des baux actifs de l'ensemble filtré (toutes pages). */
   totalMensuel: number;
+  /** Nombre de baux actifs de l'ensemble filtré (toutes pages) ; à défaut, ceux de la page. */
+  activeCount?: number;
 }) {
   const isMobileViewport = useSyncExternalStore(
     subscribeToMobileViewport,
@@ -290,15 +294,15 @@ export function BauxViewToggle({
 
   const allActifs = actifsGrouped.flatMap((g) => g.leases);
   const allAutres = autresGrouped.flatMap((g) => g.leases);
+  const actifsTotal = activeCount ?? allActifs.length;
 
   return (
     <div className="space-y-6">
       {/* Toggle vue */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-muted-foreground">
-          {allActifs.length} {allActifs.length > 1 ? "baux actifs" : "bail actif"}
-          {allActifs.length > 1 ? "s" : ""}
-          {allActifs.length > 0 && (
+          {actifsTotal} {actifsTotal > 1 ? "baux actifs" : "bail actif"}
+          {actifsTotal > 0 && (
             <span className="ml-1.5">
               · {formatCurrency(totalMensuel)} € HT/mois
             </span>
@@ -343,7 +347,7 @@ export function BauxViewToggle({
           {allActifs.length > 1 && actifsGrouped.length > 1 && (
             <div className="flex justify-end px-1">
               <p className="text-sm text-muted-foreground">
-                Total mensuel HT :{" "}
+                Total mensuel HT des baux actifs (toutes pages) :{" "}
                 <span className="font-semibold tabular-nums text-[var(--color-brand-deep)]">
                   {formatCurrency(totalMensuel)} €
                 </span>

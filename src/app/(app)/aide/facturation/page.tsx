@@ -41,7 +41,7 @@ export default function FacturationPage() {
         </HelpStep>
         <HelpStep number={3} title="Factures">
           <p>
-            Cet onglet est un registre de consultation. Il affiche les factures et avoirs validés, avec recherche et filtres, mais sans sélection de masse pour l'envoi.
+            Cet onglet est un registre de consultation de toutes les factures et avoirs validés, quelle que soit leur ancienneté, sans sélection de masse pour l'envoi. La recherche accepte un numéro, le nom d'un locataire (y compris un locataire parti), un lot, un immeuble ou un montant (ex. 1250,50) ; plusieurs mots doivent tous être trouvés. Filtrez par statut, type, immeuble et période d'échéance, triez par échéance, émission, numéro ou montant, puis passez d'une page à l'autre. L'adresse de la page reprend vos critères : vous pouvez la partager ou y revenir avec le bouton retour du navigateur. Le bouton <strong>Exporter CSV</strong> exporte toutes les lignes correspondant aux critères.
           </p>
         </HelpStep>
         <HelpStep number={4} title="Relances">
@@ -51,7 +51,7 @@ export default function FacturationPage() {
         </HelpStep>
         <HelpStep number={5} title="Quittances">
           <p>
-            Les quittances disposent de leur propre registre après <strong>Relances</strong>. Elles ne sont pas mélangées au registre des factures afin de conserver une lecture plus claire des reçus de paiement.
+            Les quittances disposent de leur propre registre après <strong>Relances</strong>. Elles ne sont pas mélangées au registre des factures afin de conserver une lecture plus claire des reçus de paiement. Recherche, filtres, tri, pagination et export fonctionnent comme dans le registre des factures.
           </p>
         </HelpStep>
       </HelpSection>

@@ -152,6 +152,7 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 - **Vie du bail** : la fiche bail regroupe désormais les actions de statut, les événements juridiques, les états des lieux et l'historique des titulaires successifs.
 - **Changement de locataire en cours de bail** : une cession de fonds, cession du droit au bail, substitution ou fusion peut changer le titulaire sans recréer le bail ni consommer un nouveau numéro.
 - **Facturation de masse clarifiée** : le module Facturation est organisé en onglets `À traiter`, `Brouillons`, `Factures`, `Relances` et `Quittances`. `À traiter` porte les actions de masse ; `Factures` et `Quittances` sont des registres de consultation.
+- **Listes paginées côté serveur** : recherche, filtres, tri et pagination sont appliqués en base et repris dans l'adresse (partageable, bouton retour fonctionnel) — registres `Factures` et `Quittances` d'abord (toute facture retrouvable, même ancienne ou d'un locataire parti), mécanisme commun `src/lib/list-query.ts` + `src/components/lists/`.
 - **Renvoi manuel d'une facture** : depuis le détail d'une facture déjà envoyée, le bouton `Renvoyer au locataire` renvoie l'email sans modifier la date du premier envoi, avec audit log dédié.
 - **Facturation côté locataire** : la fiche locataire centralise les factures MyGestia et la situation du compte locataire.
 - **Compte locataire enrichi** : reprise de solde précédent et import de relevés historiques depuis un ancien logiciel, sans génération de facture.
