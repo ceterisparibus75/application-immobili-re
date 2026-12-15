@@ -393,7 +393,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
       >
         <Search className="h-3.5 w-3.5 text-muted-foreground/60" />
         <span className="flex-1 text-left text-muted-foreground/70">Rechercher...</span>
-        <kbd className="text-[10px] bg-secondary border border-border/40 px-1.5 py-0.5 rounded font-mono text-muted-foreground/50">Ctrl+K</kbd>
+        <kbd className="text-xs bg-secondary border border-border/40 px-1.5 py-0.5 rounded font-mono text-muted-foreground/50">Ctrl+K</kbd>
       </button>
     );
   }
@@ -426,7 +426,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
           <Filter className="h-3.5 w-3.5 text-muted-foreground/40 shrink-0" />
           <button
             className={cn(
-              "px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap",
+              "px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap",
               !filterType ? "bg-primary text-primary-foreground" : "bg-secondary/60 text-muted-foreground hover:bg-secondary"
             )}
             onClick={() => handleFilterChange(null)}
@@ -439,7 +439,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
               <button
                 key={type}
                 className={cn(
-                  "flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap",
+                  "flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap",
                   filterType === type
                     ? "bg-primary text-primary-foreground"
                     : "bg-secondary/60 text-muted-foreground hover:bg-secondary"
@@ -457,12 +457,12 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
         {showHistory && (
           <div className="border-t border-border/40 px-2 py-2 max-h-80 overflow-y-auto">
             <div className="flex items-center justify-between px-3 py-1.5">
-              <p className="text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
+              <p className="text-xs uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
                 Recherches récentes
               </p>
               <button
                 onClick={() => { clearHistory(); setHistory([]); }}
-                className="text-[10px] text-muted-foreground/40 hover:text-foreground transition-colors"
+                className="text-xs text-muted-foreground/40 hover:text-foreground transition-colors"
               >
                 Effacer
               </button>
@@ -484,7 +484,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
                     <Icon className="h-3 w-3" />
                   </div>
                   <span className="text-sm truncate">{entry.title}</span>
-                  <span className="ml-auto text-[10px] text-muted-foreground/30">{TYPE_LABELS[entry.type]}</span>
+                  <span className="ml-auto text-xs text-muted-foreground/30">{TYPE_LABELS[entry.type]}</span>
                 </button>
               );
             })}
@@ -494,7 +494,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
         {/* Quick actions */}
         {showQuickActions && (
           <div className="border-t border-border/40 px-2 py-2">
-            <p className="px-3 py-1.5 text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
+            <p className="px-3 py-1.5 text-xs uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
               {query.length < 2 ? "Actions rapides" : "Actions correspondantes"}
             </p>
             <div className="grid gap-1 sm:grid-cols-2">
@@ -523,7 +523,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
           <div className="max-h-80 overflow-y-auto border-t border-border/40 px-2 py-2">
             {Object.entries(grouped).map(([type, items]) => (
               <div key={type} className="mb-1">
-                <p className="px-3 py-1.5 text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
+                <p className="px-3 py-1.5 text-xs uppercase tracking-[0.1em] text-muted-foreground/60 font-semibold">
                   {TYPE_LABELS[type] ?? type}
                   <span className="ml-1.5 text-muted-foreground/30">({items.length})</span>
                 </p>
@@ -547,7 +547,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
                         <p className="text-sm font-medium truncate">{r.title}</p>
                         {r.subtitle && <p className="text-xs text-muted-foreground/70 truncate">{r.subtitle}</p>}
                       </div>
-                      {r.meta && <span className="text-[11px] text-muted-foreground/50 shrink-0 tabular-nums">{r.meta}</span>}
+                      {r.meta && <span className="text-xs text-muted-foreground/50 shrink-0 tabular-nums">{r.meta}</span>}
                     </button>
                   );
                 })}
@@ -573,7 +573,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
         )}
 
         {/* Footer */}
-        <div className="border-t border-border/30 px-5 py-2.5 flex items-center gap-5 text-[10px] text-muted-foreground/40">
+        <div className="border-t border-border/30 px-5 py-2.5 flex items-center gap-5 text-xs text-muted-foreground/40">
           <span><kbd className="bg-secondary/80 px-1 rounded font-mono">&#x2191;&#x2193;</kbd> Naviguer</span>
           <span><kbd className="bg-secondary/80 px-1 rounded font-mono">&#x21B5;</kbd> Ouvrir</span>
           <span><kbd className="bg-secondary/80 px-1 rounded font-mono">Esc</kbd> Fermer</span>

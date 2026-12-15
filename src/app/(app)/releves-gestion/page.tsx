@@ -202,7 +202,7 @@ export default async function RelevesGestionPage() {
                               </div>
                             ))}
                             {allLeases.length > 1 && (
-                              <Badge variant="outline" className="text-[10px] px-1 py-0">
+                              <Badge variant="outline" className="text-xs px-1 py-0">
                                 {allLeases.length} baux
                               </Badge>
                             )}

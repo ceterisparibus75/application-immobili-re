@@ -114,7 +114,7 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
                     <span className="text-xs tabular-nums text-muted-foreground">
                       {formatCurrency(loan.currentCrd)}
                     </span>
-                    <Badge variant={URGENCY_BADGE[loan.urgency]} className="text-[10px] px-1.5 py-0">
+                    <Badge variant={URGENCY_BADGE[loan.urgency]} className="text-xs px-1.5 py-0">
                       {URGENCY_LABEL[loan.urgency]}
                     </Badge>
                   </div>
@@ -125,7 +125,7 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
                     style={{ width: `${barPct}%`, backgroundColor: color, opacity: 0.85 }}
                   />
                   <span
-                    className="absolute right-1 top-0 text-[9px] leading-3 font-semibold"
+                    className="absolute right-1 top-0 text-xs leading-3 font-semibold"
                     style={{ color, lineHeight: "12px" }}
                   >
                     {durationLabel}
@@ -137,7 +137,7 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
           {/* Légende */}
           <div className="flex flex-wrap gap-3 pt-2 border-t">
             {(["critical", "soon", "normal"] as const).map((u) => (
-              <span key={u} className="flex items-center gap-1 text-[10px] text-muted-foreground">
+              <span key={u} className="flex items-center gap-1 text-xs text-muted-foreground">
                 <span
                   className="inline-block h-2 w-2 rounded-full"
                   style={{ backgroundColor: URGENCY_COLOR[u] }}

@@ -44,7 +44,7 @@ function KpiCard({ href, label, value, icon, iconBg, borderColor, sub, trend }: 
             {icon}
           </div>
           <div className="flex-1 min-w-0 pr-2">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-[0.09em]">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-[0.09em]">
               {label}
             </p>
             <p className="text-[26px] font-bold tabular-nums text-[var(--color-brand-deep)] leading-tight mt-0.5">
@@ -53,11 +53,11 @@ function KpiCard({ href, label, value, icon, iconBg, borderColor, sub, trend }: 
             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
               {trend !== undefined &&
                 (trend >= 0 ? (
-                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-success bg-success-soft px-1.5 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-success bg-success-soft px-1.5 py-0.5 rounded-full">
                     <ArrowUp className="h-3 w-3" />+{trend}%
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-danger bg-danger-soft px-1.5 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-danger bg-danger-soft px-1.5 py-0.5 rounded-full">
                     <ArrowDown className="h-3 w-3" />
                     {trend}%
                   </span>
@@ -101,7 +101,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
         iconBg="color-mix(in oklab, var(--color-brand-cyan) 12%, transparent)"
         borderColor="var(--color-brand-cyan)"
         trend={kpis.revenueChange}
-        sub={<span className="text-[10px] text-muted-foreground">vs mois dernier</span>}
+        sub={<span className="text-xs text-muted-foreground">vs mois dernier</span>}
       />
 
       {/* Occupation */}
@@ -130,7 +130,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
             : "var(--color-warning)"
         }
         sub={
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {kpis.vacantLots > 0
               ? `${kpis.vacantLots} lot${kpis.vacantLots > 1 ? "s" : ""} vacant${kpis.vacantLots > 1 ? "s" : ""} / ${totalLots}`
               : `${totalLots} lot${totalLots > 1 ? "s" : ""} — complet`}
@@ -166,7 +166,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
         sub={
           kpis.unpaidInvoiceCount > 0 ? (
             <span
-              className="inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full"
+              className="inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full"
               style={{
                 color: "var(--color-danger)",
                 background: "var(--color-danger-soft)",
@@ -176,7 +176,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
             </span>
           ) : (
             <span
-              className="inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full"
+              className="inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full"
               style={{
                 color: "var(--color-success)",
                 background: "var(--color-success-soft)",
@@ -207,7 +207,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
         sub={
           kpis.expiringLeaseCount > 0 ? (
             <span
-              className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full"
+              className="inline-flex items-center gap-1 text-xs font-semibold px-1.5 py-0.5 rounded-full"
               style={{
                 color: "var(--color-warning)",
                 background: "var(--color-warning-soft)",
@@ -218,7 +218,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
               {kpis.expiringLeaseCount > 1 ? "baux expirent" : "bail expire"} bientôt
             </span>
           ) : (
-            <span className="text-[10px] text-muted-foreground">aucun bail expirant</span>
+            <span className="text-xs text-muted-foreground">aucun bail expirant</span>
           )
         }
       />

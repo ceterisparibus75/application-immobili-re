@@ -45,12 +45,12 @@ export function SocietySwitcher() {
         )}
       >
         {/* Avatar actif : dégradé brand */}
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white text-[10px] font-bold select-none bg-brand-gradient-soft">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white text-xs font-bold select-none bg-brand-gradient-soft">
           {getInitials(activeSociety.name)}
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-xs font-semibold leading-tight truncate text-foreground">{activeSociety.name}</p>
-          <p className="text-[10px] leading-tight text-muted-foreground truncate">{LEGAL_FORM_LABELS[activeSociety.legalForm] ?? activeSociety.legalForm}</p>
+          <p className="text-xs leading-tight text-muted-foreground truncate">{LEGAL_FORM_LABELS[activeSociety.legalForm] ?? activeSociety.legalForm}</p>
         </div>
         {canSwitch && (
           <ChevronDown className={cn("h-3 w-3 text-muted-foreground shrink-0 transition-transform duration-150", open && "rotate-180")} />
@@ -60,7 +60,7 @@ export function SocietySwitcher() {
       {open && (
         <div className="absolute top-full left-0 mt-1 rounded-xl bg-popover shadow-[0_4px_24px_rgba(12,35,64,0.12)] z-50 overflow-hidden min-w-full w-max max-w-72 border border-border/50">
           <div className="p-1.5">
-            <p className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+            <p className="px-2 py-1.5 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
               Changer de société
             </p>
             {societies.map((s) => {
@@ -76,7 +76,7 @@ export function SocietySwitcher() {
                 >
                   {/* Avatar : gris neutre par défaut, dégradé brand si actif */}
                   <div className={cn(
-                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold select-none",
+                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold select-none",
                     isActive
                       ? "bg-brand-gradient-soft text-white"
                       : "bg-muted text-foreground",
@@ -88,7 +88,7 @@ export function SocietySwitcher() {
                       "font-semibold truncate leading-tight text-sm",
                       isActive ? "text-primary" : "text-foreground",
                     )}>{s.name}</p>
-                    <p className="text-[11px] text-muted-foreground leading-tight">{LEGAL_FORM_LABELS[s.legalForm] ?? s.legalForm} · {s.city}</p>
+                    <p className="text-xs text-muted-foreground leading-tight">{LEGAL_FORM_LABELS[s.legalForm] ?? s.legalForm} · {s.city}</p>
                   </div>
                   {isActive && (
                     <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-gradient-soft">

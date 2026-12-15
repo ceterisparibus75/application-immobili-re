@@ -55,7 +55,7 @@ function OccupancyBadge({
         : "bg-danger-soft text-danger border-danger-border";
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border ${cls}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold tabular-nums border ${cls}`}
     >
       {occupied}/{total}
     </span>
@@ -82,7 +82,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
         ].map((h, i) => (
           <span
             key={i}
-            className={`text-[11px] font-semibold text-muted-foreground uppercase tracking-wide ${i >= 3 ? "text-right" : i === 2 || i === 6 || i === 7 ? "text-center" : ""}`}
+            className={`text-xs font-semibold text-muted-foreground uppercase tracking-wide ${i >= 3 ? "text-right" : i === 2 || i === 6 || i === 7 ? "text-center" : ""}`}
           >
             {h}
           </span>
@@ -104,7 +104,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold truncate">{b.name}</span>
-                  <Badge variant="outline" className="text-[10px] shrink-0">
+                  <Badge variant="outline" className="text-xs shrink-0">
                     {BUILDING_TYPE_LABELS[b.buildingType] ?? b.buildingType}
                   </Badge>
                   {b.expiringSoon && (
@@ -222,7 +222,7 @@ function TableView({ buildings }: { buildings: BuildingSummary[] }) {
                 )}
                 {b.rendement !== null && (
                   <p
-                    className={`text-[11px] font-medium tabular-nums ${b.rendement >= 5 ? "text-success" : b.rendement >= 3 ? "text-warning" : "text-danger"}`}
+                    className={`text-xs font-medium tabular-nums ${b.rendement >= 5 ? "text-success" : b.rendement >= 3 ? "text-warning" : "text-danger"}`}
                   >
                     <TrendingUp className="h-3 w-3 inline mr-0.5" />
                     {b.rendement}%
@@ -273,7 +273,7 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <p className="text-xs text-muted-foreground">{b.city}</p>
                     <span className="text-muted-foreground/30">·</span>
-                    <Badge variant="outline" className="text-[10px] h-4 px-1">
+                    <Badge variant="outline" className="text-xs h-5 px-1">
                       {BUILDING_TYPE_LABELS[b.buildingType] ?? b.buildingType}
                     </Badge>
                   </div>
@@ -306,13 +306,13 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
             {/* Métriques */}
             <div className="grid grid-cols-2 gap-px bg-border/30 border-t border-border/50">
               <div className="bg-card px-3 py-2.5">
-                <p className="text-[10px] text-muted-foreground mb-0.5">Loyers/an</p>
+                <p className="text-xs text-muted-foreground mb-0.5">Loyers/an</p>
                 <p className="text-sm font-semibold tabular-nums">
                   {b.annualRent > 0 ? formatCurrency(b.annualRent) : "—"}
                 </p>
               </div>
               <div className="bg-card px-3 py-2.5">
-                <p className="text-[10px] text-muted-foreground mb-0.5">Rendement</p>
+                <p className="text-xs text-muted-foreground mb-0.5">Rendement</p>
                 <p
                   className="text-sm font-semibold tabular-nums"
                   style={{
@@ -331,7 +331,7 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
               </div>
               {b.venalValue !== null && (
                 <div className="bg-card px-3 py-2.5">
-                  <p className="text-[10px] text-muted-foreground mb-0.5">Val. vénale</p>
+                  <p className="text-xs text-muted-foreground mb-0.5">Val. vénale</p>
                   <p className="text-sm font-semibold tabular-nums">
                     {formatCurrency(b.venalValue)}
                   </p>
@@ -339,7 +339,7 @@ function CardView({ buildings }: { buildings: BuildingSummary[] }) {
               )}
               {b.variation !== null && (
                 <div className="bg-card px-3 py-2.5">
-                  <p className="text-[10px] text-muted-foreground mb-0.5">Variation</p>
+                  <p className="text-xs text-muted-foreground mb-0.5">Variation</p>
                   <p
                     className="text-sm font-semibold tabular-nums"
                     style={{

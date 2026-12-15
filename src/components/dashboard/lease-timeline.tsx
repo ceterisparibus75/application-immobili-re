@@ -2,10 +2,10 @@ import Link from "next/link";
 import type { LeaseTimelineItem } from "@/actions/analytics";
 
 function DaysBadge({ days }: { days: number }) {
-  if (days <= 0) return <span className="inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-danger-soft text-danger">Expiré</span>;
-  if (days <= 30) return <span className="inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-danger-soft text-danger">J-{days}</span>;
-  if (days <= 90) return <span className="inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">J-{days}</span>;
-  return <span className="inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">J-{days}</span>;
+  if (days <= 0) return <span className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-danger-soft text-danger">Expiré</span>;
+  if (days <= 30) return <span className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-danger-soft text-danger">J-{days}</span>;
+  if (days <= 90) return <span className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">J-{days}</span>;
+  return <span className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">J-{days}</span>;
 }
 
 export function LeaseTimeline({ data }: { data: LeaseTimelineItem[] }) {

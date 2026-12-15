@@ -529,7 +529,7 @@ export default async function FactureDetailPage({
                         {n.share < 1 && ` (${Math.round(n.share * 100)} %)`}
                       </p>
                     ))}
-                    <p className="text-[11px] text-muted-foreground pt-0.5">
+                    <p className="text-xs text-muted-foreground pt-0.5">
                       Bénéficiaire effectif du loyer : l&apos;usufruitier (art. 578 CC)
                     </p>
                   </div>

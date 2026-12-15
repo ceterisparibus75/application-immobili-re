@@ -35,13 +35,13 @@ export function ConfidenceGauge({ value }: { value: number }) {
             strokeDasharray={`${percentage}, 100`}
           />
         </svg>
-        <span className={`absolute inset-0 flex items-center justify-center text-[10px] font-bold ${color}`}>
+        <span className={`absolute inset-0 flex items-center justify-center text-xs font-bold ${color}`}>
           {percentage}%
         </span>
       </div>
       <div>
         <p className="text-xs font-semibold text-[var(--color-brand-deep)]">Confiance IA</p>
-        <p className={`text-[10px] font-medium ${color}`}>
+        <p className={`text-xs font-medium ${color}`}>
           {percentage >= 75
             ? "Élevé — données suffisantes, comparables nombreux"
             : percentage >= 50

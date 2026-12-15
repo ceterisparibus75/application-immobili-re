@@ -469,7 +469,7 @@ export default async function DetailDecompteGestionPage({
                         {line.label}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {line.lineType === "ENCAISSEMENT"
                             ? "Encaissement"
                             : line.lineType === "HONORAIRES"

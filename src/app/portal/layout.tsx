@@ -45,7 +45,7 @@ function PortalNav({ tenantName, initials }: { tenantName: string; initials: str
             </div>
             <div className="hidden sm:block">
               <span className="text-sm font-bold text-white">{APP_NAME}</span>
-              <span className="text-[10px] text-white/60 block -mt-0.5">Espace locataire</span>
+              <span className="text-xs text-white/60 block -mt-0.5">Espace locataire</span>
             </div>
           </Link>
 

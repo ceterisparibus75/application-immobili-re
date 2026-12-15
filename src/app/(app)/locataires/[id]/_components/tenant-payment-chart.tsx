@@ -72,7 +72,7 @@ export function TenantPaymentChart({ data }: { data: PaymentMonthData[] }) {
             Historique des paiements
           </CardTitle>
           <div className="text-right">
-            <p className="text-[11px] text-muted-foreground">Taux de recouvrement</p>
+            <p className="text-xs text-muted-foreground">Taux de recouvrement</p>
             <p
               className="text-lg font-bold tabular-nums"
               style={{

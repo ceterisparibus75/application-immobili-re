@@ -143,7 +143,7 @@ export default async function DecompteGestionDetailPage({ params }: Props) {
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-sm">{tenantName}</span>
                       {lease.leaseNumber && (
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           Bail {lease.leaseNumber}
                         </Badge>
                       )}
@@ -216,7 +216,7 @@ export default async function DecompteGestionDetailPage({ params }: Props) {
                         </TableCell>
                       )}
                       <TableCell>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {line.lineType === "ENCAISSEMENT" ? "Encaissement" :
                            line.lineType === "HONORAIRES" ? "Honoraires" :
                            line.lineType === "DEDUCTION" ? "Déduction" : line.lineType}

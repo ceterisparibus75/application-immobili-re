@@ -182,7 +182,7 @@ export function FacturationTabs({
         <FacturationTabLink value="a-traiter" active={initialTab === "a-traiter"}>
           À traiter
           {hasWork && (
-            <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-[10px]">
+            <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-xs">
               {brouillonsCount + invoicesToSendCount + overdueCount + failedCount}
             </Badge>
           )}
@@ -190,7 +190,7 @@ export function FacturationTabs({
         <FacturationTabLink value="brouillons" active={initialTab === "brouillons"}>
           Brouillons
           {brouillonsCount > 0 && (
-            <Badge variant="outline" className="h-5 min-w-5 px-1.5 text-[10px]">
+            <Badge variant="outline" className="h-5 min-w-5 px-1.5 text-xs">
               {brouillonsCount}
             </Badge>
           )}
@@ -201,7 +201,7 @@ export function FacturationTabs({
         <FacturationTabLink value="relances" active={initialTab === "relances"}>
           Relances
           {overdueCount > 0 && (
-            <Badge variant="destructive" className="h-5 min-w-5 px-1.5 text-[10px]">
+            <Badge variant="destructive" className="h-5 min-w-5 px-1.5 text-xs">
               {overdueCount}
             </Badge>
           )}

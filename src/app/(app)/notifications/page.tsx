@@ -122,7 +122,7 @@ export default function NotificationsPage() {
               <CardContent className="flex gap-4 p-4">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start gap-2 flex-wrap">
-                    <Badge variant="outline" className={cn("text-[10px]", TYPE_COLORS[notif.type])}>
+                    <Badge variant="outline" className={cn("text-xs", TYPE_COLORS[notif.type])}>
                       {TYPE_LABELS[notif.type] ?? notif.type}
                     </Badge>
                     {!notif.isRead && <div className="h-2 w-2 rounded-full bg-primary mt-1.5" />}

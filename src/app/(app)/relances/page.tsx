@@ -334,34 +334,34 @@ export default async function RelancesPage() {
         <CardContent className="space-y-3">
           {/* Flux visuel */}
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <Badge variant="secondary" className="text-[10px] font-normal">
+            <Badge variant="secondary" className="text-xs font-normal">
               Brouillon
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
-            <Badge variant="secondary" className="text-[10px] font-normal">
+            <Badge variant="secondary" className="text-xs font-normal">
               Validée
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
-            <Badge variant="outline" className="text-[10px] font-normal">
+            <Badge variant="outline" className="text-xs font-normal">
               En attente
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-[10px] font-normal"
+              className="text-xs font-normal"
               style={{ backgroundColor: "var(--color-danger-soft)", color: "var(--color-danger)", borderColor: "var(--color-danger)" }}
             >
               En retard
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-[10px] font-normal"
+              className="text-xs font-normal"
               style={{ backgroundColor: "var(--color-warning-soft)", color: "var(--color-warning)", borderColor: "var(--color-warning)" }}
             >
               Relancée
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
-              className="text-[10px] font-normal"
+              className="text-xs font-normal"
               style={{ backgroundColor: "var(--color-success-soft)", color: "var(--color-success)", borderColor: "var(--color-success)" }}
             >
               Payée

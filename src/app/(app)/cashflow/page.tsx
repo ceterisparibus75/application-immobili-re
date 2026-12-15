@@ -153,7 +153,7 @@ export default function CashflowPage() {
               }`}>
                 {formatCurrency(data.totalBankBalance)}
               </p>
-              <Link href="/banque" className="text-[10px] text-info hover:underline flex items-center gap-0.5 mt-1">
+              <Link href="/banque" className="text-xs text-info hover:underline flex items-center gap-0.5 mt-1">
                 Voir les comptes <ArrowRight className="h-2.5 w-2.5" />
               </Link>
             </div>
@@ -173,7 +173,7 @@ export default function CashflowPage() {
                   </p>
                 );
               })()}
-              <p className="text-[10px] text-muted-foreground mt-1">récurrent · 12 mois glissants</p>
+              <p className="text-xs text-muted-foreground mt-1">récurrent · 12 mois glissants</p>
             </div>
 
             <div className="bg-card rounded-xl p-5 shadow-brand">
@@ -191,7 +191,7 @@ export default function CashflowPage() {
                   </p>
                 );
               })()}
-              <p className="text-[10px] text-muted-foreground mt-1">travaux, cessions · 12 mois</p>
+              <p className="text-xs text-muted-foreground mt-1">travaux, cessions · 12 mois</p>
             </div>
 
             <div className="bg-card rounded-xl p-5 shadow-brand">
@@ -209,7 +209,7 @@ export default function CashflowPage() {
                   </p>
                 );
               })()}
-              <p className="text-[10px] text-muted-foreground mt-1">CCA, emprunts souscrits</p>
+              <p className="text-xs text-muted-foreground mt-1">CCA, emprunts souscrits</p>
             </div>
           </div>
 

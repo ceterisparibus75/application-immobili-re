@@ -100,7 +100,7 @@ export default async function ContactsPage() {
         if (!list?.length) return null;
         return (
           <div key={type}>
-            <h2 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest mb-3">
+            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest mb-3">
               {TYPE_LABELS[type] ?? type}
               <span className="ml-2 normal-case font-normal">({list.length})</span>
             </h2>
@@ -119,7 +119,7 @@ export default async function ContactsPage() {
                             <p className="text-xs text-muted-foreground">{contact.specialty}</p>
                           )}
                         </div>
-                        <span className={`inline-flex shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full ${TYPE_COLORS[contact.contactType] ?? "bg-muted text-muted-foreground"}`}>
+                        <span className={`inline-flex shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${TYPE_COLORS[contact.contactType] ?? "bg-muted text-muted-foreground"}`}>
                           {TYPE_LABELS[contact.contactType]}
                         </span>
                       </div>

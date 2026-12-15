@@ -371,7 +371,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
               Fournisseur
-              {isAI && <Badge variant="default" className="text-[10px] px-1.5 py-0.5 gap-1"><Sparkles className="h-2.5 w-2.5" />IA</Badge>}
+              {isAI && <Badge variant="default" className="text-xs px-1.5 py-0.5 gap-1"><Sparkles className="h-2.5 w-2.5" />IA</Badge>}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -448,7 +448,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
               Détails de la facture
-              {isAI && <Badge variant="default" className="text-[10px] px-1.5 py-0.5 gap-1"><Sparkles className="h-2.5 w-2.5" />IA</Badge>}
+              {isAI && <Badge variant="default" className="text-xs px-1.5 py-0.5 gap-1"><Sparkles className="h-2.5 w-2.5" />IA</Badge>}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">

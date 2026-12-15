@@ -199,7 +199,7 @@ export function BatchEvaluationClient({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold">{b.name}</span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {BUILDING_TYPE_LABELS[b.buildingType] ?? b.buildingType}
                         </Badge>
                       </div>
@@ -270,7 +270,7 @@ export function BatchEvaluationClient({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold">{l.tenantName}</span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {LEASE_TYPE_SHORT[l.leaseType] ?? l.leaseType}
                         </Badge>
                       </div>

@@ -445,7 +445,7 @@ export default async function BailDetailPage({
                   <div className="flex items-center gap-2 mb-1">
                     <p className="text-sm font-medium">N° {ll.lot.number}</p>
                     {ll.isPrimary && lease.leaseLots.length > 1 && (
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-xs">
                         Principal
                       </Badge>
                     )}

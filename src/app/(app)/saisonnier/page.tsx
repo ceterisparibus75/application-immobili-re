@@ -229,9 +229,9 @@ export default async function SaisonnierPage() {
                     <div className="flex items-center justify-between">
                       <CardTitle className="text-base">{prop.name}</CardTitle>
                       {currentBooking ? (
-                        <Badge className="bg-success text-success-foreground text-[10px]">Occupé</Badge>
+                        <Badge className="bg-success text-success-foreground text-xs">Occupé</Badge>
                       ) : (
-                        <Badge variant="outline" className="text-[10px]">Disponible</Badge>
+                        <Badge variant="outline" className="text-xs">Disponible</Badge>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">

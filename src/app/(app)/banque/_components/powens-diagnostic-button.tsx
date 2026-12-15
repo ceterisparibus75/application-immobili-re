@@ -54,7 +54,7 @@ export function PowensDiagnosticButton({ connectionId }: Props) {
                 value={result.data.mode === "reconnect" ? "/fr/reconnect" : "/fr/connect"}
                 highlight
               />
-              <p className="pt-2 text-[11px] font-sans text-muted-foreground">
+              <p className="pt-2 text-xs font-sans text-muted-foreground">
                 Compare la ligne <strong>redirect_uri</strong> ci-dessus avec la whitelist
                 de ta console Powens (section « Redirect URIs »). Caractère par caractère.
               </p>

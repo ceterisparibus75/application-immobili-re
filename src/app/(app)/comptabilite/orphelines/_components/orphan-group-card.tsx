@@ -237,7 +237,7 @@ export function OrphanGroupCard({
                         {new Date(e.entryDate).toLocaleDateString("fr-FR")}
                       </TableCell>
                       <TableCell className="text-xs">
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {e.journalType}
                         </Badge>
                       </TableCell>

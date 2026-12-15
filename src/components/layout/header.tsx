@@ -82,12 +82,12 @@ export function Header({
                 aria-expanded={profileOpen}
                 className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-accent transition-colors cursor-pointer"
               >
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-primary/80 to-primary text-white text-[11px] font-bold select-none shadow-sm">
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-primary/80 to-primary text-white text-xs font-bold select-none shadow-sm">
                   {initials}
                 </div>
                 <div className="hidden md:block text-left">
                   <p className="text-[13px] font-medium leading-tight">{session.user.name || session.user.email}</p>
-                  <p className="text-[10px] text-muted-foreground leading-tight">{ROLE_LABELS[activeSociety?.role ?? ""] ?? "Utilisateur"}</p>
+                  <p className="text-xs text-muted-foreground leading-tight">{ROLE_LABELS[activeSociety?.role ?? ""] ?? "Utilisateur"}</p>
                 </div>
                 <ChevronDown className={`h-3 w-3 text-muted-foreground hidden md:block transition-transform ${profileOpen ? "rotate-180" : ""}`} />
               </button>
@@ -141,7 +141,7 @@ export function Header({
                     </Link>
                   </div>
                   <div className="p-1.5 border-t">
-                    <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+                    <p className="px-3 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
                       Administration
                     </p>
                     <Link

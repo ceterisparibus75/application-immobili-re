@@ -89,7 +89,7 @@ function CopyableValue({ value }: { value: string }) {
       className="group inline-flex max-w-full items-center gap-1.5 rounded border border-transparent px-1 py-0.5 text-left hover:border-border hover:bg-muted/50"
       title="Copier"
     >
-      <code className="truncate font-mono text-[11px] text-foreground">{value}</code>
+      <code className="truncate font-mono text-xs text-foreground">{value}</code>
       {copied ? (
         <Check className="h-3 w-3 shrink-0 text-success" />
       ) : (
@@ -242,7 +242,7 @@ export function UnifiedSenderCard() {
             <ol className="space-y-2 text-xs">
               <li className="flex items-start gap-2">
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                     isConfigured
                       ? "bg-success text-success-foreground"
                       : "bg-[var(--color-brand-blue)] text-white ring-2 ring-[var(--color-brand-blue)]/30"
@@ -261,7 +261,7 @@ export function UnifiedSenderCard() {
               </li>
               <li className="flex items-start gap-2">
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                     !isConfigured
                       ? "bg-muted text-muted-foreground"
                       : overview.status === "verified"
@@ -282,7 +282,7 @@ export function UnifiedSenderCard() {
               </li>
               <li className="flex items-start gap-2">
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                     isConfigured && overview.status !== "verified"
                       ? "bg-[var(--color-brand-blue)] text-white ring-2 ring-[var(--color-brand-blue)]/30"
                       : "bg-muted text-muted-foreground"
@@ -426,10 +426,10 @@ export function UnifiedSenderCard() {
                   {overview.records.map((rec, i) => (
                     <tr key={`${rec.record}-${rec.name}-${i}`}>
                       <td className="px-3 py-2 whitespace-nowrap">
-                        <Badge variant="outline" className="font-mono text-[10px]">
+                        <Badge variant="outline" className="font-mono text-xs">
                           {rec.type}
                         </Badge>
-                        <span className="ml-1 text-muted-foreground text-[10px]">{rec.record}</span>
+                        <span className="ml-1 text-muted-foreground text-xs">{rec.record}</span>
                       </td>
                       <td className="px-3 py-2">
                         <CopyableValue value={rec.name} />
@@ -445,12 +445,12 @@ export function UnifiedSenderCard() {
                       </td>
                       <td className="px-3 py-2">
                         {rec.status === "verified" ? (
-                          <Badge variant="default" className="text-[10px] gap-1">
+                          <Badge variant="default" className="text-xs gap-1">
                             <CheckCircle2 className="h-3 w-3" />
                             OK
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-[10px]">
+                          <Badge variant="secondary" className="text-xs">
                             {rec.status ?? "En attente"}
                           </Badge>
                         )}
@@ -481,7 +481,7 @@ export function UnifiedSenderCard() {
           </div>
         )}
 
-        <p className="text-[11px] text-muted-foreground leading-relaxed border-t pt-3">
+        <p className="text-xs text-muted-foreground leading-relaxed border-t pt-3">
           <strong>Règle de priorité :</strong> pour chaque société, la configuration de son propre expéditeur
           (dans <em>Paramètres → Facturation</em>) prend le pas sur cette adresse unifiée. Si aucune n&apos;est
           configurée, on retombe sur <code>noreply@mygestia.immo</code>.

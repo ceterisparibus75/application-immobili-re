@@ -239,7 +239,7 @@ export default function PlanComptablePage() {
                 "Classe 6 — Charges (entretien, assurance, taxe foncière, intérêts…)",
                 "Classe 7 — Produits (loyers hab., commerciaux, parkings, APL…)",
               ].map((item) => (
-                <span key={item} className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
+                <span key={item} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
                   <span className="h-1.5 w-1.5 rounded-full bg-primary/60 shrink-0" />
                   {item}
                 </span>

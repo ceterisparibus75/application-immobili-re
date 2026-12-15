@@ -188,7 +188,7 @@ export async function EcheancesPanel({
             <CalendarRange className="h-4 w-4 text-primary" />
           </div>
           Échéances
-          <span className="ml-auto inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent text-primary">
+          <span className="ml-auto inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-accent text-primary">
             90 jours
           </span>
         </CardTitle>
@@ -196,7 +196,7 @@ export async function EcheancesPanel({
       <CardContent className="space-y-1">
         {urgent.length > 0 && (
           <>
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground px-1 mb-2 mt-1">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground px-1 mb-2 mt-1">
               Urgent · &lt;30 jours
             </p>
             {urgent.map((item) => (
@@ -206,7 +206,7 @@ export async function EcheancesPanel({
         )}
         {upcoming.length > 0 && (
           <>
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground px-1 mb-2 mt-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground px-1 mb-2 mt-3">
               À venir · 30–90 jours
             </p>
             {upcoming.map((item) => (
@@ -245,7 +245,7 @@ function EcheanceRow({ item }: { item: EcheanceItem }) {
 
       {/* Badge jours */}
       <span
-        className="inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+        className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full shrink-0"
         style={{
           color: urgencyColor(item.daysRemaining),
           background: urgencyBg(item.daysRemaining),

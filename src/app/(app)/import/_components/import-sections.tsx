@@ -354,7 +354,7 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
         </div>
         {form.paymentFrequency === "ANNUEL" && (
           <div className="rounded border bg-muted/30 p-2 space-y-2">
-            <p className="text-[11px] text-muted-foreground leading-snug">
+            <p className="text-xs text-muted-foreground leading-snug">
               Date contractuelle d'échéance annuelle (laisser vide pour un cycle calendaire 1er janvier — 31 décembre). La 1ère facture sera proratisée entre la date d'entrée et cette échéance.
             </p>
             <div className="grid grid-cols-2 gap-2">

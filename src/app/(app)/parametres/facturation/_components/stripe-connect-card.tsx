@@ -143,7 +143,7 @@ export function StripeConnectCard({ societyId, initial }: Props) {
           <div className="rounded-md border bg-muted/40 p-3 text-xs space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Compte Stripe</span>
-              <code className="font-mono text-[11px]">{overview.accountId}</code>
+              <code className="font-mono text-xs">{overview.accountId}</code>
             </div>
             {overview.connectedAt && (
               <div className="flex items-center justify-between">
@@ -194,7 +194,7 @@ export function StripeConnectCard({ societyId, initial }: Props) {
           )}
         </div>
 
-        <p className="text-[11px] text-muted-foreground leading-relaxed border-t pt-3">
+        <p className="text-xs text-muted-foreground leading-relaxed border-t pt-3">
           <strong>Sécurité et conformité :</strong> Stripe encaisse les paiements et vous les reverse selon
           votre calendrier Stripe. MyGestia ne détient jamais les fonds. Vous êtes le seul responsable de vos
           obligations fiscales et déclaratives sur ces encaissements.

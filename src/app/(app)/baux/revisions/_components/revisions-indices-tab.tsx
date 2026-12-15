@@ -79,7 +79,7 @@ export function RevisionsIndicesTab({
                         <TrendingUp className={`h-4 w-4 ${info?.color ?? "text-primary"}`} />
                         {type}
                       </CardTitle>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-xs">
                         {leaseCount > 1 ? `${leaseCount} baux` : "1 bail"}
                       </Badge>
                     </div>
@@ -99,12 +99,12 @@ export function RevisionsIndicesTab({
                           <p className="font-semibold">
                             <EvolutionText value={evolution(latest, history[4])} suffix=" sur un an" />
                           </p>
-                          <p className="text-[11px]">
+                          <p className="text-xs">
                             <EvolutionText value={evolution(latest, history[1])} suffix=" sur un trimestre" />
                           </p>
                         </div>
                         {nextRelease && (
-                          <div className="flex items-center gap-1.5 border-t pt-1 text-[11px] text-muted-foreground">
+                          <div className="flex items-center gap-1.5 border-t pt-1 text-xs text-muted-foreground">
                             <Calendar className="h-3 w-3 shrink-0" />
                             <span>
                               T{nextQuarter} {nextYear} :{" "}
@@ -142,7 +142,7 @@ export function RevisionsIndicesTab({
                   <CardTitle className="text-base">
                     Historique {type} — {INDEX_INFO[type]?.name ?? type}
                   </CardTitle>
-                  <Badge variant="outline" className="shrink-0 text-[10px] font-normal">
+                  <Badge variant="outline" className="shrink-0 text-xs font-normal">
                     {history.length} trimestres
                   </Badge>
                 </div>

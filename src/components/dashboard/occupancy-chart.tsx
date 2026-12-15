@@ -57,14 +57,14 @@ export function OccupancyChart({ data, globalRate }: Props) {
         {/* Chiffres clés */}
         <div className="flex-1 grid grid-cols-2 gap-3">
           <div>
-            <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Occupés</p>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Occupés</p>
             <p className="text-lg font-semibold tabular-nums text-success">{totalOccupied}</p>
-            <p className="text-[10px] text-muted-foreground">lot{totalOccupied > 1 ? "s" : ""}</p>
+            <p className="text-xs text-muted-foreground">lot{totalOccupied > 1 ? "s" : ""}</p>
           </div>
           <div>
-            <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Vacants</p>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Vacants</p>
             <p className="text-lg font-semibold tabular-nums text-warning">{totalVacant}</p>
-            <p className="text-[10px] text-muted-foreground">lot{totalVacant > 1 ? "s" : ""} sur {totalLots}</p>
+            <p className="text-xs text-muted-foreground">lot{totalVacant > 1 ? "s" : ""} sur {totalLots}</p>
           </div>
         </div>
       </div>

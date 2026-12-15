@@ -57,7 +57,7 @@ export function SyncHealthBanner({ alerts }: { alerts: BankSyncHealthAlert[] }) 
                       <span className="text-sm font-medium">
                         {alert.bankName} — {alert.accountName}
                       </span>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-xs">
                         {alert.provider}
                       </Badge>
                     </div>

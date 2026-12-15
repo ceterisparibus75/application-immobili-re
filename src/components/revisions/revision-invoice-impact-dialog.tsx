@@ -239,7 +239,7 @@ export function RevisionInvoiceImpactDialog({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <InvoiceLink item={item} />
                       {item.sentAt && (
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           envoyée le {formatDate(item.sentAt)}
                         </Badge>
                       )}

@@ -102,7 +102,7 @@ function NavDropdown({
           <Fragment key={section.section ?? `section-${index}`}>
             {index > 0 && <DropdownMenuSeparator />}
             {section.section && (
-              <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+              <DropdownMenuLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">
                 {section.section}
               </DropdownMenuLabel>
             )}

@@ -41,7 +41,7 @@ export function RevenueChart({ data }: { data: MonthlyRevenue[] }) {
         return (
           <g key={tick}>
             <line x1={CHART.left} x2={CHART.width - CHART.right} y1={y} y2={y} stroke="var(--color-border)" strokeDasharray="3 3" />
-            <text x={CHART.left - 10} y={y + 4} textAnchor="end" fill="currentColor" className="text-muted-foreground text-[11px]">
+            <text x={CHART.left - 10} y={y + 4} textAnchor="end" fill="currentColor" className="text-muted-foreground text-xs">
               {formatAmount(tick)}
             </text>
           </g>
@@ -55,7 +55,7 @@ export function RevenueChart({ data }: { data: MonthlyRevenue[] }) {
           <g key={item.month}>
             <title>{`${item.month}: ${item.revenue.toLocaleString("fr-FR", { maximumFractionDigits: 0 })} \u20AC TTC`}</title>
             <rect x={x} y={y} width={barWidth} height={height} rx={4} fill="url(#revenueGrad)" />
-            <text x={x + barWidth / 2} y={CHART.height - 12} textAnchor="middle" fill="currentColor" className="text-muted-foreground text-[11px]">
+            <text x={x + barWidth / 2} y={CHART.height - 12} textAnchor="middle" fill="currentColor" className="text-muted-foreground text-xs">
               {item.month}
             </text>
           </g>

@@ -116,7 +116,7 @@ function DeliveryBadge({ status, label }: { status: string | null; label: string
   if (["opened", "clicked"].includes(status)) {
     return (
       <span
-        className="inline-flex items-center gap-1 text-[10px] font-medium text-success"
+        className="inline-flex items-center gap-1 text-xs font-medium text-success"
         title="L’email a été ouvert par le destinataire"
       >
         <CheckCircle2 className="size-3 shrink-0" />
@@ -128,7 +128,7 @@ function DeliveryBadge({ status, label }: { status: string | null; label: string
   if (status === "delivered") {
     return (
       <span
-        className="inline-flex items-center gap-1 text-[10px] font-medium text-primary"
+        className="inline-flex items-center gap-1 text-xs font-medium text-primary"
         title="Accepté par le serveur du destinataire — peut être dans les spams"
       >
         <CheckCircle2 className="size-3 shrink-0" />
@@ -140,7 +140,7 @@ function DeliveryBadge({ status, label }: { status: string | null; label: string
   if (["bounced", "spam_complaint"].includes(status)) {
     return (
       <span
-        className="inline-flex items-center gap-1 text-[10px] font-medium text-danger"
+        className="inline-flex items-center gap-1 text-xs font-medium text-danger"
         title={status === "bounced" ? "Adresse invalide ou refusé" : "Signalé comme spam"}
       >
         <XCircle className="size-3 shrink-0" />
@@ -151,7 +151,7 @@ function DeliveryBadge({ status, label }: { status: string | null; label: string
 
   return (
     <span
-      className="inline-flex items-center gap-1 text-[10px] text-muted-foreground"
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground"
       title="En attente de confirmation de livraison"
     >
       <Clock className="size-3 shrink-0" />
@@ -226,7 +226,7 @@ function StatBlock({ label, value, detail }: { label: string; value: string; det
     <div className="min-w-0 rounded-md border bg-background px-3 py-2">
       <p className="truncate text-xs text-muted-foreground">{label}</p>
       <p className="truncate text-lg font-semibold tabular-nums">{value}</p>
-      <p className="truncate text-[11px] text-muted-foreground">{detail}</p>
+      <p className="truncate text-xs text-muted-foreground">{detail}</p>
     </div>
   );
 }
@@ -736,7 +736,7 @@ export function InvoicesList({
             </div>
           )}
           {periodPreset !== "all" && periodPreset !== "custom" && (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Filtrage sur la date d&apos;échéance des factures ({PERIOD_OPTIONS.find((p) => p.value === periodPreset)?.label.toLowerCase()}).
             </p>
           )}
@@ -878,7 +878,7 @@ export function InvoicesList({
                           <DeliveryBadge status={delivery.status} label={delivery.label} />
                         )}
                         {isSent && !delivery?.status && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-success">
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
                             <CheckCircle2 className="size-3 shrink-0" />
                             Envoyé
                           </span>

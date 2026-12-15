@@ -143,7 +143,7 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
 
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-medium truncate text-foreground">{tx.label}</p>
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {new Date(tx.transactionDate).toLocaleDateString("fr-FR")} · {tx.bankAccountName}
                     </p>
                   </div>
@@ -171,7 +171,7 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          <SelectLabel className="text-[10px]">Courant</SelectLabel>
+                          <SelectLabel className="text-xs">Courant</SelectLabel>
                           {recurringCats.map((cat) => (
                             <SelectItem key={cat.id} value={cat.id}>
                               <div className="flex items-center gap-2">
@@ -183,7 +183,7 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
                         </SelectGroup>
                         {exceptionalCats.length > 0 && (
                           <SelectGroup>
-                            <SelectLabel className="text-[10px]">Exceptionnel</SelectLabel>
+                            <SelectLabel className="text-xs">Exceptionnel</SelectLabel>
                             {exceptionalCats.map((cat) => (
                               <SelectItem key={cat.id} value={cat.id}>
                                 <div className="flex items-center gap-2">
@@ -196,7 +196,7 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
                         )}
                         <SelectSeparator />
                         <SelectGroup>
-                          <SelectLabel className="text-[10px]">Neutre / Financement</SelectLabel>
+                          <SelectLabel className="text-xs">Neutre / Financement</SelectLabel>
                           {NEUTRAL_CATEGORIES.map((cat) => (
                             <SelectItem key={cat.id} value={cat.id}>
                               <div className="flex items-center gap-2">

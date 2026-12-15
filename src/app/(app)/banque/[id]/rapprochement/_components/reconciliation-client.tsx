@@ -144,7 +144,7 @@ function LoanComponentStatus({
     <span className="inline-flex items-center gap-1">
       {label} {formatCurrency(amount)}
       {paidAt && (
-        <span className="inline-flex h-4 items-center rounded-full border border-border px-1 text-[10px] text-success">
+        <span className="inline-flex h-5 items-center rounded-full border border-border px-1 text-xs text-success">
           pointé
         </span>
       )}
@@ -547,18 +547,18 @@ const KIND_LABELS: Record<string, string> = {
                           {tx.reference && ` · ${tx.reference}`}
                         </p>
                         {tx.journalEntryId && (
-                          <Badge variant="outline" className="mt-2 gap-1 text-[10px]">
+                          <Badge variant="outline" className="mt-2 gap-1 text-xs">
                             <FileText className="h-3 w-3" />
                             BQUE
                           </Badge>
                         )}
                         {suggestionsByTransaction.get(tx.id)?.bestCandidate && (
-                          <Badge variant="warning" className="mt-2 ml-1 text-[10px]">
+                          <Badge variant="warning" className="mt-2 ml-1 text-xs">
                             Suggestion {suggestionsByTransaction.get(tx.id)?.bestCandidate?.score}%
                           </Badge>
                         )}
                         {tx.isPartiallyAllocated && typeof tx.remainingAmount === "number" && tx.remainingAmount > 0 && (
-                          <Badge variant="warning" className="mt-2 ml-1 text-[10px]">
+                          <Badge variant="warning" className="mt-2 ml-1 text-xs">
                             Partiel : {formatCurrency(tx.alreadyAllocated ?? 0)} / {formatCurrency(tx.amount)} · reste {formatCurrency(tx.remainingAmount)}
                           </Badge>
                         )}
@@ -619,7 +619,7 @@ const KIND_LABELS: Record<string, string> = {
                   <Split className="h-3.5 w-3.5" />
                   Ventiler ce virement sur plusieurs factures
                 </Button>
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                <p className="mt-1.5 text-xs text-muted-foreground">
                   Pour un virement couvrant plusieurs loyers ou avec trop-perçu
                 </p>
               </div>

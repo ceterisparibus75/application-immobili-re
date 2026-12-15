@@ -290,10 +290,10 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
       <div className="space-y-1">
         <p className="text-sm tabular-nums">{date ? formatDate(date) : "—"}</p>
         {row.scheduledDate && row.effectiveDate && row.scheduledDate !== row.effectiveDate && !row.pending && (
-          <p className="text-[11px] text-muted-foreground">échéance {formatDate(row.scheduledDate)}</p>
+          <p className="text-xs text-muted-foreground">échéance {formatDate(row.scheduledDate)}</p>
         )}
         {row.timeStatus && !row.pending && (
-          <Badge variant={row.timeStatus.variant} className="text-[10px]">
+          <Badge variant={row.timeStatus.variant} className="text-xs">
             {row.timeStatus.label}
           </Badge>
         )}
@@ -310,7 +310,7 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
         {row.categories.map((c) => {
           const style = CATEGORY_STYLE[c];
           return (
-            <span key={c} className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium", style.badge)}>
+            <span key={c} className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium", style.badge)}>
               {c === "PENDING" && row.pending?.isStale ? "À recalculer" : INDEXATION_CATEGORY_LABELS[c]}
             </span>
           );
@@ -548,10 +548,10 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
                     <p className="font-medium leading-tight">{row.tenantName}</p>
                     <p className="text-xs text-muted-foreground">{row.lotLabel}</p>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-xs">
                         {row.indexType}
                       </Badge>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-xs">
                         {row.regimeLabel}
                       </Badge>
                     </div>
@@ -781,10 +781,10 @@ export function IndexationTracker({ societyId, rows, revisions, counts, canEdit,
             <p className="font-medium leading-tight">{row.tenantName}</p>
             <p className="mt-0.5 text-xs leading-tight text-muted-foreground">{row.lotLabel}</p>
             <div className="mt-1 flex flex-wrap gap-1">
-              <Badge variant="outline" className="text-[10px]">
+              <Badge variant="outline" className="text-xs">
                 {row.indexType}
               </Badge>
-              <Badge variant="secondary" className="text-[10px]" title={row.regimeIsExplicit ? "Régime défini sur le bail" : "Régime déduit du type de bail"}>
+              <Badge variant="secondary" className="text-xs" title={row.regimeIsExplicit ? "Régime défini sur le bail" : "Régime déduit du type de bail"}>
                 {row.regimeLabel}
                 {row.regimeIsExplicit ? "" : " *"}
               </Badge>

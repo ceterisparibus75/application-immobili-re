@@ -80,12 +80,12 @@ export function LeaseTimeline({ events }: { events: TimelineEvent[] }) {
                     )}
                   </div>
                   {event.status && (
-                    <span className={cn("shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full", STATUS_BADGE[event.status])}>
+                    <span className={cn("shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_BADGE[event.status])}>
                       {event.status === "success" ? "OK" : event.status === "warning" ? "Attention" : event.status === "error" ? "Urgent" : "Info"}
                     </span>
                   )}
                 </div>
-                <p className="text-[10px] text-muted-foreground/60 mt-1">
+                <p className="text-xs text-muted-foreground/60 mt-1">
                   {format(new Date(event.date), "dd MMM yyyy", { locale: fr })}
                   {" · "}
                   {formatDistanceToNow(new Date(event.date), { addSuffix: true, locale: fr })}

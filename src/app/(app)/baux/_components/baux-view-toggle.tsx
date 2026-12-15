@@ -151,7 +151,7 @@ function IndexationIndicator({ lease }: { lease: LeaseSummary }) {
         {lease.indexationLabel}
       </span>
       {lease.indexationDetail && (
-        <span className="text-[10px] font-normal text-muted-foreground">
+        <span className="text-xs font-normal text-muted-foreground">
           {lease.indexationDetail}
         </span>
       )}
@@ -180,7 +180,7 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
               {lease.isThirdPartyManaged && (
                 <Badge
                   variant="outline"
-                  className="text-success border-success-border bg-success-soft text-[10px] px-1.5 py-0 shrink-0"
+                  className="text-success border-success-border bg-success-soft text-xs px-1.5 py-0 shrink-0"
                 >
                   Tiers
                 </Badge>
@@ -193,7 +193,7 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
               )}
             </p>
           </div>
-          <Badge variant={lease.statusVariant} className="text-[11px] shrink-0">
+          <Badge variant={lease.statusVariant} className="text-xs shrink-0">
             {lease.statusLabel}
           </Badge>
         </div>
@@ -212,18 +212,18 @@ function LeaseCard({ lease }: { lease: LeaseSummary }) {
             <p className="text-lg font-bold tabular-nums text-[var(--color-brand-deep)]">
               {formatCurrency(lease.currentRentHT)} €
             </p>
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               HT/{FREQ_LABELS[lease.paymentFrequency] ?? lease.paymentFrequency}
             </p>
           </div>
-          <Badge variant="outline" className="text-[11px] font-normal">
+          <Badge variant="outline" className="text-xs font-normal">
             {lease.leaseTypeLabel}
           </Badge>
         </div>
 
         {/* Timeline de progression */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{new Date(lease.startDate).toLocaleDateString("fr-FR")}</span>
             {lease.termLabel && (
               <span className="text-info font-medium" title={lease.termDetail ?? undefined}>
@@ -495,7 +495,7 @@ function BauxTableGroup({
                         {lease.isThirdPartyManaged && (
                           <Badge
                             variant="outline"
-                            className="text-success border-success-border bg-success-soft text-[10px] px-1.5 py-0 shrink-0"
+                            className="text-success border-success-border bg-success-soft text-xs px-1.5 py-0 shrink-0"
                           >
                             Tiers
                           </Badge>
@@ -521,7 +521,7 @@ function BauxTableGroup({
                       <p className="font-semibold tabular-nums">
                         {formatCurrency(lease.currentRentHT)} €
                       </p>
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         HT/{FREQ_LABELS[lease.paymentFrequency] ?? lease.paymentFrequency}
                       </p>
                     </Link>
@@ -531,20 +531,20 @@ function BauxTableGroup({
                       {lease.termIndefinite ? "Indéterminée" : new Date(lease.endDate).toLocaleDateString("fr-FR")}
                     </span>
                     {lease.termLabel && (
-                      <span className="block text-[10px] text-info" title={lease.termDetail ?? undefined}>
+                      <span className="block text-xs text-info" title={lease.termDetail ?? undefined}>
                         {lease.termLabel}
                       </span>
                     )}
                   </td>
                   <td className="py-3 px-5 text-center hidden md:table-cell">
-                    <Badge variant="outline" className="text-[11px] font-normal">
+                    <Badge variant="outline" className="text-xs font-normal">
                       {lease.leaseTypeLabel}
                     </Badge>
                   </td>
                   <td className="py-3 px-5 text-center">
                     <Badge
                       variant={lease.statusVariant}
-                      className="text-[11px]"
+                      className="text-xs"
                     >
                       {lease.statusLabel}
                     </Badge>

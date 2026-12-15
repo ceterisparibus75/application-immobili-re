@@ -49,7 +49,7 @@ export function ProgressSteps({ steps, currentStep, className }: ProgressStepsPr
               {/* Label */}
               <span
                 className={cn(
-                  "mt-1.5 text-[10px] text-center max-w-[80px] leading-tight transition-colors duration-200",
+                  "mt-1.5 text-xs text-center max-w-[80px] leading-tight transition-colors duration-200",
                   isCurrent ? "text-foreground font-medium" : isCompleted ? "text-primary" : "text-muted-foreground/50",
                 )}
               >

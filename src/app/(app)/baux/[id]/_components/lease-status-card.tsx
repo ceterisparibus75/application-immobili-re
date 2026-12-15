@@ -618,7 +618,7 @@ export function LeaseStatusCard({
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-medium">{item.title}</p>
                         {item.badge && (
-                          <Badge variant="outline" className="text-[11px]">
+                          <Badge variant="outline" className="text-xs">
                             {item.badge}
                           </Badge>
                         )}

@@ -155,7 +155,7 @@ export function RelancesHistory({
                     {maxLevelKey && (
                       <Badge
                         variant={LEVEL_VARIANTS[maxLevelKey] ?? "outline"}
-                        className="text-[10px] shrink-0"
+                        className="text-xs shrink-0"
                       >
                         {LEVEL_LABELS[maxLevelKey]}
                       </Badge>
@@ -169,12 +169,12 @@ export function RelancesHistory({
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary" className="text-xs">
                     {group.totalReminders} relance
                     {group.totalReminders > 1 ? "s" : ""}
                   </Badge>
                   {group.lastReminderDate && (
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                    <p className="text-xs text-muted-foreground mt-0.5">
                       Dernière :{" "}
                       {new Date(group.lastReminderDate).toLocaleDateString(
                         "fr-FR"
@@ -204,7 +204,7 @@ export function RelancesHistory({
                       {/* Niveau */}
                       <Badge
                         variant={LEVEL_VARIANTS[r.level] ?? "outline"}
-                        className="text-[10px] shrink-0"
+                        className="text-xs shrink-0"
                       >
                         {LEVEL_LABELS[r.level] ?? r.level}
                       </Badge>
@@ -229,7 +229,7 @@ export function RelancesHistory({
                       </div>
 
                       {/* Date */}
-                      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0 w-20 text-right">
+                      <span className="text-xs text-muted-foreground tabular-nums shrink-0 w-20 text-right">
                         {r.sentAt
                           ? new Date(r.sentAt).toLocaleDateString("fr-FR")
                           : new Date(r.createdAt).toLocaleDateString(

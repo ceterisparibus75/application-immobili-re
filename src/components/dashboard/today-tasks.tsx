@@ -111,9 +111,9 @@ function fmt(v: number) {
 
 function SectionLabel({ label, count }: { label: string; count: number }) {
   return (
-    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground px-1 pt-2 pb-1 flex items-center justify-between">
+    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground px-1 pt-2 pb-1 flex items-center justify-between">
       {label}
-      <span className="text-[10px] font-medium normal-case">{count}</span>
+      <span className="text-xs font-medium normal-case">{count}</span>
     </p>
   );
 }
@@ -137,7 +137,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
             <CheckSquare className="h-4 w-4 text-warning" />
           </div>
           À traiter
-          <span className="ml-auto inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">
+          <span className="ml-auto inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">
             {totalTasks}
           </span>
         </CardTitle>
@@ -164,7 +164,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-danger-soft text-danger">
+                  <span className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-danger-soft text-danger">
                     J+{daysOver(inv.dueDate)}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -197,7 +197,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full ${isPast ? "bg-danger-soft text-danger" : "bg-highlight-soft text-highlight"}`}>
+                    <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${isPast ? "bg-danger-soft text-danger" : "bg-highlight-soft text-highlight"}`}>
                       {isPast ? `J+${Math.abs(days)}` : `J-${days}`}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -228,7 +228,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full ${daysUntil(l.endDate) <= 30 ? "bg-warning-soft text-warning" : "bg-primary/10 text-primary"}`}>
+                  <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${daysUntil(l.endDate) <= 30 ? "bg-warning-soft text-warning" : "bg-primary/10 text-primary"}`}>
                     J-{daysUntil(l.endDate)}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -256,7 +256,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                   <p className="text-xs text-muted-foreground">{d.building.name} · dans {daysUntil(d.expiresAt!)} jour{daysUntil(d.expiresAt!) > 1 ? "s" : ""}</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">
+                  <span className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">
                     J-{daysUntil(d.expiresAt!)}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />

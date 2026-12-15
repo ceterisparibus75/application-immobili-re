@@ -276,12 +276,12 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
     <nav className="p-1.5 space-y-0.5">
       <div className="flex rounded-lg border border-border overflow-hidden mb-1">
         <button onClick={() => setGroupMode("building")}
-          className={cn("flex-1 text-[10px] py-1 font-medium transition-colors",
+          className={cn("flex-1 text-xs py-1 font-medium transition-colors",
             groupMode === "building" ? "bg-[var(--color-brand-blue)] text-white" : "text-muted-foreground hover:bg-muted")}>
           Immeubles
         </button>
         <button onClick={() => setGroupMode("theme")}
-          className={cn("flex-1 text-[10px] py-1 font-medium transition-colors",
+          className={cn("flex-1 text-xs py-1 font-medium transition-colors",
             groupMode === "theme" ? "bg-[var(--color-brand-blue)] text-white" : "text-muted-foreground hover:bg-muted")}>
           Thèmes
         </button>
@@ -289,7 +289,7 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
       {item("all", "Tous les documents", tree.total, <FolderOpen className="h-4 w-4 shrink-0" />)}
       {groupMode === "building" && tree.buildings.length > 0 && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Immeubles</p>
+          <p className="px-2.5 py-1 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Immeubles</p>
           {tree.buildings.map((b) => item(b.key, b.name, b.count, <Building2 className="h-4 w-4 shrink-0" />))}
         </div>
       )}
@@ -300,7 +300,7 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
       )}
       {groupMode === "theme" && tree.themes.length > 0 && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Thèmes</p>
+          <p className="px-2.5 py-1 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Thèmes</p>
           {tree.themes.map((t) => (
             <button key={t.key} onClick={() => onThemeSelect(selectedTheme === t.key ? "all" : t.key)}
               className={cn(
@@ -319,7 +319,7 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
 
       {(tree.expiredCount > 0 || tree.expiringCount > 0) && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Expiration</p>
+          <p className="px-2.5 py-1 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Expiration</p>
           {tree.expiredCount > 0 && (
             <button onClick={() => onExpirationFilter(expirationFilter === "expired" ? "all" : "expired")}
               className={cn("w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left transition-colors",
@@ -346,11 +346,11 @@ function TreeSidebar({ tree, selected, onSelect, selectedTheme, onThemeSelect, e
       )}
       {tree.allTags.length > 0 && (
         <div className="pt-2">
-          <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Tags</p>
+          <p className="px-2.5 py-1 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Tags</p>
           <div className="flex flex-wrap gap-1 px-2 py-1">
             {tree.allTags.slice(0, 12).map(({ tag, count }) => (
               <button key={tag} onClick={() => onTagFilter(tagFilter === tag ? "" : tag)}
-                className={cn("text-[10px] px-1.5 py-0.5 rounded-full border transition-colors",
+                className={cn("text-xs px-1.5 py-0.5 rounded-full border transition-colors",
                   tagFilter === tag
                     ? "bg-[var(--color-brand-blue)] text-white border-[var(--color-brand-blue)]"
                     : "bg-background text-muted-foreground border-border hover:border-[var(--color-brand-blue)]/50")}>
@@ -397,7 +397,7 @@ function FileRow({ doc, selected, onSelect, onOpen }: {
           <FileTypeIcon mimeType={doc.mimeType} className="flex-shrink-0 text-muted-foreground" />
           <span className="truncate font-medium min-w-0">{doc.fileName}</span>
           {doc.versions.length > 0 && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border flex-shrink-0">
+            <span className="text-xs px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border flex-shrink-0">
               v{doc.versionNumber + doc.versions.length}
             </span>
           )}
@@ -405,7 +405,7 @@ function FileRow({ doc, selected, onSelect, onOpen }: {
         {doc.userTags && doc.userTags.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-0.5">
             {doc.userTags.slice(0, 3).map(tag => (
-              <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">{tag}</span>
+              <span key={tag} className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">{tag}</span>
             ))}
           </div>
         )}
@@ -444,14 +444,14 @@ function FileGridCard({ doc, selected, onSelect, onOpen }: {
           <FileTypeIcon mimeType={doc.mimeType} className="flex-shrink-0 text-muted-foreground" />
         </div>
         {doc.versions.length > 0 && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border">v{doc.versionNumber + doc.versions.length}</span>
+          <span className="text-xs px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border">v{doc.versionNumber + doc.versions.length}</span>
         )}
       </div>
       <p className="text-sm font-medium truncate">{doc.fileName}</p>
       <div className="flex items-center justify-between gap-1">
         <span className={cn("text-xs px-1.5 py-0.5 rounded", CATEGORY_BADGE[doc.category ?? "autre"] ?? CATEGORY_BADGE.autre)}>{getCategoryLabel(doc.category)}</span>
         {doc.expiresAt && (exp || soon) && (
-          <span className={cn("text-[10px] flex items-center gap-0.5", exp ? "text-danger" : "text-warning")}>
+          <span className={cn("text-xs flex items-center gap-0.5", exp ? "text-danger" : "text-warning")}>
             <Clock className="h-3 w-3" />{new Date(doc.expiresAt).toLocaleDateString("fr-FR")}
           </span>
         )}
@@ -459,7 +459,7 @@ function FileGridCard({ doc, selected, onSelect, onOpen }: {
       {doc.userTags && doc.userTags.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {doc.userTags.slice(0, 3).map(tag => (
-            <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">{tag}</span>
+            <span key={tag} className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">{tag}</span>
           ))}
         </div>
       )}
@@ -614,7 +614,7 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
             <div className="flex items-center gap-2 min-w-0">
               <History className="h-4 w-4 text-muted-foreground flex-shrink-0" />
               <span className="truncate">{v.fileName}</span>
-              {i === 0 && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-info text-info-foreground">Actuel</span>}
+              {i === 0 && <span className="text-xs px-1.5 py-0.5 rounded-full bg-info text-info-foreground">Actuel</span>}
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
               <span className="text-xs text-muted-foreground">v{v.versionNumber}</span>
@@ -809,7 +809,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
             {doc.userTags && doc.userTags.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-0.5">
                 {doc.userTags.slice(0, 5).map(tag => (
-                  <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border">{tag}</span>
+                  <span key={tag} className="text-xs px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border">{tag}</span>
                 ))}
               </div>
             )}
@@ -823,7 +823,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
             className={cn("px-3 py-2 text-xs font-medium whitespace-nowrap flex items-center gap-1 border-b-2 transition-colors",
               tab === t.key ? "border-[var(--color-brand-blue)] text-[var(--color-brand-blue)]" : "border-transparent text-muted-foreground hover:text-foreground")}>
             {t.label}
-            {("badge" in t && t.badge) ? <span className="text-[10px] px-1 py-0.5 rounded-full bg-info-soft text-info">{String((t as {badge?: string}).badge)}</span> : null}
+            {("badge" in t && t.badge) ? <span className="text-xs px-1 py-0.5 rounded-full bg-info-soft text-info">{String((t as {badge?: string}).badge)}</span> : null}
           </button>
         ))}
       </div>
