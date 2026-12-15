@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Shield, FileText, UserCheck, Plus, Download } from "lucide-react";
 import Link from "next/link";
@@ -90,45 +91,9 @@ export default async function RgpdPage() {
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <div className="rounded-full bg-warning-soft p-2">
-                <UserCheck className="h-4 w-4 text-warning" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Demandes en attente</p>
-                <p className="text-2xl font-bold">{pendingCount}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <div className="rounded-full bg-info-soft p-2">
-                <FileText className="h-4 w-4 text-info" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Traitements actifs</p>
-                <p className="text-2xl font-bold">{records.length}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-3">
-              <div className="rounded-full bg-success-soft p-2">
-                <Shield className="h-4 w-4 text-success" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Consentements actifs</p>
-                <p className="text-2xl font-bold">{consents}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <StatCard label="Demandes en attente" value={pendingCount} icon={UserCheck} tone="warning" />
+        <StatCard label="Traitements actifs" value={records.length} icon={FileText} tone="info" />
+        <StatCard label="Consentements actifs" value={consents} icon={Shield} tone="success" />
       </div>
 
       {/* Demandes de droits */}

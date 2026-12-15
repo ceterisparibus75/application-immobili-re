@@ -1,3 +1,4 @@
+import { StatCard } from "@/components/ui/stat-card";
 import { prisma } from "@/lib/prisma";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -239,88 +240,37 @@ export default async function RelancesPage() {
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Factures en retard
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-danger" />
-              <span className="text-2xl font-bold">
-                {overdueData.length}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {fmt(totalOverdue)} restant dû
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Relances ce mois
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <Mail className="h-4 w-4 text-primary" />
-              <span className="text-2xl font-bold">
-                {remindersThisMonth}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              sur {totalReminders} au total
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Locataires relancés
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-warning" />
-              <span className="text-2xl font-bold">
-                {tenantsWithReminders}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              avec historique de relance
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="text-xs">
-              Taux d&apos;envoi
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-success" />
-              <span className="text-2xl font-bold">
-                {totalReminders > 0
-                  ? Math.round(
-                      (allReminders.filter((r) => r.isSent).length /
-                        totalReminders) *
-                        100
-                    )
-                  : 0}
-                %
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              emails envoyés avec succès
-            </p>
-          </CardContent>
-        </Card>
+        <StatCard
+          label="Factures en retard"
+          value={overdueData.length}
+          icon={AlertTriangle}
+          tone="danger"
+          detail={`${fmt(totalOverdue)} restant dû`}
+        />
+        <StatCard
+          label="Relances ce mois"
+          value={remindersThisMonth}
+          icon={Mail}
+          detail={`sur ${totalReminders} au total`}
+        />
+        <StatCard
+          label="Locataires relancés"
+          value={tenantsWithReminders}
+          icon={Users}
+          tone="warning"
+          detail="avec historique de relance"
+        />
+        <StatCard
+          label="Taux d'envoi"
+          value={`${
+            totalReminders > 0
+              ? Math.round((allReminders.filter((r) => r.isSent).length / totalReminders) * 100)
+              : 0
+          }%`}
+          icon={CheckCircle2}
+          tone="success"
+          detail="emails envoyés avec succès"
+        />
       </div>
 
       {/* Cycle de vie des factures */}

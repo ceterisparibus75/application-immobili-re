@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, TrendingDown, TrendingUp, Minus, SlidersHorizontal, ChevronRight, CheckCircle, Clock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/utils";
@@ -105,33 +106,15 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
         <>
           {/* Totals summary */}
           <div className="grid gap-4 sm:grid-cols-3">
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">Provisions collectées</p>
-                <p className="mt-1 text-2xl font-bold">{formatCurrency(data.totals.totalProvisions)}</p>
-                <p className="text-xs text-muted-foreground mt-1">Appels de charges {year}</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">Charges récupérables</p>
-                <p className="mt-1 text-2xl font-bold">{formatCurrency(data.totals.actualCharges)}</p>
-                <p className="text-xs text-muted-foreground mt-1">Quote-part récupérable {year}</p>
-              </CardContent>
-            </Card>
-            <Card className={data.totals.balance >= 0 ? "border-success-border bg-success-soft" : "border-danger-border bg-danger-soft"}>
-              <CardContent className="pt-6">
-                <p className={`text-sm ${data.totals.balance >= 0 ? "text-success" : "text-danger"}`}>
-                  Solde prévisionnel
-                </p>
-                <p className={`mt-1 text-2xl font-bold ${data.totals.balance >= 0 ? "text-success" : "text-danger"}`}>
-                  {data.totals.balance >= 0 ? "+" : ""}{formatCurrency(data.totals.balance)}
-                </p>
-                <p className={`text-xs mt-1 ${data.totals.balance >= 0 ? "text-success" : "text-danger"}`}>
-                  {data.totals.balance >= 0 ? "Excédent de provisions" : "Déficit de provisions"}
-                </p>
-              </CardContent>
-            </Card>
+            <StatCard label="Provisions collectées" value={formatCurrency(data.totals.totalProvisions)} detail={`Appels de charges ${year}`} />
+            <StatCard label="Charges récupérables" value={formatCurrency(data.totals.actualCharges)} detail={`Quote-part récupérable ${year}`} />
+            <StatCard
+              label="Solde prévisionnel"
+              value={`${data.totals.balance >= 0 ? "+" : ""}${formatCurrency(data.totals.balance)}`}
+              valueTone={data.totals.balance >= 0 ? "success" : "danger"}
+              className={data.totals.balance >= 0 ? "border-success-border bg-success-soft" : "border-danger-border bg-danger-soft"}
+              detail={data.totals.balance >= 0 ? "Excédent de provisions" : "Déficit de provisions"}
+            />
           </div>
 
           {/* Per building table */}

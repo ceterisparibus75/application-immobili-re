@@ -9,6 +9,7 @@ import { getFiscalYears, type FiscalYearRow } from "@/actions/accounting";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useSociety } from "@/providers/society-provider";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -167,21 +168,19 @@ export default function AnnualStatementsPage() {
           </Card>
 
           <div className="grid gap-4 md:grid-cols-4">
-            <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Produits</p><p className="text-2xl font-bold">{formatCurrency(data.incomeStatement.totalProducts)}</p></CardContent></Card>
-            <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Charges</p><p className="text-2xl font-bold">{formatCurrency(data.incomeStatement.totalCharges)}</p></CardContent></Card>
-            <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Résultat</p><p className="text-2xl font-bold">{formatCurrency(data.incomeStatement.result)}</p></CardContent></Card>
-            <Card>
-              <CardContent className="pt-6">
-                <p className="text-xs text-muted-foreground">Bilan</p>
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <p className="text-2xl font-bold">{formatCurrency(data.balanceSheet.totalAssets)}</p>
-                  <Badge variant={data.balanceSheet.balanced ? "default" : "destructive"} className="gap-1">
-                    {!data.balanceSheet.balanced && <TriangleAlert className="h-3 w-3" />}
-                    {data.balanceSheet.balanced ? "Équilibré" : "Écart"}
-                  </Badge>
-                </div>
-              </CardContent>
-            </Card>
+            <StatCard label="Produits" value={formatCurrency(data.incomeStatement.totalProducts)} />
+            <StatCard label="Charges" value={formatCurrency(data.incomeStatement.totalCharges)} />
+            <StatCard label="Résultat" value={formatCurrency(data.incomeStatement.result)} />
+            <StatCard
+              label="Bilan"
+              value={formatCurrency(data.balanceSheet.totalAssets)}
+              detail={
+                <Badge variant={data.balanceSheet.balanced ? "success" : "danger"} className="gap-1">
+                  {!data.balanceSheet.balanced && <TriangleAlert className="h-3 w-3" />}
+                  {data.balanceSheet.balanced ? "Équilibré" : "Écart"}
+                </Badge>
+              }
+            />
           </div>
 
           <div className="grid gap-6 xl:grid-cols-2">

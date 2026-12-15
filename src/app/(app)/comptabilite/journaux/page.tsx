@@ -9,6 +9,7 @@ import { getJournalSummary, type JournalSummaryRow } from "@/actions/accounting-
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -109,9 +110,9 @@ export default function JournauxPage() {
       </Card>
 
       <div className="grid gap-4 md:grid-cols-3">
-        <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Écritures</p><p className="text-2xl font-bold">{totalEntries}</p></CardContent></Card>
-        <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Total débit</p><p className="text-2xl font-bold">{formatCurrency(totalDebit)}</p></CardContent></Card>
-        <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Total crédit</p><p className="text-2xl font-bold">{formatCurrency(totalCredit)}</p></CardContent></Card>
+        <StatCard label="Écritures" value={totalEntries} />
+        <StatCard label="Total débit" value={formatCurrency(totalDebit)} />
+        <StatCard label="Total crédit" value={formatCurrency(totalCredit)} />
       </div>
 
       <Card>

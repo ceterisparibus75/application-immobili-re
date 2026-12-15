@@ -1,6 +1,7 @@
 import { getAdminSupervision } from "@/actions/admin-supervision";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatCard } from "@/components/ui/stat-card";
 import { formatDateTime } from "@/lib/utils";
 import { USER_ROLES } from "@/lib/constants";
 import {
@@ -14,7 +15,6 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import type { ComponentType } from "react";
 
 export const metadata = { title: "Supervision admin" };
 export const dynamic = "force-dynamic";
@@ -67,44 +67,6 @@ function subscriptionDates(row: {
 
 function displayName(user: { firstName?: string | null; name?: string | null; email: string }) {
   return [user.firstName, user.name].filter(Boolean).join(" ") || user.email;
-}
-
-function StatCard({
-  title,
-  value,
-  detail,
-  icon: Icon,
-  tone = "default",
-}: {
-  title: string;
-  value: number | string;
-  detail: string;
-  icon: ComponentType<{ className?: string }>;
-  tone?: "default" | "warning" | "danger";
-}) {
-  const toneClass =
-    tone === "danger"
-      ? "text-destructive bg-destructive/10"
-      : tone === "warning"
-        ? "text-warning bg-warning-soft"
-        : "text-primary bg-primary/10";
-
-  return (
-    <Card>
-      <CardContent className="pt-6">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
-            <p className="mt-2 text-2xl font-bold">{value}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-          </div>
-          <div className={`rounded-md p-2 ${toneClass}`}>
-            <Icon className="h-4 w-4" />
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
 }
 
 function EmptyState({ label }: { label: string }) {
@@ -166,29 +128,29 @@ export default async function AdminSupervisionPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Utilisateurs"
+          label="Utilisateurs"
           value={data.stats.totalUsers}
           detail={`${data.stats.activeUsers} actifs, ${data.stats.usersCreated30d} créés sur 30 jours`}
           icon={Users}
         />
         <StatCard
-          title="Connexions"
+          label="Connexions"
           value={data.stats.usersLogged7d}
           detail="utilisateurs connectés sur 7 jours"
           icon={Activity}
         />
         <StatCard
-          title="Sociétés"
+          label="Sociétés"
           value={data.stats.totalSocieties}
           detail={`${data.stats.activeSocieties} actives, ${data.stats.societiesCreated30d} créées sur 30 jours`}
           icon={Building2}
         />
         <StatCard
-          title="Sécurité"
+          label="Sécurité"
           value={data.stats.lockedUsers}
           detail={`${data.stats.failedAttemptUsers} compte(s) avec échecs en cours`}
           icon={Lock}
-          tone={data.stats.lockedUsers > 0 ? "danger" : data.stats.failedAttemptUsers > 0 ? "warning" : "default"}
+          tone={data.stats.lockedUsers > 0 ? "danger" : data.stats.failedAttemptUsers > 0 ? "warning" : "primary"}
         />
       </div>
 
