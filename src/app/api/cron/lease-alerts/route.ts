@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
+import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -15,6 +16,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const now = new Date();
+
+    // Sorties programmées (A77) : résiliation effective le jour de la sortie
+    // (bail « Résilié », lots libérés), src/lib/lease-exit-finalize.ts.
+    const scheduledExits = await finalizeDueScheduledExits(now);
+    if (scheduledExits.errors.length > 0) {
+      console.error("[cron/lease-alerts] sorties programmées", scheduledExits.errors);
+    }
 
     // Baux en cours : l'échéance est calculée après reconduction
     // tacite (lease-term.ts) et l'alerte part un mois avant la date limite du
@@ -159,6 +167,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      scheduledExitsFinalized: scheduledExits.finalized,
       expiringLeases,
       expiringDiagnostics: expiringDiagnostics.length,
       notificationsCreated,

@@ -29,10 +29,14 @@ import {
   type FinalStatement,
   type NoticeGivenBy,
 } from "@/lib/lease-exit";
-import { buildExitInvoiceLines, toUtcDay } from "@/lib/lease-exit-prorata";
+import { toUtcDay } from "@/lib/lease-exit-prorata";
+import { computeExitInvoice } from "@/lib/lease-exit-invoice";
+import { applyLeaseTermination, isScheduledExit } from "@/lib/lease-exit-finalize";
+import { findBlockingRentCall, RENT_CALL_GUARD_SELECT } from "@/lib/rent-call-guard";
+import { toParisDayKey } from "@/lib/paris-date";
 import { getLeaseTermStatus } from "@/lib/lease-term";
 import { monthlyRentFromPeriodRent } from "@/validations/lease-legal";
-import { computeRentForPeriod, rentAmendmentsSelect, rentHistory, validatedRevisionsSelect } from "@/lib/rent-period";
+import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
@@ -143,10 +147,99 @@ export async function recordLeaseNotice(
 
 // ─── Sortie effective ───────────────────────────────────────────────────────
 
+const exitLeaseSelect = {
+  id: true, tenantId: true, leaseType: true, status: true, startDate: true, entryDate: true,
+  endDate: true, exitDate: true,
+  currentRentHT: true, progressiveRent: true, rentFreeMonths: true,
+  paymentFrequency: true, billingAnchorMonth: true, billingAnchorDay: true,
+  vatApplicable: true, vatRate: true,
+  lot: { select: { number: true, building: { select: { name: true } } } },
+  leaseLots: { select: { lotId: true } },
+  chargeProvisions: {
+    where: { isActive: true },
+    select: { label: true, monthlyAmount: true, vatRate: true, startDate: true, endDate: true },
+  },
+  rentSteps: { select: { startDate: true, endDate: true, rentHT: true } },
+  rentRevisions: validatedRevisionsSelect,
+  amendments: rentAmendmentsSelect,
+} as const;
+
+function eurHT(value: number): string {
+  return `${value.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € HT`;
+}
+
+export type LeaseExitPreview = {
+  scheduled: boolean;
+  periodStart: string;
+  periodEnd: string;
+  occupiedDays: number;
+  totalDays: number;
+  paidDays: number;
+  rentHT: number;
+  chargesHT: number;
+  totalHT: number;
+};
+
+/**
+ * Aperçu de la dernière échéance pour la fenêtre de sortie : même calcul que
+ * la facture de sortie (moteur habituel, src/lib/lease-exit-invoice.ts).
+ */
+export async function previewLeaseExit(
+  societyId: string,
+  leaseId: string,
+  exitDateIso: string,
+): Promise<LeaseExitPreview | null> {
+  try {
+    const context = await getOptionalSocietyActionContext(societyId);
+    if (!context) return null;
+    const exitDate = toUtcDay(new Date(exitDateIso));
+    if (Number.isNaN(exitDate.getTime())) return null;
+    const lease = await prisma.lease.findFirst({
+      where: { id: leaseId, societyId, deletedAt: null },
+      select: exitLeaseSelect,
+    });
+    if (!lease) return null;
+    const exit = await computeExitInvoice(lease, exitDate);
+    return {
+      scheduled: isScheduledExit(exitDate),
+      periodStart: exit.cyclePeriodStart.toISOString(),
+      periodEnd: exit.periodEnd.toISOString(),
+      occupiedDays: exit.prorated.occupancy.occupiedDays,
+      totalDays: exit.prorated.occupancy.totalDays,
+      paidDays: exit.prorated.paidDays,
+      rentHT: exit.rentHT,
+      chargesHT: exit.chargesHT,
+      totalHT: exit.totalHT,
+    };
+  } catch (error) {
+    console.error("[previewLeaseExit]", error);
+    return null;
+  }
+}
+
+/**
+ * Sortie du locataire.
+ *
+ * - Sortie datée d'aujourd'hui ou d'un jour passé : résiliation immédiate
+ *   (bail « Résilié », lots libérés).
+ * - Sortie datée dans le futur (A77) : sortie PROGRAMMÉE. Le bail reste « En
+ *   cours » avec sa date de sortie, le lot reste occupé, la génération
+ *   continue ; la tâche quotidienne des baux résilie le jour de la sortie.
+ *
+ * Dernière échéance (A74 à A76, A78) : calculée par le moteur habituel. Un
+ * brouillon de la période est mis à jour au prorata, un brouillon d'une
+ * période postérieure à la sortie est supprimé ; seule une facture
+ * définitive (émise) conduit à proposer un avoir.
+ */
 export async function recordLeaseExit(
   societyId: string,
   input: RecordLeaseExitInput,
-): Promise<ActionResult<{ finalInvoiceId: string | null; depositRefundDueDate: string; warnings: string[] }>> {
+): Promise<ActionResult<{
+  finalInvoiceId: string | null;
+  depositRefundDueDate: string;
+  scheduled: boolean;
+  warnings: string[];
+}>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const parsed = recordLeaseExitSchema.safeParse(input);
@@ -156,98 +249,87 @@ export async function recordLeaseExit(
 
     const lease = await prisma.lease.findFirst({
       where: { id: data.leaseId, societyId, deletedAt: null },
-      select: {
-        id: true, tenantId: true, leaseType: true, status: true, startDate: true, entryDate: true,
-        currentRentHT: true, progressiveRent: true, rentFreeMonths: true,
-        paymentFrequency: true, billingAnchorMonth: true, billingAnchorDay: true,
-        vatApplicable: true, vatRate: true,
-        lot: { select: { number: true, building: { select: { name: true } } } },
-        leaseLots: { select: { lotId: true } },
-        chargeProvisions: {
-          where: { isActive: true },
-          select: { label: true, monthlyAmount: true, vatRate: true, startDate: true, endDate: true },
-        },
-        rentSteps: { select: { startDate: true, endDate: true, rentHT: true } },
-        rentRevisions: validatedRevisionsSelect,
-        amendments: rentAmendmentsSelect,
-      },
+      select: exitLeaseSelect,
     });
     if (!lease) return { success: false, error: "Bail introuvable" };
     if (lease.status === "RESILIE") return { success: false, error: "Ce bail est déjà résilié" };
+    if (lease.exitDate) {
+      return { success: false, error: `Une sortie est déjà enregistrée au ${fmt(lease.exitDate)}` };
+    }
     if (exitDate.getTime() < toUtcDay(lease.startDate).getTime()) {
       return { success: false, error: "La date de sortie ne peut pas précéder le début du bail" };
     }
 
+    const scheduled = isScheduledExit(exitDate);
     const warnings: string[] = [];
     const depositRefundDueDate = computeDepositRefundDueDate(exitDate, data.inventoryConforms);
+    const today = toUtcDay(new Date(`${toParisDayKey(new Date())}T00:00:00.000Z`));
 
-    // Facture de la dernière période, au prorata des jours occupés.
-    let finalInvoice: Parameters<typeof prisma.invoice.create>[0]["data"] | null = null;
-    if (data.createFinalInvoice) {
-      const anchor =
-        lease.billingAnchorMonth != null && lease.billingAnchorDay != null
-          ? { month: lease.billingAnchorMonth, day: lease.billingAnchorDay }
-          : null;
-      const probe = buildExitInvoiceLines({
-        exitDate,
-        frequency: lease.paymentFrequency,
-        annualAnchor: anchor,
-        periodRentHT: 0,
-        rentVatRate: 0,
-        monthlyCharges: [],
-        lotLabel: "",
-      });
-      const alreadyInvoiced = await prisma.invoice.findFirst({
-        where: {
-          societyId,
-          leaseId: lease.id,
-          invoiceType: "APPEL_LOYER",
-          status: { not: "ANNULEE" },
-          periodStart: { lte: probe.periodEnd },
-          periodEnd: { gte: probe.periodStart },
-        },
-        select: { id: true, invoiceNumber: true },
-      });
-      const periodRentHT = computeRentForPeriod(
-        lease.startDate,
-        lease.currentRentHT,
-        lease.progressiveRent,
-        lease.rentFreeMonths ?? 0,
-        lease.rentSteps,
-        lease.entryDate,
-        probe.periodStart,
-        rentHistory(lease.rentRevisions, lease.amendments),
-      );
-      const vatRate = lease.vatApplicable ? lease.vatRate : 0;
-      const charges = lease.chargeProvisions.filter(
-        (cp) => cp.startDate.getTime() <= exitDate.getTime() && (!cp.endDate || cp.endDate.getTime() >= probe.periodStart.getTime()),
-      );
-      const exitLines = buildExitInvoiceLines({
-        exitDate,
-        frequency: lease.paymentFrequency,
-        annualAnchor: anchor,
-        periodRentHT,
-        rentVatRate: vatRate,
-        monthlyCharges: charges,
-        lotLabel: lease.lot ? `${lease.lot.building.name} – Lot ${lease.lot.number}` : "",
-      });
+    // Dernière échéance : moteur habituel, bail borné à la date de sortie.
+    const exit = await computeExitInvoice(lease, exitDate);
+    const exitInvoiceData = {
+      totalHT: exit.totalHT,
+      totalVAT: exit.totalVAT,
+      totalTTC: exit.totalTTC,
+      note: `Dernière échéance au prorata jusqu'au ${fmt(exitDate)}, date de sortie du locataire.`,
+    };
 
-      if (alreadyInvoiced) {
-        // Jours postérieurs à la sortie déjà facturés : période complète − prorata.
-        const periodMonths = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 }[lease.paymentFrequency] ?? 1;
-        const fullPeriodHT = periodRentHT + charges.reduce((s, c) => s + c.monthlyAmount * periodMonths, 0);
-        const notOccupiedHT = Math.max(0, Math.round((fullPeriodHT - exitLines.totalHT) * 100) / 100);
-        warnings.push(
-          `La période du ${fmt(exitLines.periodStart)} au ${fmt(exitLines.periodEnd)} est déjà facturée${
-            alreadyInvoiced.invoiceNumber ? ` (facture ${alreadyInvoiced.invoiceNumber})` : ""
-          } : aucune facture de sortie créée. Émettez un avoir d'environ ${notOccupiedHT.toLocaleString("fr-FR", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })} € HT pour les jours postérieurs à la sortie.`,
-        );
-      } else if (exitLines.lines.length > 0) {
-        const today = toUtcDay(new Date());
-        finalInvoice = {
+    // Appels de loyer de la période de sortie et des périodes suivantes.
+    const rentCalls = (await prisma.invoice.findMany({
+      where: {
+        societyId,
+        leaseId: lease.id,
+        invoiceType: "APPEL_LOYER",
+        status: { not: "ANNULEE" },
+        periodEnd: { gte: exit.cyclePeriodStart },
+      },
+      select: { ...RENT_CALL_GUARD_SELECT, totalHT: true },
+    })) ?? [];
+    const inExitPeriod = (inv: { periodStart: Date | string | null }) =>
+      inv.periodStart != null && new Date(inv.periodStart).getTime() <= exit.periodEnd.getTime();
+    // A78 : un brouillon n'est pas une facture émise.
+    const emitted = findBlockingRentCall(
+      rentCalls.filter((inv) => inv.status !== "BROUILLON"),
+      { periodStart: exit.cyclePeriodStart, periodEnd: exit.periodEnd },
+      "contained",
+    );
+    const drafts = rentCalls.filter((inv) => inv.status === "BROUILLON");
+    const draftToUpdate = emitted ? null : (drafts.find(inExitPeriod) ?? null);
+    const draftsToDelete = drafts.filter((inv) => {
+      if (draftToUpdate && inv.id === draftToUpdate.id) return false;
+      // Brouillon d'une période entièrement postérieure à la sortie, ou
+      // doublon de la période de sortie déjà facturée.
+      return !inExitPeriod(inv) || Boolean(emitted);
+    });
+    const laterEmitted = rentCalls.filter(
+      (inv) => inv.status !== "BROUILLON" && inv.periodStart && new Date(inv.periodStart).getTime() > exit.periodEnd.getTime(),
+    );
+
+    if (emitted) {
+      const notOccupiedHT = Math.max(0, Math.round((emitted.totalHT - exit.totalHT) * 100) / 100);
+      warnings.push(
+        `La période du ${fmt(exit.cyclePeriodStart)} au ${fmt(exit.periodEnd)} est déjà facturée${
+          emitted.invoiceNumber ? ` (facture ${emitted.invoiceNumber})` : ""
+        } : aucune facture de sortie créée. Émettez un avoir d'environ ${eurHT(notOccupiedHT)} pour les jours postérieurs à la sortie.`,
+      );
+    }
+    for (const inv of laterEmitted) {
+      warnings.push(
+        `La facture ${inv.invoiceNumber ?? "sans numéro"} porte sur une période postérieure à la sortie : émettez un avoir total.`,
+      );
+    }
+
+    // Création : sortie immédiate, ou sortie programmée dont la période a déjà
+    // commencé (sinon la tâche quotidienne des brouillons la facturera au
+    // prorata le moment venu).
+    const shouldCreate =
+      data.createFinalInvoice &&
+      !emitted &&
+      !draftToUpdate &&
+      exit.lines.length > 0 &&
+      (!scheduled || exit.cyclePeriodStart.getTime() <= today.getTime());
+    const finalInvoice: Parameters<typeof prisma.invoice.create>[0]["data"] | null = shouldCreate
+      ? {
           societyId,
           tenantId: lease.tenantId,
           leaseId: lease.id,
@@ -255,39 +337,25 @@ export async function recordLeaseExit(
           status: "BROUILLON",
           issueDate: today,
           dueDate: exitDate.getTime() > today.getTime() ? exitDate : today,
-          periodStart: exitLines.periodStart,
-          periodEnd: exitDate,
-          totalHT: exitLines.totalHT,
-          totalVAT: exitLines.totalVAT,
-          totalTTC: exitLines.totalTTC,
-          note: `Dernière échéance au prorata jusqu'au ${fmt(exitDate)}, date de sortie du locataire.`,
-          lines: { create: exitLines.lines },
-        };
-      }
-    }
+          periodStart: exit.periodStart,
+          periodEnd: exit.periodEnd,
+          ...exitInvoiceData,
+          lines: { create: exit.lines },
+        }
+      : null;
 
     const lotIds = lease.leaseLots.map((ll) => ll.lotId);
     const created = await prisma.$transaction(async (tx) => {
-      const updated = await tx.lease.updateMany({
-        where: { id: lease.id, societyId, status: { not: "RESILIE" } },
-        data: { status: "RESILIE", exitDate },
-      });
-      if (updated.count !== 1) throw new Error("LEASE_ALREADY_TERMINATED");
-
-      if (lotIds.length > 0) {
-        await tx.lot.updateMany({
-          where: { id: { in: lotIds }, building: { societyId } },
-          data: { status: "VACANT", currentRent: null },
+      if (scheduled) {
+        const updated = await tx.lease.updateMany({
+          where: { id: lease.id, societyId, status: { not: "RESILIE" }, exitDate: null },
+          data: { exitDate },
         });
+        if (updated.count !== 1) throw new Error("LEASE_ALREADY_TERMINATED");
+      } else {
+        const done = await applyLeaseTermination(tx, { societyId, leaseId: lease.id, exitDate, lotIds });
+        if (!done) throw new Error("LEASE_ALREADY_TERMINATED");
       }
-      await tx.leaseTenantHistory.updateMany({
-        where: { societyId, leaseId: lease.id, endDate: null },
-        data: { endDate: exitDate },
-      });
-      await tx.legalEvent.updateMany({
-        where: { societyId, leaseId: lease.id, type: "CONGE", status: { in: ["OUVERT", "EN_COURS"] } },
-        data: { status: "RESOLU", resolvedAt: new Date(), resolvedNote: `Sortie effective le ${fmt(exitDate)}` },
-      });
       await tx.legalEvent.create({
         data: {
           societyId,
@@ -295,7 +363,9 @@ export async function recordLeaseExit(
           type: "AUTRE",
           title: EXIT_EVENT_TITLE,
           description: [
-            `Sortie effective (remise des clés) le ${fmt(exitDate)}.`,
+            scheduled
+              ? `Sortie programmée (remise des clés) le ${fmt(exitDate)} : le bail reste actif jusqu'à cette date.`
+              : `Sortie effective (remise des clés) le ${fmt(exitDate)}.`,
             data.inventoryConforms
               ? "État des lieux de sortie conforme à l'état des lieux d'entrée : restitution du dépôt sous un mois."
               : "État des lieux de sortie non conforme : restitution du dépôt sous deux mois.",
@@ -306,6 +376,23 @@ export async function recordLeaseExit(
           status: "EN_COURS",
         },
       });
+      if (draftsToDelete.length > 0) {
+        await tx.invoice.deleteMany({
+          where: { id: { in: draftsToDelete.map((inv) => inv.id) }, societyId, status: "BROUILLON" },
+        });
+      }
+      if (draftToUpdate) {
+        await tx.invoice.update({
+          where: { id: draftToUpdate.id },
+          data: {
+            periodStart: exit.periodStart,
+            periodEnd: exit.periodEnd,
+            ...exitInvoiceData,
+            lines: { deleteMany: {}, create: exit.lines },
+          },
+        });
+        return draftToUpdate.id;
+      }
       if (finalInvoice) {
         const invoice = await tx.invoice.create({ data: finalInvoice, select: { id: true } });
         return invoice.id;
@@ -320,11 +407,13 @@ export async function recordLeaseExit(
       entity: "Lease",
       entityId: lease.id,
       details: {
-        action: "LEASE_EXIT",
+        action: scheduled ? "LEASE_EXIT_SCHEDULED" : "LEASE_EXIT",
         exitDate: exitDate.toISOString(),
         inventoryConforms: data.inventoryConforms,
         depositRefundDueDate: depositRefundDueDate.toISOString(),
         finalInvoiceId: created,
+        draftUpdated: draftToUpdate?.id ?? null,
+        draftsDeleted: draftsToDelete.map((inv) => inv.id),
       },
     });
 
@@ -334,7 +423,7 @@ export async function recordLeaseExit(
     revalidateSocietyAnalytics(societyId);
     return {
       success: true,
-      data: { finalInvoiceId: created, depositRefundDueDate: depositRefundDueDate.toISOString(), warnings },
+      data: { finalInvoiceId: created, depositRefundDueDate: depositRefundDueDate.toISOString(), scheduled, warnings },
     };
   } catch (error) {
     if (error instanceof Error && error.message === "LEASE_ALREADY_TERMINATED") {
@@ -582,6 +671,8 @@ export type LeaseExitSummary = {
   leaseType: string;
   status: string;
   exitDate: Date | null;
+  /** Sortie programmée (A77) : enregistrée à une date future, bail encore actif. */
+  scheduledExit: boolean;
   monthlyRentHT: number;
   notice: { id: string; title: string; eventDate: Date; dueDate: Date | null; description: string | null } | null;
   depositRefundDueDate: Date | null;
@@ -646,6 +737,7 @@ async function loadExitSummary(societyId: string, leaseId: string, now: Date): P
     leaseType: lease.leaseType,
     status: lease.status,
     exitDate: lease.exitDate,
+    scheduledExit: lease.status !== "RESILIE" && Boolean(lease.exitDate) && Boolean(exitEvent),
     monthlyRentHT,
     notice: notice
       ? { id: notice.id, title: notice.title, eventDate: notice.eventDate, dueDate: notice.dueDate, description: notice.description }
