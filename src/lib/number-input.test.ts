@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   checkNumberField,
   checkNumberFields,
+  formatNumberBound,
   normalizeNumberInput,
   numberOr,
   numberOrNull,
@@ -51,6 +52,28 @@ describe("checkNumberField", () => {
   it("contrôle les bornes", () => {
     expect(checkNumberField({ id: "d", label: "Durée", value: "0", min: 1 })?.message).toContain("au moins 1");
     expect(checkNumberField({ id: "t", label: "TVA", value: "120", max: 100 })?.message).toContain("au plus 100");
+  });
+
+  it("affiche les bornes au format français", () => {
+    expect(checkNumberField({ id: "p", label: "Prix", value: "0", min: 0.01 })?.message).toBe(
+      "Prix : la valeur doit être au moins 0,01."
+    );
+    expect(checkNumberField({ id: "t", label: "Taux", value: "120", max: 99.99 })?.message).toBe(
+      "Taux : la valeur doit être au plus 99,99."
+    );
+    expect(checkNumberField({ id: "m", label: "Montant", value: "2000000", max: 1_500_000 })?.message).toBe(
+      "Montant : la valeur doit être au plus 1\u202f500\u202f000."
+    );
+    expect(checkNumberField({ id: "a", label: "Année", value: "1700", min: 1800 })?.message).toBe(
+      "Année : la valeur doit être au moins 1800."
+    );
+  });
+
+  it("formatNumberBound : virgule décimale, milliers à partir de 10 000", () => {
+    expect(formatNumberBound(0.01)).toBe("0,01");
+    expect(formatNumberBound(-0.5)).toBe("-0,5");
+    expect(formatNumberBound(9999)).toBe("9999");
+    expect(formatNumberBound(12500.5)).toBe("12\u202f500,5");
   });
 
   it("renvoie la première erreur d'une liste", () => {

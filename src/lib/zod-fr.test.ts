@@ -21,6 +21,13 @@ describe("messages Zod en français", () => {
     expect(firstMessage(z.array(z.string()).nonempty(), [])).toBe("Doit contenir au moins 1 élément");
   });
 
+  it("affiche les bornes numériques au format français", () => {
+    expect(firstMessage(z.number().min(0.01), 0)).toBe("Doit être supérieur ou égal à 0,01");
+    expect(firstMessage(z.number().max(99.5), 100)).toBe("Doit être inférieur ou égal à 99,5");
+    expect(firstMessage(z.number().max(1_000_000), 2_000_000)).toBe("Doit être inférieur ou égal à 1\u202f000\u202f000");
+    expect(firstMessage(z.number().multipleOf(0.5), 0.3)).toBe("Doit être un multiple de 0,5");
+  });
+
   it("garde les messages écrits dans le schéma", () => {
     expect(firstMessage(z.string().min(2, "Nom trop court"), "a")).toBe("Nom trop court");
   });
