@@ -60,7 +60,7 @@ export default function AutomatisationPage() {
           </p>
         </div>
         <InfoBox type="info">
-          Chaque workflow configuré affiche son historique d'exécution : les 3 dernières exécutions avec leur statut (succès/échec/en cours). Pour les automatisations déjà disponibles sans configuration manuelle, utilisez les modules Relances, Indices, Facturation et Tickets.
+          Chaque workflow configuré affiche son historique d'exécution : les 3 dernières exécutions avec leur statut (succès/échec/en cours). Pour les automatisations déjà disponibles sans configuration manuelle, utilisez les modules Relances, Révisions, Facturation et Tickets.
         </InfoBox>
       </HelpSection>
 
@@ -141,7 +141,7 @@ export default function AutomatisationPage() {
 
       <HelpSection id="indices" title="Indices INSEE">
         <p>
-          Le module <strong>Indices</strong> suit les 4 indices de référence pour les révisions de loyer :
+          L'onglet <strong>Indices INSEE</strong> de l'écran <strong>Révisions</strong> suit les 4 indices de référence pour les révisions de loyer :
         </p>
         <div className="rounded-lg border overflow-hidden">
           <table className="w-full text-sm">
@@ -187,7 +187,7 @@ export default function AutomatisationPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment rattraper des révisions de loyer oubliées ?</p>
-            <p>Allez dans <strong>Indices</strong> et utilisez le bouton <strong>Rattraper</strong>. L'application recalcule année par année les révisions manquées et vous propose de les appliquer rétroactivement.</p>
+            <p>Allez dans <strong>Révisions</strong> et utilisez le bouton <strong>Rattraper</strong>. L'application recalcule année par année les révisions manquées et vous propose de les appliquer rétroactivement.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">La prédiction IA est-elle fiable ?</p>

@@ -214,7 +214,7 @@ export interface InseeSyncOptions {
    */
   acceptAnomalies?: boolean;
   /**
-   * Acceptation ciblée (action « Forcer l'acceptation » de /indices) : seules ces
+   * Acceptation ciblée (action « Forcer l'acceptation » de /baux/revisions) : seules ces
    * périodes sont acceptées, et seulement si la valeur reçue est exactement celle
    * confirmée par l'utilisateur. Les autres anomalies restent bloquées.
    */

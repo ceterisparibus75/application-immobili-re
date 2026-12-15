@@ -1,5 +1,5 @@
 /**
- * Suivi de l'indexation (page /indices) — module PUR, sans accès base.
+ * Suivi de l'indexation (suivi de /baux/revisions) — module PUR, sans accès base.
  *
  *  - `computeIndexationGap` (I8) : écart entre le loyer perçu et le loyer
  *    théorique recalculé depuis l'indice initial figé du bail, annualisé selon

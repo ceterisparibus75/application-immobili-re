@@ -37,7 +37,7 @@ export function ActionsBar({
     ...(pendingRevisionCount > 0
       ? [
           {
-            href: "/indices",
+            href: "/baux/revisions",
             icon: <TrendingUp className="h-3.5 w-3.5 shrink-0" />,
             label: `${pendingRevisionCount} révision${pendingRevisionCount > 1 ? "s" : ""} à traiter`,
             color: "var(--color-status-caution)",

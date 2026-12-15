@@ -39,7 +39,7 @@ export function RevisionList({
             </p>
           )}
           <Button variant="outline" size="sm" className="gap-1.5" asChild>
-            <Link href="/indices" className="mt-4 inline-block">
+            <Link href="/baux/revisions?onglet=indices" className="mt-4 inline-block">
               <BarChart className="h-3.5 w-3.5" />
               Consulter les indices INSEE
             </Link>

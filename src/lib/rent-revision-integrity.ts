@@ -10,7 +10,7 @@
  *  - l'indice initial figé est comparé à la valeur INSEE ;
  *  - les baux à taux fixe sont contrôlés sur la chaîne des loyers.
  *
- * Utilisé par /indices et par le cron rent-revisions, qui mémorise le
+ * Utilisé par le suivi de /baux/revisions et par le cron rent-revisions, qui mémorise le
  * résultat dans `Lease.lastRevisionCheckError` (ligne « INTEGRITY: … »).
  */
 

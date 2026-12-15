@@ -123,7 +123,7 @@ describe("digest quotidien — suivi de l'indexation", () => {
     );
   });
 
-  it("l'email renvoie vers /indices filtré", async () => {
+  it("l'email renvoie vers le suivi des révisions filtré", async () => {
     const digest = await buildDailyDigestForUser("user-1", NOW);
     await sendDailyDigestEmail({
       to: digest!.userEmail,
@@ -133,9 +133,9 @@ describe("digest quotidien — suivi de l'indexation", () => {
       date: NOW,
     });
     const html: string = mockEmailsSend.mock.calls[0][0].html;
-    expect(html).toContain("/indices?filtre=bloquees");
+    expect(html).toContain("/baux/revisions?filtre=bloquees");
     expect(html).toContain("2</strong> baux dont la révision est bloquée");
-    expect(html).toContain("/indices?filtre=anomalies");
+    expect(html).toContain("/baux/revisions?filtre=anomalies");
     expect(html).toContain("3</strong> baux avec anomalie d'indexation");
     expect(html).toContain("nouveau ou modifié");
   });
