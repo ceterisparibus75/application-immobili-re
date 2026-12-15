@@ -33,7 +33,6 @@ import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type {
-  LeaseStatus,
   LeaseType,
   LeaseDestination,
   PaymentFrequency,
@@ -46,27 +45,9 @@ import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { getLeaseTermStatus } from "@/lib/lease-term";
+import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { getLeaseExitSummary } from "@/actions/lease-exit";
 import { LeaseExitPanel } from "./_components/lease-exit-panel";
-
-const STATUS_LABELS: Record<LeaseStatus, string> = {
-  EN_COURS: "En cours",
-  RESILIE: "Résilié",
-  RENOUVELE: "Renouvelé",
-  EN_NEGOCIATION: "En négociation",
-  CONTENTIEUX: "Contentieux",
-};
-
-const STATUS_VARIANTS: Record<
-  LeaseStatus,
-  "success" | "secondary" | "warning" | "destructive" | "default"
-> = {
-  EN_COURS: "success",
-  RESILIE: "secondary",
-  RENOUVELE: "default",
-  EN_NEGOCIATION: "warning",
-  CONTENTIEUX: "destructive",
-};
 
 const TYPE_LABELS: Record<LeaseType, string> = {
   HABITATION: "Bail d'habitation (loi 1989)",
@@ -192,18 +173,18 @@ export default async function BailDetailPage({
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-4">
-          <Link href="/baux">
-            <Button variant="ghost" size="icon">
+          <Button aria-label="Retour aux baux" variant="ghost" size="icon" asChild>
+            <Link href="/baux">
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-bold tracking-tight">
                 {tenantName(lease.tenant)}
               </h1>
-              <Badge variant={STATUS_VARIANTS[lease.status]}>
-                {STATUS_LABELS[lease.status]}
+              <Badge variant={LEASE_STATUS_VARIANTS[lease.status]}>
+                {LEASE_STATUS_LABELS[lease.status]}
               </Badge>
               {term.shortLabel && (
                 <Badge variant="outline" title={term.detail ?? undefined}>
@@ -222,12 +203,12 @@ export default async function BailDetailPage({
         </div>
         <div className="flex items-center gap-2">
           {isActive && (
-            <Link href={`/baux/${lease.id}/modifier`}>
-              <Button variant="outline">
+            <Button variant="outline" asChild>
+              <Link href={`/baux/${lease.id}/modifier`}>
                 <Pencil className="h-4 w-4" />
                 Modifier
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           )}
           <DeleteLeaseButton
             societyId={societyId}
@@ -440,11 +421,11 @@ export default async function BailDetailPage({
                   <p className="text-sm">{lease.tenant.mobile}</p>
                 </div>
               )}
-              <Link href={`/locataires/${lease.tenant.id}`}>
-                <Button variant="outline" size="sm" className="w-full mt-2">
+              <Button variant="outline" size="sm" className="w-full mt-2" asChild>
+                <Link href={`/locataires/${lease.tenant.id}`}>
                   Voir la fiche locataire
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </CardContent>
           </Card>
 
@@ -476,17 +457,16 @@ export default async function BailDetailPage({
                       : ""}
                   </p>
                   <p className="text-xs text-muted-foreground">{ll.lot.area} m²</p>
-                  <Link
-                    href={`/patrimoine/immeubles/${ll.lot.building.id}/lots/${ll.lot.id}`}
-                  >
-                    <Button
+                  <Button
                       variant="ghost"
                       size="sm"
-                      className="w-full mt-1 text-xs h-7"
-                    >
+                      className="w-full mt-1 text-xs h-7" asChild>
+                    <Link
+                    href={`/patrimoine/immeubles/${ll.lot.building.id}/lots/${ll.lot.id}`}
+                  >
                       Voir le lot
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 </div>
               ))}
               {lease.leaseLots.length > 1 && (
@@ -573,11 +553,11 @@ export default async function BailDetailPage({
                     </span>
                   )}
                 </div>
-                <Link href={`/locataires/${lease.tenant.id}#facturation`}>
-                  <Button variant="outline" size="sm" className="w-full mt-1">
+                <Button variant="outline" size="sm" className="w-full mt-1" asChild>
+                  <Link href={`/locataires/${lease.tenant.id}#facturation`}>
                     Voir sur la fiche locataire
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </CardContent>
             </Card>
           )}
@@ -639,11 +619,11 @@ export default async function BailDetailPage({
                     </p>
                   )}
                 </div>
-                <Link href={`/baux/${lease.id}/releves-gestion`}>
-                  <Button variant="outline" size="sm" className="w-full mt-2">
+                <Button variant="outline" size="sm" className="w-full mt-2" asChild>
+                  <Link href={`/baux/${lease.id}/releves-gestion`}>
                     Décomptes de gestion
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </CardContent>
             </Card>
           )}
@@ -652,12 +632,12 @@ export default async function BailDetailPage({
           {leaseDocuments.length > 0 && (
             <Card>
               <CardContent className="pt-4">
-                <Link href="/documents">
-                  <Button variant="ghost" size="sm" className="w-full gap-2">
+                <Button variant="ghost" size="sm" className="w-full gap-2" asChild>
+                  <Link href="/documents">
                     <ExternalLink className="h-3.5 w-3.5" />
                     Gérer les documents ({leaseDocuments.length})
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </CardContent>
             </Card>
           )}

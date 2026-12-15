@@ -11,8 +11,6 @@ import {
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import {
-  Building2,
-  ChevronRight,
   FileText,
   Home,
   Pencil,
@@ -113,22 +111,8 @@ export default async function LotDetailPage({
 
   return (
     <div className="space-y-6">
-      {/* Fil d'Ariane + Header */}
+      {/* En-tête (le fil d'Ariane est celui du layout : immeuble puis lot) */}
       <div className="space-y-3">
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-1.5 text-sm text-muted-foreground flex-wrap">
-          <Link href="/patrimoine/immeubles" className="hover:text-foreground transition-colors">
-            Immeubles
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-          <Link href={`/patrimoine/immeubles/${id}`} className="hover:text-foreground transition-colors flex items-center gap-1">
-            <Building2 className="h-3.5 w-3.5" />
-            {lot.building.name}
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-          <span className="text-foreground font-medium">Lot {lot.number}</span>
-        </div>
-
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-3 flex-wrap">
@@ -143,12 +127,12 @@ export default async function LotDetailPage({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Link href={`/patrimoine/immeubles/${id}/lots/${lotId}/modifier`}>
-              <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/patrimoine/immeubles/${id}/lots/${lotId}/modifier`}>
                 <Pencil className="h-4 w-4" />
                 Modifier
-              </Button>
-            </Link>
+              </Link>
+            </Button>
             <DeleteLotButton
               societyId={societyId}
               buildingId={id}
@@ -179,12 +163,12 @@ export default async function LotDetailPage({
                 </p>
               </div>
             </div>
-            <Link href={`/baux/${activeLease.id}`}>
-              <Button size="sm" variant="outline">
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/baux/${activeLease.id}`}>
                 <FileText className="h-4 w-4" />
                 Voir le bail
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </div>
       ) : (
@@ -192,11 +176,11 @@ export default async function LotDetailPage({
           <p className="text-sm text-muted-foreground">
             Aucun bail actif sur ce lot
           </p>
-          <Link href={`/baux/nouveau?lotId=${lot.id}`}>
-            <Button size="sm" variant="outline" className="mt-2">
+          <Button size="sm" variant="outline" className="mt-2" asChild>
+            <Link href={`/baux/nouveau?lotId=${lot.id}`}>
               Créer un bail
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       )}
 
@@ -252,12 +236,12 @@ export default async function LotDetailPage({
             <Separator />
             <InfoRow label="Nombre de baux" value={`${lot._count.leases}`} />
             {lot.status === "VACANT" && (
-              <Link href={`/baux/nouveau?lotId=${lot.id}`}>
-                <Button size="sm" variant="outline" className="w-full mt-1">
+              <Button size="sm" variant="outline" className="w-full mt-1" asChild>
+                <Link href={`/baux/nouveau?lotId=${lot.id}`}>
                   <Plus className="h-4 w-4" />
                   Créer un bail
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
           </CardContent>
         </Card>

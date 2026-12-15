@@ -227,11 +227,11 @@ export default async function DetailDecompteGestionPage({
       {/* Header */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-4">
-          <Link href={`/baux/${leaseId}/releves-gestion`}>
-            <Button variant="ghost" size="icon">
+          <Button aria-label="Retour aux relevés de gestion" variant="ghost" size="icon" asChild>
+            <Link href={`/baux/${leaseId}/releves-gestion`}>
               <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-bold tracking-tight">

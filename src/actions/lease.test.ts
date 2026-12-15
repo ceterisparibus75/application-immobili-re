@@ -67,6 +67,20 @@ describe("createLease", () => {
     const r = await createLease("society-1", validLeaseInput)
     expect(r.success).toBe(true); expect(r.data?.id).toBe("lease-new")
   })
+  it("crée à terme échu un bail saisi « Terme échu » (formulaire bail rapide)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.lot.findMany.mockResolvedValue([{ id: VALID_CUID, buildingId: "b1" }] as never)
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenantPhysique({ id: VALID_CUID2 }) as never)
+    prismaMock.leaseLot.findMany.mockResolvedValue([])
+    prismaMock.lease.create.mockResolvedValue({ id: "lease-echu" } as never)
+    prismaMock.lot.updateMany.mockResolvedValue({ count: 1 } as never)
+    prismaMock.lot.update.mockResolvedValue({} as never)
+    const r = await createLease("society-1", { ...validLeaseInput, billingTerm: "ECHU" } as unknown as CreateLeaseInput)
+    expect(r.success).toBe(true)
+    expect(prismaMock.lease.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ billingTerm: "ECHU" }) })
+    )
+  })
   it("met tous les lots en OCCUPE", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.lot.findMany.mockResolvedValue([{ id: VALID_CUID, buildingId: "b1" }] as never)

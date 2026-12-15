@@ -90,15 +90,16 @@ export default async function ImmeublesPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/import/en-masse?type=buildings">
-            <Button variant="outline">
+          <Button variant="outline" asChild>
+            <Link href="/import/en-masse?type=buildings">
               <Upload className="h-4 w-4" />
               Import CSV
-            </Button>
-          </Link>
-          <Link href="/patrimoine/immeubles/nouveau">
-            <Button><Plus className="h-4 w-4" />Nouvel immeuble</Button>
-          </Link>
+            </Link>
+          </Button>
+          <Button asChild>
+            <Link href="/patrimoine/immeubles/nouveau"><Plus className="h-4 w-4" />Nouvel immeuble
+            </Link>
+          </Button>
         </div>
       </div>
 

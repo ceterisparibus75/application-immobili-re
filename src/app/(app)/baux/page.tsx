@@ -12,7 +12,8 @@ import Link from "next/link";
 import { ExportBaux } from "@/components/exports/export-baux";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import type { LeaseStatus, LeaseType, LeaseDestination, TenantEntityType } from "@/generated/prisma/client";
+import type { LeaseType, LeaseDestination, TenantEntityType } from "@/generated/prisma/client";
+import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { BauxViewToggle, type BuildingGroupSummary, type LeaseSummary } from "./_components/baux-view-toggle";
 import { getLeasesIndexationStatus } from "@/actions/rent-revision-list";
 import type { LeaseIndexationListStatus } from "@/lib/revision-list-status";
@@ -60,24 +61,6 @@ function NewLeaseMenu({ align = "end" }: { align?: "start" | "center" | "end" })
   );
 }
 
-const STATUS_LABELS: Record<LeaseStatus, string> = {
-  EN_COURS: "En cours",
-  RESILIE: "Résilié",
-  RENOUVELE: "Renouvelé",
-  EN_NEGOCIATION: "En négociation",
-  CONTENTIEUX: "Contentieux",
-};
-
-const STATUS_VARIANTS: Record<
-  LeaseStatus,
-  "success" | "secondary" | "warning" | "destructive" | "default"
-> = {
-  EN_COURS: "success",
-  RESILIE: "secondary",
-  RENOUVELE: "default",
-  EN_NEGOCIATION: "warning",
-  CONTENTIEUX: "destructive",
-};
 
 const TYPE_LABELS: Record<LeaseType, string> = {
   HABITATION: "Habitation",
@@ -225,8 +208,8 @@ function toLeaseSummary(lease: Lease, statuses: IndexationStatuses, future: Futu
     termDetail: term.detail,
     termIndefinite: term.regime === "PROLONGATION" || term.regime === "REQUALIFICATION",
     status: lease.status,
-    statusLabel: STATUS_LABELS[lease.status],
-    statusVariant: STATUS_VARIANTS[lease.status],
+    statusLabel: LEASE_STATUS_LABELS[lease.status],
+    statusVariant: LEASE_STATUS_VARIANTS[lease.status],
     leaseTypeLabel: TYPE_LABELS[lease.leaseType],
     isThirdPartyManaged: lease.isThirdPartyManaged,
     indexationStatus: idx.variant,
@@ -304,12 +287,12 @@ export default async function BauxPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ExportBaux data={exportData} />
-          <Link href="/baux/import">
-            <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" asChild>
+            <Link href="/baux/import">
               <Upload className="h-4 w-4" />
               Import bail PDF
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <NewLeaseMenu />
         </div>
       </div>
@@ -325,12 +308,12 @@ export default async function BauxPage() {
               Créez votre premier bail depuis un lot et un locataire existants, ou importez un bail signé pour préremplir les données.
             </p>
             <div className="flex flex-wrap justify-center gap-2">
-              <Link href="/baux/import">
-                <Button variant="outline">
+              <Button variant="outline" asChild>
+                <Link href="/baux/import">
                   <Upload className="h-4 w-4" />
                   Import bail PDF
-                </Button>
-              </Link>
+                </Link>
+              </Button>
               <NewLeaseMenu align="center" />
             </div>
           </CardContent>

@@ -345,7 +345,7 @@ export function SectionBail({ form, onChange, agencies }: { form: BailForm; onCh
           <FieldRow label="Périodicité">
             <NativeSelect value={form.paymentFrequency} onChange={(e) => onChange({ paymentFrequency: e.target.value })} options={PAYMENT_FREQ_OPTIONS} />
           </FieldRow>
-          <FieldRow label="Terme">
+          <FieldRow label="Terme de facturation">
             <NativeSelect value={form.billingTerm} onChange={(e) => onChange({ billingTerm: e.target.value })} options={BILLING_TERM_OPTIONS} />
           </FieldRow>
           <FieldRow label="Indice révision">

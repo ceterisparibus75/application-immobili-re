@@ -29,6 +29,7 @@ import { createCreditNotesBatch } from "@/actions/invoice";
 import { toast } from "sonner";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { InvoiceStatus, InvoiceType, TenantEntityType } from "@/generated/prisma/client";
+import { INVOICE_STATUS_LABELS, INVOICE_STATUS_VARIANTS } from "@/lib/labels/invoice-status";
 
 type InvoiceItem = {
   id: string;
@@ -56,34 +57,6 @@ type InvoiceItem = {
 };
 
 type DeliveryStatus = { status: string | null; label: string | null };
-
-const STATUS_LABELS: Record<InvoiceStatus, string> = {
-  BROUILLON: "Brouillon",
-  VALIDEE: "Validée",
-  ENVOYEE: "Envoyée",
-  EN_ATTENTE: "En attente",
-  PAYE: "Payée",
-  PARTIELLEMENT_PAYE: "Part. payée",
-  EN_RETARD: "En retard",
-  RELANCEE: "Relancée",
-  LITIGIEUX: "Litigieux",
-  IRRECOUVRABLE: "Irrécouvrable",
-  ANNULEE: "Annulée",
-};
-
-const STATUS_VARIANTS: Record<InvoiceStatus, "default" | "success" | "warning" | "destructive" | "secondary" | "outline"> = {
-  BROUILLON: "outline",
-  VALIDEE: "secondary",
-  ENVOYEE: "default",
-  EN_ATTENTE: "default",
-  PAYE: "success",
-  PARTIELLEMENT_PAYE: "warning",
-  EN_RETARD: "destructive",
-  RELANCEE: "destructive",
-  LITIGIEUX: "destructive",
-  IRRECOUVRABLE: "secondary",
-  ANNULEE: "outline",
-};
 
 const TYPE_LABELS: Record<InvoiceType, string> = {
   APPEL_LOYER: "Appel loyer",
@@ -339,8 +312,8 @@ export function InvoicesList({
 
   const statusOptions = useMemo(() => {
     return Array.from(new Set(invoices.map((invoice) => invoice.status)))
-      .sort((a, b) => STATUS_LABELS[a].localeCompare(STATUS_LABELS[b], "fr"))
-      .map((status) => ({ value: status, label: STATUS_LABELS[status] }));
+      .sort((a, b) => INVOICE_STATUS_LABELS[a].localeCompare(INVOICE_STATUS_LABELS[b], "fr"))
+      .map((status) => ({ value: status, label: INVOICE_STATUS_LABELS[status] }));
   }, [invoices]);
 
   const typeOptions = useMemo(() => {
@@ -384,7 +357,7 @@ export function InvoicesList({
         getTenantName(invoice.tenant),
         getBuildingName(invoice),
         TYPE_LABELS[invoice.invoiceType],
-        STATUS_LABELS[getDisplayStatus(invoice)],
+        INVOICE_STATUS_LABELS[getDisplayStatus(invoice)],
       ].join(" ").toLocaleLowerCase("fr-FR");
 
       return haystack.includes(normalizedQuery);
@@ -887,8 +860,8 @@ export function InvoicesList({
                       </div>
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <Badge variant="outline" className="text-xs">{TYPE_LABELS[invoice.invoiceType]}</Badge>
-                        <Badge variant={STATUS_VARIANTS[displayStatus]} className="text-xs">
-                          {STATUS_LABELS[displayStatus]}
+                        <Badge variant={INVOICE_STATUS_VARIANTS[displayStatus]} className="text-xs">
+                          {INVOICE_STATUS_LABELS[displayStatus]}
                         </Badge>
                       </div>
                     </div>

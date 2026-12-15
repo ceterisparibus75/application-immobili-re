@@ -20,6 +20,7 @@ import { ArrowLeft, FileText } from "lucide-react";
 import Link from "next/link";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import ReconciliationClient from "./_components/reconciliation-client";
+import { ReconciledItemActions } from "./_components/reconciled-item-actions";
 import { Suspense } from "react";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
@@ -178,18 +179,18 @@ async function ReconciledItemsSection({
                   {r.transaction.amount >= 0 ? "+" : ""}{formatCurrency(r.transaction.amount)}
                 </span>
                 <Badge variant="success" className="text-xs">Rapproché</Badge>
-                {r.transaction.journalEntryId ? (
+                {r.transaction.journalEntryId && (
                   <Badge variant="outline" className="gap-1 text-xs">
                     <FileText className="h-3 w-3" />
-                    BQUE générée
+                    Écriture de banque générée
                   </Badge>
-                ) : (
-                  <GenerateJournalEntryButton
-                    societyId={societyId}
-                    transactionId={r.transaction.id}
-                  />
                 )}
-                <UnreconcileButton societyId={societyId} reconciliationId={r.id} />
+                <ReconciledItemActions
+                  societyId={societyId}
+                  reconciliationId={r.id}
+                  transactionId={r.transaction.id}
+                  hasJournalEntry={Boolean(r.transaction.journalEntryId)}
+                />
               </div>
             </div>
           ))}
@@ -213,36 +214,3 @@ function ReconciledItemsSkeleton() {
   );
 }
 
-function GenerateJournalEntryButton({
-  societyId,
-  transactionId,
-}: {
-  societyId: string;
-  transactionId: string;
-}) {
-  return (
-    <form action={async () => {
-      "use server";
-      const { generateJournalEntry } = await import("@/actions/bank-reconciliation");
-      await generateJournalEntry(societyId, transactionId);
-    }}>
-      <button type="submit" className="text-xs text-muted-foreground hover:text-foreground transition-colors underline">
-        Générer BQUE
-      </button>
-    </form>
-  );
-}
-
-function UnreconcileButton({ societyId, reconciliationId }: { societyId: string; reconciliationId: string }) {
-  return (
-    <form action={async () => {
-      "use server";
-      const { unreconcile } = await import("@/actions/bank-reconciliation");
-      await unreconcile(societyId, reconciliationId);
-    }}>
-      <button type="submit" className="text-xs text-muted-foreground hover:text-destructive transition-colors underline">
-        Annuler
-      </button>
-    </form>
-  );
-}

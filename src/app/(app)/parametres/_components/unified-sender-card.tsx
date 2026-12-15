@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   Card,
   CardContent,
@@ -103,6 +104,7 @@ export function UnifiedSenderCard() {
   const [senderEmail, setSenderEmail] = useState("");
   const [senderName, setSenderName] = useState("");
   const [isPending, startTransition] = useTransition();
+  const confirm = useConfirm();
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -188,11 +190,14 @@ export function UnifiedSenderCard() {
     });
   }
 
-  function handleRemove() {
+  async function handleRemove() {
     if (
-      !confirm(
-        "Supprimer l'expéditeur unifié ? Vos sociétés sans sender propre repasseront sur noreply@mygestia.immo."
-      )
+      !(await confirm({
+        title: "Supprimer l'expéditeur unifié ?",
+        description: "Vos sociétés sans expéditeur propre repasseront sur noreply@mygestia.immo.",
+        confirmLabel: "Supprimer",
+        destructive: true,
+      }))
     )
       return;
     startTransition(async () => {

@@ -9,9 +9,11 @@ type Props = {
   invoiceId: string;
   societyId: string;
   alreadySent?: boolean;
+  /** Action principale de la fiche (facture validée non envoyée) : variante pleine. */
+  primary?: boolean;
 };
 
-export function SendInvoiceButton({ invoiceId, alreadySent = false }: Props) {
+export function SendInvoiceButton({ invoiceId, alreadySent = false, primary = false }: Props) {
   const [sending, setSending] = useState(false);
 
   async function handleSend() {
@@ -31,7 +33,7 @@ export function SendInvoiceButton({ invoiceId, alreadySent = false }: Props) {
   }
 
   return (
-    <Button variant="outline" size="sm" onClick={handleSend} disabled={sending}>
+    <Button variant={primary ? "default" : "outline"} size="sm" onClick={handleSend} disabled={sending}>
       <Send className="h-4 w-4" />
       {sending ? "Envoi…" : alreadySent ? "Renvoyer au locataire" : "Envoyer au locataire"}
     </Button>

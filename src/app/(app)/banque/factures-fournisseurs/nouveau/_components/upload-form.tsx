@@ -215,7 +215,7 @@ export function UploadForm({ societyId }: Props) {
                     <p className="truncate text-sm font-medium text-[var(--color-brand-deep)]">{file.name}</p>
                     <p className="text-xs text-muted-foreground">{(file.size / 1024 / 1024).toFixed(2)} Mo · PDF</p>
                   </div>
-                  <Button
+                  <Button aria-label="Retirer ce fichier"
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"

@@ -12,25 +12,19 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { ArrowLeft, Loader2, Plus, Trash2, AlertTriangle } from "lucide-react";
+import { ArrowLeft, Loader2, AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
-
-type InvoiceLine = {
-  label: string;
-  quantity: number;
-  unitPrice: number;
-  vatRate: number;
-};
-
-const VAT_RATES = [
-  { value: "0", label: "0 % (exonéré)" },
-  { value: "2.1", label: "2,1 %" },
-  { value: "5.5", label: "5,5 %" },
-  { value: "8.5", label: "8,5 % (DOM-TOM)" },
-  { value: "10", label: "10 %" },
-  { value: "20", label: "20 %" },
-];
+import {
+  InvoiceLinesEditor,
+  computeInvoiceLineTotals,
+  emptyInvoiceLine,
+  parseInvoiceLines,
+  toInvoiceLineDrafts,
+  type InvoiceLineData,
+  type InvoiceLineDraft,
+  type InvoiceLineError,
+} from "../../../_components/invoice-lines-editor";
 
 function fmt(v: number) {
   return new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(v);
@@ -45,7 +39,7 @@ interface Props {
   dueDate: string;
   periodStart: string;
   periodEnd: string;
-  initialLines: InvoiceLine[];
+  initialLines: InvoiceLineData[];
 }
 
 export function EditDraftForm({
@@ -64,37 +58,23 @@ export function EditDraftForm({
   const [dueDate, setDueDate] = useState(initDueDate);
   const [periodStart, setPeriodStart] = useState(initPeriodStart);
   const [periodEnd, setPeriodEnd] = useState(initPeriodEnd);
-  const [lines, setLines] = useState<InvoiceLine[]>(
-    initialLines.length > 0
-      ? initialLines
-      : [{ label: "", quantity: 1, unitPrice: 0, vatRate: 20 }]
+  const [lines, setLines] = useState<InvoiceLineDraft[]>(
+    initialLines.length > 0 ? toInvoiceLineDrafts(initialLines) : [emptyInvoiceLine()]
   );
+  const [lineError, setLineError] = useState<InvoiceLineError | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  function addLine() {
-    setLines([...lines, { label: "", quantity: 1, unitPrice: 0, vatRate: 20 }]);
-  }
-
-  function removeLine(index: number) {
-    if (lines.length === 1) return;
-    setLines(lines.filter((_, i) => i !== index));
-  }
-
-  function updateLine(index: number, field: keyof InvoiceLine, value: string | number) {
-    setLines(lines.map((line, i) => (i === index ? { ...line, [field]: value } : line)));
-  }
-
-  const totals = lines.reduce(
-    (acc, line) => {
-      const ht = line.quantity * line.unitPrice;
-      const vat = ht * (line.vatRate / 100);
-      return { ht: acc.ht + ht, vat: acc.vat + vat, ttc: acc.ttc + ht + vat };
-    },
-    { ht: 0, vat: 0, ttc: 0 }
-  );
+  const totals = computeInvoiceLineTotals(lines);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const parsed = parseInvoiceLines(lines);
+    if (!parsed.ok) {
+      setLineError(parsed.error);
+      toast.error(parsed.error.message);
+      return;
+    }
+    setLineError(null);
     setIsSaving(true);
     try {
       const result = await updateDraftInvoice(societyId, invoiceId, {
@@ -102,7 +82,7 @@ export function EditDraftForm({
         dueDate,
         periodStart: periodStart || null,
         periodEnd: periodEnd || null,
-        lines,
+        lines: parsed.lines,
       });
       if (result.success) {
         toast.success("Brouillon mis à jour");
@@ -119,11 +99,11 @@ export function EditDraftForm({
     <form onSubmit={handleSubmit} className="space-y-6 max-w-3xl">
       {/* En-tête */}
       <div className="flex items-center gap-4">
-        <Link href={`/facturation/${invoiceId}`}>
-          <Button aria-label="Retour" variant="ghost" size="icon" type="button">
+        <Button variant="ghost" size="icon" asChild>
+          <Link href={`/facturation/${invoiceId}`} aria-label="Retour à la facture">
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Modifier le brouillon
@@ -201,69 +181,7 @@ export function EditDraftForm({
           <CardTitle>Lignes de facturation</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-3">
-            {lines.map((line, index) => (
-              <div key={index} className="grid grid-cols-12 gap-2 items-end">
-                <div className="col-span-5 space-y-1">
-                  {index === 0 && <Label className="text-xs">Désignation</Label>}
-                  <Input
-                    value={line.label}
-                    onChange={(e) => updateLine(index, "label", e.target.value)}
-                    placeholder="Ex : Loyer HT — janvier 2025"
-                    required
-                  />
-                </div>
-                <div className="col-span-2 space-y-1">
-                  {index === 0 && <Label className="text-xs">Qté</Label>}
-                  <Input
-                    type="number"
-                    min={0}
-                    step={0.01}
-                    value={line.quantity}
-                    onChange={(e) => updateLine(index, "quantity", parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <div className="col-span-2 space-y-1">
-                  {index === 0 && <Label className="text-xs">PU HT (€)</Label>}
-                  <Input
-                    type="number"
-                    step={0.01}
-                    value={line.unitPrice}
-                    onChange={(e) => updateLine(index, "unitPrice", parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <div className="col-span-2 space-y-1">
-                  {index === 0 && <Label className="text-xs">TVA %</Label>}
-                  <select
-                    value={String(line.vatRate)}
-                    onChange={(e) => updateLine(index, "vatRate", parseFloat(e.target.value))}
-                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {VAT_RATES.map((r) => (
-                      <option key={r.value} value={r.value}>{r.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="col-span-1">
-                  {index === 0 && <div className="h-4" />}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => removeLine(index)}
-                    disabled={lines.length === 1}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <Button type="button" variant="outline" size="sm" onClick={addLine}>
-            <Plus className="h-4 w-4" />
-            Ajouter une ligne
-          </Button>
+          <InvoiceLinesEditor lines={lines} onChange={setLines} error={lineError} />
 
           <div className="border-t pt-4 space-y-1 text-sm">
             <div className="flex justify-between">
@@ -283,9 +201,9 @@ export function EditDraftForm({
       </Card>
 
       <div className="flex justify-end gap-3">
-        <Link href={`/facturation/${invoiceId}`}>
-          <Button variant="outline" type="button">Annuler</Button>
-        </Link>
+        <Button variant="outline" asChild>
+          <Link href={`/facturation/${invoiceId}`}>Annuler</Link>
+        </Button>
         <Button type="submit" disabled={isSaving}>
           {isSaving ? (
             <>

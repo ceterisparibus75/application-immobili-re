@@ -150,11 +150,11 @@ export default function ModifierLocatairePage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="flex items-center gap-4">
-        <Link href={`/locataires/${params.id}`}>
-          <Button aria-label="Retour" variant="ghost" size="icon">
+        <Button aria-label="Retour" variant="ghost" size="icon" asChild>
+          <Link href={`/locataires/${params.id}`}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Modifier le locataire</h1>
           <p className="text-muted-foreground">
@@ -334,9 +334,10 @@ export default function ModifierLocatairePage() {
         </Card>
 
         <div className="flex justify-end gap-3">
-          <Link href={`/locataires/${params.id}`}>
-            <Button variant="outline" type="button">Annuler</Button>
-          </Link>
+          <Button variant="outline" asChild>
+            <Link href={`/locataires/${params.id}`}>Annuler
+            </Link>
+          </Button>
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <><Loader2 className="h-4 w-4 animate-spin" />Enregistrement...</>

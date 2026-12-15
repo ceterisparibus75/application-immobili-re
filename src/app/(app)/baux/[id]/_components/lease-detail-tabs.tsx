@@ -507,12 +507,12 @@ export function LeaseDetailTabs({
                 <TrendingUp className="h-4 w-4 text-muted-foreground" />
                 Révisions de loyer ({loyer.rentRevisionsCount})
               </CardTitle>
-              <Link href="/indices">
-                <Button variant="outline" size="sm" className="text-xs gap-1">
+              <Button variant="outline" size="sm" className="text-xs gap-1" asChild>
+                <Link href="/indices">
                   <TrendingUp className="h-3 w-3" />
                   Indices IRL/ILC
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           </CardHeader>
           <CardContent>
@@ -620,11 +620,11 @@ export function LeaseDetailTabs({
                 <FolderOpen className="h-4 w-4 text-muted-foreground" />
                 Documents ({documents.leaseDocuments.length})
               </CardTitle>
-              <Link href="/documents">
-                <Button variant="outline" size="sm" className="text-xs">
+              <Button variant="outline" size="sm" className="text-xs" asChild>
+                <Link href="/documents">
                   Gérer
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           </CardHeader>
           <CardContent>
@@ -655,14 +655,14 @@ export function LeaseDetailTabs({
                       </div>
                     </div>
                     {doc.storagePath && (
-                      <Link
+                      <Button aria-label="Ouvrir le document dans un nouvel onglet" variant="ghost" size="sm" className="h-7 w-7 p-0" asChild>
+                        <Link
                         href={`/api/storage/view?path=${encodeURIComponent(doc.storagePath)}`}
                         target="_blank"
                       >
-                        <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
                           <ExternalLink className="h-3.5 w-3.5" />
-                        </Button>
-                      </Link>
+                        </Link>
+                      </Button>
                     )}
                   </div>
                 ))}

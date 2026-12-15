@@ -13,7 +13,9 @@ vi.mock("next/link", () => ({
 }));
 
 import { usePathname } from "next/navigation";
-import { Breadcrumb } from "./breadcrumb";
+import { Breadcrumb, BREADCRUMB_LABELS, getLabel } from "./breadcrumb";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 
 const mockPathname = vi.mocked(usePathname);
 
@@ -117,5 +119,40 @@ describe("Breadcrumb", () => {
     render(<Breadcrumb />);
     expect(screen.getAllByRole("link")).toHaveLength(2);
     expect(screen.getByText("Nouveau").tagName).toBe("SPAN");
+  });
+});
+
+/** Segments statiques (dossiers) de src/app/(app), hors [param], _privé et (groupe). */
+function staticSegments(dir: string): Set<string> {
+  const found = new Set<string>();
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const name = entry.name;
+    if (name.startsWith("[") || name.startsWith("_") || name.startsWith("(")) continue;
+    found.add(name);
+    for (const child of staticSegments(join(dir, name))) found.add(child);
+  }
+  return found;
+}
+
+describe("getLabel", () => {
+  it("donne un libellé français accentué aux segments courants", () => {
+    expect(getLabel("factures-fournisseurs")).toBe("Factures fournisseurs");
+    expect(getLabel("dashboard")).toBe("Tableau de bord");
+    expect(getLabel("controle-comptable")).toBe("Contrôle comptable");
+    expect(getLabel("ecritures")).toBe("Écritures");
+    expect(getLabel("securite")).toBe("Sécurité");
+    expect(getLabel("tva")).toBe("TVA");
+    expect(getLabel("mise-en-location")).toBe("Mise en location");
+  });
+
+  it("remplace les traits d'union par des espaces en repli", () => {
+    expect(getLabel("segment-encore-inconnu")).toBe("Segment encore inconnu");
+  });
+
+  it("couvre tous les segments statiques de l'espace connecté", () => {
+    const root = join(process.cwd(), "src", "app", "(app)");
+    const missing = [...staticSegments(root)].filter((s) => !(s in BREADCRUMB_LABELS));
+    expect(missing).toEqual([]);
   });
 });

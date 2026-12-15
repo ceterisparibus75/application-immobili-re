@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSociety } from "@/providers/society-provider";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { archiveBankAccount, deleteBankAccount, setBankAccountActive } from "@/actions/bank";
 import { Archive, MoreHorizontal, RotateCcw, Trash2, Loader2 } from "lucide-react";
 
@@ -31,14 +32,18 @@ export function BankAccountActionsMenu({ bankAccountId, accountName, isActive }:
   const router = useRouter();
   const { activeSociety } = useSociety();
   const [isPending, startTransition] = useTransition();
+  const confirm = useConfirm();
   const [error, setError] = useState<string | null>(null);
 
-  function handleArchive() {
+  async function handleArchive() {
     if (!activeSociety) return;
     if (
-      !confirm(
-        `Archiver le compte « ${accountName} » ?\n\nIl ne sera plus synchronisé ni affiché dans les listes actives, mais ses transactions, rapprochements et écritures restent accessibles. Opération réversible.`,
-      )
+      !(await confirm({
+        title: `Archiver le compte « ${accountName} » ?`,
+        description:
+          "Il ne sera plus synchronisé ni affiché dans les listes actives, mais ses transactions, rapprochements et écritures restent accessibles. Opération réversible.",
+        confirmLabel: "Archiver",
+      }))
     ) {
       return;
     }
