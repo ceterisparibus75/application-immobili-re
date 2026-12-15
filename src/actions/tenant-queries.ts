@@ -9,6 +9,7 @@ import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { computeTenantBalances } from "@/lib/tenant-balances";
+import { loadBankTransactionShares, tenantShareOfTransaction, unallocatedAmount } from "@/lib/tenant-bank-share";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 import { fetchListPage } from "@/lib/list-query";
 import {
@@ -324,48 +325,26 @@ export async function getTenantAccountStatement(
       })) ?? []
     : [];
 
-  // Pour chaque transaction touchée, on a besoin du total réconcilié (toutes
-  // affectations confondues, y compris à d'autres locataires) pour connaître
-  // la part non affectée.
-  const touchedTxIds = [...new Set(tenantReconciliations.map((r) => r.transactionId))];
-  const totalReconciledByTx = touchedTxIds.length
-    ? (await prisma.bankReconciliation.groupBy({
-        by: ["transactionId"],
-        where: { transactionId: { in: touchedTxIds } },
-        _sum: { amount: true },
-      })) ?? []
-    : [];
-  const totalReconciledMap = new Map(
-    totalReconciledByTx.map((r) => [r.transactionId, Number(r._sum.amount ?? 0)]),
-  );
-
-  // Certaines transactions peuvent aussi être partiellement consommées par
-  // une TenantBalanceAdjustment (« paiement reprise ») via son champ
-  // reconciledBankTransactionId — cette part n'apparaît pas dans
-  // BankReconciliation. Sans cette prise en compte, un virement de 5 309,14 €
-  // couvrant 2 factures (3 528,76 €) + 1 reprise (1 780,38 €) apparaît comme
-  // ayant 1 780,38 € de surplus fantôme (incident KSR juin 2026).
-  const adjustmentsByTx = new Map<string, number>();
+  // Part de chaque virement revenant à ce locataire (anomalie A02, règle du
+  // 17/12/2026 — src/lib/tenant-bank-share.ts) : rapprochements de ses
+  // factures + reprises débitrices soldées + surplus non affecté s'il est le
+  // seul bénéficiaire. Un virement réparti entre deux locataires n'est jamais
+  // compté en entier chez chacun. Les reprises rapprochées sont comptées dans
+  // le total affecté (incident KSR juin 2026 : pas de surplus fantôme) et un
+  // virement rapproché uniquement via une reprise reste visible (APRIS 62).
+  type TouchedTx = { id: string; transactionDate: Date; label: string; reference: string | null; amount: number };
+  const touchedTx = new Map<string, TouchedTx>();
+  for (const r of tenantReconciliations) {
+    touchedTx.set(r.transaction.id, { ...r.transaction, amount: Number(r.transaction.amount) });
+  }
   for (const adj of enrichedAdjustments) {
-    if (!adj.isReconciled || !adj.reconciledBankTransactionId) continue;
-    const prev = adjustmentsByTx.get(adj.reconciledBankTransactionId) ?? 0;
-    // Un adjustment débiteur (amount > 0) soldé par un virement créditeur
-    // consomme |amount| du virement.
-    adjustmentsByTx.set(
-      adj.reconciledBankTransactionId,
-      prev + Math.abs(Number(adj.amount)),
-    );
+    if (!adj.isReconciled || !adj.reconciledBankTransactionId || !adj.bankTransaction) continue;
+    if (!touchedTx.has(adj.bankTransaction.id)) {
+      touchedTx.set(adj.bankTransaction.id, { ...adj.bankTransaction, amount: Number(adj.bankTransaction.amount) });
+    }
   }
-  // Fusionner : totalConsumed(tx) = Σ BankReconciliation.amount + Σ Adjustments.amount
-  for (const [txId, adjSum] of adjustmentsByTx) {
-    totalReconciledMap.set(
-      txId,
-      (totalReconciledMap.get(txId) ?? 0) + adjSum,
-    );
-  }
+  const shares = await loadBankTransactionShares([...touchedTx.values()]);
 
-  // Regrouper les réconciliations du locataire par transaction pour connaître
-  // combien lui a été affecté et sur quelles factures.
   type TxAgg = {
     id: string;
     transactionDate: Date;
@@ -373,6 +352,7 @@ export async function getTenantAccountStatement(
     reference: string | null;
     transactionAmount: number;
     allocatedToTenant: number;
+    tenantAmount: number;
     unallocated: number;
     invoiceNumbers: string[];
   };
@@ -380,55 +360,25 @@ export async function getTenantAccountStatement(
     invoices.map((i) => [i.id, i.invoiceNumber ?? "brouillon"]),
   );
   const txAggMap = new Map<string, TxAgg>();
-  for (const r of tenantReconciliations) {
-    const tx = r.transaction;
-    const existing = txAggMap.get(tx.id);
-    const invNum = r.payment.invoiceId
-      ? invoiceNumberById.get(r.payment.invoiceId) ?? null
-      : null;
-    if (existing) {
-      existing.allocatedToTenant += Number(r.amount);
-      if (invNum && !existing.invoiceNumbers.includes(invNum)) {
-        existing.invoiceNumbers.push(invNum);
-      }
-    } else {
-      const totalReconciled = totalReconciledMap.get(tx.id) ?? Number(r.amount);
-      txAggMap.set(tx.id, {
-        id: tx.id,
-        transactionDate: tx.transactionDate,
-        label: tx.label,
-        reference: tx.reference,
-        transactionAmount: Number(tx.amount),
-        allocatedToTenant: Number(r.amount),
-        // Part de la transaction qui n'est affectée à aucun paiement (ni ce
-        // locataire, ni un autre). Positive => crédit disponible pour le
-        // locataire (surplus versé).
-        unallocated: Math.round((Number(tx.amount) - totalReconciled) * 100) / 100,
-        invoiceNumbers: invNum ? [invNum] : [],
-      });
-    }
-  }
-
-  // Cas d'une BankTransaction rapprochée UNIQUEMENT via une reprise
-  // (TenantBalanceAdjustment.reconciledBankTransactionId), sans aucun
-  // Payment/BankReconciliation associé : elle n'apparaît pas dans
-  // tenantReconciliations. Sans ce complément, le virement soldant une
-  // reprise disparaîtrait totalement du compte (cas APRIS 62 mai 2026).
-  for (const adj of enrichedAdjustments) {
-    if (!adj.isReconciled || !adj.reconciledBankTransactionId || !adj.bankTransaction) continue;
-    if (txAggMap.has(adj.reconciledBankTransactionId)) continue;
-    const tx = adj.bankTransaction;
-    const totalReconciled = totalReconciledMap.get(tx.id) ?? Math.abs(Number(adj.amount));
+  for (const tx of touchedTx.values()) {
+    const share = shares.get(tx.id);
     txAggMap.set(tx.id, {
       id: tx.id,
       transactionDate: tx.transactionDate,
       label: tx.label,
       reference: tx.reference,
-      transactionAmount: Number(tx.amount),
-      allocatedToTenant: 0, // pas d'allocation Payment pour ce tenant
-      unallocated: Math.round((Number(tx.amount) - totalReconciled) * 100) / 100,
+      transactionAmount: tx.amount,
+      allocatedToTenant: share?.byTenant.get(tenantId) ?? 0,
+      tenantAmount: share ? tenantShareOfTransaction(share, tenantId) : 0,
+      // Part de la transaction affectée à personne (ni ce locataire, ni un autre).
+      unallocated: share ? unallocatedAmount(share) : 0,
       invoiceNumbers: [],
     });
+  }
+  for (const r of tenantReconciliations) {
+    const agg = txAggMap.get(r.transactionId);
+    const invNum = r.payment.invoiceId ? invoiceNumberById.get(r.payment.invoiceId) ?? null : null;
+    if (agg && invNum && !agg.invoiceNumbers.includes(invNum)) agg.invoiceNumbers.push(invNum);
   }
   const bankOverpayments = [...txAggMap.values()]
     // Ne remonter que les vrais surplus (crédits en faveur du locataire) sur
@@ -447,15 +397,17 @@ export async function getTenantAccountStatement(
 
   // Flux bancaires : une ligne par BankTransaction créditrice rapprochée à ce
   // locataire (via Payment OU via TenantBalanceAdjustment). Le montant affiché
-  // est le montant réel du virement — pas le fractionnement par facture.
+  // (`transactionAmount`) est la part du virement revenant à ce locataire ;
+  // `fullTransactionAmount` garde le montant total du virement.
   const bankFlows = [...txAggMap.values()]
-    .filter((t) => t.transactionAmount > 0)
+    .filter((t) => t.transactionAmount > 0 && t.tenantAmount > 0.005)
     .map((t) => ({
       id: t.id,
       transactionDate: t.transactionDate,
       label: t.label,
       reference: t.reference,
-      transactionAmount: t.transactionAmount,
+      transactionAmount: t.tenantAmount,
+      fullTransactionAmount: t.transactionAmount,
       invoiceNumbers: t.invoiceNumbers,
       // Reprises de solde soldées par ce virement (labels).
       adjustmentLabels: enrichedAdjustments

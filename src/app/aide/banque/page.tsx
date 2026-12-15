@@ -69,6 +69,9 @@ export default function BanquePage() {
         <HelpStep number={3} title="Vérifiez les écarts">
           <p>Chaque montant ventilé est limité au solde de la facture après paiements et avoirs. Le surplus peut être porté au crédit du locataire.</p>
           <p>Si un écart existe entre le montant de la transaction et celui de la facture, un avertissement s'affiche. Vous pouvez créer une écriture d'ajustement.</p>
+          <p>Un virement réparti entre plusieurs locataires n'est compté, dans le compte de chacun, que pour la part qui lui a été affectée. Le surplus d'un virement ne revient d'office qu'à son seul locataire ; s'ils sont plusieurs, désignez celui à qui créditer le reste : le crédit apparaît alors dans son compte.</p>
+          <p>Une transaction n'est marquée rapprochée qu'avec son écriture de banque : si l'exercice comptable est clôturé, l'opération est refusée et rien n'est enregistré. Une échéance d'emprunt n'est rapprochée que d'un débit du montant exact, au centime près.</p>
+          <p>Annuler un rapprochement ne supprime que le paiement créé par le rapprochement lui-même ; un paiement par carte, chèque ou saisi à la main est conservé et seulement détaché. Si le virement n'est plus entièrement affecté, il revient dans les opérations à traiter.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>

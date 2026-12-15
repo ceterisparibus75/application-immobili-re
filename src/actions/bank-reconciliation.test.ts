@@ -28,6 +28,7 @@ import {
   generateMissingBankJournalEntries,
   generateJournalEntry,
 } from "./bank-reconciliation";
+import { RECONCILIATION_PAYMENT_NOTE } from "@/actions/bank-reconciliation-shared";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 
@@ -506,6 +507,9 @@ describe("unreconcile", () => {
 
   beforeEach(() => {
     prismaMock.bankReconciliation.findFirst.mockResolvedValue(buildReconciliation() as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValue({
+      id: TX_ID, amount: 1337.03, isReconciled: true, journalEntryId: null,
+    } as never);
     prismaMock.$transaction.mockImplementation(async (fnOrQueries: ((tx: typeof prismaMock) => Promise<unknown>) | unknown[]) =>
       Array.isArray(fnOrQueries) ? fnOrQueries : fnOrQueries(prismaMock)
     );
@@ -558,7 +562,7 @@ describe("unreconcile", () => {
     const base = buildReconciliation();
     prismaMock.bankReconciliation.findFirst.mockResolvedValue({
       ...base,
-      payment: { ...base.payment, createdAt: new Date("2026-11-20T10:00:01Z") },
+      payment: { ...base.payment, createdAt: new Date("2026-11-20T10:00:01Z"), notes: RECONCILIATION_PAYMENT_NOTE },
     } as never);
     prismaMock.journalEntry.findFirst.mockResolvedValue(null);
     prismaMock.payment.findMany.mockResolvedValue([] as never);
@@ -579,7 +583,7 @@ describe("unreconcile", () => {
     const base = buildReconciliation();
     prismaMock.bankReconciliation.findFirst.mockResolvedValue({
       ...base,
-      payment: { ...base.payment, createdAt: base.createdAt },
+      payment: { ...base.payment, createdAt: base.createdAt, notes: RECONCILIATION_PAYMENT_NOTE },
     } as never);
     prismaMock.journalEntry.findFirst.mockResolvedValue(null);
     prismaMock.payment.findMany.mockResolvedValue([{ amount: 500 }] as never);
@@ -598,7 +602,7 @@ describe("unreconcile", () => {
     const base = buildReconciliation();
     prismaMock.bankReconciliation.findFirst.mockResolvedValue({
       ...base,
-      payment: { ...base.payment, createdAt: base.createdAt },
+      payment: { ...base.payment, createdAt: base.createdAt, notes: RECONCILIATION_PAYMENT_NOTE },
     } as never);
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "je-payment" } as never);
 
@@ -618,6 +622,9 @@ describe("unreconcile", () => {
         journalEntry: { id: JOURNAL_ID, status: "BROUILLON", isValidated: false },
         reconciliations: [{ id: RECONCIL_ID }],
       },
+    } as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValue({
+      id: TX_ID, amount: 1337.03, isReconciled: true, journalEntryId: JOURNAL_ID,
     } as never);
     prismaMock.$transaction.mockImplementation(async (fnOrQueries: ((tx: typeof prismaMock) => Promise<unknown>) | unknown[]) =>
       Array.isArray(fnOrQueries) ? fnOrQueries : fnOrQueries(prismaMock)
@@ -819,7 +826,8 @@ describe("reconcileWithInvoice", () => {
     prismaMock.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } } as never);
     prismaMock.accountingAccount.upsert.mockResolvedValue({ id: "account-default" } as never);
     prismaMock.journalEntry.create.mockResolvedValue({ id: JOURNAL_ID } as never);
-    prismaMock.$transaction.mockResolvedValue(undefined as never);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
+    prismaMock.payment.create.mockResolvedValue({ id: "cpaynew001" } as never);
   });
 
   it("erreur si non authentifié", async () => {
@@ -993,7 +1001,6 @@ describe("reconcileWithInvoice", () => {
       isThirdPartyManaged: true, expectedNetAmount: 460, tenantId: "ctenant001",
     } as never);
     prismaMock.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } } as never);
-    prismaMock.$transaction.mockResolvedValue(undefined as never);
 
     const r = await reconcileWithInvoice(SOCIETY_ID, TX_ID, INVOICE_ID);
     expect(r.success).toBe(true);

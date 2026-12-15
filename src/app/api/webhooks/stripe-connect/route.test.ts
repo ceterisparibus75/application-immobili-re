@@ -108,14 +108,48 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
     expect(prismaMock.payment.create).not.toHaveBeenCalled();
   });
 
-  it("ignore un montant supérieur au reste dû", async () => {
-    mockInvoice({ payments: [{ amount: 1000 }] });
+  it("A06 — enregistre un paiement supérieur au reste dû après avoir : plafonné, excédent au crédit du locataire", async () => {
+    // Lien de paiement de 600 € ouvert, puis avoir de 200 € émis : reste dû 400 €.
+    mockInvoice({
+      totalTTC: 600, tenantId: "ten-1", leaseId: "lease-1", invoiceNumber: "FAC-1",
+      creditNotes: [{ invoiceType: "AVOIR", status: "VALIDEE", totalTTC: -200 }],
+    });
+    prismaMock.tenantBalanceAdjustment.findFirst.mockResolvedValue(null);
+    prismaMock.tenantBalanceAdjustment.create.mockResolvedValue({} as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 60000 }));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const res = await POST(webhookRequest());
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ amount: 400, reference: "cs_1" }) })
+    );
+    expect(prismaMock.invoice.update.mock.calls[0][0].data.status).toBe("PAYE");
+    expect(prismaMock.tenantBalanceAdjustment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ tenantId: "ten-1", amount: -200, reference: "cs_1", source: "STRIPE_TROP_PERCU" }),
+      })
+    );
+    errors.mockRestore();
+  });
+
+  it("A06 — reste dû nul : tout l'encaissement est porté au crédit, aucun paiement fictif", async () => {
+    mockInvoice({ payments: [{ amount: 1200, reference: "vir" }], tenantId: "ten-1" });
+    prismaMock.tenantBalanceAdjustment.findFirst.mockResolvedValue(null);
+    prismaMock.tenantBalanceAdjustment.create.mockResolvedValue({} as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
     constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 120000 }));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     await POST(webhookRequest());
 
     expect(prismaMock.payment.create).not.toHaveBeenCalled();
-    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+    expect(prismaMock.tenantBalanceAdjustment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ amount: -1200 }) })
+    );
+    errors.mockRestore();
   });
 
   it("ignore un montant nul", async () => {

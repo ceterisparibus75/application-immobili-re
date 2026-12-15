@@ -1,4 +1,4 @@
-import { INVOICE_REMAINING_DUE_SELECT, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
+import { INVOICE_REMAINING_DUE_SELECT, unpaidBalanceAdjustmentWhere, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
@@ -45,7 +45,7 @@ export async function generateEtatImpayes(opts: ReportOptions): Promise<ReportRe
       orderBy: { dueDate: "asc" },
     }),
     prisma.tenantBalanceAdjustment.findMany({
-      where: { societyId, dueDate: { lt: today }, amount: { gt: 0 } },
+      where: unpaidBalanceAdjustmentWhere(societyId, today),
       include: {
         tenant: true,
         lease: { include: { lot: { include: { building: { select: { name: true } } } } } },
