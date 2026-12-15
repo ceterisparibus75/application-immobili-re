@@ -50,7 +50,7 @@ describe("PaymentForm — saisie du montant", () => {
 
     fireEvent.change(champ, { target: { value: "0" } });
     fireEvent.submit(champ.closest("form")!);
-    expect(await screen.findByRole("alert")).toHaveTextContent("au moins 0.01");
+    expect(await screen.findByRole("alert")).toHaveTextContent("au moins 0,01");
     expect(recordPayment).not.toHaveBeenCalled();
   });
 });

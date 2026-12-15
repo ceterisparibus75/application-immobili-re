@@ -11,6 +11,7 @@
  * - côté navigateur par `src/instrumentation-client.ts`.
  */
 import { z, ZodIssueCode, ZodParsedType, type ZodErrorMap } from "zod";
+import { formatNumberBound } from "@/lib/number-input";
 
 function pluriel(n: number | bigint, singulier: string, plurielForme: string): string {
   return Number(n) > 1 ? plurielForme : singulier;
@@ -111,8 +112,8 @@ export const frenchErrorMap: ZodErrorMap = (issue, ctx) => {
         return { message: `Doit contenir au moins ${min} ${pluriel(min, "élément", "éléments")}` };
       }
       if (issue.type === "number" || issue.type === "bigint") {
-        if (issue.exact) return { message: `Doit être égal à ${min}` };
-        return { message: issue.inclusive ? `Doit être supérieur ou égal à ${min}` : `Doit être supérieur à ${min}` };
+        if (issue.exact) return { message: `Doit être égal à ${formatNumberBound(min)}` };
+        return { message: issue.inclusive ? `Doit être supérieur ou égal à ${formatNumberBound(min)}` : `Doit être supérieur à ${formatNumberBound(min)}` };
       }
       if (issue.type === "date") {
         return { message: issue.inclusive ? `La date doit être au plus tôt le ${formatDate(min)}` : `La date doit être postérieure au ${formatDate(min)}` };
@@ -131,8 +132,8 @@ export const frenchErrorMap: ZodErrorMap = (issue, ctx) => {
         return { message: `Doit contenir au plus ${max} ${pluriel(max, "élément", "éléments")}` };
       }
       if (issue.type === "number" || issue.type === "bigint") {
-        if (issue.exact) return { message: `Doit être égal à ${max}` };
-        return { message: issue.inclusive ? `Doit être inférieur ou égal à ${max}` : `Doit être inférieur à ${max}` };
+        if (issue.exact) return { message: `Doit être égal à ${formatNumberBound(max)}` };
+        return { message: issue.inclusive ? `Doit être inférieur ou égal à ${formatNumberBound(max)}` : `Doit être inférieur à ${formatNumberBound(max)}` };
       }
       if (issue.type === "date") {
         return { message: issue.inclusive ? `La date doit être au plus tard le ${formatDate(max)}` : `La date doit être antérieure au ${formatDate(max)}` };
@@ -141,7 +142,7 @@ export const frenchErrorMap: ZodErrorMap = (issue, ctx) => {
     }
 
     case ZodIssueCode.not_multiple_of:
-      return { message: `Doit être un multiple de ${issue.multipleOf}` };
+      return { message: `Doit être un multiple de ${formatNumberBound(issue.multipleOf)}` };
 
     case ZodIssueCode.not_finite:
       return { message: "Nombre invalide" };
