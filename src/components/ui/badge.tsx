@@ -12,12 +12,20 @@ const badgeVariants = cva(
         secondary:
           "border-transparent bg-secondary text-secondary-foreground",
         destructive:
-          "border-transparent bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]",
+          "border-transparent bg-danger-soft text-danger",
         outline: "text-foreground border-border",
         success:
-          "border-transparent bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]",
+          "border-transparent bg-success-soft text-success",
         warning:
-          "border-transparent bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
+          "border-transparent bg-warning-soft text-warning",
+        danger:
+          "border-transparent bg-danger-soft text-danger",
+        info:
+          "border-transparent bg-info-soft text-info",
+        neutral:
+          "border-transparent bg-neutral-soft text-neutral",
+        highlight:
+          "border-transparent bg-highlight-soft text-highlight",
       },
     },
     defaultVariants: {
