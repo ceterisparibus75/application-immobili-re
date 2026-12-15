@@ -2,9 +2,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
-const { remove, createClient } = vi.hoisted(() => {
+const { remove, list, createClient } = vi.hoisted(() => {
   const remove = vi.fn();
-  return { remove, createClient: vi.fn(() => ({ storage: { from: vi.fn(() => ({ remove })) } })) };
+  const list = vi.fn();
+  return { remove, list, createClient: vi.fn(() => ({ storage: { from: vi.fn(() => ({ remove, list })) } })) };
 });
 vi.mock("@supabase/supabase-js", () => ({ createClient }));
 vi.mock("@/lib/env", () => ({
@@ -30,7 +31,7 @@ function mockTenant(overrides: Record<string, unknown> = {}) {
     idDocumentUrl: "documents/soc-1/tenants/cni.pdf",
     kbisFileUrl: null,
     insuranceFileUrl: null,
-    insuranceStoragePath: "documents/soc-1/insurance/att.pdf",
+    insuranceStoragePath: "insurance/t-1/1766000000000_att.pdf",
     secondaryContacts: [{ email: "conjoint@example.com" }],
     mandataires: [{ email: "mandataire@cabinet.fr" }],
     guarantees: [{ guarantorIdUrl: "documents/autre-societe/garant.pdf", deedFileUrl: null }],
@@ -47,6 +48,7 @@ describe("anonymizeTenant", () => {
     prismaMock.emailDeliveryProof.findMany.mockResolvedValue([{ id: "proof-1" }] as never);
     prismaMock.$executeRaw.mockResolvedValue(1 as never);
     remove.mockResolvedValue({ data: [{}, {}, {}], error: null });
+    list.mockResolvedValue({ data: [], error: null });
   });
 
   it("efface l'identité, les coordonnées, les données liées et les fichiers de la société", async () => {
@@ -95,13 +97,37 @@ describe("anonymizeTenant", () => {
     // Fichiers : seulement ceux de la société (pas le chemin d'une autre société)
     const removed = remove.mock.calls[0][0] as string[];
     expect(removed).toEqual(
-      expect.arrayContaining(["documents/soc-1/tenants/cni.pdf", "documents/soc-1/insurance/att.pdf", "documents/soc-1/courrier.pdf"])
+      expect.arrayContaining(["documents/soc-1/tenants/cni.pdf", "insurance/t-1/1766000000000_att.pdf", "documents/soc-1/courrier.pdf"])
     );
     expect(removed).not.toContain("documents/autre-societe/garant.pdf");
     // Journal d'audit nettoyé pour chaque adresse (4 adresses distinctes × 2 requêtes)
     expect(prismaMock.$executeRaw).toHaveBeenCalled();
     const sqlTexts = prismaMock.$executeRaw.mock.calls.map((call) => (call[0] as unknown as string[]).join("?"));
     expect(sqlTexts.some((sql) => sql.includes('"AuditLog"'))).toBe(true);
+  });
+
+  it("A171 — supprime toutes les attestations d'assurance du locataire (chemin réel et anciennes versions)", async () => {
+    mockTenant({
+      insuranceFileUrl: "https://proj.supabase.co/storage/v1/object/sign/documents/insurance/t-1/1700000000000_v1.pdf?token=expire",
+    });
+    list.mockResolvedValue({
+      data: [{ name: "1700000000000_v1.pdf" }, { name: "1750000000000_v2.pdf" }, { name: "1766000000000_att.pdf" }],
+      error: null,
+    });
+
+    await anonymizeTenant("soc-1", "t-1");
+
+    expect(list).toHaveBeenCalledWith("insurance/t-1", expect.objectContaining({ limit: expect.any(Number) }));
+    const removed = remove.mock.lastCall?.[0] as string[];
+    expect(removed).toEqual(
+      expect.arrayContaining([
+        "insurance/t-1/1700000000000_v1.pdf",
+        "insurance/t-1/1750000000000_v2.pdf",
+        "insurance/t-1/1766000000000_att.pdf",
+      ])
+    );
+    // Jamais le dossier d'un autre locataire.
+    expect(removed.some((path) => path.startsWith("insurance/") && !path.startsWith("insurance/t-1/"))).toBe(false);
   });
 
   it("conserve la raison sociale d'une personne morale mais efface son représentant légal", async () => {

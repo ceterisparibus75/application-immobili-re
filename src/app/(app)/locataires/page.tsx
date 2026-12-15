@@ -13,6 +13,7 @@ import { TenantsDataTable, type TenantGroupBy } from "./_components/tenants-data
 import { LocatairesEmptyState } from "./_components/locataires-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
+import { insuranceStatus } from "@/lib/tenant-insurance";
 
 export const metadata = { title: "Gestion des locataires" };
 
@@ -37,15 +38,6 @@ function tenantName(tenant: {
   return tenant.entityType === "PERSONNE_MORALE"
     ? (tenant.companyName ?? "—")
     : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—";
-}
-
-function insuranceStatus(expiresAt: Date | null): { label: string; variant: "success" | "warning" | "destructive" | "secondary" } {
-  if (!expiresAt) return { label: "Non renseignée", variant: "secondary" };
-  const now = new Date();
-  const daysUntil = Math.ceil((expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-  if (daysUntil < 0) return { label: "Expirée", variant: "destructive" };
-  if (daysUntil < 30) return { label: `Expire dans ${daysUntil}j`, variant: "warning" };
-  return { label: "Valide", variant: "success" };
 }
 
 function isBlank(value?: string | null) {
@@ -177,7 +169,7 @@ export default async function LocatairesPage({ searchParams }: PageProps) {
       isActive: t.isActive,
       name: tenantName(t),
       dossier: dossierCompleteness(t),
-      insurance: insuranceStatus(t.insuranceExpiresAt),
+      insurance: insuranceStatus(t),
       riskVariant: RISK_VARIANTS[t.riskIndicator],
       riskLabel: RISK_LABELS[t.riskIndicator],
       // Somme des loyers ramenés au mois : un bail trimestriel compte pour le tiers de son échéance.
