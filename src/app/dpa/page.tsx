@@ -184,12 +184,12 @@ export default function DPAPage() {
                   <tr>
                     <td className="py-2 pr-4">Supabase (PostgreSQL)</td>
                     <td className="py-2 pr-4">Hébergement base de données et stockage fichiers</td>
-                    <td className="py-2">UE (Frankfurt)</td>
+                    <td className="py-2">UE (Irlande)</td>
                   </tr>
                   <tr>
                     <td className="py-2 pr-4">Vercel</td>
                     <td className="py-2 pr-4">Hébergement de l&apos;application</td>
-                    <td className="py-2">Global (CDN) / UE</td>
+                    <td className="py-2">UE (Irlande) pour les traitements ; réseau mondial pour la diffusion des fichiers statiques</td>
                   </tr>
                   <tr>
                     <td className="py-2 pr-4">Stripe</td>
