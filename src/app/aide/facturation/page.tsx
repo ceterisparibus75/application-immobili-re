@@ -50,6 +50,9 @@ export default function FacturationPage() {
           <p>
             Cet onglet synthétise les factures en retard et donne accès au module <strong>Relances</strong>, où l'envoi et l'historique des relances sont centralisés.
           </p>
+          <p>
+            Le restant dû des relances est le montant dû par les locataires, TTC, paiements et avoirs émis déduits. La carte <strong>Impayés</strong> en haut de page compte, elle, le montant dû au bailleur : pour un bien en gestion pour compte de tiers, c'est le net reversé par le mandataire, après ses honoraires. Les deux chiffres peuvent donc différer ; la carte le signale par une mention quand des impayés en gestion pour compte de tiers sont comptés. Les dépôts de garantie restent dans les relances mais pas dans la carte.
+          </p>
         </HelpStep>
         <HelpStep number={5} title="Quittances">
           <p>

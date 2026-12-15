@@ -94,6 +94,8 @@ async function getOverdueInvoices(societyId: string) {
       // Relance : base « locataire » (TTC), comme la page Relances.
       remaining: invoiceRemainingDue(row, { basis: "locataire" }),
       unpaid: isSecurityDepositInvoice(row.invoiceType) ? 0 : invoiceRemainingDue(row),
+      // Montant « Impayés » différent du TTC locataire : facture en gestion pour compte de tiers.
+      netOfManager: row.isThirdPartyManaged === true && typeof row.expectedNetAmount === "number",
     }))
     .filter((row) => row.remaining > UNPAID_EPSILON);
   const unpaid = queue.filter((row) => row.unpaid > UNPAID_EPSILON);
@@ -101,6 +103,9 @@ async function getOverdueInvoices(societyId: string) {
     queue,
     unpaidCount: unpaid.length,
     unpaidTotal: Math.round(unpaid.reduce((sum, row) => sum + row.unpaid, 0) * 100) / 100,
+    // Lu sur les factures déjà chargées (aucune requête de plus) : mention affichée
+    // seulement si au moins un impayé est compté net des honoraires du mandataire.
+    unpaidIncludesThirdParty: unpaid.some((row) => row.netOfManager),
   };
 }
 
@@ -243,6 +248,11 @@ export default async function FacturationPage({ searchParams }: PageProps) {
               <p className="text-xs text-muted-foreground">
                 Impayés ({overdue.unpaidCount}) — restant dû
               </p>
+              {overdue.unpaidIncludesThirdParty && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Montant dû au bailleur, net des honoraires du mandataire pour les biens en gestion pour compte de tiers
+                </p>
+              )}
             </div>
           </div>
         </Link>
