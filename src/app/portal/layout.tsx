@@ -45,7 +45,7 @@ function PortalNav({ tenantName, initials }: { tenantName: string; initials: str
             </div>
             <div className="hidden sm:block">
               <span className="text-sm font-bold text-white">{APP_NAME}</span>
-              <span className="text-xs text-white/60 block -mt-0.5">Espace locataire</span>
+              <span className="text-xs text-white/80 block -mt-0.5">Espace locataire</span>
             </div>
           </Link>
 
@@ -75,7 +75,7 @@ function PortalNav({ tenantName, initials }: { tenantName: string; initials: str
           <form action="/api/portal/logout" method="POST">
             <button
               type="submit"
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-white/70 hover:text-white hover:bg-white/10 transition-colors"
+              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Déconnexion</span>
@@ -91,7 +91,7 @@ function PortalNav({ tenantName, initials }: { tenantName: string; initials: str
             <Link
               key={link.href}
               href={link.href}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-white/70 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap"
             >
               <link.icon className="h-3 w-3" />
               {link.label}
