@@ -62,7 +62,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
         </Button>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Budget prévisionnel des charges</h1>
-          <p className="text-muted-foreground">Provisions collectées vs charges récupérables par immeuble</p>
+          <p className="text-muted-foreground">Provisions appelées vs charges récupérables par immeuble</p>
         </div>
       </div>
 
@@ -106,7 +106,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
         <>
           {/* Totals summary */}
           <div className="grid gap-4 sm:grid-cols-3">
-            <StatCard label="Provisions collectées" value={formatCurrency(data.totals.totalProvisions)} detail={`Appels de charges ${year}`} />
+            <StatCard label="Provisions appelées" value={formatCurrency(data.totals.totalProvisions)} detail={`Appels de charges ${year}`} />
             <StatCard label="Charges récupérables" value={formatCurrency(data.totals.actualCharges)} detail={`Quote-part récupérable ${year}`} />
             <StatCard
               label="Solde prévisionnel"

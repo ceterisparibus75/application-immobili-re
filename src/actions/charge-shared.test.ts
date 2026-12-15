@@ -251,3 +251,132 @@ describe("B5 — montants du document de régularisation", () => {
     expect(regularizationAmounts(-150, { vatApplicable: true, vatRate: 20 })).toEqual({ vatRate: 20, totalHT: -150, totalVAT: -30, totalTTC: -180 });
   });
 });
+
+describe("A94 — provisions appelées : toutes les formes produites par les générateurs", () => {
+  const exitInvoice = {
+    // Facture de sortie : 1ᵉʳ trimestre, sortie le 15/03, provision « Eau » 300 €/trim. proratisée.
+    periodStart: new Date(2024, 0, 1),
+    periodEnd: new Date(2024, 2, 15),
+    lines: [
+      { label: "Loyer Résidence – Lot A1 du 01/01/2024 au 15/03/2024 (prorata 75/91 j.)", totalHT: 2000 },
+      { label: "Eau du 01/01/2024 au 15/03/2024 (prorata 75/91 j.)", totalHT: 250 },
+    ],
+  };
+
+  it("scénario de l'audit : les 250 € proratisés de la facture de sortie sont détectés (0 € auparavant)", () => {
+    expect(sumCalledProvisions([exitInvoice], ["Eau"], Y_START, Y_END)).toBe(250);
+  });
+
+  it("appel normal (génération manuelle, séparateur « — »)", () => {
+    expect(isProvisionLine("Eau — janvier 2024", ["Eau"])).toBe(true);
+  });
+
+  it("appel du cron (séparateur « - »)", () => {
+    expect(isProvisionLine("Eau - janvier 2024", ["Eau"])).toBe(true);
+  });
+
+  it("appel proratisé (entrée en cours de période : même libellé que l'appel normal)", () => {
+    expect(isProvisionLine("Eau — 1er trimestre 2024", ["Eau"])).toBe(true);
+  });
+
+  it("facture de sortie (« <provision> du … au … (prorata …) »)", () => {
+    expect(isProvisionLine("Eau du 01/01/2024 au 15/03/2024 (prorata 75/91 j.)", ["Eau"])).toBe(true);
+  });
+
+  it("relevé de gestion d'un mandataire (« Charges <lot> - <période> »)", () => {
+    expect(isProvisionLine("Charges A1 - janvier 2024", ["Eau"])).toBe(true);
+  });
+
+  it("avoir d'annulation, avec ou sans préfixe « Avoir : »", () => {
+    expect(isProvisionLine("Avoir : Eau du 01/01/2024 au 15/03/2024 (prorata 75/91 j.)", ["Eau"])).toBe(true);
+    expect(isProvisionLine("Eau — janvier 2024", ["Eau"])).toBe(true);
+  });
+
+  it("insensible à la casse et aux accents du libellé de provision", () => {
+    expect(isProvisionLine("électricité parties communes — mars 2024", ["Électricité parties communes"])).toBe(true);
+  });
+
+  it("jamais une ligne de régularisation ni une ligne de loyer", () => {
+    expect(isProvisionLine("Régularisation de charges 2024 — trop-perçu de provisions", ["Eau"])).toBe(false);
+    expect(isProvisionLine("Régularisation de charges 2024", ["Charges locatives"])).toBe(false);
+    expect(isProvisionLine("Loyer Résidence – Lot A1 du 01/01/2024 au 15/03/2024 (prorata 75/91 j.)", ["Eau"])).toBe(false);
+    // Libellé commençant comme la provision mais sans séparateur : autre ligne.
+    expect(isProvisionLine("Eaux pluviales : travaux", ["Eau"])).toBe(false);
+  });
+});
+
+describe("A95 — la somme répartie égale la charge au centime près", () => {
+  const TWO_LOTS = [
+    { id: "A", area: 50, commonShares: 500, number: "A" },
+    { id: "B", area: 50, commonShares: 500, number: "B" },
+  ];
+  const fullYear = (id: string, lotId: string) => lease({ id, lotIds: [lotId] });
+
+  it("scénario de l'audit : clé 50,2 % + 50,2 % sur 10 000 € → 5 000 € + 5 000 € (10 040 € auparavant)", () => {
+    const key = [{ entries: [{ lotId: "A", percentage: 50.2 }, { lotId: "B", percentage: 50.2 }] }];
+    const { results, warnings } = computeBuildingRegularization({
+      periodStart: Y_START,
+      periodEnd: Y_END,
+      charges: [charge(10000, { allocationMethod: "PERSONNALISE", allocationKeys: key })],
+      buildingLots: TWO_LOTS,
+      leases: [fullYear("l-a", "A"), fullYear("l-b", "B")],
+    });
+    const total = results.reduce((s, r) => s + r.totalCharges, 0);
+    expect(total).toBe(10000);
+    expect(results.map((r) => r.totalCharges)).toEqual([5000, 5000]);
+    expect(warnings.some((w) => w.includes("100,4 %"))).toBe(true);
+  });
+
+  it("tantièmes en tiers : 100 € → 33,34 + 33,33 + 33,33 = 100,00 €", () => {
+    const lots = [
+      { id: "A", area: 10, commonShares: 1 },
+      { id: "B", area: 10, commonShares: 1 },
+      { id: "C", area: 10, commonShares: 1 },
+    ];
+    const { results } = computeBuildingRegularization({
+      periodStart: Y_START,
+      periodEnd: Y_END,
+      charges: [charge(100)],
+      buildingLots: lots,
+      leases: [fullYear("l-a", "A"), fullYear("l-b", "B"), fullYear("l-c", "C")],
+    });
+    expect(Math.round(results.reduce((s, r) => s + r.totalCharges, 0) * 100)).toBe(10000);
+  });
+
+  it("surfaces : 1 000 € sur 3 lots de 7 m² → somme exacte", () => {
+    const lots = [
+      { id: "A", area: 7, commonShares: 0 },
+      { id: "B", area: 7, commonShares: 0 },
+      { id: "C", area: 7, commonShares: 0 },
+    ];
+    const { results } = computeBuildingRegularization({
+      periodStart: Y_START,
+      periodEnd: Y_END,
+      charges: [charge(1000, { allocationMethod: "SURFACE" })],
+      buildingLots: lots,
+      leases: [fullYear("l-a", "A"), fullYear("l-b", "B"), fullYear("l-c", "C")],
+    });
+    expect(Math.round(results.reduce((s, r) => s + r.totalCharges, 0) * 100)).toBe(100000);
+  });
+});
+
+describe("A96 — clé personnalisée qui ne couvre pas tous les lots", () => {
+  it("signale le lot C ajouté depuis, qui ne reçoit aucune part", () => {
+    const lots = [
+      { id: "A", area: 50, commonShares: 0, number: "A" },
+      { id: "B", area: 50, commonShares: 0, number: "B" },
+      { id: "C", area: 30, commonShares: 0, number: "C" },
+    ];
+    const key = [{ entries: [{ lotId: "A", percentage: 50 }, { lotId: "B", percentage: 50 }] }];
+    const { warnings } = computeBuildingRegularization({
+      periodStart: Y_START,
+      periodEnd: Y_END,
+      charges: [charge(1000, { name: "Eau", allocationMethod: "PERSONNALISE", allocationKeys: key })],
+      buildingLots: lots,
+      leases: [lease({ lotIds: ["C"] })],
+    });
+    expect(warnings).toContain(
+      "Clé de répartition « Eau » : lot C ne figure pas dans la clé et ne reçoit aucune part. Mettez la clé à jour."
+    );
+  });
+});

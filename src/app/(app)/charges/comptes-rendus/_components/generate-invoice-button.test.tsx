@@ -33,4 +33,16 @@ describe("GenerateInvoiceButton", () => {
     expect(generateInvoiceFromRegularization).toHaveBeenCalledWith("society-1", "reg-1");
     expect(push).toHaveBeenCalledWith("/facturation/av-1");
   });
+
+  it("A97 — document déjà créé par une demande simultanée : message clair et ouverture du document existant", async () => {
+    generateInvoiceFromRegularization.mockResolvedValue({
+      success: false,
+      error: "Une facture de régularisation existe déjà pour cette période : ouverture du document existant.",
+      data: { invoiceId: "inv-existing", invoiceType: "REGULARISATION_CHARGES", alreadyExists: true },
+    });
+    render(<GenerateInvoiceButton regularizationId="reg-1" balance={500} />);
+    fireEvent.click(screen.getByRole("button", { name: /Facturer/ }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/facturation/inv-existing"));
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
 });

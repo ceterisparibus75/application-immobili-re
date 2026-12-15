@@ -89,6 +89,32 @@ describe("setAllocationKey", () => {
     expect(result.error).toContain("100");
   });
 
+  it("A95 — refuse 50,2 % + 50,2 % (acceptés auparavant à 0,5 point près)", async () => {
+    const result = await setAllocationKey("soc-1", {
+      categoryId: "cat-1",
+      entries: [
+        { lotId: "lot-1", percentage: 50.2 },
+        { lotId: "lot-2", percentage: 50.2 },
+      ],
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("100,4 %");
+    expect(result.error).toContain("Normaliser");
+    expect(prismaMock.allocationKeyEntry.createMany).not.toHaveBeenCalled();
+  });
+
+  it("A95 — accepte 33,33 + 33,33 + 33,34 (somme exacte à 0,01 point près)", async () => {
+    const result = await setAllocationKey("soc-1", {
+      categoryId: "cat-1",
+      entries: [
+        { lotId: "lot-1", percentage: 33.33 },
+        { lotId: "lot-2", percentage: 33.33 },
+        { lotId: "lot-3", percentage: 33.34 },
+      ],
+    });
+    expect(result.success).toBe(true);
+  });
+
   it("cree ou met a jour la cle de repartition avec succes", async () => {
     const result = await setAllocationKey("soc-1", {
       categoryId: "cat-1",
@@ -148,9 +174,20 @@ describe("getOrCreateAllocationKey", () => {
 
   it("retourne la cle existante si elle existe", async () => {
     prismaMock.allocationKey.findFirst.mockResolvedValue(existingKey as never);
+    prismaMock.lot.findMany.mockResolvedValue(baseLots as never);
     const result = await getOrCreateAllocationKey("soc-1", "cat-1");
     expect(result.success).toBe(true);
     expect(result.data?.entries).toHaveLength(2);
+    expect(result.data?.entries.map((e) => [e.percentage, e.isNew])).toEqual([[40, false], [60, false]]);
+  });
+
+  it("A96 — liste le lot C ajouté depuis à l'immeuble, à 0 % et marqué « nouveau »", async () => {
+    prismaMock.allocationKey.findFirst.mockResolvedValue(existingKey as never);
+    prismaMock.lot.findMany.mockResolvedValue([...baseLots, { id: "lot-3", number: "C", area: 30, commonShares: 0 }] as never);
+    const result = await getOrCreateAllocationKey("soc-1", "cat-1");
+    expect(result.success).toBe(true);
+    expect(result.data?.entries).toHaveLength(3);
+    expect(result.data?.entries[2]).toEqual({ lotId: "lot-3", lotNumber: "C", lotArea: 30, percentage: 0, isNew: true });
   });
 
   it("retourne une liste vide si aucune cle n'existe", async () => {
