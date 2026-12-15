@@ -16,6 +16,7 @@ import {
   generateLetter,
   getAutoFillData,
   getBuildingsWithTenants,
+  getOwnerTenantsWithLease,
   getLetterTemplates,
   getTenantsWithLease,
   saveCustomTemplate,
@@ -616,13 +617,12 @@ describe("letter-template actions", () => {
     expect(result.data![0].tenants[0].name).toBe("—");
   });
 
-  it("getAutoFillData — leaseId fourni mais bail non trouvé → if(lease) FALSE ligne 221", async () => {
+  it("getAutoFillData — leaseId fourni mais bail non trouvé → erreur explicite (A187 : aucune donnée d'un autre destinataire)", async () => {
     mockAuthSession(UserRole.LECTURE, SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ name: "Ma Soc", addressLine1: "1 r. X", addressLine2: null, city: "Paris", postalCode: "75001", siret: null } as never);
     prismaMock.lease.findFirst.mockResolvedValue(null);
     const result = await getAutoFillData(SOCIETY_ID, undefined, LEASE_ID);
-    expect(result.success).toBe(true);
-    expect(result.data?.tenantName).toBeUndefined();
+    expect(result).toEqual({ success: false, error: "Bail introuvable pour ce locataire" });
   });
 
   it("getAutoFillData — bail trouvé avec personalAddress null et endDate null → lignes 223 right, 226 FALSE", async () => {
@@ -649,14 +649,49 @@ describe("letter-template actions", () => {
     expect(result.data?.tenantName).toBeUndefined();
   });
 
-  it("getAutoFillData — tenantId fourni mais locataire non trouvé → if(tenant) FALSE ligne 236", async () => {
+  it("getAutoFillData — tenantId fourni mais locataire non trouvé → erreur explicite", async () => {
     mockAuthSession(UserRole.LECTURE, SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ name: "Ma Soc", addressLine1: "1 r. X", addressLine2: null, city: "Paris", postalCode: "75001", siret: null } as never);
     prismaMock.tenant.findFirst.mockResolvedValue(null);
     prismaMock.lease.findFirst.mockResolvedValue(null);
     const result = await getAutoFillData(SOCIETY_ID, "tenant-absent");
+    expect(result).toEqual({ success: false, error: "Locataire introuvable" });
+  });
+
+  it("A188 — locataires du propriétaire : une entrée par bail en cours, avec l'identifiant de chaque bail", async () => {
+    mockAuthSession(UserRole.LECTURE, SOCIETY_ID);
+    prismaMock.society.findUnique.mockResolvedValue({ proprietaireId: null, ownerId: null } as never);
+    prismaMock.society.findMany.mockResolvedValue([{
+      id: SOCIETY_ID,
+      name: "SCI Les Tilleuls",
+      tenants: [{
+        id: "tenant-a", entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Alice", lastName: "Martin",
+        leases: [
+          { id: "lease-new", lot: { number: "12", building: { name: "Résidence du Parc" } } },
+          { id: "lease-old", lot: { number: "3", building: { name: "Les Acacias" } } },
+        ],
+      }],
+    }] as never);
+    const result = await getOwnerTenantsWithLease(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(result.data?.tenantName).toBeUndefined();
+    expect(result.data?.map((t) => t.leaseId)).toEqual(["lease-new", "lease-old"]);
+    expect(result.data?.[0].leaseLabel).toBe("Résidence du Parc, lot 12");
+  });
+
+  it("A188 — immeuble : une entrée par bail en cours du lot", async () => {
+    mockAuthSession(UserRole.LECTURE, SOCIETY_ID);
+    prismaMock.building.findMany.mockResolvedValue([{
+      id: "b1", name: "Résidence du Parc", city: "Lyon",
+      lots: [{
+        number: "4",
+        leases: [
+          { id: "lease-1", tenant: { id: "t1", firstName: "Alice", lastName: "Martin", companyName: null, entityType: "PERSONNE_PHYSIQUE" } },
+          { id: "lease-2", tenant: { id: "t2", firstName: "Bruno", lastName: "Petit", companyName: null, entityType: "PERSONNE_PHYSIQUE" } },
+        ],
+      }],
+    }] as never);
+    const result = await getBuildingsWithTenants(SOCIETY_ID);
+    expect(result.data?.[0].tenants.map((t) => t.leaseId)).toEqual(["lease-1", "lease-2"]);
   });
 
   it("getAutoFillData — tenant trouvé avec personalAddress null → ligne 238 right", async () => {

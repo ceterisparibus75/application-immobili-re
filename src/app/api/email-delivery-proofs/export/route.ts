@@ -22,7 +22,7 @@ function formatDate(value: Date | null | undefined): string {
 
 function searchParamsToRecord(searchParams: URLSearchParams): EmailDeliveryProofSearchParams {
   return {
-    status: searchParams.get("status") ?? undefined,
+    status: searchParams.getAll("status").length > 0 ? searchParams.getAll("status") : undefined,
     type: searchParams.get("type") ?? undefined,
     q: searchParams.get("q") ?? undefined,
     from: searchParams.get("from") ?? undefined,

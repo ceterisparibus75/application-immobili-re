@@ -9,6 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/utils";
 import {
   buildEmailDeliveryProofWhere,
+  DELIVERY_FAILURE_STATUSES,
+  emailDeliveryProofStatusParam,
   normalizeEmailDeliveryProofFilters,
   type EmailDeliveryProofSearchParams,
 } from "@/lib/email-delivery-proof-filters";
@@ -35,7 +37,8 @@ function formatDateInputValue(date: Date | undefined): string {
 function buildExportHref(filters: ReturnType<typeof normalizeEmailDeliveryProofFilters>): string {
   const params = new URLSearchParams();
   if (filters.query) params.set("q", filters.query);
-  if (filters.status) params.set("status", filters.status);
+  const status = emailDeliveryProofStatusParam(filters);
+  if (status) params.set("status", status);
   if (filters.entityType) params.set("type", filters.entityType);
   if (filters.from) params.set("from", formatDateInputValue(filters.from));
   if (filters.to) params.set("to", formatDateInputValue(filters.to));
@@ -155,10 +158,11 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
               Statut
               <select
                 name="status"
-                defaultValue={filters.status ?? ""}
+                defaultValue={emailDeliveryProofStatusParam(filters) ?? ""}
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm outline-none ring-offset-background focus:ring-2 focus:ring-ring"
               >
                 <option value="">Tous les statuts</option>
+                <option value={DELIVERY_FAILURE_STATUSES.join(",")}>Échecs de livraison (rejetés ou en échec)</option>
                 {Object.entries(EMAIL_DELIVERY_PROOF_STATUS_LABELS).map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
                 ))}
