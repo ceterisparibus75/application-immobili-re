@@ -11,7 +11,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { StripeConnectStatusBadge } from "@/components/ui/status-badge";
+import { STRIPE_CONNECT_STATUS_DESCRIPTIONS } from "@/lib/labels/stripe-connect-status";
 import { CreditCard, CheckCircle2, AlertTriangle, Loader2, ExternalLink, Trash2 } from "lucide-react";
 import {
   startStripeConnectOAuth,
@@ -24,43 +25,10 @@ interface Props {
   initial: StripeConnectOverview;
 }
 
-const STATUS_META: Record<
-  StripeConnectOverview["status"],
-  { label: string; variant: "default" | "secondary" | "destructive" | "outline"; description: string }
-> = {
-  not_configured: {
-    label: "Non disponible",
-    variant: "outline",
-    description: "Le service Stripe Connect n'est pas configuré côté serveur. Contactez le support.",
-  },
-  not_connected: {
-    label: "Non connecté",
-    variant: "outline",
-    description: "Vous ne proposez pas encore le paiement en ligne à vos locataires.",
-  },
-  pending: {
-    label: "Configuration Stripe à finaliser",
-    variant: "secondary",
-    description:
-      "Compte connecté mais Stripe attend des informations complémentaires (KYC, IBAN). Terminez le paramétrage depuis votre dashboard Stripe.",
-  },
-  active: {
-    label: "Actif",
-    variant: "default",
-    description: "Vos locataires peuvent payer par carte. Les fonds arrivent directement sur votre compte Stripe.",
-  },
-  disabled: {
-    label: "Désactivé",
-    variant: "destructive",
-    description: "Stripe a suspendu les paiements sur ce compte. Vérifiez les notifications dans votre dashboard.",
-  },
-};
-
 export function StripeConnectCard({ societyId, initial }: Props) {
   const [overview, setOverview] = useState(initial);
   const [isPending, startTransition] = useTransition();
   const confirm = useConfirm();
-  const meta = STATUS_META[overview.status];
   const isActive = overview.status === "active";
   const isConnected = Boolean(overview.accountId);
 
@@ -126,18 +94,21 @@ export function StripeConnectCard({ societyId, initial }: Props) {
               <strong> directement sur votre compte Stripe</strong> — MyGestia n&apos;est que facilitateur.
             </CardDescription>
           </div>
-          <Badge variant={meta.variant} className="shrink-0 gap-1">
-            {isActive ? (
-              <CheckCircle2 className="h-3 w-3" />
-            ) : overview.status === "disabled" ? (
-              <AlertTriangle className="h-3 w-3" />
-            ) : null}
-            {meta.label}
-          </Badge>
+          <StripeConnectStatusBadge
+            status={overview.status}
+            className="shrink-0 gap-1"
+            icon={
+              isActive ? (
+                <CheckCircle2 className="h-3 w-3" />
+              ) : overview.status === "disabled" ? (
+                <AlertTriangle className="h-3 w-3" />
+              ) : null
+            }
+          />
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-xs text-muted-foreground">{meta.description}</p>
+        <p className="text-xs text-muted-foreground">{STRIPE_CONNECT_STATUS_DESCRIPTIONS[overview.status]}</p>
 
         {isConnected && (
           <div className="rounded-md border bg-muted/40 p-3 text-xs space-y-1.5">

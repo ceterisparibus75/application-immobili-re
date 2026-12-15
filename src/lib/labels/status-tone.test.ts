@@ -39,6 +39,21 @@ import { CALENDAR_STATUS_LABELS, CALENDAR_STATUS_TONES } from "./revision-calend
 import { EINVOICE_PA_STATUS_LABELS, EINVOICE_PA_STATUS_TONES } from "./einvoice-pa-status";
 import { PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES } from "./portal-payment-status";
 import { buildEmailDeliveryProofStatusSummary } from "../email-delivery-proof-status-summary";
+import { VALUATION_STATUS_LABELS, VALUATION_STATUS_TONES } from "./valuation-status";
+import { ARREARS_PERIOD_STATUS_LABELS, ARREARS_PERIOD_STATUS_TONES } from "./indexation-arrears-status";
+import { LEGAL_EVENT_STATUS_LABELS, LEGAL_EVENT_STATUS_TONES } from "./legal-event-status";
+import {
+  SENDER_DNS_RECORD_STATUS_LABELS,
+  SENDER_DNS_RECORD_STATUS_TONES,
+  SENDER_STATUS_DESCRIPTIONS,
+  SENDER_STATUS_LABELS,
+  SENDER_STATUS_TONES,
+} from "./sender-domain-status";
+import {
+  STRIPE_CONNECT_STATUS_DESCRIPTIONS,
+  STRIPE_CONNECT_STATUS_LABELS,
+  STRIPE_CONNECT_STATUS_TONES,
+} from "./stripe-connect-status";
 
 describe("tons sémantiques des statuts", () => {
   it.each([
@@ -65,6 +80,12 @@ describe("tons sémantiques des statuts", () => {
     ["calendrier des révisions", CALENDAR_STATUS_LABELS, CALENDAR_STATUS_TONES],
     ["statut PA (facturation électronique)", EINVOICE_PA_STATUS_LABELS, EINVOICE_PA_STATUS_TONES],
     ["paiements du portail", PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES],
+    ["évaluations (immeuble et loyer)", VALUATION_STATUS_LABELS, VALUATION_STATUS_TONES],
+    ["arriérés d'indexation", ARREARS_PERIOD_STATUS_LABELS, ARREARS_PERIOD_STATUS_TONES],
+    ["événements juridiques du bail", LEGAL_EVENT_STATUS_LABELS, LEGAL_EVENT_STATUS_TONES],
+    ["domaine d'envoi", SENDER_STATUS_LABELS, SENDER_STATUS_TONES],
+    ["enregistrements DNS du domaine d'envoi", SENDER_DNS_RECORD_STATUS_LABELS, SENDER_DNS_RECORD_STATUS_TONES],
+    ["Stripe Connect", STRIPE_CONNECT_STATUS_LABELS, STRIPE_CONNECT_STATUS_TONES],
   ] as const)("%s : chaque statut a un libellé et un ton connu", (_nom, labels, tones) => {
     expect(Object.keys(tones).sort()).toEqual(Object.keys(labels).sort());
     for (const ton of Object.values(tones)) expect(STATUS_TONES).toContain(ton);
@@ -141,6 +162,54 @@ describe("tons sémantiques des statuts", () => {
     expect(EINVOICE_PA_STATUS_TONES.TRANSMISE).toBe("info");
     expect(PORTAL_PAYMENT_STATUS_TONES.PARTIELLEMENT_PAYE).toBe("warning");
     expect(SUPPLIER_INVOICE_STATUS_TONES.PENDING_REVIEW).toBe("warning");
+  });
+
+  it("tables rattachées le 15/12/2026 (suite) : même sens, même couleur", () => {
+    // Terminé / conforme / résolu / vérifié / actif = vert.
+    for (const ton of [
+      VALUATION_STATUS_TONES.COMPLETED,
+      ARREARS_PERIOD_STATUS_TONES.OK,
+      LEGAL_EVENT_STATUS_TONES.RESOLU,
+      SENDER_STATUS_TONES.verified,
+      SENDER_DNS_RECORD_STATUS_TONES.verified,
+      STRIPE_CONNECT_STATUS_TONES.active,
+    ]) expect(ton).toBe("success");
+    // En cours = bleu.
+    for (const ton of [
+      VALUATION_STATUS_TONES.IN_PROGRESS,
+      LEGAL_EVENT_STATUS_TONES.EN_COURS,
+      SENDER_STATUS_TONES.pending,
+      SENDER_DNS_RECORD_STATUS_TONES.pending,
+    ]) expect(ton).toBe("info");
+    // Action attendue = attention ; échec / suspension / sur-facturation = rouge.
+    for (const ton of [
+      ARREARS_PERIOD_STATUS_TONES.UNDER_BILLED,
+      LEGAL_EVENT_STATUS_TONES.OUVERT,
+      SENDER_STATUS_TONES.not_started,
+      STRIPE_CONNECT_STATUS_TONES.pending,
+    ]) expect(ton).toBe("warning");
+    for (const ton of [
+      ARREARS_PERIOD_STATUS_TONES.OVER_BILLED,
+      SENDER_STATUS_TONES.failed,
+      SENDER_DNS_RECORD_STATUS_TONES.failed,
+      STRIPE_CONNECT_STATUS_TONES.disabled,
+    ]) expect(ton).toBe("danger");
+    // Brouillon / archivé / classé / non configuré = gris.
+    for (const ton of [
+      VALUATION_STATUS_TONES.DRAFT,
+      VALUATION_STATUS_TONES.ARCHIVED,
+      LEGAL_EVENT_STATUS_TONES.CLASSE,
+      SENDER_STATUS_TONES.not_configured,
+      STRIPE_CONNECT_STATUS_TONES.not_connected,
+    ]) expect(ton).toBe("neutral");
+    // Une description par statut affiché sur les cartes des réglages.
+    expect(Object.keys(SENDER_STATUS_DESCRIPTIONS).sort()).toEqual(Object.keys(SENDER_STATUS_LABELS).sort());
+    expect(Object.keys(STRIPE_CONNECT_STATUS_DESCRIPTIONS).sort()).toEqual(Object.keys(STRIPE_CONNECT_STATUS_LABELS).sort());
+    // Statut DNS de Resend : plus de code anglais brut affiché.
+    expect(statusDisplay(SENDER_DNS_RECORD_STATUS_LABELS, SENDER_DNS_RECORD_STATUS_TONES, "not_started")).toEqual({
+      label: "En attente",
+      tone: "warning",
+    });
   });
 
   it("libellés visibles en français, sans code brut", () => {
