@@ -262,7 +262,7 @@ export const plans: Plan[] = [
       "Assistant IA (chatbot, courriers, prédiction)",
       "Signature électronique",
       "Import documentaire assisté par IA",
-      "Facturation électronique B2B 2026 (intégration en cours)",
+      "Facture électronique via plateforme agréée et e-reporting (intégration en cours)",
       "Accès API & intégrations",
       "Support dédié",
     ],
