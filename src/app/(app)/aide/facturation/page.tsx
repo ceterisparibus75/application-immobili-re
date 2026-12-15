@@ -183,7 +183,7 @@ export default function FacturationPage() {
 
       <HelpSection id="preuves-envoi" title="Preuves d'envoi des factures et quittances">
         <p>
-          Chaque envoi de facture ou de quittance par email crée une preuve d'envoi consultable depuis la fiche facture et depuis <strong>Documents &gt; Preuves d'envoi</strong>.
+          Chaque envoi de facture ou de quittance par email crée une preuve d'envoi consultable depuis la fiche facture et depuis <strong>Documents et réglages › Preuves d'envoi</strong>.
         </p>
         <HelpStep number={1} title="Vérifier l'envoi">
           <p>La fiche facture affiche les preuves liées : destinataire, date d'envoi, statut Resend, dernier événement reçu et accès au détail.</p>
@@ -247,7 +247,7 @@ export default function FacturationPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Où trouver la preuve d'envoi d'une facture ou d'une quittance ?</p>
-            <p>Depuis la fiche facture, consultez la carte <strong>Preuves d'envoi</strong>. Vous pouvez aussi ouvrir <strong>Documents &gt; Preuves d'envoi</strong> pour rechercher par destinataire, statut, période ou type de document.</p>
+            <p>Depuis la fiche facture, consultez la carte <strong>Preuves d'envoi</strong>. Vous pouvez aussi ouvrir <strong>Documents et réglages › Preuves d'envoi</strong> pour rechercher par destinataire, statut, période ou type de document.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Les factures sont-elles générées automatiquement ?</p>

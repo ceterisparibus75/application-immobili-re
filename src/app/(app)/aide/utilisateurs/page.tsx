@@ -117,7 +117,7 @@ export default function UtilisateursPage() {
 
       <HelpSection id="ajouter-utilisateur" title="Ajouter un utilisateur">
         <HelpStep number={1} title="Accédez à la gestion des utilisateurs">
-          <p>Depuis le menu déroulant utilisateur en haut à droite, cliquez sur <strong>Utilisateurs</strong>, ou allez dans <strong>Administration &gt; Utilisateurs</strong>.</p>
+          <p>Depuis le menu déroulant utilisateur en haut à droite, cliquez sur <strong>Utilisateurs</strong>, ou ouvrez la rubrique <strong>Documents et réglages › Utilisateurs</strong> du menu.</p>
         </HelpStep>
         <HelpStep number={2} title="Créez le nouvel utilisateur">
           <p>Cliquez sur <strong>Créer un utilisateur</strong>. Renseignez l'email, le nom et le prénom. Un mot de passe temporaire sera envoyé automatiquement par email.</p>
