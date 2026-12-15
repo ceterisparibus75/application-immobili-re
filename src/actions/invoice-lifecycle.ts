@@ -10,6 +10,7 @@ import {
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
+import { lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -58,41 +59,68 @@ export async function recordPayment(
       };
     }
 
-    const invoice = await prisma.invoice.findFirst({
-      where: { id: parsed.data.invoiceId, societyId },
-      include: { payments: true, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
-    });
-    if (!invoice) return { success: false, error: "Facture introuvable" };
-    if (["BROUILLON", "ANNULEE"].includes(invoice.status)) {
-      return { success: false, error: "Impossible d'enregistrer un paiement sur une facture en brouillon ou annulée" };
+    // Paiement, écriture d'encaissement et statut de la facture dans une seule
+    // transaction (anomalie A04, 17/12/2026) : si l'écriture comptable échoue
+    // (exercice clôturé ou absent), rien n'est enregistré et un nouvel essai ne
+    // crée pas de second paiement. La facture est verrouillée pendant l'opération.
+    const paidAt = new Date(parsed.data.paidAt);
+    let recorded: { paymentId: string; newStatus: InvoiceStatus; tenantId: string | null; invoiceType: string };
+    try {
+      recorded = await prisma.$transaction(async (tx) => {
+        await lockInvoices(tx, [parsed.data.invoiceId]);
+        const invoice = await tx.invoice.findFirst({
+          where: { id: parsed.data.invoiceId, societyId },
+          include: { payments: true, creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes },
+        });
+        if (!invoice) throw new PaymentConflictError("Facture introuvable");
+        if (["BROUILLON", "ANNULEE"].includes(invoice.status)) {
+          throw new PaymentConflictError("Impossible d'enregistrer un paiement sur une facture en brouillon ou annulée");
+        }
+        // Une quittance est un reçu : le paiement s'enregistre sur l'appel de loyer qu'elle constate (15/12/2026).
+        if (invoice.invoiceType === "QUITTANCE") {
+          throw new PaymentConflictError("Une quittance ne reçoit pas de paiement : enregistrez-le sur l'appel de loyer correspondant");
+        }
+
+        const payment = await tx.payment.create({
+          data: {
+            invoiceId: parsed.data.invoiceId,
+            amount: parsed.data.amount,
+            paidAt,
+            method: parsed.data.method ?? null,
+            reference: parsed.data.reference ?? null,
+            notes: parsed.data.notes ?? null,
+          },
+        });
+        await createCustomerPaymentJournalEntry(tx, societyId, payment.id);
+
+        const remaining = invoiceOutstanding({
+          ...invoice,
+          payments: [...invoice.payments, { amount: parsed.data.amount }],
+        });
+        const newStatus: InvoiceStatus = remaining <= UNPAID_EPSILON ? "PAYE" : "PARTIELLEMENT_PAYE";
+
+        await tx.invoice.update({
+          where: { id: parsed.data.invoiceId },
+          data: { status: newStatus },
+        });
+        return { paymentId: payment.id, newStatus, tenantId: invoice.tenantId, invoiceType: invoice.invoiceType };
+      });
+    } catch (error) {
+      if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+      if (error instanceof ClosedFiscalYearError) {
+        return {
+          success: false,
+          error: `L'exercice comptable du ${paidAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })} est clôturé : le paiement n'a pas été enregistré.`,
+        };
+      }
+      if (error instanceof NoOpenFiscalYearError) {
+        return { success: false, error: `${error.message} Le paiement n'a pas été enregistré.` };
+      }
+      throw error;
     }
-    // Une quittance est un reçu : le paiement s'enregistre sur l'appel de loyer qu'elle constate (15/12/2026).
-    if (invoice.invoiceType === "QUITTANCE") {
-      return { success: false, error: "Une quittance ne reçoit pas de paiement : enregistrez-le sur l'appel de loyer correspondant" };
-    }
-
-    const payment = await prisma.payment.create({
-      data: {
-        invoiceId: parsed.data.invoiceId,
-        amount: parsed.data.amount,
-        paidAt: new Date(parsed.data.paidAt),
-        method: parsed.data.method ?? null,
-        reference: parsed.data.reference ?? null,
-        notes: parsed.data.notes ?? null,
-      },
-    });
-    await createCustomerPaymentJournalEntry(prisma, societyId, payment.id);
-
-    const remaining = invoiceOutstanding({
-      ...invoice,
-      payments: [...invoice.payments, { amount: parsed.data.amount }],
-    });
-    const newStatus: InvoiceStatus = remaining <= UNPAID_EPSILON ? "PAYE" : "PARTIELLEMENT_PAYE";
-
-    await prisma.invoice.update({
-      where: { id: parsed.data.invoiceId },
-      data: { status: newStatus },
-    });
+    const { newStatus } = recorded;
+    const invoice = { tenantId: recorded.tenantId, invoiceType: recorded.invoiceType };
+    const payment = { id: recorded.paymentId };
 
     await createAuditLog({
       societyId,
@@ -112,7 +140,6 @@ export async function recordPayment(
     }
 
     if (newStatus === "PAYE" && invoice.invoiceType === "APPEL_LOYER") {
-      const paidAt = new Date(parsed.data.paidAt);
       runAfterResponse("recordPayment.quittance", () =>
         generateAndSendQuittance(societyId, parsed.data.invoiceId, paidAt, context.userId)
       );

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
 import { env } from "@/lib/env";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
+import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
 
 /**
  * Webhook Stripe Connect — événements relatifs aux comptes connectés
@@ -95,6 +96,7 @@ async function handleCheckoutCompleted(
   const amountCents = session.amount_total ?? 0;
   const amount = amountCents / 100;
 
+  let excessAlert: StripeExcessAlert | null = null;
   await prisma.$transaction(async (tx) => {
     // Verrou de ligne : sérialise les livraisons concurrentes pour cette facture.
     await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} FOR UPDATE`;
@@ -104,6 +106,9 @@ async function handleCheckoutCompleted(
       select: {
         id: true,
         societyId: true,
+        tenantId: true,
+        leaseId: true,
+        invoiceNumber: true,
         totalTTC: true,
         creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
         status: true,
@@ -127,35 +132,94 @@ async function handleCheckoutCompleted(
 
     const remaining = invoiceOutstanding(invoice, { basis: "locataire" });
 
-    // Le montant doit être positif et ne pas dépasser le reste dû.
-    if (!(amount > 0) || amount > remaining + 0.01) {
-      console.error(
-        `[stripe-connect webhook] Montant ${amount} incohérent avec le reste dû ${remaining} (facture ${invoice.id}) — ignoré`
-      );
+    if (!(amount > 0)) {
+      console.error(`[stripe-connect webhook] Montant ${amount} invalide (facture ${invoice.id}) — ignoré`);
       return;
     }
 
-    const isFullyPaid = amount >= remaining - UNPAID_EPSILON;
+    // Anomalie A06 (17/12/2026) : l'argent encaissé par Stripe est toujours
+    // enregistré. Paiement plafonné au reste dû ; l'excédent (avoir émis après
+    // l'ouverture du lien, paiement en double…) est inscrit au crédit du
+    // locataire (reprise créditrice, convention TenantBalanceAdjustment) et
+    // signalé aux gestionnaires. Jamais ignoré silencieusement.
+    const applied = Math.round(Math.min(amount, remaining) * 100) / 100;
+    const excess = Math.round((amount - applied) * 100) / 100;
 
-    await tx.payment.create({
-      data: {
-        invoiceId: invoice.id,
-        amount,
-        paidAt: new Date(),
-        method: "carte",
-        reference: session.id,
-        notes: `Paiement en ligne Stripe — session ${session.id}`,
-        isReconciled: false,
-      },
-    });
-    await tx.invoice.update({
-      where: { id: invoice.id },
-      data: {
-        stripePaymentPaidAt: new Date(),
-        status: isFullyPaid ? "PAYE" : "PARTIELLEMENT_PAYE",
-      },
-    });
+    if (applied > UNPAID_EPSILON) {
+      const isFullyPaid = applied >= remaining - UNPAID_EPSILON;
+      await tx.payment.create({
+        data: {
+          invoiceId: invoice.id,
+          amount: applied,
+          paidAt: new Date(),
+          method: "carte",
+          reference: session.id,
+          notes: `Paiement en ligne Stripe — session ${session.id}`,
+          isReconciled: false,
+        },
+      });
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          stripePaymentPaidAt: new Date(),
+          status: isFullyPaid ? "PAYE" : "PARTIELLEMENT_PAYE",
+        },
+      });
+    }
+
+    if (excess > UNPAID_EPSILON) {
+      // Idempotence : la session sert de référence de la reprise créditrice.
+      const already = await tx.tenantBalanceAdjustment.findFirst({
+        where: { societyId: invoice.societyId, tenantId: invoice.tenantId, reference: session.id },
+        select: { id: true },
+      });
+      if (already) return;
+      await tx.tenantBalanceAdjustment.create({
+        data: {
+          societyId: invoice.societyId,
+          tenantId: invoice.tenantId,
+          leaseId: invoice.leaseId ?? null,
+          label: `Trop-perçu paiement en ligne — facture ${invoice.invoiceNumber ?? invoice.id}`,
+          amount: -excess,
+          dueDate: new Date(),
+          reference: session.id,
+          notes: `Stripe a encaissé ${amount.toFixed(2)} € pour un reste dû de ${remaining.toFixed(2)} € : excédent de ${excess.toFixed(2)} € porté au crédit du locataire (à rembourser ou à imputer).`,
+          source: "STRIPE_TROP_PERCU",
+        },
+      });
+      console.error(
+        `[stripe-connect webhook] Trop-perçu de ${excess.toFixed(2)} € sur la facture ${invoice.id} (session ${session.id}) — porté au crédit du locataire`
+      );
+      excessAlert = { societyId: invoice.societyId, invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, excess };
+    }
   });
+
+  if (excessAlert) await notifyStripeExcess(excessAlert);
+}
+
+type StripeExcessAlert = { societyId: string; invoiceId: string; invoiceNumber: string | null; excess: number };
+
+/** Alerte des gestionnaires de la société (hors transaction, non bloquante). */
+async function notifyStripeExcess(alert: StripeExcessAlert) {
+  try {
+    const managers = await prisma.userSociety.findMany({
+      where: { societyId: alert.societyId, role: { in: ["GESTIONNAIRE", "ADMIN_SOCIETE"] } },
+      select: { userId: true },
+      take: 5,
+    });
+    for (const manager of managers ?? []) {
+      await createNotification({
+        userId: manager.userId,
+        societyId: alert.societyId,
+        type: "PAYMENT_RECEIVED",
+        title: "Trop-perçu sur un paiement en ligne",
+        message: `Le paiement en ligne de la facture ${alert.invoiceNumber ?? ""} dépasse le reste dû de ${alert.excess.toFixed(2)} € : l'excédent est inscrit au crédit du locataire.`,
+        link: `/facturation/${alert.invoiceId}`,
+      });
+    }
+  } catch (error) {
+    console.error("[stripe-connect webhook] Alerte de trop-perçu non envoyée", error);
+  }
 }
 
 async function handleAccountUpdated(account: Stripe.Account, eventAccount: string | null | undefined) {

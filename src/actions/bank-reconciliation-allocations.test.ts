@@ -15,7 +15,10 @@ const INVOICE_A = "cinvoicea1";
 const INVOICE_B = "cinvoiceb2";
 const TENANT_ID = "ctenant001";
 
+let existingOnTx = 0;
+
 function mockTransaction(amount: number, existingAllocations: number[] = []) {
+  existingOnTx = existingAllocations.reduce((sum, a) => sum + a, 0);
   prismaMock.bankTransaction.findFirst.mockResolvedValue({
     id: TX_ID,
     bankAccountId: "cbankacc01",
@@ -57,18 +60,31 @@ function mockTxScope() {
       }),
       aggregate: vi.fn().mockResolvedValue({ _sum: { amount: 9999 } }),
     },
+    // Verrou de ligne et relectures sous verrou (A03/A05) : délégués au mock Prisma.
+    $queryRaw: vi.fn().mockResolvedValue([]),
     bankReconciliation: {
       create: vi.fn().mockResolvedValue({ id: "crec1" }),
+      aggregate: vi.fn().mockImplementation(async () => ({ _sum: { amount: existingOnTx } })),
     },
-    invoice: { update: vi.fn().mockResolvedValue({}) },
+    invoice: {
+      update: vi.fn().mockResolvedValue({}),
+      findMany: vi.fn().mockImplementation((args) => prismaMock.invoice.findMany(args)),
+    },
+    accountingAccount: { upsert: vi.fn().mockImplementation(async (args) => ({ id: `acc-${args.create.code}` })) },
+    journalEntry: { create: vi.fn().mockResolvedValue({ id: "cjournal01" }) },
+    fiscalYear: { findFirst: vi.fn().mockResolvedValue({ id: "fy-default", isClosed: false }) },
     tenantBalanceAdjustment: {
+      findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockImplementation((args) => {
         const id = "cadj0001";
         created.balanceAdjustmentId = id;
         return Promise.resolve({ id, ...args.data });
       }),
     },
-    bankTransaction: { update: vi.fn().mockResolvedValue({}) },
+    bankTransaction: {
+      update: vi.fn().mockResolvedValue({}),
+      findFirst: vi.fn().mockImplementation((args) => prismaMock.bankTransaction.findFirst(args)),
+    },
   };
   prismaMock.$transaction.mockImplementation(async (fn) =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -158,9 +174,11 @@ describe("reconcileTransactionWithAllocations", () => {
     expect(txMock.payment.create).toHaveBeenCalledTimes(2);
     expect(txMock.bankReconciliation.create).toHaveBeenCalledTimes(2);
     expect(txMock.tenantBalanceAdjustment.create).not.toHaveBeenCalled();
+    // Clôture et écriture BQUE dans la même opération (anomalie A07).
+    expect(txMock.journalEntry.create).toHaveBeenCalledOnce();
     expect(txMock.bankTransaction.update).toHaveBeenCalledWith({
       where: { id: TX_ID },
-      data: { isReconciled: true },
+      data: { isReconciled: true, journalEntryId: "cjournal01" },
     });
   });
 
@@ -183,9 +201,11 @@ describe("reconcileTransactionWithAllocations", () => {
     // fiche locataire : créer en plus une TenantBalanceAdjustment de -600
     // doublerait le crédit (balance −1200 au lieu de −600).
     expect(txMock.tenantBalanceAdjustment.create).not.toHaveBeenCalled();
+    // Clôture et écriture BQUE dans la même opération (anomalie A07).
+    expect(txMock.journalEntry.create).toHaveBeenCalledOnce();
     expect(txMock.bankTransaction.update).toHaveBeenCalledWith({
       where: { id: TX_ID },
-      data: { isReconciled: true },
+      data: { isReconciled: true, journalEntryId: "cjournal01" },
     });
   });
 
