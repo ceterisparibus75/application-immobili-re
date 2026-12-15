@@ -77,15 +77,30 @@ function setupCoreMocks({
   leasesWithCurrentInvoice = [] as Array<{ leaseId: string | null; periodStart?: Date | null; periodEnd?: Date | null }>,
   generationExclusions = [] as Array<{ leaseId: string; periodStart: Date; periodEnd: Date }>,
   invoicesToIssueCount = 0,
+  revenueInvoices = [] as Array<Record<string, unknown>>,
 } = {}) {
-  // $queryRaw #1: monthly revenue; #2: top tenants (only if includeTopTenants)
-  const qrMock = prismaMock.$queryRaw.mockResolvedValueOnce(monthlyRaw as never);
-  if (includeTopTenants) qrMock.mockResolvedValueOnce(topTenantsRaw as never);
+  // Revenus facturés : une seule lecture (périmètre revenu, src/lib/invoice-revenue-scope.ts).
+  // Les raccourcis historiques (monthlyRaw, currentMonthTTC, prevMonthTTC, topTenantsRaw)
+  // sont traduits en appels de loyer émis rattachés au mois voulu.
+  const now = new Date();
+  const revenueRow = (date: Date, totalTTC: number, tenantId = "t-default") => ({
+    invoiceType: "APPEL_LOYER", status: "ENVOYEE", totalTTC, periodStart: date, issueDate: date, creditNoteFor: null, tenantId,
+  });
+  const rows: Array<Record<string, unknown>> = [
+    ...monthlyRaw.map((m) => revenueRow(new Date(m.month), m.revenue)),
+    ...(currentMonthTTC ? [revenueRow(new Date(now.getFullYear(), now.getMonth(), 1), currentMonthTTC)] : []),
+    ...(prevMonthTTC ? [revenueRow(new Date(now.getFullYear(), now.getMonth() - 1, 1), prevMonthTTC)] : []),
+    ...(includeTopTenants ? topTenantsRaw.map((t) => revenueRow(new Date(now.getFullYear(), now.getMonth(), 1), t.total, t.tenantId)) : []),
+    ...revenueInvoices,
+  ];
+  if (includeTopTenants && topTenantsRaw.length > 0) {
+    prismaMock.tenant.findMany.mockResolvedValueOnce(
+      topTenantsRaw.map((t) => ({ id: t.tenantId, entityType: t.entityType, companyName: t.companyName, firstName: t.firstName, lastName: t.lastName })) as never,
+    );
+  }
 
-  // invoice.aggregate: #1 currentMonth, #2 prevMonth, #3 managementFees
+  // invoice.aggregate : honoraires de gestion tiers
   prismaMock.invoice.aggregate
-    .mockResolvedValueOnce({ _sum: { totalTTC: currentMonthTTC } } as never)
-    .mockResolvedValueOnce({ _sum: { totalTTC: prevMonthTTC } } as never)
     .mockResolvedValueOnce({ _sum: { managementFeeTTC: managementFeesTTC } } as never);
 
   // building.findMany: #1 buildingsRaw, #2 buildingsForPatrimony
@@ -93,8 +108,9 @@ function setupCoreMocks({
     .mockResolvedValueOnce(buildingsRaw as never)
     .mockResolvedValueOnce(buildingsForPatrimony as never);
 
-  // invoice.findMany: #1 overdueInvoices, #2 leasesWithCurrentInvoice
+  // invoice.findMany: #1 revenus facturés, #2 overdueInvoices, #3 leasesWithCurrentInvoice
   prismaMock.invoice.findMany
+    .mockResolvedValueOnce(rows as never)
     .mockResolvedValueOnce(overdueInvoices.map((i) => ({ invoiceType: "APPEL_LOYER", status: "EN_RETARD", ...i })) as never)
     .mockResolvedValueOnce(leasesWithCurrentInvoice as never);
 
@@ -460,7 +476,7 @@ describe("fetchAnalyticsCore — via getAnalyticsData", () => {
   it("impayés — le filtre envoyé à la base suit la règle unique (statuts émis non soldés, échus, hors avoirs et quittances ; dépôts lus pour être séparés)", async () => {
     setupCoreMocks();
     await getAnalyticsData(S);
-    const where = prismaMock.invoice.findMany.mock.calls[0]![0]!.where as Record<string, unknown>;
+    const where = prismaMock.invoice.findMany.mock.calls[1]![0]!.where as Record<string, unknown>;
     expect(where.societyId).toEqual({ in: [S] });
     expect(where.invoiceType).toEqual({ notIn: ["AVOIR", "QUITTANCE"] });
     expect((where.status as { in: string[] }).in).toEqual(["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"]);
@@ -505,5 +521,91 @@ describe("getConsolidatedAnalyticsData — avec proprietaireId (B: proprietaireI
     const societyCall = prismaMock.society.findMany.mock.calls[0][0] as { where?: unknown };
     expect(societyCall?.where).toHaveProperty("ownerId");
     expect(societyCall?.where).not.toHaveProperty("proprietaireId");
+  });
+});
+
+// ─── Périmètre revenu (règle unique src/lib/invoice-revenue-scope.ts, audit du 17/12/2026) ───
+
+describe("revenus facturés — périmètre revenu", () => {
+  beforeEach(() => {
+    mockAuthSession("GESTIONNAIRE", S);
+  });
+
+  const at = (monthOffset: number) => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  };
+  const row = (over: Record<string, unknown>) => ({
+    invoiceType: "APPEL_LOYER", status: "PAYE", totalTTC: 0, periodStart: at(0), issueDate: at(0), creditNoteFor: null, tenantId: "t1", ...over,
+  });
+
+  it("A46 — revenus du mois : brouillon, facture annulée et période future exclus (1 000 € et non 2 900 €)", async () => {
+    setupCoreMocks({
+      revenueInvoices: [
+        row({ totalTTC: 1000 }),
+        row({ totalTTC: 300, status: "BROUILLON" }),
+        row({ totalTTC: 400, status: "ANNULEE" }),
+        row({ totalTTC: 1200, status: "ENVOYEE", periodStart: at(1), issueDate: at(0) }),
+      ],
+    });
+    const result = await getAnalyticsData(S);
+    expect(result!.kpis.currentMonthRevenue).toBe(1000);
+    expect(result!.monthlyRevenue[11].revenue).toBe(1000);
+
+    // Filtre envoyé à la base : statuts émis, bornes inférieure ET supérieure.
+    const where = prismaMock.invoice.findMany.mock.calls[0]![0]!.where as Record<string, unknown>;
+    expect(where.status).toEqual({ notIn: ["BROUILLON", "ANNULEE"] });
+    expect(JSON.stringify(where)).toContain('"lte"');
+    expect(JSON.stringify(where)).toContain('"gte"');
+  });
+
+  it("A46 — les avoirs émis se déduisent des revenus du mois", async () => {
+    setupCoreMocks({
+      revenueInvoices: [
+        row({ totalTTC: 1000 }),
+        row({ invoiceType: "AVOIR", status: "VALIDEE", totalTTC: -200, creditNoteFor: { invoiceType: "APPEL_LOYER", status: "PAYE" } }),
+        // Avoir d'une facture annulée (ancienne « annulation + avoir ») : jamais déduit.
+        row({ invoiceType: "AVOIR", status: "VALIDEE", totalTTC: -400, creditNoteFor: { invoiceType: "APPEL_LOYER", status: "ANNULEE" } }),
+      ],
+    });
+    const result = await getAnalyticsData(S);
+    expect(result!.kpis.currentMonthRevenue).toBe(800);
+  });
+
+  it("A48 — principaux locataires : une quittance ne compte pas dans le volume facturé", async () => {
+    setupCoreMocks({
+      includeTopTenants: true,
+      revenueInvoices: [
+        row({ tenantId: "A", totalTTC: 1000 }),
+        row({ tenantId: "A", totalTTC: 1000, invoiceType: "QUITTANCE" }),
+        row({ tenantId: "B", totalTTC: 1500 }),
+      ],
+    });
+    prismaMock.tenant.findMany.mockResolvedValueOnce([
+      { id: "A", entityType: "PERSONNE_MORALE", companyName: "Locataire A", firstName: null, lastName: null },
+      { id: "B", entityType: "PERSONNE_MORALE", companyName: "Locataire B", firstName: null, lastName: null },
+    ] as never);
+    const result = await getAnalyticsData(S, { includeTopTenants: true });
+    expect(result!.topTenants).toEqual([
+      { name: "Locataire B", total: 1500 },
+      { name: "Locataire A", total: 1000 },
+    ]);
+  });
+
+  it("A49 — rendement brut sur les seuls revenus valides des 12 derniers mois (6 % et non 9 %)", async () => {
+    const valides = Array.from({ length: 12 }, (_, i) => row({ totalTTC: 1000, periodStart: at(-i), issueDate: at(-i) }));
+    setupCoreMocks({
+      revenueInvoices: [
+        ...valides,
+        row({ totalTTC: 3000, status: "ANNULEE", periodStart: at(-2), issueDate: at(-2) }),
+        row({ totalTTC: 3000, status: "BROUILLON", periodStart: at(-5), issueDate: at(-5) }),
+      ],
+      buildingsForPatrimony: [{
+        id: "b1", acquisitionDate: null, marketValue: 200000, acquisitionPrice: null, acquisitionFees: null,
+        acquisitionTaxes: null, acquisitionOtherCosts: null, worksCost: null, additionalAcquisitions: [],
+      }],
+    });
+    const result = await getAnalyticsData(S);
+    expect(result!.kpis.grossYield).toBe(6);
   });
 });

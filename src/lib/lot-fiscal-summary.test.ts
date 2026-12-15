@@ -76,6 +76,8 @@ describe("buildLotFiscalSummary", () => {
     prismaMock.invoice.findMany.mockResolvedValue([
       {
         id: "inv-1",
+        invoiceType: "APPEL_LOYER",
+        status: "PAYE",
         issueDate: new Date("2026-02-01"),
         totalTTC: 1200,
         isThirdPartyManaged: false,
@@ -102,6 +104,8 @@ describe("buildLotFiscalSummary", () => {
     prismaMock.invoice.findMany.mockResolvedValue([
       {
         id: "inv-1",
+        invoiceType: "APPEL_LOYER",
+        status: "PAYE",
         issueDate: new Date("2026-02-01"),
         totalTTC: 1200,
         isThirdPartyManaged: false,
