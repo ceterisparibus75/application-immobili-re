@@ -19,6 +19,7 @@ import { getLotChargesAllocated } from "@/lib/lot-charges-allocated";
 import { buildLotRevenueBreakdown } from "@/lib/lot-revenue-breakdown";
 import {
   allocateAmount,
+  ownershipCompleteness,
   snapshotOwnership,
   type CashflowImputation,
   type OwnershipShare,
@@ -131,6 +132,7 @@ export async function buildLotFiscalSummary(
   };
   // Allocation des charges déductibles par bénéficiaire
   // (Map<proprietaireId, { role, charges }>)
+  let unallocatedCharges = 0;
   const chargesByBeneficiary = new Map<
     string,
     { role: FiscalBeneficiaryLine["role"]; charges: number }
@@ -159,6 +161,11 @@ export async function buildLotFiscalSummary(
     if (!imputation) continue;
 
     const flowDate = m.completedAt ?? m.scheduledAt ?? to;
+    // Droits incomplets à la date : charge non ventilée (A181), signalée dans les notes.
+    if (!ownershipCompleteness(ownerships, flowDate).complete) {
+      unallocatedCharges += cost;
+      continue;
+    }
     const allocations = allocateAmount(cost, imputation, ownerships, flowDate);
 
     for (const line of allocations) {
@@ -178,6 +185,10 @@ export async function buildLotFiscalSummary(
   // CC pour les charges courantes). Le coût est déjà filtré "à la charge du
   // propriétaire" par `getLotChargesAllocated`.
   for (const chargeLine of buildingCharges.charges) {
+    if (!ownershipCompleteness(ownerships, chargeLine.date).complete) {
+      unallocatedCharges += chargeLine.allocatedToLot;
+      continue;
+    }
     const allocations = allocateAmount(
       chargeLine.allocatedToLot,
       "CHARGE_COURANTE",
@@ -241,6 +252,16 @@ export async function buildLotFiscalSummary(
       level: "warning",
       text: "Aucun régime de propriété défini sur ce lot. Renseignez la pleine propriété ou le démembrement pour produire une synthèse fiscale.",
     });
+  } else if (revenueBreakdown.ownershipWarnings.length > 0) {
+    const suspendedRevenue = revenueBreakdown.suspended.encaisse;
+    notes.push({
+      level: "warning",
+      text:
+        `${revenueBreakdown.ownershipWarnings.join(" ; ")}. Ventilation suspendue tant que chaque droit n'atteint pas 100 %` +
+        (suspendedRevenue > 0 ? ` : ${formatEur(suspendedRevenue)} de recettes` : "") +
+        (unallocatedCharges > 0 ? `${suspendedRevenue > 0 ? " et" : " :"} ${formatEur(unallocatedCharges)} de charges` : "") +
+        (suspendedRevenue > 0 || unallocatedCharges > 0 ? " non attribués." : "."),
+    });
   } else if (revenueBreakdown.isDismembered) {
     notes.push({
       level: "info",
@@ -254,6 +275,13 @@ export async function buildLotFiscalSummary(
     notes.push({
       level: "info",
       text: "Indivision en pleine propriété : chaque indivisaire déclare sa quote-part au prorata indiqué.",
+    });
+  }
+
+  if (revenueBreakdown.consolidatedUsufruct) {
+    notes.push({
+      level: "info",
+      text: "Usufruit éteint : la pleine propriété est réunie au nu-propriétaire (art. 617 du Code civil), qui déclare désormais les loyers et les charges.",
     });
   }
 

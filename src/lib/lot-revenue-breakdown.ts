@@ -11,13 +11,31 @@
  *   (`invoiceRemainingDue`, paiements ET avoirs émis déduits), imputé à
  *   `issueDate` faute d'une notion d'encaissement effectif.
  *
+ * Droits de propriété (audit Codex du 16/12/2026) :
+ * - A181 : un flux n'est ventilé que si les droits actifs à sa date totalisent
+ *   100 % pour chaque droit (`ownershipCompleteness`) ; sinon il est compté dans
+ *   `suspended` et le message (« Droits incomplets : 40 % renseignés ») est
+ *   rendu dans `ownershipWarnings` — jamais attribué en entier aux seuls
+ *   propriétaires renseignés, jamais 0 € en silence.
+ * - A180 : usufruit expiré → pleine propriété réunie au nu-propriétaire
+ *   (`snapshotOwnership`, `consolidatedUsufruct`).
+ * - A182 : agrégation en centimes, puis répartition de chaque total par la
+ *   méthode des plus grands restes (`distributeCents`) : trois tiers de 12 000 €
+ *   font 4 000 € chacun, et la somme des lignes égale le total.
+ *
  * Si un lot change de régime entre l'émission de la facture et l'encaissement,
  * le paiement va au bénéficiaire actif au moment du paiement (cohérent avec la
  * règle civile : l'usufruitier en place perçoit les fruits effectivement perçus).
  */
 
 import { prisma } from "@/lib/prisma";
-import { allocateAmount, snapshotOwnership, type OwnershipShare } from "@/lib/ownership";
+import { distributeCents } from "@/lib/charge-allocation";
+import {
+  allocateAmount,
+  ownershipCompleteness,
+  snapshotOwnership,
+  type OwnershipShare,
+} from "@/lib/ownership";
 import {
   REPORT_ACTIVE_INVOICE_STATUSES,
   REPORT_REVENUE_INVOICE_TYPES,
@@ -53,6 +71,23 @@ export interface LotRevenueBreakdown {
     outstanding: number;
   };
   byBeneficiary: BeneficiaryLine[];
+  /** Montants non ventilés faute de droits complets à la date du flux (A181). Inclus dans `totals`. */
+  suspended: {
+    encaisse: number;
+    quittance: number;
+    outstanding: number;
+  };
+  /** Messages des droits incomplets ou incohérents rencontrés (dédoublonnés). */
+  ownershipWarnings: string[];
+  /** Usufruit éteint à la fin de la période : pleine propriété réunie au nu-propriétaire (A180). */
+  consolidatedUsufruct: boolean;
+}
+
+type Bucket = "encaisse" | "quittance" | "outstanding";
+const BUCKETS: readonly Bucket[] = ["encaisse", "quittance", "outstanding"];
+
+function toCents(amount: number): number {
+  return Math.round(amount * 100);
 }
 
 /**
@@ -111,28 +146,40 @@ export async function buildLotRevenueBreakdown(
     proprietaireLabels.set(row.proprietaireId, row.proprietaire.label);
   }
 
-  // Agrégation par proprietaireId (rôle stocké en plus pour l'affichage)
+  // Agrégation par proprietaireId : parts exactes (non arrondies) par bénéficiaire,
+  // totaux ventilés en centimes ; arrondi final par plus grands restes (A182).
   const aggregator = new Map<
     string,
-    { proprietaireId: string; role: BeneficiaryLine["role"]; encaisse: number; quittance: number; outstanding: number }
+    { proprietaireId: string; role: BeneficiaryLine["role"]; raw: Record<Bucket, number> }
   >();
+  const allocatedCents: Record<Bucket, number> = { encaisse: 0, quittance: 0, outstanding: 0 };
+  const suspendedCents: Record<Bucket, number> = { encaisse: 0, quittance: 0, outstanding: 0 };
+  const warnings = new Set<string>();
 
-  function addAllocation(
-    bucket: "encaisse" | "quittance" | "outstanding",
-    amount: number,
-    at: Date,
-  ) {
+  function addAllocation(bucket: Bucket, amount: number, at: Date) {
     if (amount === 0 || !Number.isFinite(amount)) return;
+    const cents = toCents(amount);
+    const completeness = ownershipCompleteness(ownerships, at);
+    if (!completeness.complete) {
+      // Droits incomplets à la date du flux : ventilation suspendue, montant signalé (A181).
+      suspendedCents[bucket] += cents;
+      if (completeness.message) warnings.add(completeness.message);
+      return;
+    }
     const allocations = allocateAmount(amount, "REVENU", ownerships, at);
+    if (allocations.length === 0) {
+      suspendedCents[bucket] += cents;
+      warnings.add("Droits incomplets : aucun bénéficiaire des revenus à cette date");
+      return;
+    }
+    allocatedCents[bucket] += cents;
     for (const line of allocations) {
       const existing = aggregator.get(line.proprietaireId) ?? {
         proprietaireId: line.proprietaireId,
         role: line.role,
-        encaisse: 0,
-        quittance: 0,
-        outstanding: 0,
+        raw: { encaisse: 0, quittance: 0, outstanding: 0 },
       };
-      existing[bucket] += line.amount;
+      existing.raw[bucket] += cents * line.share;
       // Garder le rôle le plus récent observé pour ce proprio.
       existing.role = line.role;
       aggregator.set(line.proprietaireId, existing);
@@ -166,14 +213,33 @@ export async function buildLotRevenueBreakdown(
 
   const snap = snapshotOwnership(ownerships, to);
 
-  const byBeneficiary: BeneficiaryLine[] = Array.from(aggregator.values()).map((entry) => ({
-    proprietaireId: entry.proprietaireId,
-    proprietaireLabel: proprietaireLabels.get(entry.proprietaireId) ?? entry.proprietaireId,
-    role: entry.role,
-    encaisse: round2(entry.encaisse),
-    quittance: round2(entry.quittance),
-    outstanding: round2(entry.outstanding),
-  }));
+  const entries = Array.from(aggregator.values());
+  // Répartition de chaque total ventilé au centime (plus grands restes) selon les parts exactes.
+  const finalCents = new Map<string, Record<Bucket, number>>();
+  for (const entry of entries) finalCents.set(entry.proprietaireId, { encaisse: 0, quittance: 0, outstanding: 0 });
+  for (const bucket of BUCKETS) {
+    const rawTotal = entries.reduce((sum, e) => sum + e.raw[bucket], 0);
+    if (allocatedCents[bucket] === 0 || rawTotal === 0) continue;
+    const amounts = distributeCents(
+      allocatedCents[bucket] / 100,
+      entries.map((e) => e.raw[bucket] / rawTotal),
+    );
+    entries.forEach((e, i) => {
+      finalCents.get(e.proprietaireId)![bucket] = toCents(amounts[i] ?? 0);
+    });
+  }
+
+  const byBeneficiary: BeneficiaryLine[] = entries.map((entry) => {
+    const cents = finalCents.get(entry.proprietaireId)!;
+    return {
+      proprietaireId: entry.proprietaireId,
+      proprietaireLabel: proprietaireLabels.get(entry.proprietaireId) ?? entry.proprietaireId,
+      role: entry.role,
+      encaisse: cents.encaisse / 100,
+      quittance: cents.quittance / 100,
+      outstanding: cents.outstanding / 100,
+    };
+  });
 
   // Tri stable : usufruitier en premier, puis nu-propriétaire, puis PP, puis alpha.
   const roleOrder: Record<BeneficiaryLine["role"], number> = {
@@ -187,28 +253,22 @@ export async function buildLotRevenueBreakdown(
     return a.proprietaireLabel.localeCompare(b.proprietaireLabel, "fr");
   });
 
-  const totals = byBeneficiary.reduce(
-    (acc, line) => ({
-      encaisse: acc.encaisse + line.encaisse,
-      quittance: acc.quittance + line.quittance,
-      outstanding: acc.outstanding + line.outstanding,
-    }),
-    { encaisse: 0, quittance: 0, outstanding: 0 },
-  );
-
   return {
     lotId,
     isDismembered: snap.isDismembered,
     hasOwnershipData: ownerships.length > 0,
     totals: {
-      encaisse: round2(totals.encaisse),
-      quittance: round2(totals.quittance),
-      outstanding: round2(totals.outstanding),
+      encaisse: (allocatedCents.encaisse + suspendedCents.encaisse) / 100,
+      quittance: (allocatedCents.quittance + suspendedCents.quittance) / 100,
+      outstanding: (allocatedCents.outstanding + suspendedCents.outstanding) / 100,
     },
     byBeneficiary,
+    suspended: {
+      encaisse: suspendedCents.encaisse / 100,
+      quittance: suspendedCents.quittance / 100,
+      outstanding: suspendedCents.outstanding / 100,
+    },
+    ownershipWarnings: Array.from(warnings),
+    consolidatedUsufruct: snap.consolidated,
   };
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
 }

@@ -6,6 +6,7 @@ import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { createAuditLog } from "@/lib/audit";
 import { ForbiddenError } from "@/lib/permissions";
+import { ownershipCompleteness, type OwnershipShare } from "@/lib/ownership";
 import { prisma } from "@/lib/prisma";
 import {
   createOwnershipSchema,
@@ -52,10 +53,54 @@ async function ensureProprietaireInSociety(societyId: string, proprietaireId: st
   return proprietaire !== null;
 }
 
+/**
+ * Avertissement de droits incomplets (A181) : la saisie progressive est permise,
+ * mais tant que chaque droit n'atteint pas 100 %, la ventilation des revenus est
+ * suspendue. Contrôle à la date de l'opération et à aujourd'hui.
+ */
+async function ownershipWarningForLot(
+  societyId: string,
+  lotId: string,
+  dates: Array<Date | null | undefined>,
+): Promise<string | undefined> {
+  let rows: Array<{ proprietaireId: string; type: OwnershipShare["type"]; share: number; startDate: Date; endDate: Date | null }>;
+  try {
+    rows = await prisma.lotOwnership.findMany({
+      where: { societyId, lotId },
+      select: { proprietaireId: true, type: true, share: true, startDate: true, endDate: true },
+    });
+  } catch (error) {
+    // L'écriture est faite : un échec de relecture ne la transforme pas en erreur.
+    console.error("[ownershipWarningForLot]", error);
+    return undefined;
+  }
+  if (!Array.isArray(rows)) return undefined;
+  const ownerships: OwnershipShare[] = rows.map((row) => ({
+    proprietaireId: row.proprietaireId,
+    type: row.type,
+    share: row.share,
+    startDate: row.startDate,
+    endDate: row.endDate,
+  }));
+  const messages = new Set<string>();
+  for (const date of [...dates, new Date()]) {
+    if (!date || Number.isNaN(date.getTime())) continue;
+    // Une date où aucun droit n'est actif (avant le premier droit, après une fin) n'est pas signalée ici.
+    const active = ownerships.some(
+      (o) => o.startDate.getTime() <= date.getTime() && (o.endDate === null || o.endDate.getTime() > date.getTime()),
+    );
+    if (!active) continue;
+    const { message } = ownershipCompleteness(ownerships, date);
+    if (message) messages.add(message);
+  }
+  if (messages.size === 0) return undefined;
+  return `${Array.from(messages).join(" ; ")}. La ventilation des revenus est suspendue jusqu'à 100 % pour chaque droit.`;
+}
+
 export async function createOwnership(
   societyId: string,
   input: CreateOwnershipInput,
-): Promise<ActionResult<{ id: string }>> {
+): Promise<ActionResult<{ id: string; warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -98,7 +143,8 @@ export async function createOwnership(
     });
 
     revalidatePath(`/patrimoine/immeubles/${buildingId}/lots/${data.lotId}`);
-    return { success: true, data: { id: ownership.id } };
+    const warning = await ownershipWarningForLot(societyId, data.lotId, [new Date(data.startDate)]);
+    return { success: true, data: { id: ownership.id, ...(warning ? { warning } : {}) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -118,7 +164,7 @@ export async function createOwnership(
 export async function splitLotToUsufruct(
   societyId: string,
   input: SplitToUsufructInput,
-): Promise<ActionResult<{ created: number }>> {
+): Promise<ActionResult<{ created: number; warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -217,7 +263,8 @@ export async function splitLotToUsufruct(
     });
 
     revalidatePath(`/patrimoine/immeubles/${buildingId}/lots/${data.lotId}`);
-    return { success: true, data: { created } };
+    const warning = await ownershipWarningForLot(societyId, data.lotId, [startDate]);
+    return { success: true, data: { created, ...(warning ? { warning } : {}) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -232,7 +279,7 @@ export async function splitLotToUsufruct(
 export async function updateOwnership(
   societyId: string,
   input: UpdateOwnershipInput,
-): Promise<ActionResult> {
+): Promise<ActionResult<{ warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -282,7 +329,10 @@ export async function updateOwnership(
     });
 
     revalidatePath(`/patrimoine/immeubles/${existing.lot.buildingId}/lots/${existing.lotId}`);
-    return { success: true };
+    const warning = await ownershipWarningForLot(societyId, existing.lotId, [
+      data.startDate ? new Date(data.startDate) : null,
+    ]);
+    return { success: true, ...(warning ? { data: { warning } } : {}) };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -298,7 +348,7 @@ export async function updateOwnership(
 export async function endOwnership(
   societyId: string,
   input: EndOwnershipInput,
-): Promise<ActionResult> {
+): Promise<ActionResult<{ warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -339,7 +389,9 @@ export async function endOwnership(
     });
 
     revalidatePath(`/patrimoine/immeubles/${existing.lot.buildingId}/lots/${existing.lotId}`);
-    return { success: true };
+    // Le lendemain de la fin : droits restants (usufruit éteint → réunion, ou part manquante).
+    const warning = await ownershipWarningForLot(societyId, existing.lotId, [end]);
+    return { success: true, ...(warning ? { data: { warning } } : {}) };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -348,7 +400,10 @@ export async function endOwnership(
   }
 }
 
-export async function deleteOwnership(societyId: string, id: string): Promise<ActionResult> {
+export async function deleteOwnership(
+  societyId: string,
+  id: string,
+): Promise<ActionResult<{ warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -371,7 +426,8 @@ export async function deleteOwnership(societyId: string, id: string): Promise<Ac
     });
 
     revalidatePath(`/patrimoine/immeubles/${existing.lot.buildingId}/lots/${existing.lotId}`);
-    return { success: true };
+    const warning = await ownershipWarningForLot(societyId, existing.lotId, []);
+    return { success: true, ...(warning ? { data: { warning } } : {}) };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
