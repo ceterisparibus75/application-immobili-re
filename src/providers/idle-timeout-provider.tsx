@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { signOut } from "next-auth/react";
+import { clearAllSearchHistory } from "@/lib/search-history";
 
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 const WARNING_BEFORE_MS = 60 * 1000; // Avertissement 1 minute avant
@@ -27,6 +28,7 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
 
   const logout = useCallback(() => {
     setShowWarning(false);
+    clearAllSearchHistory(window.localStorage);
     signOut({ redirectTo: "/login?reason=idle" });
   }, []);
 
