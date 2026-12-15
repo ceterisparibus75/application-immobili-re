@@ -233,6 +233,21 @@ export async function getLots(societyId: string) {
 }
 
 /**
+ * Lots d'un immeuble pour un sélecteur (ex. lot d'une intervention) :
+ * identifiant, numéro et type, triés par numéro. Liste vide hors société.
+ */
+export async function getBuildingLotOptions(societyId: string, buildingId: string) {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return [];
+
+  return prisma.lot.findMany({
+    where: { buildingId, building: { societyId } },
+    select: { id: true, number: true, lotType: true },
+    orderBy: { number: "asc" },
+  });
+}
+
+/**
  * Liste des lots paginée côté serveur ; décompte par statut sur l'ensemble
  * filtré (toutes pages).
  */

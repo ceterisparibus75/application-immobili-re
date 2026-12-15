@@ -11,11 +11,25 @@ import {
   type UpdateMaintenanceInput,
 } from "@/validations/maintenance";
 import { revalidatePath } from "next/cache";
+import { partialDate } from "@/lib/partial-update";
 import type { ActionResult } from "@/actions/society";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+
+/** Le lot choisi (facultatif : « Tout l'immeuble ») doit appartenir à l'immeuble de l'intervention. */
+async function lotBelongsToBuilding(
+  lotId: string | null | undefined,
+  buildingId: string
+): Promise<boolean> {
+  if (!lotId) return true;
+  const lot = await prisma.lot.findFirst({
+    where: { id: lotId, buildingId },
+    select: { id: true },
+  });
+  return Boolean(lot);
+}
 
 export async function createMaintenance(
   societyId: string,
@@ -42,8 +56,11 @@ export async function createMaintenance(
       return { success: false, error: "Immeuble introuvable" };
     }
 
-    // Anti-IDOR : le lot éventuel doit appartenir à la société.
+    // Anti-IDOR : le lot éventuel doit appartenir à la société, et à cet immeuble.
     await assertLotInSociety(societyId, data.lotId);
+    if (!(await lotBelongsToBuilding(data.lotId, data.buildingId))) {
+      return { success: false, error: "Lot introuvable dans cet immeuble" };
+    }
 
     const maintenance = await prisma.maintenance.create({
       data: {
@@ -111,13 +128,20 @@ export async function updateMaintenance(
     // Anti-IDOR : immeuble et lot éventuellement modifiés doivent appartenir à la société.
     await assertBuildingInSociety(societyId, data.buildingId);
     await assertLotInSociety(societyId, data.lotId);
+    // Lot effectif après modification (le lot conservé doit suivre un changement d'immeuble).
+    const effectiveLotId = data.lotId !== undefined ? data.lotId : existing.lotId;
+    if (!(await lotBelongsToBuilding(effectiveLotId, data.buildingId ?? existing.buildingId))) {
+      return { success: false, error: "Lot introuvable dans cet immeuble" };
+    }
 
     await prisma.maintenance.update({
       where: { id },
+      // Mise à jour partielle : un champ absent ne change rien, seul un null
+      // explicite vide la date (une modification des notes garde les dates).
       data: {
         ...data,
-        scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : null,
-        completedAt: data.completedAt ? new Date(data.completedAt) : null,
+        scheduledAt: partialDate(data.scheduledAt),
+        completedAt: partialDate(data.completedAt),
       },
     });
 
