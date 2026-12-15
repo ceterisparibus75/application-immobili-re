@@ -60,7 +60,7 @@ export async function getDocuments(
       versions: {
         where: { deletedAt: null },
         orderBy: { versionNumber: "desc" },
-        select: { id: true, fileName: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true },
+        select: { id: true, fileName: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true, mimeType: true },
       },
     },
     orderBy: { createdAt: "desc" },

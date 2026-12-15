@@ -59,4 +59,23 @@ describe("DocumentsClient", () => {
     fireEvent.change(screen.getByPlaceholderText(/Rechercher dans les documents/i), { target: { value: "introuvable" } });
     expect(screen.getByText("Aucun document trouvé")).toBeInTheDocument();
   });
+
+  it("A176 — l'aperçu et le téléchargement principaux ouvrent la dernière version", () => {
+    const versioned = {
+      ...documentItem,
+      storagePath: "documents/society-1/bail-v1.pdf",
+      versions: [
+        { id: "doc-3", fileName: "Bail v3.pdf", versionNumber: 3, createdAt: new Date("2026-03-01"), fileUrl: "x", storagePath: "documents/society-1/bail-v3.pdf", mimeType: "application/pdf" },
+        { id: "doc-2", fileName: "Bail v2.pdf", versionNumber: 2, createdAt: new Date("2026-02-01"), fileUrl: "x", storagePath: "documents/society-1/bail-v2.pdf", mimeType: "application/pdf" },
+      ],
+    };
+    const { container } = render(<DocumentsClient societyId="society-1" initialDocuments={[versioned]} datarooms={[]} />);
+    fireEvent.click(screen.getByText("Bail Marie Dupont.pdf"));
+
+    const iframe = container.querySelector("iframe");
+    expect(iframe?.getAttribute("src")).toBe("/api/storage/view?path=documents%2Fsociety-1%2Fbail-v3.pdf");
+    const download = screen.getByRole("link", { name: /^Télécharger$/ });
+    expect(download.getAttribute("href")).toBe("/api/storage/view?path=documents%2Fsociety-1%2Fbail-v3.pdf&dl=1");
+    expect(download.getAttribute("download")).toBe("Bail v3.pdf");
+  });
 });

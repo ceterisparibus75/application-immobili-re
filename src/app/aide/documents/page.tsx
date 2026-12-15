@@ -124,7 +124,7 @@ export default function DocumentsPage() {
           <li><strong>Par catégorie</strong> : filtrez par thème puis par type de document (diagnostic, bail, facture, assurance, etc.)</li>
           <li><strong>Par recherche</strong> : utilisez la barre de recherche globale ou la recherche plein texte pour retrouver un document par son nom, ses étiquettes ou son contenu indexé</li>
           <li><strong>Par expiration</strong> : les documents arrivant à expiration sont signalés par un badge orange ou rouge</li>
-          <li><strong>Par version</strong> : remplacez un fichier tout en conservant l'historique des versions précédentes</li>
+          <li><strong>Par version</strong> : remplacez un fichier tout en conservant l'historique des versions précédentes. L'aperçu et le bouton <strong>Télécharger</strong> de la fiche ouvrent toujours la dernière version (marquée « Actuel ») ; les versions précédentes restent téléchargeables dans l'onglet <strong>Versions</strong></li>
           <li><strong>Par sélection multiple</strong> : appliquez des actions de masse aux documents cochés</li>
         </ul>
       </HelpSection>
