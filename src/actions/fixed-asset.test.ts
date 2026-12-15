@@ -82,6 +82,7 @@ describe("postFixedAssetDepreciation", () => {
     // de requireOpenFiscalYearIdForDate pour JournalEntry.
     prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: "fy-2026", isClosed: false } as never);
     prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-1" } as never);
+    prismaMock.fixedAssetDepreciationLine.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.fixedAssetDepreciationLine.count.mockResolvedValue(1);
 
     const result = await postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 });
@@ -129,6 +130,7 @@ describe("postFixedAssetDepreciation", () => {
     // Aucun exercice fiscal ouvert à la date de la dotation : requireOpenFiscalYearIdForDate
     // doit throw NoOpenFiscalYearError, catché par l'action pour renvoyer un ActionResult explicite.
     prismaMock.fiscalYear.findFirst.mockResolvedValue(null);
+    prismaMock.fixedAssetDepreciationLine.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const result = await postFixedAssetDepreciation(SOCIETY_ID, {
       fixedAssetId: ASSET_ID,
@@ -138,5 +140,135 @@ describe("postFixedAssetDepreciation", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Aucun exercice fiscal/);
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  const assetWithLine = (line: Record<string, unknown>) => ({
+    id: ASSET_ID,
+    societyId: SOCIETY_ID,
+    name: "Rénovation toiture",
+    expenseAccountId: ACCOUNT_681,
+    depreciationAccountId: ACCOUNT_281,
+    expenseAccount: { id: ACCOUNT_681, code: "681100", label: "Dotations" },
+    depreciationAccount: { id: ACCOUNT_281, code: "281310", label: "Amortissements" },
+    depreciationLines: [{ id: "line-1", fiscalYear: 2026, amount: 5000, status: "PLANNED", ...line }],
+  });
+
+  it("une dotation du 31/12/2026 à 23:59:59 UTC entre dans l'exercice clos au 31/12/2026 à 00:00 UTC (A117)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fixedAsset.findFirst.mockResolvedValue(
+      assetWithLine({ periodEnd: new Date("2026-12-31T23:59:59.000Z") }) as never
+    );
+    // Exercice 2026 stocké du 01/01/2026 00:00 UTC au 31/12/2026 00:00 UTC :
+    // la requête reçoit le filtre réel de fiscalYearCoversDateWhere.
+    const fiscalYear = {
+      id: "fy-2026",
+      isClosed: false,
+      startDate: new Date("2026-01-01T00:00:00.000Z"),
+      endDate: new Date("2026-12-31T00:00:00.000Z"),
+    };
+    prismaMock.fiscalYear.findFirst.mockImplementation(((args: {
+      where: { startDate: { lt: Date }; endDate: { gte: Date } };
+    }) =>
+      Promise.resolve(
+        fiscalYear.startDate < args.where.startDate.lt && fiscalYear.endDate >= args.where.endDate.gte
+          ? { id: fiscalYear.id, isClosed: false }
+          : null
+      )) as never);
+    prismaMock.fixedAssetDepreciationLine.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-1" } as never);
+    prismaMock.fixedAssetDepreciationLine.count.mockResolvedValue(0);
+
+    const result = await postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 });
+
+    expect(result).toEqual({ success: true, data: { journalEntryIds: ["entry-1"] } });
+    const entryData = prismaMock.journalEntry.create.mock.calls[0][0].data;
+    expect(entryData.fiscalYearId).toBe("fy-2026");
+    expect((entryData.entryDate as Date).toISOString()).toBe("2026-12-31T00:00:00.000Z");
+  });
+
+  it("le refus faute d'exercice annonce le jour civil de la dotation, pas le lendemain (A117)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fixedAsset.findFirst.mockResolvedValue(
+      assetWithLine({ periodEnd: new Date("2026-12-31T23:59:59.999Z") }) as never
+    );
+    prismaMock.fiscalYear.findFirst.mockResolvedValue(null);
+    prismaMock.fixedAssetDepreciationLine.updateMany.mockResolvedValue({ count: 1 } as never);
+
+    const result = await postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("31/12/2026");
+    expect(result.error).not.toContain("01/01/2027");
+  });
+
+  it("réserve la dotation (updateMany status PLANNED) avant de créer l'écriture ; une seconde demande ne crée rien (A119)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fixedAsset.findFirst.mockResolvedValue(
+      assetWithLine({ periodEnd: new Date("2026-12-31T23:59:59.999Z") }) as never
+    );
+    // La demande simultanée a déjà comptabilisé la dotation : plus rien à réserver.
+    prismaMock.fixedAssetDepreciationLine.updateMany.mockResolvedValue({ count: 0 } as never);
+
+    const result = await postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/vient d'être comptabilisée/);
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+    expect(prismaMock.fixedAssetDepreciationLine.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "line-1",
+        OR: [{ status: "PLANNED" }, { status: "POSTED", journalEntryId: null }],
+      },
+      data: { status: "POSTED" },
+    });
+  });
+
+  it("deux comptabilisations simultanées de la même dotation ne créent qu'une écriture (A119)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fixedAsset.findFirst.mockResolvedValue(
+      assetWithLine({ periodEnd: new Date("2026-12-31T23:59:59.999Z") }) as never
+    );
+    // Ligne partagée : le premier updateMany conditionnel la fait passer à POSTED.
+    let status = "PLANNED";
+    prismaMock.fixedAssetDepreciationLine.updateMany.mockImplementation((async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (status !== "PLANNED") return { count: 0 };
+      status = "POSTED";
+      return { count: 1 };
+    }) as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-1" } as never);
+    prismaMock.fixedAssetDepreciationLine.count.mockResolvedValue(0);
+
+    const results = await Promise.all([
+      postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 }),
+      postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 }),
+    ]);
+
+    expect(results.filter((r) => r.success)).toHaveLength(1);
+    expect(prismaMock.journalEntry.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("régénère une dotation « POSTED » dont l'écriture a été supprimée (A118)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fixedAsset.findFirst.mockResolvedValue(
+      assetWithLine({ periodEnd: new Date("2026-12-31T23:59:59.999Z"), status: "POSTED", journalEntryId: null }) as never
+    );
+    prismaMock.fixedAssetDepreciationLine.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-2" } as never);
+    prismaMock.fixedAssetDepreciationLine.count.mockResolvedValue(0);
+
+    const result = await postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 });
+
+    expect(result.success).toBe(true);
+    const findArgs = prismaMock.fixedAsset.findFirst.mock.calls[0][0] as {
+      include: { depreciationLines: { where: Record<string, unknown> } };
+    };
+    expect(findArgs.include.depreciationLines.where).toEqual({
+      fiscalYear: 2026,
+      OR: [{ status: "PLANNED" }, { status: "POSTED", journalEntryId: null }],
+    });
+    expect(prismaMock.fixedAssetDepreciationLine.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "POSTED", journalEntryId: "entry-2" } })
+    );
   });
 });

@@ -5,6 +5,8 @@ import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { assertLotInSociety } from "@/lib/society-ownership";
 import { revalidatePath } from "next/cache";
+import type { Prisma } from "@/generated/prisma/client";
+import { INACTIVE_SEASONAL_BOOKING_STATUSES } from "@/lib/seasonal-stats";
 import type { ActionResult } from "@/actions/society";
 import {
   requireSocietyActionContext,
@@ -46,28 +48,63 @@ async function getSeasonalPropertyInSociety(societyId: string, propertyId: strin
   });
 }
 
-async function hasUnavailableSeasonalPeriod(propertyId: string, checkIn: Date, checkOut: Date) {
-  const [bookingOverlap, blockedOverlap] = await Promise.all([
-    prisma.seasonalBooking.findFirst({
-      where: {
-        propertyId,
-        status: { notIn: ["CANCELLED", "NO_SHOW"] },
-        checkIn: { lt: checkOut },
-        checkOut: { gt: checkIn },
-      },
-      select: { id: true },
-    }),
-    prisma.seasonalBlockedDate.findFirst({
-      where: {
-        propertyId,
-        startDate: { lt: checkOut },
-        endDate: { gt: checkIn },
-      },
-      select: { id: true },
-    }),
-  ]);
+type SeasonalAvailabilityClient = Pick<
+  Prisma.TransactionClient,
+  "seasonalBooking" | "seasonalBlockedDate" | "$queryRaw"
+>;
+
+/**
+ * Verrou de ligne sur le logement (A113, audit Codex) : deux créations
+ * simultanées (réservation ou indisponibilité) sur le même logement passent
+ * l'une après l'autre. Le contrôle de chevauchement qui suit, lancé APRÈS le
+ * verrou, voit donc la réservation que l'autre transaction vient de valider
+ * (READ COMMITTED : chaque requête lit les données validées à son lancement).
+ */
+async function lockSeasonalProperty(tx: SeasonalAvailabilityClient, propertyId: string) {
+  await tx.$queryRaw`SELECT "id" FROM "SeasonalProperty" WHERE "id" = ${propertyId} FOR UPDATE`;
+}
+
+/**
+ * Chevauchement avec une réservation non annulée (hors annulées et non
+ * présentés) ou une indisponibilité. Intervalles semi-ouverts [arrivée,
+ * départ[ : le jour de départ d'un séjour peut être le jour d'arrivée du
+ * suivant (comparaisons strictes). `excludeBookingId` sert à la modification
+ * d'une réservation (elle ne se chevauche pas elle-même).
+ */
+async function findSeasonalConflict(
+  tx: SeasonalAvailabilityClient,
+  propertyId: string,
+  checkIn: Date,
+  checkOut: Date,
+  options: { excludeBookingId?: string } = {}
+) {
+  const bookingOverlap = await tx.seasonalBooking.findFirst({
+    where: {
+      propertyId,
+      status: { notIn: [...INACTIVE_SEASONAL_BOOKING_STATUSES] },
+      checkIn: { lt: checkOut },
+      checkOut: { gt: checkIn },
+      ...(options.excludeBookingId ? { id: { not: options.excludeBookingId } } : {}),
+    },
+    select: { id: true },
+  });
+  const blockedOverlap = await tx.seasonalBlockedDate.findFirst({
+    where: {
+      propertyId,
+      startDate: { lt: checkOut },
+      endDate: { gt: checkIn },
+    },
+    select: { id: true },
+  });
 
   return { bookingOverlap, blockedOverlap };
+}
+
+class SeasonalConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SeasonalConflictError";
+  }
 }
 
 /* ─── Property CRUD ─────────────────────────────────────────────────── */
@@ -195,23 +232,24 @@ export async function createBooking(
 
     const netRevenue = parsed.data.totalPrice - parsed.data.platformFee;
 
-    const overlap = await hasUnavailableSeasonalPeriod(parsed.data.propertyId, range.checkIn, range.checkOut);
-
-    if (overlap.bookingOverlap) {
-      return { success: false, error: "Ce créneau est déjà réservé" };
-    }
-    if (overlap.blockedOverlap) {
-      return { success: false, error: "Ce créneau est bloqué dans les indisponibilités" };
-    }
-
-    const booking = await prisma.seasonalBooking.create({
-      data: {
-        ...parsed.data,
-        checkIn: range.checkIn,
-        checkOut: range.checkOut,
-        nights: range.nights,
-        netRevenue,
-      },
+    // Verrou du logement puis contrôle sous verrou, dans la même transaction
+    // que la création : deux réservations simultanées ne passent plus (A113).
+    const booking = await prisma.$transaction(async (tx) => {
+      await lockSeasonalProperty(tx, parsed.data.propertyId);
+      const overlap = await findSeasonalConflict(tx, parsed.data.propertyId, range.checkIn, range.checkOut);
+      if (overlap.bookingOverlap) throw new SeasonalConflictError("Ce créneau est déjà réservé");
+      if (overlap.blockedOverlap) {
+        throw new SeasonalConflictError("Ce créneau est bloqué dans les indisponibilités");
+      }
+      return tx.seasonalBooking.create({
+        data: {
+          ...parsed.data,
+          checkIn: range.checkIn,
+          checkOut: range.checkOut,
+          nights: range.nights,
+          netRevenue,
+        },
+      });
     });
 
     await createAuditLog({
@@ -227,6 +265,7 @@ export async function createBooking(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof SeasonalConflictError) return { success: false, error: error.message };
     console.error("[createBooking]", error);
     return { success: false, error: "Erreur lors de la création de la réservation" };
   }
@@ -369,20 +408,21 @@ export async function createBlockedDate(
     const range = parseStayRange(parsed.data.startDate, parsed.data.endDate);
     if ("error" in range) return { success: false, error: range.error };
 
-    const overlap = await hasUnavailableSeasonalPeriod(parsed.data.propertyId, range.checkIn, range.checkOut);
-    if (overlap.bookingOverlap) {
-      return { success: false, error: "Impossible de bloquer une période déjà réservée" };
-    }
-    if (overlap.blockedOverlap) {
-      return { success: false, error: "Cette période est déjà bloquée" };
-    }
-
-    const blocked = await prisma.seasonalBlockedDate.create({
-      data: {
-        ...parsed.data,
-        startDate: range.checkIn,
-        endDate: range.checkOut,
-      },
+    // Même verrou et même contrôle que pour une réservation (A113).
+    const blocked = await prisma.$transaction(async (tx) => {
+      await lockSeasonalProperty(tx, parsed.data.propertyId);
+      const overlap = await findSeasonalConflict(tx, parsed.data.propertyId, range.checkIn, range.checkOut);
+      if (overlap.bookingOverlap) {
+        throw new SeasonalConflictError("Impossible de bloquer une période déjà réservée");
+      }
+      if (overlap.blockedOverlap) throw new SeasonalConflictError("Cette période est déjà bloquée");
+      return tx.seasonalBlockedDate.create({
+        data: {
+          ...parsed.data,
+          startDate: range.checkIn,
+          endDate: range.checkOut,
+        },
+      });
     });
 
     await createAuditLog({
@@ -398,6 +438,7 @@ export async function createBlockedDate(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof SeasonalConflictError) return { success: false, error: error.message };
     console.error("[createBlockedDate]", error);
     return { success: false, error: "Erreur lors du blocage des dates" };
   }

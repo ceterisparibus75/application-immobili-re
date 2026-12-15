@@ -24,6 +24,7 @@ import {
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
 import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
+import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 
 // ─── Écritures ────────────────────────────────────────────────────────────────
 
@@ -321,7 +322,13 @@ export async function deleteJournalEntry(
       return { success: false, error: "Seules les écritures en brouillon peuvent être supprimées" };
     }
 
-    await prisma.journalEntry.delete({ where: { id: entryId } });
+    // Une écriture de dotation supprimée remet sa dotation à comptabiliser et
+    // recalcule le statut de l'immobilisation, dans la même transaction (A118).
+    const releasedDepreciationLines = await prisma.$transaction(async (tx) => {
+      const released = await releaseDepreciationLinesForEntries(tx, [entryId]);
+      await tx.journalEntry.delete({ where: { id: entryId } });
+      return released;
+    });
 
     await createAuditLog({
       societyId,
@@ -329,10 +336,16 @@ export async function deleteJournalEntry(
       action: "DELETE",
       entity: "JournalEntry",
       entityId: entryId,
-      details: { action: "delete_draft", piece: entry.piece, label: entry.label },
+      details: {
+        action: "delete_draft",
+        piece: entry.piece,
+        label: entry.label,
+        ...(releasedDepreciationLines > 0 ? { releasedDepreciationLines } : {}),
+      },
     });
 
     revalidatePath("/comptabilite");
+    if (releasedDepreciationLines > 0) revalidatePath("/comptabilite/immobilisations");
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
