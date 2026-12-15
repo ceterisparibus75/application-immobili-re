@@ -2285,6 +2285,8 @@ model Invoice {
   einvoiceGeneratedAt DateTime? // Horodatage de la dernière génération Factur-X
   einvoicePaymentReportedAt DateTime? // Statut « Encaissée » (fr:212) transmis à la PA (e-reporting du paiement)
   einvoicePaymentReportError String? // Refus de la PA pour ce statut : plus de nouvel essai automatique
+  einvoicePaymentReportAttempts Int @default(0) // Essais en échec temporaire (429, 5xx, réseau) du statut « Encaissée »
+  einvoicePaymentReportNextAt DateTime? // Prochain essai (recul exponentiel) ; null = jamais essayé ou envoyé
 
   // Avoir — référence à la facture d'origine
   creditNoteForId String?

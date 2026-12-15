@@ -27,6 +27,11 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { startOfAccountingDay, startOfNextAccountingDay } from "@/lib/accounting-dates";
+import {
+  findFiscalYearOverlapError,
+  lockSocietyFiscalYears,
+  validateFiscalYearBounds,
+} from "@/lib/fiscal-year-period";
 
 export type OrphanEntry = {
   id: string;
@@ -231,9 +236,19 @@ export async function createCoveringFiscalYearAndAttach(
     // de la date min, en élargissant si maxDate dépasse (cas rare mais
     // possible si les orphelines s'étalent sur plusieurs années).
     const startDate = new Date(Date.UTC(year, 0, 1));
-    const endDate = new Date(Date.UTC(Math.max(year, maxDate.getFullYear()), 11, 31, 23, 59, 59));
+    // Fin stockée à minuit UTC du 31/12, comme createFiscalYear : 23:59:59 UTC
+    // tombait le 1er janvier suivant en heure de Paris (jour civil de référence)
+    // et faisait chevaucher l'exercice suivant (A121).
+    const endDate = new Date(Date.UTC(Math.max(year, maxDate.getFullYear()), 11, 31));
+    const boundsError = validateFiscalYearBounds({ startDate, endDate });
+    if (boundsError) return { success: false, error: boundsError };
 
     const result = await prisma.$transaction(async (tx) => {
+      // Contrôle refait sous verrou de la société (A121) : une création
+      // d'exercice simultanée ne peut pas glisser un chevauchement.
+      await lockSocietyFiscalYears(tx, societyId);
+      const overlapError = await findFiscalYearOverlapError(tx, societyId, { startDate, endDate });
+      if (overlapError) return { error: overlapError } as const;
       const fy = await tx.fiscalYear.create({
         data: { societyId, year, startDate, endDate },
       });
@@ -243,6 +258,7 @@ export async function createCoveringFiscalYearAndAttach(
       });
       return { fy, updated: updated.count };
     });
+    if ("error" in result) return { success: false, error: result.error };
 
     await createAuditLog({
       societyId,

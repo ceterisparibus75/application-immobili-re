@@ -9,7 +9,7 @@ import {
   type AccountingJournalType,
 } from "@/lib/accounting-journals";
 import { z } from "zod";
-import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
+import { AmbiguousFiscalYearError, findFiscalYearForDate } from "@/lib/accounting-period";
 
 function validateDebitCreditLines(lines: Array<{ debit: number; credit: number }>): string | null {
   const invalidLine = lines.find((line) => {
@@ -132,13 +132,16 @@ export async function POST(req: NextRequest) {
 
   const entryDate = new Date(parsed.data.entryDate);
   const journalType = normalizeAccountingJournalType(parsed.data.journalType as AccountingJournalType);
-  const fiscalYear = await prisma.fiscalYear.findFirst({
-    where: {
-      societyId: context.societyId,
-      ...fiscalYearCoversDateWhere(entryDate),
-    },
-    select: { id: true, isClosed: true },
-  });
+  let fiscalYear: { id: string; isClosed: boolean } | null;
+  try {
+    fiscalYear = await findFiscalYearForDate(prisma, context.societyId, entryDate);
+  } catch (error) {
+    // Plusieurs exercices couvrent la date (A121) : refus explicite.
+    if (error instanceof AmbiguousFiscalYearError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
+    throw error;
+  }
   if (fiscalYear?.isClosed) {
     return NextResponse.json(
       { error: "Impossible de créer une écriture dans un exercice clôturé" },
