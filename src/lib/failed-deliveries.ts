@@ -45,12 +45,29 @@ function displayTenantName(tenant: {
 export async function getInvoicesWithFailedDelivery(
   societyId: string
 ): Promise<FailedInvoiceDelivery[]> {
-  // 1. Dernière preuve par facture (Prisma `distinct` sur invoiceId,
-  //    trié par createdAt DESC → on garde la plus récente).
-  const latestProofs = await prisma.emailDeliveryProof.findMany({
+  // 1. Factures ayant au moins une preuve en échec : seules candidates possibles.
+  //    (On lisait auparavant TOUTES les preuves d'envoi de la société à chaque
+  //    affichage de la facturation : Prisma applique `distinct` en mémoire.)
+  const candidates = await prisma.emailDeliveryProof.findMany({
     where: {
       societyId,
       invoiceId: { not: null },
+      status: { in: [...FAILURE_STATUSES] },
+    },
+    distinct: ["invoiceId"],
+    select: { invoiceId: true },
+  });
+  const candidateIds = candidates
+    .map((c) => c.invoiceId)
+    .filter((invoiceId): invoiceId is string => Boolean(invoiceId));
+  if (candidateIds.length === 0) return [];
+
+  // Dernière preuve de chacune (Prisma `distinct` sur invoiceId, trié par
+  // createdAt DESC → on garde la plus récente) : un renvoi réussi masque l'échec.
+  const latestProofs = await prisma.emailDeliveryProof.findMany({
+    where: {
+      societyId,
+      invoiceId: { in: candidateIds },
     },
     orderBy: [{ invoiceId: "asc" }, { createdAt: "desc" }],
     distinct: ["invoiceId"],

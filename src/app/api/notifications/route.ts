@@ -12,19 +12,20 @@ export async function GET(req: NextRequest) {
   const limit = parseInt(url.searchParams.get("limit") ?? "20");
   const unreadOnly = url.searchParams.get("unread") === "true";
 
-  const notifications = await prisma.notification.findMany({
-    where: {
-      userId,
-      societyId,
-      ...(unreadOnly ? { isRead: false } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: Math.min(limit, 100),
-  });
-
-  const unreadCount = await prisma.notification.count({
-    where: { userId, societyId, isRead: false },
-  });
+  const [notifications, unreadCount] = await Promise.all([
+    prisma.notification.findMany({
+      where: {
+        userId,
+        societyId,
+        ...(unreadOnly ? { isRead: false } : {}),
+      },
+      orderBy: { createdAt: "desc" },
+      take: Math.min(limit, 100),
+    }),
+    prisma.notification.count({
+      where: { userId, societyId, isRead: false },
+    }),
+  ]);
 
   return NextResponse.json({ data: notifications, meta: { unreadCount } });
 }

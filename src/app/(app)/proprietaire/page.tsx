@@ -90,26 +90,30 @@ export default async function ProprietaireDashboardPage({
   const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
-  // Migration automatique : si l'utilisateur n'a pas de proprietaire, en créer un
-  let propList;
-  try {
-    propList = await getProprietaires();
-    if (propList.success && (!propList.data || propList.data.length === 0)) {
-      await migrateOwnerToProprietaire();
-    }
-  } catch (err) {
-    console.error("[ProprietairePage] migration/propList error:", err);
-    propList = { success: false as const, data: [], error: "" };
-  }
-
   const params = await searchParams;
   const selectedPid = params.pid;
 
-  const [propResult, claimableResult, societies] = await Promise.all([
-    getProprietaires().catch((err) => { console.error("[ProprietairePage] getProprietaires error:", err); return { success: false as const, data: [] as never[], error: "" }; }),
-    getClaimableSocieties().catch((err) => { console.error("[ProprietairePage] getClaimableSocieties error:", err); return { success: false as const, data: [] as never[], error: "" }; }),
-    getSocieties().catch((err) => { console.error("[ProprietairePage] getSocieties error:", err); return []; }),
-  ]);
+  const loadProprietaires = () =>
+    getProprietaires().catch((err) => { console.error("[ProprietairePage] getProprietaires error:", err); return { success: false as const, data: [] as never[], error: "" }; });
+  const loadClaimable = () =>
+    getClaimableSocieties().catch((err) => { console.error("[ProprietairePage] getClaimableSocieties error:", err); return { success: false as const, data: [] as never[], error: "" }; });
+
+  // Lectures lancées ensemble ; la liste des propriétaires n'est plus lue deux fois
+  // (une fois pour la migration, une fois pour l'affichage) sauf après une migration.
+  const societiesPromise = getSocieties().catch((err) => { console.error("[ProprietairePage] getSocieties error:", err); return []; });
+  let [propResult, claimableResult] = await Promise.all([loadProprietaires(), loadClaimable()]);
+
+  // Migration automatique : si l'utilisateur n'a pas de proprietaire, en créer un
+  if (propResult.success && (!propResult.data || propResult.data.length === 0)) {
+    try {
+      await migrateOwnerToProprietaire();
+    } catch (err) {
+      console.error("[ProprietairePage] migration/propList error:", err);
+    }
+    // La migration rattache des sociétés : propriétaires et sociétés à revendiquer relus.
+    [propResult, claimableResult] = await Promise.all([loadProprietaires(), loadClaimable()]);
+  }
+  const societies = await societiesPromise;
 
   const proprietaires = propResult.success ? (propResult.data ?? []) : [];
   const activePid = selectedPid && proprietaires.find((p) => p.id === selectedPid)

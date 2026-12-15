@@ -132,8 +132,24 @@ export function NotificationBell() {
     // EventSource reconnecte automatiquement avec le retry transmis.
     es.onerror = () => {};
 
-    const fallback = setInterval(fetchNotifications, 30000);
-    return () => { es.close(); clearInterval(fallback); };
+    // Repli seulement quand le flux est coupé et l'onglet visible : le flux interroge
+    // déjà la base toutes les 30 s, le repli doublait les lectures (et tournait
+    // dans les onglets en arrière-plan).
+    const fallback = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (esRef.current?.readyState === EventSource.OPEN) return;
+      fetchNotifications();
+    }, 30000);
+    // Au retour sur l'onglet : liste et compteur relus une fois (lectures faites ailleurs).
+    const onVisible = () => {
+      if (document.visibilityState === "visible") fetchNotifications();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      es.close();
+      clearInterval(fallback);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [activeSociety?.id, fetchNotifications]);
 
   const markAllRead = async () => {

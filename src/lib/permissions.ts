@@ -1,3 +1,5 @@
+import { cache } from "react";
+import type { UserSociety } from "@/generated/prisma/client";
 import { UserRole } from "@/generated/prisma/client";
 import { prisma } from "./prisma";
 
@@ -137,6 +139,59 @@ export class NotFoundError extends Error {
   }
 }
 
+type SocietyAccessRecord =
+  | { kind: "owner" }
+  | { kind: "member"; membership: UserSociety }
+  | { kind: "none" };
+
+async function fetchSocietyAccess(userId: string, societyId: string): Promise<SocietyAccessRecord> {
+  // Le proprietaire de la societe a toujours acces en tant qu ADMIN_SOCIETE
+  // Vérifie ownerId direct OU via Proprietaire entity
+  const society = await prisma.society.findUnique({
+    where: { id: societyId },
+    select: { ownerId: true, proprietaire: { select: { userId: true } } },
+  });
+  if (society?.ownerId === userId || society?.proprietaire?.userId === userId) {
+    return { kind: "owner" };
+  }
+
+  const membership = await prisma.userSociety.findUnique({
+    where: {
+      userId_societyId: { userId, societyId },
+    },
+  });
+  return membership ? { kind: "member", membership } : { kind: "none" };
+}
+
+/**
+ * Mémo de la requête en cours (React `cache` : une table par requête serveur,
+ * jamais partagée entre requêtes ni entre utilisateurs). Une page qui appelle
+ * dix actions faisait dix fois les deux mêmes lectures d'accès, en concurrence
+ * pour les cinq connexions du pool Prisma. Hors rendu React (tests, tâches
+ * planifiées), `cache` ne mémorise rien : chaque appel relit la base.
+ */
+const getSocietyAccessMemo = cache(() => new Map<string, Promise<SocietyAccessRecord>>());
+
+function loadSocietyAccess(userId: string, societyId: string): Promise<SocietyAccessRecord> {
+  const memo = getSocietyAccessMemo();
+  const key = `${userId}:${societyId}`;
+  const known = memo.get(key);
+  if (known) return known;
+
+  const pending = fetchSocietyAccess(userId, societyId);
+  memo.set(key, pending);
+  // Seul un accès accordé est réutilisé : un refus (ou une erreur) est relu au
+  // prochain appel, pour qu'une adhésion créée plus tôt dans la même requête
+  // soit vue immédiatement.
+  pending.then(
+    (record) => {
+      if (record.kind === "none") memo.delete(key);
+    },
+    () => memo.delete(key)
+  );
+  return pending;
+}
+
 /**
  * Vérifie qu'un utilisateur a accès à une société donnée,
  * et optionnellement qu'il a un rôle minimum.
@@ -146,13 +201,9 @@ export async function requireSocietyAccess(
   societyId: string,
   minRole?: UserRole
 ) {
-  // Le proprietaire de la societe a toujours acces en tant qu ADMIN_SOCIETE
-  // Vérifie ownerId direct OU via Proprietaire entity
-  const society = await prisma.society.findUnique({
-    where: { id: societyId },
-    select: { ownerId: true, proprietaire: { select: { userId: true } } },
-  });
-  if (society?.ownerId === userId || society?.proprietaire?.userId === userId) {
+  const access = await loadSocietyAccess(userId, societyId);
+
+  if (access.kind === "owner") {
     const ownerRole: UserRole = "ADMIN_SOCIETE";
     if (minRole && ROLE_HIERARCHY[ownerRole] < ROLE_HIERARCHY[minRole]) {
       throw new ForbiddenError("Permissions insuffisantes pour cette action");
@@ -160,16 +211,11 @@ export async function requireSocietyAccess(
     return { userId, societyId, role: ownerRole } as { userId: string; societyId: string; role: UserRole };
   }
 
-  const membership = await prisma.userSociety.findUnique({
-    where: {
-      userId_societyId: { userId, societyId },
-    },
-  });
-
-  if (!membership) {
+  if (access.kind === "none") {
     throw new ForbiddenError("Vous n'avez pas acces a cette societe");
   }
 
+  const { membership } = access;
   if (minRole && ROLE_HIERARCHY[membership.role] < ROLE_HIERARCHY[minRole]) {
     throw new ForbiddenError("Permissions insuffisantes pour cette action");
   }

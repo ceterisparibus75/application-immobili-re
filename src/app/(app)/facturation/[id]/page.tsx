@@ -70,28 +70,32 @@ export default async function FactureDetailPage({
 
   if (!societyId) redirect("/societes");
 
-  const invoice = await getInvoiceById(societyId, id);
+  // Lectures indépendantes lancées ensemble : elles s'enchaînaient (six allers-retours
+  // vers la base l'un après l'autre après la facture).
+  const [invoice, deliveryProofs] = await Promise.all([
+    getInvoiceById(societyId, id),
+    // Preuves filtrées par la société : vides si la facture n'est pas la sienne.
+    prisma.emailDeliveryProof.findMany({
+      where: { societyId, invoiceId: id },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        createdAt: true,
+        status: true,
+        recipientEmail: true,
+        subject: true,
+        providerMessageId: true,
+        deliveredAt: true,
+        bouncedAt: true,
+        complainedAt: true,
+        deliveryDelayedAt: true,
+        htmlSha256: true,
+        attachmentSha256: true,
+        _count: { select: { events: true } },
+      },
+    }),
+  ]);
   if (!invoice) notFound();
-
-  const deliveryProofs = await prisma.emailDeliveryProof.findMany({
-    where: { societyId, invoiceId: invoice.id },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      createdAt: true,
-      status: true,
-      recipientEmail: true,
-      subject: true,
-      providerMessageId: true,
-      deliveredAt: true,
-      bouncedAt: true,
-      complainedAt: true,
-      deliveryDelayedAt: true,
-      htmlSha256: true,
-      attachmentSha256: true,
-      _count: { select: { events: true } },
-    },
-  });
 
   const totalPaid = invoice.payments.reduce((s, p) => s + p.amount, 0);
   const remaining = invoice.totalTTC - totalPaid;
@@ -100,63 +104,63 @@ export default async function FactureDetailPage({
   // Identifiant de flux PA (les chemins « invoices/… » sont des XML stockés, pas des flux transmis).
   const einvoiceFlowId =
     invoice.einvoiceXmlUrl && !invoice.einvoiceXmlUrl.startsWith("invoices/") ? invoice.einvoiceXmlUrl : null;
+  const leaseId = invoice.lease?.id;
 
-  // Immeubles disponibles pour rattachement (seulement si la facture n'est pas déjà liée via un bail)
-  const buildingsForLink = !invoice.leaseId
-    ? await prisma.building.findMany({
-        where: { societyId },
-        select: { id: true, name: true, addressLine1: true, postalCode: true, city: true },
-        orderBy: { name: "asc" },
-      })
-    : [];
-
-  // Régime de propriété actif à la date d'émission (démembrement éventuel)
-  const ownershipAtIssue = invoice.lease?.lot.id
-    ? await resolveActiveOwnership(societyId, invoice.lease.lot.id, invoice.issueDate)
-    : null;
-
-  let previousBalance = 0;
-  if (invoice.lease?.id) {
-    const [unpaid, adjustments] = await Promise.all([
-      prisma.invoice.findMany({
-        where: {
-          societyId,
-          leaseId: invoice.lease.id,
-          id: { not: invoice.id },
-          status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
-        },
-        select: { totalTTC: true, payments: { select: { amount: true } } },
-      }),
-      prisma.tenantBalanceAdjustment.findMany({
-        where: {
-          societyId,
-          tenantId: invoice.tenantId,
-          dueDate: { lte: invoice.issueDate },
-          OR: [{ leaseId: invoice.lease.id }, { leaseId: null }],
-        },
-        select: { amount: true },
-      }),
-    ]);
-    previousBalance = unpaid.reduce((sum, inv) => {
-      const paid = inv.payments.reduce((s, p) => s + p.amount, 0);
-      return sum + (inv.totalTTC - paid);
-    }, adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0));
-  }
-
-  // Appel de loyer payé sans quittance pour la période → bouton de rattrapage.
-  const isMissingQuittance =
-    invoice.invoiceType === "APPEL_LOYER" &&
-    isPaid &&
-    !(await prisma.invoice.findFirst({
-      where: {
-        societyId,
-        tenantId: invoice.tenantId,
-        invoiceType: "QUITTANCE",
-        periodStart: invoice.periodStart,
-        periodEnd: invoice.periodEnd,
-      },
-      select: { id: true },
-    }));
+  const [buildingsForLink, ownershipAtIssue, previousBalance, existingQuittance] = await Promise.all([
+    // Immeubles disponibles pour rattachement (seulement si la facture n'est pas déjà liée via un bail)
+    !invoice.leaseId
+      ? prisma.building.findMany({
+          where: { societyId },
+          select: { id: true, name: true, addressLine1: true, postalCode: true, city: true },
+          orderBy: { name: "asc" },
+        })
+      : [],
+    // Régime de propriété actif à la date d'émission (démembrement éventuel)
+    invoice.lease?.lot.id
+      ? resolveActiveOwnership(societyId, invoice.lease.lot.id, invoice.issueDate)
+      : null,
+    leaseId
+      ? Promise.all([
+          prisma.invoice.findMany({
+            where: {
+              societyId,
+              leaseId,
+              id: { not: invoice.id },
+              status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE", "RELANCEE", "LITIGIEUX"] },
+            },
+            select: { totalTTC: true, payments: { select: { amount: true } } },
+          }),
+          prisma.tenantBalanceAdjustment.findMany({
+            where: {
+              societyId,
+              tenantId: invoice.tenantId,
+              dueDate: { lte: invoice.issueDate },
+              OR: [{ leaseId }, { leaseId: null }],
+            },
+            select: { amount: true },
+          }),
+        ]).then(([unpaid, adjustments]) =>
+          unpaid.reduce((sum, inv) => {
+            const paid = inv.payments.reduce((s, p) => s + p.amount, 0);
+            return sum + (inv.totalTTC - paid);
+          }, adjustments.reduce((sum, adjustment) => sum + adjustment.amount, 0))
+        )
+      : 0,
+    // Appel de loyer payé sans quittance pour la période → bouton de rattrapage.
+    invoice.invoiceType === "APPEL_LOYER" && isPaid
+      ? prisma.invoice.findFirst({
+          where: {
+            societyId,
+            tenantId: invoice.tenantId,
+            invoiceType: "QUITTANCE",
+            periodStart: invoice.periodStart,
+            periodEnd: invoice.periodEnd,
+          },
+          select: { id: true },
+        })
+      : null,
+  ]);
+  const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && !existingQuittance;
 
   return (
     <div className="space-y-6">
