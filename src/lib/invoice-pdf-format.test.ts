@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeAccountSituation, formatEuro, formatVatRate, issueDateLabel } from "./invoice-pdf-format";
+import { computeAccountSituation, formatEuro, formatQuantity, formatVatRate, issueDateLabel, lineQuantityAndUnitPrice, vatBreakdown } from "./invoice-pdf-format";
 
 describe("computeAccountSituation", () => {
   it("avoir de 360 € sur un solde nul : solde de -360 € en faveur du locataire (plus de plafonnement à zéro)", () => {
@@ -70,5 +70,38 @@ describe("libellés et formats", () => {
 
   it("montants avec séparateur de milliers lisible par Helvetica", () => {
     expect(formatEuro(1234.5)).toBe("1 234,50 €");
+  });
+});
+
+
+describe("mentions par ligne et par taux (art. 242 nonies A, I-8° et 11° ann. II CGI)", () => {
+  it("ventile le total HT et la taxe par taux, du plus élevé au plus bas", () => {
+    expect(
+      vatBreakdown([
+        { vatRate: 20, totalHT: 2200, totalTTC: 2640 },
+        { vatRate: 0, totalHT: 150, totalTTC: 150 },
+        { vatRate: 20, totalHT: 300, totalTTC: 360 },
+        { vatRate: 5.5, totalHT: 100, totalTTC: 105.5 },
+      ]),
+    ).toEqual([
+      { rate: 20, baseHT: 2500, vat: 500 },
+      { rate: 5.5, baseHT: 100, vat: 5.5 },
+      { rate: 0, baseHT: 150, vat: 0 },
+    ]);
+  });
+
+  it("ventile un avoir en négatif", () => {
+    expect(vatBreakdown([{ vatRate: 20, totalHT: -300, totalTTC: -360 }])).toEqual([{ rate: 20, baseHT: -300, vat: -60 }]);
+  });
+
+  it("reprend quantité et prix unitaire, et à défaut quantité 1 au prix du total HT", () => {
+    expect(lineQuantityAndUnitPrice({ quantity: 3, unitPrice: 50, totalHT: 150 })).toEqual({ quantity: 3, unitPrice: 50 });
+    expect(lineQuantityAndUnitPrice({ totalHT: 850 })).toEqual({ quantity: 1, unitPrice: 850 });
+    expect(lineQuantityAndUnitPrice({ quantity: 0, unitPrice: null, totalHT: 120 })).toEqual({ quantity: 1, unitPrice: 120 });
+  });
+
+  it("affiche les quantités à la française", () => {
+    expect(formatQuantity(1)).toBe("1");
+    expect(formatQuantity(1.5)).toBe("1,5");
   });
 });

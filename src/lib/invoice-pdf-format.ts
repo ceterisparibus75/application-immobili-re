@@ -91,3 +91,28 @@ export function computeAccountSituation(data: {
       "Retrouvez ci-dessous la somme totale dont vous êtes redevable. Il s'agit du montant de votre solde précédent auquel s'ajoute le montant de cette facture.",
   };
 }
+
+/** Récapitulatif par taux (art. 242 nonies A, I-11° ann. II CGI) : total HT et taxe de chaque taux, distinctement. */
+export function vatBreakdown(lines: Array<{ vatRate: number; totalHT: number; totalTTC: number }>): Array<{ rate: number; baseHT: number; vat: number }> {
+  const byRate = new Map<number, { baseHT: number; vat: number }>();
+  for (const l of lines) {
+    const cur = byRate.get(l.vatRate) ?? { baseHT: 0, vat: 0 };
+    cur.baseHT += l.totalHT;
+    cur.vat += l.totalTTC - l.totalHT;
+    byRate.set(l.vatRate, cur);
+  }
+  return [...byRate.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([rate, v]) => ({ rate, baseHT: Math.round(v.baseHT * 100) / 100, vat: Math.round(v.vat * 100) / 100 }));
+}
+
+/** Quantité et prix unitaire HT d'une ligne (art. 242 nonies A, I-8°) : à défaut, quantité 1 et prix = total HT. */
+export function lineQuantityAndUnitPrice(line: { quantity?: number | null; unitPrice?: number | null; totalHT: number }): { quantity: number; unitPrice: number } {
+  const quantity = line.quantity && line.quantity !== 0 ? line.quantity : 1;
+  const unitPrice = line.unitPrice ?? Math.round((line.totalHT / quantity) * 100) / 100;
+  return { quantity, unitPrice };
+}
+
+export function formatQuantity(q: number): string {
+  return Number.isInteger(q) ? String(q) : q.toLocaleString("fr-FR", { maximumFractionDigits: 3 });
+}

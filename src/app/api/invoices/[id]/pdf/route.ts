@@ -180,6 +180,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       lines: invoice.lines.map((l) => ({
         label: l.label,
         lotNumber: lot?.number ?? null,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
         totalHT: l.totalHT,
         vatRate: l.vatRate,
         totalTTC: l.totalTTC,

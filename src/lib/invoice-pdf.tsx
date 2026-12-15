@@ -3,7 +3,7 @@ import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
 import { shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 import { buildInvoiceLegalMentions } from "@/lib/invoice-legal-mentions";
-import { computeAccountSituation, formatEuro, formatVatRate, issueDateLabel, sanitizeSpaces } from "@/lib/invoice-pdf-format";
+import { computeAccountSituation, formatEuro, formatQuantity, formatVatRate, issueDateLabel, lineQuantityAndUnitPrice, sanitizeSpaces, vatBreakdown } from "@/lib/invoice-pdf-format";
 
 export type InvoicePdfData = {
   invoiceNumber: string; invoiceType: string; issueDate: string; dueDate: string;
@@ -22,7 +22,7 @@ export type InvoicePdfData = {
   /** siren : SIREN du client (art. 242 nonies A ann. II CGI), imprimé s'il est connu. */
   tenant: { name: string; address?: string | null; email?: string | null; siren?: string | null };
   lotLabel?: string | null;
-  lines: Array<{ label: string; lotNumber?: string | null; totalHT: number; vatRate: number; totalTTC: number }>;
+  lines: Array<{ label: string; lotNumber?: string | null; quantity?: number | null; unitPrice?: number | null; totalHT: number; vatRate: number; totalTTC: number }>;
   payments: Array<{ paidAt: string; method?: string | null; amount: number }>;
   creditNoteForNumber?: string | null;
   /** Date d'émission (ISO) de la facture d'origine d'un avoir. */
@@ -62,6 +62,8 @@ const s = StyleSheet.create({
   tableRow: { flexDirection: "row", borderBottomWidth: 1, borderColor: BORDER },
   tableRowAlt: { flexDirection: "row", borderBottomWidth: 1, borderColor: BORDER, backgroundColor: "#fafafa" },
   colLabel: { flex: 1, padding: 5 },
+  colQty: { width: 32, padding: 5, textAlign: "right" },
+  colPU: { width: 68, padding: 5, textAlign: "right" },
   colHT: { width: 70, padding: 5, textAlign: "right" },
   colTVA: { width: 50, padding: 5, textAlign: "right" },
   colTTC: { width: 70, padding: 5, textAlign: "right" },
@@ -69,7 +71,7 @@ const s = StyleSheet.create({
   tdText: { fontSize: 8.5 },
   tdSubText: { fontSize: 7, color: GRAY },
   totalRow: { flexDirection: "row", justifyContent: "flex-end", marginTop: 1 },
-  totalLabel: { width: 100, textAlign: "right", fontSize: 8.5, color: GRAY, paddingRight: 8 },
+  totalLabel: { width: 180, textAlign: "right", fontSize: 8.5, color: GRAY, paddingRight: 8 },
   totalValue: { width: 80, textAlign: "right", fontSize: 8.5 },
   totalLabelBold: { width: 100, textAlign: "right", fontSize: 9, fontFamily: "Helvetica-Bold", paddingRight: 8, paddingTop: 3, borderTopWidth: 1, borderColor: DARK },
   totalValueBold: { width: 80, textAlign: "right", fontSize: 9, fontFamily: "Helvetica-Bold", paddingTop: 3, borderTopWidth: 1, borderColor: DARK },
@@ -191,7 +193,9 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
         <View style={{ marginTop: 10, marginBottom: 4 }}>
           <View style={s.tableHeader}>
             <Text style={[s.colLabel, s.thText]}>Libellé</Text>
-            <Text style={[s.colHT, s.thText]}>HT</Text>
+            <Text style={[s.colQty, s.thText]}>Qté</Text>
+            <Text style={[s.colPU, s.thText]}>P.U. HT</Text>
+            <Text style={[s.colHT, s.thText]}>Total HT</Text>
             <Text style={[s.colTVA, s.thText]}>TVA</Text>
             <Text style={[s.colTTC, s.thText]}>TTC</Text>
           </View>
@@ -200,6 +204,8 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
               <View style={s.colLabel}>
                 <Text style={s.tdText}>{line.label}</Text>
               </View>
+              <Text style={[s.colQty, s.tdText]}>{formatQuantity(lineQuantityAndUnitPrice(line).quantity)}</Text>
+              <Text style={[s.colPU, s.tdText]}>{fmt(lineQuantityAndUnitPrice(line).unitPrice)}</Text>
               <Text style={[s.colHT, s.tdText]}>{fmt(line.totalHT)}</Text>
               <Text style={[s.colTVA, s.tdText, { color: GRAY }]}>{formatVatRate(line.vatRate)}</Text>
               <Text style={[s.colTTC, s.tdText]}>{fmt(line.totalTTC)}</Text>
@@ -209,7 +215,14 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
 
         <View style={{ marginTop: 4, marginBottom: 10 }}>
           <View style={s.totalRow}><Text style={s.totalLabel}>Total HT</Text><Text style={s.totalValue}>{fmt(data.totalHT)}</Text></View>
-          {data.totalVAT > 0.001 ? <View style={s.totalRow}><Text style={s.totalLabel}>TVA</Text><Text style={s.totalValue}>{fmt(data.totalVAT)}</Text></View> : null}
+          {Math.abs(data.totalVAT) > 0.001
+            ? vatBreakdown(data.lines).map((b) => (
+                <View key={b.rate} style={s.totalRow}>
+                  <Text style={s.totalLabel}>{`TVA ${formatVatRate(b.rate)} sur ${fmt(b.baseHT)} HT`}</Text>
+                  <Text style={s.totalValue}>{fmt(b.vat)}</Text>
+                </View>
+              ))
+            : null}
           <View style={s.totalRow}><Text style={s.totalLabelBold}>TOTAL TTC</Text><Text style={s.totalValueBold}>{fmt(data.totalTTC)}</Text></View>
         </View>
 
