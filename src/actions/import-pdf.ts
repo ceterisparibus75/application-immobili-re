@@ -13,7 +13,8 @@ import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "@/lib/env";
-import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
+import { routeRetryOptions, withRetry } from "@/lib/retryable";
+import { ANALYZE_PDF_ACTION_MAX_DURATION_S } from "@/lib/server-action-durations";
 import type {
   ImportInput,
   ImportResult,
@@ -425,7 +426,7 @@ export async function analyzePdfAction(formData: FormData): Promise<ActionResult
           ],
         },
       ],
-    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
+    }), routeRetryOptions(ANALYZE_PDF_ACTION_MAX_DURATION_S));
 
     const rawText = message.content[0].type === "text" ? message.content[0].text : "";
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
