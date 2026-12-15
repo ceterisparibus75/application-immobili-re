@@ -19,7 +19,7 @@ export async function generateSuiviTravaux(opts: ReportOptions): Promise<ReportR
         { createdAt: { gte: from, lte: to } },
       ],
     },
-    include: { building: { select: { name: true } } },
+    include: { building: { select: { id: true, name: true, city: true } } },
     orderBy: [{ building: { name: "asc" } }, { scheduledAt: "asc" }],
   });
 
@@ -43,14 +43,18 @@ export async function generateSuiviTravaux(opts: ReportOptions): Promise<ReportR
   [22, 25, 35, 14, 10, 14, 14].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
 
   let totCost = 0;
-  const byBuilding: Record<string, { cost: number; count: number }> = {};
+  const byBuilding = new Map<string, { name: string; cost: number; count: number }>();
 
   for (const m of maintenances) {
     const cost = m.cost ?? 0;
     totCost += cost;
-    if (!byBuilding[m.building.name]) byBuilding[m.building.name] = { cost: 0, count: 0 };
-    byBuilding[m.building.name].cost += cost;
-    byBuilding[m.building.name].count++;
+    const key = m.building.id;
+    const group = byBuilding.get(key) ?? {
+      name: [m.building.name, m.building.city].filter(Boolean).join(" — "), cost: 0, count: 0,
+    };
+    group.cost += cost;
+    group.count++;
+    byBuilding.set(key, group);
     const row = ws.addRow([
       m.building.name, m.title, m.description ?? "",
       cost || null, m.isPaid ? "Oui" : "Non",
@@ -70,7 +74,7 @@ export async function generateSuiviTravaux(opts: ReportOptions): Promise<ReportR
   const ws2 = wb.addWorksheet("Synthèse par immeuble");
   [30, 18, 18].forEach((w, i) => { ws2.getColumn(i + 1).width = w; });
   ws2.addRow(["Immeuble", "Coût total", "Nb interventions"]).eachCell((c) => { c.fill = hF; c.font = hFn; });
-  for (const [name, { cost, count }] of Object.entries(byBuilding)) {
+  for (const { name, cost, count } of byBuilding.values()) {
     const r = ws2.addRow([name, cost, count]);
     r.getCell(2).numFmt = '#,##0.00 "€"';
   }

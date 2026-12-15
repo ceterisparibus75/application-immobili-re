@@ -1,3 +1,4 @@
+import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -40,7 +41,8 @@ export async function GET(req: NextRequest) {
     // ⚠️ sentAt: { not: null } est obligatoire : une facture jamais envoyée au
     // locataire ne peut pas être "en retard" — on relancerait pour un appel
     // qu'il n'a jamais reçu (incident Crystal juin 2026).
-    const overdueResult = await prisma.invoice.updateMany({
+    const overdueResult = await prisma.invoice.updateManyAndReturn({
+      select: { id: true },
       where: {
         status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "PARTIELLEMENT_PAYE"] },
         invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
@@ -49,6 +51,8 @@ export async function GET(req: NextRequest) {
       },
       data: { status: "EN_RETARD" },
     });
+
+    const newlyOverdue = new Set(overdueResult.map((invoice) => invoice.id));
 
     // 2. Auto-escalade : créer des relances automatiques
     let remindersCreated = 0;
@@ -76,6 +80,12 @@ export async function GET(req: NextRequest) {
       if (remaining <= UNPAID_EPSILON) continue;
 
       const societyId = invoice.societyId;
+      if (newlyOverdue.has(invoice.id)) {
+        await triggerEventWorkflows("invoice.overdue", {
+          societyId, entityType: "Invoice", entityId: invoice.id,
+          entityData: { amount: remaining },
+        });
+      }
       const leaseId = invoice.lease.id;
       const daysSinceDue = Math.floor(
         (now.getTime() - invoice.dueDate.getTime()) / (1000 * 60 * 60 * 24)
@@ -133,7 +143,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      overdueMarked: overdueResult.count,
+      overdueMarked: overdueResult.length,
       remindersCreated,
     });
   } catch (error) {

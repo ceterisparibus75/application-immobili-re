@@ -61,6 +61,7 @@ export function WorkflowActions({
         router.refresh();
       } else {
         toast.error(result.error ?? "Erreur lors de l'exécution");
+        router.refresh();
       }
     });
   }

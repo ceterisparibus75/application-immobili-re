@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 
-vi.mock("@/lib/email", () => ({ sendMail: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/email", () => ({ sendMail: vi.fn().mockResolvedValue({ success: true }) }));
 vi.mock("@/lib/workflow-engine", async (importOriginal) => {
   return await importOriginal();
 });
@@ -105,65 +105,31 @@ describe("executeWorkflowSteps", () => {
     });
   });
 
-  describe("delay — skipped (exécution synchrone)", () => {
-    it("retourne statut skipped", async () => {
-      const results = await executeWorkflowSteps(
-        [{ id: "s1", type: "delay", config: { duration: 3600 } }],
-        baseCtx
-      );
-      expect(results[0].status).toBe("skipped");
-    });
+  it.each(["delay", "update_status", "create_task", "generate_pdf", "unknown"])(
+    "refuse une étape non prise en charge %s avant tout envoi suivant", async (type) => {
+      const results = await executeWorkflowSteps([
+        { id: "1", type, config: {} },
+        { id: "2", type: "send_email", config: { to: "a@example.org" } },
+      ], baseCtx);
+      expect(results.map(r => r.status)).toEqual(["failed", "skipped"]);
+    }
+  );
+
+  it("arrête les actions après une condition fausse", async () => {
+    const results = await executeWorkflowSteps([
+      { id: "1", type: "condition", config: { field: "amount", operator: "gt", value: 900 } },
+      { id: "2", type: "send_email", config: { to: "a@example.org" } },
+    ], { ...baseCtx, entityData: { amount: 50 } });
+    expect(results[1].status).toBe("skipped");
+    expect(sendMail).not.toHaveBeenCalled();
   });
 
-  describe("update_status — skipped", () => {
-    it("retourne statut skipped", async () => {
-      const results = await executeWorkflowSteps(
-        [{ id: "s1", type: "update_status", config: { entity: "Invoice", value: "PAID" } }],
-        baseCtx
-      );
-      expect(results[0].status).toBe("skipped");
-    });
-
-    it("entity et value absents → affiche '?/?' (ligne 188)", async () => {
-      const results = await executeWorkflowSteps(
-        [{ id: "s1", type: "update_status", config: {} }],
-        baseCtx
-      );
-      expect(results[0].status).toBe("skipped");
-      expect(results[0].output).toContain("?/?");
-    });
-  });
-
-  describe("generate_pdf — skipped", () => {
-    it("retourne statut skipped", async () => {
-      const results = await executeWorkflowSteps(
-        [{ id: "s1", type: "generate_pdf", config: {} }],
-        baseCtx
-      );
-      expect(results[0].status).toBe("skipped");
-    });
-  });
-
-  describe("create_task — skipped", () => {
-    it("retourne statut skipped (lignes 196-198)", async () => {
-      const results = await executeWorkflowSteps(
-        [{ id: "s1", type: "create_task", config: {} }],
-        baseCtx
-      );
-      expect(results[0].status).toBe("skipped");
-      expect(results[0].output).toContain("create_task");
-    });
-  });
-
-  describe("type inconnu — skipped", () => {
-    it("retourne statut skipped avec message", async () => {
-      const results = await executeWorkflowSteps(
-        [{ id: "s1", type: "fly_to_moon", config: {} }],
-        baseCtx
-      );
-      expect(results[0].status).toBe("skipped");
-      expect(results[0].output).toMatch(/inconnu/);
-    });
+  it("remonte le refus du fournisseur sans exception", async () => {
+    vi.mocked(sendMail).mockResolvedValueOnce({ success: false, error: "refus" });
+    const results = await executeWorkflowSteps([
+      { id: "1", type: "send_email", config: { to: "a@example.org" } },
+    ], baseCtx);
+    expect(results[0]).toMatchObject({ status: "failed", error: "refus" });
   });
 
   describe("send_notification", () => {
@@ -359,7 +325,7 @@ describe("triggerEventWorkflows", () => {
     expect(prismaMock.workflowRun.create).not.toHaveBeenCalled();
   });
 
-  it("crée un WorkflowRun et le complète si aucune étape", async () => {
+  it("crée un WorkflowRun et le marque en échec si aucune étape", async () => {
     prismaMock.workflow.findMany.mockResolvedValue([
       { id: "wf-2", trigger: { type: "event", config: { event: "invoice.paid" } }, steps: [], isActive: true },
     ] as never);
@@ -373,7 +339,7 @@ describe("triggerEventWorkflows", () => {
       expect.objectContaining({ data: expect.objectContaining({ status: "RUNNING" }) })
     );
     expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "COMPLETED" }) })
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) })
     );
   });
 
@@ -389,7 +355,7 @@ describe("triggerEventWorkflows", () => {
 
     expect(prismaMock.workflowRun.create).toHaveBeenCalled();
     expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "COMPLETED" }) })
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) })
     );
   });
 

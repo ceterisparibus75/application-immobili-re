@@ -213,7 +213,8 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
   const existingDocIds = new Set(dataroom.documents.map((d) => d.document.id));
   const availableDocs = allDocuments.filter((d) => !existingDocIds.has(d.id));
 
-  const shareUrl = dataroom.shareToken ? (typeof window !== "undefined" ? window.location.origin : "") + "/dataroom/share/" + dataroom.shareToken : null;
+  const expired = dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date();
+  const shareUrl = !expired && dataroom.status === "ACTIF" && dataroom.shareToken ? (typeof window !== "undefined" ? window.location.origin : "") + "/dataroom/share/" + dataroom.shareToken : null;
   const groups = readGroups(dataroom.groups, dataroom.templateKey);
   const template = getDataroomTemplate(dataroom.templateKey);
   const checklistScore = getChecklistScore(detailChecklist);
@@ -308,7 +309,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
     startTransition(async () => {
       const result = await addDocumentToDataroom(societyId, dataroom.id, selectedDocId);
       if (result.success) {
-        toast.success("Document ajouté");
+        toast.success(result.data?.added === 0 ? "Document déjà présent" : "Document ajouté");
         setAddDocOpen(false);
         setSelectedDocId("");
       } else {
@@ -431,7 +432,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight truncate">{dataroom.name}</h1>
-            <DataroomStatusBadge status={dataroom.status} />
+            <DataroomStatusBadge status={expired && dataroom.status === "ACTIF" ? "EXPIRE" : dataroom.status} />
           </div>
           {dataroom.description && <p className="text-sm text-muted-foreground mt-1">{dataroom.description}</p>}
         </div>
@@ -535,7 +536,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
           </Dialog>
 
           {dataroom.status === "BROUILLON" && (
-            <Button size="sm" onClick={handleActivate} disabled={pending}>
+            <Button size="sm" onClick={handleActivate} disabled={pending || Boolean(expired)}>
               <Send className="h-4 w-4 mr-1" />Activer
             </Button>
           )}
@@ -597,8 +598,8 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
               <div className="flex items-center gap-3">
                 <Share2 className="h-8 w-8 text-muted-foreground" />
                 <div>
-                  <p className="text-sm font-medium">Pas encore activée</p>
-                  <p className="text-xs text-muted-foreground">Activez pour générer le lien</p>
+                  <p className="text-sm font-medium">{expired ? "Date de partage dépassée" : "Lien inactif"}</p>
+                  <p className="text-xs text-muted-foreground">{expired ? "Modifiez la date d’expiration pour partager ce dossier." : "Activez la dataroom pour partager son lien."}</p>
                 </div>
               </div>
             )}

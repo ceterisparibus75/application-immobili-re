@@ -17,6 +17,17 @@ Les correctifs sont sur la branche locale `codex/correctifs-avoirs`. Avant une i
 
 Les 1 405 tests ciblés sur 75 fichiers ont réussi au commit `cba32826` avec des services externes simulés. Le script de reprise des quittances a été testé sur des données fictives dans PostgreSQL en mémoire. Rejouer les tests sur la version intégrée.
 
+## Tickets, maintenance et workflows (A144–A154)
+
+- Garder le numéro annuel global des tickets et le premier message dans la même transaction PostgreSQL. Le verrou consultatif annuel précède la lecture du maximum. À la réouverture, effacer les métadonnées de résolution.
+- Les mises à jour partielles des interventions préservent les dates omises. La synthèse des travaux groupe par identifiant d’immeuble.
+- Le calendrier numérique UTC et les événements proposés sont définis dans `src/lib/workflow-schedule.ts`. La clé primaire de WorkflowRun réserve une minute par workflow avant tout effet externe. Les événements `ticket.created` et `invoice.overdue` proviennent du portail et de la tâche de relance. Pas de rejeu historique.
+- L’exécution est séquentielle. Une condition fausse ignore la suite. Une erreur ou une étape non prise en charge arrête le traitement en échec. Contrôler les workflows historiques avant déploiement, notamment les événements jusque-là inactifs et les expressions très fréquentes.
+
+## Dataroom (A155–A160)
+
+Sérialiser les ajouts, reclassements et mutations de questions sur la ligne Dataroom avec `lockRoom` dans une transaction. Ne pas remplacer le tableau de questions depuis les réglages. Un ajout s’appuie sur la position maximale puis sur les identifiants retournés par PostgreSQL. Seules les pièces insérées dans un espace actif non expiré peuvent donner lieu à notification après validation de la transaction. Un déplacement départage les anciennes égalités de rang par identifiant.
+
 ## Environnement de développement
 
 **Plateforme cible : macOS.** Dev exclusivement sur macOS (Darwin) — l'historique du repo a démarré sur Windows mais le développement actuel se fait sur Mac.
@@ -642,7 +653,7 @@ Protégés par `CRON_SECRET`. Le projet Vercel est en Pro : les jobs métier son
 | `/api/cron/invoice-reminder` | Lundi 8h | Relances factures impayées (jamais les quittances ni les avoirs : un avoir « En retard » ou « Relancé » est remis « Envoyé », 15/12/2026 ; une facture déjà couverte par ses paiements et avoirs émis n'est pas relancée, montant relancé = reste dû, règle unique `invoice-unpaid.ts`) |
 | `/api/cron/lease-alerts` | Quotidien 9h30 | Alertes d'échéance des baux (terme après reconduction, un mois avant la date limite du congé, puis rappel 15 jours avant la date limite du congé du bailleur — `lease-renewal-alert.ts`) et diagnostics à 30 jours |
 | `/api/cron/rent-revisions` | Quotidien 7h15 UTC | Détection des révisions de loyer (idempotent : une révision en attente par bail ; contrôles `lastRevisionCheckAt`/`lastRevisionCheckError` écrits en fin de lot de 200 par `updateMany` groupé par motif, repris bail par bail si l'écriture groupée échoue ; notifications des gestionnaires en un `createMany` par proposition — `src/lib/rent-revision-detection.ts`) |
-| `/api/cron/run-workflows` | Quotidien 2h | Exécution des workflows planifiés |
+| `/api/cron/run-workflows` | Chaque minute UTC | Déclenchement des seuls créneaux correspondants, sans rattrapage |
 | `/api/cron/send-reports` | Quotidien 8h | Envoi rapports planifiés |
 | `/api/cron/sync-bank` | Quotidien 6h | Synchronisation transactions bancaires |
 | `/api/cron/sync-einvoices` | Toutes les heures | Sync factures électroniques reçues (PA B2B) |

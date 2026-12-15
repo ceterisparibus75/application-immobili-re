@@ -116,8 +116,8 @@ export async function updateMaintenance(
       where: { id },
       data: {
         ...data,
-        scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : null,
-        completedAt: data.completedAt ? new Date(data.completedAt) : null,
+        scheduledAt: data.scheduledAt === undefined ? undefined : data.scheduledAt ? new Date(data.scheduledAt) : null,
+        completedAt: data.completedAt === undefined ? undefined : data.completedAt ? new Date(data.completedAt) : null,
       },
     });
 

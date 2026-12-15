@@ -32,7 +32,7 @@ export function AddToDataroomButton({ societyId, documentId }: { societyId: stri
     startTransition(async () => {
       const result = await addDocumentToDataroom(societyId, selectedId, documentId);
       if (result.success) {
-        toast.success("Document ajoute a la dataroom");
+        toast.success(result.data?.added === 0 ? "Document déjà présent" : "Document ajouté à la dataroom");
         setOpen(false);
         setSelectedId("");
       } else {
