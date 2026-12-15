@@ -582,6 +582,8 @@ Tous les modules sont implémentés dans `src/app/(app)/` avec leur action (`src
 | Assistant IA | `/assistant` | `ai-chatbot.ts` |
 | Paramètres facturation | `/parametres/facturation` | `einvoicing.ts` (PPFActivationCard, ChorusProCard) |
 
+**Cache des indicateurs (15/12/2026)** : `getAnalyticsData` / `getConsolidatedAnalyticsData` sont en `unstable_cache` (5 min, étiquette `societyAnalyticsTag(id)`). Toute action qui écrit une facture, un paiement, un rapprochement, un bail, un lot ou un immeuble appelle `revalidateSocietyAnalytics(societyId)` (`src/lib/revalidate-analytics.ts`, `revalidateTag(…, { expire: 0 })`) à côté de ses `revalidatePath` : sans cela le tableau de bord affichait des impayés déjà réglés en rapprochement.
+
 Notes UX récentes :
 - `/facturation` est structuré en onglets `À traiter`, `Brouillons`, `Factures`, `Relances`, `Quittances`.
 - `À traiter` est la file d'actions de masse : brouillons, factures validées non envoyées, retards, génération. La carte `À envoyer` est inactive quand aucune facture n'est envoyable.

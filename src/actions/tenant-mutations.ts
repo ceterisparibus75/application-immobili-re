@@ -27,6 +27,7 @@ import {
   type TenantContactInput,
 } from "@/actions/tenant-shared";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export async function createTenant(
   societyId: string,
@@ -120,6 +121,7 @@ export async function createTenant(
 
     revalidatePath("/locataires");
     revalidatePath("/contacts");
+    revalidateSocietyAnalytics(societyId);
 
     // Créer l'accès portail et envoyer l'invitation
     const activationCode = String(randomInt(100000, 999999));
@@ -228,6 +230,7 @@ export async function updateTenant(
     revalidatePath("/locataires");
     revalidatePath(`/locataires/${id}`);
     revalidatePath("/contacts");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {
@@ -281,6 +284,7 @@ export async function deactivateTenant(
 
     revalidatePath("/locataires");
     revalidatePath("/contacts");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
@@ -421,6 +425,7 @@ export async function deleteTenant(
     });
 
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -585,6 +590,7 @@ export async function syncTenantsToContacts(
 
     revalidatePath("/contacts");
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { created, updated } };
   } catch (error) {
@@ -653,6 +659,7 @@ export async function createTenantBalanceAdjustment(
 
     revalidatePath(`/locataires/${parsed.data.tenantId}`);
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: adjustment.id } };
   } catch (error) {
@@ -744,6 +751,7 @@ export async function importTenantLedgerStatement(
 
     revalidatePath(`/locataires/${parsed.data.tenantId}`);
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { imported: rows.length, batchId } };
   } catch (error) {

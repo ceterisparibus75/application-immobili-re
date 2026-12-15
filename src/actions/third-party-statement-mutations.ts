@@ -32,6 +32,7 @@ import type {
   VerificationLineResult,
   LeaseVerificationResult,
 } from "@/actions/third-party-statement-shared";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export async function createStatement(
   societyId: string,
@@ -856,6 +857,7 @@ export async function reconcileWithStatement(
     revalidatePath("/releves-gestion");
     revalidatePath("/facturation");
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {

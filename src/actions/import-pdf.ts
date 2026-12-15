@@ -22,6 +22,7 @@ import { COMPARISON_INDEX_MODES, INDEXATION_REGIMES, getIndexationClauseIssues }
 import { dpeClassSchema } from "@/validations/lot";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { consumeAiQuota } from "@/lib/ai-quota";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const importIndexationClauseSchema = z.object({
   indexationRegime: z.enum(INDEXATION_REGIMES).nullable(),
@@ -305,6 +306,7 @@ export async function importFromPdf(
     revalidatePath("/patrimoine/lots");
     revalidatePath("/locataires");
     revalidatePath("/baux");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: result };
   } catch (error) {

@@ -10,6 +10,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /**
  * Fusionne un immeuble source dans un immeuble cible.
@@ -68,6 +69,7 @@ export async function mergeBuildings(
 
     revalidatePath("/patrimoine/immeubles");
     revalidatePath(`/patrimoine/immeubles/${targetId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {
@@ -135,6 +137,7 @@ export async function mergeLots(
 
     revalidatePath("/patrimoine/lots");
     revalidatePath(`/patrimoine/immeubles/${target.buildingId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {
@@ -220,6 +223,7 @@ export async function mergeTenants(
 
     revalidatePath("/locataires");
     revalidatePath(`/locataires/${targetId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {

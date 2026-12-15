@@ -21,6 +21,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // ─── Comptes bancaires ────────────────────────────────────────────────────────
 
@@ -98,6 +99,7 @@ export async function createBankAccount(
     });
 
     revalidatePath("/banque");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: account.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -148,6 +150,7 @@ export async function updateBankAccount(
     });
 
     revalidatePath("/banque");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -193,6 +196,7 @@ export async function archiveBankAccount(
     });
 
     revalidatePath("/banque");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -252,6 +256,7 @@ export async function deleteBankAccount(
     });
 
     revalidatePath("/banque");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { transactionsDeleted: txCount } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -289,6 +294,7 @@ export async function setBankAccountActive(
     });
 
     revalidatePath("/banque");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -464,6 +470,7 @@ export async function createBankTransaction(
     revalidatePath("/banque");
     revalidatePath(`/banque/${parsed.data.bankAccountId}`);
     revalidatePath("/cashflow");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: transaction.id } };
   } catch (error) {
@@ -512,6 +519,7 @@ export async function recalculateBankBalance(
 
     revalidatePath("/banque");
     revalidatePath(`/banque/${bankAccountId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { newBalance } };
   } catch (error) {
@@ -568,6 +576,7 @@ export async function correctBankBalance(
 
     revalidatePath("/banque");
     revalidatePath(`/banque/${bankAccountId}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { newBalance: correctBalance } };
   } catch (error) {
@@ -754,6 +763,7 @@ export async function importBankStatement(
     revalidatePath("/banque");
     revalidatePath(`/banque/${bankAccountId}`);
     revalidatePath("/cashflow");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { imported, skipped, duplicates } };
   } catch (error) {

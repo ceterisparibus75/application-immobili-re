@@ -24,6 +24,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // ── Garde-fous ────────────────────────────────────────────────────
 
@@ -142,6 +143,7 @@ export async function createSignatureRequest(
 
     revalidatePath("/baux");
     revalidatePath("/documents");
+    revalidateSocietyAnalytics(societyId);
 
     // Generer l'URL de signature embarquee si demande
     if (embedded && clientUserId && safeReturnUrl) {
@@ -257,6 +259,7 @@ export async function createSignatureRequestFromUrl(
     });
 
     revalidatePath("/baux");
+    revalidateSocietyAnalytics(societyId);
     if (input.leaseId) revalidatePath(`/baux/${input.leaseId}`);
     revalidatePath("/documents");
 
@@ -362,6 +365,7 @@ export async function cancelSignatureRequest(
 
     revalidatePath("/baux");
     revalidatePath("/documents");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true };
   } catch (error) {

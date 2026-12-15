@@ -18,6 +18,7 @@ import {
 import { acceptInseeAnomalySchema, type AcceptInseeAnomalyInput } from "@/validations/insee-index";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /** Entrée du journal d'audit d'une synchronisation manuelle. */
 const SYNC_AUDIT = { entity: "InseeIndex", entityId: "sync" } as const;
@@ -78,6 +79,7 @@ export async function syncInseeIndices(
     });
 
     revalidatePath("/baux/revisions");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { synced, errors: sync.errors, anomalies } };
   } catch (error) {
@@ -222,6 +224,7 @@ export async function acceptInseeAnomaly(
     });
 
     revalidatePath("/baux/revisions");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { previousValue: before?.value ?? null, acceptedValue: receivedValue } };
   } catch (error) {
     return handleError(error, "acceptInseeAnomaly", "Erreur lors de l'acceptation de la valeur INSEE");

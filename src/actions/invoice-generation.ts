@@ -33,6 +33,7 @@ import {
   type InvoicePreview,
 } from "./invoice-shared";
 import { computeProratedPeriodRent, validatedRevisionsSelect } from "@/lib/rent-period";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const invoiceGenerationExclusionSchema = z.object({
   leaseId: z.string().cuid(),
@@ -127,6 +128,7 @@ export async function createInvoice(
     });
 
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
     if (parsed.data.leaseId) revalidatePath(`/baux/${parsed.data.leaseId}`);
 
     return { success: true, data: { id: invoice.id } };
@@ -367,6 +369,7 @@ export async function generateInvoiceFromLease(
 
     revalidatePath("/facturation");
     revalidatePath(`/baux/${lease.id}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: invoice.id } };
   } catch (error) {
@@ -580,6 +583,7 @@ export async function generateBatchInvoices(
         },
       });
       revalidatePath("/facturation");
+      revalidateSocietyAnalytics(societyId);
     }
 
     return { success: true, data: { created, skipped, errors } };
@@ -669,6 +673,7 @@ export async function excludeInvoiceGenerationPeriod(
     revalidatePath("/dashboard");
     revalidatePath("/facturation");
     revalidatePath("/facturation/generer");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: exclusion.id } };
   } catch (error) {
@@ -732,6 +737,7 @@ export async function cancelInvoiceGenerationExclusion(
     revalidatePath("/dashboard");
     revalidatePath("/facturation");
     revalidatePath("/facturation/generer");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: exclusion.id } };
   } catch (error) {
@@ -802,6 +808,7 @@ export async function refreshDraftInvoice(
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
     revalidatePath(`/baux/${lease.id}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
@@ -892,6 +899,7 @@ export async function createCreditNotesBatch(
       }
     }
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { crees, ecartees } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -992,6 +1000,7 @@ export async function createCreditNote(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${original.id}`);
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: { id: creditNote.id, invoiceNumber: creditNote.invoiceNumber } };
   } catch (error) {

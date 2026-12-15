@@ -22,6 +22,7 @@ import {
   type UpdateSocietyInput,
 } from "@/validations/society";
 import { revalidatePath } from "next/cache";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export type ActionResult<T = void> = {
   success: boolean;
@@ -136,6 +137,7 @@ export async function createSociety(
     revalidatePath("/", "layout");
     revalidatePath("/societes");
     revalidatePath("/dashboard");
+    revalidateSocietyAnalytics(society.id);
 
     return { success: true, data: { id: society.id } };
   } catch (error) {

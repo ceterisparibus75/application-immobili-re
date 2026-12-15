@@ -5,6 +5,7 @@ import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { unstable_cache } from "next/cache";
+import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import {
@@ -568,7 +569,7 @@ export async function getAnalyticsData(societyId: string, options: AnalyticsCore
   return unstable_cache(
     () => fetchAnalyticsCore([societyId], options),
     [`dashboard-analytics-${societyId}-${cacheKeySuffix}-v3`],
-    { revalidate: 300, tags: [`society-${societyId}-analytics`] }
+    { revalidate: 300, tags: [societyAnalyticsTag(societyId)] }
   )();
 }
 
@@ -598,6 +599,6 @@ export async function getConsolidatedAnalyticsData(proprietaireId?: string): Pro
   return unstable_cache(
     () => fetchAnalyticsCore(societyIds),
     [cacheKey],
-    { revalidate: 300, tags: societyIds.map((id) => `society-${id}-analytics`) }
+    { revalidate: 300, tags: societyIds.map(societyAnalyticsTag) }
   )();
 }

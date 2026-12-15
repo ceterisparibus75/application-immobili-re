@@ -8,6 +8,7 @@ import { requireSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 
 import type { ActionResult } from "@/actions/society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export type BackfillResult = {
   processed: number;
@@ -111,6 +112,7 @@ async function backfillMissingJournalEntries(
 
     revalidatePath("/comptabilite");
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
 
     return { success: true, data: result };
   } catch (error) {

@@ -9,6 +9,7 @@ import { getPAClient } from "@/lib/pa-client";
 import { env } from "@/lib/env";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const STORAGE_BUCKET = "documents";
 
@@ -157,6 +158,7 @@ export async function syncReceivedInvoicesForSociety(
       details: { created, updated, source: "ppf_einvoice" },
     });
     revalidatePath("/banque/factures-fournisseurs");
+    revalidateSocietyAnalytics(societyId);
   }
 
   return { success: true, data: { created, updated } };

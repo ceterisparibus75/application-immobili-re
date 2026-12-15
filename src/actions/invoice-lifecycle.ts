@@ -30,6 +30,7 @@ import { runAfterResponse } from "@/lib/after-response";
 import { getNextInvoiceNumber, getNextCreditNoteNumber } from "./invoice-shared";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // Numéro alloué à la validation, pas à la création du brouillon.
 
@@ -102,6 +103,7 @@ export async function recordPayment(
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${parsed.data.invoiceId}`);
     revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
     if (invoice.tenantId) {
       revalidatePath(`/locataires/${invoice.tenantId}`);
     }
@@ -246,6 +248,7 @@ export async function generateMissingQuittances(
     });
 
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
     return {
       success: true,
       data: { generated, failed, remaining: missing.length - batch.length },
@@ -405,6 +408,7 @@ export async function validateInvoice(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId, invoiceNumber: invoiceNumber! } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -482,6 +486,7 @@ export async function duplicateInvoiceAsDraft(
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${draft.id}`);
     revalidatePath(`/locataires/${draft.tenantId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: draft.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -533,6 +538,7 @@ export async function validateBatchInvoices(
     });
 
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { validated: drafts.length } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -590,6 +596,7 @@ export async function cancelInvoice(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -663,6 +670,7 @@ export async function settleAvoir(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -706,6 +714,7 @@ export async function markAsLitigious(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -750,6 +759,7 @@ export async function markAsIrrecoverable(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -801,6 +811,7 @@ export async function linkInvoiceToBuilding(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -879,6 +890,7 @@ export async function deleteDraftInvoice(
     });
 
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -963,6 +975,7 @@ export async function updateDraftInvoice(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -1005,6 +1018,7 @@ export async function updateDraftDates(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -1070,6 +1084,7 @@ export async function updateDraftLines(
 
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: invoiceId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };

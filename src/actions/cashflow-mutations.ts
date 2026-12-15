@@ -20,6 +20,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { consumeAiQuota } from "@/lib/ai-quota";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export async function categorizeTransactions(
   societyId: string,
@@ -104,6 +105,7 @@ export async function categorizeTransactions(
     revalidatePath("/banque");
     revalidatePath("/comptabilite/grand-livre");
     revalidatePath("/comptabilite/journaux");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { updated } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };

@@ -12,6 +12,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 // ── Créer un mandat SEPA pour un locataire ──────────────────
 
@@ -143,6 +144,7 @@ export async function triggerSepaPayment(
     });
 
     revalidatePath("/facturation");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { paymentId: payment.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };

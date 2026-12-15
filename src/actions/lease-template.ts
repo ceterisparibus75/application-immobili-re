@@ -16,6 +16,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export async function createLeaseTemplate(
   societyId: string,
@@ -56,6 +57,7 @@ export async function createLeaseTemplate(
     });
 
     revalidatePath("/baux/modeles");
+    revalidateSocietyAnalytics(societyId);
     return { success: true, data: { id: template.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
@@ -110,6 +112,7 @@ export async function updateLeaseTemplate(
 
     revalidatePath("/baux/modeles");
     revalidatePath(`/baux/modeles/${id}`);
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
@@ -151,6 +154,7 @@ export async function deleteLeaseTemplate(
     });
 
     revalidatePath("/baux/modeles");
+    revalidateSocietyAnalytics(societyId);
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };

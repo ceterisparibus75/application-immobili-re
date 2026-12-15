@@ -9,6 +9,7 @@ import { checkProprietaireLinkable } from "@/lib/proprietaire-access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionResult } from "@/actions/society";
+import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 const personalSocietySchema = z.object({
   siret: z
@@ -145,6 +146,7 @@ export async function createPersonalSociety(
     revalidatePath("/", "layout");
     revalidatePath("/societes");
     revalidatePath("/dashboard");
+    revalidateSocietyAnalytics(society.id);
 
     return { success: true, data: { id: society.id } };
   } catch (error) {
