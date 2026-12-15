@@ -35,6 +35,11 @@ describe("/llms.txt", () => {
     expect(txt).not.toMatch(/\]\(\//);
   });
 
+  it("ne cite pas les pages de campagne du pilote (noindex)", () => {
+    expect(txt).not.toContain("/pilote");
+    expect(buildLlmsFullTxt()).not.toContain("/pilote");
+  });
+
   it("reprend l'éditeur des mentions légales et les prix de plans", () => {
     expect(txt).toContain("MTG HOLDING");
     expect(txt).toContain("41 rue de Paris");

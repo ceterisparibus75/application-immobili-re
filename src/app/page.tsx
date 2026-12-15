@@ -8,6 +8,7 @@ import {
   FeaturesGrid,
   HighlightsBanner,
   HowItWorks,
+  GrandsPatrimoines,
   Pricing,
   Solutions,
   Comparison,
@@ -48,6 +49,7 @@ export default function HomePage() {
       <FeaturesGrid />
       <HighlightsBanner />
       <HowItWorks />
+      <GrandsPatrimoines />
       <Pricing />
       <Solutions />
       <Comparison />

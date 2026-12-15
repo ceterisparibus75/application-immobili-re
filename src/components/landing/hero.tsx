@@ -153,7 +153,7 @@ export function Hero() {
             </Link>
           </div>
           <p className="text-sm text-[var(--vitrine-sur-nuit)]">
-            Démo réaliste, import guidé et déploiement accompagné pour les portefeuilles structurés
+            Offre Enterprise : sociétés et lots illimités, consolidation au niveau du propriétaire, accompagnement personnalisé à la prise en main
           </p>
         </div>
 
