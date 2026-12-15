@@ -9,12 +9,20 @@ const EMAIL_PROOF_STATUSES = new Set<EmailDeliveryProofStatus>([
   "FAILED",
 ]);
 
+/**
+ * Statuts d'échec de livraison (A191, 16/12/2026) : comptés par le récapitulatif quotidien et
+ * ouverts par son lien (`?status=BOUNCED,FAILED`) — une seule liste pour les deux.
+ */
+export const DELIVERY_FAILURE_STATUSES = ["BOUNCED", "FAILED"] as const satisfies readonly EmailDeliveryProofStatus[];
+
 const EMAIL_PROOF_ENTITY_TYPES = new Set(["INVOICE", "RECEIPT", "CHARGE_STATEMENT", "LETTER"]);
 
 export type EmailDeliveryProofSearchParams = Record<string, string | string[] | undefined>;
 
 export type NormalizedEmailDeliveryProofFilters = {
   status?: EmailDeliveryProofStatus;
+  /** Plusieurs statuts (`?status=BOUNCED,FAILED` ou paramètre répété). */
+  statuses?: EmailDeliveryProofStatus[];
   entityType?: string;
   query?: string;
   from?: Date;
@@ -40,14 +48,18 @@ function parseDateEnd(value: string | undefined): Date | undefined {
 export function normalizeEmailDeliveryProofFilters(
   params: EmailDeliveryProofSearchParams,
 ): NormalizedEmailDeliveryProofFilters {
-  const status = firstValue(params.status);
+  const rawStatuses = (Array.isArray(params.status) ? params.status : params.status ? [params.status] : [])
+    .flatMap((value) => value.split(","))
+    .map((value) => value.trim());
+  const statuses = [...new Set(rawStatuses)].filter((value): value is EmailDeliveryProofStatus =>
+    EMAIL_PROOF_STATUSES.has(value as EmailDeliveryProofStatus),
+  );
   const entityType = firstValue(params.type);
   const query = firstValue(params.q)?.trim();
 
   return {
-    ...(status && EMAIL_PROOF_STATUSES.has(status as EmailDeliveryProofStatus)
-      ? { status: status as EmailDeliveryProofStatus }
-      : {}),
+    ...(statuses.length === 1 ? { status: statuses[0] } : {}),
+    ...(statuses.length > 1 ? { statuses } : {}),
     ...(entityType && EMAIL_PROOF_ENTITY_TYPES.has(entityType) ? { entityType } : {}),
     ...(query && query.length >= 3 ? { query } : {}),
     ...(parseDateStart(firstValue(params.from)) ? { from: parseDateStart(firstValue(params.from)) } : {}),
@@ -61,7 +73,7 @@ export function buildEmailDeliveryProofWhere(
 ): Prisma.EmailDeliveryProofWhereInput {
   return {
     societyId,
-    ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.statuses ? { status: { in: filters.statuses } } : filters.status ? { status: filters.status } : {}),
     ...(filters.entityType ? { entityType: filters.entityType } : {}),
     ...(filters.from || filters.to
       ? {
@@ -83,4 +95,9 @@ export function buildEmailDeliveryProofWhere(
         }
       : {}),
   };
+}
+
+/** Valeur du paramètre `status` (un ou plusieurs statuts séparés par des virgules). */
+export function emailDeliveryProofStatusParam(filters: NormalizedEmailDeliveryProofFilters): string | undefined {
+  return filters.statuses ? filters.statuses.join(",") : filters.status;
 }
