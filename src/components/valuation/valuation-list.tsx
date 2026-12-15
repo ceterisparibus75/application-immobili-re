@@ -58,7 +58,7 @@ export function ValuationList({
   if (valuations.length === 0) {
     return (
       <div className="bg-card rounded-xl shadow-brand py-12 text-center">
-        <BarChart3 className="mx-auto h-12 w-12 text-[#94A3B8]/40" />
+        <BarChart3 className="mx-auto h-12 w-12 text-muted-foreground/40" />
         <p className="mt-4 text-sm text-[var(--color-brand-deep)]">Aucun avis de valeur pour cet immeuble.</p>
         <p className="text-xs text-muted-foreground">Cliquez sur &quot;Nouvel avis de valeur&quot; pour commencer.</p>
       </div>
