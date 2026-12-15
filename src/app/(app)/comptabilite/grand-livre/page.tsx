@@ -25,15 +25,12 @@ import {
   CANONICAL_ACCOUNTING_JOURNAL_TYPES,
   isAccountingJournalType,
 } from "@/lib/accounting-journals";
+import { EntryStatusBadge } from "@/components/ui/status-badge";
 
 const JOURNAL_OPTIONS = CANONICAL_ACCOUNTING_JOURNAL_TYPES.map((value) => ({
   value,
   label: value + " - " + ACCOUNTING_JOURNAL_LABELS[value],
 }));
-
-const STATUS_COLORS: Record<string, string> = {
-  BROUILLON: "secondary", VALIDEE: "default", CLOTUREE: "outline",
-};
 
 function getJournalLabel(journalType: string): string {
   return isAccountingJournalType(journalType) ? ACCOUNTING_JOURNAL_LABELS[journalType] : journalType;
@@ -436,7 +433,7 @@ export default function GrandLivrePage() {
                         <TableCell className="text-right font-mono text-sm text-danger">{l.credit > 0 ? formatCurrency(l.credit) : ""}</TableCell>
                         <TableCell className={"text-right font-mono text-sm font-semibold " + (l.solde >= 0 ? "text-success" : "text-danger")}>{formatCurrency(l.solde)}</TableCell>
                         <TableCell className="font-mono text-xs text-muted-foreground">{l.lettrage ?? ""}</TableCell>
-                        <TableCell><Badge variant={STATUS_COLORS[l.status] as never} className="text-xs">{l.status}</Badge></TableCell>
+                        <TableCell><EntryStatusBadge status={l.status} className="text-xs" /></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

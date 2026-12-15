@@ -13,33 +13,10 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Shield, FileText, UserCheck, Plus, Download } from "lucide-react";
 import Link from "next/link";
+import { GdprRequestStatusBadge } from "@/components/ui/status-badge";
+import { GDPR_REQUEST_TYPE_LABELS } from "@/lib/labels/gdpr-request-status";
 
 export const metadata = { title: "RGPD" };
-
-const STATUS_LABELS: Record<string, string> = {
-  pending: "En attente",
-  processing: "En cours",
-  completed: "Traité",
-  refused: "Refusé",
-};
-
-const STATUS_VARIANTS: Record<
-  string,
-  "default" | "secondary" | "destructive" | "outline"
-> = {
-  pending: "secondary",
-  processing: "outline",
-  completed: "default",
-  refused: "destructive",
-};
-
-const REQUEST_TYPE_LABELS: Record<string, string> = {
-  access: "Accès",
-  rectification: "Rectification",
-  deletion: "Suppression",
-  portability: "Portabilité",
-  opposition: "Opposition",
-};
 
 export default async function RgpdPage() {
   const h = await headers();
@@ -122,7 +99,7 @@ export default async function RgpdPage() {
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium">{r.requesterName}</span>
                       <Badge variant="outline" className="text-xs">
-                        {REQUEST_TYPE_LABELS[r.requestType] ?? r.requestType}
+                        {GDPR_REQUEST_TYPE_LABELS[r.requestType] ?? r.requestType}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
@@ -141,9 +118,7 @@ export default async function RgpdPage() {
                         Exporter
                       </a>
                     )}
-                    <Badge variant={STATUS_VARIANTS[r.status] ?? "outline"}>
-                      {STATUS_LABELS[r.status] ?? r.status}
-                    </Badge>
+                    <GdprRequestStatusBadge status={r.status} />
                     <span className="text-xs text-muted-foreground">
                       {new Date(r.createdAt).toLocaleDateString("fr-FR")}
                     </span>
