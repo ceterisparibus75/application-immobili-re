@@ -7,6 +7,8 @@
 export {
   getLeases,
   getLeasesPaginated,
+  getLeaseList,
+  exportLeaseList,
   getLeaseById,
   getLeaseFinancialSummary,
   getLeaseDocuments,

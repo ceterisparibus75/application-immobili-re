@@ -19,7 +19,10 @@ export default function LocatifPage() {
           Le bail est le contrat qui lie un locataire à un lot. La page <strong>Baux</strong> affiche deux sections : les baux actifs (en cours) et les baux terminés (résiliés, expirés).
         </p>
         <p>
-          Le tableau récapitulatif présente pour chaque bail : le nom du locataire, le loyer mensuel HT, la fréquence de paiement, le type de bail et son statut. Le total des loyers mensuels est calculé en bas du tableau.
+          Le tableau récapitulatif présente pour chaque bail : le nom du locataire, le loyer mensuel HT, la fréquence de paiement, le type de bail et son statut. Le nombre de baux actifs et le total des loyers mensuels portent sur tous les baux correspondant aux critères, toutes pages confondues.
+        </p>
+        <p>
+          La barre au-dessus de la liste permet de rechercher un locataire, un lot, un immeuble, une ville ou un numéro de bail, de filtrer par statut, immeuble et type de bail, et de trier (statut, début, fin, loyer, locataire). La liste est découpée en pages ; l'adresse reprend vos critères, vous pouvez la partager ou y revenir avec le bouton retour. <strong>Exporter CSV</strong> exporte tous les baux correspondant aux critères.
         </p>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
