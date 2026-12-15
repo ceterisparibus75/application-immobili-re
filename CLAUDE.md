@@ -608,7 +608,7 @@ Protégés par `CRON_SECRET`. Le projet Vercel est en Pro : les jobs métier son
 | `/api/cron/ai-retry` | Toutes les heures | Relance analyse IA des documents en erreur |
 | `/api/cron/generate-drafts` | Quotidien 7h | Génération auto brouillons factures |
 | `/api/cron/insurance-reminder` | Lundi 9h | Rappels assurances |
-| `/api/cron/invoice-reminder` | Lundi 8h | Relances factures impayées |
+| `/api/cron/invoice-reminder` | Lundi 8h | Relances factures impayées (jamais les quittances ni les avoirs : un avoir « En retard » ou « Relancé » est remis « Envoyé », 15/12/2026) |
 | `/api/cron/lease-alerts` | Quotidien 9h30 | Alertes d'échéance des baux (terme après reconduction, un mois avant la date limite du congé, puis rappel 15 jours avant la date limite du congé du bailleur — `lease-renewal-alert.ts`) et diagnostics à 30 jours |
 | `/api/cron/rent-revisions` | Quotidien 7h15 UTC | Détection des révisions de loyer (idempotent : une révision en attente par bail) |
 | `/api/cron/run-workflows` | Quotidien 2h | Exécution des workflows planifiés |
