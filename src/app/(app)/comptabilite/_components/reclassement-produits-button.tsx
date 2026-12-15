@@ -40,11 +40,21 @@ export function ReclassementProduitsButton({ societyId }: { societyId: string })
         data.skippedOtherYearCount > 0
           ? `${data.skippedOtherYearCount} écriture(s) d'un autre exercice que l'exercice en cours`
           : null,
+        data.skippedAfterCutoffCount > 0
+          ? `${data.skippedAfterCutoffCount} facture(s) datée(s) du 14/12/2026 ou après, déjà ventilée(s) par nature`
+          : null,
       ].filter(Boolean);
+      const ambiguous =
+        data.ambiguousInvoices.length > 0
+          ? `${data.ambiguousInvoices.length} facture(s) à reprendre à la main, plusieurs lignes portant le même libellé (${data.ambiguousInvoices
+              .slice(0, 5)
+              .map((invoice) => `${invoice.invoiceNumber ?? "sans numéro"} : ${invoice.labels.join(", ")}`)
+              .join(" ; ")}${data.ambiguousInvoices.length > 5 ? "…" : ""})`
+          : null;
 
       if (data.targets.length === 0) {
         toast.info(
-          `Aucun produit à reclasser${skipped.length ? ` (écartées : ${skipped.join(", ")})` : ""}.`
+          `Aucun produit à reclasser${skipped.length ? ` (écartées : ${skipped.join(", ")})` : ""}.${ambiguous ? ` ${ambiguous}.` : ""}`
         );
         return;
       }
@@ -55,7 +65,8 @@ export function ReclassementProduitsButton({ societyId }: { societyId: string })
         description: (
           <span className="block space-y-2 text-sm">
             <span className="block">
-              {data.invoiceCount} facture(s) de l&apos;exercice {data.fiscalYear?.year} ont été
+              {data.invoiceCount} facture(s) de l&apos;exercice {data.fiscalYear?.year}, datée(s)
+              avant le 14/12/2026, ont été
               comptabilisées en 706100 alors que leur nature relève d&apos;un autre compte.
               Une écriture d&apos;opérations diverses datée du jour sera créée en brouillon,
               à faire valider par l&apos;expert-comptable :
@@ -77,6 +88,9 @@ export function ReclassementProduitsButton({ societyId }: { societyId: string })
               <span className="block text-muted-foreground">
                 Non reclassées : {skipped.join(", ")}.
               </span>
+            )}
+            {ambiguous && (
+              <span className="block text-warning">{ambiguous}.</span>
             )}
           </span>
         ),

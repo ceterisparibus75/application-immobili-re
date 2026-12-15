@@ -27,6 +27,8 @@ export type RevenueReclassificationPreview = {
   invoiceCount: number;
   skippedClosedCount: number;
   skippedOtherYearCount: number;
+  skippedAfterCutoffCount: number;
+  ambiguousInvoices: { invoiceId: string; invoiceNumber: string | null; labels: string[] }[];
 };
 
 export type RevenueReclassificationResult = {
@@ -74,6 +76,8 @@ export async function previewRevenueReclassification(
         invoiceCount: plan.invoiceCount,
         skippedClosedCount: plan.skippedClosedCount,
         skippedOtherYearCount: plan.skippedOtherYearCount,
+        skippedAfterCutoffCount: plan.skippedAfterCutoffCount,
+        ambiguousInvoices: plan.ambiguousInvoices,
       },
     };
   } catch (error) {
@@ -95,6 +99,10 @@ export async function createRevenueReclassification(
     const odDate = new Date();
 
     const outcome = await prisma.$transaction(async (tx) => {
+      // A140 (audit Codex du 15/12/2026) : verrou de la société, puis contrôle
+      // d'existence SOUS verrou. Deux exécutions simultanées sont sérialisées :
+      // la seconde voit l'écriture de la première et ne crée rien.
+      await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR UPDATE`;
       const existing = await tx.journalEntry.findFirst({
         where: { societyId, reference },
         select: { id: true },
