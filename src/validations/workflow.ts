@@ -1,15 +1,22 @@
+import { matchesSchedule, WORKFLOW_EVENTS } from "@/lib/workflow-schedule";
 import { z } from "zod";
 
 const triggerSchema = z.object({
   type: z.enum(["event", "schedule", "manual"]),
   config: z.record(z.unknown()),
+}).superRefine(({ type, config }, ctx) => {
+  if (type === "schedule" && matchesSchedule(config.cron, new Date()) === null) {
+    ctx.addIssue({ code: "custom", message: "Expression cron invalide (5 champs numériques UTC)" });
+  }
+  if (type === "event" && !WORKFLOW_EVENTS.some((e) => e.value === config.event)) {
+    ctx.addIssue({ code: "custom", message: "Événement non pris en charge" });
+  }
 });
 
 const stepSchema = z.object({
   id: z.string(),
   type: z.enum([
-    "send_email", "send_notification", "update_status", "create_task",
-    "delay", "condition", "webhook", "generate_pdf", "send_reminder",
+    "send_email", "send_notification", "condition", "webhook", "send_reminder",
   ]),
   config: z.record(z.unknown()),
   position: z.object({ x: z.number(), y: z.number() }).optional(),

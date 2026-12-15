@@ -196,6 +196,9 @@ export async function runWorkflow(
     });
 
     revalidatePath("/workflows");
+    if (hasFailed) {
+      return { success: false, error: stepResults.find((r) => r.status === "failed")?.error || "Échec du workflow" };
+    }
     return { success: true, data: { runId: run.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };

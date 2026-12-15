@@ -57,7 +57,7 @@ function makeMaintenance(overrides: Record<string, unknown> = {}) {
     scheduledAt: new Date("2025-03-10"),
     completedAt: new Date("2025-03-15"),
     createdAt: new Date("2025-03-01"),
-    building: { name: "Immeuble A" },
+    building: { id: "a", name: "Immeuble A" },
     ...overrides,
   };
 }
@@ -66,6 +66,16 @@ describe("generateSuiviTravaux", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     excelMocks.writeBuffer.mockResolvedValue(new Uint8Array([1, 2, 3]).buffer);
+  });
+
+  it("sépare les immeubles homonymes dans la synthèse", async () => {
+    prismaMock.maintenance.findMany.mockResolvedValue([
+      makeMaintenance({ cost: 100 }),
+      makeMaintenance({ cost: 350, building: { id: "b", name: "Immeuble A" } }),
+    ] as never);
+    await generateSuiviTravaux({ societyId: SOCIETY_ID, type: "SUIVI_TRAVAUX" });
+    expect(excelMocks.worksheet.addRow).toHaveBeenCalledWith(["Immeuble A", 100, 1]);
+    expect(excelMocks.worksheet.addRow).toHaveBeenCalledWith(["Immeuble A", 350, 1]);
   });
 
   it("génère un xlsx vide si aucune maintenance n'est trouvée", async () => {
@@ -123,7 +133,7 @@ describe("generateSuiviTravaux", () => {
         isPaid: false,
         scheduledAt: null,
         completedAt: null,
-        building: { name: "Immeuble B" },
+        building: { id: "b", name: "Immeuble B" },
       }),
     ] as never);
 
@@ -194,9 +204,9 @@ describe("generateSuiviTravaux", () => {
 
   it("ajoute la synthèse par immeuble avec totaux corrects", async () => {
     prismaMock.maintenance.findMany.mockResolvedValue([
-      makeMaintenance({ cost: 1000, building: { name: "Immeuble A" } }),
-      makeMaintenance({ id: "m2", cost: 500, building: { name: "Immeuble A" } }),
-      makeMaintenance({ id: "m3", cost: 300, building: { name: "Immeuble B" } }),
+      makeMaintenance({ cost: 1000, building: { id: "a", name: "Immeuble A" } }),
+      makeMaintenance({ id: "m2", cost: 500, building: { id: "a", name: "Immeuble A" } }),
+      makeMaintenance({ id: "m3", cost: 300, building: { id: "b", name: "Immeuble B" } }),
     ] as never);
 
     const result = await generateSuiviTravaux({

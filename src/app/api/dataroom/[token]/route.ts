@@ -39,7 +39,7 @@ export async function GET(
       documents: {
         // Documents supprimés (corbeille) et masqués exclus d'office.
         where: { accessLevel: { not: "HIDDEN" }, document: { deletedAt: null } },
-        orderBy: { sortOrder: "asc" },
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
         include: {
           document: {
             select: {
@@ -63,7 +63,7 @@ export async function GET(
     return NextResponse.json({ error: "Dataroom introuvable ou inactive" }, { status: 404 });
   }
 
-  if (dataroom.expiresAt && new Date(dataroom.expiresAt) < new Date()) {
+  if (dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date()) {
     return NextResponse.json({ error: "Cette dataroom a expiré" }, { status: 410 });
   }
 

@@ -685,7 +685,7 @@ function DataroomPickerDialog({ open, onOpenChange, document, societyId, dataroo
     const res = await addDocumentToDataroom(societyId, selected, document.id);
     setSaving(false);
     if (!res.success) { toast.error(res.error ?? "Erreur lors de l'ajout"); return; }
-    toast.success("Document ajouté à la dataroom");
+    toast.success(res.data?.added === 0 ? "Document déjà présent" : "Document ajouté à la dataroom");
     onOpenChange(false); onAdded();
   };
 

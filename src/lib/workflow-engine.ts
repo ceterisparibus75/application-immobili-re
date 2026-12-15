@@ -1,19 +1,3 @@
-/**
- * Moteur d'exécution des workflows.
- *
- * Chaque étape (step) est exécutée synchroniquement et son résultat stocké
- * dans WorkflowRun.stepResults. Les types d'étapes supportés :
- *   - send_notification  → crée une Notification in-app
- *   - send_email         → envoi via Resend (format texte simple)
- *   - webhook            → appel HTTP POST/GET externe
- *   - condition          → évalue une condition simple sur le contexte
- *   - delay              → enregistré comme "skipped" (exécution async non supportée ici)
- *   - update_status      → log seulement (la mutation cible est trop générique)
- *   - generate_pdf       → log seulement
- *   - create_task        → log seulement
- *   - send_reminder      → alias de send_notification
- */
-
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/email";
 import { assertUserMemberOfSociety } from "@/lib/society-ownership";
@@ -112,7 +96,8 @@ async function handleSendEmail(
 
   const emailQuotaError = await consumeEmailQuota(ctx.societyId);
   if (emailQuotaError) throw new Error(emailQuotaError);
-  await sendMail(to, subject, body);
+  const result = await sendMail(to, subject, body);
+  if (!result.success) throw new Error(result.error || "Envoi refusé");
   return { output: `Email envoyé à ${to}` };
 }
 
@@ -162,7 +147,13 @@ export async function executeWorkflowSteps(
 ): Promise<StepResult[]> {
   const results: StepResult[] = [];
 
+  if (!steps.length) return [{ stepId: "workflow", status: "failed", error: "Aucune étape configurée" }];
+  let stopReason: string | undefined;
   for (const step of steps) {
+    if (stopReason) {
+      results.push({ stepId: step.id, status: "skipped", output: stopReason });
+      continue;
+    }
     const start = Date.now();
     try {
       let output = "";
@@ -186,30 +177,12 @@ export async function executeWorkflowSteps(
         }
         case "condition": {
           const passed = handleCondition(step.config, ctx);
+          if (!passed) stopReason = "Condition précédente non satisfaite";
           output = `Condition ${passed ? "vraie" : "fausse"}`;
           break;
         }
-        case "delay":
-          // L'exécution synchrone ne peut pas réellement attendre
-          output = `Délai ignoré (exécution synchrone)`;
-          results.push({ stepId: step.id, status: "skipped", output, duration: 0 });
-          continue;
-        case "update_status":
-          output = `update_status non implémenté (cible: ${step.config.entity ?? "?"}/${step.config.value ?? "?"})`;
-          results.push({ stepId: step.id, status: "skipped", output, duration: 0 });
-          continue;
-        case "generate_pdf":
-          output = "generate_pdf non implémenté";
-          results.push({ stepId: step.id, status: "skipped", output, duration: 0 });
-          continue;
-        case "create_task":
-          output = "create_task non implémenté";
-          results.push({ stepId: step.id, status: "skipped", output, duration: 0 });
-          continue;
         default:
-          output = `Type d'étape inconnu : ${step.type}`;
-          results.push({ stepId: step.id, status: "skipped", output, duration: 0 });
-          continue;
+          throw new Error("Étape non prise en charge : " + step.type);
       }
 
       results.push({
@@ -219,6 +192,7 @@ export async function executeWorkflowSteps(
         duration: Date.now() - start,
       });
     } catch (err) {
+      stopReason = "Échec de l’étape précédente";
       results.push({
         stepId: step.id,
         status: "failed",
@@ -247,48 +221,55 @@ export async function triggerEventWorkflows(
 ): Promise<void> {
   try {
     const workflows = await prisma.workflow.findMany({
-      where: { societyId: ctx.societyId, isActive: true },
+      where: {
+        societyId: ctx.societyId, isActive: true,
+        trigger: { path: ["config", "event"], equals: event },
+      },
     });
 
     const matching = workflows.filter((wf) => {
       const trigger = wf.trigger as { type: string; config?: { event?: string } };
-      return trigger.type === "event" && trigger.config?.event === event;
+      return trigger?.type === "event" && trigger.config?.event === event;
     });
 
     if (matching.length === 0) return;
 
     for (const wf of matching) {
-      const run = await prisma.workflowRun.create({
-        data: {
-          workflowId: wf.id,
-          triggeredBy: ctx.triggeredBy ?? "system",
-          status: "RUNNING",
-        },
-      });
-
-      const steps = (wf.steps as WorkflowStep[]) ?? [];
-      const fullCtx: WorkflowContext = { ...ctx, event };
-      const stepResults = await executeWorkflowSteps(steps, fullCtx);
-
-      const hasFailed = stepResults.some((r) => r.status === "failed");
-
-      await Promise.all([
-        prisma.workflowRun.update({
-          where: { id: run.id },
+      try {
+        const run = await prisma.workflowRun.create({
           data: {
-            status: hasFailed ? "FAILED" : "COMPLETED",
-            completedAt: new Date(),
-            stepResults: stepResults as never,
-            ...(hasFailed
-              ? { error: stepResults.find((r) => r.status === "failed")?.error }
-              : {}),
+            workflowId: wf.id,
+            triggeredBy: ctx.triggeredBy ?? "system",
+            status: "RUNNING",
           },
-        }),
-        prisma.workflow.update({
-          where: { id: wf.id },
-          data: { lastRunAt: new Date(), runCount: { increment: 1 } },
-        }),
-      ]);
+        });
+
+        const steps = (wf.steps as WorkflowStep[]) ?? [];
+        const fullCtx: WorkflowContext = { ...ctx, event };
+        const stepResults = await executeWorkflowSteps(steps, fullCtx);
+
+        const hasFailed = stepResults.some((r) => r.status === "failed");
+
+        await Promise.all([
+          prisma.workflowRun.update({
+            where: { id: run.id },
+            data: {
+              status: hasFailed ? "FAILED" : "COMPLETED",
+              completedAt: new Date(),
+              stepResults: stepResults as never,
+              ...(hasFailed
+                ? { error: stepResults.find((r) => r.status === "failed")?.error }
+                : {}),
+            },
+          }),
+          prisma.workflow.update({
+            where: { id: wf.id },
+            data: { lastRunAt: new Date(), runCount: { increment: 1 } },
+          }),
+        ]);
+      } catch (error) {
+        console.error("[workflow event]", wf.id, error);
+      }
     }
   } catch (err) {
     console.error("[triggerEventWorkflows]", event, err);

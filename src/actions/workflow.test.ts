@@ -114,7 +114,7 @@ describe("updateWorkflow", () => {
 
     const result = await updateWorkflow(SOCIETY_ID, {
       id: WORKFLOW_ID,
-      trigger: { type: "schedule" as const, config: {} },
+      trigger: { type: "schedule" as const, config: { cron: "0 8 * * 1" } },
       steps: [validStep],
     });
     expect(result.success).toBe(true);
@@ -268,7 +268,7 @@ describe("runWorkflow", () => {
     ]);
 
     const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
-    expect(result.success).toBe(true);
+    expect(result).toEqual({ success: false, error: "Erreur réseau" });
     expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) })
     );

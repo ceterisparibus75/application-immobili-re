@@ -398,7 +398,7 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                   <Link href={"/dataroom/" + dr.id} className="flex-1 min-w-0">
                     <CardTitle className="text-base truncate hover:text-primary transition-colors">{dr.name}</CardTitle>
                   </Link>
-                  <DataroomStatusBadge status={dr.status} />
+                  <DataroomStatusBadge status={dr.status === "ACTIF" && dr.expiresAt && new Date(dr.expiresAt) <= new Date() ? "EXPIRE" : dr.status} />
                 </div>
                 {dr.description && (
                   <CardDescription className="line-clamp-2 text-xs">{dr.description}</CardDescription>

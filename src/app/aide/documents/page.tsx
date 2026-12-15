@@ -84,6 +84,7 @@ export default function DocumentsPage() {
         <p>
           La salle de données (module <strong>Dataroom</strong>) est un espace de partage sécurisé destiné à vos partenaires externes : banques, notaires, acquéreurs potentiels, experts-comptables.
         </p>
+        <p>Seules les datarooms actives et non expirées sont proposées depuis la liste des documents. Si le partage a expiré, modifiez sa date avant activation. Un ajout groupé ne signale au destinataire que les nouvelles pièces. Ajouter à nouveau la même pièce ne déclenche aucun email.</p>
         <HelpStep number={1} title="Créez un lien de partage">
           <p>Depuis les documents d'un immeuble ou d'une société, sélectionnez les documents à partager et cliquez sur <strong>Créer un lien Dataroom</strong>.</p>
         </HelpStep>

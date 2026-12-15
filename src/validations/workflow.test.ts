@@ -51,7 +51,7 @@ describe("createWorkflowSchema", () => {
     for (const type of ["event", "schedule", "manual"] as const) {
       const result = createWorkflowSchema.safeParse({
         ...validWorkflow,
-        trigger: { type, config: {} },
+        trigger: { type, config: { event: "invoice.overdue", cron: "0 8 * * 1" } },
       });
       expect(result.success).toBe(true);
     }
@@ -75,8 +75,7 @@ describe("createWorkflowSchema", () => {
 
   it("accepte tous les types de step valides", () => {
     const stepTypes = [
-      "send_email", "send_notification", "update_status", "create_task",
-      "delay", "condition", "webhook", "generate_pdf", "send_reminder",
+      "send_email", "send_notification", "condition", "webhook", "send_reminder",
     ] as const;
     for (const type of stepTypes) {
       const result = createWorkflowSchema.safeParse({

@@ -71,7 +71,7 @@ export default async function WorkflowsPage() {
       runs: {
         orderBy: { createdAt: "desc" },
         take: 3,
-        select: { id: true, status: true, createdAt: true, completedAt: true },
+        select: { id: true, status: true, createdAt: true, completedAt: true, error: true, stepResults: true },
       },
     },
     orderBy: [{ isActive: "desc" }, { updatedAt: "desc" }],
@@ -143,6 +143,8 @@ export default async function WorkflowsPage() {
                     </div>
                     <span className="text-muted-foreground">Déclencheur :</span>
                     <span className="font-medium">{triggerConfig.label}</span>
+                    {trigger.type === "schedule" && <code>{String(trigger.config?.cron ?? "")} UTC</code>}
+                    {trigger.type === "event" && <code>{String(trigger.config?.event ?? "")}</code>}
                   </div>
 
                   {/* Steps flow */}
@@ -187,6 +189,10 @@ export default async function WorkflowsPage() {
                           <Badge variant={run.status === "COMPLETED" ? "success" : run.status === "FAILED" ? "destructive" : "outline"} className="text-xs">
                             {run.status === "COMPLETED" ? "OK" : run.status === "FAILED" ? "Erreur" : "En cours"}
                           </Badge>
+                          {run.error && <span className="text-danger break-all">{run.error}</span>}
+                          {Array.isArray(run.stepResults) && run.stepResults.some(step =>
+                            step && typeof step === "object" && "status" in step && step.status === "skipped"
+                          ) && <span>Étapes ignorées</span>}
                         </div>
                       ))}
                     </div>

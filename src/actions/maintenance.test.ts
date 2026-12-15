@@ -110,7 +110,7 @@ describe("maintenance actions", () => {
       data: {
         title: "Réparation finalisée",
         completedAt: new Date("2026-05-04"),
-        scheduledAt: null,
+        scheduledAt: undefined,
       },
     });
     expect(deleteResult).toEqual({ success: true });
@@ -233,7 +233,7 @@ describe("maintenance actions", () => {
     const result = await updateMaintenance(SOCIETY_ID, {
       id: MAINTENANCE_ID,
       scheduledAt: "2026-06-01",
-      // completedAt absent → null
+      // completedAt absent → date conservée
     });
 
     expect(result).toEqual({ success: true });
@@ -241,7 +241,7 @@ describe("maintenance actions", () => {
       where: { id: MAINTENANCE_ID },
       data: expect.objectContaining({
         scheduledAt: new Date("2026-06-01"),
-        completedAt: null,
+        completedAt: undefined,
       }),
     });
   });

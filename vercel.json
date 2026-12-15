@@ -30,7 +30,7 @@
     },
     {
       "path": "/api/cron/run-workflows",
-      "schedule": "0 2 * * *"
+      "schedule": "* * * * *"
     },
     {
       "path": "/api/cron/send-reports",

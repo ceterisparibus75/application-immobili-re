@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -41,7 +42,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
     where: { id: dataroomId, societyId },
     include: {
       documents: {
-        orderBy: { sortOrder: "asc" },
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
         include: {
           document: {
             select: {
@@ -191,6 +192,15 @@ export async function updateDataroom(
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
 
+    if (parsed.data.qna !== undefined) {
+      return { success: false, error: "Utilisez les actions dédiées aux questions et réponses." };
+    }
+    const expiry = parsed.data.expiresAt === undefined ? dr.expiresAt
+      : parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
+    if (parsed.data.status === "ACTIF" && expiry && expiry <= new Date()) {
+      return { success: false, error: "Modifiez la date d’expiration avant activation." };
+    }
+
     // Handle password: empty string = remove password, non-empty = set new hash, undefined = don't change
     let passwordHashUpdate: { password: string | null } | undefined;
     if (parsed.data.password !== undefined) {
@@ -200,7 +210,12 @@ export async function updateDataroom(
     }
 
     await prisma.dataroom.update({
-      where: { id: dataroomId },
+      where: {
+        id: dataroomId, societyId,
+        ...(parsed.data.status === "ACTIF" && parsed.data.expiresAt === undefined
+          ? { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }
+          : {}),
+      },
       data: {
         ...(parsed.data.name !== undefined && { name: parsed.data.name }),
         ...(parsed.data.description !== undefined && { description: parsed.data.description }),
@@ -217,7 +232,6 @@ export async function updateDataroom(
         ...(parsed.data.groups !== undefined && { groups: parsed.data.groups as Prisma.InputJsonValue }),
         ...(parsed.data.checklist !== undefined && { checklist: parsed.data.checklist as Prisma.InputJsonValue }),
         ...(parsed.data.qnaEnabled !== undefined && { qnaEnabled: parsed.data.qnaEnabled }),
-        ...(parsed.data.qna !== undefined && { qna: parsed.data.qna as Prisma.InputJsonValue }),
         ...(parsed.data.branding !== undefined && { branding: parsed.data.branding as Prisma.InputJsonValue }),
         ...(parsed.data.reportSettings !== undefined && { reportSettings: parsed.data.reportSettings as Prisma.InputJsonValue }),
         ...(passwordHashUpdate !== undefined && passwordHashUpdate),
@@ -280,77 +294,25 @@ export async function deleteDataroom(societyId: string, dataroomId: string): Pro
   }
 }
 
+// Verrou commun aux mutations dépendant d'une lecture préalable.
+// Les autres datarooms restent disponibles pendant la transaction.
+async function lockRoom(tx: Prisma.TransactionClient, societyId: string, dataroomId: string) {
+  await tx.$queryRaw`SELECT id FROM "Dataroom"
+    WHERE id = ${dataroomId} AND "societyId" = ${societyId} FOR UPDATE`;
+  return tx.dataroom.findFirst({
+    where: { id: dataroomId, societyId },
+    include: { society: { select: { name: true } } },
+  });
+}
+
 export async function addDocumentToDataroom(
   societyId: string,
   dataroomId: string,
   documentId: string
-): Promise<ActionResult> {
-  try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-
-    const [dr, doc, sharedBy] = await Promise.all([
-      prisma.dataroom.findFirst({
-        where: { id: dataroomId, societyId },
-        include: { society: { select: { name: true } } },
-      }),
-      prisma.document.findFirst({ where: { id: documentId, societyId } }),
-      prisma.user.findUnique({
-        where: { id: context.userId },
-        select: { name: true, email: true },
-      }),
-    ]);
-    if (!dr) return { success: false, error: "Dataroom introuvable" };
-    if (!doc) return { success: false, error: "Document introuvable" };
-
-    const count = await prisma.dataroomDocument.count({ where: { dataroomId } });
-
-    await prisma.dataroomDocument.upsert({
-      where: { dataroomId_documentId: { dataroomId, documentId } },
-      create: { dataroomId, documentId, sortOrder: count },
-      update: {},
-    });
-
-    // Envoyer notification au destinataire externe si configuré
-    if (dr.recipientEmail && dr.shareToken && !(await consumeEmailQuota(societyId))) {
-      const newCount = await prisma.dataroomDocument.count({ where: { dataroomId } });
-      const appUrl = env.AUTH_URL ?? "https://app.example.com";
-      void sendDataroomDocumentAddedEmail({
-        to: dr.recipientEmail,
-        recipientName: dr.recipientName ?? null,
-        dataroomName: dr.name,
-        documentName: doc.fileName,
-        documentCount: newCount,
-        dataroomUrl: `${appUrl}/dataroom/share/${dr.shareToken}`,
-        societyName: dr.society.name,
-        sharedByName: sharedBy?.name ?? null,
-        sharedByEmail: sharedBy?.email ?? null,
-      }).catch((err) => console.error("[addDocumentToDataroom] email failed:", err));
-    }
-
-
-
-
-
-
-
-
-
-
-    revalidatePath(`/dataroom/${dataroomId}`);
-    return { success: true };
-  } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[addDocumentToDataroom]", error);
-    return { success: false, error: "Erreur lors de l'ajout" };
-  }
+) {
+  return addDocumentsToDataroom(societyId, dataroomId, [documentId]);
 }
 
-/**
- * Ajout groupé (sélection de la liste des documents) : un seul appel au lieu d'un
- * par document, contrôle que chaque document appartient à la société, un seul
- * courriel au destinataire externe.
- */
 export async function addDocumentsToDataroom(
   societyId: string,
   dataroomId: string,
@@ -359,59 +321,67 @@ export async function addDocumentsToDataroom(
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const ids = [...new Set(documentIds.filter((id) => typeof id === "string" && id.length > 0))];
-    if (ids.length === 0) return { success: false, error: "Aucun document sélectionné" };
+    if (!ids.length) return { success: false, error: "Aucun document sélectionné" };
     if (ids.length > 500) return { success: false, error: "500 documents au plus par ajout" };
 
-    const [dr, docs, sharedBy] = await Promise.all([
-      prisma.dataroom.findFirst({
-        where: { id: dataroomId, societyId },
-        include: { society: { select: { name: true } } },
-      }),
-      prisma.document.findMany({
-        where: { id: { in: ids }, societyId },
+    const result = await prisma.$transaction(async (tx) => {
+      const room = await lockRoom(tx, societyId, dataroomId);
+      if (!room) return { error: "Dataroom introuvable" };
+      if (room.expiresAt && room.expiresAt <= new Date()) {
+        return { error: "Modifiez la date d’expiration avant d’ajouter des documents." };
+      }
+      const docs = await tx.document.findMany({
+        where: { id: { in: ids }, societyId, deletedAt: null },
         select: { id: true, fileName: true },
-      }),
-      prisma.user.findUnique({
-        where: { id: context.userId },
-        select: { name: true, email: true },
-      }),
-    ]);
-    if (!dr) return { success: false, error: "Dataroom introuvable" };
-    if (docs.length !== ids.length) return { success: false, error: "Document introuvable" };
+      });
+      if (docs.length !== ids.length) return { error: "Document introuvable" };
 
-    const count = await prisma.dataroomDocument.count({ where: { dataroomId } });
-    const byId = new Map(docs.map((d) => [d.id, d]));
-    const ordered = ids.map((id) => byId.get(id)!);
-    const created = await prisma.dataroomDocument.createMany({
-      data: ordered.map((d, i) => ({ dataroomId, documentId: d.id, sortOrder: count + i })),
-      skipDuplicates: true,
+      const last = await tx.dataroomDocument.findFirst({
+        where: { dataroomId }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true },
+      });
+      const first = (last?.sortOrder ?? -1) + 1;
+      const inserted = await tx.dataroomDocument.createManyAndReturn({
+        data: ids.map((documentId, i) => ({ dataroomId, documentId, sortOrder: first + i })),
+        skipDuplicates: true,
+        select: { documentId: true, sortOrder: true },
+      });
+      const byId = new Map(docs.map((d) => [d.id, d.fileName]));
+      const names = inserted.sort((a, b) => a.sortOrder - b.sortOrder).map(d => byId.get(d.documentId)!);
+      const count = await tx.dataroomDocument.count({ where: { dataroomId } });
+      return { room, names, count };
     });
+    if (!result.room) return { success: false, error: result.error };
 
-    if (created.count > 0 && dr.recipientEmail && dr.shareToken && !(await consumeEmailQuota(societyId))) {
-      const newCount = await prisma.dataroomDocument.count({ where: { dataroomId } });
-      const appUrl = env.AUTH_URL ?? "https://app.example.com";
-      const documentName =
-        ordered.length <= 3
-          ? ordered.map((d) => d.fileName).join(", ")
-          : `${ordered.length} documents`;
-      void sendDataroomDocumentAddedEmail({
-        to: dr.recipientEmail,
-        recipientName: dr.recipientName ?? null,
-        dataroomName: dr.name,
-        documentName,
-        documentCount: newCount,
-        dataroomUrl: `${appUrl}/dataroom/share/${dr.shareToken}`,
-        societyName: dr.society.name,
-        sharedByName: sharedBy?.name ?? null,
-        sharedByEmail: sharedBy?.email ?? null,
-      }).catch((err) => console.error("[addDocumentsToDataroom] email failed:", err));
+    const { room, names, count } = result;
+    if (names.length && room.status === "ACTIF" && room.recipientEmail && room.shareToken &&
+        (!room.expiresAt || room.expiresAt > new Date())) {
+      try {
+        if (!(await consumeEmailQuota(societyId))) {
+          const user = await prisma.user.findUnique({
+            where: { id: context.userId }, select: { name: true, email: true },
+          });
+          const delivery = await sendDataroomDocumentAddedEmail({
+            to: room.recipientEmail,
+            recipientName: room.recipientName,
+            dataroomName: room.name,
+            documentName: names.length <= 3 ? names.join(", ") : `${names.length} documents`,
+            documentCount: count,
+            dataroomUrl: `${env.AUTH_URL}/dataroom/share/${room.shareToken}`,
+            societyName: room.society.name,
+            sharedByName: user?.name ?? null,
+            sharedByEmail: user?.email ?? null,
+          });
+          if (!delivery.success) console.error("[dataroom] notification refusée", delivery.error);
+        }
+      } catch (error) {
+        console.error("[dataroom] notification impossible", error);
+      }
     }
-
     revalidatePath(`/dataroom/${dataroomId}`);
-    return { success: true, data: { added: created.count } };
+    return { success: true, data: { added: names.length } };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof UnauthenticatedActionError || error instanceof ForbiddenError)
+      return { success: false, error: error.message };
     console.error("[addDocumentsToDataroom]", error);
     return { success: false, error: "Erreur lors de l'ajout" };
   }
@@ -511,29 +481,32 @@ export async function addDataroomQuestion(
 ): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-    const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId }, select: { qna: true } });
-    if (!dr) return { success: false, error: "Dataroom introuvable" };
-
     const question = input.question.trim();
     if (question.length < 3) return { success: false, error: "Question trop courte" };
 
-    const qna = readQna(dr.qna);
-    const next: DataroomQuestion[] = [
-      {
-        id: `q_${Date.now()}`,
-        category: input.category?.trim() || "Général",
-        question,
-        askedBy: input.askedBy?.trim() || "Interne",
-        askedAt: new Date().toISOString(),
-        status: "OUVERTE",
-      },
-      ...qna,
-    ];
+    const error = await prisma.$transaction(async (tx) => {
+      const dr = await lockRoom(tx, societyId, dataroomId);
+      if (!dr) return "Dataroom introuvable";
+      const qna = readQna(dr.qna);
+      const next: DataroomQuestion[] = [
+        {
+          id: `q_${randomUUID()}`,
+          category: input.category?.trim() || "Général",
+          question,
+          askedBy: input.askedBy?.trim() || "Interne",
+          askedAt: new Date().toISOString(),
+          status: "OUVERTE",
+        },
+        ...qna,
+      ];
 
-    await prisma.dataroom.update({
-      where: { id: dataroomId },
-      data: { qnaEnabled: true, qna: next as Prisma.InputJsonValue },
+      await tx.dataroom.update({
+        where: { id: dataroomId },
+        data: { qnaEnabled: true, qna: next as Prisma.InputJsonValue },
+      });
+      return null;
     });
+    if (error) return { success: false, error };
 
     await createAuditLog({
       societyId,
@@ -562,30 +535,34 @@ export async function answerDataroomQuestion(
 ): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-    const [dr, user] = await Promise.all([
-      prisma.dataroom.findFirst({ where: { id: dataroomId, societyId }, select: { qna: true } }),
-      prisma.user.findUnique({ where: { id: context.userId }, select: { name: true, email: true } }),
-    ]);
-    if (!dr) return { success: false, error: "Dataroom introuvable" };
-
+    const user = await prisma.user.findUnique({
+      where: { id: context.userId }, select: { name: true, email: true },
+    });
     const cleanAnswer = answer.trim();
     if (cleanAnswer.length < 2) return { success: false, error: "Réponse trop courte" };
 
-    const qna = readQna(dr.qna);
-    const next = qna.map((item) => item.id === questionId
-      ? {
-        ...item,
-        status: "REPONDUE" as const,
-        answer: cleanAnswer,
-        answeredBy: user?.name ?? user?.email ?? "Utilisateur",
-        answeredAt: new Date().toISOString(),
-      }
-      : item);
+    const error = await prisma.$transaction(async (tx) => {
+      const dr = await lockRoom(tx, societyId, dataroomId);
+      if (!dr) return "Dataroom introuvable";
+      const qna = readQna(dr.qna);
+      if (!qna.some(item => item.id === questionId)) return "Question introuvable";
+      const next = qna.map((item) => item.id === questionId
+        ? {
+          ...item,
+          status: "REPONDUE" as const,
+          answer: cleanAnswer,
+          answeredBy: user?.name ?? user?.email ?? "Utilisateur",
+          answeredAt: new Date().toISOString(),
+        }
+        : item);
 
-    await prisma.dataroom.update({
-      where: { id: dataroomId },
-      data: { qna: next as Prisma.InputJsonValue },
+      await tx.dataroom.update({
+        where: { id: dataroomId },
+        data: { qna: next as Prisma.InputJsonValue },
+      });
+      return null;
     });
+    if (error) return { success: false, error };
 
     await createAuditLog({
       societyId,
@@ -614,7 +591,7 @@ export async function getDataroomsForDocument(societyId: string) {
   if (!context) return [];
 
   return prisma.dataroom.findMany({
-    where: { societyId, status: "ACTIF" },
+    where: { societyId, status: "ACTIF", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
     select: { id: true, name: true, status: true },
     orderBy: { name: "asc" },
   });
@@ -630,8 +607,12 @@ export async function activateDataroom(
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
 
+    if (dr.expiresAt && dr.expiresAt <= new Date()) {
+      return { success: false, error: "Modifiez la date d’expiration avant activation." };
+    }
+
     await prisma.dataroom.update({
-      where: { id: dataroomId },
+      where: { id: dataroomId, societyId, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       data: { status: "ACTIF" },
     });
 
@@ -699,30 +680,35 @@ export async function reorderDocument(
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
-    if (!dr) return { success: false, error: "Dataroom introuvable" };
+    const error = await prisma.$transaction(async (tx) => {
+      const room = await lockRoom(tx, societyId, dataroomId);
+      if (!room) return "Dataroom introuvable";
+      const docs = await tx.dataroomDocument.findMany({
+        where: { dataroomId },
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+        select: { id: true, documentId: true, sortOrder: true },
+      });
+      const idx = docs.findIndex(d => d.documentId === documentId);
+      if (idx < 0) return "Document introuvable";
+      const target = idx + (direction === "up" ? -1 : 1);
+      if (target < 0 || target >= docs.length) return null;
 
-    const docs = await prisma.dataroomDocument.findMany({
-      where: { dataroomId },
-      orderBy: { sortOrder: "asc" },
+      // Conserver les trous et corriger les anciennes égalités au passage.
+      const positions: number[] = [];
+      for (const doc of docs) {
+        positions.push(Math.max(doc.sortOrder, (positions.at(-1) ?? -1) + 1));
+      }
+      [docs[idx], docs[target]] = [docs[target], docs[idx]];
+      for (const [i, doc] of docs.entries()) {
+        if (doc.sortOrder !== positions[i]) {
+          await tx.dataroomDocument.update({
+            where: { id: doc.id }, data: { sortOrder: positions[i] },
+          });
+        }
+      }
+      return null;
     });
-
-    const idx = docs.findIndex((d) => d.documentId === documentId);
-    if (idx < 0) return { success: false, error: "Document introuvable" };
-
-    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= docs.length) return { success: true };
-
-    await prisma.$transaction([
-      prisma.dataroomDocument.update({
-        where: { id: docs[idx].id },
-        data: { sortOrder: docs[targetIdx].sortOrder },
-      }),
-      prisma.dataroomDocument.update({
-        where: { id: docs[targetIdx].id },
-        data: { sortOrder: docs[idx].sortOrder },
-      }),
-    ]);
+    if (error) return { success: false, error };
 
     revalidatePath(`/dataroom/${dataroomId}`);
     return { success: true };
@@ -756,7 +742,7 @@ export async function getDataroomMeta(token: string) {
   });
 
   if (!dataroom || dataroom.status !== "ACTIF") return null;
-  if (dataroom.expiresAt && new Date(dataroom.expiresAt) < new Date()) return null;
+  if (dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date()) return null;
 
   return {
     name: dataroom.name,
