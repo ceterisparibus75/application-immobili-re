@@ -8,8 +8,14 @@ import type { ActionResult } from "./society";
 import { generateLetterSchema, saveCustomTemplateSchema } from "@/validations/letter-template";
 import { BUILTIN_TEMPLATES, interpolateTemplate } from "@/lib/letter-templates";
 import { generateLetterPdf } from "@/lib/letter-pdf";
-import { getTenantDisplayName, getTenantMailingAddress } from "@/lib/tenant-format";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { getTenantDisplayName } from "@/lib/tenant-format";
+import { loadLetterRecipientData } from "@/lib/letter-recipient-data";
+import {
+  buildRecipientValues,
+  missingRecipientFieldsMessage,
+  type AutoFillData,
+  type LetterVariableLike,
+} from "@/lib/letter-recipient-values";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -25,6 +31,15 @@ interface TenantForLetter {
   leaseId?: string;
   societyId?: string;
   societyName?: string;
+  /** Lot et immeuble du bail (distingue plusieurs baux d'un même locataire). */
+  leaseLabel?: string;
+}
+
+type LeaseLabelSource = { lot?: { number?: string | null; building?: { name?: string | null } | null } | null };
+
+function leaseLabel(lease: LeaseLabelSource): string | undefined {
+  const parts = [lease.lot?.building?.name, lease.lot?.number ? `lot ${lease.lot.number}` : null].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
 export async function getTenantsWithLease(
@@ -74,7 +89,8 @@ export interface BuildingForLetter {
   id: string;
   name: string;
   city: string;
-  tenants: { id: string; name: string; leaseId: string }[];
+  /** Une entrée par bail en cours (A188) : la liste affichée est exactement celle de l'envoi. */
+  tenants: { id: string; name: string; leaseId: string; leaseLabel?: string }[];
 }
 
 export async function getBuildingsWithTenants(
@@ -89,13 +105,14 @@ export async function getBuildingsWithTenants(
         id: true, name: true, city: true,
         lots: {
           select: {
+            number: true,
             leases: {
               where: { status: "EN_COURS", deletedAt: null, isThirdPartyManaged: false },
               select: {
                 id: true,
                 tenant: { select: { id: true, firstName: true, lastName: true, companyName: true, entityType: true } },
               },
-              take: 1,
+              orderBy: { startDate: "desc" },
             },
           },
         },
@@ -110,14 +127,14 @@ export async function getBuildingsWithTenants(
           id: b.id,
           name: b.name,
           city: b.city,
-          tenants: b.lots
-            .filter((l) => l.leases.length > 0)
-            .map((l) => {
-              const lease = l.leases[0];
-              const t = lease.tenant;
-              const name = getTenantDisplayName(t);
-              return { id: t.id, name, leaseId: lease.id };
-            }),
+          tenants: b.lots.flatMap((lot) =>
+            lot.leases.map((lease) => ({
+              id: lease.tenant.id,
+              name: getTenantDisplayName(lease.tenant),
+              leaseId: lease.id,
+              leaseLabel: lot.number ? `lot ${lot.number}` : undefined,
+            }))
+          ),
         }))
         .filter((b) => b.tenants.length > 0),
     };
@@ -175,10 +192,10 @@ export async function getOwnerTenantsWithLease(
             companyName: true,
             firstName: true,
             lastName: true,
+            // A188 : tous les baux en cours, une entrée par bail — l'envoi reçoit ces identifiants.
             leases: {
               where: { status: "EN_COURS", deletedAt: null, isThirdPartyManaged: false },
-              select: { id: true },
-              take: 1,
+              select: { id: true, lot: { select: { number: true, building: { select: { name: true } } } } },
               orderBy: { startDate: "desc" },
             },
           },
@@ -191,17 +208,18 @@ export async function getOwnerTenantsWithLease(
     return {
       success: true,
       data: societies.flatMap((society) =>
-        society.tenants
-          .filter((tenant) => tenant.leases[0])
-          .map((tenant) => ({
+        society.tenants.flatMap((tenant) =>
+          tenant.leases.map((lease) => ({
             id: tenant.id,
             name: getTenantDisplayName(tenant),
             firstName: tenant.firstName ?? "",
             lastName: tenant.lastName ?? "",
-            leaseId: tenant.leases[0]?.id,
+            leaseId: lease.id,
+            leaseLabel: leaseLabel(lease),
             societyId: society.id,
             societyName: society.name,
           }))
+        )
       ),
     };
   } catch (error) {
@@ -260,37 +278,10 @@ export async function getLetterTemplates(
 
 // ── Auto-remplissage des variables depuis les données ───────────
 
-const DESTINATION_LABELS: Record<string, string> = {
-  HABITATION: "logement",
-  BUREAU: "bureau",
-  COMMERCE: "local commercial",
-  ACTIVITE: "local d'activité",
-  ENTREPOT: "entrepôt",
-  INDUSTRIEL: "local industriel",
-  PROFESSIONNEL: "local professionnel",
-  MIXTE: "locaux mixtes",
-  PARKING: "parking/garage",
-  TERRAIN: "terrain",
-  AGRICOLE: "exploitation agricole",
-  HOTELLERIE: "local hôtelier",
-  EQUIPEMENT: "local d'équipement",
-  AUTRE: "bien immobilier",
-};
-
-export interface AutoFillData {
-  societyName: string;
-  societyAddress: string;
-  societySiret: string;
-  tenantName?: string;
-  tenantAddress?: string;
-  lotAddress?: string;
-  leaseStart?: string;
-  leaseEnd?: string;
-  rentAmount?: string;
-  chargesAmount?: string;
-  destinationBien?: string;
-}
-
+/**
+ * Données d'un destinataire pour le formulaire (A187) : lues en base pour CE locataire et CE bail
+ * (`loadLetterRecipientData`). Un champ absent reste vide : le formulaire le signale.
+ */
 export async function getAutoFillData(
   societyId: string,
   tenantId?: string,
@@ -299,91 +290,9 @@ export async function getAutoFillData(
   try {
     await requireSocietyActionContext(societyId, "LECTURE");
 
-    const society = await prisma.society.findUnique({
-      where: { id: societyId },
-      select: { name: true, addressLine1: true, addressLine2: true, city: true, postalCode: true, siret: true },
-    });
-
-    if (!society) return { success: false, error: "Société introuvable" };
-
-    const data: AutoFillData = {
-      societyName: society.name,
-      societyAddress: [society.addressLine1, society.addressLine2, [society.postalCode, society.city].filter(Boolean).join(" ")].filter(Boolean).join("\n"),
-      societySiret: society.siret ?? "",
-    };
-
-    // Si un bail est spécifié, récupérer les infos du locataire et du lot
-    if (leaseId) {
-      const lease = await prisma.lease.findFirst({
-        where: { id: leaseId, societyId },
-        select: {
-          startDate: true, endDate: true, currentRentHT: true, destination: true,
-          tenant: {
-            select: {
-              entityType: true,
-              companyName: true,
-              companyAddress: true,
-              firstName: true,
-              lastName: true,
-              email: true,
-              personalAddress: true,
-            },
-          },
-          lot: { select: { building: { select: { addressLine1: true, city: true, postalCode: true } } } },
-          chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true } },
-        },
-      });
-
-      if (lease) {
-        data.tenantName = getTenantDisplayName(lease.tenant, "");
-        data.tenantAddress = getTenantMailingAddress(lease.tenant);
-        data.lotAddress = [lease.lot.building.addressLine1, [lease.lot.building.postalCode, lease.lot.building.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-        data.leaseStart = formatDate(lease.startDate);
-        data.leaseEnd = lease.endDate ? formatDate(lease.endDate) : "";
-        data.rentAmount = formatCurrency(lease.currentRentHT);
-        const totalCharges = lease.chargeProvisions.reduce((sum, cp) => sum + cp.monthlyAmount, 0);
-        data.chargesAmount = formatCurrency(totalCharges);
-        if (lease.destination) data.destinationBien = DESTINATION_LABELS[lease.destination] ?? "logement";
-      }
-    } else if (tenantId) {
-      const tenant = await prisma.tenant.findFirst({
-        where: { id: tenantId, societyId, deletedAt: null },
-        select: {
-          entityType: true,
-          companyName: true,
-          companyAddress: true,
-          firstName: true,
-          lastName: true,
-          personalAddress: true,
-        },
-      });
-      if (tenant) {
-        data.tenantName = getTenantDisplayName(tenant, "");
-        data.tenantAddress = getTenantMailingAddress(tenant);
-      }
-
-      // Chercher le bail actif du locataire
-      const activeLease = await prisma.lease.findFirst({
-        where: { tenantId, societyId, status: "EN_COURS", deletedAt: null },
-        select: {
-          startDate: true, endDate: true, currentRentHT: true, destination: true,
-          lot: { select: { building: { select: { addressLine1: true, city: true, postalCode: true } } } },
-          chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true } },
-        },
-        orderBy: { startDate: "desc" },
-      });
-      if (activeLease) {
-        data.lotAddress = [activeLease.lot.building.addressLine1, [activeLease.lot.building.postalCode, activeLease.lot.building.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-        data.leaseStart = formatDate(activeLease.startDate);
-        data.leaseEnd = activeLease.endDate ? formatDate(activeLease.endDate) : "";
-        data.rentAmount = formatCurrency(activeLease.currentRentHT);
-        const totalCharges = activeLease.chargeProvisions.reduce((sum, cp) => sum + cp.monthlyAmount, 0);
-        data.chargesAmount = formatCurrency(totalCharges);
-        if (activeLease.destination) data.destinationBien = DESTINATION_LABELS[activeLease.destination] ?? "logement";
-      }
-    }
-
-    return { success: true, data };
+    const lookup = await loadLetterRecipientData(societyId, { tenantId, leaseId });
+    if (!lookup.ok) return { success: false, error: lookup.error };
+    return { success: true, data: lookup.data };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -408,12 +317,14 @@ export async function generateLetter(
     // Trouver le modèle (builtin ou custom)
     let subject: string;
     let bodyHtml: string;
+    let templateVariables: LetterVariableLike[];
     const templateId = parsed.data.templateId;
 
     const builtin = BUILTIN_TEMPLATES.find((t) => t.id === templateId);
     if (builtin) {
       subject = builtin.subject;
       bodyHtml = builtin.bodyHtml;
+      templateVariables = builtin.variables;
     } else {
       // Modèle personnalisé
       const custom = await prisma.letterTemplate.findFirst({
@@ -422,10 +333,26 @@ export async function generateLetter(
       if (!custom) return { success: false, error: "Modèle introuvable" };
       subject = custom.subject;
       bodyHtml = custom.bodyHtml;
+      templateVariables = (custom.variables ?? []).map((key) => ({ key }));
+    }
+
+    // A187 : destinataire désigné → ses champs viennent de la base, jamais du formulaire.
+    let values = parsed.data.values;
+    if (parsed.data.tenantId || parsed.data.leaseId) {
+      const lookup = await loadLetterRecipientData(societyId, {
+        tenantId: parsed.data.tenantId,
+        leaseId: parsed.data.leaseId,
+      });
+      if (!lookup.ok) return { success: false, error: lookup.error };
+      const built = buildRecipientValues(values, templateVariables, lookup.data, { bodyHtml });
+      if (built.missing.length > 0) {
+        return { success: false, error: `Courrier non généré : ${missingRecipientFieldsMessage(built.missing)}` };
+      }
+      values = built.values;
     }
 
     // Interpoler les variables
-    const interpolated = interpolateTemplate(bodyHtml, parsed.data.values);
+    const interpolated = interpolateTemplate(bodyHtml, values);
 
     // Récupérer les infos société pour le PDF
     const society = await prisma.society.findUnique({
@@ -434,12 +361,12 @@ export async function generateLetter(
     });
 
     const buffer = await generateLetterPdf({
-      senderName: parsed.data.values.BAILLEUR_NOM ?? society?.name ?? "",
-      senderAddress: parsed.data.values.BAILLEUR_ADRESSE ?? "",
-      recipientName: parsed.data.values.LOCATAIRE_NOM ?? "",
-      recipientAddress: parsed.data.values.LOCATAIRE_ADRESSE ?? "",
-      date: parsed.data.values.DATE ?? new Date().toLocaleDateString("fr-FR"),
-      lieu: parsed.data.values.LIEU ?? "",
+      senderName: values.BAILLEUR_NOM ?? society?.name ?? "",
+      senderAddress: values.BAILLEUR_ADRESSE ?? "",
+      recipientName: values.LOCATAIRE_NOM ?? "",
+      recipientAddress: values.LOCATAIRE_ADRESSE ?? "",
+      date: values.DATE ?? new Date().toLocaleDateString("fr-FR"),
+      lieu: values.LIEU ?? "",
       subject,
       bodyHtml: interpolated,
       societyName: society?.name,
