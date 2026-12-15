@@ -47,7 +47,7 @@ export default function EmpruntsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {[
             { title: "Capital emprunté", desc: "Montant total initial de tous vos prêts" },
-            { title: "Capital restant dû", desc: "Montant qu'il vous reste à rembourser (affiché en rouge)" },
+            { title: "Capital restant dû", desc: "Montant qu'il vous reste à rembourser à ce jour, après la dernière échéance passée (affiché en rouge)" },
             { title: "Capital remboursé", desc: "Montant déjà remboursé (affiché en vert)" },
             { title: "Mensualité totale", desc: "Somme de toutes vos mensualités en cours (affiché en bleu)" },
           ].map((kpi) => (
@@ -59,6 +59,9 @@ export default function EmpruntsPage() {
         </div>
         <p>
           Les emprunts sont regroupés par <strong>prêteur</strong> (banque ou organisme). Pour chaque prêteur, vous voyez le total du capital restant dû, la mensualité globale et le nombre de prêts. Une barre de progression indique visuellement le taux de remboursement.
+        </p>
+        <p>
+          Le capital restant dû est le même partout — liste des emprunts, frise « Durée résiduelle » et évaluation IA de l&apos;immeuble : c&apos;est celui de la dernière échéance passée (le capital emprunté si aucune échéance n&apos;est encore tombée). Seule la courbe « Extinction de la dette » montre l&apos;encours <strong>en fin de mois</strong>, après les échéances du mois : son point du mois en cours déduit déjà l&apos;échéance qui reste à payer. Exemple : 20 000 € restant dus le 15 décembre, 10 000 € sur la courbe de décembre si une échéance de 10 000 € tombe le 25.
         </p>
       </HelpSection>
 

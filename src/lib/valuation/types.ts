@@ -50,7 +50,14 @@ export interface ValuationInput {
     propertyTax?: number;
     insurance?: number;
     maintenanceBudget?: number;
+    /** Travaux réalisés (date de réalisation, à défaut date prévisionnelle passée) sur deux ans. */
     recentWorks?: Array<{
+      description: string;
+      amount: number;
+      date: string;
+    }>;
+    /** Travaux prévus (date prévisionnelle future, non réalisés). */
+    plannedWorks?: Array<{
       description: string;
       amount: number;
       date: string;
