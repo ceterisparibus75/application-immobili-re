@@ -93,7 +93,8 @@ describe("createLeaseAmendment", () => {
       leaseId: LEASE_ID,
       effectiveDate: "2027-01-01",
       description: "Révision annuelle",
-      amendmentType: "AVENANT_LOYER",
+      // Loyer ET échéance : seul un renouvellement peut modifier les deux (A123).
+      amendmentType: "RENOUVELLEMENT",
       newRentHT: 1950,
       newEndDate: "2027-12-31",
       otherChanges: { index: "ILC" },
@@ -106,7 +107,7 @@ describe("createLeaseAmendment", () => {
         leaseId: LEASE_ID,
         amendmentNumber: 3,
         description: "Révision annuelle",
-        amendmentType: "AVENANT_LOYER",
+        amendmentType: "RENOUVELLEMENT",
         previousRentHT: 1800,
         newRentHT: 1950,
         previousEndDate: new Date("2026-12-31T00:00:00.000Z"),

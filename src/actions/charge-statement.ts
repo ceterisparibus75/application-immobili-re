@@ -23,6 +23,8 @@ type ChargeCategory = {
 
 type ChargeStatementDetails = {
   tenantName?: string;
+  periodHolderLabel?: string;
+  holders?: unknown[];
   lotNumber?: string;
   buildingId?: string;
   prorataDays?: number;
@@ -117,7 +119,9 @@ export async function sendChargeRegularization(
       periodEnd: reg.periodEnd.toISOString(),
       occupancyStart: details?.occupancyStart ?? clampOccupancyStart(reg.periodStart, reg.lease.startDate),
       occupancyEnd: details?.occupancyEnd ?? clampOccupancyEnd(reg.periodEnd, reg.lease.endDate),
-      tenantName,
+      // Titulaire(s) de la période régularisée (A89), enregistrés au calcul.
+      tenantName: details?.holders && details.tenantName ? details.tenantName : tenantName,
+      periodHolderLabel: details?.periodHolderLabel ?? null,
       lotNumber: reg.lease.lot.number,
       buildingName: reg.lease.lot.building.name,
       totalCharges: reg.totalCharges,

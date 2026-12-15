@@ -110,7 +110,7 @@ export default function LocatifPage() {
           <p>Cliquez sur <strong>Changer le locataire</strong>, sélectionnez le nouveau locataire, indiquez la date d'effet et la nature du changement : cession du fonds, cession du droit au bail, substitution, fusion ou autre.</p>
         </HelpStep>
         <HelpStep number={3} title="Contrôler l'historique">
-          <p>L'ancien titulaire est clôturé à la date d'effet, le nouveau devient titulaire actuel, et un événement de cession est ajouté à la chronologie. Le bail conserve son numéro et sa durée initiale.</p>
+          <p>L'ancien titulaire est clôturé à la date d'effet, le nouveau devient titulaire actuel à cette date, et un événement de cession est ajouté à la chronologie. Le bail conserve son numéro et sa durée initiale. Un changement à date d'effet future reste programmé : le titulaire actuel ne change que le jour de la date d'effet.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
@@ -119,7 +119,7 @@ export default function LocatifPage() {
           </p>
         </div>
         <InfoBox type="warning">
-          Les factures déjà émises restent attachées à l'ancien locataire. Les nouveaux appels générés après changement de titulaire sont rattachés au nouveau locataire.
+          Les factures déjà émises restent attachées à l'ancien locataire. Chaque appel de loyer est adressé au titulaire de la période facturée : un changement enregistré le 22/12/2026 avec effet au 01/03/2027 laisse janvier et février 2027 à l'ancien locataire. Une période qui contient la date d'effet donne deux appels, chacun au prorata des jours de son titulaire. La régularisation des charges d'une année revient aux titulaires de cette année, au prorata de leurs jours ; le décompte indique « Titulaire de la période ».
         </InfoBox>
       </HelpSection>
 
@@ -248,7 +248,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment ajouter un avenant au bail ?</p>
-            <p>Depuis la fiche bail, rendez-vous dans la section <strong>Avenants</strong> et cliquez sur <strong>Nouvel avenant</strong>. Renseignez l'objet de la modification, la date d'effet et les nouvelles conditions applicables.</p>
+            <p>Depuis la fiche bail, rendez-vous dans la section <strong>Avenants</strong> et cliquez sur <strong>Nouvel avenant</strong>. Renseignez l'objet de la modification, la date d'effet et les nouvelles conditions applicables. Chaque type d'avenant ne modifie que ses propres éléments : le loyer pour un avenant de loyer, la date de fin pour un avenant de durée, les deux pour un renouvellement, les lots pour un avenant de lots. Un avenant divers ou une résiliation ne change ni le loyer ni l'échéance. Un lot ajouté par avenant ne compte, pour la régularisation des charges, qu'à partir de la date d'effet ; il est refusé s'il est déjà loué par un autre bail actif à cette date. L'avenant signé est archivé puis enregistré en une seule opération : en cas d'échec rien n'est enregistré, et un nouvel envoi du même PDF ne crée pas de doublon.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer le dépôt de garantie ?</p>
@@ -264,7 +264,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment créer une provision sur charges ?</p>
-            <p>Depuis la fiche bail, rendez-vous dans la section <strong>Charges</strong> et cliquez sur <strong>Ajouter une provision</strong>. Définissez la catégorie de charge et le montant mensuel provisionné.</p>
+            <p>Depuis la fiche bail, rendez-vous dans la section <strong>Charges</strong> et cliquez sur <strong>Ajouter une provision</strong>. Définissez la catégorie de charge, le montant mensuel provisionné et la date d'effet. Une provision n'est appelée qu'à partir de sa date d'effet (et jusqu'à sa date de fin) : une provision de 120 € applicable en avril n'apparaît pas sur l'appel de janvier ; si la date d'effet tombe en cours de période, la provision est due au prorata des jours.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment faire la régularisation annuelle des charges ?</p>

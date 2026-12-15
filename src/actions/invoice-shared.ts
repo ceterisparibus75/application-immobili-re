@@ -13,7 +13,6 @@ import {
   buildRevisionProrataLines,
   computeRevisionProrata,
   computeProratedPeriodRent,
-  proratedProvisionHT,
   rentAmendmentsSelect,
   rentHistory,
   validatedRevisionsSelect,
@@ -23,6 +22,22 @@ import {
   type ValidatedRevisionLike,
 } from "@/lib/rent-period";
 import type { PaymentFrequency, BillingTerm, Prisma } from "@/generated/prisma/client";
+import {
+  chargeProvisionsBillingSelect,
+  holdersForPeriod,
+  provisionAmountForDays,
+  provisionsForRange,
+  tenantHistoriesSelect,
+  type ChargeProvisionInForceLike,
+  type LeaseHolderSource,
+} from "@/lib/lease-state-at";
+import { formatDateFr } from "@/lib/paris-date";
+import { findBlockingRentCall, type RentCallGuardRow } from "@/lib/rent-call-guard";
+import {
+  findPeriodExclusion,
+  INVOICE_GENERATION_EXCLUSION_SELECT,
+  invoiceGenerationExclusionWhere,
+} from "@/lib/invoice-generation-exclusion";
 
 // ============================================================
 // TYPES EXPORTÉS
@@ -329,7 +344,8 @@ export type RentCallLease = {
   vatRate: number | null;
   rentRevisions?: ValidatedRevisionLike[] | null;
   amendments?: RentAmendmentLike[] | null;
-  chargeProvisions: Array<{ monthlyAmount: number; vatRate: number; label: string }>;
+  /** Provisions du bail avec leurs dates d'effet (`chargeProvisionsBillingSelect`). */
+  chargeProvisions: ChargeProvisionInForceLike[];
 };
 
 /**
@@ -352,7 +368,8 @@ export function rentCallDisplayStart(
  * Lignes d'un appel de loyer — implémentation unique pour l'aperçu, la
  * génération unitaire et en masse, l'actualisation des brouillons et le cron.
  * Loyer ET provisions sont proratisés aux jours réellement occupés
- * (`computeProratedPeriodRent`, `proratedProvisionHT`).
+ * (`computeProratedPeriodRent`) ; provisions limitées à leurs dates d'effet
+ * (`provisionsForRange`, `lease-state-at.ts`).
  */
 export async function buildRentCallLines(input: {
   lease: RentCallLease;
@@ -391,13 +408,26 @@ export async function buildRentCallLines(input: {
     });
   }
 
+  // Provisions en vigueur sur les jours occupés de la période (A93, audit du
+  // 17/12/2026) : une provision n'est due qu'à compter de sa date d'effet et
+  // jusqu'à sa date de fin, au prorata des jours (filtre unique `provisionsForRange`).
   let chargesHT = 0;
-  for (const cp of lease.chargeProvisions) {
-    const ht = proratedProvisionHT(cp.monthlyAmount, mult, prorated.occupancy);
+  const occupied = prorated.occupancy;
+  const inForce = occupied.occupiedStart && occupied.occupiedEnd
+    ? provisionsForRange(lease.chargeProvisions, occupied.occupiedStart, occupied.occupiedEnd)
+    : [];
+  for (const { provision: cp, days, start, end } of inForce) {
+    const ht = provisionAmountForDays(cp.monthlyAmount, mult, days, occupied.totalDays);
     chargesHT += ht;
     const vat = ht * (cp.vatRate / 100);
+    let mention = "";
+    if (days < occupied.occupiedDays) {
+      const from = occupied.occupiedStart && start > occupied.occupiedStart ? `à compter du ${formatDateFr(start)}` : null;
+      const to = occupied.occupiedEnd && end < occupied.occupiedEnd ? `jusqu'au ${formatDateFr(end)}` : null;
+      mention = ` (${[from, to].filter(Boolean).join(", ")}, ${days}/${occupied.totalDays} j.)`;
+    }
     lines.push({
-      label: `${cp.label} ${separator} ${periodLabel}`,
+      label: `${cp.label} ${separator} ${periodLabel}${mention}`,
       quantity: 1,
       unitPrice: ht,
       vatRate: cp.vatRate,
@@ -409,6 +439,97 @@ export async function buildRentCallLines(input: {
 
   return { rentHT, chargesHT, lines };
 }
+
+// ─── Appel de loyer par titulaire (A88, audit du 17/12/2026) ──────────────────
+
+/**
+ * Part d'un appel de loyer due par un titulaire. Une période à cheval sur la
+ * date d'effet d'un transfert de bail donne deux parts proratisées (une
+ * facture par titulaire, chacune sur ses jours de titularité) ; sans
+ * transfert, une seule part couvre la période.
+ */
+export type RentCallPart = {
+  tenantId: string;
+  /** Période portée par la facture (début affiché, fin). */
+  periodStart: Date;
+  periodEnd: Date;
+  prorated: ProratedPeriodRent;
+  /** Plusieurs titulaires sur la période du cycle. */
+  split: boolean;
+};
+
+type RentCallPartLease = LeaseHolderSource & Parameters<typeof computeProratedPeriodRent>[0]["lease"] & {
+  paymentFrequency: string;
+};
+
+/**
+ * Découpe une période de facturation selon les titulaires en vigueur
+ * (`holdersForPeriod`) et calcule le loyer proratisé de chaque part.
+ * Utilisé par la génération unitaire et par lot, l'aperçu et la tâche
+ * quotidienne : la facture va au titulaire de la période facturée, jamais au
+ * titulaire actuel du bail.
+ */
+export function rentCallParts(
+  lease: RentCallPartLease,
+  cyclePeriodStart: Date,
+  periodEnd: Date,
+  anchored: boolean,
+): RentCallPart[] {
+  const holders = holdersForPeriod(lease, cyclePeriodStart, periodEnd);
+  if (holders.length <= 1) {
+    const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease });
+    return [{
+      tenantId: holders[0]?.tenantId ?? lease.tenantId,
+      periodStart: rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, anchored),
+      periodEnd,
+      prorated,
+      split: false,
+    }];
+  }
+  const parts: RentCallPart[] = [];
+  for (const holder of holders) {
+    const prorated = computeProratedPeriodRent({
+      periodStart: cyclePeriodStart,
+      periodEnd,
+      lease,
+      restrictTo: { start: holder.start, end: holder.end },
+    });
+    if (prorated.occupancy.occupiedDays === 0 || !prorated.occupancy.occupiedStart || !prorated.occupancy.occupiedEnd) continue;
+    parts.push({
+      tenantId: holder.tenantId,
+      periodStart: prorated.occupancy.occupiedStart,
+      periodEnd: prorated.occupancy.occupiedEnd,
+      prorated,
+      split: true,
+    });
+  }
+  return parts;
+}
+
+/**
+ * Appel déjà émis qui bloque une part : appel actif inclus dans le cycle
+ * (règle `contained` de `rent-call-guard.ts`) ET qui chevauche la part. Sans
+ * transfert, la part couvre le cycle : règle inchangée.
+ */
+export function findBlockingRentCallForPart<T extends RentCallGuardRow>(
+  existing: readonly T[],
+  cycle: { leaseId?: string | null; periodStart: Date; periodEnd: Date },
+  part: Pick<RentCallPart, "periodStart" | "periodEnd">,
+): T | null {
+  const from = part.periodStart.getTime();
+  const to = part.periodEnd.getTime();
+  const overlapping = existing.filter((inv) => {
+    if (!inv.periodStart || !inv.periodEnd) return false;
+    return new Date(inv.periodStart).getTime() <= to && new Date(inv.periodEnd).getTime() >= from;
+  });
+  return findBlockingRentCall(overlapping, cycle, "contained");
+}
+
+/** Sélections Prisma communes aux chargements de bail pour la facturation (titulaires, provisions datées). */
+export const rentCallHistorySelect = {
+  tenantHistories: tenantHistoriesSelect,
+  chargeProvisions: chargeProvisionsBillingSelect,
+};
 
 /** Calcule les lignes d'une facture sans la créer. */
 export async function computeInvoicePreview(
@@ -442,7 +563,7 @@ export async function computeInvoicePreview(
       },
       rentRevisions: validatedRevisionsSelect,
       amendments: rentAmendmentsSelect,
-      chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true, vatRate: true, label: true } },
+      ...rentCallHistorySelect,
       tenant: {
         select: {
           entityType: true,
@@ -529,10 +650,6 @@ export async function computeInvoicePreview(
     } catch (e) { logNonBlocking("invoice-shared.signedLogoUrl", e); }
   }
 
-  // Solde précédent = solde du compte locataire tel qu'affiché dans
-  // /locataires/[id]. La facture en cours d'aperçu n'est pas encore
-  // persistée : aucune exclusion nécessaire.
-  const previousBalance = await computeInvoicePreviousBalance(societyId, lease.tenantId);
 
   const billingAnchor =
     lease.billingAnchorMonth != null && lease.billingAnchorDay != null
@@ -544,23 +661,53 @@ export async function computeInvoicePreview(
 
   // Loyer et provisions proratisés aux jours réellement occupés (entrée /
   // sortie en cours de période, toute périodicité) — src/lib/rent-period.ts.
-  const prorated = computeProratedPeriodRent({ periodStart, periodEnd, lease });
+  // Titulaire de la période facturée (A88) : une période à cheval sur un
+  // transfert de bail donne une part par titulaire ; l'aperçu les cumule.
   const nominalPeriodStart = periodStart;
-  periodStart = rentCallDisplayStart(prorated, periodStart, lease.paymentFrequency, !!billingAnchor);
+  const parts = rentCallParts(lease, nominalPeriodStart, periodEnd, !!billingAnchor);
+  const firstPart = parts[0]!;
+  periodStart = firstPart.split ? nominalPeriodStart : firstPart.periodStart;
+
+  // Locataire facturé : titulaire de la période (premier titulaire si la
+  // période est partagée), pas forcément le titulaire actuel du bail.
+  let tenant = lease.tenant;
+  if (firstPart.tenantId !== lease.tenantId) {
+    const holder = await prisma.tenant.findFirst({
+      where: { id: firstPart.tenantId, societyId },
+      select: {
+        entityType: true, displayName: true, companyName: true, firstName: true, lastName: true,
+        personalAddress: true, companyAddress: true, email: true, billingEmail: true, phone: true,
+        siren: true, siret: true, autoEntrepreneurSiret: true,
+      },
+    });
+    if (holder) tenant = holder;
+  }
+
+  // Solde précédent = solde du compte locataire tel qu'affiché dans
+  // /locataires/[id]. La facture en cours d'aperçu n'est pas encore
+  // persistée : aucune exclusion nécessaire.
+  const previousBalance = await computeInvoicePreviousBalance(societyId, firstPart.tenantId);
 
   const lotLabel = lease.lot
     ? `${lease.lot.number} — ${[lease.lot.building.addressLine1, lease.lot.building.postalCode, lease.lot.building.city].filter(Boolean).join(" ")}`
     : "Lot non précisé";
   const lotNumber = lease.lot?.number ?? "";
   const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-  const tenantName =
-    lease.tenant.entityType === "PERSONNE_MORALE"
-      ? (lease.tenant.companyName ?? "—")
-      : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim() || "—";
+  const baseTenantName =
+    tenant.entityType === "PERSONNE_MORALE"
+      ? (tenant.companyName ?? "—")
+      : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—";
+  const tenantName = parts.length > 1
+    ? `${baseTenantName} (changement de titulaire au ${formatDateFr(parts[1]!.periodStart)} : un appel par titulaire)`
+    : baseTenantName;
 
-  const { lines } = await buildRentCallLines({
-    lease, prorated, periodStart: nominalPeriodStart, periodEnd, lotLabel, periodLabel,
-  });
+  const lines: InvoicePreviewLine[] = [];
+  for (const part of parts) {
+    const built = await buildRentCallLines({
+      lease, prorated: part.prorated, periodStart: nominalPeriodStart, periodEnd, lotLabel, periodLabel,
+    });
+    lines.push(...built.lines);
+  }
 
   const totalHT = lines.reduce((s, l) => s + l.totalHT, 0);
   const totalVAT = lines.reduce((s, l) => s + l.totalVAT, 0);
@@ -575,23 +722,16 @@ export async function computeInvoicePreview(
     },
   });
 
-  const generationExclusion = await prisma.invoiceGenerationExclusion.findFirst({
-    where: {
-      societyId,
-      leaseId: lease.id,
-      periodStart,
-      periodEnd,
-    },
-    select: {
-      id: true,
-      reason: true,
-    },
+  const exclusions = await prisma.invoiceGenerationExclusion.findMany({
+    where: invoiceGenerationExclusionWhere(societyId, lease.id, { from: nominalPeriodStart, to: periodEnd }),
+    select: INVOICE_GENERATION_EXCLUSION_SELECT,
   });
+  const generationExclusion = findPeriodExclusion(exclusions, { leaseId: lease.id, periodStart, periodEnd });
 
   const tenantAddress =
-    lease.tenant.entityType === "PERSONNE_MORALE"
-      ? (lease.tenant.companyAddress ?? null)
-      : (lease.tenant.personalAddress ?? null);
+    tenant.entityType === "PERSONNE_MORALE"
+      ? (tenant.companyAddress ?? null)
+      : (tenant.personalAddress ?? null);
 
   const societyClean = society ? {
     name: society.name,
@@ -612,7 +752,7 @@ export async function computeInvoicePreview(
     email: society.email,
   } : null;
 
-  const tenantEmailValue = lease.tenant.billingEmail || lease.tenant.email || null;
+  const tenantEmailValue = tenant.billingEmail || tenant.email || null;
   const pdfData: InvoicePdfData = {
     invoiceNumber: "",
     invoiceType: "APPEL_LOYER",
@@ -645,7 +785,7 @@ export async function computeInvoicePreview(
       bic,
       email: society.email,
     } : null,
-    tenant: { name: tenantName, address: tenantAddress, email: tenantEmailValue, siren: tenantSiren(lease.tenant) },
+    tenant: { name: tenantName, address: tenantAddress, email: tenantEmailValue, siren: tenantSiren(tenant) },
     lotLabel,
     lines: lines.map((l) => ({
       label: l.label,
@@ -668,7 +808,7 @@ export async function computeInvoicePreview(
     tenantName,
     tenantAddress,
     tenantEmail: tenantEmailValue,
-    tenantPhone: lease.tenant.phone ?? null,
+    tenantPhone: tenant.phone ?? null,
     lotLabel,
     lotNumber,
     periodLabel,
@@ -766,14 +906,7 @@ export async function computeRentInvoiceDraft(
       managementFeeValue: true,
       managementFeeBasis: true,
       managementFeeVatRate: true,
-      chargeProvisions: {
-        where: {
-          isActive: true,
-          startDate: { lte: periodStart },
-          OR: [{ endDate: null }, { endDate: { gte: periodStart } }],
-        },
-        select: { monthlyAmount: true, vatRate: true, label: true },
-      },
+      ...rentCallHistorySelect,
       lot: {
         select: { number: true, building: { select: { name: true } } },
       },
@@ -784,23 +917,38 @@ export async function computeRentInvoiceDraft(
     `${periodStart.getFullYear()}-${String(periodStart.getMonth() + 1).padStart(2, "0")}`,
     lease.paymentFrequency,
   );
-  const periodEnd = periodEndOverride ?? nominal.periodEnd;
+  let periodEnd = periodEndOverride ?? nominal.periodEnd;
   // Période nominale (calendaire) servant de base au prorata : un brouillon
-  // dont la période affichée commence à l'entrée dans les lieux reste
-  // proratisé sur la période entière.
-  const nominalPeriodStart =
-    nominal.periodStart < periodStart && nominal.periodEnd.getTime() === periodEnd.getTime()
-      ? nominal.periodStart
-      : periodStart;
+  // dont la période affichée commence à l'entrée dans les lieux, ou ne porte
+  // que la part d'un titulaire, reste proratisé sur la période entière.
+  const withinNominal =
+    nominal.periodStart.getTime() <= periodStart.getTime() && periodEnd.getTime() <= nominal.periodEnd.getTime();
+  const nominalPeriodStart = withinNominal ? nominal.periodStart : periodStart;
+  const basePeriodEnd = withinNominal ? nominal.periodEnd : periodEnd;
 
-  const prorated = computeProratedPeriodRent({ periodStart: nominalPeriodStart, periodEnd, lease });
+  // Titulaire de la période du brouillon (A88) : celui en vigueur à son
+  // début ; si un transfert prend effet pendant la période, le brouillon ne
+  // garde que les jours de ce titulaire (l'autre part relève d'un autre appel).
+  const holders = holdersForPeriod(lease, periodStart, periodEnd);
+  const holder = holders[0];
+  if (holder && holders.length > 1) periodEnd = holder.end;
+  const tenantId = holder?.tenantId ?? lease.tenantId;
+  const restricted = withinNominal &&
+    (nominalPeriodStart.getTime() !== periodStart.getTime() || basePeriodEnd.getTime() !== periodEnd.getTime());
+
+  const prorated = computeProratedPeriodRent({
+    periodStart: nominalPeriodStart,
+    periodEnd: basePeriodEnd,
+    lease,
+    restrictTo: restricted ? { start: periodStart, end: periodEnd } : null,
+  });
 
   const { issueDate, dueDate } = computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
   const lotLabel = lease.lot ? `${lease.lot.building.name} – Lot ${lease.lot.number}` : "Lot non précisé";
   const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
 
   const { rentHT, chargesHT, lines: invoiceLines } = await buildRentCallLines({
-    lease, prorated, periodStart: nominalPeriodStart, periodEnd, lotLabel, periodLabel,
+    lease, prorated, periodStart: nominalPeriodStart, periodEnd: basePeriodEnd, lotLabel, periodLabel,
   });
 
   const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
@@ -829,7 +977,7 @@ export async function computeRentInvoiceDraft(
   }
 
   return {
-    lease: { id: lease.id, tenantId: lease.tenantId },
+    lease: { id: lease.id, tenantId },
     issueDate,
     dueDate,
     periodEnd,
