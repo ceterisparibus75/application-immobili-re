@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest"
 import { prismaMock } from "@/test/mocks/prisma"
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers"
-import { createLot, updateLot, deleteLot, getLots, getLotById } from "@/actions/lot"
+import { createLot, updateLot, deleteLot, getLots, getLotById, getLotList } from "@/actions/lot"
 import { UserRole } from "@/generated/prisma/client"
 import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits"
 
@@ -315,5 +315,30 @@ describe("updateLot — cloisonnement de l'immeuble (anti-IDOR)", () => {
     const result = await updateLot("society-1", { id: VALID_CUID, buildingId: BUILDING_CUID })
     expect(result.success).toBe(true)
     expect(prismaMock.lot.update).toHaveBeenCalledOnce()
+  })
+})
+
+describe("getLotList (liste paginée côté serveur)", () => {
+  it("null si non authentifié", async () => {
+    mockUnauthenticated()
+    const { parseLotListQuery } = await import("@/lib/lists/lot-list")
+    expect(await getLotList("society-1", parseLotListQuery({}))).toBeNull()
+  })
+
+  it("filtre par la société de l'immeuble, pagine et compte par statut", async () => {
+    mockAuthSession(UserRole.LECTURE)
+    const { parseLotListQuery } = await import("@/lib/lists/lot-list")
+    prismaMock.lot.count.mockResolvedValue(12 as never)
+    prismaMock.lot.findMany.mockResolvedValue([{ id: "lot-1" }] as never)
+    ;(prismaMock.lot.groupBy as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue([
+      { status: "OCCUPE", _count: { _all: 8 } },
+      { status: "VACANT", _count: { _all: 4 } },
+    ] as never)
+
+    const r = await getLotList("society-1", parseLotListQuery({ taille: "10", page: "2" }))
+    expect(r).toMatchObject({ total: 12, page: 2, pageSize: 10, statusCounts: { OCCUPE: 8, VACANT: 4 } })
+    const args = prismaMock.lot.findMany.mock.calls[0][0] as { where: { building: unknown }; skip: number }
+    expect(args.where.building).toEqual({ is: { societyId: "society-1" } })
+    expect(args.skip).toBe(10)
   })
 })

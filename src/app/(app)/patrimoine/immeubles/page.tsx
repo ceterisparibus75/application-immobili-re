@@ -1,40 +1,48 @@
-import { getBuildings } from "@/actions/building";
+import { getBuildingList } from "@/actions/building";
 import { Button } from "@/components/ui/button";
 import { Plus, Upload } from "lucide-react";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { formatCurrency } from "@/lib/utils";
-import { rentInForce } from "@/lib/rent-in-force";
+import { flattenSearchParams, hasActiveListFilters } from "@/lib/list-query";
+import { parseBuildingListQuery } from "@/lib/lists/building-list";
+import { ListPagination } from "@/components/lists/list-pagination";
+import { BuildingsListToolbar } from "../_components/patrimoine-list-toolbars";
 import { BuildingsViewToggle, type BuildingSummary } from "./_components/buildings-view-toggle";
 import { ImmeublesEmptyState } from "./_components/immeubles-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata = { title: "Immeubles" };
 
-const FREQ_MULT: Record<string, number> = { MENSUEL: 12, TRIMESTRIEL: 4, SEMESTRIEL: 2, ANNUEL: 1 };
+interface PageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
 
-export default async function ImmeublesPage() {
+export default async function ImmeublesPage({ searchParams }: PageProps) {
   const headersList = await headers();
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
-  const buildings = await getBuildings(societyId);
+  const rawParams = await searchParams;
+  const query = parseBuildingListQuery(rawParams);
+  const current = flattenSearchParams(rawParams);
+  const hasFilters = hasActiveListFilters(current);
 
-  // KPIs globaux
-  const totalLots = buildings.reduce((s, b) => s + b.lots.length, 0);
-  const occupiedLots = buildings.reduce((s, b) => s + b.lots.filter((l) => l.status === "OCCUPE").length, 0);
-  const globalOccupancy = totalLots > 0 ? Math.round((occupiedLots / totalLots) * 100) : 0;
-  const totalAnnualRent = buildings.reduce((s, b) => {
-    return s + b.lots.reduce((ls, lot) => {
-      const lease = lot.leases[0];
-      if (!lease) return ls;
-      // Loyer en vigueur (révision validée en avance exclue avant son effet).
-      return ls + rentInForce(lease) * (FREQ_MULT[lease.paymentFrequency] ?? 12);
-    }, 0);
-  }, 0);
-  const totalCostAll = buildings.reduce((s, b) => s + (b.totalCost ?? 0), 0);
-  const totalVenalValue = buildings.reduce((s, b) => s + (b.propertyValuations?.[0]?.estimatedValueMid ?? 0), 0);
+  const list = await getBuildingList(societyId, query);
+  if (!list) redirect("/societes");
+  const buildings = list.data;
+
+  // KPIs sur l'ensemble filtré (toutes pages), calculés par getBuildingList.
+  const {
+    buildingCount,
+    totalLots,
+    occupiedLots,
+    occupancyPct: globalOccupancy,
+    totalAnnualRent,
+    totalCost: totalCostAll,
+    totalVenalValue,
+  } = list.kpis;
 
   // Sérialiser pour le composant client
   const cutoff90d = new Date();
@@ -86,7 +94,7 @@ export default async function ImmeublesPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Immeubles</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {buildings.length} immeuble{buildings.length !== 1 ? "s" : ""} — {totalLots} lots — Occupation {globalOccupancy}%
+            {buildingCount} immeuble{buildingCount !== 1 ? "s" : ""}{hasFilters ? " correspondant aux critères" : ""} — {totalLots} lots — Occupation {globalOccupancy}%
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -104,11 +112,11 @@ export default async function ImmeublesPage() {
       </div>
 
       {/* KPIs synthèse */}
-      {buildings.length > 0 && (
+      {buildingCount > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
           <div className="rounded-xl border bg-card p-4">
             <p className="text-xs text-muted-foreground font-medium">Immeubles</p>
-            <p className="text-2xl font-bold tabular-nums">{buildings.length}</p>
+            <p className="text-2xl font-bold tabular-nums">{buildingCount}</p>
           </div>
           <div className="rounded-xl border bg-card p-4">
             <p className="text-xs text-muted-foreground font-medium">Occupation</p>
@@ -129,10 +137,28 @@ export default async function ImmeublesPage() {
         </div>
       )}
 
-      {buildings.length === 0 ? (
+      {list.total === 0 && !hasFilters ? (
         <ImmeublesEmptyState />
       ) : (
-        <BuildingsViewToggle buildings={buildingSummaries} />
+        <div className="space-y-4">
+          <BuildingsListToolbar current={current} cities={list.cities} />
+          {buildings.length === 0 ? (
+            <div className="rounded-xl border bg-card py-12 text-center text-sm text-muted-foreground">
+              Aucun immeuble ne correspond à ces critères. Modifiez la recherche ou réinitialisez les filtres.
+            </div>
+          ) : (
+            <BuildingsViewToggle buildings={buildingSummaries} />
+          )}
+          <ListPagination
+            pathname="/patrimoine/immeubles"
+            current={current}
+            total={list.total}
+            page={list.page}
+            pageSize={list.pageSize}
+            itemLabel="immeuble"
+            itemLabelPlural="immeubles"
+          />
+        </div>
       )}
     </div>
   );
