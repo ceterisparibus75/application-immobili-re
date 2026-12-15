@@ -109,6 +109,7 @@ describe("liquidateVatPeriod", () => {
     } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
+    prismaMock.journalEntry.findMany.mockResolvedValue([] as never);
     prismaMock.journalEntry.findFirst.mockResolvedValueOnce(null);
     prismaMock.accountingAccount.upsert.mockResolvedValue({ id: "vat-due" } as never);
     prismaMock.journalEntry.create.mockResolvedValue({ id: "vat-entry" } as never);
@@ -174,6 +175,7 @@ describe("liquidateVatPeriod", () => {
     } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
+    prismaMock.journalEntry.findMany.mockResolvedValue([] as never);
     prismaMock.accountingAccount.upsert.mockResolvedValue({ id: "vat-due" } as never);
     // Aucun exercice fiscal ouvert à la date — resolveOpenFiscalYearIdForDate retourne null,
     // l'action doit explicitement refuser au lieu de créer une écriture orpheline.
@@ -187,5 +189,93 @@ describe("liquidateVatPeriod", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Aucun exercice fiscal/);
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
+// Scénarios chiffrés de l'audit A39 et A40 (15/12/2026).
+describe("audit TVA — A39 et A40", () => {
+  function mockJanuaryControl() {
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([
+      { debit: 0, credit: 200, account: { id: "vat-collected", code: "445710", label: "TVA collectée" } },
+    ] as never);
+    prismaMock.supplierInvoice.aggregate.mockResolvedValue({ _sum: { amountVAT: null } } as never);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
+    prismaMock.accountingAccount.upsert.mockResolvedValue({ id: "vat-due" } as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "vat-entry" } as never);
+  }
+
+  it("A40 — exclut les quittances de la TVA des documents (200 € et non 400 €)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockJanuaryControl();
+    // La base ne renvoie que les documents de TVA : le filtre écarte les quittances.
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { totalVAT: 200, totalTTC: 1200, invoiceType: "APPEL_LOYER" },
+    ] as never);
+
+    const result = await getVatControl(SOCIETY_ID, { dateFrom: "2026-01-01", dateTo: "2026-01-31" });
+
+    expect(result.data?.business.customerVat).toBe(200);
+    expect(result.data?.discrepancies.collected).toBe(0);
+    expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ invoiceType: { notIn: ["QUITTANCE"] } }),
+      })
+    );
+  });
+
+  it("A40 — une quittance renvoyée malgré tout ne compte pas, un avoir se déduit", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockJanuaryControl();
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { totalVAT: 200, totalTTC: 1200, invoiceType: "APPEL_LOYER" },
+      { totalVAT: 200, totalTTC: 1200, invoiceType: "QUITTANCE" },
+      { totalVAT: 50, totalTTC: 300, invoiceType: "FACTURE" },
+      { totalVAT: 50, totalTTC: 300, invoiceType: "AVOIR" },
+    ] as never);
+
+    const result = await getVatControl(SOCIETY_ID);
+
+    expect(result.data?.business.customerVat).toBe(200);
+  });
+
+  it("A39 — refuse le 1er trimestre quand janvier est déjà liquidé, en citant la période", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockJanuaryControl();
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { totalVAT: 200, totalTTC: 1200, invoiceType: "APPEL_LOYER" },
+    ] as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.findMany.mockResolvedValue([
+      { reference: "vat-liquidation:2026-01-01:2026-01-31" },
+    ] as never);
+
+    const result = await liquidateVatPeriod(SOCIETY_ID, { dateFrom: "2026-01-01", dateTo: "2026-03-31" });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe(
+      "Impossible de liquider la TVA : la période chevauche la liquidation déjà passée du 01/01/2026 au 31/01/2026."
+    );
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+    // Contrôle sous verrou de la société.
+    expect(prismaMock.$queryRaw).toHaveBeenCalled();
+    const lockSql = (prismaMock.$queryRaw.mock.calls[0][0] as unknown as string[]).join("?");
+    expect(lockSql).toMatch(/FROM "Society" WHERE "id" = \? FOR UPDATE/);
+  });
+
+  it("A39 — accepte février après janvier (périodes contiguës)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockJanuaryControl();
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { totalVAT: 200, totalTTC: 1200, invoiceType: "APPEL_LOYER" },
+    ] as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.findMany.mockResolvedValue([
+      { reference: "vat-liquidation:2026-01-01:2026-01-31" },
+    ] as never);
+
+    const result = await liquidateVatPeriod(SOCIETY_ID, { dateFrom: "2026-02-01", dateTo: "2026-02-28" });
+
+    expect(result).toEqual({ success: true, data: { id: "vat-entry", alreadyExists: false } });
   });
 });

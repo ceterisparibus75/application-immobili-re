@@ -255,7 +255,7 @@ function buildColumns(groupBy: TenantGroupBy): DataTableColumn<TenantRow>[] {
   },
   {
     key: "totalRent",
-    label: "Loyer HT",
+    label: "Loyer HT / mois",
     align: "right",
     render: (row) =>
       row.totalRent > 0 ? (

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { sendMail } from "@/lib/email";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { deliverEmail } from "@/lib/email-delivery";
 
 export const maxDuration = 60;
 
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
     orderBy: { expiresAt: "asc" },
   });
 
-  if (docs.length === 0) return NextResponse.json({ sent: 0 });
+  if (docs.length === 0) return NextResponse.json({ sent: 0, failed: 0 });
 
   // Group by society, then find admin emails
   const bySociety = new Map<string, typeof docs>();
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
   }
 
   let sent = 0;
+  let failed = 0;
   for (const [societyId, societyDocs] of bySociety) {
     // Get admin users for this society
     const memberships = await prisma.userSociety.findMany({
@@ -81,14 +83,21 @@ export async function GET(req: NextRequest) {
 
     for (const m of memberships) {
       if (!m.user.email) continue;
-      await sendMail(
-        m.user.email,
-        `[MyGestia] ${societyDocs.length} document${societyDocs.length > 1 ? "s" : ""} à renouveler — ${society?.name ?? ""}`,
-        html,
-      ).catch(() => null);
-      sent++;
+      // A69 (17/12/2026) : un courriel n'est compté envoyé que si la messagerie l'a accepté.
+      const outcome = await deliverEmail(
+        "cron/document-alerts.send-failed",
+        () =>
+          sendMail(
+            m.user.email,
+            `[MyGestia] ${societyDocs.length} document${societyDocs.length > 1 ? "s" : ""} à renouveler — ${society?.name ?? ""}`,
+            html,
+          ),
+        { societyId, userId: m.userId }
+      );
+      if (outcome.ok) sent++;
+      else failed++;
     }
   }
 
-  return NextResponse.json({ sent, documentsFound: docs.length });
+  return NextResponse.json({ sent, failed, documentsFound: docs.length });
 }

@@ -1,12 +1,14 @@
-"use server";
-
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
-import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
+import { routeRetryOptions, withRetry } from "@/lib/retryable";
 import { aiQuotaResponse } from "@/lib/ai-quota";
+
+// Lecture d'un relevé de gestion (PDF ≤ 10 Mo, 2 000 jetons en sortie) : 60 s.
+// Valeur littérale (Next.js refuse une configuration de segment calculée) ; reprise par withRetry.
+export const maxDuration = 60;
 
 /* ─── Types de retour ──────────────────────────────────────────────── */
 
@@ -182,7 +184,7 @@ Si une information n'est pas trouvée, mets null pour les textes et 0 pour les n
           ],
         },
       ],
-    }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
+    }), routeRetryOptions(maxDuration));
 
     const raw = response.content.find((b) => b.type === "text")?.text ?? "{}";
     const jsonMatch = raw.match(/\{[\s\S]*\}/);

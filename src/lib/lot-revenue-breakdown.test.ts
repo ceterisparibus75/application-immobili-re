@@ -30,16 +30,26 @@ function ownershipRow(over: Partial<{
 
 function invoiceRow(over: Partial<{
   issueDate: Date;
+  periodStart: Date | null;
   totalTTC: number;
+  invoiceType: string;
+  status: string;
   payments: Array<{ amount: number; paidAt: Date | null }>;
+  creditNotes: Array<{ totalTTC: number; status: string; invoiceType: string }>;
+  creditNoteFor: { invoiceType: string; status: string } | null;
 }>) {
   return {
     id: "inv-" + Math.random().toString(36).slice(2, 8),
+    invoiceType: over.invoiceType ?? "APPEL_LOYER",
+    status: over.status ?? "ENVOYEE",
     issueDate: over.issueDate ?? new Date("2026-02-01"),
+    periodStart: over.periodStart ?? null,
     totalTTC: over.totalTTC ?? 1200,
     isThirdPartyManaged: false,
     expectedNetAmount: null,
     payments: over.payments ?? [],
+    creditNotes: over.creditNotes ?? [],
+    creditNoteFor: over.creditNoteFor ?? null,
   };
 }
 
@@ -216,5 +226,106 @@ describe("buildLotRevenueBreakdown", () => {
     expect(result.hasOwnershipData).toBe(false);
     expect(result.byBeneficiary).toEqual([]);
     expect(result.totals).toEqual({ encaisse: 0, quittance: 0, outstanding: 0 });
+  });
+
+  it("A44 — le quittancement ne compte que les factures de l'exercice (borne inférieure)", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
+    ] as never);
+    // 900 € facturés en 2025 (soldés en 2025), 1 000 € en 2026.
+    prismaMock.invoice.findMany.mockResolvedValue([
+      invoiceRow({
+        issueDate: new Date("2025-06-01"),
+        periodStart: new Date("2025-06-01"),
+        totalTTC: 900,
+        status: "PAYE",
+        payments: [{ amount: 900, paidAt: new Date("2025-06-10") }],
+      }),
+      invoiceRow({
+        issueDate: new Date("2026-03-01"),
+        periodStart: new Date("2026-03-01"),
+        totalTTC: 1000,
+        status: "PAYE",
+        payments: [{ amount: 1000, paidAt: new Date("2026-03-10") }],
+      }),
+    ] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, new Date("2026-01-01"), new Date("2026-12-31T23:59:59"));
+
+    expect(result.totals.quittance).toBe(1000); // et non 1 900 €
+    expect(result.totals.encaisse).toBe(1000);
+    // Le filtre envoyé à la base borne aussi le quittancement par le bas.
+    const where = prismaMock.invoice.findMany.mock.calls[0]![0]!.where!;
+    expect(JSON.stringify(where)).toContain("2026-01-01");
+  });
+
+  it("A44 — une facture de décembre réglée en janvier compte en encaissement, pas en quittancement", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      invoiceRow({
+        issueDate: new Date("2025-12-01"),
+        periodStart: new Date("2025-12-01"),
+        totalTTC: 800,
+        status: "PAYE",
+        payments: [{ amount: 800, paidAt: new Date("2026-01-05") }],
+      }),
+    ] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, new Date("2026-01-01"), new Date("2026-12-31T23:59:59"));
+
+    expect(result.totals.quittance).toBe(0);
+    expect(result.totals.encaisse).toBe(800);
+  });
+
+  it("A45 — le reste à percevoir déduit les avoirs émis (1 000 € − 800 € payés − 200 € d'avoir = 0 €)", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
+    ] as never);
+    const facture = invoiceRow({
+      issueDate: new Date("2026-04-01"),
+      periodStart: new Date("2026-04-01"),
+      totalTTC: 1000,
+      status: "PARTIELLEMENT_PAYE",
+      payments: [{ amount: 800, paidAt: new Date("2026-04-10") }],
+      creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR" }],
+    });
+    const avoir = invoiceRow({
+      invoiceType: "AVOIR",
+      status: "VALIDEE",
+      issueDate: new Date("2026-04-20"),
+      periodStart: new Date("2026-04-01"),
+      totalTTC: -200,
+      creditNoteFor: { invoiceType: "APPEL_LOYER", status: "PARTIELLEMENT_PAYE" },
+    });
+    prismaMock.invoice.findMany.mockResolvedValue([facture, avoir] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, new Date("2026-01-01"), new Date("2026-12-31T23:59:59"));
+
+    expect(result.totals.outstanding).toBe(0); // et non 200 €
+    expect(result.totals.quittance).toBe(800); // 1 000 € − 200 € d'avoir
+    expect(result.totals.encaisse).toBe(800);
+    // Les avoirs émis sont chargés avec chaque facture.
+    const select = prismaMock.invoice.findMany.mock.calls[0]![0]!.select as Record<string, unknown>;
+    expect(select.creditNotes).toBeDefined();
+  });
+
+  it("le quittancement écarte brouillons, factures annulées et quittances", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      invoiceRow({ totalTTC: 1000, status: "PAYE", payments: [{ amount: 1000, paidAt: new Date("2026-02-05") }] }),
+      invoiceRow({ totalTTC: 300, status: "BROUILLON" }),
+      invoiceRow({ totalTTC: 400, status: "ANNULEE" }),
+      invoiceRow({ totalTTC: 1000, invoiceType: "QUITTANCE", status: "PAYE" }),
+    ] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, new Date("2026-01-01"), new Date("2026-12-31T23:59:59"));
+
+    expect(result.totals.quittance).toBe(1000);
+    expect(result.totals.encaisse).toBe(1000);
+    expect(result.totals.outstanding).toBe(0);
   });
 });

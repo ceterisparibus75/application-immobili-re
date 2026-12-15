@@ -50,6 +50,9 @@ export default function FacturationPage() {
           <p>
             Cet onglet synthétise les factures en retard et donne accès au module <strong>Relances</strong>, où l'envoi et l'historique des relances sont centralisés.
           </p>
+          <p>
+            Le restant dû des relances est le montant dû par les locataires, TTC, paiements et avoirs émis déduits. La carte <strong>Impayés</strong> en haut de page compte, elle, le montant dû au bailleur : pour un bien en gestion pour compte de tiers, c'est le net reversé par le mandataire, après ses honoraires. Les deux chiffres peuvent donc différer ; la carte le signale par une mention quand des impayés en gestion pour compte de tiers sont comptés. Les dépôts de garantie restent dans les relances mais pas dans la carte.
+          </p>
         </HelpStep>
         <HelpStep number={5} title="Quittances">
           <p>
@@ -79,7 +82,7 @@ export default function FacturationPage() {
           </p>
         </div>
         <InfoBox type="tip">
-          Vous pouvez aussi générer des appels de loyer manuellement depuis le bouton <strong>Générer les appels</strong>. Cela crée des brouillons pour les baux sélectionnés. Pour un cas isolé, utilisez <strong>Facture ponctuelle</strong>. Sa saisie est conservée en brouillon sur cet appareil : si vous quittez la page avant de créer la facture, un bandeau vous propose de la reprendre à votre retour (brouillon supprimé à la création, à la déconnexion ou au bout de 30 jours).
+          Vous pouvez aussi générer des appels de loyer manuellement depuis le bouton <strong>Générer les appels</strong>. Cela crée des brouillons pour les baux sélectionnés. Un seul appel de loyer est émis par bail et par période : un bail déjà appelé pour la période est ignoré et compté « déjà émis », et la validation d'un second appel pour le même bail et la même période est refusée. Pour remplacer un appel validé, émettez un avoir total sur cet appel, puis générez le nouveau. Pour un cas isolé, utilisez <strong>Facture ponctuelle</strong>. Sa saisie est conservée en brouillon sur cet appareil : si vous quittez la page avant de créer la facture, un bandeau vous propose de la reprendre à votre retour (brouillon supprimé à la création, à la déconnexion ou au bout de 30 jours).
         </InfoBox>
       </HelpSection>
 
@@ -180,6 +183,9 @@ export default function FacturationPage() {
         <InfoBox type="info">
           Depuis l'onglet <strong>Relances</strong> du module Facturation, vous visualisez les factures concernées et ouvrez le module dédié. Vous pouvez aussi envoyer des relances manuellement à tout moment depuis la page <strong>Relances</strong>.
         </InfoBox>
+        <InfoBox type="warning">
+          Une relance n'est comptée comme envoyée que si le courriel est réellement parti. Si l'envoi échoue, ou si le locataire n'a pas d'adresse électronique, la relance apparaît « non envoyée » dans l'historique, la facture garde son statut et le même niveau est retenté le lundi suivant : le niveau supérieur n'est jamais envoyé à la place. Renseignez l'adresse du locataire pour débloquer la relance.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="quittances" title="Quittances de loyer">
@@ -243,7 +249,7 @@ export default function FacturationPage() {
           Un avoir a toujours un montant négatif : pour saisir un avoir à la main, indiquez des prix unitaires négatifs (par exemple -50 pour un avoir de 50 €). Un avoir positif est refusé à la création comme à la validation.
         </p>
         <p>
-          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes et quittances dont l'appel de loyer n'est pas payé. Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
+          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes, quittances dont l'appel de loyer n'est pas payé et appels de loyer en double (même bail, même période, chaque facture avec son montant, son statut et le payé ; un appel entièrement neutralisé par un avoir ne compte pas). Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
         </p>
         <p>
           <strong>Administration › Diagnostic facturation</strong> vérifie, mois par mois et bail par bail, qu'un appel de loyer a été créé, validé, envoyé et reçu (preuve de remise, relances). Comme le contrôle de cohérence, il est réservé aux administrateurs et ne porte que sur les sociétés dont vous êtes administrateur.

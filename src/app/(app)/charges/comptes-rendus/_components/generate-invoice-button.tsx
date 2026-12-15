@@ -33,6 +33,10 @@ export function GenerateInvoiceButton({ regularizationId, balance }: GenerateInv
           : "Brouillon disponible dans Facturation",
       });
       router.push(`/facturation/${result.data?.invoiceId}`);
+    } else if (result.data?.alreadyExists && result.data.invoiceId) {
+      // Document déjà créé (autre onglet, double clic) : on ouvre l'existant (A97).
+      toast.error(result.error ?? "Le document de cette régularisation existe déjà");
+      router.push(`/facturation/${result.data.invoiceId}`);
     } else {
       toast.error(result.error ?? "Erreur inconnue");
     }

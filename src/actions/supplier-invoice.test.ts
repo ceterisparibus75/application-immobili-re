@@ -273,11 +273,17 @@ describe("updateSupplierInvoiceData", () => {
   it("met à jour les données avec succès", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
-    prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice({ supplierName: "Nouveau fournisseur" }) as never);
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const result = await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, supplierName: "Nouveau fournisseur" });
     expect(result.success).toBe(true);
-    expect(prismaMock.supplierInvoice.update).toHaveBeenCalled();
+    // Champ financier modifié : mise à jour conditionnelle au statut éditable.
+    expect(prismaMock.supplierInvoice.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { in: ["PENDING_REVIEW", "REJECTED"] } }),
+        data: expect.objectContaining({ supplierName: "Nouveau fournisseur" }),
+      })
+    );
   });
 
   it("chiffre l'IBAN si fourni", async () => {
@@ -302,7 +308,7 @@ describe("updateSupplierInvoiceData", () => {
   it("met a jour les champs de date (lignes 254-263)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
-    prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice() as never);
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 } as never);
     const result = await updateSupplierInvoiceData(SOCIETY_ID, {
       id: INVOICE_ID,
       invoiceDate: "2026-01-15",
@@ -311,7 +317,7 @@ describe("updateSupplierInvoiceData", () => {
       periodEnd: "2026-01-31",
     });
     expect(result.success).toBe(true);
-    expect(prismaMock.supplierInvoice.update).toHaveBeenCalledWith(
+    expect(prismaMock.supplierInvoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ invoiceDate: expect.any(Date) }) })
     );
   });
@@ -463,7 +469,7 @@ describe("validateSupplierInvoice", () => {
             .mockResolvedValueOnce(mockAccount445),
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "journal-1" }) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -504,7 +510,7 @@ describe("validateSupplierInvoice", () => {
           findFirst,
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "journal-1" }) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -552,7 +558,7 @@ describe("validateSupplierInvoice", () => {
           findFirst,
         },
         journalEntry: { create: journalCreate },
-        supplierInvoice: { update: supplierUpdate },
+        supplierInvoice: { update: supplierUpdate, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -832,7 +838,7 @@ describe("markSupplierInvoicePaid", () => {
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "bque-1" }) },
         charge: { update: vi.fn().mockResolvedValue({}) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -932,7 +938,7 @@ describe("updateSupplierInvoiceData — branches restantes", () => {
   it("stocke null pour les dates nulles (B18/B20/B22/B24 arm1)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
-    prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice() as never);
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 } as never);
     const result = await updateSupplierInvoiceData(SOCIETY_ID, {
       id: INVOICE_ID,
       invoiceDate: null,
@@ -941,7 +947,7 @@ describe("updateSupplierInvoiceData — branches restantes", () => {
       periodEnd: null,
     });
     expect(result.success).toBe(true);
-    expect(prismaMock.supplierInvoice.update).toHaveBeenCalledWith(
+    expect(prismaMock.supplierInvoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ invoiceDate: null, dueDate: null, periodStart: null, periodEnd: null }),
       })
@@ -971,7 +977,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
           findFirst: vi.fn().mockResolvedValue({ id: "acc-401" }),
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "jnl-1" }) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1001,10 +1007,11 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
           findUnique: vi.fn().mockResolvedValue(null),
           findFirst: vi.fn()
             .mockResolvedValueOnce({ id: "acc-60" })
-            .mockResolvedValueOnce({ id: "acc-401" }),
+            .mockResolvedValueOnce({ id: "acc-401" })
+            .mockResolvedValueOnce({ id: "acc-44566" }), // TVA déduite : 1 200 − 1 000
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "jnl-1" }) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1029,7 +1036,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
           findUnique: vi.fn().mockResolvedValue(null),
           findFirst: vi.fn().mockResolvedValue(null),
         },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1038,7 +1045,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     expect(result.data?.journalEntryId).toBeNull();
   });
 
-  it("saute la ligne TVA si compte 44566 introuvable (B47 arm1)", async () => {
+  it("A41 — refuse la validation si le compte 44566 est introuvable (jamais débit 1 000 / crédit 1 200)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice({
       status: "PENDING_REVIEW",
@@ -1051,6 +1058,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
       supplierName: "Fournisseur SA",
       invoiceDate: new Date("2026-04-01"),
     }) as never);
+    const journalCreate = vi.fn();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
@@ -1060,16 +1068,17 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
           findFirst: vi.fn()
             .mockResolvedValueOnce({ id: "acc-60" })
             .mockResolvedValueOnce({ id: "acc-401" })
-            .mockResolvedValueOnce(null), // compte44566 absent → B47 arm1
+            .mockResolvedValueOnce(null), // compte 44566 absent
         },
-        journalEntry: { create: vi.fn().mockResolvedValue({ id: "jnl-vat" }) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        journalEntry: { create: journalCreate },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
     const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
-    expect(result.success).toBe(true);
-    expect(result.data?.chargeId).toBe("chg-vat");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Compte de TVA déductible 44566 introuvable/);
+    expect(journalCreate).not.toHaveBeenCalled();
   });
 });
 
@@ -1083,7 +1092,7 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
         accountingAccount: { findFirst: vi.fn().mockResolvedValue(null) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1106,7 +1115,7 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
             .mockResolvedValueOnce({ id: "acc-512" }),
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "bque-x" }) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}) },
+        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1161,6 +1170,7 @@ describe("updateSupplierInvoiceData — cloisonnement des rattachements (anti-ID
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
     prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice() as never);
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.building.count.mockResolvedValue(1 as never);
     prismaMock.lease.count.mockResolvedValue(1 as never);
     prismaMock.tenant.count.mockResolvedValue(1 as never);

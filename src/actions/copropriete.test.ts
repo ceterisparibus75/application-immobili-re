@@ -44,7 +44,11 @@ beforeEach(() => {
   prismaMock.coproAssembly.findFirst.mockImplementation(((a: WhereArg) =>
     Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
   prismaMock.coproResolution.findFirst.mockImplementation(((a: WhereArg) =>
-    Promise.resolve({ id: a.where.id, assembly: { coproprieteId: COPRO_ID } })) as never);
+    Promise.resolve({
+      id: a.where.id,
+      status: "PENDING",
+      assembly: { coproprieteId: COPRO_ID, status: "IN_PROGRESS" },
+    })) as never);
   prismaMock.coproLot.deleteMany.mockResolvedValue({ count: 1 } as never);
 });
 
@@ -373,6 +377,87 @@ describe("recordVote", () => {
         where: { resolutionId_lotId: { resolutionId: RESOLUTION_ID, lotId: CLOT_ID } },
       })
     );
+  });
+});
+
+// ─── A122 : votes figés après clôture (audit Codex) ─────────────────────────
+
+describe("recordVote — résolution close ou assemblée clôturée (A122)", () => {
+  const vote = (choice: "POUR" | "CONTRE") => ({
+    resolutionId: RESOLUTION_ID,
+    lotId: CLOT_ID,
+    vote: choice,
+    proxy: false,
+  });
+
+  /** Base simulée : une résolution, un lot de 600 tantièmes, closeResolution réel. */
+  function simulateResolution(assemblyStatus = "IN_PROGRESS") {
+    const state = { status: "PENDING", votesFor: 0, votesAgainst: 0, abstentions: 0, choice: null as string | null };
+    prismaMock.$queryRaw.mockResolvedValue([] as never);
+    prismaMock.coproResolution.findFirst.mockImplementation((() =>
+      Promise.resolve({
+        id: RESOLUTION_ID,
+        majority: "SIMPLE",
+        ...state,
+        assembly: { coproprieteId: COPRO_ID, status: assemblyStatus, copropriete: { totalTantiemes: 1000 } },
+      })) as never);
+    prismaMock.coproVote.upsert.mockImplementation(((args: { update: { vote: string } }) => {
+      state.choice = args.update.vote;
+      return Promise.resolve({ id: VOTE_ID });
+    }) as never);
+    prismaMock.coproVote.findMany.mockImplementation((() =>
+      Promise.resolve(state.choice ? [{ vote: state.choice, lot: { tantiemes: 600 } }] : [])) as never);
+    prismaMock.coproResolution.update.mockImplementation(((args: { data: Partial<typeof state> }) => {
+      Object.assign(state, args.data);
+      return Promise.resolve({});
+    }) as never);
+    return state;
+  }
+
+  it("600 voix pour, clôture « Adoptée », puis 600 contre : le changement est refusé", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const state = simulateResolution();
+
+    expect((await recordVote(SOCIETY_ID, vote("POUR"))).success).toBe(true);
+    expect(await closeResolution(SOCIETY_ID, RESOLUTION_ID)).toEqual({ success: true, data: { status: "ADOPTED" } });
+
+    const r = await recordVote(SOCIETY_ID, vote("CONTRE"));
+
+    expect(r).toEqual({
+      success: false,
+      error: "La résolution est adoptée et close : les votes ne peuvent plus être modifiés",
+    });
+    expect(state).toMatchObject({ status: "ADOPTED", votesFor: 600, votesAgainst: 0, choice: "POUR" });
+  });
+
+  it("refuse un vote sur une résolution rejetée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const state = simulateResolution();
+    state.status = "REJECTED";
+
+    const r = await recordVote(SOCIETY_ID, vote("POUR"));
+    expect(r.error).toBe("La résolution est rejetée et close : les votes ne peuvent plus être modifiés");
+    expect(prismaMock.coproVote.upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuse un vote quand l'assemblée générale est clôturée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    simulateResolution("COMPLETED");
+
+    const r = await recordVote(SOCIETY_ID, vote("POUR"));
+    expect(r.error).toBe("L'assemblée générale est clôturée : les votes ne peuvent plus être modifiés");
+    expect(prismaMock.coproVote.upsert).not.toHaveBeenCalled();
+  });
+
+  it("tant que la résolution est ouverte, le décompte suit chaque modification de vote", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const state = simulateResolution();
+
+    await recordVote(SOCIETY_ID, vote("POUR"));
+    expect(state).toMatchObject({ votesFor: 600, votesAgainst: 0 });
+    await recordVote(SOCIETY_ID, vote("CONTRE"));
+    expect(state).toMatchObject({ votesFor: 0, votesAgainst: 600, status: "PENDING" });
+    expect(await closeResolution(SOCIETY_ID, RESOLUTION_ID)).toEqual({ success: true, data: { status: "REJECTED" } });
   });
 });
 

@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { SocietySwitchLink } from "@/app/(app)/proprietaire/_components/society-switch-link";
 import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { INVOICE_STATUS_LABELS } from "@/lib/labels/invoice-status";
+import type { InvoiceStatus } from "@/generated/prisma/client";
 
 export const metadata = { title: "Cohérence de la facturation" };
 export const dynamic = "force-dynamic";
@@ -29,7 +31,8 @@ export default async function CoherenceFacturationPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Cohérence de la facturation</h1>
         <p className="text-muted-foreground">
           Contrôles en lecture seule, recalculés à chaque chargement : avoirs non lettrés ou de montant positif,
-          statuts « Payée » non couverts, factures déjà couvertes encore impayées, quittances dont l'appel de loyer n'est pas payé.
+          statuts « Payée » non couverts, factures déjà couvertes encore impayées, quittances dont l'appel de loyer n'est pas payé,
+          appels de loyer en double pour un même bail et une même période.
           Chaque ligne ouvre la fiche concernée ; la correction se fait au cas par cas.
         </p>
       </div>
@@ -100,8 +103,36 @@ export default async function CoherenceFacturationPage() {
                               <td className="py-2 whitespace-nowrap">{row.invoiceNumber ?? "Brouillon"}</td>
                               <td className="py-2">{row.tenantName}</td>
                               <td className="py-2 text-right tabular-nums whitespace-nowrap">{formatCurrency(row.amount)}</td>
-                              <td className="py-2 text-xs text-muted-foreground">{row.detail}</td>
+                              <td className="py-2 text-xs text-muted-foreground">
+                                {row.detail}
+                                {row.related && row.related.length > 0 && (
+                                  <ul className="mt-2 space-y-1.5">
+                                    {row.related.map((inv) => (
+                                      <li key={inv.invoiceId} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground">
+                                        <span className="font-medium">{inv.invoiceNumber ?? "Sans numéro"}</span>
+                                        <span>{INVOICE_STATUS_LABELS[inv.status as InvoiceStatus] ?? inv.status}</span>
+                                        <span className="tabular-nums">Montant {formatCurrency(inv.amount)}</span>
+                                        <span className="tabular-nums">Payé {formatCurrency(inv.paid)}</span>
+                                        {inv.credited > 0 && (
+                                          <span className="tabular-nums">Avoirs {formatCurrency(inv.credited)}</span>
+                                        )}
+                                        {inv.neutralized && <Badge variant="secondary">Neutralisé par avoir</Badge>}
+                                        <SocietySwitchLink
+                                          href={`/facturation/${inv.invoiceId}`}
+                                          societyId={society.societyId}
+                                          className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium hover:bg-muted"
+                                        >
+                                          Ouvrir la fiche
+                                          <span className="sr-only"> {inv.invoiceNumber ?? ""}</span>
+                                          <ExternalLink className="h-3 w-3" aria-hidden />
+                                        </SocietySwitchLink>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </td>
                               <td className="py-2 text-right">
+                                {!row.related && (
                                 <SocietySwitchLink
                                   href={`/facturation/${row.invoiceId}`}
                                   societyId={society.societyId}
@@ -110,6 +141,7 @@ export default async function CoherenceFacturationPage() {
                                   Ouvrir la fiche
                                   <ExternalLink className="h-3 w-3" aria-hidden />
                                 </SocietySwitchLink>
+                                )}
                               </td>
                             </tr>
                           ))}

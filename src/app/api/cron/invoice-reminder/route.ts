@@ -5,6 +5,29 @@ import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
+import { sendReminderEmail } from "@/lib/email";
+import { getAllEmailCopyBcc } from "@/lib/email-copy";
+import { getMandataireBccEmails } from "@/lib/tenant-email-routing";
+import { reportError } from "@/lib/non-blocking-log";
+import { deliverEmail } from "@/lib/email-delivery";
+import type { ReminderLevel } from "@/generated/prisma/client";
+
+/** Niveau du modèle de courriel de relance (src/lib/email.ts › sendReminderEmail). */
+const LEVEL_MAP: Record<ReminderLevel, 1 | 2 | 3> = {
+  RELANCE_1: 1,
+  RELANCE_2: 2,
+  MISE_EN_DEMEURE: 3,
+  CONTENTIEUX: 3,
+};
+
+/** Statuts de courriel posés sur une relance automatique non envoyée. */
+const EMAIL_STATUS_FAILED = "failed";
+const EMAIL_STATUS_NO_EMAIL = "no_email";
+
+/** Canal de l'étape : « email », « email+courrier »… (casse indifférente). */
+function isEmailChannel(channel: string | null | undefined): boolean {
+  return !channel || channel.toLowerCase().includes("email");
+}
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -54,8 +77,13 @@ export async function GET(req: NextRequest) {
 
     const newlyOverdue = new Set(overdueResult.map((invoice) => invoice.id));
 
-    // 2. Auto-escalade : créer des relances automatiques
+    // 2. Auto-escalade : créer ET envoyer les relances automatiques.
+    // A25 (17/12/2026) : la relance n'est marquée envoyée (isSent, sentAt) et la facture
+    // RELANCEE qu'après un envoi Resend réussi ; sinon la relance reste « échouée » et la
+    // facture est inchangée.
     let remindersCreated = 0;
+    let remindersFailed = 0;
+    let remindersWithoutEmail = 0;
 
     const overdueInvoices = await prisma.invoice.findMany({
       where: {
@@ -65,7 +93,18 @@ export async function GET(req: NextRequest) {
         sentAt: { not: null }, // Safety belt : ne jamais relancer un appel jamais envoyé
       },
       include: {
-        tenant: { select: { id: true, email: true } },
+        tenant: {
+          select: {
+            id: true,
+            email: true,
+            billingEmail: true,
+            entityType: true,
+            companyName: true,
+            firstName: true,
+            lastName: true,
+          },
+        },
+        society: { select: { name: true } },
         lease: { select: { id: true, societyId: true } },
         payments: { select: { amount: true } },
         creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
@@ -98,23 +137,40 @@ export async function GET(req: NextRequest) {
       });
       if (!scenario) continue;
 
-      // Vérifier les relances déjà envoyées pour ce bail contenant cette facture
+      // A26 (17/12/2026) : seules les relances effectivement envoyées font progresser le
+      // scénario. Une relance manuelle ou automatique échouée ne compte pas : le niveau
+      // est retenté au passage suivant.
       const existingReminders = await prisma.reminder.findMany({
         where: { leaseId },
-        select: { level: true, invoiceIds: true },
+        select: { level: true, invoiceIds: true, isSent: true, emailStatus: true },
       });
-      // Niveaux déjà envoyés pour cette facture spécifique
-      const sentLevels = new Set(
-        existingReminders
-          .filter((r) => r.invoiceIds.includes(invoice.id))
-          .map((r) => r.level)
+      const remindersForInvoice = existingReminders.filter((r) => r.invoiceIds.includes(invoice.id));
+      const sentLevels = new Set(remindersForInvoice.filter((r) => r.isSent).map((r) => r.level));
+
+      // Pas d'envoi automatique pour une étape à valider (mise en demeure) ni pour une étape
+      // « courrier » seul : seul le courriel part automatiquement.
+      const step = scenario.steps.find(
+        (s) =>
+          daysSinceDue >= s.daysAfterDue &&
+          !sentLevels.has(s.level) &&
+          !s.requiresValidation &&
+          isEmailChannel(s.channel)
       );
+      if (!step) continue;
 
-      // Trouver la prochaine étape applicable
-      for (const step of scenario.steps) {
-        if (daysSinceDue >= step.daysAfterDue && !sentLevels.has(step.level)) {
-          if (step.requiresValidation) continue; // Pas d'auto-envoi pour les mises en demeure
+      const tenant = invoice.tenant;
+      const tenantEmail = tenant?.billingEmail || tenant?.email || null;
+      const invoiceRef = invoice.invoiceNumber ?? invoice.id;
 
+      if (!tenantEmail) {
+        // Locataire sans adresse : rien n'est marqué envoyé. Le cas est signalé une seule
+        // fois par facture et par niveau (relance « non envoyée » visible dans l'historique
+        // des relances + journal Sentry), sans recréer de ligne à chaque passage.
+        remindersWithoutEmail++;
+        const alreadyFlagged = remindersForInvoice.some(
+          (r) => r.level === step.level && !r.isSent && r.emailStatus === EMAIL_STATUS_NO_EMAIL
+        );
+        if (!alreadyFlagged) {
           await prisma.reminder.create({
             data: {
               leaseId,
@@ -125,26 +181,102 @@ export async function GET(req: NextRequest) {
               channel: step.channel,
               subject: step.subject,
               body: step.bodyTemplate,
-              sentAt: now,
-              isSent: true,
+              isSent: false,
+              sentAt: null,
+              emailStatus: EMAIL_STATUS_NO_EMAIL,
             },
           });
-
-          await prisma.invoice.update({
-            where: { id: invoice.id },
-            data: { status: "RELANCEE" },
-          });
-
-          remindersCreated++;
-          break; // Une seule relance par exécution de cron
+          reportError(
+            "cron/invoice-reminder.no-email",
+            new Error("Relance automatique non envoyée : le locataire n'a pas d'adresse électronique"),
+            { societyId, invoiceId: invoice.id, leaseId, tenantId: invoice.tenantId, level: step.level }
+          );
         }
+        continue;
       }
+
+      // La relance est d'abord enregistrée NON envoyée ; elle ne passe envoyée qu'après Resend.
+      const reminder = await prisma.reminder.create({
+        data: {
+          leaseId,
+          tenantId: invoice.tenantId,
+          level: step.level,
+          invoiceIds: [invoice.id],
+          totalAmount: remaining,
+          channel: step.channel,
+          subject: step.subject,
+          body: step.bodyTemplate,
+          isSent: false,
+          sentAt: null,
+        },
+        select: { id: true },
+      });
+
+      const tenantName =
+        tenant?.entityType === "PERSONNE_MORALE"
+          ? (tenant.companyName ?? "")
+          : `${tenant?.firstName ?? ""} ${tenant?.lastName ?? ""}`.trim();
+
+      // Même mécanisme que les relances manuelles (src/actions/reminder.ts) : modèle
+      // sendReminderEmail, copies internes et mandataires « reçoit les relances » en copie cachée.
+      // deliverEmail (src/lib/email-delivery.ts) signale l'échec et ne lève jamais.
+      const outcome = await deliverEmail(
+        "cron/invoice-reminder.send-failed",
+        async () => {
+          const [internalBcc, mandataireBcc] = await Promise.all([
+            getAllEmailCopyBcc(societyId),
+            tenant ? getMandataireBccEmails(tenant.id, "reminder", [tenantEmail]) : Promise.resolve([]),
+          ]);
+          return sendReminderEmail({
+            to: tenantEmail,
+            tenantName,
+            amount: remaining,
+            dueDate: invoice.dueDate.toLocaleDateString("fr-FR"),
+            invoiceRef,
+            reminderLevel: LEVEL_MAP[step.level],
+            societyName: invoice.society?.name ?? "",
+            bcc: [...internalBcc, ...mandataireBcc],
+            proofContext: {
+              societyId,
+              entityType: "Reminder",
+              entityId: reminder.id,
+              tenantId: invoice.tenantId,
+              leaseId,
+              invoiceId: invoice.id,
+              recipientName: tenantName || null,
+              evidence: { origin: "cron/invoice-reminder", level: step.level },
+            },
+          });
+        },
+        { societyId, invoiceId: invoice.id, reminderId: reminder.id, level: step.level }
+      );
+
+      if (!outcome.ok) {
+        await prisma.reminder.update({
+          where: { id: reminder.id },
+          data: { isSent: false, sentAt: null, emailStatus: EMAIL_STATUS_FAILED },
+        });
+        remindersFailed++;
+        continue;
+      }
+
+      await prisma.reminder.update({
+        where: { id: reminder.id },
+        data: { isSent: true, sentAt: new Date(), emailStatus: "sent" },
+      });
+      await prisma.invoice.update({
+        where: { id: invoice.id },
+        data: { status: "RELANCEE" },
+      });
+      remindersCreated++;
     }
 
     return NextResponse.json({
       success: true,
       overdueMarked: overdueResult.length,
       remindersCreated,
+      remindersFailed,
+      remindersWithoutEmail,
     });
   } catch (error) {
     console.error("[cron/invoice-reminder]", error);

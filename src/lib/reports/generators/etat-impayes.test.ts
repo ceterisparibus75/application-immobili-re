@@ -490,4 +490,26 @@ describe("generateEtatImpayes", () => {
     expect(result.contentType).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     expect(excelMocks.writeBuffer).toHaveBeenCalled();
   });
+
+  it("A11 — une reprise de 400 € entièrement rapprochée ne figure pas dans l'état des impayés Excel", async () => {
+    const today = new Date();
+    const rows = [{
+      tenantId: "tenant-1", amount: 400, isReconciled: true,
+      dueDate: new Date(today.getTime() - 40 * 86400000),
+      tenant: { entityType: "PERSONNE_MORALE", companyName: "REPRISE SOLDEE", firstName: null, lastName: null },
+      lease: { lot: { number: "A1", building: { name: "Immeuble A" } } },
+    }];
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    // Simule le filtre de la base : une reprise rapprochée n'est pas renvoyée si la requête l'exclut.
+    prismaMock.tenantBalanceAdjustment.findMany.mockImplementation((async (args: { where: { isReconciled?: boolean } }) =>
+      rows.filter((row) => args.where.isReconciled !== false || !row.isReconciled)) as never);
+
+    await generateEtatImpayes({ societyId: "society-1", type: "ETAT_IMPAYES", format: "xlsx", society: { name: "Ma Société" } });
+
+    expect(prismaMock.tenantBalanceAdjustment.findMany.mock.calls[0][0]?.where).toMatchObject({ isReconciled: false, amount: { gt: 0 } });
+    const written = JSON.stringify(
+      excelMocks.addWorksheet.mock.results.flatMap((r) => (r.value as { addRow: { mock: { calls: unknown[] } } }).addRow.mock.calls),
+    );
+    expect(written).not.toContain("REPRISE SOLDEE");
+  });
 });

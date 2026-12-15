@@ -38,13 +38,14 @@ export default async function InspectionDetailPage({
   const inspection = await getInspectionById(societyId, inspectionId);
   if (!inspection) return notFound();
 
-  const tenant = inspection.lease.tenant;
+  // Locataire et lot du jour de l'état des lieux, pas ceux du bail actuel (A125).
+  const tenant = inspection.tenantAtDate;
   const tenantName =
     tenant.entityType === "PERSONNE_MORALE"
       ? tenant.companyName ?? "—"
       : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—";
 
-  const lot = inspection.lease.lot;
+  const lot = inspection.lotAtDate;
   const locationLabel = `${lot.building.name} — Lot ${lot.number}, ${lot.building.city}`;
 
 

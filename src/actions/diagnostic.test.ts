@@ -247,17 +247,23 @@ describe("diagnostic actions", () => {
     const result = await updateDiagnostic(SOCIETY_ID, {
       id: DIAGNOSTIC_ID,
       performedAt: "2026-05-01",
-      // expiresAt absent → null
+      // expiresAt absent → inchangé (A59)
     });
 
     expect(result).toEqual({ success: true });
-    expect(prismaMock.diagnostic.update).toHaveBeenCalledWith({
-      where: { id: DIAGNOSTIC_ID },
-      data: expect.objectContaining({
-        performedAt: new Date("2026-05-01"),
-        expiresAt: null,
-      }),
-    });
+    const data = prismaMock.diagnostic.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.performedAt).toEqual(new Date("2026-05-01"));
+    expect(data.expiresAt).toBeUndefined();
+  });
+
+  it("A59 — updateDiagnostic vide la date d'expiration sur null explicite", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.diagnostic.findFirst.mockResolvedValue({ id: DIAGNOSTIC_ID, buildingId: BUILDING_ID } as never);
+
+    await updateDiagnostic(SOCIETY_ID, { id: DIAGNOSTIC_ID, expiresAt: null });
+
+    const data = prismaMock.diagnostic.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.expiresAt).toBeNull();
   });
 });
 

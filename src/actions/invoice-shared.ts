@@ -14,11 +14,16 @@ import {
   computeRevisionProrata,
   computeProratedPeriodRent,
   proratedProvisionHT,
+  rentAmendmentsSelect,
+  rentHistory,
   validatedRevisionsSelect,
   type ProratedPeriodRent,
+  type RentAmendmentLike,
   type RevisionProrataResult,
   type ValidatedRevisionLike,
 } from "@/lib/rent-period";
+import { computeManagementFee } from "@/lib/management-fees";
+import { monthsPerPeriod } from "@/lib/lease-periodicity";
 import type { PaymentFrequency, BillingTerm, Prisma } from "@/generated/prisma/client";
 
 // ============================================================
@@ -246,49 +251,20 @@ export function computeIssueDueDate(
 // dans src/lib/rent-period.ts (partagée avec le cron generate-drafts).
 export { computeRentForPeriod, buildRevisionProrataLines };
 
-/** Calcule les honoraires de gestion tiers */
-export function computeManagementFee(
-  lease: {
-    managementFeeType: string | null;
-    managementFeeValue: number | null;
-    managementFeeBasis: string | null;
-    managementFeeVatRate: number | null;
-  },
-  rentHT: number,
-  chargesHT: number,
-  totalTTC: number
-): { feeHT: number; feeVAT: number; feeTTC: number } {
-  if (!lease.managementFeeType || !lease.managementFeeValue) {
-    return { feeHT: 0, feeVAT: 0, feeTTC: 0 };
-  }
-
-  let feeHT: number;
-  if (lease.managementFeeType === "FORFAIT") {
-    feeHT = lease.managementFeeValue;
-  } else {
-    const base =
-      lease.managementFeeBasis === "LOYER_HT"
-        ? rentHT
-        : lease.managementFeeBasis === "LOYER_CHARGES_HT"
-          ? rentHT + chargesHT
-          : totalTTC;
-    feeHT = Math.round(base * (lease.managementFeeValue / 100) * 100) / 100;
-  }
-
-  const vatRate = lease.managementFeeVatRate ?? 20;
-  const feeVAT = Math.round(feeHT * (vatRate / 100) * 100) / 100;
-  return { feeHT, feeVAT, feeTTC: Math.round((feeHT + feeVAT) * 100) / 100 };
-}
+// Honoraires de gestion tiers : règle unique dans src/lib/management-fees.ts
+// (partagée avec la vérification des décomptes de gestion déléguée).
+export { computeManagementFee };
 
 /**
- * Lignes de loyer ventilées avant / après une révision validée prenant effet
- * dans la période. Période entièrement payée : lecture en base (comportement
- * historique) ou révisions déjà chargées (`revisionsFromLease`, cron).
- * Période partiellement occupée ou en franchise : ventilation sur les seuls
- * jours payants, rapportés à la période entière.
+ * Lignes de loyer ventilées avant / après une révision validée ou un avenant
+ * de loyer (A14) prenant effet dans la période. Période entièrement payée :
+ * lecture en base (comportement historique) ou historique déjà chargé
+ * (`revisionsFromLease`, cron). Période partiellement occupée ou en
+ * franchise : ventilation sur les seuls jours payants, rapportés à la
+ * période entière.
  */
 async function revisionProrataForPeriod(
-  lease: { id: string; rentRevisions?: ValidatedRevisionLike[] | null },
+  lease: { id: string; rentRevisions?: ValidatedRevisionLike[] | null; amendments?: RentAmendmentLike[] | null },
   prorated: ProratedPeriodRent,
   periodStart: Date,
   periodEnd: Date,
@@ -299,23 +275,20 @@ async function revisionProrataForPeriod(
   revisionsFromLease: boolean,
 ): Promise<RevisionProrataResult | null> {
   if (prorated.paidDays === 0 || !prorated.paidStart || !prorated.occupancy.occupiedEnd) return null;
+  const history = rentHistory(lease.rentRevisions, lease.amendments);
   if (prorated.paidDays === prorated.occupancy.totalDays) {
     return revisionsFromLease
-      ? computeRevisionProrata(lease.rentRevisions, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator)
+      ? computeRevisionProrata(history, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator)
       : buildRevisionProrataLines(lease.id, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator);
   }
   return computeRevisionProrata(
-    lease.rentRevisions, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator,
+    history, periodStart, periodEnd, vatRate, lotLabel, periodLabel, separator,
     { start: prorated.paidStart, end: prorated.occupancy.occupiedEnd },
   );
 }
 
-const FREQUENCY_MONTHS: Record<string, number> = { MENSUEL: 1, TRIMESTRIEL: 3, SEMESTRIEL: 6, ANNUEL: 12 };
-
-/** Nombre de mois couverts par une période de la périodicité donnée. */
-export function monthsPerPeriod(frequency: string): number {
-  return FREQUENCY_MONTHS[frequency] ?? 1;
-}
+// Nombre de mois d'une échéance : règle unique dans src/lib/lease-periodicity.ts.
+export { monthsPerPeriod };
 
 export type RentCallLease = {
   id: string;
@@ -323,6 +296,7 @@ export type RentCallLease = {
   vatApplicable: boolean;
   vatRate: number | null;
   rentRevisions?: ValidatedRevisionLike[] | null;
+  amendments?: RentAmendmentLike[] | null;
   chargeProvisions: Array<{ monthlyAmount: number; vatRate: number; label: string }>;
 };
 
@@ -435,6 +409,7 @@ export async function computeInvoicePreview(
         select: { startDate: true, endDate: true, rentHT: true },
       },
       rentRevisions: validatedRevisionsSelect,
+      amendments: rentAmendmentsSelect,
       chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true, vatRate: true, label: true } },
       tenant: {
         select: {
@@ -753,6 +728,7 @@ export async function computeRentInvoiceDraft(
         select: { startDate: true, endDate: true, rentHT: true },
       },
       rentRevisions: validatedRevisionsSelect,
+      amendments: rentAmendmentsSelect,
       isThirdPartyManaged: true,
       managementFeeType: true,
       managementFeeValue: true,

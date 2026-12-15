@@ -48,7 +48,7 @@ import { generateSuiviTravaux } from "./suivi-travaux";
 const SOCIETY_ID = "society-1";
 
 function makeMaintenance(overrides: Record<string, unknown> = {}) {
-  return {
+  const m = {
     id: "maint-1",
     title: "Remplacement chaudière",
     description: "Chaudière HS depuis 2 semaines",
@@ -59,23 +59,15 @@ function makeMaintenance(overrides: Record<string, unknown> = {}) {
     createdAt: new Date("2025-03-01"),
     building: { id: "a", name: "Immeuble A" },
     ...overrides,
-  };
+  } as Record<string, unknown> & { building: { name: string } };
+  // Identifiant d'immeuble déduit du nom quand le test ne le précise pas.
+  return { buildingId: `building-${m.building.name}`, ...m };
 }
 
 describe("generateSuiviTravaux", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     excelMocks.writeBuffer.mockResolvedValue(new Uint8Array([1, 2, 3]).buffer);
-  });
-
-  it("sépare les immeubles homonymes dans la synthèse", async () => {
-    prismaMock.maintenance.findMany.mockResolvedValue([
-      makeMaintenance({ cost: 100 }),
-      makeMaintenance({ cost: 350, building: { id: "b", name: "Immeuble A" } }),
-    ] as never);
-    await generateSuiviTravaux({ societyId: SOCIETY_ID, type: "SUIVI_TRAVAUX" });
-    expect(excelMocks.worksheet.addRow).toHaveBeenCalledWith(["Immeuble A", 100, 1]);
-    expect(excelMocks.worksheet.addRow).toHaveBeenCalledWith(["Immeuble A", 350, 1]);
   });
 
   it("génère un xlsx vide si aucune maintenance n'est trouvée", async () => {

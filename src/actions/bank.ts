@@ -15,7 +15,12 @@ import {
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { applyAutoTag } from "@/lib/transaction-auto-tag";
-import { normalizeLabel } from "@/lib/normalize-label";
+import {
+  classifyStatementRows,
+  parseStatementDate,
+  toDateKey,
+  type StatementImportRow,
+} from "@/lib/bank-statement-import";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
@@ -587,30 +592,57 @@ export async function correctBankBalance(
   }
 }
 
-// ─── Import de relevé bancaire (CSV/XLSX) ───────────────────────────────────
+// ─── Import de relevé bancaire (CSV/XLSX/PDF) ───────────────────────────────
 
-export type ImportRow = {
-  transactionDate: string; // ISO ou dd/MM/yyyy
+export type ImportRow = StatementImportRow;
+
+/** Ligne rejetée (date inexistante, libellé vide…) : numéro et raison en français. */
+export type ImportRejectedRow = { line: number; reason: string };
+
+/** Ligne importée mais proche d'une opération existante (±1 jour) : à vérifier. */
+export type ImportPossibleDuplicate = {
+  line: number;
+  transactionDate: string;
   amount: number;
   label: string;
-  reference?: string;
 };
 
 export type ImportBankStatementResult = {
   imported: number;
   skipped: number;
   duplicates: number;
+  /** Lignes invalides, avec leur numéro (100 premières). */
+  rejected: ImportRejectedRow[];
+  /** Lignes importées signalées « doublon possible » (100 premières). */
+  possibleDuplicates: ImportPossibleDuplicate[];
+  /** Nombre total de doublons possibles (la liste est tronquée à 100). */
+  possibleDuplicateCount: number;
 };
 
+/** Taille d'un lot d'insertion : chaque lot et le solde sont écrits dans une même transaction. */
+const IMPORT_BATCH_SIZE = 200;
+const MAX_LISTED = 100;
+
 /**
- * Importe un relevé bancaire en masse avec dédoublonnage intelligent.
+ * Importe un relevé bancaire en masse.
  *
- * Stratégie anti-doublon (3 niveaux) :
- * 1. externalId exact (référence bancaire unique)
- * 2. Empreinte (date + montant + libellé normalisé) — détecte les doublons
- *    même si la référence diffère légèrement entre le fichier et la sync
- * 3. Tolérance ±1 jour sur la date (les banques décalent parfois la date
- *    d'opération vs date de valeur)
+ * Doublons (classement : `classifyStatementRows`, `src/lib/bank-statement-import.ts`) :
+ * 1. référence déjà connue du compte (`externalId`, toutes dates) → écartée ;
+ * 2. même jour + même montant + même libellé normalisé → écartée, sauf si les
+ *    deux opérations ont des références différentes (jamais des doublons) ;
+ * 3. même montant + même libellé à ±1 jour → **importée** et signalée
+ *    « doublon possible » (la tolérance de date ne rejette jamais en silence).
+ *
+ * Solde : chaque lot d'opérations est inséré dans une `prisma.$transaction`
+ * qui met aussi le solde à jour — pas d'opération écrite sans son solde.
+ * - Compte saisi à la main ou par relevés : `currentBalance` est **recalculé**
+ *   (`initialBalance + somme des opérations`, comme `recalculateBankBalance`).
+ *   Le recalcul est idempotent : la reprise d'un import interrompu (lignes
+ *   déjà écrites reconnues comme doublons) donne le même solde qu'un import
+ *   d'une traite, et corrige au passage un ancien solde désaccordé.
+ * - Compte relié à la banque (Powens, Qonto) : le solde vient de la banque et
+ *   peut légitimement différer de la somme des opérations (historique partiel) ;
+ *   il est **incrémenté** du montant du lot, dans la même transaction.
  */
 export async function importBankStatement(
   societyId: string,
@@ -626,14 +658,24 @@ export async function importBankStatement(
     // Vérifier que le compte appartient à la société
     const account = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
-      select: { id: true },
+      select: { id: true, powensAccountId: true, qontoAccountId: true, connectionId: true },
     });
     if (!account) return { success: false, error: "Compte introuvable" };
+    // Compte relié à la banque (Powens, Qonto) : le solde vient de la banque et
+    // ne se recalcule pas depuis les opérations (écart légitime possible).
+    const isConnected = !!(account.powensAccountId || account.qontoAccountId || account.connectionId);
 
     // ── Charger les transactions existantes pour dédoublonnage ────────
-    // Déterminer la plage de dates du fichier importé
-    const importDates = rows.map((r) => parseFlexDate(r.transactionDate)).filter(Boolean) as Date[];
-    if (importDates.length === 0) return { success: false, error: "Aucune date valide dans le fichier" };
+    const importDates = rows
+      .map((r) => parseStatementDate(r.transactionDate))
+      .filter((d): d is Date => d !== null);
+    if (importDates.length === 0) {
+      const first = classifyStatementRows(rows.slice(0, 1), []).find((d) => d.kind === "invalid");
+      return {
+        success: false,
+        error: `Aucune date valide dans le fichier${first && first.kind === "invalid" ? ` (${first.reason})` : ""}`,
+      };
+    }
 
     const minDate = new Date(Math.min(...importDates.map((d) => d.getTime())));
     const maxDate = new Date(Math.max(...importDates.map((d) => d.getTime())));
@@ -641,114 +683,119 @@ export async function importBankStatement(
     minDate.setDate(minDate.getDate() - 2);
     maxDate.setDate(maxDate.getDate() + 2);
 
-    const existingTxs = await prisma.bankTransaction.findMany({
-      where: {
-        bankAccountId,
-        transactionDate: { gte: minDate, lte: maxDate },
-      },
-      select: {
-        transactionDate: true,
-        amount: true,
-        label: true,
-        externalId: true,
-      },
-    });
+    const references = Array.from(
+      new Set(rows.map((r) => r.reference?.trim()).filter((r): r is string => !!r))
+    );
 
-    // Index des empreintes existantes : "YYYY-MM-DD|montant|label_norm"
-    const existingFingerprints = new Set<string>();
-    // Index élargi ±1 jour pour tolérance de date
-    const existingFingerprintsLoose = new Set<string>();
-    const existingExternalIds = new Set<string>();
+    const [existingTxs, knownRefs] = await Promise.all([
+      prisma.bankTransaction.findMany({
+        where: { bankAccountId, transactionDate: { gte: minDate, lte: maxDate } },
+        select: {
+          transactionDate: true,
+          amount: true,
+          label: true,
+          reference: true,
+          externalId: true,
+          importBatch: true,
+        },
+      }),
+      // Références déjà présentes sur le compte, toutes dates confondues : l'index
+      // unique [bankAccountId, externalId] refuserait sinon l'insertion.
+      references.length > 0
+        ? prisma.bankTransaction.findMany({
+            where: { bankAccountId, externalId: { in: references } },
+            select: { externalId: true },
+          })
+        : Promise.resolve([] as Array<{ externalId: string | null }>),
+    ]);
 
-    for (const tx of existingTxs) {
-      if (tx.externalId) existingExternalIds.add(tx.externalId);
-      const d = new Date(tx.transactionDate);
-      const dateStr = toDateKey(d);
-      const norm = normalizeLabel(tx.label);
-      const amountKey = Math.round(tx.amount * 100).toString();
-      existingFingerprints.add(`${dateStr}|${amountKey}|${norm}`);
+    const decisions = classifyStatementRows(
+      rows,
+      existingTxs ?? [],
+      (knownRefs ?? []).map((t) => t.externalId).filter((id): id is string => !!id)
+    );
 
-      // ±1 jour
-      for (const offset of [-1, 0, 1]) {
-        const offsetDate = new Date(d);
-        offsetDate.setDate(offsetDate.getDate() + offset);
-        existingFingerprintsLoose.add(`${toDateKey(offsetDate)}|${amountKey}|${norm}`);
-      }
-    }
-
-    // ── Importer ─────────────────────────────────────────────────────
+    // ── Préparer les insertions ──────────────────────────────────────
     const batchId = "csv-import-" + String(Date.now());
-    let imported = 0;
+    const rejected: ImportRejectedRow[] = [];
+    const possibleDuplicates: ImportPossibleDuplicate[] = [];
+    let possibleDuplicateCount = 0;
     let skipped = 0;
     let duplicates = 0;
-    let balanceDelta = 0;
+    const toCreate: Array<{
+      bankAccountId: string;
+      transactionDate: Date;
+      amount: number;
+      label: string;
+      reference: string | null;
+      externalId: string | null;
+      category: string | null;
+      importBatch: string;
+    }> = [];
 
-    for (const row of rows) {
-      // Valider la ligne
-      const date = parseFlexDate(row.transactionDate);
-      if (!date || !row.label?.trim() || isNaN(row.amount)) {
+    for (const decision of decisions) {
+      if (decision.kind === "invalid") {
         skipped++;
+        if (rejected.length < MAX_LISTED) rejected.push({ line: decision.line, reason: decision.reason });
         continue;
       }
-
-      const dateStr = toDateKey(date);
-      const norm = normalizeLabel(row.label);
-      const amountKey = Math.round(row.amount * 100).toString();
-      const fingerprint = `${dateStr}|${amountKey}|${norm}`;
-
-      // Niveau 1 : référence exacte
-      if (row.reference && existingExternalIds.has(row.reference)) {
+      if (decision.kind === "duplicate") {
         duplicates++;
         continue;
       }
-
-      // Niveau 2 : empreinte exacte (date + montant + libellé)
-      if (existingFingerprints.has(fingerprint)) {
-        duplicates++;
-        continue;
+      if (decision.possibleDuplicate) {
+        possibleDuplicateCount++;
+        if (possibleDuplicates.length < MAX_LISTED) {
+          possibleDuplicates.push({
+            line: decision.line,
+            transactionDate: toDateKey(decision.date),
+            amount: decision.amount,
+            label: decision.label,
+          });
+        }
       }
-
-      // Niveau 3 : empreinte avec tolérance ±1 jour
-      if (existingFingerprintsLoose.has(fingerprint)) {
-        duplicates++;
-        continue;
-      }
-
-      // Auto-tag
-      const category = await applyAutoTag(societyId, row.label);
-
-      await prisma.bankTransaction.create({
-        data: {
-          bankAccountId,
-          transactionDate: date,
-          amount: row.amount,
-          label: row.label.trim(),
-          reference: row.reference?.trim() || null,
-          externalId: row.reference?.trim() || null,
-          category,
-          importBatch: batchId,
-        },
+      toCreate.push({
+        bankAccountId,
+        transactionDate: decision.date,
+        amount: decision.amount,
+        label: decision.label,
+        reference: decision.reference,
+        externalId: decision.reference,
+        category: await applyAutoTag(societyId, decision.label),
+        importBatch: batchId,
       });
-
-      // Ajouter au set pour dédoublonner dans le fichier lui-même
-      existingFingerprints.add(fingerprint);
-      for (const offset of [-1, 0, 1]) {
-        const offsetDate = new Date(date);
-        offsetDate.setDate(offsetDate.getDate() + offset);
-        existingFingerprintsLoose.add(`${toDateKey(offsetDate)}|${amountKey}|${norm}`);
-      }
-      if (row.reference) existingExternalIds.add(row.reference);
-
-      balanceDelta += row.amount;
-      imported++;
     }
 
-    // Mettre à jour le solde
-    if (imported > 0) {
-      await prisma.bankAccount.update({
-        where: { id: bankAccountId },
-        data: { currentBalance: { increment: balanceDelta } },
+    // ── Écrire par lots : opérations + solde dans la même transaction ─
+    let imported = 0;
+    for (let i = 0; i < toCreate.length; i += IMPORT_BATCH_SIZE) {
+      const lot = toCreate.slice(i, i + IMPORT_BATCH_SIZE);
+      const created = await prisma.$transaction(async (tx) => {
+        // Pas de skipDuplicates : les références connues sont déjà écartées ; une
+        // insertion concurrente fait échouer le lot entier (rien d'écrit, solde intact).
+        const result = await tx.bankTransaction.createMany({ data: lot });
+        if (isConnected) {
+          const delta = lot.reduce((sum, row) => sum + row.amount, 0);
+          await tx.bankAccount.update({
+            where: { id: bankAccountId },
+            data: { currentBalance: { increment: delta } },
+          });
+          return result.count;
+        }
+        const [current, sum] = await Promise.all([
+          tx.bankAccount.findUniqueOrThrow({
+            where: { id: bankAccountId },
+            select: { initialBalance: true },
+          }),
+          tx.bankTransaction.aggregate({ where: { bankAccountId }, _sum: { amount: true } }),
+        ]);
+        await tx.bankAccount.update({
+          where: { id: bankAccountId },
+          data: { currentBalance: (current.initialBalance ?? 0) + (sum._sum.amount ?? 0) },
+        });
+        return result.count;
       });
+      imported += created;
     }
 
     await createAuditLog({
@@ -757,7 +804,14 @@ export async function importBankStatement(
       action: "CREATE",
       entity: "BankTransaction",
       entityId: batchId,
-      details: { action: "csv_import", imported, skipped, duplicates, totalRows: rows.length },
+      details: {
+        action: "csv_import",
+        imported,
+        skipped,
+        duplicates,
+        possibleDuplicates: possibleDuplicateCount,
+        totalRows: rows.length,
+      },
     });
 
     revalidatePath("/banque");
@@ -765,36 +819,14 @@ export async function importBankStatement(
     revalidatePath("/cashflow");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { imported, skipped, duplicates } };
+    return {
+      success: true,
+      data: { imported, skipped, duplicates, rejected, possibleDuplicates, possibleDuplicateCount },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[importBankStatement]", error);
     return { success: false, error: "Erreur lors de l'import du relevé" };
   }
-}
-
-/** Parse une date flexible : dd/MM/yyyy, yyyy-MM-dd, dd-MM-yyyy, dd.MM.yyyy */
-function parseFlexDate(input: string): Date | null {
-  if (!input?.trim()) return null;
-  const s = input.trim();
-
-  // ISO : yyyy-MM-dd
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-    const d = new Date(s);
-    return isNaN(d.getTime()) ? null : d;
-  }
-
-  // FR : dd/MM/yyyy ou dd-MM-yyyy ou dd.MM.yyyy
-  const match = s.match(/^(\d{2})[/\-.](\d{2})[/\-.](\d{4})/);
-  if (match) {
-    const d = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
-    return isNaN(d.getTime()) ? null : d;
-  }
-
-  return null;
-}
-
-function toDateKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }

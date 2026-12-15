@@ -3,6 +3,7 @@
 import { isSocietyStoragePath } from "@/lib/society-storage-path";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { assertBuildingInSociety } from "@/lib/society-ownership";
@@ -17,9 +18,77 @@ import {
   updateAmortizationLineSchema,
   budgetLineSchema,
   addMovementSchema,
+  updateMovementSchema,
   generateAmortizationTable,
+  addMonthsClamped,
+  planAmortizationRegeneration,
+  regenerationRefusedMessage,
   type AmortizationInput,
 } from "@/actions/loan-shared";
+import {
+  firstWorsenedAboveCap,
+  firstWorsenedNegative,
+  negativeBalanceMessage,
+  replayMovementBalances,
+  type MovementForBalance,
+  type ReplayedBalances,
+} from "@/lib/loan-movement-balances";
+
+/** Régénération refusée : des échéances payées ou rapprochées changeraient. */
+class LoanRegenerationRefusedError extends Error {
+  constructor(readonly blockedCount: number) {
+    super(regenerationRefusedMessage(blockedCount));
+  }
+}
+
+/** Échéancier régénéré vide ou incomplet : la transaction est annulée. */
+class EmptyScheduleError extends Error {
+  constructor() {
+    super("L'échéancier régénéré est vide : modification annulée, l'échéancier existant est conservé.");
+  }
+}
+
+type TxClient = Prisma.TransactionClient;
+
+/**
+ * Remplace l'échéancier d'un emprunt dans la transaction fournie.
+ * - Le paiement et le rapprochement ne sont repris que pour une échéance
+ *   strictement inchangée (même date civile, mêmes montants au centime).
+ * - Toute échéance payée ou rapprochée qui changerait fait refuser l'opération
+ *   (LoanRegenerationRefusedError) : rien n'est modifié.
+ * - Un échéancier ne peut jamais rester vide (EmptyScheduleError).
+ */
+async function replaceAmortizationSchedule(
+  tx: TxClient,
+  loanId: string,
+  input: AmortizationInput,
+): Promise<number> {
+  const existingLines = await tx.loanAmortizationLine.findMany({
+    where: { loanId },
+    select: {
+      period: true, dueDate: true,
+      principalPayment: true, interestPayment: true, insurancePayment: true, totalPayment: true,
+      isPaid: true, paidAt: true,
+      principalPaidAt: true, interestPaidAt: true, insurancePaidAt: true,
+      principalBankTransactionId: true, interestBankTransactionId: true, insuranceBankTransactionId: true,
+    },
+  });
+
+  const newLines = generateAmortizationTable(input);
+  if (newLines.length === 0) throw new EmptyScheduleError();
+
+  const plan = planAmortizationRegeneration(existingLines, newLines);
+  if (plan.blockedPeriods.length > 0) {
+    throw new LoanRegenerationRefusedError(plan.blockedPeriods.length);
+  }
+
+  await tx.loanAmortizationLine.deleteMany({ where: { loanId } });
+  const created = await tx.loanAmortizationLine.createMany({
+    data: plan.rows.map((row) => ({ ...row, loanId })),
+  });
+  if (!created || created.count !== newLines.length) throw new EmptyScheduleError();
+  return newLines.length;
+}
 
 /** Retourne un message d'erreur si l'immeuble n'appartient pas à la société. */
 async function checkLoanBuilding(societyId: string, buildingId: string | null | undefined): Promise<string | null> {
@@ -57,8 +126,7 @@ export async function createLoanFromPdf(
     }
 
     const startDate = new Date(d.startDate);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + d.durationMonths);
+    const endDate = addMonthsClamped(startDate, d.durationMonths);
 
     // Convertir le tableau extrait du PDF en lignes d'amortissement
     const amortLines = d.schedule.map((line) => ({
@@ -146,8 +214,7 @@ export async function createLoan(societyId: string, data: unknown) {
     const ownershipError = await checkLoanBuilding(societyId, d.buildingId);
     if (ownershipError) return { error: ownershipError };
     const startDate = new Date(d.startDate);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + d.durationMonths);
+    const endDate = addMonthsClamped(startDate, d.durationMonths);
 
   // Générer le tableau d'amortissement (vide pour COMPTE_COURANT)
   const amortLines = generateAmortizationTable({
@@ -355,8 +422,7 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
 
     const d = parsed.data;
     const startDate = new Date(d.startDate);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + d.durationMonths);
+    const endDate = addMonthsClamped(startDate, d.durationMonths);
 
     const isCC = existing.loanType === "COMPTE_COURANT";
     const needsRegen = !isCC && (
@@ -367,52 +433,35 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
       startDate.getTime() !== new Date(existing.startDate).getTime()
     );
 
-    await prisma.loan.update({
-      where: { id: loanId },
-      data: {
-        label: d.label,
-        lender: d.lender,
-        amount: d.amount,
-        interestRate: d.interestRate,
-        insuranceRate: d.insuranceRate,
-        durationMonths: d.durationMonths,
-        startDate,
-        endDate,
-        purchaseValue: d.purchaseValue ?? null,
-        notes: d.notes ?? null,
-        partnerName: d.partnerName ?? null,
-        partnerShare: d.partnerShare ?? null,
-        maxAmount: d.maxAmount ?? null,
-        conventionDate: d.conventionDate ? new Date(d.conventionDate) : null,
-        nominalValue: d.nominalValue ?? null,
-        bondCount: d.bondCount ?? null,
-        couponFrequency: d.couponFrequency ?? null,
-        issuePrice: d.issuePrice ?? null,
-      },
-    });
-
-    let linesCount: number | null = null;
-
-    if (needsRegen) {
-      const existingLines = await prisma.loanAmortizationLine.findMany({
-        where: { loanId },
-        select: {
-          period: true, isPaid: true, paidAt: true,
-          principalPaidAt: true, interestPaidAt: true, insurancePaidAt: true,
-          principalBankTransactionId: true, interestBankTransactionId: true, insuranceBankTransactionId: true,
+    // Mise à jour de l'emprunt et remplacement de l'échéancier : une seule
+    // transaction. Un échec de création annule tout (l'ancien échéancier reste).
+    const linesCount = await prisma.$transaction(async (tx) => {
+      await tx.loan.update({
+        where: { id: loanId },
+        data: {
+          label: d.label,
+          lender: d.lender,
+          amount: d.amount,
+          interestRate: d.interestRate,
+          insuranceRate: d.insuranceRate,
+          durationMonths: d.durationMonths,
+          startDate,
+          endDate,
+          purchaseValue: d.purchaseValue ?? null,
+          notes: d.notes ?? null,
+          partnerName: d.partnerName ?? null,
+          partnerShare: d.partnerShare ?? null,
+          maxAmount: d.maxAmount ?? null,
+          conventionDate: d.conventionDate ? new Date(d.conventionDate) : null,
+          nominalValue: d.nominalValue ?? null,
+          bondCount: d.bondCount ?? null,
+          couponFrequency: d.couponFrequency ?? null,
+          issuePrice: d.issuePrice ?? null,
         },
       });
 
-      const paidMap = new Map<number, typeof existingLines[number]>();
-      for (const line of existingLines) {
-        if (line.isPaid || line.principalPaidAt || line.interestPaidAt || line.insurancePaidAt) {
-          paidMap.set(line.period, line);
-        }
-      }
-
-      await prisma.loanAmortizationLine.deleteMany({ where: { loanId } });
-
-      const newLines = generateAmortizationTable({
+      if (!needsRegen) return null;
+      return replaceAmortizationSchedule(tx, loanId, {
         amount: d.amount,
         annualRate: d.interestRate,
         annualInsuranceRate: d.insuranceRate,
@@ -420,33 +469,7 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
         startDate,
         loanType: existing.loanType as AmortizationInput["loanType"],
       });
-
-      await prisma.loanAmortizationLine.createMany({
-        data: newLines.map((line) => {
-          const paid = paidMap.get(line.period);
-          return {
-            loanId,
-            period: line.period,
-            dueDate: line.dueDate,
-            principalPayment: line.principalPayment,
-            interestPayment: line.interestPayment,
-            insurancePayment: line.insurancePayment,
-            totalPayment: line.totalPayment,
-            remainingBalance: line.remainingBalance,
-            isPaid: paid?.isPaid ?? false,
-            paidAt: paid?.paidAt ?? null,
-            principalPaidAt: paid?.principalPaidAt ?? null,
-            interestPaidAt: paid?.interestPaidAt ?? null,
-            insurancePaidAt: paid?.insurancePaidAt ?? null,
-            principalBankTransactionId: paid?.principalBankTransactionId ?? null,
-            interestBankTransactionId: paid?.interestBankTransactionId ?? null,
-            insuranceBankTransactionId: paid?.insuranceBankTransactionId ?? null,
-          };
-        }),
-      });
-
-      linesCount = newLines.length;
-    }
+    });
 
     await createAuditLog({
       societyId,
@@ -463,6 +486,9 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    if (error instanceof LoanRegenerationRefusedError || error instanceof EmptyScheduleError) {
+      return { error: error.message };
+    }
     console.error("[updateLoan]", error);
     return { error: "Erreur lors de la mise à jour" };
   }
@@ -512,86 +538,18 @@ export async function regenerateAmortizationTable(societyId: string, loanId: str
   });
   if (!loan) return { error: "Emprunt introuvable" };
 
-  // Récupérer les lignes payées pour préserver leur statut
-  const paidLinesByPeriod = new Map<
-    number,
-    {
-      isPaid: boolean;
-      paidAt: Date | null;
-      principalPaidAt: Date | null;
-      interestPaidAt: Date | null;
-      insurancePaidAt: Date | null;
-      principalBankTransactionId: string | null;
-      interestBankTransactionId: string | null;
-      insuranceBankTransactionId: string | null;
-    }
-  >();
-  const existingLines = await prisma.loanAmortizationLine.findMany({
-    where: { loanId },
-    select: {
-      period: true,
-      isPaid: true,
-      paidAt: true,
-      principalPaidAt: true,
-      interestPaidAt: true,
-      insurancePaidAt: true,
-      principalBankTransactionId: true,
-      interestBankTransactionId: true,
-      insuranceBankTransactionId: true,
-    },
-  });
-  for (const line of existingLines) {
-    if (line.isPaid || line.principalPaidAt || line.interestPaidAt || line.insurancePaidAt) {
-      paidLinesByPeriod.set(line.period, {
-        isPaid: line.isPaid,
-        paidAt: line.paidAt,
-        principalPaidAt: line.principalPaidAt,
-        interestPaidAt: line.interestPaidAt,
-        insurancePaidAt: line.insurancePaidAt,
-        principalBankTransactionId: line.principalBankTransactionId,
-        interestBankTransactionId: line.interestBankTransactionId,
-        insuranceBankTransactionId: line.insuranceBankTransactionId,
-      });
-    }
-  }
-
-  // Supprimer les anciennes lignes
-  await prisma.loanAmortizationLine.deleteMany({ where: { loanId } });
-
-  // Régénérer avec la formule corrigée
-  const newLines = generateAmortizationTable({
-    amount: loan.amount,
-    annualRate: loan.interestRate,
-    annualInsuranceRate: loan.insuranceRate,
-    durationMonths: loan.durationMonths,
-    startDate: new Date(loan.startDate),
-    loanType: loan.loanType as AmortizationInput["loanType"],
-  });
-
-  // Créer les nouvelles lignes en restaurant le statut payé
-  await prisma.loanAmortizationLine.createMany({
-    data: newLines.map((line) => {
-      const paid = paidLinesByPeriod.get(line.period);
-      return {
-        loanId,
-        period: line.period,
-        dueDate: line.dueDate,
-        principalPayment: line.principalPayment,
-        interestPayment: line.interestPayment,
-        insurancePayment: line.insurancePayment,
-        totalPayment: line.totalPayment,
-        remainingBalance: line.remainingBalance,
-        isPaid: paid?.isPaid ?? false,
-        paidAt: paid?.paidAt ?? null,
-        principalPaidAt: paid?.principalPaidAt ?? null,
-        interestPaidAt: paid?.interestPaidAt ?? null,
-        insurancePaidAt: paid?.insurancePaidAt ?? null,
-        principalBankTransactionId: paid?.principalBankTransactionId ?? null,
-        interestBankTransactionId: paid?.interestBankTransactionId ?? null,
-        insuranceBankTransactionId: paid?.insuranceBankTransactionId ?? null,
-      };
+  // Échéancier remplacé dans une transaction ; paiements repris seulement
+  // pour les échéances inchangées, refus si une échéance payée changerait.
+  const linesCount = await prisma.$transaction((tx) =>
+    replaceAmortizationSchedule(tx, loanId, {
+      amount: loan.amount,
+      annualRate: loan.interestRate,
+      annualInsuranceRate: loan.insuranceRate,
+      durationMonths: loan.durationMonths,
+      startDate: new Date(loan.startDate),
+      loanType: loan.loanType as AmortizationInput["loanType"],
     }),
-  });
+  );
 
     await createAuditLog({
       societyId,
@@ -599,14 +557,17 @@ export async function regenerateAmortizationTable(societyId: string, loanId: str
       action: "UPDATE",
       entity: "Loan",
       entityId: loanId,
-      details: { action: "regenerate_amortization", linesCount: newLines.length },
+      details: { action: "regenerate_amortization", linesCount },
     });
 
     revalidatePath(`/emprunts/${loanId}`);
-    return { success: true, data: { linesCount: newLines.length } };
+    return { success: true, data: { linesCount } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    if (error instanceof LoanRegenerationRefusedError || error instanceof EmptyScheduleError) {
+      return { error: error.message };
+    }
     throw error;
   }
 }
@@ -666,6 +627,92 @@ export async function upsertBudgetLine(societyId: string, data: unknown) {
 // ============================================================
 
 
+/** Opération sur un compte courant refusée (solde négatif, plafond, introuvable). */
+class CurrentAccountRefusedError extends Error {}
+
+type LockedCurrentAccount = { id: string; maxAmount: number | null };
+
+/**
+ * Verrouille la ligne du compte courant jusqu'à la fin de la transaction
+ * (A79) : deux opérations simultanées sur le même compte sont sérialisées, la
+ * seconde relit les mouvements après l'écriture de la première.
+ */
+async function lockCurrentAccount(
+  tx: TxClient,
+  societyId: string,
+  loanId: string,
+): Promise<LockedCurrentAccount | null> {
+  const rows = await tx.$queryRaw<LockedCurrentAccount[]>`
+    SELECT "id", "maxAmount" FROM "Loan"
+    WHERE "id" = ${loanId} AND "societyId" = ${societyId} AND "loanType"::text = 'COMPTE_COURANT'
+    FOR UPDATE`;
+  return rows?.[0] ?? null;
+}
+
+const MOVEMENT_BALANCE_SELECT = {
+  id: true, date: true, createdAt: true, type: true, amount: true, balanceAfter: true,
+} as const;
+
+type StoredMovement = MovementForBalance & { balanceAfter: number };
+
+async function readMovements(tx: TxClient, loanId: string): Promise<StoredMovement[]> {
+  return (await tx.loanMovement.findMany({
+    where: { loanId },
+    select: MOVEMENT_BALANCE_SELECT,
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  })) as StoredMovement[];
+}
+
+/**
+ * Contrôle puis enregistre les soldes successifs après une opération (A80, A81) :
+ * refus si un solde intermédiaire ou final devient négatif, plafond contrôlé
+ * pour un apport, puis réécriture des `balanceAfter` modifiés et du solde du
+ * compte. Les mouvements de `skipIds` (création, suppression) sont écrits par
+ * l'appelant.
+ */
+async function applyReplay(
+  tx: TxClient,
+  params: {
+    loanId: string;
+    stored: StoredMovement[];
+    after: MovementForBalance[];
+    refusalPrefix: string;
+    cap: { maxAmount: number } | null;
+    skipIds: Set<string>;
+  },
+): Promise<ReplayedBalances> {
+  const before = replayMovementBalances(params.stored);
+  const replay = replayMovementBalances(params.after);
+
+  const negative = firstWorsenedNegative(before, replay);
+  if (negative) throw new CurrentAccountRefusedError(negativeBalanceMessage(params.refusalPrefix, negative));
+
+  if (params.cap && firstWorsenedAboveCap(before, replay, params.cap.maxAmount)) {
+    throw new CurrentAccountRefusedError(
+      `Le plafond de ${params.cap.maxAmount.toLocaleString("fr-FR")} € serait dépassé`,
+    );
+  }
+
+  const storedBalance = new Map(params.stored.map((m) => [m.id, m.balanceAfter]));
+  for (const row of replay.rows) {
+    if (params.skipIds.has(row.id)) continue;
+    const previous = storedBalance.get(row.id);
+    if (previous !== undefined && Math.abs(previous - row.balanceAfter) < 0.005) continue;
+    await tx.loanMovement.update({ where: { id: row.id }, data: { balanceAfter: row.balanceAfter } });
+  }
+  await tx.loan.update({ where: { id: params.loanId }, data: { currentBalance: replay.finalBalance } });
+  return replay;
+}
+
+function currentAccountErrorResult(error: unknown): { error: string } | null {
+  if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
+  if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+  if (error instanceof CurrentAccountRefusedError) return { error: error.message };
+  return null;
+}
+
+const NEW_MOVEMENT_ID = "__nouveau-mouvement__";
+
 export async function addLoanMovement(societyId: string, data: unknown) {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -674,53 +721,39 @@ export async function addLoanMovement(societyId: string, data: unknown) {
     if (!parsed.success) {
       return { error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
+    const d = parsed.data;
+    const date = new Date(d.date);
 
-  const d = parsed.data;
+    // Verrou, relecture, contrôle et écriture dans une seule transaction (A79).
+    const { movement, newBalance } = await prisma.$transaction(async (tx) => {
+      const loan = await lockCurrentAccount(tx, societyId, d.loanId);
+      if (!loan) throw new CurrentAccountRefusedError("Compte courant introuvable");
 
-  // Vérifier que l'emprunt est un compte courant
-  const loan = await prisma.loan.findFirst({
-    where: { id: d.loanId, societyId, loanType: "COMPTE_COURANT" },
-    select: { id: true, currentBalance: true, maxAmount: true, label: true },
-  });
-  if (!loan) return { error: "Compte courant introuvable" };
-
-  const currentBalance = loan.currentBalance ?? 0;
-  let newBalance: number;
-
-  if (d.type === "APPORT") {
-    newBalance = currentBalance + d.amount;
-    // Vérifier le plafond si défini
-    if (loan.maxAmount && newBalance > loan.maxAmount) {
-      return { error: `Le plafond de ${loan.maxAmount.toLocaleString("fr-FR")} € serait dépassé` };
-    }
-  } else if (d.type === "RETRAIT") {
-    newBalance = currentBalance - d.amount;
-    if (newBalance < 0) {
-      return { error: "Solde insuffisant pour ce retrait" };
-    }
-  } else {
-    // INTERETS — les intérêts augmentent le solde (dus à l'associé)
-    newBalance = currentBalance + d.amount;
-  }
-
-  newBalance = Math.round(newBalance * 100) / 100;
-
-  const movement = await prisma.loanMovement.create({
-    data: {
-      loanId: d.loanId,
-      date: new Date(d.date),
-      type: d.type,
-      amount: d.amount,
-      balanceAfter: newBalance,
-      description: d.description ?? null,
-    },
-  });
-
-  // Mettre à jour le solde courant
-  await prisma.loan.update({
-    where: { id: d.loanId },
-    data: { currentBalance: newBalance },
-  });
+      const stored = await readMovements(tx, d.loanId);
+      const createdAt = new Date();
+      const candidate: MovementForBalance = { id: NEW_MOVEMENT_ID, date, createdAt, type: d.type, amount: d.amount };
+      const replay = await applyReplay(tx, {
+        loanId: d.loanId,
+        stored,
+        after: [...stored, candidate],
+        refusalPrefix: d.type === "RETRAIT" ? "Solde insuffisant pour ce retrait" : "Mouvement refusé",
+        cap: d.type === "APPORT" && loan.maxAmount ? { maxAmount: loan.maxAmount } : null,
+        skipIds: new Set([NEW_MOVEMENT_ID]),
+      });
+      const balanceAfter = replay.rows.find((r) => r.id === NEW_MOVEMENT_ID)?.balanceAfter ?? replay.finalBalance;
+      const created = await tx.loanMovement.create({
+        data: {
+          loanId: d.loanId,
+          date,
+          createdAt,
+          type: d.type,
+          amount: d.amount,
+          balanceAfter,
+          description: d.description ?? null,
+        },
+      });
+      return { movement: created, newBalance: replay.finalBalance };
+    });
 
     await createAuditLog({
       societyId,
@@ -734,52 +767,100 @@ export async function addLoanMovement(societyId: string, data: unknown) {
     revalidatePath(`/emprunts/${d.loanId}`);
     return { data: movement };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
-    if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    const handled = currentAccountErrorResult(error);
+    if (handled) return { error: handled.error };
     throw error;
   }
 }
 
+/** Modification d'un mouvement : mêmes contrôles que l'ajout (A81). */
+export async function updateLoanMovement(societyId: string, movementId: string, data: unknown) {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    const parsed = updateMovementSchema.safeParse(data);
+    if (!parsed.success) {
+      return { error: parsed.error.errors.map((e) => e.message).join(", ") };
+    }
+    const d = parsed.data;
+
+    const target = await prisma.loanMovement.findFirst({
+      where: { id: movementId, loan: { societyId } },
+      select: { id: true, loanId: true },
+    });
+    if (!target) return { error: "Mouvement introuvable" };
+
+    const { movement, newBalance } = await prisma.$transaction(async (tx) => {
+      const loan = await lockCurrentAccount(tx, societyId, target.loanId);
+      if (!loan) throw new CurrentAccountRefusedError("Compte courant introuvable");
+
+      const stored = await readMovements(tx, target.loanId);
+      const current = stored.find((m) => m.id === movementId);
+      if (!current) throw new CurrentAccountRefusedError("Mouvement introuvable");
+
+      const date = new Date(d.date);
+      const replay = await applyReplay(tx, {
+        loanId: target.loanId,
+        stored,
+        after: stored.map((m) => (m.id === movementId ? { ...m, date, type: d.type, amount: d.amount } : m)),
+        refusalPrefix: "Modification refusée",
+        cap: d.type === "APPORT" && loan.maxAmount ? { maxAmount: loan.maxAmount } : null,
+        skipIds: new Set([movementId]),
+      });
+      const balanceAfter = replay.rows.find((r) => r.id === movementId)?.balanceAfter ?? replay.finalBalance;
+      const updated = await tx.loanMovement.update({
+        where: { id: movementId },
+        data: { date, type: d.type, amount: d.amount, balanceAfter, description: d.description ?? null },
+      });
+      return { movement: updated, newBalance: replay.finalBalance };
+    });
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "LoanMovement",
+      entityId: movementId,
+      details: { loanId: target.loanId, type: d.type, amount: d.amount, newBalance },
+    });
+
+    revalidatePath(`/emprunts/${target.loanId}`);
+    return { data: movement };
+  } catch (error) {
+    const handled = currentAccountErrorResult(error);
+    if (handled) return { error: handled.error };
+    throw error;
+  }
+}
 
 export async function deleteLoanMovement(societyId: string, movementId: string) {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-  const movement = await prisma.loanMovement.findFirst({
-    where: { id: movementId, loan: { societyId } },
-    include: { loan: { select: { id: true, loanType: true } } },
-  });
-  if (!movement) return { error: "Mouvement introuvable" };
-
-  // Recalculer le solde en rejouant tous les mouvements sauf celui supprimé
-  const allMovements = await prisma.loanMovement.findMany({
-    where: { loanId: movement.loanId, id: { not: movementId } },
-    orderBy: { date: "asc" },
-  });
-
-  let balance = 0;
-  for (const m of allMovements) {
-    if (m.type === "RETRAIT") {
-      balance -= m.amount;
-    } else {
-      balance += m.amount;
-    }
-    balance = Math.round(balance * 100) / 100;
-    // Mettre à jour le balanceAfter de chaque mouvement restant
-    await prisma.loanMovement.update({
-      where: { id: m.id },
-      data: { balanceAfter: balance },
+    const movement = await prisma.loanMovement.findFirst({
+      where: { id: movementId, loan: { societyId } },
+      select: { id: true, loanId: true, type: true, amount: true },
     });
-  }
+    if (!movement) return { error: "Mouvement introuvable" };
 
-  // Supprimer le mouvement
-  await prisma.loanMovement.delete({ where: { id: movementId } });
+    // Soldes rejoués sans le mouvement supprimé, sous verrou (A79-A81).
+    await prisma.$transaction(async (tx) => {
+      const loan = await lockCurrentAccount(tx, societyId, movement.loanId);
+      if (!loan) throw new CurrentAccountRefusedError("Compte courant introuvable");
 
-  // Mettre à jour le solde du compte courant
-  await prisma.loan.update({
-    where: { id: movement.loanId },
-    data: { currentBalance: balance },
-  });
+      const stored = await readMovements(tx, movement.loanId);
+      if (!stored.some((m) => m.id === movementId)) throw new CurrentAccountRefusedError("Mouvement introuvable");
+
+      await applyReplay(tx, {
+        loanId: movement.loanId,
+        stored,
+        after: stored.filter((m) => m.id !== movementId),
+        refusalPrefix: "Suppression refusée",
+        cap: null,
+        skipIds: new Set([movementId]),
+      });
+      await tx.loanMovement.delete({ where: { id: movementId } });
+    });
 
     await createAuditLog({
       societyId,
@@ -793,9 +874,8 @@ export async function deleteLoanMovement(societyId: string, movementId: string) 
     revalidatePath(`/emprunts/${movement.loanId}`);
     return { success: true };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
-    if (error instanceof ForbiddenError) return { error: "Accès refusé" };
+    const handled = currentAccountErrorResult(error);
+    if (handled) return { error: handled.error };
     throw error;
   }
 }
-

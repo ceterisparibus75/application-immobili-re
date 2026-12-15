@@ -3,6 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useSociety } from "@/providers/society-provider";
+import {
+  COOKIE_CONSENT_UPDATED_EVENT,
+  clearZendeskStorage,
+  readCookieConsent,
+} from "@/lib/cookie-consent";
 
 declare global {
   interface Window {
@@ -12,17 +17,16 @@ declare global {
 }
 
 const ZENDESK_KEY = process.env.NEXT_PUBLIC_ZENDESK_KEY;
-/** Même clé que le bandeau cookies et `ConsentAnalytics`. */
-const CONSENT_KEY = "cookie-consent";
 
 /** Le visiteur a-t-il accepté les cookies (bandeau) ? Suit les changements en direct. */
 export function useCookieConsentAccepted(): boolean {
   const [accepted, setAccepted] = useState(false);
   useEffect(() => {
-    const check = () => setAccepted(localStorage.getItem(CONSENT_KEY) === "accepted");
+    // Stockage local `cookie-consent`, partagé avec le bandeau et `ConsentAnalytics`.
+    const check = () => setAccepted(readCookieConsent() === "accepted");
     check();
-    window.addEventListener("cookie-consent-updated", check);
-    return () => window.removeEventListener("cookie-consent-updated", check);
+    window.addEventListener(COOKIE_CONSENT_UPDATED_EVENT, check);
+    return () => window.removeEventListener(COOKIE_CONSENT_UPDATED_EVENT, check);
   }, []);
   return accepted;
 }
@@ -42,8 +46,11 @@ export function ZendeskWidget() {
   const identifiedRef = useRef(false);
   const consented = useCookieConsentAccepted();
 
-  // 1. Charger le script Zendesk une seule fois, après consentement
+  // 1. Charger le script Zendesk une seule fois, après consentement. Sans accord (refus ou
+  //    accord retiré par « Gérer les cookies ») : script non chargé et stockage local laissé
+  //    par une visite précédente effacé (rien ne le réécrit, le script étant absent).
   useEffect(() => {
+    if (!consented && !document.getElementById("ze-snippet")) clearZendeskStorage();
     if (!ZENDESK_KEY || !consented) return;
     if (document.getElementById("ze-snippet")) return;
 

@@ -1,8 +1,9 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import { computeProratedPeriodRent, validatedRevisionsSelect } from "@/lib/rent-period";
+import { computeProratedPeriodRent, rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { buildRentCallLines, rentCallDisplayStart } from "@/actions/invoice-shared";
+import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallGuardWhere } from "@/lib/rent-call-guard";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -65,6 +66,7 @@ async function generateDraftInvoices() {
         select: { startDate: true, endDate: true, rentHT: true },
       },
       rentRevisions: validatedRevisionsSelect,
+      amendments: rentAmendmentsSelect,
       chargeProvisions: {
         where: { isActive: true },
         select: { monthlyAmount: true, vatRate: true, label: true },
@@ -88,6 +90,7 @@ async function generateDraftInvoices() {
 
   let created = 0;
   let skipped = 0;
+  let alreadyIssued = 0;
   const errors: string[] = [];
   // Regroupement pour l'email récap par société
   const draftsBySociety = new Map<
@@ -114,17 +117,16 @@ async function generateDraftInvoices() {
       // eslint-disable-next-line prefer-const
       let { periodStart, periodEnd } = computePeriod(periodMonth, lease.paymentFrequency, billingAnchor, nextDue);
 
-      // Verifier si une facture existe deja pour cette periode
-      const existing = await prisma.invoice.findFirst({
-        where: {
-          leaseId: lease.id,
-          invoiceType: "APPEL_LOYER",
-          periodStart: { gte: periodStart },
-          periodEnd: { lte: periodEnd },
-        },
+      // Un seul appel de loyer actif par bail et par période (src/lib/rent-call-guard.ts) :
+      // saut silencieux, compté « déjà émis » ; un appel annulé ou neutralisé par
+      // un avoir total ne bloque pas.
+      const candidates = await prisma.invoice.findMany({
+        where: rentCallGuardWhere(lease.societyId, lease.id, { from: periodStart, to: periodEnd }),
+        select: RENT_CALL_GUARD_SELECT,
       });
-      if (existing) {
+      if (findBlockingRentCall(candidates, { periodStart, periodEnd }, "contained")) {
         skipped++;
+        alreadyIssued++;
         continue;
       }
 
@@ -133,6 +135,13 @@ async function generateDraftInvoices() {
       // l'aperçu et la génération manuelle (buildRentCallLines).
       const cyclePeriodStart = periodStart;
       const prorated = computeProratedPeriodRent({ periodStart: cyclePeriodStart, periodEnd, lease });
+      // Sortie programmée (A77) : aucune facture pour une période entièrement
+      // postérieure à la date de sortie ; la dernière période est proratisée
+      // jusqu'à la sortie par computeProratedPeriodRent (exitDate).
+      if (prorated.occupancy.occupiedDays === 0) {
+        skipped++;
+        continue;
+      }
       periodStart = rentCallDisplayStart(prorated, cyclePeriodStart, lease.paymentFrequency, !!billingAnchor);
 
       const lotLabel = lease.lot
@@ -214,11 +223,11 @@ async function generateDraftInvoices() {
   if (errors.length > 0 || notifyErrors.length > 0) {
     console.error(
       "[cron/generate-drafts]",
-      `${created} brouillon(s), ${skipped} ignore(s), ${errors.length} erreur(s), ${notified} notif(s), ${notifyErrors.length} echec(s) notif`,
+      `${created} brouillon(s), ${skipped} ignore(s) dont ${alreadyIssued} deja emis, ${errors.length} erreur(s), ${notified} notif(s), ${notifyErrors.length} echec(s) notif`,
       { errors, notifyErrors }
     );
   }
-  return { created, skipped, notified, errors: [...errors, ...notifyErrors] };
+  return { created, skipped, alreadyIssued, notified, errors: [...errors, ...notifyErrors] };
 }
 
 async function notifyManagersOfDrafts(

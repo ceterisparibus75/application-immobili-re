@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
@@ -855,3 +855,117 @@ describe("aiSuggestCategories — branches historique et IA", () => {
   });
 });
 
+
+// ─── Audit A33 : borne de fin de la trésorerie prévisionnelle ────────────────
+
+describe("getCashflowDashboard — dernière période projetée incluse (audit A33)", () => {
+  type Range = { gte?: Date; lte?: Date; lt?: Date };
+  const inRange = (d: Date, r: Range) =>
+    (!r.gte || d >= r.gte) && (!r.lte || d <= r.lte) && (!r.lt || d < r.lt);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 15, 12, 0, 0));
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([] as never);
+    prismaMock.lease.findMany.mockResolvedValue([] as never);
+    prismaMock.bankAccount.findMany.mockResolvedValue([] as never);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("12 échéances d'emprunt de 500 € sur les 12 mois projetés : 6 000 € (et non 5 500 €)", async () => {
+    // Échéances le 28 de chaque mois affiché (janvier à décembre 2027).
+    const lines = Array.from({ length: 12 }, (_, i) => ({
+      dueDate: new Date(2027, i, 28),
+      totalPayment: 500,
+      principalPayment: 450,
+      interestPayment: 50,
+    }));
+    prismaMock.loanAmortizationLine.findMany.mockImplementation((async (args: {
+      where: { dueDate: Range };
+    }) => lines.filter((l) => inRange(l.dueDate, args.where.dueDate))) as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+
+    const r = await getCashflowDashboard(SOCIETY_ID, 12);
+    expect(r.success).toBe(true);
+    const future = r.data!.months.filter((m) => !m.isPast);
+    expect(future).toHaveLength(12);
+    expect(future[11].month).toBe("2027-12");
+    expect(future[11].projectedExpenses).toBe(500);
+    expect(r.data!.totalProjectedExpenses).toBe(6000);
+  });
+
+  it("charge prévisionnelle répartie sur l'année : la dernière période projetée est comptée", async () => {
+    prismaMock.loanAmortizationLine.findMany.mockResolvedValue([] as never);
+    const charge = { amount: 6000, periodStart: new Date(2027, 0, 1), periodEnd: new Date(2027, 11, 31) };
+    prismaMock.charge.findMany.mockImplementation((async (args: {
+      where: { OR: Array<{ periodStart?: Range; periodEnd?: Range }> };
+    }) => {
+      const ok = args.where.OR.some(
+        (c) =>
+          (c.periodStart && inRange(charge.periodStart, c.periodStart)) ||
+          (c.periodEnd && inRange(charge.periodEnd, c.periodEnd))
+      );
+      return ok ? [charge] : [];
+    }) as never);
+
+    const r = await getCashflowDashboard(SOCIETY_ID, 12);
+    const future = r.data!.months.filter((m) => !m.isPast);
+    expect(future[11].projectedExpenses).toBe(500);
+    expect(r.data!.totalProjectedExpenses).toBe(6000);
+  });
+});
+
+// ─── A32 — périodicité du loyer dans la trésorerie prévisionnelle ─────────────
+
+describe("getCashflowDashboard — périodicité des loyers (A32)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 15, 12)); // 15 décembre 2026
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("bail trimestriel de 3 000 € HT : 12 000 € sur 12 mois, placés en janvier, avril, juillet et octobre", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([] as never);
+    prismaMock.loanAmortizationLine.findMany.mockResolvedValue([] as never);
+    prismaMock.lease.findMany.mockResolvedValue([
+      { currentRentHT: 3000, vatApplicable: false, vatRate: 0, paymentFrequency: "TRIMESTRIEL", billingAnchorMonth: null },
+    ] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+    prismaMock.bankAccount.findMany.mockResolvedValue([] as never);
+
+    const r = await getCashflowDashboard(SOCIETY_ID, 12);
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.lease.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ select: expect.objectContaining({ paymentFrequency: true }) }),
+    );
+    expect(r.data?.totalProjectedIncome).toBe(12000);
+    const future = r.data!.months.filter((m) => !m.isPast);
+    const dueMonths = future.filter((m) => m.projectedIncome > 0).map((m) => m.month);
+    expect(dueMonths).toEqual(["2027-01", "2027-04", "2027-07", "2027-10"]);
+    expect(future.find((m) => m.month === "2027-01")?.projectedIncome).toBe(3000);
+  });
+
+  it("bail annuel ancré au 1er juillet : une seule échéance, en juillet", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([] as never);
+    prismaMock.loanAmortizationLine.findMany.mockResolvedValue([] as never);
+    prismaMock.lease.findMany.mockResolvedValue([
+      { currentRentHT: 12000, vatApplicable: true, vatRate: 20, paymentFrequency: "ANNUEL", billingAnchorMonth: 7 },
+    ] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+    prismaMock.bankAccount.findMany.mockResolvedValue([] as never);
+
+    const r = await getCashflowDashboard(SOCIETY_ID, 12);
+
+    expect(r.data?.totalProjectedIncome).toBe(14400);
+    expect(r.data!.months.filter((m) => !m.isPast && m.projectedIncome > 0).map((m) => m.month)).toEqual(["2027-07"]);
+  });
+});

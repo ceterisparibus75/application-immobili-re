@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { updateLease, transferLeaseTenant } from "@/actions/lease";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { LegalEventStatusBadge } from "@/components/ui/status-badge";
 import {
   Card,
   CardContent,
@@ -158,13 +159,6 @@ const LEGAL_EVENT_TYPE_LABELS: Record<LegalEventType, string> = {
   AUTRE: "Autre",
 };
 
-const LEGAL_EVENT_STATUS_LABELS: Record<LegalEventStatus, string> = {
-  OUVERT: "Ouvert",
-  EN_COURS: "En cours",
-  RESOLU: "Résolu",
-  CLASSE: "Classé",
-};
-
 type TenantOption = {
   id: string;
   entityType: TenantEntityType;
@@ -240,6 +234,8 @@ type TimelineItem = {
   subtitle: string;
   detail?: string | null;
   badge?: string | null;
+  /** Statut d'événement juridique : badge coloré par la table commune (`legal-event-status.ts`). */
+  legalEventStatus?: LegalEventStatus;
 };
 
 export function LeaseStatusCard({
@@ -302,7 +298,8 @@ export function LeaseStatusCard({
       title: event.title,
       subtitle: LEGAL_EVENT_TYPE_LABELS[event.type],
       detail: event.description,
-      badge: LEGAL_EVENT_STATUS_LABELS[event.status],
+      badge: null,
+      legalEventStatus: event.status,
     }));
 
     const inspectionItems = inspections.map((inspection) => ({
@@ -621,6 +618,9 @@ export function LeaseStatusCard({
                           <Badge variant="outline" className="text-xs">
                             {item.badge}
                           </Badge>
+                        )}
+                        {item.legalEventStatus && (
+                          <LegalEventStatusBadge status={item.legalEventStatus} className="text-xs" />
                         )}
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5">{item.subtitle}</p>

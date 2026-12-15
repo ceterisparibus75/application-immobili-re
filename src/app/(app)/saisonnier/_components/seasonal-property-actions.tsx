@@ -3,7 +3,6 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
-  cancelBooking,
   createBlockedDate,
   createBooking,
   createPricing,
@@ -18,18 +17,11 @@ import { toast } from "sonner";
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldError } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
-type BookingForAction = {
-  id: string;
-  guestName: string;
-  status: string;
-};
-
 type Props = {
   societyId: string;
   propertyId: string;
   capacity: number;
   minStay: number;
-  bookings: BookingForAction[];
 };
 
 function todayIso() {
@@ -47,7 +39,6 @@ export function SeasonalPropertyActions({
   propertyId,
   capacity,
   minStay,
-  bookings,
 }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -158,19 +149,8 @@ export function SeasonalPropertyActions({
     });
   }
 
-  function handleCancelBooking(bookingId: string) {
-    startTransition(async () => {
-      const result = await cancelBooking(societyId, bookingId);
-      if (!result.success) {
-        toast.error(result.error ?? "Impossible d'annuler la réservation");
-        return;
-      }
-      refreshAfter("Réservation annulée");
-    });
-  }
-
   return (
-    <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+    <div>
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -315,35 +295,6 @@ export function SeasonalPropertyActions({
                 Bloquer
               </Button>
             </form>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Annulations rapides</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {bookings.length === 0 ? (
-            <p className="py-5 text-center text-sm text-muted-foreground">Aucune réservation annulable</p>
-          ) : (
-            bookings.map((booking) => (
-              <div key={booking.id} className="flex items-center justify-between gap-3 rounded-md border p-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{booking.guestName}</p>
-                  <p className="text-xs text-muted-foreground">{booking.status}</p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isPending}
-                  onClick={() => handleCancelBooking(booking.id)}
-                >
-                  Annuler
-                </Button>
-              </div>
-            ))
           )}
         </CardContent>
       </Card>

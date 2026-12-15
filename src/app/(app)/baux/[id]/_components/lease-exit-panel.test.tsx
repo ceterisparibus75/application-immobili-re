@@ -7,6 +7,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: 
 vi.mock("@/actions/lease-exit", () => ({
   addDepositRetention: vi.fn(),
   deleteDepositMovement: vi.fn(),
+  previewLeaseExit: vi.fn().mockResolvedValue(null),
   recordDepositRefund: vi.fn(),
   recordLeaseExit: vi.fn(),
   recordLeaseNotice: vi.fn(),
@@ -22,6 +23,7 @@ function summary(status: string): LeaseExitSummary {
     leaseType: "HABITATION",
     status,
     exitDate: null,
+    scheduledExit: false,
     monthlyRentHT: 800,
     notice: null,
     depositRefundDueDate: null,
@@ -51,8 +53,6 @@ function renderPanel(status = "EN_COURS") {
       leaseType="HABITATION"
       leaseStartDate="2024-01-01T00:00:00.000Z"
       currentTermEnd="2027-01-01T00:00:00.000Z"
-      paymentFrequency="MENSUEL"
-      periodRentHT={800}
       summary={summary(status)}
     />,
   );

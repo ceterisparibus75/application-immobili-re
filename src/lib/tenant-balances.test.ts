@@ -62,8 +62,8 @@ it("une ventilation de 1 500 € entre deux factures ne déduit pas le paiement 
   prismaMock.invoice.findMany.mockResolvedValue(invoices as never);
   prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([]);
   prismaMock.bankReconciliation.findMany.mockResolvedValue([
-    { paymentId: "pa", transaction: { id: "v", amount: 1500 } },
-    { paymentId: "pb", transaction: { id: "v", amount: 1500 } },
+    { paymentId: "pa", transactionId: "v", amount: 1000, transaction: { id: "v", amount: 1500 }, payment: { invoiceId: "A", invoice: { tenantId: "t" } } },
+    { paymentId: "pb", transactionId: "v", amount: 500, transaction: { id: "v", amount: 1500 }, payment: { invoiceId: "B", invoice: { tenantId: "t" } } },
   ] as never);
   const previous = await computeInvoicePreviousBalance("s", "t", { excludeInvoiceId: "A" });
   expect(prismaMock.invoice.findMany.mock.calls[0][0]?.where?.id).toBeUndefined();

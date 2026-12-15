@@ -416,6 +416,38 @@ export async function updateAssembly(
 
 /* ─── Résolutions & Votes ───────────────────────────────────────────── */
 
+/**
+ * Vote figé (A122, audit Codex) : une résolution adoptée, rejetée ou ajournée
+ * n'est plus ouverte au vote, ni une résolution d'une assemblée terminée ou
+ * annulée. Avant le correctif, un vote modifié après la clôture (600 voix pour
+ * devenues 600 contre) laissait la résolution « Adoptée ».
+ */
+function voteClosedMessage(resolutionStatus: string, assemblyStatus: string): string | null {
+  if (assemblyStatus === "COMPLETED") {
+    return "L'assemblée générale est clôturée : les votes ne peuvent plus être modifiés";
+  }
+  if (assemblyStatus === "CANCELLED") {
+    return "L'assemblée générale est annulée : aucun vote ne peut être enregistré";
+  }
+  if (resolutionStatus === "ADOPTED") {
+    return "La résolution est adoptée et close : les votes ne peuvent plus être modifiés";
+  }
+  if (resolutionStatus === "REJECTED") {
+    return "La résolution est rejetée et close : les votes ne peuvent plus être modifiés";
+  }
+  if (resolutionStatus !== "PENDING") {
+    return "La résolution est close : les votes ne peuvent plus être modifiés";
+  }
+  return null;
+}
+
+class VoteClosedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VoteClosedError";
+  }
+}
+
 export async function createResolution(
   societyId: string,
   input: CreateResolutionInput
@@ -477,40 +509,53 @@ export async function recordVote(
       return { success: false, error: "Lot introuvable" };
     }
 
-    // Upsert: if vote already exists for this lot+resolution, update it
-    const vote = await prisma.coproVote.upsert({
-      where: {
-        resolutionId_lotId: {
-          resolutionId: parsed.data.resolutionId,
-          lotId: parsed.data.lotId,
+    const vote = await prisma.$transaction(async (tx) => {
+      // Verrou de la résolution : un vote et la clôture de la résolution ne
+      // s'entrelacent plus. L'état est relu SOUS le verrou (A122).
+      await tx.$queryRaw`SELECT "id" FROM "CoproResolution" WHERE "id" = ${resolution.id} FOR UPDATE`;
+      const current = await tx.coproResolution.findFirst({
+        where: { id: resolution.id },
+        select: { status: true, assembly: { select: { status: true } } },
+      });
+      const closedMessage = current ? voteClosedMessage(current.status, current.assembly.status) : null;
+      if (closedMessage) throw new VoteClosedError(closedMessage);
+
+      // Upsert : le vote existant du lot sur cette résolution est remplacé.
+      const saved = await tx.coproVote.upsert({
+        where: {
+          resolutionId_lotId: {
+            resolutionId: parsed.data.resolutionId,
+            lotId: parsed.data.lotId,
+          },
         },
-      },
-      create: parsed.data,
-      update: {
-        vote: parsed.data.vote,
-        proxy: parsed.data.proxy,
-        proxyName: parsed.data.proxyName,
-      },
-    });
+        create: parsed.data,
+        update: {
+          vote: parsed.data.vote,
+          proxy: parsed.data.proxy,
+          proxyName: parsed.data.proxyName,
+        },
+      });
 
-    // Recalculate resolution totals
-    const votes = await prisma.coproVote.findMany({
-      where: { resolutionId: parsed.data.resolutionId },
-      include: { lot: { select: { tantiemes: true } } },
-    });
+      // Décompte recalculé après chaque vote, tant que la résolution est ouverte.
+      const votes = await tx.coproVote.findMany({
+        where: { resolutionId: parsed.data.resolutionId },
+        include: { lot: { select: { tantiemes: true } } },
+      });
 
-    let votesFor = 0;
-    let votesAgainst = 0;
-    let abstentions = 0;
-    for (const v of votes) {
-      if (v.vote === "POUR") votesFor += v.lot.tantiemes;
-      else if (v.vote === "CONTRE") votesAgainst += v.lot.tantiemes;
-      else abstentions += v.lot.tantiemes;
-    }
+      let votesFor = 0;
+      let votesAgainst = 0;
+      let abstentions = 0;
+      for (const v of votes) {
+        if (v.vote === "POUR") votesFor += v.lot.tantiemes;
+        else if (v.vote === "CONTRE") votesAgainst += v.lot.tantiemes;
+        else abstentions += v.lot.tantiemes;
+      }
 
-    await prisma.coproResolution.update({
-      where: { id: parsed.data.resolutionId },
-      data: { votesFor, votesAgainst, abstentions },
+      await tx.coproResolution.update({
+        where: { id: parsed.data.resolutionId },
+        data: { votesFor, votesAgainst, abstentions },
+      });
+      return saved;
     });
 
     revalidatePath("/copropriete");
@@ -518,6 +563,7 @@ export async function recordVote(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof VoteClosedError) return { success: false, error: error.message };
     console.error("[recordVote]", error);
     return { success: false, error: "Erreur lors de l'enregistrement du vote" };
   }
@@ -542,29 +588,39 @@ export async function closeResolution(
     if (!resolution) return { success: false, error: "Résolution introuvable" };
 
     const total = resolution.assembly.copropriete.totalTantiemes;
-    const votesFor = resolution.votesFor;
-    const votesAgainst = resolution.votesAgainst;
+    // Même verrou que recordVote : la décision se prend sur le décompte à jour,
+    // aucun vote ne s'intercale entre la lecture et le changement de statut (A122).
+    const status = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "CoproResolution" WHERE "id" = ${resolution.id} FOR UPDATE`;
+      const current = (await tx.coproResolution.findFirst({
+        where: { id: resolution.id },
+        select: { majority: true, votesFor: true, votesAgainst: true },
+      })) ?? resolution;
+      const votesFor = current.votesFor;
+      const votesAgainst = current.votesAgainst;
 
-    let adopted = false;
-    switch (resolution.majority) {
-      case "SIMPLE":
-        adopted = votesFor > votesAgainst;
-        break;
-      case "ABSOLUE":
-        adopted = votesFor > total / 2;
-        break;
-      case "DOUBLE":
-        adopted = votesFor >= (total * 2) / 3;
-        break;
-      case "UNANIMITE":
-        adopted = votesFor === total;
-        break;
-    }
+      let adopted = false;
+      switch (current.majority) {
+        case "SIMPLE":
+          adopted = votesFor > votesAgainst;
+          break;
+        case "ABSOLUE":
+          adopted = votesFor > total / 2;
+          break;
+        case "DOUBLE":
+          adopted = votesFor >= (total * 2) / 3;
+          break;
+        case "UNANIMITE":
+          adopted = votesFor === total;
+          break;
+      }
 
-    const status = adopted ? "ADOPTED" : "REJECTED";
-    await prisma.coproResolution.update({
-      where: { id: resolution.id },
-      data: { status },
+      const decided = adopted ? "ADOPTED" : "REJECTED";
+      await tx.coproResolution.update({
+        where: { id: resolution.id },
+        data: { status: decided },
+      });
+      return decided;
     });
 
     await createAuditLog({

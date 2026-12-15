@@ -241,7 +241,7 @@ export function FacturationTabs({
             <QueueCard
               title="Retards"
               count={overdueCount}
-              detail={`${fmt(overdueTotal)} restant dû`}
+              detail={`${fmt(overdueTotal)} restant dû par les locataires (TTC)`}
               href="/facturation?tab=relances"
               icon={<AlertTriangle className="size-4" />}
               tone={overdueCount > 0 ? "danger" : "default"}
@@ -295,7 +295,7 @@ export function FacturationTabs({
                   </CardHeader>
                   <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-sm text-muted-foreground">
-                      {overdueCount} facture{overdueCount > 1 ? "s" : ""} en retard pour {fmt(overdueTotal)} restant dû.
+                      {overdueCount} facture{overdueCount > 1 ? "s" : ""} en retard pour {fmt(overdueTotal)} restant dû par les locataires (TTC).
                     </p>
                     <Button asChild>
                       <Link href="/relances">
@@ -400,6 +400,8 @@ export function FacturationTabs({
                 <div className="rounded-md border bg-background p-4">
                   <p className="text-xs text-muted-foreground">Restant dû</p>
                   <p className="mt-1 text-2xl font-semibold tabular-nums">{fmt(overdueTotal)}</p>
+                  {/* Base « locataire » ; la carte « Impayés » compte en base bailleur (net du mandataire). */}
+                  <p className="mt-1 text-xs text-muted-foreground">Montants dus par les locataires, TTC</p>
                 </div>
               </div>
               <div className="flex flex-col gap-3 rounded-md bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">

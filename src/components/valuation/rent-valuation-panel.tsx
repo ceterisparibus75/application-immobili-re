@@ -3,7 +3,7 @@
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { ValuationStatusBadge } from "@/components/ui/status-badge";
 import { formatCurrency } from "@/lib/utils";
 import { Bot, Download, Loader2, Plus, Trash2, TrendingUp } from "lucide-react";
 import { useTransition } from "react";
@@ -30,13 +30,6 @@ interface RentValuationItem {
     comparableRents: number;
   };
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  DRAFT: "Brouillon",
-  IN_PROGRESS: "En cours",
-  COMPLETED: "Terminée",
-  ARCHIVED: "Archivée",
-};
 
 export function RentValuationPanel({
   valuations,
@@ -123,9 +116,7 @@ export function RentValuationPanel({
             <div className="flex items-start justify-between">
               <div className="flex-1">
                 <div className="flex items-center gap-2 mb-3">
-                  <Badge variant={v.status === "COMPLETED" ? "success" : "secondary"}>
-                    {STATUS_LABELS[v.status] ?? v.status}
-                  </Badge>
+                  <ValuationStatusBadge status={v.status} />
                   <span className="text-sm text-muted-foreground">
                     {v._count.aiAnalyses} analyse(s) IA
                   </span>

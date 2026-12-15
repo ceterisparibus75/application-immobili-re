@@ -3,9 +3,13 @@ import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 
 import { env } from "@/lib/env";
-import { routeRetryOptions, UNDECLARED_ROUTE_DURATION_S, withRetry } from "@/lib/retryable";
+import { routeRetryOptions, withRetry } from "@/lib/retryable";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { aiQuotaResponse } from "@/lib/ai-quota";
+
+// Lecture d'un plan comptable par Claude Opus (jusqu'à 4 096 jetons en sortie) : 120 s.
+// Valeur littérale (Next.js refuse une configuration de segment calculée) ; reprise par withRetry.
+export const maxDuration = 120;
 
 // Map common column names to fields
 
@@ -239,7 +243,7 @@ export async function POST(req: NextRequest) {
 
         ],
 
-      }), routeRetryOptions(UNDECLARED_ROUTE_DURATION_S));
+      }), routeRetryOptions(maxDuration));
 
       const text = message.content[0].type === "text" ? message.content[0].text.trim() : "[]";
 

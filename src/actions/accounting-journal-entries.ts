@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -22,6 +23,8 @@ import {
   roundCents,
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
+import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
+import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 
 // ─── Écritures ────────────────────────────────────────────────────────────────
 
@@ -64,8 +67,7 @@ export async function createJournalEntry(
       : await prisma.fiscalYear.findFirst({
           where: {
             societyId,
-            startDate: { lte: entryDate },
-            endDate: { gte: entryDate },
+            ...fiscalYearCoversDateWhere(entryDate),
           },
           select: { id: true, isClosed: true },
         });
@@ -99,12 +101,12 @@ export async function createJournalEntry(
         documentId: linkedDocument?.id ?? null,
         status: "BROUILLON",
         lines: {
-          create: parsed.data.lines.map((l) => ({
+          create: balancedLines(parsed.data.lines.map((l) => ({
             accountId: l.accountId,
             label: l.label,
             debit: l.debit,
             credit: l.credit,
-          })),
+          }))),
         },
       },
     });
@@ -176,8 +178,7 @@ export async function updateJournalEntry(
       : await prisma.fiscalYear.findFirst({
           where: {
             societyId,
-            startDate: { lte: entryDate },
-            endDate: { gte: entryDate },
+            ...fiscalYearCoversDateWhere(entryDate),
           },
           select: { id: true, isClosed: true },
         });
@@ -321,7 +322,13 @@ export async function deleteJournalEntry(
       return { success: false, error: "Seules les écritures en brouillon peuvent être supprimées" };
     }
 
-    await prisma.journalEntry.delete({ where: { id: entryId } });
+    // Une écriture de dotation supprimée remet sa dotation à comptabiliser et
+    // recalcule le statut de l'immobilisation, dans la même transaction (A118).
+    const releasedDepreciationLines = await prisma.$transaction(async (tx) => {
+      const released = await releaseDepreciationLinesForEntries(tx, [entryId]);
+      await tx.journalEntry.delete({ where: { id: entryId } });
+      return released;
+    });
 
     await createAuditLog({
       societyId,
@@ -329,10 +336,16 @@ export async function deleteJournalEntry(
       action: "DELETE",
       entity: "JournalEntry",
       entityId: entryId,
-      details: { action: "delete_draft", piece: entry.piece, label: entry.label },
+      details: {
+        action: "delete_draft",
+        piece: entry.piece,
+        label: entry.label,
+        ...(releasedDepreciationLines > 0 ? { releasedDepreciationLines } : {}),
+      },
     });
 
     revalidatePath("/comptabilite");
+    if (releasedDepreciationLines > 0) revalidatePath("/comptabilite/immobilisations");
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };

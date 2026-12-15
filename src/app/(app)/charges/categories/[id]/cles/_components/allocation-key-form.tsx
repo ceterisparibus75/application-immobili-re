@@ -5,9 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { setAllocationKey } from "@/actions/allocation-key";
 import type { AllocationKeyData } from "@/actions/allocation-key";
-import { Loader2, Save, RotateCcw, AlertCircle } from "lucide-react";
+import { Loader2, Save, RotateCcw, AlertCircle, Scale } from "lucide-react";
 import { toast } from "sonner";
 import { checkNumberFields, numberOr } from "@/lib/number-input";
+import { ALLOCATION_KEY_TOLERANCE, normalizePercentages } from "@/lib/charge-allocation";
+
+const pct = (value: number) => value.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 interface AllocationKeyFormProps {
   societyId: string;
@@ -29,8 +32,16 @@ export function AllocationKeyForm({
   // Erreur de saisie (champ fautif + message), contrôlée à l'enregistrement seulement.
   const [fieldError, setFieldError] = useState<{ id: string; message: string } | null>(null);
 
-  const total = entries.reduce((s, e) => s + numberOr(e.percentageStr, 0), 0);
-  const isValid = Math.abs(total - 100) < 0.5;
+  // A95 (17/12/2026) : somme exigée à 100 % ± 0,01 point (même règle que le serveur).
+  const total = Math.round(entries.reduce((s, e) => s + numberOr(e.percentageStr, 0), 0) * 1e6) / 1e6;
+  const gap = Math.round((total - 100) * 1e6) / 1e6;
+  const isValid = Math.abs(gap) <= ALLOCATION_KEY_TOLERANCE;
+  const newLots = entries.filter((e) => e.isNew);
+
+  function normalize() {
+    const normalized = normalizePercentages(entries.map((e) => numberOr(e.percentageStr, 0)));
+    setEntries((prev) => prev.map((e, i) => ({ ...e, percentageStr: String(normalized[i] ?? 0) })));
+  }
 
   function setPercentage(lotId: string, value: string) {
     setEntries((prev) =>
@@ -93,6 +104,18 @@ export function AllocationKeyForm({
         </Button>
       </div>
 
+      {newLots.length > 0 && (
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm">
+          <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+          <span>
+            {newLots.length > 1
+              ? `${newLots.length} lots ont été ajoutés à l'immeuble depuis l'enregistrement de cette clé`
+              : "Un lot a été ajouté à l'immeuble depuis l'enregistrement de cette clé"}{" "}
+            ({newLots.map((e) => `lot ${e.lotNumber}`).join(", ")}) : il{newLots.length > 1 ? "s ne reçoivent" : " ne reçoit"} aucune part tant que la clé n&apos;est pas mise à jour.
+          </span>
+        </div>
+      )}
+
       <div className="rounded-lg border divide-y">
         <div className="grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-2 bg-muted/50 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
           <span>Lot</span>
@@ -104,7 +127,12 @@ export function AllocationKeyForm({
             key={entry.lotId}
             className="grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-2 items-center"
           >
-            <span className="text-sm font-medium">Lot {entry.lotNumber}</span>
+            <span className="text-sm font-medium">
+              Lot {entry.lotNumber}
+              {entry.isNew && (
+                <span className="ml-2 text-xs font-normal text-warning">Nouveau lot : à répartir</span>
+              )}
+            </span>
             <span className="w-20 text-right text-sm text-muted-foreground">
               {entry.lotArea} m2
             </span>
@@ -135,14 +163,20 @@ export function AllocationKeyForm({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           {!isValid && (
-            <div className="flex items-center gap-1.5 text-destructive text-sm">
+            <div role="alert" className="flex items-center gap-1.5 text-destructive text-sm">
               <AlertCircle className="h-4 w-4" />
-              Total : {total.toFixed(1)} % (doit être 100 %)
+              Somme : {pct(total)} % · écart : {gap > 0 ? "+" : ""}{pct(gap)} point (doit être 100 %)
             </div>
+          )}
+          {!isValid && total > 0 && (
+            <Button variant="outline" size="sm" onClick={normalize} type="button">
+              <Scale className="h-3.5 w-3.5 mr-1" />
+              Normaliser
+            </Button>
           )}
           {isValid && (
             <span className="text-sm text-success">
-              Total : {total.toFixed(1)} %
+              Somme : {pct(total)} %
             </span>
           )}
         </div>

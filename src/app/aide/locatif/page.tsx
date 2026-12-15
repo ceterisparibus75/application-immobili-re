@@ -193,6 +193,14 @@ export default function LocatifPage() {
             <p>Générez des décomptes annuels par locataire, immeuble ou catégorie, utiles pour la régularisation annuelle des charges. Les périodes d'occupation partielles sont prises en compte quand un locataire entre ou sort en cours d'année.</p>
           </div>
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Clés de répartition</p>
+            <p>Une clé personnalisée attribue une part en pourcentage à chaque lot de l'immeuble. La somme des parts doit faire exactement 100 % : le formulaire affiche la somme et l'écart, et le bouton <strong>Normaliser</strong> ramène les parts à 100 %. Un lot ajouté à l'immeuble après l'enregistrement de la clé apparaît à 0 % avec la mention « Nouveau lot : à répartir », et la régularisation signale toute clé qui ne couvre pas tous les lots. Chaque charge est répartie au centime près : la somme des parts des lots est égale à la charge.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Budget et détail par locataire</p>
+            <p>Le budget des charges et le détail par locataire affichent les <strong>provisions appelées</strong> : les montants du décompte finalisé de l'année quand il existe, sinon les provisions figurant sur les appels de loyer émis (dernière échéance de sortie comprise), sur la seule période d'occupation du bail. Un bail résilié ne compte plus de provisions après sa sortie, même si sa provision est restée active.</p>
+          </div>
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Preuve d'envoi</p>
             <p>L'envoi d'un décompte annuel par email crée une preuve avec statut de livraison, empreinte du PDF joint et attestation exportable depuis <strong>Documents et réglages › Preuves d'envoi</strong>.</p>
           </div>
@@ -216,6 +224,8 @@ export default function LocatifPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment résilier un bail ?</p>
             <p>Sur la fiche du bail, cliquez sur <strong>Résilier / Sortie du locataire</strong> dans le bloc <strong>Sortie du locataire</strong> (le choix <strong>Résilier le bail</strong> de l'onglet <strong>Vie du bail</strong> ouvre la même fenêtre). Indiquez la date de remise des clés et si l'état des lieux de sortie est conforme : le bail passe en « Résilié », les lots redeviennent vacants, la dernière échéance est facturée au prorata des jours occupés (brouillon à valider) et la date limite de restitution du dépôt de garantie est calculée. Le statut « Résilié » ne peut plus être choisi depuis la page de modification du bail.</p>
+            <p><strong>Sortie à une date future</strong> (par exemple la date prévue par le congé) : la sortie est <strong>programmée</strong>. La fiche affiche « Sortie programmée au JJ/MM/AAAA : le bail reste actif jusqu&apos;à cette date ». Le lot reste occupé et les appels de loyer continuent d&apos;être générés ; celui de la dernière période est calculé au prorata jusqu&apos;au jour de sortie. Le jour de la sortie, le bail passe automatiquement en « Résilié » et le lot est libéré.</p>
+            <p><strong>Calcul de la dernière échéance</strong> : il suit exactement les règles des appels de loyer habituels. Une entrée dans la même période, une révision ou un avenant de loyer prenant effet dans la période et une franchise sont pris en compte. Exemple : loyer de 3 100 € HT par mois, entrée le 16 janvier, sortie le 25 janvier : 10 jours sur 31, soit 1 000 € HT. Si un brouillon existe déjà pour cette période, il est recalculé au prorata ; un brouillon d&apos;une période postérieure à la sortie est supprimé. Un avoir n&apos;est proposé que si la période a déjà fait l&apos;objet d&apos;une facture validée.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer une cession de fonds de commerce ?</p>
@@ -231,7 +241,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment modifier le loyer d'un bail ?</p>
-            <p>Le loyer peut être modifié de deux façons : via une révision de loyer automatique basée sur les indices INSEE (IRL, ILC, ILAT), ou via un avenant au bail pour toute modification contractuelle.</p>
+            <p>Le loyer peut être modifié de deux façons : via une révision de loyer automatique basée sur les indices INSEE (IRL, ILC, ILAT), ou via un avenant au bail pour toute modification contractuelle. Un avenant de loyer peut être saisi avant sa date d'effet : les appels de loyer des périodes antérieures restent à l'ancien loyer, et une période qui contient la date d'effet est facturée au prorata des jours (ancien loyer avant, nouveau loyer ensuite), comme pour une révision.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment s'organise la page « Modifier le bail » ?</p>
@@ -252,7 +262,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer le dépôt de garantie ?</p>
-            <p>Le montant du dépôt de garantie est renseigné lors de la création du bail. Il est affiché sur la fiche bail et pris en compte dans les rapports financiers. Sa restitution se suit dans le bloc <strong>Sortie du locataire</strong> de la fiche bail : retenues justifiées, restitution et solde de tout compte.</p>
+            <p>Le montant du dépôt de garantie est renseigné lors de la création du bail. Il est affiché sur la fiche bail et pris en compte dans les rapports financiers. Sa restitution se suit dans le bloc <strong>Sortie du locataire</strong> de la fiche bail : retenues justifiées, restitution et solde de tout compte. Le dossier n'est clos que lorsque le reste à restituer est nul : si vous supprimez une restitution déjà saisie, il est rouvert, le reste dû est recalculé et l'alerte de retard réapparaît si la date limite est dépassée.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment archiver un locataire qui est parti ?</p>
@@ -268,7 +278,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment faire la régularisation annuelle des charges ?</p>
-            <p>Comparez le total des provisions versées par le locataire au total réel des charges récupérables de l'année. Si le locataire n'a occupé le lot qu'une partie de l'exercice, le calcul et le compte rendu annuel tiennent compte de sa période d'occupation. Créez ensuite une facture de régularisation ou un avoir selon le solde.</p>
+            <p>Comparez le total des provisions appelées auprès du locataire (appels de loyer émis, dernière échéance de sortie comprise, avoirs déduits) au total réel des charges récupérables de l'année. Si le locataire n'a occupé le lot qu'une partie de l'exercice, le calcul et le compte rendu annuel tiennent compte de sa période d'occupation. Créez ensuite une facture de régularisation ou un avoir selon le solde : un seul document est créé par régularisation, même en cas de double clic ou de demande simultanée, et la seconde demande ouvre le document existant.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment prouver l'envoi du décompte annuel ?</p>

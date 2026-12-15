@@ -281,6 +281,27 @@ describe("getFiscalYearCloseChecklist", () => {
     expect(prismaMock.fiscalYear.update).not.toHaveBeenCalled();
   });
 
+  it("bloque la clôture si une dotation est « POSTED » sans écriture (A118)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue(makeFiscalYear() as never);
+    prismaMock.journalEntry.count.mockResolvedValue(0);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([] as never);
+    prismaMock.journalEntryLine.count.mockResolvedValue(0);
+    prismaMock.fixedAssetDepreciationLine.count.mockImplementation(((args: { where: { status: string } }) =>
+      Promise.resolve(args.where.status === "POSTED" ? 1 : 0)) as never);
+
+    const result = await getFiscalYearCloseChecklist(SOCIETY_ID, FISCAL_YEAR_ID);
+
+    expect(result.success).toBe(true);
+    expect(result.data?.canClose).toBe(false);
+    const depreciation = result.data?.checks.find((check) => check.key === "depreciation");
+    expect(depreciation?.status).toBe("BLOCKING");
+    expect(depreciation?.detail).toMatch(/sans écriture/);
+    expect(prismaMock.fixedAssetDepreciationLine.count).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ status: "POSTED", journalEntryId: null }) })
+    );
+  });
+
   it("retourne une erreur si l'exercice de contrôle est introuvable", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue(null);
@@ -596,7 +617,7 @@ describe("getGrandLivre", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           journalEntry: expect.objectContaining({
-            entryDate: expect.objectContaining({ lte: expect.any(Date) }),
+            entryDate: { lt: new Date("2025-12-31T23:00:00.000Z") },
           }),
         }),
       })
@@ -612,7 +633,10 @@ describe("getGrandLivre", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           journalEntry: expect.objectContaining({
-            entryDate: expect.objectContaining({ gte: expect.any(Date), lte: expect.any(Date) }),
+            entryDate: {
+              gte: new Date("2024-12-31T23:00:00.000Z"),
+              lt: new Date("2025-12-31T23:00:00.000Z"),
+            },
           }),
         }),
       })
@@ -864,6 +888,35 @@ describe("deleteJournalEntry", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/brouillon/);
     expect(prismaMock.journalEntry.delete).not.toHaveBeenCalled();
+  });
+
+  it("remet à comptabiliser la dotation liée à l'écriture supprimée, dans la même transaction (A118)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: ENTRY_ID, status: "BROUILLON" } as never);
+    prismaMock.fixedAssetDepreciationLine.findMany.mockResolvedValue([
+      { id: "line-2026", fixedAssetId: "asset-1" },
+    ] as never);
+    prismaMock.journalEntry.delete.mockResolvedValue({ id: ENTRY_ID } as never);
+
+    const result = await deleteJournalEntry(SOCIETY_ID, ENTRY_ID);
+
+    expect(result.success).toBe(true);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.fixedAssetDepreciationLine.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { journalEntryId: { in: [ENTRY_ID] } } })
+    );
+    expect(prismaMock.fixedAssetDepreciationLine.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["line-2026"] } },
+      data: { status: "PLANNED", journalEntryId: null },
+    });
+    expect(prismaMock.fixedAsset.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["asset-1"] }, status: "FULLY_DEPRECIATED" },
+      data: { status: "ACTIVE" },
+    });
+    // La dotation est libérée AVANT la suppression (sinon SET NULL efface le lien).
+    expect(prismaMock.fixedAssetDepreciationLine.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      prismaMock.journalEntry.delete.mock.invocationCallOrder[0]
+    );
   });
 });
 

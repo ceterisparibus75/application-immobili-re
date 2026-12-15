@@ -16,6 +16,13 @@ import { Building2, Layers, Users, Loader2, ArrowRight, Search, Merge, AlertTria
 import { useSociety } from "@/providers/society-provider";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { searchDuplicates, mergeBuildings, mergeLots, mergeTenants } from "@/actions/merge";
+import {
+  BUILDING_MERGE_RELATIONS,
+  LOT_MERGE_RELATIONS,
+  TENANT_MERGE_RELATIONS,
+  mergeTransferLabels,
+  type MergeRelationMap,
+} from "@/lib/merge-relations";
 
 type EntityType = "building" | "lot" | "tenant";
 
@@ -36,6 +43,44 @@ type SearchResult = {
 
 function entityLabel(type: EntityType): string {
   return type === "building" ? "Immeuble" : type === "lot" ? "Lot" : "Locataire";
+}
+
+const MERGE_RELATIONS: Record<EntityType, MergeRelationMap> = {
+  building: BUILDING_MERGE_RELATIONS,
+  lot: LOT_MERGE_RELATIONS,
+  tenant: TENANT_MERGE_RELATIONS,
+};
+
+/** Sort de l'entité source après la fusion. */
+function sourceFate(type: EntityType): string {
+  if (type === "tenant") return "Le locataire source est archivé (il reste consultable dans les archives).";
+  return type === "building"
+    ? "L'immeuble source, vidé, est ensuite supprimé."
+    : "Le lot source, vidé, est ensuite supprimé.";
+}
+
+/** Liste exacte de ce que la fusion transfère, tirée de src/lib/merge-relations.ts. */
+function MergeTransferDetails({ type }: { type: EntityType }) {
+  const map = MERGE_RELATIONS[type];
+  const rules = Object.values(map).filter((r) => r.action !== "transfert" && r.regle);
+  return (
+    <div className="space-y-1.5 text-xs text-warning">
+      <p>Transféré vers la cible : {mergeTransferLabels(map).join(", ")}.</p>
+      {rules.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4">
+          {rules.map((r) => (
+            <li key={r.libelle}>
+              <span className="font-medium">{r.libelle.charAt(0).toUpperCase() + r.libelle.slice(1)}</span> : {r.regle}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p>
+        Les informations propres à la source (nom, adresse, coordonnées…) ne sont pas recopiées sur la cible.{" "}
+        {sourceFate(type)}
+      </p>
+    </div>
+  );
 }
 
 function displayName(type: EntityType, item: SearchResult): string {
@@ -77,7 +122,7 @@ function MergeSection({ type }: { type: EntityType }) {
     if (!activeSociety || !selectedSource || !selectedTarget) return;
     const ok = await confirm({
       title: `Fusionner « ${displayName(type, selectedSource)} » dans « ${displayName(type, selectedTarget)} » ?`,
-      description: "Toutes les données liées seront transférées. L'entité source sera supprimée. Cette action est irréversible.",
+      description: `Transféré vers la cible : ${mergeTransferLabels(MERGE_RELATIONS[type]).join(", ")}. ${sourceFate(type)}${type === "tenant" ? "" : " Cette suppression est définitive."}`,
       confirmLabel: "Fusionner",
       destructive: true,
     });
@@ -111,7 +156,7 @@ function MergeSection({ type }: { type: EntityType }) {
           Fusionner des {entityLabel(type).toLowerCase()}s
         </CardTitle>
         <CardDescription>
-          Sélectionnez l'entité source (à supprimer) et l'entité cible (qui conservera toutes les données)
+          Sélectionnez l'entité source ({type === "tenant" ? "archivée" : "supprimée"} après transfert de ses données) et l'entité cible (conservée)
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -130,7 +175,7 @@ function MergeSection({ type }: { type: EntityType }) {
           <div className="space-y-2">
             <Label className="flex items-center gap-1.5">
               <Badge variant="destructive" className="text-xs">Source</Badge>
-              à supprimer
+              {type === "tenant" ? "archivée" : "supprimée"} après transfert
             </Label>
             <div className="relative">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -219,9 +264,7 @@ function MergeSection({ type }: { type: EntityType }) {
 
             <div className="rounded-md border border-warning-border bg-warning-soft p-3 flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
-              <p className="text-xs text-warning">
-                Toutes les données liées (baux, lots, factures, documents...) seront transférées vers la cible. L'entité source sera définitivement supprimée.
-              </p>
+              <MergeTransferDetails type={type} />
             </div>
 
             <Button
@@ -250,7 +293,7 @@ export default function FusionsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Fusion de doublons</h1>
         <p className="text-muted-foreground">
-          Fusionnez les immeubles, lots ou locataires en doublon en conservant toutes les données liées
+          Fusionnez les immeubles, lots ou locataires en doublon : les données rattachées à la source sont transférées vers la cible (détail avant chaque fusion). En cas de conflit, la fusion est refusée plutôt que d'écraser une donnée.
         </p>
       </div>
 

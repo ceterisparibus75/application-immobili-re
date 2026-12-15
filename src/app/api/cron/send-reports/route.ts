@@ -4,6 +4,8 @@ import { generateConsolidatedReport, computeNextRunAt, computeReportYear, getRep
 import { sendConsolidatedReportEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { deliverEmail } from "@/lib/email-delivery";
+import { reportError } from "@/lib/non-blocking-log";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -34,48 +36,53 @@ export async function GET(req: NextRequest) {
 
     let sent = 0;
     let errors = 0;
+    let emailsSent = 0;
+    let emailsFailed = 0;
 
     for (const schedule of dueSchedules) {
       try {
-        // Génération du rapport consolidé
-
         // 2. Déterminer l'année du rapport
         const year = computeReportYear(schedule.frequency, now);
 
-        // 3. Générer le rapport consolidé (fusion PDF)
-        const result = await generateConsolidatedReport(
-          schedule.societyId,
-          schedule.reportTypes,
-          year
-        );
+        // 3. Générer le rapport consolidé (fusion PDF). Lève si aucune section n'a pu être générée.
+        const result = await generateConsolidatedReport(schedule.societyId, schedule.reportTypes, year);
 
-        // 4. Envoyer par email à chaque destinataire
-        const reportLabels = schedule.reportTypes.map(getReportLabel);
+        // 4. Envoyer à chaque destinataire. A71 : le courriel ne liste que les sections
+        // réellement présentes dans le PDF et signale celles qui ont échoué.
+        const reportLabels = result.includedTypes.map(getReportLabel);
+        const failedReportLabels = result.failedTypes.map(getReportLabel);
         const frequencyLabel = getFrequencyLabel(schedule.frequency);
+        let delivered = 0;
 
         for (const recipient of schedule.recipients) {
-          try {
-            const emailResult = await sendConsolidatedReportEmail({
-              to: recipient,
-              scheduleName: schedule.name,
-              frequencyLabel,
-              reportLabels,
-              societyName: schedule.society.name,
-              attachment: {
-                filename: result.filename,
-                content: result.buffer,
-              },
-            });
-
-            if (!emailResult.success) {
-              console.error(`[send-reports] Échec envoi à ${recipient}:`, emailResult.error);
-            }
-          } catch (emailError) {
-            console.error(`[send-reports] Erreur email à ${recipient}:`, emailError);
+          const outcome = await deliverEmail(
+            "cron/send-reports.send-failed",
+            () =>
+              sendConsolidatedReportEmail({
+                to: recipient,
+                scheduleName: schedule.name,
+                frequencyLabel,
+                reportLabels,
+                failedReportLabels,
+                societyName: schedule.society.name,
+                attachment: { filename: result.filename, content: result.buffer },
+              }),
+            { scheduleId: schedule.id, societyId: schedule.societyId, recipient }
+          );
+          if (outcome.ok) {
+            delivered++;
+            emailsSent++;
+          } else {
+            emailsFailed++;
           }
         }
 
-        // 5. Mettre à jour lastSentAt et calculer le prochain envoi
+        // 5. A70 (17/12/2026) : la planification n'avance que si au moins un destinataire a
+        // reçu le rapport ; sinon elle reste due et sera retentée au prochain passage.
+        if (delivered === 0) {
+          errors++;
+          continue;
+        }
         await prisma.reportSchedule.update({
           where: { id: schedule.id },
           data: {
@@ -83,19 +90,13 @@ export async function GET(req: NextRequest) {
             nextRunAt: computeNextRunAt(schedule.frequency, now),
           },
         });
-
         sent++;
       } catch (scheduleError) {
+        // Génération impossible : planification inchangée (retentée au prochain passage), erreur signalée.
         errors++;
-        console.error(`[send-reports] Erreur pour "${schedule.name}":`, scheduleError);
-
-        // Ne pas bloquer les autres planifications en cas d'erreur
-        // Décaler le prochain envoi pour éviter les boucles d'erreur
-        await prisma.reportSchedule.update({
-          where: { id: schedule.id },
-          data: {
-            nextRunAt: computeNextRunAt(schedule.frequency, now),
-          },
+        reportError("cron/send-reports.schedule-failed", scheduleError, {
+          scheduleId: schedule.id,
+          societyId: schedule.societyId,
         });
       }
     }
@@ -105,6 +106,8 @@ export async function GET(req: NextRequest) {
       total: dueSchedules.length,
       sent,
       errors,
+      emailsSent,
+      emailsFailed,
     });
   } catch (error) {
     console.error("[send-reports] Erreur globale:", error);

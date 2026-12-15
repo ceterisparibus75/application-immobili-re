@@ -11,11 +11,43 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { MergeConflictError } from "@/lib/merge-relations";
+import type { Prisma } from "@/generated/prisma/client";
+
+type Tx = Prisma.TransactionClient;
+
+/** Délai des transactions de fusion (nombreuses écritures). */
+const MERGE_TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
+
+/**
+ * Garde-fou avant la suppression de la source : aucune donnée ne doit plus
+ * la référencer (une suppression en cascade la détruirait). Lève une erreur,
+ * donc annule toute la transaction, si un compteur n'est pas nul.
+ */
+async function assertNothingLeft(checks: Array<[string, Promise<number> | number | undefined]>) {
+  const left: string[] = [];
+  for (const [label, pending] of checks) {
+    const count = (await pending) ?? 0;
+    if (count > 0) left.push(`${label} (${count})`);
+  }
+  if (left.length > 0) {
+    throw new Error(`Fusion interrompue : données encore rattachées à la source — ${left.join(", ")}`);
+  }
+}
+
+function mergeErrorResult(error: unknown, scope: string, fallback: string): ActionResult {
+  if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+  if (error instanceof ForbiddenError) return { success: false, error: error.message };
+  if (error instanceof MergeConflictError) return { success: false, error: error.message };
+  console.error(scope, error);
+  return { success: false, error: fallback };
+}
 
 /**
  * Fusionne un immeuble source dans un immeuble cible.
- * Transfère toutes les relations (lots, diagnostics, maintenances, charges, documents, emprunts)
- * puis supprime l'immeuble source.
+ * Chaque relation de l'immeuble est transférée ou fusionnée selon
+ * `BUILDING_MERGE_RELATIONS` (src/lib/merge-relations.ts), puis la source,
+ * vérifiée vide, est supprimée dans la même transaction.
  */
 export async function mergeBuildings(
   societyId: string,
@@ -35,24 +67,74 @@ export async function mergeBuildings(
     if (!source) return { success: false, error: "Immeuble source introuvable" };
     if (!target) return { success: false, error: "Immeuble cible introuvable" };
 
-    await prisma.$transaction([
-      // Transférer les lots
-      prisma.lot.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } }),
-      // Transférer les diagnostics
-      prisma.diagnostic.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } }),
-      // Transférer les maintenances
-      prisma.maintenance.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } }),
-      // Transférer les catégories de charges
-      prisma.chargeCategory.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } }),
-      // Transférer les charges
-      prisma.charge.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } }),
-      // Transférer les documents
-      prisma.document.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } }),
-      // Transférer les emprunts
-      prisma.loan.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } }),
-      // Supprimer l'immeuble source (maintenant vide)
-      prisma.building.delete({ where: { id: sourceId } }),
-    ]);
+    await prisma.$transaction(async (tx: Tx) => {
+      // Lots : un même numéro dans les deux immeubles violerait la clé
+      // unique (immeuble, numéro). Refus explicite plutôt qu'un écrasement.
+      const [sourceLots, targetLots] = await Promise.all([
+        tx.lot.findMany({ where: { buildingId: sourceId }, select: { number: true } }),
+        tx.lot.findMany({ where: { buildingId: targetId }, select: { number: true } }),
+      ]);
+      const targetNumbers = new Set((targetLots ?? []).map((l) => l.number));
+      const duplicates = (sourceLots ?? []).map((l) => l.number).filter((n) => targetNumbers.has(n));
+      if (duplicates.length > 0) {
+        throw new MergeConflictError(
+          `Fusion impossible : ${duplicates.length > 1 ? "les lots" : "le lot"} ${duplicates.join(", ")} ${duplicates.length > 1 ? "existent" : "existe"} dans les deux immeubles. Fusionnez d'abord ces lots (section « Lots ») ou renumérotez-les.`
+        );
+      }
+
+      // Catégories de charges : une catégorie de même nom dans la cible
+      // absorbe celle de la source (clé unique immeuble + nom).
+      const [sourceCategories, targetCategories] = await Promise.all([
+        tx.chargeCategory.findMany({ where: { buildingId: sourceId }, select: { id: true, name: true } }),
+        tx.chargeCategory.findMany({ where: { buildingId: targetId }, select: { id: true, name: true } }),
+      ]);
+      const targetCategoryByName = new Map((targetCategories ?? []).map((c) => [c.name, c.id]));
+      for (const category of sourceCategories ?? []) {
+        const targetCategoryId = targetCategoryByName.get(category.name);
+        if (!targetCategoryId) continue;
+        await tx.charge.updateMany({ where: { categoryId: category.id }, data: { categoryId: targetCategoryId } });
+        await tx.allocationKey.updateMany({ where: { categoryId: category.id }, data: { categoryId: targetCategoryId } });
+        await tx.supplierInvoice.updateMany({ where: { categoryId: category.id }, data: { categoryId: targetCategoryId } });
+        await tx.thirdPartyStatementLine.updateMany({ where: { categoryId: category.id }, data: { categoryId: targetCategoryId } });
+        await tx.chargeCategory.delete({ where: { id: category.id } });
+      }
+      await tx.chargeCategory.updateMany({ where: { buildingId: sourceId }, data: { buildingId: targetId } });
+
+      const move = { where: { buildingId: sourceId }, data: { buildingId: targetId } };
+      await tx.lot.updateMany(move);
+      await tx.diagnostic.updateMany(move);
+      await tx.maintenance.updateMany(move);
+      await tx.charge.updateMany(move);
+      await tx.invoice.updateMany(move);
+      await tx.document.updateMany(move);
+      await tx.loan.updateMany(move);
+      await tx.additionalAcquisition.updateMany(move);
+      await tx.propertyValuation.updateMany(move);
+      await tx.thirdPartyStatement.updateMany(move);
+      await tx.supplierInvoice.updateMany(move);
+      await tx.fixedAsset.updateMany(move);
+
+      // Copropriété : reprise par la cible si elle n'en a pas.
+      if (source.coproprieteId && !target.coproprieteId) {
+        await tx.building.update({ where: { id: targetId }, data: { coproprieteId: source.coproprieteId } });
+      }
+
+      const where = { buildingId: sourceId };
+      await assertNothingLeft([
+        ["lots", tx.lot.count({ where })],
+        ["diagnostics", tx.diagnostic.count({ where })],
+        ["interventions", tx.maintenance.count({ where })],
+        ["catégories de charges", tx.chargeCategory.count({ where })],
+        ["charges", tx.charge.count({ where })],
+        ["acquisitions complémentaires", tx.additionalAcquisition.count({ where })],
+        ["valorisations", tx.propertyValuation.count({ where })],
+        ["relevés de tiers", tx.thirdPartyStatement.count({ where })],
+        ["immobilisations", tx.fixedAsset.count({ where })],
+      ]);
+
+      // En dernier : suppression de l'immeuble source, désormais vide.
+      await tx.building.delete({ where: { id: sourceId } });
+    }, MERGE_TX_OPTIONS);
 
     await createAuditLog({
       societyId,
@@ -73,17 +155,16 @@ export async function mergeBuildings(
 
     return { success: true };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[mergeBuildings]", error);
-    return { success: false, error: "Erreur lors de la fusion des immeubles" };
+    return mergeErrorResult(error, "[mergeBuildings]", "Erreur lors de la fusion des immeubles");
   }
 }
 
 /**
  * Fusionne un lot source dans un lot cible.
- * Transfère toutes les relations (baux, provisions charges, annonces, documents, compteurs)
- * puis supprime le lot source.
+ * Chaque relation du lot est transférée ou fusionnée selon
+ * `LOT_MERGE_RELATIONS` (src/lib/merge-relations.ts), puis la source,
+ * vérifiée vide, est supprimée dans la même transaction. Refus si les deux
+ * lots ont déjà des propriétaires.
  */
 export async function mergeLots(
   societyId: string,
@@ -103,24 +184,81 @@ export async function mergeLots(
     if (!source) return { success: false, error: "Lot source introuvable" };
     if (!target) return { success: false, error: "Lot cible introuvable" };
 
-    await prisma.$transaction([
-      // Transférer les baux (lot principal)
-      prisma.lease.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } }),
-      // Transférer les entrées LeaseLot
-      prisma.leaseLot.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } }),
-      // Transférer les provisions de charges
-      prisma.chargeProvision.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } }),
-      // Transférer les clés de répartition
-      prisma.allocationKeyEntry.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } }),
-      // Transférer les compteurs
-      prisma.meterReading.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } }),
-      // Transférer les annonces
-      prisma.announcement.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } }),
-      // Transférer les documents
-      prisma.document.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } }),
-      // Supprimer le lot source
-      prisma.lot.delete({ where: { id: sourceId } }),
-    ]);
+    await prisma.$transaction(async (tx: Tx) => {
+      // Propriété (propriétaires, quotes-parts, démembrement) : transférée,
+      // jamais écrasée. Si les deux lots en ont, refus.
+      const [sourceOwnerships, targetOwnerships] = await Promise.all([
+        tx.lotOwnership.count({ where: { lotId: sourceId } }),
+        tx.lotOwnership.count({ where: { lotId: targetId } }),
+      ]);
+      if ((sourceOwnerships ?? 0) > 0 && (targetOwnerships ?? 0) > 0) {
+        throw new MergeConflictError(
+          `Fusion impossible : les lots ${source.number} et ${target.number} ont chacun des propriétaires (quotes-parts, démembrement). Pour ne rien écraser, conservez la répartition voulue sur un seul des deux lots avant la fusion.`
+        );
+      }
+      await tx.lotOwnership.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } });
+
+      // Baux multi-lots : un bail déjà rattaché aux deux lots garde son
+      // rattachement à la cible (clé unique bail + lot).
+      const [sourceLeaseLots, targetLeaseLots] = await Promise.all([
+        tx.leaseLot.findMany({ where: { lotId: sourceId }, select: { id: true, leaseId: true, isPrimary: true } }),
+        tx.leaseLot.findMany({ where: { lotId: targetId }, select: { id: true, leaseId: true, isPrimary: true } }),
+      ]);
+      const targetLeaseLotByLease = new Map((targetLeaseLots ?? []).map((ll) => [ll.leaseId, ll]));
+      for (const leaseLot of sourceLeaseLots ?? []) {
+        const existing = targetLeaseLotByLease.get(leaseLot.leaseId);
+        if (!existing) continue;
+        if (leaseLot.isPrimary && !existing.isPrimary) {
+          await tx.leaseLot.update({ where: { id: existing.id }, data: { isPrimary: true } });
+        }
+        await tx.leaseLot.delete({ where: { id: leaseLot.id } });
+      }
+      await tx.leaseLot.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } });
+
+      // Clés de répartition : si une clé contient les deux lots, les
+      // pourcentages sont additionnés sur la cible (clé unique clé + lot).
+      const [sourceEntries, targetEntries] = await Promise.all([
+        tx.allocationKeyEntry.findMany({ where: { lotId: sourceId }, select: { id: true, allocationKeyId: true, percentage: true } }),
+        tx.allocationKeyEntry.findMany({ where: { lotId: targetId }, select: { id: true, allocationKeyId: true, percentage: true } }),
+      ]);
+      const targetEntryByKey = new Map((targetEntries ?? []).map((e) => [e.allocationKeyId, e]));
+      for (const entry of sourceEntries ?? []) {
+        const existing = targetEntryByKey.get(entry.allocationKeyId);
+        if (!existing) continue;
+        await tx.allocationKeyEntry.update({
+          where: { id: existing.id },
+          data: { percentage: Math.round((existing.percentage + entry.percentage) * 1e6) / 1e6 },
+        });
+        await tx.allocationKeyEntry.delete({ where: { id: entry.id } });
+      }
+      await tx.allocationKeyEntry.updateMany({ where: { lotId: sourceId }, data: { lotId: targetId } });
+
+      const move = { where: { lotId: sourceId }, data: { lotId: targetId } };
+      await tx.lease.updateMany(move);
+      await tx.chargeProvision.updateMany(move);
+      await tx.meterReading.updateMany(move);
+      await tx.announcement.updateMany(move);
+      await tx.document.updateMany(move);
+      await tx.maintenance.updateMany(move);
+      await tx.message.updateMany(move);
+      await tx.ticket.updateMany(move);
+      await tx.seasonalProperty.updateMany(move);
+      await tx.candidate.updateMany(move);
+
+      const where = { lotId: sourceId };
+      await assertNothingLeft([
+        ["propriétaires", tx.lotOwnership.count({ where })],
+        ["baux", tx.lease.count({ where })],
+        ["rattachements de baux", tx.leaseLot.count({ where })],
+        ["clés de répartition", tx.allocationKeyEntry.count({ where })],
+        ["provisions de charges", tx.chargeProvision.count({ where })],
+        ["relevés de compteurs", tx.meterReading.count({ where })],
+        ["annonces", tx.announcement.count({ where })],
+      ]);
+
+      // En dernier : suppression du lot source, désormais vide.
+      await tx.lot.delete({ where: { id: sourceId } });
+    }, MERGE_TX_OPTIONS);
 
     await createAuditLog({
       societyId,
@@ -141,17 +279,15 @@ export async function mergeLots(
 
     return { success: true };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[mergeLots]", error);
-    return { success: false, error: "Erreur lors de la fusion des lots" };
+    return mergeErrorResult(error, "[mergeLots]", "Erreur lors de la fusion des lots");
   }
 }
 
 /**
  * Fusionne un locataire source dans un locataire cible.
- * Transfère toutes les relations (baux, factures, garanties, contacts, documents, portail)
- * puis supprime le locataire source.
+ * Chaque relation est transférée ou fusionnée selon `TENANT_MERGE_RELATIONS`
+ * (src/lib/merge-relations.ts), accès au portail compris, puis le locataire
+ * source est archivé — le tout dans une seule transaction.
  */
 export async function mergeTenants(
   societyId: string,
@@ -171,36 +307,89 @@ export async function mergeTenants(
     if (!source) return { success: false, error: "Locataire source introuvable" };
     if (!target) return { success: false, error: "Locataire cible introuvable" };
 
-    // Supprimer le portail du source (conflit @unique sur tenantId)
-    await prisma.tenantPortalAccess.deleteMany({ where: { tenantId: sourceId } });
+    await prisma.$transaction(async (tx: Tx) => {
+      const move = { where: { tenantId: sourceId }, data: { tenantId: targetId } };
+      await tx.lease.updateMany(move);
+      await tx.leaseTenantHistory.updateMany(move);
+      await tx.invoice.updateMany(move);
+      await tx.tenantBalanceAdjustment.updateMany(move);
+      await tx.guarantee.updateMany(move);
+      await tx.tenantContact.updateMany(move);
+      await tx.tenantDocument.updateMany(move);
+      await tx.document.updateMany(move);
+      await tx.reminder.updateMany(move);
+      await tx.chargeStatementDelivery.updateMany(move);
+      await tx.emailDeliveryProof.updateMany(move);
+      await tx.sepaMandate.updateMany(move);
+      await tx.ticket.updateMany(move);
+      await tx.supplierInvoice.updateMany(move);
+      await tx.message.updateMany({ where: { linkedTenantId: sourceId }, data: { linkedTenantId: targetId } });
 
-    await prisma.$transaction([
-      // Transférer les baux
-      prisma.lease.updateMany({ where: { tenantId: sourceId }, data: { tenantId: targetId } }),
-      // Transférer les factures
-      prisma.invoice.updateMany({ where: { tenantId: sourceId }, data: { tenantId: targetId } }),
-      // Transférer les garanties
-      prisma.guarantee.updateMany({ where: { tenantId: sourceId }, data: { tenantId: targetId } }),
-      // Transférer les contacts secondaires
-      prisma.tenantContact.updateMany({ where: { tenantId: sourceId }, data: { tenantId: targetId } }),
-      // Transférer les documents checklist
-      prisma.tenantDocument.updateMany({ where: { tenantId: sourceId }, data: { tenantId: targetId } }),
-      // Transférer les documents généraux
-      prisma.document.updateMany({ where: { tenantId: sourceId }, data: { tenantId: targetId } }),
-      // Transférer les relances
-      prisma.reminder.updateMany({ where: { tenantId: sourceId }, data: { tenantId: targetId } }),
-      // Archiver le locataire source (RGPD + audit trail)
-      prisma.tenant.update({
+      // Mandataires : clé unique (locataire, courriel). Le mandataire de la
+      // cible est conservé ; les liens de connexion de la source lui sont
+      // rattachés avant la suppression du doublon.
+      const [sourceMandataires, targetMandataires] = await Promise.all([
+        tx.tenantMandataire.findMany({ where: { tenantId: sourceId }, select: { id: true, email: true } }),
+        tx.tenantMandataire.findMany({ where: { tenantId: targetId }, select: { id: true, email: true } }),
+      ]);
+      const targetMandataireByEmail = new Map((targetMandataires ?? []).map((m) => [m.email, m.id]));
+      for (const mandataire of sourceMandataires ?? []) {
+        const targetMandataireId = targetMandataireByEmail.get(mandataire.email);
+        if (!targetMandataireId) continue;
+        await tx.portalMagicLink.updateMany({ where: { mandataireId: mandataire.id }, data: { mandataireId: targetMandataireId } });
+        await tx.tenantMandataire.delete({ where: { id: mandataire.id } });
+      }
+      await tx.tenantMandataire.updateMany(move);
+
+      // Liens de connexion : conservés (traçabilité), mais ceux encore
+      // valides sont expirés — ils avaient été émis pour la source.
+      const now = new Date();
+      await tx.portalMagicLink.updateMany({
+        where: { tenantId: sourceId, usedAt: null, expiresAt: { gt: now } },
+        data: { expiresAt: now },
+      });
+      await tx.portalMagicLink.updateMany(move);
+
+      // Accès au portail (un seul par locataire) : transféré si la cible
+      // n'en a pas, sinon celui de la source est supprimé. Dans la
+      // transaction : un échec de la fusion ne retire aucun accès.
+      const [sourcePortal, targetPortal] = await Promise.all([
+        tx.tenantPortalAccess.findUnique({ where: { tenantId: sourceId }, select: { id: true } }),
+        tx.tenantPortalAccess.findUnique({ where: { tenantId: targetId }, select: { id: true } }),
+      ]);
+      if (sourcePortal) {
+        if (targetPortal) {
+          await tx.tenantPortalAccess.delete({ where: { id: sourcePortal.id } });
+        } else {
+          await tx.tenantPortalAccess.update({ where: { id: sourcePortal.id }, data: { tenantId: targetId } });
+        }
+      }
+
+      // Fiche de l'annuaire (une par locataire) : transférée si la cible
+      // n'en a pas, sinon conservée et liée au locataire archivé.
+      const [sourceContact, targetContact] = await Promise.all([
+        tx.contact.findUnique({ where: { tenantId: sourceId }, select: { id: true } }),
+        tx.contact.findUnique({ where: { tenantId: targetId }, select: { id: true } }),
+      ]);
+      if (sourceContact && !targetContact) {
+        await tx.contact.update({ where: { id: sourceContact.id }, data: { tenantId: targetId } });
+      }
+
+      // En dernier : archivage du locataire source (RGPD + piste d'audit).
+      await tx.tenant.update({
         where: { id: sourceId },
         data: {
-          deletedAt: new Date(),
+          deletedAt: now,
           deletedBy: context.userId,
           archivedReason: `Fusion vers le locataire ${targetId}`,
           isActive: false,
         },
-      }),
-    ]);
+      });
+    }, MERGE_TX_OPTIONS);
 
+    // Effets externes (journal, caches) après validation de la transaction.
+    // La fusion n'envoie aucun courriel et ne touche à aucun compte
+    // d'authentification externe (le portail s'authentifie par code).
     const sourceName = source.entityType === "PERSONNE_MORALE"
       ? (source.companyName ?? "")
       : `${source.firstName ?? ""} ${source.lastName ?? ""}`.trim();
@@ -227,10 +416,7 @@ export async function mergeTenants(
 
     return { success: true };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[mergeTenants]", error);
-    return { success: false, error: "Erreur lors de la fusion des locataires" };
+    return mergeErrorResult(error, "[mergeTenants]", "Erreur lors de la fusion des locataires");
   }
 }
 

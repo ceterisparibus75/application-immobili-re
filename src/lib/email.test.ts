@@ -652,6 +652,21 @@ describe("sendConsolidatedReportEmail", () => {
       })
     );
   });
+
+  it("A71 — signale explicitement les sections qui n'ont pas pu être générées", async () => {
+    await sendConsolidatedReportEmail({
+      to: "manager@example.com",
+      scheduleName: "Rapport mensuel",
+      frequencyLabel: "Mensuel",
+      reportLabels: ["Situation locative"],
+      failedReportLabels: ["État des impayés"],
+      societyName: "SCI Test",
+      attachment: { filename: "rapport.pdf", content: Buffer.from("pdf") },
+    });
+    const html = mockEmailsSend.mock.calls[0][0].html as string;
+    expect(html).toContain("La section <strong>État des impayés</strong> n'a pas pu être générée");
+    expect(html).toContain("Situation locative");
+  });
 });
 
 // ── sendLetterEmail ────────────────────────────────────────────

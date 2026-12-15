@@ -114,6 +114,17 @@ export default async function PortalDocumentsPage() {
   const appelLoyer = invoices.filter((i) => i.invoiceType === "APPEL_LOYER").map(toInvoiceRow);
   const quittances = invoices.filter((i) => i.invoiceType === "QUITTANCE").map(toInvoiceRow);
 
+  // « Télécharger tout » (A28) : nombre et années de TOUTES les quittances avec fichier, mêmes
+  // critères que /api/portal/quittances/archive (la liste ci-dessus est limitée à 100 pièces).
+  const archivable = await prisma.invoice.findMany({
+    where: { tenantId: portal.tenantId, societyId: portal.societyId, invoiceType: "QUITTANCE", fileUrl: { not: null } },
+    select: { issueDate: true },
+  });
+  const quittanceArchive = {
+    count: archivable.length,
+    years: Array.from(new Set(archivable.map((q) => q.issueDate.getUTCFullYear()))).sort((a, b) => b - a),
+  };
+
   return (
     <div className="space-y-4">
       <Link
@@ -136,6 +147,7 @@ export default async function PortalDocumentsPage() {
         standaloneGedDocs={standaloneGedDocs}
         appelLoyer={appelLoyer}
         quittances={quittances}
+        quittanceArchive={quittanceArchive}
       />
     </div>
   );

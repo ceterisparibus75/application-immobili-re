@@ -5,7 +5,7 @@ import { ValuationDashboard } from "@/components/valuation/valuation-dashboard";
 import { AiAnalysisPanel } from "@/components/valuation/ai-analysis-panel";
 import { ExpertReportUploader } from "@/components/valuation/expert-report-uploader";
 import { ComparablesTable } from "@/components/valuation/comparables-table";
-import { Badge } from "@/components/ui/badge";
+import { ValuationStatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Download, FileText } from "lucide-react";
@@ -14,13 +14,6 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { notFound } from "next/navigation";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const STATUS_LABELS: Record<string, string> = {
-  DRAFT: "Brouillon",
-  IN_PROGRESS: "En cours",
-  COMPLETED: "Terminée",
-  ARCHIVED: "Archivée",
-};
 
 export default async function ValuationDetailPage({
   params,
@@ -46,18 +39,7 @@ export default async function ValuationDetailPage({
             <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-brand-deep)]">
               Avis de valeur — {valuation.building.name}
             </h1>
-            <Badge
-              variant="outline"
-              className={`text-xs font-medium ${
-                valuation.status === "COMPLETED"
-                  ? "border-success text-success bg-success-soft"
-                  : valuation.status === "IN_PROGRESS"
-                    ? "border-warning text-warning bg-warning-soft"
-                    : ""
-              }`}
-            >
-              {STATUS_LABELS[valuation.status] ?? valuation.status}
-            </Badge>
+            <ValuationStatusBadge status={valuation.status} className="text-xs font-medium" />
           </div>
           <p className="text-sm text-muted-foreground mt-0.5">
             {valuation.building.addressLine1}, {valuation.building.postalCode} {valuation.building.city}
