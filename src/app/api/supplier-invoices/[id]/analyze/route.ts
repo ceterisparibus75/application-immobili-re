@@ -7,6 +7,11 @@ import { encrypt } from "@/lib/encryption";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { aiQuotaResponse } from "@/lib/ai-quota";
+import {
+  isSupplierInvoiceFinanciallyEditable,
+  SUPPLIER_INVOICE_ANALYSIS_DISCARDED_MESSAGE,
+  SUPPLIER_INVOICE_EDITABLE_STATUSES,
+} from "@/lib/supplier-invoice-editing";
 
 export const dynamic = "force-dynamic";
 
@@ -132,7 +137,7 @@ export async function POST(
 
   // Une facture validée (ou payée) a déjà produit ses écritures : une nouvelle
   // analyse écraserait les montants et le fournisseur contrôlés.
-  if (invoice.status === "VALIDATED" || invoice.status === "PAID") {
+  if (!isSupplierInvoiceFinanciallyEditable(invoice.status)) {
     return NextResponse.json(
       { error: "Une facture validée ne peut pas être réanalysée" },
       { status: 409 }
@@ -214,8 +219,11 @@ export async function POST(
     );
 
     // ── Persister les données extraites ───────────────────────────────────
-    await prisma.supplierInvoice.update({
-      where: { id },
+    // Mise à jour conditionnelle (A65) : si la facture a été validée pendant
+    // l'analyse, sa charge et son écriture portent les montants validés ; les
+    // résultats de l'IA ne doivent pas les écraser.
+    const persisted = await prisma.supplierInvoice.updateMany({
+      where: { id, status: { in: [...SUPPLIER_INVOICE_EDITABLE_STATUSES] } },
       data: {
         supplierName: result.supplierName ?? undefined,
         supplierSiret: result.supplierSiret ?? undefined,
@@ -243,6 +251,13 @@ export async function POST(
         aiRawMetadata: result as any,
       },
     });
+    if (persisted.count !== 1) {
+      // Seul l'état de l'analyse est mis à jour, jamais les montants.
+      await prisma.supplierInvoice
+        .update({ where: { id }, data: { aiStatus: "skipped" } })
+        .catch(() => undefined);
+      return NextResponse.json({ error: SUPPLIER_INVOICE_ANALYSIS_DISCARDED_MESSAGE }, { status: 409 });
+    }
 
     return NextResponse.json({
       ok: true,

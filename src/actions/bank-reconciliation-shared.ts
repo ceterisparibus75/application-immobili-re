@@ -2,6 +2,7 @@
 // (importé par bank-reconciliation-queries / -mutations).
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -394,7 +395,7 @@ export async function createBankJournalEntryForTransaction(
       entryDate: transaction.transactionDate,
       label: transaction.label,
       reference: transaction.reference ?? undefined,
-      lines: { create: journalLines },
+      lines: { create: balancedLines(journalLines) },
     },
   });
 
