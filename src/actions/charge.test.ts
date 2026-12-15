@@ -1132,6 +1132,78 @@ describe("régularisation — implémentation unique pour l'écran et l'automati
   })
 })
 
+// ─── Régularisation : bail sur plusieurs immeubles (A12, audit du 17/12/2026) ─
+
+describe("régularisation — bail portant sur plusieurs immeubles (A12)", () => {
+  // Bail sur le lot A1 (immeuble A) et le lot B1 (immeuble B), seuls lots de
+  // leur immeuble : 1 000 € de charges sur A, 500 € sur B, 600 € de provisions
+  // appelées → une seule régularisation de 1 500 − 600 = 900 €.
+  function setupTwoBuildings() {
+    const chargeOf = (buildingId: string, amount: number) => ({
+      ...makeCharge(),
+      id: `ch-${buildingId}`,
+      buildingId,
+      categoryId: `cat-${buildingId}`,
+      amount,
+      periodStart: new Date(2024, 0, 1),
+      periodEnd: new Date(2024, 11, 31),
+      category: { ...makeCharge().category, id: `cat-${buildingId}`, name: `Entretien ${buildingId}` },
+    })
+    const lots = [
+      { id: "A1", area: 50, commonShares: 100, number: "A1", buildingId: "bA" },
+      { id: "B1", area: 40, commonShares: 100, number: "B1", buildingId: "bB" },
+    ]
+    const matches = (where: { buildingId?: string | { in: string[] } }, id: string) =>
+      typeof where.buildingId === "string" ? where.buildingId === id : (where.buildingId?.in ?? []).includes(id)
+    prismaMock.charge.findMany.mockImplementation(((args: { where: { buildingId?: string | { in: string[] } } }) =>
+      Promise.resolve([chargeOf("bA", 1000), chargeOf("bB", 500)].filter((c) => matches(args.where, c.buildingId)))) as never)
+    prismaMock.lot.findMany.mockImplementation(((args: { where: { buildingId?: string | { in: string[] } } }) =>
+      Promise.resolve(lots.filter((l) => matches(args.where, l.buildingId)))) as never)
+    prismaMock.building.findMany.mockResolvedValue([
+      { id: "bA", name: "Immeuble A" },
+      { id: "bB", name: "Immeuble B" },
+    ] as never)
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        ...makeLease(),
+        lotId: "A1",
+        lot: { number: "A1", buildingId: "bA" },
+        leaseLots: [
+          { lotId: "A1", lot: { buildingId: "bA" } },
+          { lotId: "B1", lot: { buildingId: "bB" } },
+        ],
+        chargeProvisions: [{ label: "Provision sur charges" }],
+      },
+    ] as never)
+    prismaMock.invoice.findMany.mockResolvedValue([makeCalledInvoice(600, "2024-01-01", "2024-12-31")] as never)
+    prismaMock.chargeRegularization.upsert.mockResolvedValue({} as never)
+  }
+
+  it.each([["bA"], ["bB"]])("lancée depuis l'immeuble %s : charges des deux immeubles, provisions déduites une fois", async (buildingId) => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    setupTwoBuildings()
+    prismaMock.building.findFirst.mockResolvedValue({ id: buildingId } as never)
+
+    const r = await generateAnnualChargeReport(SOCIETY_ID, buildingId, 2024)
+
+    expect(r.success).toBe(true)
+    expect(prismaMock.chargeRegularization.upsert).toHaveBeenCalledTimes(1)
+    expect(prismaMock.chargeRegularization.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({
+        totalCharges: 1500,
+        totalProvisions: 600,
+        balance: 900,
+        details: expect.objectContaining({
+          buildings: [
+            expect.objectContaining({ buildingId: "bA", buildingName: "Immeuble A", totalCharges: 1000 }),
+            expect.objectContaining({ buildingId: "bB", buildingName: "Immeuble B", totalCharges: 500 }),
+          ],
+        }),
+      }),
+    }))
+  })
+})
+
 // ─── autoRegularizeCharges ────────────────────────────────────────────────────
 
 describe("autoRegularizeCharges", () => {
