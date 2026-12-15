@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
+const SIGNATURES_SUMMARY = { archived: 0, archiveErrors: 0, reattached: 0, markedFailed: 0 };
+vi.mock("@/lib/signature-archive", () => ({
+  retryPendingSignatureWork: vi.fn(async () => SIGNATURES_SUMMARY),
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -42,6 +46,7 @@ describe("GET /api/cron/lease-alerts", () => {
       expiringDiagnostics: 0,
       notificationsCreated: 0,
       tenantTransfersApplied: 0,
+      signatures: SIGNATURES_SUMMARY,
     });
   });
 

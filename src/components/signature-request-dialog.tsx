@@ -74,7 +74,11 @@ export function SignatureRequestDialog({
         message: message || undefined,
       });
 
-      if (result.success) {
+      if (result.success && result.data?.alreadyPending) {
+        toast.info(result.data.message ?? "Une demande de signature est déjà en cours pour ce document");
+        setOpen(false);
+        onSuccess?.();
+      } else if (result.success) {
         toast.success("Demande de signature envoyée avec succès");
         setOpen(false);
         onSuccess?.();

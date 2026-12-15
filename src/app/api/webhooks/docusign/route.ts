@@ -2,17 +2,26 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validateWebhookSignature } from "@/lib/docusign";
 import { createAuditLog } from "@/lib/audit";
-import type { SignatureStatus } from "@/generated/prisma/client";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
+import {
+  applySignatureStatusUpdate,
+  mapDocuSignStatus,
+  parseEventDate,
+  SIGNATURE_CORRELATION_FIELD,
+} from "@/lib/signature-transitions";
+import { archiveSignedDocument } from "@/lib/signature-archive";
+import { runAfterResponse } from "@/lib/after-response";
 
-// Correspondance statuts DocuSign -> enum interne
-const STATUS_MAP: Record<string, SignatureStatus> = {
-  sent: "SENT",
-  delivered: "DELIVERED",
-  completed: "COMPLETED",
-  declined: "DECLINED",
-  voided: "VOIDED",
-};
+// Téléchargement du PDF signé après la réponse (after) : marge au-delà du défaut.
+export const maxDuration = 60;
+
+/** Identifiant de la demande locale porté par le champ personnalisé de l'enveloppe. */
+function correlationId(event: DocuSignConnectEvent): string | null {
+  const fields = event.data?.envelopeSummary?.customFields?.textCustomFields ?? [];
+  const field = fields.find((f) => f?.name === SIGNATURE_CORRELATION_FIELD);
+  const value = typeof field?.value === "string" ? field.value.trim() : "";
+  return value || null;
+}
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const rateLimitResponse = await enforceWebhookRateLimit(req, "docusign");
@@ -36,46 +45,68 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const { envelopeId, status, completedDateTime, declinedDateTime, voidedDateTime } =
-    event.data?.envelopeSummary ?? {};
+  const summary = event.data?.envelopeSummary;
+  const envelopeId = summary?.envelopeId ?? event.data?.envelopeId;
+  const status = summary?.status;
 
   if (!envelopeId || !status) {
     return NextResponse.json({ ok: true }); // evenement ignorable
   }
 
-  // 4. Trouver la demande en base
-  const signatureRequest = await prisma.signatureRequest.findUnique({
+  // 4. Trouver la demande en base, ou la rattacher par l'identifiant de
+  //    corrélation (enveloppe envoyée dont l'identifiant n'a pas été enregistré).
+  let signatureRequest = await prisma.signatureRequest.findUnique({
     where: { envelopeId },
+    select: { id: true, societyId: true, status: true },
   });
+
+  if (!signatureRequest) {
+    const localId = correlationId(event);
+    if (localId) {
+      const attached = await prisma.signatureRequest.updateMany({
+        where: { id: localId, envelopeId: null },
+        data: { envelopeId },
+      });
+      if (attached.count === 1) {
+        signatureRequest = await prisma.signatureRequest.findUnique({
+          where: { id: localId },
+          select: { id: true, societyId: true, status: true },
+        });
+      }
+    }
+  }
 
   if (!signatureRequest) {
     // Enveloppe inconnue (peut etre creee hors app), on ignore
     return NextResponse.json({ ok: true });
   }
 
-  // 5. Calculer les nouveaux champs selon le statut
-  const internalStatus = STATUS_MAP[status.toLowerCase()] ?? "SENT";
-  const updateData: Parameters<typeof prisma.signatureRequest.update>[0]["data"] = {
-    status: internalStatus,
-  };
-
-  if (internalStatus === "COMPLETED" && completedDateTime) {
-    updateData.signedAt = new Date(completedDateTime);
-  }
-  if (internalStatus === "DECLINED" && declinedDateTime) {
-    updateData.declinedAt = new Date(declinedDateTime);
-    updateData.declineReason =
-      event.data?.envelopeSummary?.recipients?.signers?.[0]?.declinedReason ?? null;
-  }
-  if (internalStatus === "VOIDED" && voidedDateTime) {
-    updateData.voidedAt = new Date(voidedDateTime);
-    updateData.voidReason = event.data?.envelopeSummary?.voidedReason ?? null;
+  // 5. Statut inconnu : rien ne change, l'événement est journalisé.
+  const internalStatus = mapDocuSignStatus(status);
+  if (!internalStatus) {
+    console.warn("[docusign webhook] statut inconnu ignoré", { envelopeId, status });
+    await createAuditLog({
+      societyId: signatureRequest.societyId,
+      userId: undefined,
+      action: "UPDATE",
+      entity: "SignatureRequest",
+      entityId: signatureRequest.id,
+      details: { envelopeId, status, ignored: "statut DocuSign inconnu" },
+    });
+    return NextResponse.json({ ok: true });
   }
 
-  // 6. Mettre a jour en base
-  await prisma.signatureRequest.update({
-    where: { envelopeId },
-    data: updateData,
+  // 6. Transition monotone et conditionnelle (une notification tardive ou plus
+  //    ancienne ne fait jamais régresser la demande).
+  const eventAt = parseEventDate(event.generatedDateTime) ?? parseEventDate(summary?.statusChangedDateTime);
+  const applied = await applySignatureStatusUpdate(prisma, signatureRequest.id, {
+    next: internalStatus,
+    eventAt,
+    completedAt: parseEventDate(summary?.completedDateTime),
+    declinedAt: parseEventDate(summary?.declinedDateTime),
+    declineReason: summary?.recipients?.signers?.[0]?.declinedReason ?? null,
+    voidedAt: parseEventDate(summary?.voidedDateTime),
+    voidReason: summary?.voidedReason ?? null,
   });
 
   // 7. Audit log
@@ -85,8 +116,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     action: "UPDATE",
     entity: "SignatureRequest",
     entityId: signatureRequest.id,
-    details: { envelopeId, status: internalStatus },
+    details: applied
+      ? { envelopeId, status: internalStatus }
+      : { envelopeId, status: internalStatus, ignored: `notification ignorée (statut actuel ${signatureRequest.status})` },
   });
+
+  // 8. Signature terminée : archivage du PDF signé après la réponse
+  //    (idempotent ; reprise quotidienne et bouton en cas d'échec).
+  if (internalStatus === "COMPLETED") {
+    const id = signatureRequest.id;
+    runAfterResponse("docusign-archive", () => archiveSignedDocument(id));
+  }
 
   return NextResponse.json({ ok: true });
 }
@@ -95,15 +135,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
 interface DocuSignConnectEvent {
   event?: string;
+  generatedDateTime?: string;
   data?: {
     envelopeId?: string;
     envelopeSummary?: {
       envelopeId?: string;
       status?: string;
+      statusChangedDateTime?: string;
       completedDateTime?: string;
       declinedDateTime?: string;
       voidedDateTime?: string;
       voidedReason?: string;
+      customFields?: {
+        textCustomFields?: Array<{ name?: string; value?: string }>;
+      };
       recipients?: {
         signers?: Array<{ declinedReason?: string }>;
       };

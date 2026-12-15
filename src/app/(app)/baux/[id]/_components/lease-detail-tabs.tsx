@@ -146,6 +146,10 @@ type SerializedSignatureRequest = {
   signedAt?: string | null;
   declinedAt?: string | null;
   voidedAt?: string | null;
+  sendError?: string | null;
+  signedDocumentId?: string | null;
+  signedDocumentUrl?: string | null;
+  signedDocumentError?: string | null;
 };
 
 // ─── Props ─────────────────────────────────────────────────────────────────────
