@@ -236,6 +236,9 @@ export default function FacturationPage() {
         <p>
           Un avoir a toujours un montant négatif : pour saisir un avoir à la main, indiquez des prix unitaires négatifs (par exemple -50 pour un avoir de 50 €). Un avoir positif est refusé à la création comme à la validation.
         </p>
+        <p>
+          Les administrateurs disposent d'un contrôle de cohérence dans <strong>Administration › Cohérence de la facturation</strong> : avoirs validés non imputés sur une facture encore due, avoirs de montant positif, factures payées que les paiements et avoirs ne couvrent pas, factures encore impayées déjà couvertes et quittances sans paiement. Le contrôle ne modifie rien : chaque ligne ouvre la fiche à corriger.
+        </p>
         <InfoBox type="warning">
           Si la facture d'origine est déjà réglée en tout ou partie, l'avoir peut dépasser ce qui reste dû. L'application l'indique à la création, puis demande une confirmation au moment de la validation : seul le reste dû est imputé sur la facture, le surplus reste un crédit du locataire, à lui rembourser ou à imputer sur une prochaine échéance. La validation groupée des brouillons laisse de côté ces avoirs ; validez-les depuis leur fiche.
         </InfoBox>
