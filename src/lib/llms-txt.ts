@@ -29,7 +29,7 @@ const FONCTIONS = [
   "Relances des impayés à trois niveaux, avec historique par locataire.",
   "Comptabilité immobilière : écritures, plan comptable immobilier et export du fichier des écritures comptables (FEC).",
   "Démembrement de propriété (usufruit et nue-propriété) et récapitulatif fiscal par lot pour la déclaration des revenus fonciers (formulaire 2044).",
-  "Facture électronique : transmission des factures via une plateforme agréée et e-reporting.",
+  "Facture électronique : transmission des factures via une plateforme agréée et e-reporting (intégration en cours de validation en conditions réelles).",
   "Portail locataire sécurisé, gestion documentaire et reporting propriétaire consolidé.",
   "Sécurité : coordonnées bancaires chiffrées (AES-256-GCM), double authentification, journal d'audit, données hébergées dans l'Union européenne.",
 ];
