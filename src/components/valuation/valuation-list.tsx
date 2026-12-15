@@ -1,7 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { Badge } from "@/components/ui/badge";
+import { ValuationStatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -23,13 +23,6 @@ interface ValuationListItem {
     comparableSales: number;
   };
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  DRAFT: "Brouillon",
-  IN_PROGRESS: "En cours",
-  COMPLETED: "Terminée",
-  ARCHIVED: "Archivée",
-};
 
 export function ValuationList({
   valuations,
@@ -77,18 +70,7 @@ export function ValuationList({
                     <p className="text-sm font-semibold text-[var(--color-brand-deep)]">
                       Avis du {formatDate(v.valuationDate)}
                     </p>
-                    <Badge
-                      variant="outline"
-                      className={`text-xs font-medium ${
-                        v.status === "COMPLETED"
-                          ? "border-success text-success bg-success-soft"
-                          : v.status === "IN_PROGRESS"
-                            ? "border-warning text-warning bg-warning-soft"
-                            : ""
-                      }`}
-                    >
-                      {STATUS_LABELS[v.status] ?? v.status}
-                    </Badge>
+                    <ValuationStatusBadge status={v.status} className="text-xs font-medium" />
                   </div>
                   <div className="flex items-center gap-4 text-xs text-muted-foreground">
                     {v.estimatedValueMid && (
