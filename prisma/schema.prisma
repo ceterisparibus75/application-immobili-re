@@ -882,6 +882,11 @@ model UserSociety {
   societyId         String
   role              UserRole
   modulePermissions Json? /// RBAC v2 — overrides per-module permissions (null = derive from role)
+  /// Invitation d'un contact (A165-A166, 17/12/2026) : date à laquelle la messagerie a accepté le
+  /// courriel d'invitation. Null + compte jamais connecté = invitation « à renvoyer ».
+  invitationSentAt  DateTime?
+  /// Motif du dernier échec d'envoi de l'invitation (effacé au premier envoi réussi).
+  invitationError   String?
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
