@@ -8,6 +8,7 @@ import {
   type AccountingJournalType,
 } from "@/lib/accounting-journals";
 import { z } from "zod";
+import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
 
 function validateDebitCreditLines(lines: Array<{ debit: number; credit: number }>): string | null {
   const invalidLine = lines.find((line) => {
@@ -133,8 +134,7 @@ export async function POST(req: NextRequest) {
   const fiscalYear = await prisma.fiscalYear.findFirst({
     where: {
       societyId: context.societyId,
-      startDate: { lte: entryDate },
-      endDate: { gte: entryDate },
+      ...fiscalYearCoversDateWhere(entryDate),
     },
     select: { id: true, isClosed: true },
   });

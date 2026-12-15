@@ -1,6 +1,7 @@
 // Types + helpers partagés — pas de "use server" (importé par les modules accounting-*).
 
 import { prisma } from "@/lib/prisma";
+import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -200,7 +201,7 @@ export async function buildFiscalYearCloseChecklist(
     where: {
       status: "PLANNED",
       fixedAsset: { societyId },
-      periodStart: { gte: fy.startDate, lte: fy.endDate },
+      periodStart: fiscalYearDateRange(fy),
     },
   }) ?? 0;
 

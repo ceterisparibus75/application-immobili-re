@@ -19,6 +19,7 @@ import {
   type OpeningEntryLine,
 } from "@/actions/accounting-shared";
 import { assignFecNumbersToFiscalYear } from "@/actions/accounting-fec-numbering";
+import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 // ─── Exercices fiscaux ────────────────────────────────────────────────────────
 
@@ -201,7 +202,7 @@ export async function generateOpeningEntries(
       where: {
         account: { societyId },
         journalEntry: {
-          entryDate: { gte: source.startDate, lte: source.endDate },
+          entryDate: fiscalYearDateRange(source),
         },
       },
       select: {

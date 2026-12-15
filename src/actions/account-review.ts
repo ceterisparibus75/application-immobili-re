@@ -16,6 +16,7 @@ import {
   detectAccountAnomalies,
   type AccountAnomaly,
 } from "@/lib/account-anomalies";
+import { fiscalYearDateRange } from "@/lib/accounting-dates";
 
 export type AccountReviewCycle =
   | "Trésorerie"
@@ -193,10 +194,7 @@ export async function getAccountReviewBoard(
         where: {
           account: { societyId },
           journalEntry: {
-            entryDate: {
-              gte: fiscalYear.startDate,
-              lte: fiscalYear.endDate,
-            },
+            entryDate: fiscalYearDateRange(fiscalYear),
           },
         },
         select: {

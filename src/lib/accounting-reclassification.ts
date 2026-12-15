@@ -4,6 +4,7 @@ import {
   findNatureAccountCode,
   type InvoiceLineNature,
 } from "@/lib/accounting-automation";
+import { isDateInFiscalYear } from "@/lib/accounting-dates";
 
 /**
  * Reclassement des produits passés à tort en 706100 avant la ventilation par
@@ -80,7 +81,7 @@ function fiscalYearOf(
     if (byId) return byId;
   }
   return (
-    fiscalYears.find((fy) => fy.startDate <= entry.entryDate && fy.endDate >= entry.entryDate) ??
+    fiscalYears.find((fy) => isDateInFiscalYear(entry.entryDate, fy)) ??
     null
   );
 }
@@ -106,7 +107,7 @@ export function computeRevenueReclassification(input: {
 }): ReclassificationPlan {
   const currentYear =
     input.fiscalYears.find(
-      (fy) => !fy.isClosed && fy.startDate <= input.odDate && fy.endDate >= input.odDate
+      (fy) => !fy.isClosed && isDateInFiscalYear(input.odDate, fy)
     ) ?? null;
 
   const byAccount = new Map<string, ReclassificationTarget>();
