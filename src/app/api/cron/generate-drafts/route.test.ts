@@ -26,6 +26,7 @@ describe("GET /api/cron/generate-drafts", () => {
     process.env.CRON_SECRET = "cron-secret";
     getNextInvoiceNumber.mockResolvedValue("AJHOLD-2026-0007");
     prismaMock.invoice.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
     prismaMock.rentRevision.findFirst.mockResolvedValue(null);
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
       fn(prismaMock)

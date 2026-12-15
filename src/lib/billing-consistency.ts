@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { invoiceOutstanding, invoicePaidAmount } from "@/lib/invoice-outstanding";
+import { invoiceCreditedAmount, invoiceOutstanding, invoicePaidAmount } from "@/lib/invoice-outstanding";
+import { isNeutralizedByCreditNotes } from "@/lib/rent-call-guard";
 import {
   INVOICE_REMAINING_DUE_SELECT,
   NON_RECEIVABLE_INVOICE_TYPES,
@@ -22,7 +23,8 @@ export type BillingAnomalyKind =
   | "AVOIR_POSITIF"
   | "PAYEE_NON_COUVERTE"
   | "NON_SOLDEE_COUVERTE"
-  | "QUITTANCE_APPEL_NON_PAYE";
+  | "QUITTANCE_APPEL_NON_PAYE"
+  | "APPEL_LOYER_DOUBLE";
 
 export const BILLING_ANOMALY_LABELS: Record<BillingAnomalyKind, { title: string; description: string }> = {
   AVOIR_NON_LETTRE: {
@@ -50,6 +52,22 @@ export const BILLING_ANOMALY_LABELS: Record<BillingAnomalyKind, { title: string;
     description:
       "Quittance émise alors que l'appel de loyer de la même période (même locataire) n'existe pas ou n'est pas payé : une quittance atteste le paiement de son appel de loyer, elle ne porte pas de paiement propre.",
   },
+  APPEL_LOYER_DOUBLE: {
+    title: "Appels de loyer en double",
+    description:
+      "Au moins deux appels de loyer émis (ni brouillon ni annulé) pour le même bail et la même période. Un appel entièrement neutralisé par un avoir ne compte pas (appel remplacé puis réémis) ; il reste affiché pour mémoire. Décider lequel garder, puis neutraliser l'autre par un avoir depuis sa fiche.",
+  },
+};
+
+/** Facture d'un groupe (appels en double) : chacune a sa fiche. */
+export type BillingAnomalyRelated = {
+  invoiceId: string;
+  invoiceNumber: string | null;
+  status: string;
+  amount: number;
+  paid: number;
+  credited: number;
+  neutralized: boolean;
 };
 
 export type BillingAnomaly = {
@@ -59,6 +77,8 @@ export type BillingAnomaly = {
   tenantName: string;
   amount: number;
   detail: string;
+  /** Factures du groupe (appels en double), chacune avec son lien vers la fiche. */
+  related?: BillingAnomalyRelated[];
 };
 
 type TenantLike = { entityType?: string | null; companyName?: string | null; firstName?: string | null; lastName?: string | null } | null | undefined;
@@ -166,6 +186,42 @@ export const APPEL_POUR_QUITTANCE_SELECT = {
   periodStart: true,
   periodEnd: true,
   status: true,
+} satisfies Prisma.InvoiceSelect;
+
+/** Appels de loyer émis (ni brouillon ni annulé) rattachés à un bail : base des doublons. */
+export function appelsEmisWhere(societyId: string): Prisma.InvoiceWhereInput {
+  return {
+    societyId: requireSociety(societyId),
+    invoiceType: "APPEL_LOYER",
+    status: { notIn: ["BROUILLON", "ANNULEE"] },
+    leaseId: { not: null },
+    periodStart: { not: null },
+    periodEnd: { not: null },
+  };
+}
+
+/** Appels des groupes (bail + période) repérés en double par le regroupement. */
+export function appelsDoublesWhere(
+  societyId: string,
+  groups: ReadonlyArray<{ leaseId: string | null; periodStart: Date | null; periodEnd: Date | null }>,
+): Prisma.InvoiceWhereInput {
+  return {
+    ...appelsEmisWhere(societyId),
+    OR: groups.map((g) => ({ leaseId: g.leaseId, periodStart: g.periodStart, periodEnd: g.periodEnd })),
+  };
+}
+
+export const APPEL_DOUBLE_SELECT = {
+  ...INVOICE_REMAINING_DUE_SELECT,
+  id: true,
+  invoiceNumber: true,
+  status: true,
+  tenantId: true,
+  leaseId: true,
+  periodStart: true,
+  periodEnd: true,
+  createdAt: true,
+  tenant: TENANT_SELECT,
 } satisfies Prisma.InvoiceSelect;
 
 // ─── Détection (pure) ───────────────────────────────────────────────────────
@@ -283,6 +339,66 @@ export function detectQuittancesAppelNonPaye(
       tenantName: billingTenantName(q.tenant),
       amount: q.totalTTC,
       detail: `${motifs.join(" ; ")}.`.replace(/^./, (c) => c.toUpperCase()),
+    });
+  }
+  return out;
+}
+
+function formatPeriod(start: Date | string | null, end: Date | string | null): string {
+  const d = (x: Date | string | null) => (x ? new Date(x).toLocaleDateString("fr-FR", { timeZone: "UTC" }) : "?");
+  return `du ${d(start)} au ${d(end)}`;
+}
+
+/**
+ * Appels de loyer en double : même bail, même période, au moins deux appels
+ * émis non neutralisés par un avoir total. Toutes les factures du groupe sont
+ * rendues (`related`), y compris celles neutralisées, pour décider laquelle garder.
+ */
+export function detectAppelsEnDouble(
+  rows: Array<
+    InvoiceRef &
+      Parameters<typeof invoiceOutstanding>[0] & {
+        status: string;
+        leaseId: string | null;
+        periodStart: Date | string | null;
+        periodEnd: Date | string | null;
+        createdAt?: Date | string | null;
+      }
+  >,
+): BillingAnomaly[] {
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    if (!row.leaseId || !row.periodStart || !row.periodEnd) continue;
+    if (row.status === "BROUILLON" || row.status === "ANNULEE") continue;
+    const key = `${row.leaseId}|${new Date(row.periodStart).getTime()}|${new Date(row.periodEnd).getTime()}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const out: BillingAnomaly[] = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const sorted = [...group].sort((a, b) => new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime());
+    const related: BillingAnomalyRelated[] = sorted.map((inv) => ({
+      invoiceId: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      status: inv.status,
+      amount: inv.totalTTC,
+      paid: invoicePaidAmount(inv),
+      credited: invoiceCreditedAmount(inv),
+      neutralized: isNeutralizedByCreditNotes(inv),
+    }));
+    const actifs = related.filter((r) => !r.neutralized);
+    if (actifs.length < 2) continue;
+    const first = sorted[0]!;
+    out.push({
+      kind: "APPEL_LOYER_DOUBLE",
+      invoiceId: first.id,
+      invoiceNumber: first.invoiceNumber,
+      tenantName: billingTenantName(first.tenant),
+      amount: actifs.reduce((sum, r) => sum + r.amount, 0),
+      detail: `${actifs.length} appels actifs pour la période ${formatPeriod(first.periodStart, first.periodEnd)} : ${actifs
+        .map((r) => r.invoiceNumber ?? "sans numéro")
+        .join(", ")}.`,
+      related,
     });
   }
   return out;
