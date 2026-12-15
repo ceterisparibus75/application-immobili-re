@@ -67,6 +67,16 @@ async function candidateReferencesError(
   return null;
 }
 
+/** Champ texte facultatif : chaîne vide → null (un courriel vide n'est pas un courriel). */
+function emptyToNull(value: string | null | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+const MISSING_EMAIL_MESSAGE =
+  "Le courriel du candidat est nécessaire pour créer le locataire : complétez-le avec « Modifier les coordonnées », puis relancez la conversion.";
+
 /* ─── Pipeline ──────────────────────────────────────────────────────── */
 
 export async function createPipeline(
@@ -110,21 +120,27 @@ export async function createCandidate(
 
     const data = {
       ...parsed.data,
+      email: emptyToNull(parsed.data.email),
+      phone: emptyToNull(parsed.data.phone),
       desiredMoveIn: parsed.data.desiredMoveIn ? new Date(parsed.data.desiredMoveIn) : undefined,
     };
 
-    const candidate = await prisma.candidate.create({
-      data: { societyId, ...data },
-    });
-
-    // Add initial activity
-    await prisma.candidateActivity.create({
-      data: {
-        candidateId: candidate.id,
-        type: "STATUS_CHANGE",
-        content: "Candidature créée",
-        userId: context.userId,
-      },
+    // Candidature et historique dans la même transaction : un échec de
+    // l'historique annule la création (un nouvel essai ne crée pas de doublon).
+    const candidate = await prisma.$transaction(async (tx) => {
+      const created = await tx.candidate.create({
+        data: { societyId, ...data },
+        select: { id: true },
+      });
+      await tx.candidateActivity.create({
+        data: {
+          candidateId: created.id,
+          type: "STATUS_CHANGE",
+          content: "Candidature créée",
+          userId: context.userId,
+        },
+      });
+      return created;
     });
 
     await createAuditLog({
@@ -158,6 +174,8 @@ export async function updateCandidate(
     const { id, ...data } = parsed.data;
     const updateData = {
       ...data,
+      email: emptyToNull(data.email),
+      phone: emptyToNull(data.phone),
       desiredMoveIn: data.desiredMoveIn ? new Date(data.desiredMoveIn) : undefined,
     };
 
@@ -172,10 +190,11 @@ export async function updateCandidate(
     const refsError = await candidateReferencesError(societyId, data);
     if (refsError) return { success: false, error: refsError };
 
-    // Track status change
-    if (data.status) {
-      if (current.status !== data.status) {
-        await prisma.candidateActivity.create({
+    // Mise à jour et historique dans la même transaction.
+    await prisma.$transaction(async (tx) => {
+      await tx.candidate.update({ where: { id, societyId }, data: updateData });
+      if (data.status && current.status !== data.status) {
+        await tx.candidateActivity.create({
           data: {
             candidateId: id,
             type: "STATUS_CHANGE",
@@ -184,9 +203,7 @@ export async function updateCandidate(
           },
         });
       }
-    }
-
-    await prisma.candidate.update({ where: { id, societyId }, data: updateData });
+    });
 
     await createAuditLog({
       societyId,
@@ -233,10 +250,28 @@ export async function deleteCandidate(
   }
 }
 
+type ConversionOutcome = { kind: "created"; tenantId: string } | { kind: "already" };
+
+class TenantEmailTakenError extends Error {}
+
+function alreadyConverted(
+  tenantId: string | null
+): ActionResult<{ tenantId: string; alreadyConverted?: boolean; message?: string }> {
+  if (!tenantId) return { success: false, error: "Cette candidature a déjà été convertie en locataire" };
+  return {
+    success: true,
+    data: {
+      tenantId,
+      alreadyConverted: true,
+      message: "Cette candidature a déjà été convertie : ouverture du locataire existant.",
+    },
+  };
+}
+
 export async function convertCandidateToTenant(
   societyId: string,
   candidateId: string
-): Promise<ActionResult<{ tenantId: string }>> {
+): Promise<ActionResult<{ tenantId: string; alreadyConverted?: boolean; message?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -263,69 +298,95 @@ export async function convertCandidateToTenant(
         monthlyIncome: true,
         guarantorName: true,
         notes: true,
+        convertedAt: true,
+        convertedTenantId: true,
       },
     });
 
     if (!candidate) return { success: false, error: "Candidature introuvable" };
-    if (!candidate.email) return { success: false, error: "Email requis pour créer le locataire" };
-
-    const existingTenant = await prisma.tenant.findFirst({
-      where: { societyId, email: candidate.email, deletedAt: null },
-      select: { id: true },
-    });
-
-    if (existingTenant) {
-      return {
-        success: false,
-        error: "Un locataire existe déjà avec cet email",
-      };
-    }
+    if (candidate.convertedAt) return alreadyConverted(candidate.convertedTenantId);
+    const email = candidate.email?.trim();
+    if (!email) return { success: false, error: MISSING_EMAIL_MESSAGE };
 
     const fullName = `${candidate.firstName} ${candidate.lastName}`.trim();
-    const tenant = await prisma.$transaction(async (tx) => {
-      const createdTenant = await tx.tenant.create({
-        data: {
-          societyId,
-          entityType: "PERSONNE_PHYSIQUE",
-          firstName: candidate.firstName,
-          lastName: candidate.lastName,
-          email: candidate.email!,
-          phone: candidate.phone,
-          riskIndicator: candidateRiskIndicator(candidate.score),
-          notes: candidateTenantNotes(candidate),
-        },
-        select: { id: true },
-      });
+    let outcome: ConversionOutcome;
+    try {
+      outcome = await prisma.$transaction(async (tx): Promise<ConversionOutcome> => {
+        // 1. Prise de la conversion : une seule requête peut faire passer
+        //    convertedAt de nul à renseigné (la seconde attend le verrou de
+        //    ligne puis ne trouve plus de ligne à modifier).
+        const claimed = await tx.candidate.updateMany({
+          where: { id: candidate.id, societyId, convertedAt: null },
+          data: { convertedAt: new Date(), status: "ACCEPTED" },
+        });
+        if (claimed.count !== 1) return { kind: "already" };
 
-      await tx.contact.create({
-        data: {
-          societyId,
-          tenantId: createdTenant.id,
-          contactType: "LOCATAIRE",
-          name: fullName,
-          company: candidate.company,
-          email: candidate.email,
-          phone: candidate.phone,
-          notes: "Créé depuis une candidature",
-        },
-      });
+        // 2. Locataire existant avec ce courriel (casse ignorée) : refus,
+        //    la transaction annule la prise de conversion.
+        const existingTenant = await tx.tenant.findFirst({
+          where: { societyId, deletedAt: null, email: { equals: email, mode: "insensitive" } },
+          select: { id: true },
+        });
+        if (existingTenant) throw new TenantEmailTakenError();
 
-      await tx.candidate.update({
-        where: { id: candidate.id },
-        data: { status: "ACCEPTED" },
-      });
+        const createdTenant = await tx.tenant.create({
+          data: {
+            societyId,
+            entityType: "PERSONNE_PHYSIQUE",
+            firstName: candidate.firstName,
+            lastName: candidate.lastName,
+            email,
+            phone: candidate.phone,
+            riskIndicator: candidateRiskIndicator(candidate.score),
+            notes: candidateTenantNotes(candidate),
+          },
+          select: { id: true },
+        });
 
-      await tx.candidateActivity.create({
-        data: {
-          candidateId: candidate.id,
-          type: "STATUS_CHANGE",
-          content: `Candidature convertie en locataire : ${fullName}`,
-          userId: context.userId,
-        },
-      });
+        await tx.contact.create({
+          data: {
+            societyId,
+            tenantId: createdTenant.id,
+            contactType: "LOCATAIRE",
+            name: fullName,
+            company: candidate.company,
+            email,
+            phone: candidate.phone,
+            notes: "Créé depuis une candidature",
+          },
+        });
 
-      return createdTenant;
-    });
+        await tx.candidate.update({
+          where: { id: candidate.id },
+          data: { convertedTenantId: createdTenant.id },
+        });
+
+        await tx.candidateActivity.create({
+          data: {
+            candidateId: candidate.id,
+            type: "STATUS_CHANGE",
+            content: `Candidature convertie en locataire : ${fullName}`,
+            userId: context.userId,
+          },
+        });
+
+        return { kind: "created", tenantId: createdTenant.id };
+      });
+    } catch (error) {
+      if (error instanceof TenantEmailTakenError) {
+        return { success: false, error: "Un locataire existe déjà avec ce courriel" };
+      }
+      throw error;
+    }
+
+    if (outcome.kind === "already") {
+      const winner = await prisma.candidate.findFirst({
+        where: { id: candidate.id, societyId },
+        select: { convertedTenantId: true },
+      });
+      return alreadyConverted(winner?.convertedTenantId ?? null);
+    }
+    const tenant = { id: outcome.tenantId };
 
     await createAuditLog({
       societyId,

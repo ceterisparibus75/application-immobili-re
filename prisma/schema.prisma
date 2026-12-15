@@ -3225,6 +3225,8 @@ model Consent {
 // ============================================================
 
 enum SignatureStatus {
+  CREATING // enregistrée localement, envoi à DocuSign en cours
+  FAILED // envoi à DocuSign en échec
   SENT
   DELIVERED
   COMPLETED
@@ -3246,8 +3248,13 @@ model SignatureRequest {
   updatedAt DateTime @updatedAt
   societyId String
 
-  envelopeId     String                @unique // ID enveloppe DocuSign
+  // ID enveloppe DocuSign : nul tant que l'envoi n'a pas abouti (statut CREATING
+  // ou FAILED). L'enveloppe porte l'id de cette ligne dans le champ personnalisé
+  // « mygestiaSignatureRequestId » (rattachement par le webhook ou la reprise).
+  envelopeId     String?               @unique
   status         SignatureStatus
+  statusEventAt  DateTime? // horodatage de la dernière notification DocuSign appliquée
+  sendError      String? // motif de l'échec d'envoi (statut FAILED)
   documentType   SignatureDocumentType
   documentId     String? // ID du document lié (bail, etc.)
   documentName   String
@@ -3270,6 +3277,9 @@ model SignatureRequest {
   // Document signé
   signedDocumentUrl         String?
   signedDocumentStoragePath String?
+  signedDocumentId          String? // Document archivé (GED, rattaché au bail)
+  signedDocumentError       String? // dernier échec de récupération du PDF signé
+  signedDocumentAttempts    Int       @default(0) // essais de récupération échoués (reprise arrêtée à 5)
 
   society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
   lease   Lease?  @relation(fields: [leaseId], references: [id], onDelete: SetNull)
@@ -4358,6 +4368,10 @@ model Candidate {
   score   Int? // Score 0-100
   source  String? // "site", "leboncoin", "seloger", "recommandation"...
   status  CandidateStatus @default(NEW)
+
+  // Conversion en locataire (une seule fois : mise à jour conditionnelle sur convertedAt nul)
+  convertedAt       DateTime?
+  convertedTenantId String?
 
   // Dossier
   monthlyIncome Float?

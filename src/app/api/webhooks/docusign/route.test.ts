@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
+const { archiveSignedDocument } = vi.hoisted(() => ({ archiveSignedDocument: vi.fn() }));
+vi.mock("@/lib/signature-archive", () => ({ archiveSignedDocument }));
+vi.mock("@/lib/after-response", () => ({
+  runAfterResponse: (_label: string, task: () => Promise<unknown>) => void task(),
+}));
 
 import { POST } from "./route";
 
@@ -31,6 +36,8 @@ describe("POST /api/webhooks/docusign", () => {
     process.env.DOCUSIGN_WEBHOOK_SECRET = WEBHOOK_SECRET;
     prismaMock.signatureRequest.findUnique.mockResolvedValue(null);
     prismaMock.signatureRequest.update.mockResolvedValue({} as never);
+    prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 1 } as never);
+    archiveSignedDocument.mockResolvedValue({ status: "archived", documentId: "doc-1" });
     prismaMock.auditLog.create.mockResolvedValue({} as never);
   });
 
@@ -78,7 +85,7 @@ describe("POST /api/webhooks/docusign", () => {
     prismaMock.signatureRequest.findUnique.mockResolvedValue({
       id: "signature-1",
       societyId: "soc-1",
-      envelopeId: "env-1",
+      status: "DELIVERED",
     } as never);
 
     const response = await POST(
@@ -94,13 +101,14 @@ describe("POST /api/webhooks/docusign", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(prismaMock.signatureRequest.update).toHaveBeenCalledWith({
-      where: { envelopeId: "env-1" },
-      data: {
+    expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "signature-1", status: { in: ["CREATING", "FAILED", "SENT", "DELIVERED"] } },
+      data: expect.objectContaining({
         status: "COMPLETED",
         signedAt: new Date("2026-04-26T10:00:00.000Z"),
-      },
+      }),
     });
+    expect(archiveSignedDocument).toHaveBeenCalledWith("signature-1");
     expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         societyId: "soc-1",
@@ -111,5 +119,101 @@ describe("POST /api/webhooks/docusign", () => {
         details: { envelopeId: "env-1", status: "COMPLETED" },
       }),
     });
+  });
+
+  // ─── Audit Codex A126 : transitions monotones ───────────────────────────────
+
+  it("A126 : une notification DELIVERED tardive ne fait pas régresser une signature terminée", async () => {
+    // Base simulée : la mise à jour conditionnelle ne s'applique qu'aux statuts autorisés.
+    const row = { id: "signature-1", societyId: "soc-1", status: "SENT" as string, signedAt: null as Date | null };
+    prismaMock.signatureRequest.findUnique.mockImplementation((async () => ({ ...row })) as never);
+    prismaMock.signatureRequest.updateMany.mockImplementation((async (args: {
+      where: { status: { in: string[] } };
+      data: { status: string; signedAt?: Date };
+    }) => {
+      if (!args.where.status.in.includes(row.status)) return { count: 0 };
+      row.status = args.data.status;
+      if (args.data.signedAt) row.signedAt = args.data.signedAt;
+      return { count: 1 };
+    }) as never);
+
+    await POST(webhookRequest({
+      generatedDateTime: "2026-12-15T10:05:00Z",
+      data: { envelopeSummary: { envelopeId: "env-1", status: "completed", completedDateTime: "2026-12-15T10:05:00Z" } },
+    }));
+    expect(row.status).toBe("COMPLETED");
+
+    const late = await POST(webhookRequest({
+      generatedDateTime: "2026-12-15T10:01:00Z",
+      data: { envelopeSummary: { envelopeId: "env-1", status: "delivered" } },
+    }));
+    expect(late.status).toBe(200);
+    expect(row.status).toBe("COMPLETED");
+    expect(row.signedAt).toEqual(new Date("2026-12-15T10:05:00Z"));
+    expect(prismaMock.auditLog.create).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        details: expect.objectContaining({ status: "DELIVERED", ignored: expect.stringContaining("ignorée") }),
+      }),
+    });
+  });
+
+  it("A126 : ignore une notification plus ancienne que la dernière appliquée", async () => {
+    prismaMock.signatureRequest.findUnique.mockResolvedValue({ id: "signature-1", societyId: "soc-1", status: "SENT" } as never);
+    await POST(webhookRequest({
+      generatedDateTime: "2026-12-15T10:01:00Z",
+      data: { envelopeSummary: { envelopeId: "env-1", status: "delivered" } },
+    }));
+    expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "signature-1",
+        status: { in: ["CREATING", "FAILED", "SENT"] },
+        OR: [{ statusEventAt: null }, { statusEventAt: { lte: new Date("2026-12-15T10:01:00Z") } }],
+      },
+      data: expect.objectContaining({ status: "DELIVERED", statusEventAt: new Date("2026-12-15T10:01:00Z") }),
+    });
+  });
+
+  it("A126 : un statut inconnu ne change rien et est journalisé", async () => {
+    prismaMock.signatureRequest.findUnique.mockResolvedValue({ id: "signature-1", societyId: "soc-1", status: "COMPLETED" } as never);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const response = await POST(webhookRequest({
+      data: { envelopeSummary: { envelopeId: "env-1", status: "authoritativecopy" } },
+    }));
+
+    expect(response.status).toBe(200);
+    expect(prismaMock.signatureRequest.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.signatureRequest.update).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        details: expect.objectContaining({ status: "authoritativecopy", ignored: "statut DocuSign inconnu" }),
+      }),
+    });
+    warn.mockRestore();
+  });
+
+  it("A127 : rattache par l'identifiant de corrélation une enveloppe envoyée mais non enregistrée", async () => {
+    prismaMock.signatureRequest.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "sig-local", societyId: "soc-1", status: "CREATING" } as never);
+
+    await POST(webhookRequest({
+      data: {
+        envelopeSummary: {
+          envelopeId: "env-orpheline",
+          status: "sent",
+          customFields: { textCustomFields: [{ name: "mygestiaSignatureRequestId", value: "sig-local" }] },
+        },
+      },
+    }));
+
+    expect(prismaMock.signatureRequest.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { id: "sig-local", envelopeId: null },
+      data: { envelopeId: "env-orpheline" },
+    });
+    expect(prismaMock.signatureRequest.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({ id: "sig-local" }),
+      data: expect.objectContaining({ status: "SENT" }),
+    }));
   });
 });

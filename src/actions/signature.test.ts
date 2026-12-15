@@ -44,6 +44,11 @@ vi.mock("@/lib/docusign", () => ({
   voidEnvelope,
   getEnvelopeStatus,
 }));
+const { archiveSignedDocument, reconcileUnattachedSignatureRequest } = vi.hoisted(() => ({
+  archiveSignedDocument: vi.fn(),
+  reconcileUnattachedSignatureRequest: vi.fn(),
+}));
+vi.mock("@/lib/signature-archive", () => ({ archiveSignedDocument, reconcileUnattachedSignatureRequest }));
 
 import { downloadSocietyStorageFile } from "@/lib/society-storage";
 import {
@@ -52,6 +57,7 @@ import {
   createSignatureRequestFromUrl,
   getEmbeddedSigningUrlForRequest,
   getSignatureRequests,
+  retrieveSignedDocument,
   syncSignatureStatus,
 } from "./signature";
 
@@ -133,15 +139,22 @@ describe("signature actions", () => {
         message: undefined,
         documents: [{ contentBase64: "ZmFrZQ==", name: "Bail principal" }],
         signers: [{ email: "alice@example.com", name: "Alice Durand", clientUserId: "client-user-1" }],
+        customFields: { mygestiaSignatureRequestId: "sig-1" },
       });
       expect(prismaMock.signatureRequest.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           societyId: "society-1",
-          envelopeId: "env-1",
+          status: "CREATING",
+          envelopeId: null,
           signerClientId: "client-user-1",
           signerEmail: "alice@example.com",
           signerName: "Alice Durand",
         }),
+        select: { id: true },
+      });
+      expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: "sig-1", envelopeId: null },
+        data: { envelopeId: "env-1", status: "SENT", sendError: null },
       });
       expect(getEmbeddedSigningUrl).toHaveBeenCalledWith(
         "env-1",
@@ -448,14 +461,15 @@ describe("signature actions", () => {
         envelopeId: "env-1",
         status: "SENT",
       } as never);
+      prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 1 } as never);
 
       const result = await cancelSignatureRequest("society-1", "sig-1", "Demande annulée");
 
       expect(result).toEqual({ success: true });
       expect(voidEnvelope).toHaveBeenCalledWith("env-1", "Demande annulée");
-      expect(prismaMock.signatureRequest.update).toHaveBeenCalledWith({
-        where: { id: "sig-1" },
-        data: { status: "VOIDED", voidedAt: expect.any(Date), voidReason: "Demande annulée" },
+      expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: "sig-1", status: { in: ["CREATING", "FAILED", "SENT", "DELIVERED"] } },
+        data: expect.objectContaining({ status: "VOIDED", voidedAt: expect.any(Date), voidReason: "Demande annulée" }),
       });
       expect(createAuditLog).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -482,19 +496,23 @@ describe("signature actions", () => {
         completedDateTime: "2026-04-20T10:30:00.000Z",
       });
 
+      prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 1 } as never);
+      prismaMock.signatureRequest.findUnique.mockResolvedValue({ status: "COMPLETED", signedDocumentId: null } as never);
+
       const result = await syncSignatureStatus("society-1", "sig-1");
 
       expect(result).toEqual({
         success: true,
         data: { status: "COMPLETED" },
       });
-      expect(prismaMock.signatureRequest.update).toHaveBeenCalledWith({
-        where: { id: "sig-1" },
-        data: {
+      expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: "sig-1", status: { in: ["CREATING", "FAILED", "SENT", "DELIVERED"] } },
+        data: expect.objectContaining({
           status: "COMPLETED",
           signedAt: new Date("2026-04-20T10:30:00.000Z"),
-        },
+        }),
       });
+      expect(archiveSignedDocument).toHaveBeenCalledWith("sig-1");
     });
 
     it("retourne une erreur générique si la BDD échoue", async () => {
@@ -703,4 +721,139 @@ describe("signature actions", () => {
     });
   });
 
+});
+
+// ─── Audit Codex A127 / A128 / A129 ──────────────────────────────────────────
+
+describe("signature — enregistrement avant envoi et verrou par document", () => {
+  const OWN_URL = "https://proj.supabase.co/storage/v1/object/sign/documents/leases/society-1/123_bail.pdf?token=abc";
+  const leaseInput = {
+    documentUrl: OWN_URL,
+    documentName: "Bail.pdf",
+    documentType: "BAIL" as const,
+    documentId: "lease-1",
+    leaseId: "lease-1",
+    signerEmail: "bob@example.com",
+    signerName: "Bob Dupont",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    checkSignatureFeature.mockResolvedValue({ allowed: true });
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from("pdf"), contentType: "application/pdf" });
+    prismaMock.lease.findFirst.mockResolvedValue({ id: "lease-1", leaseFileStoragePath: null } as never);
+    prismaMock.signatureRequest.findFirst.mockResolvedValue(null);
+    prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 1 } as never);
+  });
+
+  it("A127 : la demande est enregistrée (CREATING) AVANT l'envoi à DocuSign, puis rattachée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const order: string[] = [];
+    prismaMock.signatureRequest.create.mockImplementation((async () => {
+      order.push("create");
+      return { id: "sig-a127" };
+    }) as never);
+    createEnvelope.mockImplementation(async () => {
+      order.push("envoi");
+      return "env-a127";
+    });
+
+    const result = await createSignatureRequestFromUrl("society-1", leaseInput);
+
+    expect(result).toEqual({ success: true, data: { id: "sig-a127" } });
+    expect(order).toEqual(["create", "envoi"]);
+    expect(createEnvelope).toHaveBeenCalledWith(
+      expect.objectContaining({ customFields: { mygestiaSignatureRequestId: "sig-a127" } })
+    );
+    expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "sig-a127", envelopeId: null },
+      data: { envelopeId: "env-a127", status: "SENT", sendError: null },
+    });
+  });
+
+  it("A127 : un échec de l'envoi marque la demande « échec » au lieu de la perdre", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.signatureRequest.create.mockResolvedValue({ id: "sig-ko" } as never);
+    createEnvelope.mockImplementation(() => Promise.reject(new Error("DocuSign 503")));
+
+    const result = await createSignatureRequestFromUrl("society-1", leaseInput);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Échec de l'envoi/);
+    expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "sig-ko", status: "CREATING", envelopeId: null },
+      data: { status: "FAILED", sendError: "DocuSign 503" },
+    });
+  });
+
+  it("A128 : verrouille le bail et renvoie la demande en cours sans créer de seconde enveloppe", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.signatureRequest.findFirst.mockResolvedValue({
+      id: "sig-en-cours",
+      signerName: "Bob Dupont",
+      createdAt: new Date("2026-12-15T10:00:00Z"),
+    } as never);
+
+    const result = await createSignatureRequestFromUrl("society-1", leaseInput);
+
+    expect(prismaMock.$queryRaw).toHaveBeenCalled();
+    const lockSql = (prismaMock.$queryRaw.mock.calls[0][0] as unknown as string[]).join("?");
+    expect(lockSql).toMatch(/FOR UPDATE/);
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({ id: "sig-en-cours", alreadyPending: true });
+    expect(result.data?.message).toMatch(/déjà en cours/);
+    expect(prismaMock.signatureRequest.create).not.toHaveBeenCalled();
+    expect(createEnvelope).not.toHaveBeenCalled();
+  });
+
+  it("A128 : deux demandes simultanées pour le même bail ne créent qu'une enveloppe", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    // Base simulée : la transaction est sérialisée par le verrou du bail, la
+    // seconde voit la demande enregistrée par la première.
+    const rows: Array<{ id: string; signerName: string; createdAt: Date }> = [];
+    let queue = Promise.resolve();
+    prismaMock.$transaction.mockImplementation(((fn: (tx: typeof prismaMock) => Promise<unknown>) => {
+      const run = queue.then(() => fn(prismaMock));
+      queue = run.then(() => undefined, () => undefined);
+      return run;
+    }) as never);
+    prismaMock.signatureRequest.findFirst.mockImplementation((async () => rows[0] ?? null) as never);
+    prismaMock.signatureRequest.create.mockImplementation((async () => {
+      const row = { id: `sig-${rows.length + 1}`, signerName: "Bob Dupont", createdAt: new Date() };
+      rows.push(row);
+      return { id: row.id };
+    }) as never);
+    createEnvelope.mockResolvedValue("env-unique");
+
+    const [a, b] = await Promise.all([
+      createSignatureRequestFromUrl("society-1", leaseInput),
+      createSignatureRequestFromUrl("society-1", leaseInput),
+    ]);
+
+    expect(createEnvelope).toHaveBeenCalledTimes(1);
+    expect(rows).toHaveLength(1);
+    expect([a.data?.alreadyPending, b.data?.alreadyPending].filter(Boolean)).toHaveLength(1);
+  });
+
+  it("A129 : « Récupérer le document signé » archive le PDF d'une demande signée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.signatureRequest.findFirst.mockResolvedValue({ id: "sig-1", status: "COMPLETED", leaseId: "lease-1" } as never);
+    archiveSignedDocument.mockResolvedValue({ status: "archived", documentId: "doc-signe" });
+
+    const result = await retrieveSignedDocument("society-1", "sig-1");
+
+    expect(result).toEqual({ success: true, data: { documentId: "doc-signe" } });
+    expect(archiveSignedDocument).toHaveBeenCalledWith("sig-1");
+    expect(prismaMock.signatureRequest.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "sig-1", societyId: "society-1" } })
+    );
+  });
+
+  it("A129 : refuse la récupération d'une demande non signée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.signatureRequest.findFirst.mockResolvedValue({ id: "sig-1", status: "SENT", leaseId: null } as never);
+    const result = await retrieveSignedDocument("society-1", "sig-1");
+    expect(result).toEqual({ success: false, error: "Le document n'est pas encore signé" });
+    expect(archiveSignedDocument).not.toHaveBeenCalled();
+  });
 });
