@@ -18,7 +18,7 @@ export default function AutomatisationPage() {
     >
       <HelpSection id="workflows" title="Workflows automatisés">
         <p>
-          Le module <strong>Workflows</strong> permet de créer, activer, exécuter et suivre des automatisations simples pour votre gestion locative. Depuis la navigation <strong>Automatisation &gt; Workflows</strong>, vous pouvez configurer un déclencheur, une première étape opérationnelle et consulter l'historique d'exécution.
+          Le module <strong>Workflows</strong> permet de créer, activer, exécuter et suivre des automatisations simples pour votre gestion locative. Depuis le menu <strong>Documents et réglages › Workflows</strong>, vous pouvez configurer un déclencheur, une première étape opérationnelle et consulter l'historique d'exécution.
         </p>
         <p className="font-semibold text-foreground mt-4 mb-2">Types de déclencheurs :</p>
         <ul className="list-disc pl-5 space-y-1">

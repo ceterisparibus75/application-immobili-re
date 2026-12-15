@@ -62,8 +62,8 @@ export default function DemarragePage() {
         <p>
           Un immeuble représente un bâtiment physique dans votre patrimoine. Il contient un ou plusieurs lots (appartements, locaux commerciaux, parkings, etc.).
         </p>
-        <HelpStep number={1} title="Menu Patrimoine > Nouveau">
-          <p>Depuis la barre de navigation, cliquez sur <strong>Patrimoine</strong> puis sur le bouton <strong>Nouvel immeuble</strong>.</p>
+        <HelpStep number={1} title="Patrimoine › Immeubles">
+          <p>Dans le menu, ouvrez la rubrique <strong>Patrimoine</strong>, choisissez <strong>Immeubles</strong>, puis cliquez sur le bouton <strong>Nouvel immeuble</strong>.</p>
         </HelpStep>
         <HelpStep number={2} title="Informations de l'immeuble">
           <p>Renseignez le nom (ex: &laquo; Résidence les Acacias &raquo;), l'adresse complète, le type (habitation, bureau, commerce, mixte), l'année de construction et la surface totale en m².</p>
@@ -78,7 +78,7 @@ export default function DemarragePage() {
           </p>
         </div>
         <InfoBox type="info">
-          Vous pouvez également importer vos données depuis un fichier Excel ou CSV via le module <strong>Import</strong> (Administration &gt; Import). Voir la section ci-dessous.
+          Vous pouvez également importer vos données depuis un fichier Excel ou CSV via le module <strong>Import données</strong> (rubrique <strong>Documents et réglages</strong>). Voir la section ci-dessous.
         </InfoBox>
       </HelpSection>
 
@@ -108,7 +108,7 @@ export default function DemarragePage() {
           Si vous avez déjà un patrimoine géré ailleurs (Excel, autre logiciel, PDF de baux), le module Import vous permet de migrer rapidement vos données.
         </p>
         <HelpStep number={1} title="Accédez au module Import">
-          <p>Allez dans <strong>Import données</strong> depuis le menu Documents, puis choisissez <strong>Migration par PDF</strong> ou <strong>Import CSV / Excel</strong>.</p>
+          <p>Allez dans <strong>Documents et réglages › Import données</strong>, puis choisissez <strong>Migration par PDF</strong> ou <strong>Import CSV / Excel</strong>.</p>
         </HelpStep>
         <HelpStep number={2} title="Choisissez votre source">
           <p>Uploadez un fichier CSV, Excel (.xlsx) ou un PDF de bail. L'assistant affiche un aperçu avant création pour que vous puissiez corriger les données.</p>
@@ -132,12 +132,20 @@ export default function DemarragePage() {
 
       <HelpSection id="navigation" title="Naviguer dans l'application">
         <p>
-          {APP_NAME} utilise une barre de navigation horizontale en haut de l'écran (sur desktop) et un menu hamburger glissant (sur mobile/tablette).
+          {APP_NAME} range toutes ses pages dans six rubriques, identiques sur ordinateur (barre horizontale en haut de l'écran) et sur mobile ou tablette (menu glissant ouvert par le bouton ☰).
         </p>
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
-            <p className="font-semibold text-foreground mb-1">Barre de navigation (desktop)</p>
-            <p>La barre affiche les liens directs vers les modules principaux et deux menus déroulants : <strong>Gestion locative</strong> (Baux, Locataires, Charges, Candidatures, Courriers, Relances, Indices) et <strong>Modules</strong> (Saisonnier, Copropriété, Workflows, Assistant IA, Import, Tickets, Documents). Le sélecteur de propriétaire et de société est à gauche.</p>
+            <p className="font-semibold text-foreground mb-1">Les six rubriques du menu</p>
+            <ul className="list-disc space-y-1 pl-5">
+              <li><strong>Tableau de bord</strong> : la page d'accueil et ses indicateurs.</li>
+              <li><strong>Patrimoine</strong> : vue d'ensemble, immeubles, lots, propriétaires, sociétés, copropriété, saisonnier, évaluations IA.</li>
+              <li><strong>Locatif</strong> : vue d'ensemble, mise en location, locataires, baux (import PDF, modèles, révisions), indices INSEE, candidatures, tickets locataires, contacts.</li>
+              <li><strong>Finances</strong> : vue d'ensemble, facturation, relances, banque, factures fournisseurs, charges, emprunts.</li>
+              <li><strong>Comptabilité et rapports</strong> : comptabilité, prévisionnel, cash-flow, rapports et, si vous gérez des baux pour des tiers, décompte de gestion tiers.</li>
+              <li><strong>Documents et réglages</strong> : documents, dataroom, courriers, preuves d'envoi, import de données, assistant IA, workflows, API, paramètres, facturation électronique, RGPD, votre compte (profil, utilisateurs, abonnement), administration et centre d'aide.</li>
+            </ul>
+            <p className="mt-2">Sur ordinateur, cliquez sur une rubrique pour dérouler ses pages ; la rubrique de la page affichée est mise en évidence. Sur mobile, les rubriques se déplient d'un toucher et celle de la page affichée s'ouvre d'office. Le sélecteur de propriétaire et de société est à gauche de la barre (en haut du menu sur mobile).</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Recherche globale (Ctrl+K)</p>
@@ -184,7 +192,7 @@ export default function DemarragePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je importer mes données depuis un autre logiciel ?</p>
-            <p>Oui, via <strong>Administration &gt; Import</strong> pour les données structurantes et via la fiche locataire pour les relevés historiques. Formats acceptés : CSV, Excel (.xlsx), PDF (Enterprise) et relevés CSV/TSV pour les comptes locataires.</p>
+            <p>Oui, via <strong>Documents et réglages › Import données</strong> pour les données structurantes et via la fiche locataire pour les relevés historiques. Formats acceptés : CSV, Excel (.xlsx), PDF (Enterprise) et relevés CSV/TSV pour les comptes locataires.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Faut-il créer la société avant les immeubles ?</p>

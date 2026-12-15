@@ -733,19 +733,27 @@ AppLayout (src/app/(app)/layout.tsx)
 └── Main content (pleine largeur, pas de marge gauche pour sidebar)
 ```
 
+**Menu en 6 rubriques (décision du 14/12/2026)** — source unique `src/components/layout/navigation-config.ts` (`NAV_RUBRIQUES`, `getNavRubriques`, `findActiveNav`), lue par la barre horizontale et le tiroir mobile :
+1. **Tableau de bord** — lien direct `/dashboard`.
+2. **Patrimoine** — vue d'ensemble, immeubles, lots, propriétaires, sociétés, copropriété, saisonnier, évaluations IA.
+3. **Locatif** — vue d'ensemble `/location`, mise en location, locataires, baux, import bail PDF, modèles de bail, révisions, indices INSEE, candidatures, tickets locataires, contacts.
+4. **Finances** — vue d'ensemble `/finances`, facturation, relances, banque, factures fournisseurs, charges, emprunts.
+5. **Comptabilité et rapports** — comptabilité, prévisionnel, cash-flow, rapports, décompte de gestion tiers (affiché seulement si un bail est sous gestion tiers : `requires: "thirdPartyManagement"`, calculé dans `(app)/layout.tsx`).
+6. **Documents et réglages** — sous-titres Documents (documents, dataroom, courriers, preuves d'envoi, import données), Automatisation (assistant IA, workflows, API), Réglages (paramètres, facturation électronique, RGPD), Compte (profil, utilisateurs, abonnement), Administration (vue d'ensemble, supervision, journal d'audit, fusions), Aide.
+
 **Composants actifs :**
-- `src/components/layout/top-nav.tsx` — Barre horizontale avec liens directs + dropdowns (Gestion locative, Modules). Contient `ProprietaireSwitcher` et `SocietySwitcher`.
-- `src/components/layout/mobile-sidebar.tsx` — Tiroir glissant pour mobile avec la navigation complète. Déclenché par le Header.
-- `src/components/layout/header.tsx` — Logo, recherche globale, notifications, profil utilisateur, bouton burger mobile.
+- `src/components/layout/top-nav.tsx` — Barre horizontale (desktop) : Tableau de bord + 5 menus déroulants (un par rubrique, sous-titres en `DropdownMenuLabel`). La rubrique de la page courante porte `aria-current="true"`, l'entrée courante `aria-current="page"`. Contient `ProprietaireSwitcher` et `SocietySwitcher`.
+- `src/components/layout/mobile-sidebar.tsx` — Tiroir mobile : mêmes rubriques, repliables (`aria-expanded`/`aria-controls`), celle de la page courante ouverte d'office ; les choix d'ouverture ne valent que pour la page affichée.
+- `src/components/layout/header.tsx` — Logo, recherche globale, notifications, menu du profil (raccourcis vers compte, réglages et administration, aussi présents dans la rubrique 6), bouton burger mobile.
 
 **Composant obsolète :**
 - `src/components/layout/sidebar.tsx` — ⚠️ **NE PAS UTILISER**. Fichier conservé mais non importé dans aucun layout. Ne pas l'importer ni le rendre.
 
 **Règles :**
 - ❌ **JAMAIS** importer ou rendre `Sidebar` dans un layout
-- ✅ Pour ajouter un nouveau lien de navigation, modifier `top-nav.tsx` (desktop) ET `mobile-sidebar.tsx` (mobile)
+- ✅ **Toute nouvelle page se range dans une des 6 rubriques** : ajouter l'entrée dans `NAV_RUBRIQUES` (et son préfixe dans `roots` si elle a des sous-pages hors entrée) — jamais de 7ᵉ rubrique ni de lien codé en dur dans `top-nav.tsx` / `mobile-sidebar.tsx`. Une condition d'affichage passe par `requires` + `getNavRubriques`.
+- ✅ Mettre à jour en même temps `navigation-config.test.ts` (liste des entrées), le guide de démarrage (`menuPath` dans `onboarding-wizard.tsx`) et les pages d'aide qui citent l'emplacement (forme « Rubrique › Entrée »).
 - ✅ Le contenu principal occupe 100% de la largeur (pas de `lg:ml-[260px]` ni offset sidebar)
-- ✅ Les dropdowns dans `top-nav.tsx` regroupent les sous-sections (Gestion locative, Modules)
 
 ### Règles métier
 
