@@ -605,6 +605,17 @@ export default async function FactureDetailPage({
                   flowId={invoice.einvoiceXmlUrl}
                   submittedAt={invoice.einvoiceGeneratedAt}
                 />
+                {invoice.einvoicePaymentReportedAt && (
+                  <p className="text-xs text-muted-foreground">
+                    Encaissement déclaré à la plateforme (statut « Encaissée ») le{" "}
+                    {invoice.einvoicePaymentReportedAt.toLocaleDateString("fr-FR")}.
+                  </p>
+                )}
+                {invoice.einvoicePaymentReportError && (
+                  <p className="text-xs text-destructive">
+                    Encaissement non déclaré : {invoice.einvoicePaymentReportError}
+                  </p>
+                )}
               </>
             )}
         </div>

@@ -407,7 +407,7 @@ export class PAClient {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        invoice_id: flowId,
+        invoice_id: superPdpInvoiceId(flowId),
         status_code: mapStatusToSuperPdp(update.status),
         ...(update.comment ? { details: [{ comment: update.comment }] } : {}),
       }),
@@ -475,6 +475,11 @@ function mapSuperPdpStatus(raw: string | undefined): FlowStatus {
   if (s.includes("transmis")) return "TRANSMISE";
   if (s.includes("payment") || s.includes("paiement")) return "EN_COURS_DE_PAIEMENT";
   return "DEPOSEE";
+}
+
+/** Identifiant SUPER PDP de la facture : entier dans l'API (invoice_id). */
+export function superPdpInvoiceId(flowId: string): number | string {
+  return /^\d+$/.test(flowId) ? Number(flowId) : flowId;
 }
 
 /**

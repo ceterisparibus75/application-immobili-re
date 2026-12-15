@@ -10,7 +10,7 @@ const mockEnv = vi.hoisted(() => ({
 
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
-import { isEInvoicingConfigured, mapStatusToSuperPdp } from "./pa-client";
+import { isEInvoicingConfigured, mapStatusToSuperPdp, superPdpInvoiceId } from "./pa-client";
 
 describe("isEInvoicingConfigured", () => {
   beforeEach(() => {
@@ -83,5 +83,12 @@ describe("mapStatusToSuperPdp — codes du cycle de vie (XP Z12-012)", () => {
     for (const status of statuses) {
       expect(mapStatusToSuperPdp(status)).toMatch(/^fr:2(0\d|1[0-3])$/);
     }
+  });
+});
+
+describe("superPdpInvoiceId", () => {
+  it("transmet un identifiant numérique comme entier (invoice_id de l'API)", () => {
+    expect(superPdpInvoiceId("4242")).toBe(4242);
+    expect(superPdpInvoiceId("abc-1")).toBe("abc-1");
   });
 });
