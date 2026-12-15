@@ -10,6 +10,7 @@ import {
   type UpdateInspectionInput,
 } from "@/validations/inspection";
 import { revalidatePath } from "next/cache";
+import { holderAt, primaryLotIdAt } from "@/lib/inspection-lease-state";
 import type { ActionResult } from "@/actions/society";
 import {
   getOptionalSocietyActionContext,
@@ -132,11 +133,29 @@ export async function getInspectionsByLease(societyId: string, leaseId: string) 
   });
 }
 
+const INSPECTION_TENANT_SELECT = {
+  id: true,
+  entityType: true,
+  companyName: true,
+  firstName: true,
+  lastName: true,
+} as const;
+
+const INSPECTION_LOT_SELECT = {
+  id: true,
+  number: true,
+  building: { select: { name: true, city: true } },
+} as const;
+
+/**
+ * État des lieux avec le locataire et le lot du jour de sa réalisation
+ * (`tenantAtDate`, `lotAtDate`), jamais ceux du bail actuel (audit A125).
+ */
 export async function getInspectionById(societyId: string, inspectionId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return null;
 
-  return prisma.inspection.findFirst({
+  const inspection = await prisma.inspection.findFirst({
     where: { id: inspectionId, lease: { societyId } },
     include: {
       rooms: {
@@ -146,23 +165,35 @@ export async function getInspectionById(societyId: string, inspectionId: string)
       lease: {
         select: {
           id: true,
-          tenant: {
-            select: {
-              id: true,
-              entityType: true,
-              companyName: true,
-              firstName: true,
-              lastName: true,
-            },
-          },
-          lot: {
-            select: {
-              number: true,
-              building: { select: { name: true, city: true } },
-            },
-          },
+          tenant: { select: INSPECTION_TENANT_SELECT },
+          lot: { select: INSPECTION_LOT_SELECT },
         },
       },
     },
   });
+  if (!inspection) return null;
+
+  const [history, lotAmendments] = await Promise.all([
+    prisma.leaseTenantHistory.findMany({
+      where: { leaseId: inspection.leaseId, societyId },
+      select: { startDate: true, endDate: true, tenant: { select: INSPECTION_TENANT_SELECT } },
+    }),
+    prisma.leaseAmendment.findMany({
+      where: { leaseId: inspection.leaseId, amendmentType: "AVENANT_LOT" },
+      select: { effectiveDate: true, createdAt: true, otherChanges: true },
+    }),
+  ]);
+
+  const tenantAtDate = holderAt(history ?? [], inspection.performedAt, inspection.lease.tenant);
+  const currentLot = inspection.lease.lot;
+  const lotIdAtDate = primaryLotIdAt(currentLot.id, lotAmendments ?? [], inspection.performedAt);
+  const lotAtDate =
+    lotIdAtDate === currentLot.id
+      ? currentLot
+      : ((await prisma.lot.findFirst({
+          where: { id: lotIdAtDate, building: { societyId } },
+          select: INSPECTION_LOT_SELECT,
+        })) ?? currentLot);
+
+  return { ...inspection, tenantAtDate, lotAtDate };
 }

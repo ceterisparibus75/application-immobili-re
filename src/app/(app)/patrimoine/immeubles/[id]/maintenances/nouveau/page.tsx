@@ -1,8 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { createMaintenance } from "@/actions/maintenance";
+import { getBuildingLotOptions } from "@/actions/lot";
+import { NativeSelect } from "@/components/ui/native-select";
+import { LOT_TYPE_LABELS } from "@/lib/lists/lot-list";
+import type { LotType } from "@/generated/prisma/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,6 +33,24 @@ export default function NouvelleMaintenancePage() {
   // Champ fautif (attribut id) quand l'erreur lui est attribuable : aria-invalid.
   const [errorField, setErrorField] = useState<string | null>(null);
   const errorRef = useScrollToError(error);
+  // Lots de l'immeuble : l'intervention peut viser un lot précis (synthèse
+  // fiscale du lot) ou, par défaut, tout l'immeuble.
+  const [lots, setLots] = useState<{ id: string; number: string; lotType: LotType }[]>([]);
+
+  useEffect(() => {
+    if (!activeSociety) return;
+    let cancelled = false;
+    getBuildingLotOptions(activeSociety.id, params.id)
+      .then((rows) => {
+        if (!cancelled) setLots(rows);
+      })
+      .catch(() => {
+        // Sans liste, l'intervention reste rattachée à tout l'immeuble.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSociety, params.id]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -54,6 +76,7 @@ export default function NouvelleMaintenancePage() {
 
     const result = await createMaintenance(activeSociety.id, {
       buildingId: params.id,
+      lotId: data.lotId || null,
       title: data.title,
       description: data.description,
       scheduledAt: data.scheduledAt || null,
@@ -94,7 +117,7 @@ export default function NouvelleMaintenancePage() {
       </div>
 
       {error && (
-        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-danger-soft border border-danger-border p-3 text-sm text-danger outline-none">
           {error}
         </div>
       )}
@@ -116,6 +139,25 @@ export default function NouvelleMaintenancePage() {
                 placeholder="Ex: Réfection toiture, Remplacement chaudière..."
                 required
               />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="lotId">Lot concerné</Label>
+              <NativeSelect
+                id="lotId"
+                name="lotId"
+                defaultValue=""
+                options={[
+                  { value: "", label: "Tout l'immeuble" },
+                  ...lots.map((lot) => ({
+                    value: lot.id,
+                    label: `Lot ${lot.number} — ${LOT_TYPE_LABELS[lot.lotType] ?? lot.lotType}`,
+                  })),
+                ]}
+              />
+              <p className="text-xs text-muted-foreground">
+                Une intervention rattachée à un lot entre dans la synthèse fiscale de ce lot.
+              </p>
             </div>
 
             <div className="space-y-2">

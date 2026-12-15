@@ -3,6 +3,34 @@ import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
 import type { ReportOptions, ReportResult } from "../types";
 
+type BuildingRef = { id: string; name: string; city?: string | null; addressLine1?: string | null };
+
+/**
+ * Libellés d'immeubles distincts (audit A61) : le regroupement se fait par
+ * identifiant ; quand deux immeubles portent le même nom, la ville est
+ * ajoutée, puis l'adresse si la ville ne suffit pas à les distinguer.
+ */
+export function buildingDisplayLabels(buildings: BuildingRef[]): Map<string, string> {
+  const unique = new Map<string, BuildingRef>();
+  for (const b of buildings) if (!unique.has(b.id)) unique.set(b.id, b);
+  const all = [...unique.values()];
+  const labels = new Map<string, string>();
+  for (const b of all) {
+    const homonyms = all.filter((o) => o.name === b.name);
+    if (homonyms.length === 1) {
+      labels.set(b.id, b.name);
+      continue;
+    }
+    const sameCity = homonyms.filter((o) => (o.city ?? "") === (b.city ?? ""));
+    const detail =
+      sameCity.length === 1 && b.city
+        ? b.city
+        : [b.addressLine1, b.city].filter(Boolean).join(", ");
+    labels.set(b.id, detail ? `${b.name} (${detail})` : b.name);
+  }
+  return labels;
+}
+
 export async function generateSuiviTravaux(opts: ReportOptions): Promise<ReportResult> {
   const { societyId, buildingId } = opts;
   const year = opts.year ?? new Date().getFullYear();
@@ -19,8 +47,8 @@ export async function generateSuiviTravaux(opts: ReportOptions): Promise<ReportR
         { createdAt: { gte: from, lte: to } },
       ],
     },
-    include: { building: { select: { name: true } } },
-    orderBy: [{ building: { name: "asc" } }, { scheduledAt: "asc" }],
+    include: { building: { select: { id: true, name: true, city: true, addressLine1: true } } },
+    orderBy: [{ building: { name: "asc" } }, { buildingId: "asc" }, { scheduledAt: "asc" }],
   });
 
   const wb = new ExcelJS.Workbook();
@@ -43,16 +71,25 @@ export async function generateSuiviTravaux(opts: ReportOptions): Promise<ReportR
   [22, 25, 35, 14, 10, 14, 14].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
 
   let totCost = 0;
-  const byBuilding: Record<string, { cost: number; count: number }> = {};
+  // Regroupement par identifiant d'immeuble (jamais par nom : deux
+  // « Résidence » distinctes restent sur deux lignes).
+  const buildingKey = (m: (typeof maintenances)[number]) => m.buildingId ?? m.building.id;
+  const labels = buildingDisplayLabels(
+    maintenances.map((m) => ({ ...m.building, id: buildingKey(m) }))
+  );
+  const byBuilding = new Map<string, { label: string; cost: number; count: number }>();
 
   for (const m of maintenances) {
     const cost = m.cost ?? 0;
     totCost += cost;
-    if (!byBuilding[m.building.name]) byBuilding[m.building.name] = { cost: 0, count: 0 };
-    byBuilding[m.building.name].cost += cost;
-    byBuilding[m.building.name].count++;
+    const key = buildingKey(m);
+    const label = labels.get(key) ?? m.building.name;
+    const group = byBuilding.get(key) ?? { label, cost: 0, count: 0 };
+    group.cost += cost;
+    group.count++;
+    byBuilding.set(key, group);
     const row = ws.addRow([
-      m.building.name, m.title, m.description ?? "",
+      label, m.title, m.description ?? "",
       cost || null, m.isPaid ? "Oui" : "Non",
       m.scheduledAt ? new Date(m.scheduledAt).toLocaleDateString("fr-FR") : "",
       m.completedAt ? new Date(m.completedAt).toLocaleDateString("fr-FR") : "",
@@ -70,8 +107,8 @@ export async function generateSuiviTravaux(opts: ReportOptions): Promise<ReportR
   const ws2 = wb.addWorksheet("Synthèse par immeuble");
   [30, 18, 18].forEach((w, i) => { ws2.getColumn(i + 1).width = w; });
   ws2.addRow(["Immeuble", "Coût total", "Nb interventions"]).eachCell((c) => { c.fill = hF; c.font = hFn; });
-  for (const [name, { cost, count }] of Object.entries(byBuilding)) {
-    const r = ws2.addRow([name, cost, count]);
+  for (const { label, cost, count } of byBuilding.values()) {
+    const r = ws2.addRow([label, cost, count]);
     r.getCell(2).numFmt = '#,##0.00 "€"';
   }
   const sr = ws2.addRow(["TOTAL", totCost, maintenances.length]);
