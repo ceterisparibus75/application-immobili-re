@@ -71,6 +71,10 @@ const DELIVERY_LABELS: Record<string, string> = {
   queued: "En file",
 };
 
+const FINAL_DELIVERY_STATUSES = new Set(["delivered", "bounced", "spam_complaint"]);
+/** Taille d'une tranche de l'appel groupé des statuts (limite de la route). */
+const EMAIL_STATUS_CHUNK = 200;
+
 const SENDABLE_STATUSES = new Set<InvoiceStatus>([
   "VALIDEE",
   "EN_ATTENTE",
@@ -291,31 +295,43 @@ export function InvoicesList({
     const sentInvoices = invoices.filter((invoice) => invoice.resendEmailId);
     if (sentInvoices.length === 0) return;
 
-    sentInvoices.forEach(async (invoice) => {
-      if (
-        invoice.emailDeliveryStatus &&
-        ["delivered", "bounced", "spam_complaint"].includes(invoice.emailDeliveryStatus)
-      ) {
-        setDeliveryStatuses((prev) => ({
-          ...prev,
-          [invoice.id]: {
-            status: invoice.emailDeliveryStatus,
-            label: DELIVERY_LABELS[invoice.emailDeliveryStatus!] ?? invoice.emailDeliveryStatus,
-          },
-        }));
-        return;
+    // Statuts définitifs déjà mémorisés : affichés tout de suite, sans appel.
+    const known: Record<string, DeliveryStatus> = {};
+    const toFetch: string[] = [];
+    for (const invoice of sentInvoices) {
+      const stored = invoice.emailDeliveryStatus;
+      if (stored && FINAL_DELIVERY_STATUSES.has(stored)) {
+        known[invoice.id] = { status: stored, label: DELIVERY_LABELS[stored] ?? stored };
+      } else {
+        toFetch.push(invoice.id);
       }
+    }
+    if (Object.keys(known).length > 0) setDeliveryStatuses((prev) => ({ ...prev, ...known }));
+    if (toFetch.length === 0) return;
 
-      try {
-        const response = await fetch(`/api/invoices/${invoice.id}/email-status`);
-        if (response.ok) {
-          const data = await response.json() as DeliveryStatus;
-          setDeliveryStatuses((prev) => ({ ...prev, [invoice.id]: data }));
+    // Les autres : un seul appel groupé par tranche de 200 (au lieu d'un appel par facture).
+    let cancelled = false;
+    (async () => {
+      for (let start = 0; start < toFetch.length && !cancelled; start += EMAIL_STATUS_CHUNK) {
+        try {
+          const response = await fetch("/api/invoices/email-status", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: toFetch.slice(start, start + EMAIL_STATUS_CHUNK) }),
+          });
+          if (!response.ok) continue;
+          const data = (await response.json()) as { statuses?: Record<string, DeliveryStatus> };
+          if (!cancelled && data.statuses) {
+            setDeliveryStatuses((prev) => ({ ...prev, ...data.statuses }));
+          }
+        } catch {
+          // Statut email non critique pour l'affichage de masse.
         }
-      } catch {
-        // Statut email non critique pour l'affichage de masse.
       }
-    });
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [invoices]);
 
   const statusOptions = useMemo(() => {
