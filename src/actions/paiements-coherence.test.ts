@@ -33,7 +33,8 @@ import {
   reconcileWithLoanLine,
   unreconcile,
 } from "./bank-reconciliation-mutations";
-import { RECONCILIATION_PAYMENT_NOTE, amountMatches, assertBalancedJournalLines } from "./bank-reconciliation-shared";
+import { RECONCILIATION_PAYMENT_NOTE, amountMatches } from "./bank-reconciliation-shared";
+import { balancedLines } from "@/lib/journal-balance";
 
 const SOCIETY_ID = "society-1";
 const TX_ID = "ctx0000001";
@@ -481,9 +482,9 @@ describe("A20 — échéance d'emprunt rapprochée : écriture toujours équilib
   it("contrôle d'équilibre : une écriture déséquilibrée est refusée avec un message en français", () => {
     expect(amountMatches(985, 1000)).toBe(false);
     expect(amountMatches(1000.004, 1000)).toBe(true);
-    expect(() => assertBalancedJournalLines([
+    expect(() => balancedLines([
       { debit: 1000, credit: 0 },
       { debit: 0, credit: 985 },
-    ])).toThrow("Écriture déséquilibrée : débit 1000.00 € et crédit 985.00 €. Le rapprochement n'a pas été enregistré.");
+    ])).toThrow("n'est pas équilibrée");
   });
 });

@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines, JournalBalanceError } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { bankReconciliationSchema, type BankReconciliationInput } from "@/validations/bank";
@@ -17,9 +18,7 @@ import { runAfterResponse } from "@/lib/after-response";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
 import { invoiceCreditedAmount } from "@/lib/invoice-outstanding";
 import {
-  assertBalancedJournalLines,
   BankEntryConflictError,
-  UnbalancedJournalEntryError,
   buildBankAccountFallback,
   buildSupplierAccountFallback,
   createBankJournalEntryForTransaction,
@@ -232,7 +231,7 @@ export async function autoReconcile(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[autoReconcile]", error);
     return { success: false, error: "Erreur lors du rapprochement automatique" };
   }
@@ -356,7 +355,7 @@ export async function manualReconcile(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     if (error instanceof BankEntryConflictError) return { success: false, error: error.message };
     console.error("[manualReconcile]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
@@ -558,7 +557,7 @@ export async function unreconcile(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[unreconcile]", error);
     return { success: false, error: "Erreur lors de l'annulation" };
   }
@@ -647,7 +646,7 @@ export async function generateJournalEntry(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[generateJournalEntry]", error);
     return { success: false, error: "Erreur lors de la génération de l'écriture" };
   }
@@ -728,7 +727,7 @@ export async function generateMissingBankJournalEntries(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[generateMissingBankJournalEntries]", error);
     return { success: false, error: "Erreur lors de la génération des écritures BQUE manquantes" };
   }
@@ -814,7 +813,7 @@ export async function reconcileWithSupplierInvoice(
             reference: transaction.reference ?? undefined,
             status: "BROUILLON",
             lines: {
-              create: assertBalancedJournalLines([
+              create: balancedLines([
                 {
                   accountId: compte401.id,
                   debit: amount,
@@ -883,7 +882,7 @@ export async function reconcileWithSupplierInvoice(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithSupplierInvoice]", error);
     return { success: false, error: "Erreur lors du rapprochement fournisseur" };
   }
@@ -990,7 +989,7 @@ export async function reconcileWithBalanceAdjustment(
             label: `${adjustment.label} - ${name}`,
             reference: transaction.reference ?? undefined,
             lines: {
-              create: assertBalancedJournalLines([
+              create: balancedLines([
                 { accountId: compte512.id, debit: amount, credit: 0, label: transaction.label },
                 { accountId: compte411.id, debit: 0, credit: amount, label: name },
               ]),
@@ -1038,7 +1037,7 @@ export async function reconcileWithBalanceAdjustment(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithBalanceAdjustment]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
   }
@@ -1122,7 +1121,7 @@ export async function reconcileWithJournalEntry(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithJournalEntry]", error);
     return { success: false, error: "Erreur lors du rapprochement avec l'écriture BQUE" };
   }
@@ -1276,7 +1275,7 @@ export async function reconcileWithInvoice(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithInvoice]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
   }
@@ -1397,7 +1396,7 @@ export async function reconcileWithLoanLine(
               label: transaction.label,
               reference: transaction.reference ?? undefined,
               lines: {
-                create: assertBalancedJournalLines(journalLines),
+                create: balancedLines(journalLines),
               },
             },
           });
@@ -1469,7 +1468,7 @@ export async function reconcileWithLoanLine(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithLoanLine]", error);
     return { success: false, error: "Erreur lors du rapprochement" };
   }
@@ -1747,7 +1746,7 @@ export async function reconcileTransactionWithAllocations(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileTransactionWithAllocations]", error);
     return { success: false, error: "Erreur lors de la ventilation du virement" };
   }
@@ -1915,7 +1914,7 @@ export async function closeTransactionWithSurplusCredit(
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
-    if (error instanceof UnbalancedJournalEntryError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[closeTransactionWithSurplusCredit]", error);
     return { success: false, error: "Erreur lors de la clôture du virement" };
   }

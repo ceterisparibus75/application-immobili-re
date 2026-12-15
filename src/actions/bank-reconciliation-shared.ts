@@ -2,6 +2,7 @@
 // (importé par bank-reconciliation-queries / -mutations).
 
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -194,29 +195,6 @@ export function isPositiveAccountingAmount(value: number): boolean {
  */
 export function amountMatches(actual: number, expected: number): boolean {
   return Math.abs(roundCents(actual) - roundCents(expected)) < 0.005;
-}
-
-/** Écriture dont le total des débits diffère du total des crédits. */
-export class UnbalancedJournalEntryError extends Error {
-  constructor(debit: number, credit: number) {
-    super(
-      `Écriture déséquilibrée : débit ${debit.toFixed(2)} € et crédit ${credit.toFixed(2)} €. Le rapprochement n'a pas été enregistré.`
-    );
-    this.name = "UnbalancedJournalEntryError";
-  }
-}
-
-/**
- * Contrôle d'équilibre (débit = crédit, au centime près) à appeler avant toute
- * création d'écriture du module de rapprochement bancaire.
- */
-export function assertBalancedJournalLines<T extends { debit: number; credit: number }>(lines: T[]): T[] {
-  const debit = roundCents(lines.reduce((sum, line) => sum + (line.debit ?? 0), 0));
-  const credit = roundCents(lines.reduce((sum, line) => sum + (line.credit ?? 0), 0));
-  if (Math.abs(debit - credit) >= 0.005 || debit <= 0) {
-    throw new UnbalancedJournalEntryError(debit, credit);
-  }
-  return lines;
 }
 
 export function findLoanComponentMatch(
@@ -430,7 +408,7 @@ export async function createBankJournalEntryForTransaction(
       entryDate: transaction.transactionDate,
       label: transaction.label,
       reference: transaction.reference ?? undefined,
-      lines: { create: assertBalancedJournalLines(journalLines) },
+      lines: { create: balancedLines(journalLines) },
     },
   });
 

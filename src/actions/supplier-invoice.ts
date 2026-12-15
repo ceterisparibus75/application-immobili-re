@@ -27,6 +27,19 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import type { ActionResult } from "@/actions/society";
+import { assertBalancedEntry, JournalBalanceError } from "@/lib/journal-balance";
+import {
+  buildSupplierInvoicePurchaseLines,
+  computeSupplierInvoiceAmounts,
+  SupplierInvoiceAccountingError,
+} from "@/lib/supplier-invoice-accounting";
+import {
+  isSupplierInvoiceFinanciallyEditable,
+  lockedFieldChanges,
+  SUPPLIER_INVOICE_EDITABLE_STATUSES,
+  SUPPLIER_INVOICE_LOCKED_FIELDS,
+  SUPPLIER_INVOICE_LOCKED_MESSAGE,
+} from "@/lib/supplier-invoice-editing";
 import {
   uploadSupplierInvoiceSchema,
   updateSupplierInvoiceDataSchema,
@@ -39,6 +52,12 @@ import {
 } from "@/validations/supplier-invoice";
 
 const REVALIDATE_PATH = "/banque/factures-fournisseurs";
+
+/**
+ * Transition de statut perdue (A42, A43) : une autre requête a déjà fait passer
+ * la facture au statut suivant. Message renvoyé tel quel à l'utilisateur.
+ */
+class SupplierInvoiceTransitionError extends Error {}
 
 type SupplierInvoiceAccountLookup = {
   findUnique: typeof prisma.accountingAccount.findUnique;
@@ -378,6 +397,13 @@ export async function updateSupplierInvoiceData(
     });
     if (!existing) return { success: false, error: "Facture introuvable" };
 
+    // Champs financiers verrouillés après validation (A64) : la charge et
+    // l'écriture d'achat sont déjà passées sur les montants validés.
+    const changedLockedFields = lockedFieldChanges(existing, parsed.data);
+    if (changedLockedFields.length > 0 && !isSupplierInvoiceFinanciallyEditable(existing.status)) {
+      return { success: false, error: SUPPLIER_INVOICE_LOCKED_MESSAGE };
+    }
+
     // Anti-IDOR : chaque rattachement doit appartenir à la société.
     await assertBuildingInSociety(societyId, parsed.data.buildingId);
     await assertLeaseInSociety(societyId, parsed.data.leaseId);
@@ -410,10 +436,25 @@ export async function updateSupplierInvoiceData(
       updateData.periodEnd = periodEnd != null ? new Date(periodEnd) : null;
     }
 
-    await prisma.supplierInvoice.update({
-      where: { id },
-      data: updateData,
-    });
+    if (changedLockedFields.length > 0) {
+      // Mise à jour conditionnelle : une validation intervenue depuis la
+      // lecture ci-dessus fait échouer l'écriture (count = 0) au lieu de
+      // modifier une facture déjà comptabilisée.
+      const updated = await prisma.supplierInvoice.updateMany({
+        where: { id, societyId, status: { in: [...SUPPLIER_INVOICE_EDITABLE_STATUSES] } },
+        data: updateData,
+      });
+      if (updated.count !== 1) {
+        return { success: false, error: SUPPLIER_INVOICE_LOCKED_MESSAGE };
+      }
+    } else {
+      // Aucun champ financier modifié : on ne réécrit pas les valeurs lues.
+      for (const field of SUPPLIER_INVOICE_LOCKED_FIELDS) delete updateData[field];
+      await prisma.supplierInvoice.update({
+        where: { id },
+        data: updateData,
+      });
+    }
 
     await createAuditLog({
       societyId,
@@ -469,6 +510,18 @@ export async function validateSupplierInvoice(
     if (!invoice.supplierName) return { success: false, error: "Le nom du fournisseur est requis" };
     if (!invoice.invoiceDate) return { success: false, error: "La date de facture est requise" };
 
+    // HT déduit du TTC − TVA quand il manque ; HT + TVA ≠ TTC refusé (A41).
+    const amounts = computeSupplierInvoiceAmounts({
+      amountTTC: invoice.amountTTC,
+      amountHT: invoice.amountHT,
+      amountVAT: invoice.amountVAT,
+    });
+    const society = await prisma.society.findUnique({
+      where: { id: societyId },
+      select: { vatRegime: true },
+    });
+    const vatFranchise = society?.vatRegime === "FRANCHISE";
+
     const invoiceEntryDate = new Date(invoice.invoiceDate);
     const invoiceFiscalYearId = await resolveOpenFiscalYearIdForDate(prisma, societyId, invoiceEntryDate);
     if (!invoiceFiscalYearId) {
@@ -479,6 +532,18 @@ export async function validateSupplierInvoice(
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // 0. Passage PENDING_REVIEW → VALIDATED par mise à jour conditionnelle,
+      // AVANT la charge et l'écriture : de deux validations simultanées, une
+      // seule obtient count = 1, l'autre ne crée rien (A42).
+      const validatedAt = new Date();
+      const claimed = await tx.supplierInvoice.updateMany({
+        where: { id: invoiceId, societyId, status: "PENDING_REVIEW" },
+        data: { status: "VALIDATED", validatedAt, validatedBy: context.userId },
+      });
+      if (claimed.count !== 1) {
+        throw new SupplierInvoiceTransitionError("Cette facture a déjà été validée");
+      }
+
       // 1. Résoudre le compte débité : compte sélectionné en priorité,
       // sinon mapping métier par catégorie.
       const [compteDebit, compte401] = await Promise.all([
@@ -514,41 +579,27 @@ export async function validateSupplierInvoice(
       let journalEntryId: string | null = null;
 
       if (compteDebit && compte401) {
-        const lines: Array<{
-          accountId: string;
-          debit: number;
-          credit: number;
-          label: string;
-        }> = [
-          {
-            accountId: compteDebit.id,
-            debit: invoice.amountHT ?? invoice.amountTTC!,
-            credit: 0,
-            label: invoice.description ?? invoice.supplierName!,
-          },
-          {
-            accountId: compte401.id,
-            debit: 0,
-            credit: invoice.amountTTC!,
-            label: invoice.supplierName!,
-          },
-        ];
-
-        // Ajouter la ligne TVA si applicable
-        if (invoice.amountVAT && invoice.amountVAT > 0) {
+        // Compte de TVA déductible : exigé si la société est assujettie et la
+        // facture porte de la TVA ; sinon (franchise) TVA incluse dans la charge.
+        let compteTva: { id: string } | null = null;
+        if (amounts.vat > 0 && !vatFranchise) {
           const tvaPrefix = isFixedAsset ? "44562" : "44566";
-          const compteTva = await tx.accountingAccount.findFirst({
+          compteTva = await tx.accountingAccount.findFirst({
             where: { societyId, code: { startsWith: tvaPrefix }, isActive: true },
           });
-          if (compteTva) {
-            lines.splice(1, 0, {
-              accountId: compteTva.id,
-              debit: invoice.amountVAT,
-              credit: 0,
-              label: isFixedAsset ? "TVA déductible sur immobilisations" : "TVA déductible",
-            });
-          }
         }
+        // Lève SupplierInvoiceAccountingError (compte de TVA absent) ou
+        // JournalBalanceError : la transaction annule alors la validation.
+        const lines = buildSupplierInvoicePurchaseLines({
+          amounts,
+          chargeAccountId: compteDebit.id,
+          supplierAccountId: compte401.id,
+          vatAccountId: compteTva?.id ?? null,
+          isFixedAsset,
+          vatFranchise,
+          chargeLabel: invoice.description ?? invoice.supplierName!,
+          supplierLabel: invoice.supplierName!,
+        });
 
         const entry = await tx.journalEntry.create({
           data: {
@@ -565,15 +616,12 @@ export async function validateSupplierInvoice(
         journalEntryId = entry.id;
       }
 
-      // 4. Mettre à jour le statut de la facture
+      // 4. Rattacher la charge et l'écriture (le statut est déjà posé en 0.)
       await tx.supplierInvoice.update({
         where: { id: invoiceId },
         data: {
-          status: "VALIDATED",
           chargeId: charge?.id ?? null,
           journalEntryId,
-          validatedAt: new Date(),
-          validatedBy: context.userId,
         },
       });
 
@@ -600,6 +648,13 @@ export async function validateSupplierInvoice(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (
+      error instanceof SupplierInvoiceTransitionError ||
+      error instanceof SupplierInvoiceAccountingError ||
+      error instanceof JournalBalanceError
+    ) {
+      return { success: false, error: error.message };
+    }
     console.error("[validateSupplierInvoice]", error);
     return { success: false, error: "Erreur lors de la validation" };
   }
@@ -692,6 +747,24 @@ export async function markSupplierInvoicePaid(
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // 0. Passage VALIDATED → PAID par mise à jour conditionnelle, AVANT
+      // l'écriture bancaire : de deux marquages simultanés, un seul obtient
+      // count = 1, l'autre ne crée rien (A43).
+      const claimed = await tx.supplierInvoice.updateMany({
+        where: { id: parsed.data.invoiceId, societyId, status: "VALIDATED" },
+        data: {
+          status: "PAID",
+          paymentMethod: "MANUAL",
+          paymentStatus: "SUBMITTED",
+          paymentExecutedAt: new Date(parsed.data.paidAt),
+          paymentReference: parsed.data.reference ?? null,
+          bankAccountId: parsed.data.bankAccountId,
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new SupplierInvoiceTransitionError("Cette facture a déjà été marquée comme payée");
+      }
+
       // 1. Chercher les comptes 401 et 512
       const [compte401, compte512] = await Promise.all([
         tx.accountingAccount.findFirst({
@@ -708,6 +781,21 @@ export async function markSupplierInvoicePaid(
       let bankJournalEntryId: string | null = null;
 
       if (compte401 && compte512 && invoice.amountTTC != null) {
+        const bankLines = [
+          {
+            accountId: compte401.id,
+            debit: invoice.amountTTC,
+            credit: 0,
+            label: invoice.supplierName ?? "",
+          },
+          {
+            accountId: compte512.id,
+            debit: 0,
+            credit: invoice.amountTTC,
+            label: invoice.supplierName ?? "",
+          },
+        ];
+        assertBalancedEntry(bankLines);
         const entry = await tx.journalEntry.create({
           data: {
             societyId,
@@ -717,22 +805,7 @@ export async function markSupplierInvoicePaid(
             piece: parsed.data.reference ?? undefined,
             label: `Règlement facture fournisseur - ${invoice.supplierName ?? invoice.reference}`,
             status: "BROUILLON",
-            lines: {
-              create: [
-                {
-                  accountId: compte401.id,
-                  debit: invoice.amountTTC,
-                  credit: 0,
-                  label: invoice.supplierName ?? "",
-                },
-                {
-                  accountId: compte512.id,
-                  debit: 0,
-                  credit: invoice.amountTTC,
-                  label: invoice.supplierName ?? "",
-                },
-              ],
-            },
+            lines: { create: bankLines },
           },
         });
         bankJournalEntryId = entry.id;
@@ -746,18 +819,10 @@ export async function markSupplierInvoicePaid(
         });
       }
 
-      // 4. Mettre à jour la facture fournisseur
+      // 4. Rattacher l'écriture bancaire (le statut est déjà posé en 0.)
       await tx.supplierInvoice.update({
         where: { id: parsed.data.invoiceId },
-        data: {
-          status: "PAID",
-          paymentMethod: "MANUAL",
-          paymentStatus: "SUBMITTED",
-          paymentExecutedAt: new Date(parsed.data.paidAt),
-          paymentReference: parsed.data.reference ?? null,
-          bankAccountId: parsed.data.bankAccountId,
-          bankJournalEntryId,
-        },
+        data: { bankJournalEntryId },
       });
 
       return { bankJournalEntryId };
@@ -783,6 +848,9 @@ export async function markSupplierInvoicePaid(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof SupplierInvoiceTransitionError || error instanceof JournalBalanceError) {
+      return { success: false, error: error.message };
+    }
     console.error("[markSupplierInvoicePaid]", error);
     return { success: false, error: "Erreur lors du marquage comme payé" };
   }

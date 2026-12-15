@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/actions/society";
 import { prisma } from "@/lib/prisma";
+import { balancedLines } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -463,7 +464,7 @@ export async function letterEntries(
               reference: `lettering-imbalance:${code}`,
               status: "BROUILLON",
               lines: {
-                create: [
+                create: balancedLines([
                   {
                     accountId: letteredAccountId,
                     debit: isDebitExcess ? 0 : absImbalance,
@@ -476,7 +477,7 @@ export async function letterEntries(
                     credit: isDebitExcess ? 0 : absImbalance,
                     label: reasonLabel,
                   },
-                ],
+                ]),
               },
             },
             select: {
