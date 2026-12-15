@@ -337,6 +337,16 @@ export default function DepannagePage() {
               <li>Votre banque peut bloquer les paiements en ligne — contactez-la pour autoriser la transaction.</li>
               <li>En cas d&apos;échec persistant, contactez le support avec votre identifiant de société.</li>
             </ul>
+            <p className="text-sm mt-2">
+              Après un échec de paiement, l&apos;abonnement passe « En retard de paiement » ; il redevient actif dès que Stripe confirme le règlement.
+            </p>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">J&apos;ai changé de plan : quel abonnement est retenu ?</p>
+            <p className="text-sm">
+              MyGestia ne retient que l&apos;abonnement en cours de votre société, ou un abonnement plus récent et actif. Une notification tardive de Stripe sur un ancien abonnement résilié ne remplace jamais votre plan actuel. Si Stripe ne répond pas, la page Abonnement affiche les dernières informations enregistrées (date de fin de période, date de résiliation prévue) et la vérification est retentée plus tard.
+            </p>
           </div>
         </div>
       </HelpSection>
