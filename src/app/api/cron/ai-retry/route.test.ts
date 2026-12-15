@@ -73,6 +73,22 @@ describe("GET /api/cron/ai-retry", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("ne reprend que les documents en erreur essayés moins de 3 fois, les moins essayés d'abord", async () => {
+    prismaMock.document.findMany.mockResolvedValue([]);
+    await GET(
+      new Request("http://localhost/api/cron/ai-retry", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    expect(prismaMock.document.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ aiStatus: "error", aiRetryCount: { lt: 3 }, deletedAt: null }),
+        orderBy: expect.arrayContaining([{ aiRetryCount: "asc" }]),
+        take: 20,
+      })
+    );
+  });
+
   it("compte un échec si fetch rejette", async () => {
     prismaMock.document.findMany.mockResolvedValue([{ id: "doc-1" }] as never);
     vi.mocked(fetch).mockRejectedValueOnce(new Error("network error"));

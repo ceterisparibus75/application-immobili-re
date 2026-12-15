@@ -12,6 +12,8 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { isSocietyStoragePath, storageViewUrl } from "@/lib/society-storage-path";
+import { aiReadingResetData } from "@/lib/document-ai-retry";
+import { DOCUMENT_AI_READING_FAILED, runDocumentAiReading } from "@/lib/document-ai-reading";
 
 const updateDocumentSchema = z.object({
   category: z.string().min(1, "Catégorie requise"),
@@ -201,6 +203,58 @@ export async function createDocumentVersion(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[createDocumentVersion]", error);
     return { success: false, error: "Erreur lors de la création de la version" };
+  }
+}
+
+/**
+ * Bouton « Relancer la lecture » (document en erreur) : remet le compteur
+ * d'essais à 0, puis relance aussitôt la lecture IA. Un nouvel échec repart
+ * de 1 et la tâche horaire reprend ses 3 essais.
+ */
+export async function relaunchDocumentAiReading(
+  societyId: string,
+  documentId: string
+): Promise<ActionResult<{ summary: string; tags: string[] }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    const doc = await prisma.document.findFirst({
+      where: { id: documentId, societyId, deletedAt: null },
+      select: { id: true, fileName: true, aiStatus: true, aiRetryCount: true },
+    });
+    if (!doc) return { success: false, error: "Document introuvable" };
+    if (doc.aiStatus !== "error") {
+      return { success: false, error: "Seule une lecture en erreur peut être relancée" };
+    }
+
+    await prisma.document.update({ where: { id: doc.id }, data: aiReadingResetData() });
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "Document",
+      entityId: doc.id,
+      details: { event: "RELAUNCH_AI_READING", fileName: doc.fileName, previousRetryCount: doc.aiRetryCount },
+    });
+
+    const result = await runDocumentAiReading(doc.id, societyId);
+    revalidatePath("/documents");
+    if (!result.ok) {
+      return {
+        success: false,
+        error:
+          result.error === DOCUMENT_AI_READING_FAILED
+            ? "La lecture a encore échoué. Vérifiez que le fichier est lisible (PDF ou image non protégés), puis réessayez."
+            : result.error,
+      };
+    }
+    return { success: true, data: { summary: result.summary, tags: result.tags } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[relaunchDocumentAiReading]", error);
+    return { success: false, error: "Erreur lors de la relance de la lecture" };
   }
 }
 

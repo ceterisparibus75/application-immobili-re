@@ -2995,6 +2995,8 @@ model Document {
   aiMetadata   Json? // metadonnees cles (loyer, dates, noms...)
   aiAnalyzedAt DateTime? // date derniere analyse IA
   aiStatus     String? // pending | done | error
+  aiRetryCount Int       @default(0) // lectures IA échouées d'affilée (relance automatique arrêtée à 3, remis à 0 au succès)
+  aiLastErrorAt DateTime? // date du dernier échec de lecture IA
   fullText     String?   @db.Text // texte extrait du PDF (recherche plein texte)
 
   // Versioning
@@ -3023,6 +3025,8 @@ model Document {
   @@index([expiresAt])
   @@index([aiStatus])
   @@index([versionOf])
+  // Index partiel (aiStatus, aiRetryCount) WHERE aiStatus = 'error' : créé par
+  // scripts/20261216_document_ai_retry_count.sql (non exprimable dans Prisma).
 }
 
 // ============================================================

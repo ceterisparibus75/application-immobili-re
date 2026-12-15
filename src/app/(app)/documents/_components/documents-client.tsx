@@ -21,6 +21,7 @@ import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_GROUPS } from "@/lib/document-ca
 import { updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
 import { Badge } from "@/components/ui/badge";
 import { AiBadge } from "./ai-badge";
+import { AiReadingError } from "./ai-reading-error";
 import { DocumentChat } from "./document-chat";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -48,6 +49,8 @@ type DocumentItem = {
   aiTags: string[];
   aiMetadata: unknown;
   aiStatus: string | null;
+  /** Lectures IA échouées d'affilée (src/lib/document-ai-retry.ts). */
+  aiRetryCount?: number;
   aiAnalyzedAt: Date | null;
   buildingId: string | null;
   lotId: string | null;
@@ -766,7 +769,9 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
     ? { ...doc, aiSummary: analysisResult.summary ?? doc.aiSummary, aiTags: analysisResult.tags ?? doc.aiTags, aiCategory: analysisResult.category ?? doc.aiCategory, aiStatus: "done" as const }
     : doc;
   const hasAnalysis = display.aiStatus === "done" && (display.aiTags?.length ?? 0) > 0;
-  const canAnalyze = !analyzing && display.aiStatus !== "pending";
+  // En erreur, la relance passe par « Relancer la lecture » (AiReadingError).
+  const readingFailed = !analyzing && display.aiStatus === "error";
+  const canAnalyze = !analyzing && display.aiStatus !== "pending" && !readingFailed;
 
   const triggerAnalysis = async () => {
     setAnalyzing(true);
@@ -844,8 +849,17 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-highlight" />Analyse IA
               </p>
-              <AiBadge status={display.aiStatus} id={doc.id} />
+              <AiBadge status={display.aiStatus} id={doc.id} retryCount={doc.aiRetryCount ?? 0} />
             </div>
+            {readingFailed && (
+              <AiReadingError
+                societyId={societyId}
+                documentId={doc.id}
+                retryCount={doc.aiRetryCount ?? 0}
+                onSuccess={(data) => setAnalysisResult(data)}
+                onSettled={onRefresh}
+              />
+            )}
             {(display.aiStatus === "pending" || analyzing) ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -876,7 +890,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
                   </div>
                 )}
               </>
-            ) : (
+            ) : readingFailed ? null : (
               <div className="py-4 text-center space-y-3">
                 <p className="text-sm text-muted-foreground">Aucune analyse IA pour ce document.</p>
               </div>

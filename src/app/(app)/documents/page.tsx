@@ -12,6 +12,9 @@ import { DocumentsClient } from "./_components/documents-client";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export const metadata: Metadata = { title: "Documents" };
+// Action « Relancer la lecture » (relaunchDocumentAiReading) : lecture IA synchrone,
+// même durée maximale que la route /api/documents/<id>/analyze.
+export const maxDuration = 60;
 
 type DocumentsPageProps = {
   searchParams?: Promise<{ uploaded?: string; documentId?: string; tenantId?: string }>;
