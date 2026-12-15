@@ -86,7 +86,7 @@ export function DashboardNotifications() {
           <div className="flex items-center gap-2">
             <CardTitle className="text-base">Notifications</CardTitle>
             {unreadCount > 0 && (
-              <Badge variant="destructive" className="text-[10px] px-1.5 py-0">{unreadCount}</Badge>
+              <Badge variant="destructive" className="text-xs px-1.5 py-0">{unreadCount}</Badge>
             )}
           </div>
           {unreadCount > 0 && (
@@ -124,7 +124,7 @@ export function DashboardNotifications() {
                 <div className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 mb-0.5">
-                      <Badge variant="outline" className={cn("text-[9px] px-1 py-0", TYPE_COLORS[notif.type])}>
+                      <Badge variant="outline" className={cn("text-xs px-1 py-0", TYPE_COLORS[notif.type])}>
                         {TYPE_LABELS[notif.type] ?? notif.type}
                       </Badge>
                       {!notif.isRead && <div className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />}
@@ -136,7 +136,7 @@ export function DashboardNotifications() {
                     ) : (
                       <p className="text-xs font-medium leading-tight truncate">{notif.title}</p>
                     )}
-                    <p className="text-[10px] text-muted-foreground mt-0.5">
+                    <p className="text-xs text-muted-foreground mt-0.5">
                       {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: fr })}
                     </p>
                   </div>

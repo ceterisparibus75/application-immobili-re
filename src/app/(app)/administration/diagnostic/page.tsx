@@ -156,7 +156,7 @@ async function DiagnosticContent({ societyId }: { societyId: string }) {
               <div className="flex items-center gap-2">
                 <Icon className={`h-4 w-4 ${meta.color}`} />
                 <CardTitle className="text-base">{meta.label}</CardTitle>
-                <Badge variant="outline" className="ml-auto text-[10px]">
+                <Badge variant="outline" className="ml-auto text-xs">
                   {items.length} contrôle{items.length > 1 ? "s" : ""}
                 </Badge>
               </div>
@@ -170,7 +170,7 @@ async function DiagnosticContent({ societyId }: { societyId: string }) {
         );
       })}
 
-      <p className="text-[11px] text-muted-foreground text-right">
+      <p className="text-xs text-muted-foreground text-right">
         Calculé le {new Date(computedAt).toLocaleString("fr-FR")}
       </p>
     </div>
@@ -229,7 +229,7 @@ function HealthCheckRow({ item }: { item: HealthCheckItem }) {
       <div className="min-w-0 space-y-1">
         <div className="flex items-center gap-2 flex-wrap">
           <p className="text-sm font-medium">{item.title}</p>
-          <Badge variant={severity.badgeVariant} className="text-[10px]">
+          <Badge variant={severity.badgeVariant} className="text-xs">
             {severity.label}
           </Badge>
         </div>
@@ -237,7 +237,7 @@ function HealthCheckRow({ item }: { item: HealthCheckItem }) {
         {item.preview && item.preview.length > 0 && (
           <ul className="mt-2 space-y-0.5 pl-2 border-l-2 border-muted">
             {item.preview.map((p, i) => (
-              <li key={i} className="text-[11px] text-muted-foreground/90 pl-2">
+              <li key={i} className="text-xs text-muted-foreground/90 pl-2">
                 {p}
               </li>
             ))}

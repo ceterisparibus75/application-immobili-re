@@ -66,7 +66,7 @@ function Badge({
   };
   return (
     <span
-      className={`inline-flex text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${styles[level]}`}
+      className={`inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full ${styles[level]}`}
     >
       {label}
     </span>
@@ -94,7 +94,7 @@ function Section({
       <summary className="flex items-center justify-between cursor-pointer list-none select-none rounded px-0.5 py-1 -mx-0.5 hover:bg-accent/40 transition-colors">
         <div className="flex items-center gap-2">
           <h4
-            className="text-[11px] font-semibold uppercase tracking-[0.1em] flex items-center gap-1.5"
+            className="text-xs font-semibold uppercase tracking-[0.1em] flex items-center gap-1.5"
             style={{ color: "var(--color-brand-blue)" }}
           >
             {icon} {title}
@@ -108,7 +108,7 @@ function Section({
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {/* Texte résumé visible uniquement quand la section est fermée */}
-          <span className="text-[10px] text-muted-foreground group-open:hidden">
+          <span className="text-xs text-muted-foreground group-open:hidden">
             {collapsedSummary}
           </span>
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground/50 transition-transform duration-200 group-open:rotate-180" />

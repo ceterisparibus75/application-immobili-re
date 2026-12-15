@@ -145,7 +145,7 @@ export default function SyncAllButton({ societyId }: { societyId: string }) {
                         {d.accountName}
                       </p>
                       <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                        <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                           {d.provider}
                         </span>
                         <span className="text-xs text-muted-foreground">

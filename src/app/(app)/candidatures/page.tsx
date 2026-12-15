@@ -109,7 +109,7 @@ export default async function CandidaturesPage() {
                     <span className={cn("text-sm font-semibold", config.color)}>
                       {config.label}
                     </span>
-                    <Badge variant="outline" className="text-[10px] tabular-nums">
+                    <Badge variant="outline" className="text-xs tabular-nums">
                       {stageCards.length}
                     </Badge>
                   </div>
@@ -146,15 +146,15 @@ export default async function CandidaturesPage() {
                           </div>
 
                           {candidate.email && (
-                            <p className="text-[10px] text-muted-foreground mt-1 truncate">{candidate.email}</p>
+                            <p className="text-xs text-muted-foreground mt-1 truncate">{candidate.email}</p>
                           )}
 
                           {candidate.source && (
-                            <Badge variant="outline" className="text-[9px] mt-1.5">{candidate.source}</Badge>
+                            <Badge variant="outline" className="text-xs mt-1.5">{candidate.source}</Badge>
                           )}
 
                           {candidate.monthlyIncome && (
-                            <p className="text-[10px] text-muted-foreground mt-1">
+                            <p className="text-xs text-muted-foreground mt-1">
                               Revenus : {candidate.monthlyIncome.toLocaleString("fr-FR")} &euro;/mois
                             </p>
                           )}
@@ -162,7 +162,7 @@ export default async function CandidaturesPage() {
                           {tags.length > 0 && (
                             <div className="flex flex-wrap gap-1 mt-2">
                               {tags.slice(0, 3).map((tag) => (
-                                <span key={tag} className="text-[9px] bg-muted px-1.5 py-0.5 rounded-full">{tag}</span>
+                                <span key={tag} className="text-xs bg-muted px-1.5 py-0.5 rounded-full">{tag}</span>
                               ))}
                             </div>
                           )}

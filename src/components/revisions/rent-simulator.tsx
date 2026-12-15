@@ -156,7 +156,7 @@ export function RentSimulator({
                         <td className="px-3 py-2">
                           {formatDate(s.date)}
                           {s.legalCap && (
-                            <Badge variant="secondary" className="ml-1.5 text-[10px]" title={s.legalCap.legalRef}>
+                            <Badge variant="secondary" className="ml-1.5 text-xs" title={s.legalCap.legalRef}>
                               plafond {s.legalCap.pct} %
                             </Badge>
                           )}

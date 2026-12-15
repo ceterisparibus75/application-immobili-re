@@ -86,7 +86,7 @@ export function ComparablesTable({
         <CardContent>
           <div className="flex items-end gap-4">
             <div className="space-y-1.5">
-              <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Période (années)</Label>
+              <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Période (années)</Label>
               <Input
                 type="number"
                 min={1}
@@ -113,17 +113,17 @@ export function ComparablesTable({
           {/* KPIs comparables */}
           <div className="grid grid-cols-3 gap-4">
             <div className="bg-card rounded-xl p-4 shadow-brand">
-              <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Transactions</p>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Transactions</p>
               <p className="text-xl font-semibold tabular-nums text-[var(--color-brand-deep)]">{comparables.length}</p>
             </div>
             <div className="bg-card rounded-xl p-4 shadow-brand">
-              <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Prix moyen/m²</p>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Prix moyen/m²</p>
               <p className="text-xl font-semibold tabular-nums text-[var(--color-brand-deep)]">
                 {avgPrice > 0 ? `${Math.round(avgPrice)} €` : "—"}
               </p>
             </div>
             <div className="bg-card rounded-xl p-4 shadow-brand">
-              <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Prix médian</p>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Prix médian</p>
               <p className="text-xl font-semibold tabular-nums text-[var(--color-brand-deep)]">
                 {comparables.length > 0
                   ? formatCurrency(
@@ -163,13 +163,13 @@ export function ComparablesTable({
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b">
-                      <th className="text-left py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Adresse</th>
-                      <th className="text-left py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Ville</th>
-                      <th className="text-right py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Date</th>
-                      <th className="text-right py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Prix</th>
-                      <th className="text-right py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Surface</th>
-                      <th className="text-right py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">€/m²</th>
-                      <th className="text-right py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Type</th>
+                      <th className="text-left py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Adresse</th>
+                      <th className="text-left py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Ville</th>
+                      <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Date</th>
+                      <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Prix</th>
+                      <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Surface</th>
+                      <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">€/m²</th>
+                      <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Type</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -182,7 +182,7 @@ export function ComparablesTable({
                         <td className="py-2.5 px-4 text-right tabular-nums text-muted-foreground">{c.builtArea ? `${c.builtArea} m²` : "—"}</td>
                         <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-brand-deep)]">{c.pricePerSqm ? `${Math.round(c.pricePerSqm)} €` : "—"}</td>
                         <td className="py-2.5 px-4 text-right">
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+                          <span className="text-xs font-medium px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
                             {c.propertyType}
                           </span>
                         </td>
@@ -191,7 +191,7 @@ export function ComparablesTable({
                   </tbody>
                 </table>
               </div>
-              <p className="mt-3 text-[10px] text-muted-foreground">
+              <p className="mt-3 text-xs text-muted-foreground">
                 {comparables.length} transaction(s) — Source : DVF (Etalab)
               </p>
             </CardContent>

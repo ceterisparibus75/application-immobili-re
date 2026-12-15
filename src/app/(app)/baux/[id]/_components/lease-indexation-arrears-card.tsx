@@ -89,19 +89,19 @@ export function LeaseIndexationArrearsCard({ arrears }: { arrears: SerializedInd
                   <p className="text-lg font-semibold tabular-nums text-warning">
                     {formatCurrency(arrears.totalUnderBilledHT)} HT
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {arrears.underBilledCount} appel{arrears.underBilledCount > 1 ? "s" : ""}
                   </p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Loyer sur-facturé</p>
                   <p className="text-lg font-semibold tabular-nums">{formatCurrency(arrears.totalOverBilledHT)} HT</p>
-                  <p className="text-[11px] text-muted-foreground">non déduit du total</p>
+                  <p className="text-xs text-muted-foreground">non déduit du total</p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Appels contrôlés</p>
                   <p className="text-lg font-semibold tabular-nums">{arrears.periods.length}</p>
-                  <p className="text-[11px] text-muted-foreground">{okCount} conforme{okCount > 1 ? "s" : ""}</p>
+                  <p className="text-xs text-muted-foreground">{okCount} conforme{okCount > 1 ? "s" : ""}</p>
                 </div>
               </div>
 
@@ -130,7 +130,7 @@ export function LeaseIndexationArrearsCard({ arrears }: { arrears: SerializedInd
                         <tr key={p.invoiceId} className="align-top">
                           <td className="py-2">
                             {fmtDay(p.periodStart)} – {fmtDay(p.periodEnd)}
-                            <p className="text-[11px] text-muted-foreground">
+                            <p className="text-xs text-muted-foreground">
                               {p.invoiceNumber ?? "Brouillon"}
                               {p.note ? ` · ${p.note}` : ""}
                             </p>
@@ -164,7 +164,7 @@ export function LeaseIndexationArrearsCard({ arrears }: { arrears: SerializedInd
                       <li key={`${s.date}-${s.rentHT}`} className="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
                         <span className="shrink-0 tabular-nums">{fmtDay(s.date)}</span>
                         <span className="shrink-0 font-medium tabular-nums text-foreground">{formatCurrency(s.rentHT)}</span>
-                        <span className="break-words font-mono text-[11px]">{s.label}</span>
+                        <span className="break-words font-mono text-xs">{s.label}</span>
                       </li>
                     ))}
                   </ul>

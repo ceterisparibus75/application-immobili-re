@@ -98,7 +98,7 @@ export function ProprietaireSwitcher() {
           <p className="text-sm font-bold text-sidebar-foreground truncate leading-tight">
             {activeProprietaire.displayName}
           </p>
-          <p className="text-[10px] text-sidebar-muted leading-tight">
+          <p className="text-xs text-sidebar-muted leading-tight">
             {activeProprietaire.entityType === "PERSONNE_MORALE"
               ? (activeProprietaire.legalForm ?? "Société")
               : "Propriétaire"}
@@ -122,7 +122,7 @@ export function ProprietaireSwitcher() {
                   {/* En-tête propriétaire */}
                   <div className="flex items-center gap-2 px-2 py-2 mt-1 first:mt-0">
                     <div className={cn(
-                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[9px] font-bold select-none",
+                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold select-none",
                       isActiveProp
                         ? "bg-brand-gradient-soft text-white"
                         : "bg-muted text-foreground",
@@ -136,7 +136,7 @@ export function ProprietaireSwitcher() {
                       )}>
                         {prop.displayName}
                       </p>
-                      <p className="text-[10px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         {prop.entityType === "PERSONNE_MORALE"
                           ? (prop.legalForm ?? "Société")
                           : "Propriétaire"}
@@ -169,7 +169,7 @@ export function ProprietaireSwitcher() {
                             )}>
                               {soc.name}
                             </p>
-                            <p className="text-[10px] text-muted-foreground">{LEGAL_FORM_LABELS[soc.legalForm] ?? soc.legalForm}</p>
+                            <p className="text-xs text-muted-foreground">{LEGAL_FORM_LABELS[soc.legalForm] ?? soc.legalForm}</p>
                           </div>
                           {isActiveSoc && <Check className="h-3 w-3 text-primary shrink-0" />}
                         </button>

@@ -25,7 +25,7 @@ export function AiBadge({ status, id }: { status: string | null | undefined; id?
 
   if (localStatus === "pending") {
     return (
-      <span className="flex items-center gap-1 text-muted-foreground text-[10px]">
+      <span className="flex items-center gap-1 text-muted-foreground text-xs">
         <Loader2 className={`h-3 w-3 ${retrying ? "animate-spin" : ""}`} />
         {retrying ? "Analyse…" : "Analyse…"}
         {id && !retrying && (
@@ -43,7 +43,7 @@ export function AiBadge({ status, id }: { status: string | null | undefined; id?
   }
   if (localStatus === "done") {
     return (
-      <span className="flex items-center gap-0.5 text-highlight text-[10px] font-medium" title="Analysé par IA">
+      <span className="flex items-center gap-0.5 text-highlight text-xs font-medium" title="Analysé par IA">
         <Sparkles className="h-3 w-3" />IA
       </span>
     );
@@ -53,7 +53,7 @@ export function AiBadge({ status, id }: { status: string | null | undefined; id?
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); void retry(); }}
-        className="flex items-center gap-0.5 text-muted-foreground/60 text-[10px] hover:text-foreground"
+        className="flex items-center gap-0.5 text-muted-foreground/60 text-xs hover:text-foreground"
         title="Analyse échouée — cliquer pour réessayer"
       >
         <AlertCircle className="h-3 w-3" />Échec

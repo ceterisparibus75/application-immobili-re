@@ -192,11 +192,11 @@ export default async function PortalDashboardPage() {
                       </p>
                       <div className="grid grid-cols-2 gap-3 mt-3">
                         <div>
-                          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Loyer mensuel</p>
+                          <p className="text-xs text-muted-foreground uppercase tracking-wider">Loyer mensuel</p>
                           <p className="text-sm font-semibold tabular-nums">{formatCurrency(lease.currentRentHT)} HT</p>
                         </div>
                         <div>
-                          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Début du bail</p>
+                          <p className="text-xs text-muted-foreground uppercase tracking-wider">Début du bail</p>
                           <p className="text-sm font-medium">{formatDate(lease.startDate)}</p>
                         </div>
                       </div>

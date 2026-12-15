@@ -140,7 +140,7 @@ function OnboardingRow({ step }: { step: OnboardingStep }) {
               {step.title}
             </p>
             {step.optional && (
-              <Badge variant="outline" className="text-[10px]">
+              <Badge variant="outline" className="text-xs">
                 Optionnel
               </Badge>
             )}

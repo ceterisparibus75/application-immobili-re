@@ -476,7 +476,7 @@ function CreateScheduleDialog({
                 Ajouter
               </Button>
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Entrez une ou plusieurs adresses séparées par ; ou , puis appuyez sur Entrée
             </p>
             {recipients.length > 0 && (

@@ -375,7 +375,7 @@ export default function NouveauDecompteGestionPage() {
                         <div className="flex items-center gap-2">
                           <span className="font-medium text-sm">{tenantName}</span>
                           {lease.leaseNumber && (
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="text-xs">
                               Bail {lease.leaseNumber}
                             </Badge>
                           )}
@@ -586,7 +586,7 @@ export default function NouveauDecompteGestionPage() {
                 <div className="flex-1 grid grid-cols-12 gap-2">
                   {selectedLeaseIds.length > 1 && (
                     <div className="col-span-3">
-                      <Label className="text-[11px]">Bail</Label>
+                      <Label className="text-xs">Bail</Label>
                       <Select
                         value={line.leaseId ?? ""}
                         onValueChange={(v) => updateLine(line.key, "leaseId", v || undefined)}
@@ -609,7 +609,7 @@ export default function NouveauDecompteGestionPage() {
                     </div>
                   )}
                   <div className={selectedLeaseIds.length > 1 ? "col-span-2" : "col-span-3"}>
-                    <Label className="text-[11px]">Type</Label>
+                    <Label className="text-xs">Type</Label>
                     <Select
                       value={line.lineType}
                       onValueChange={(v) => updateLine(line.key, "lineType", v)}
@@ -625,7 +625,7 @@ export default function NouveauDecompteGestionPage() {
                     </Select>
                   </div>
                   <div className={selectedLeaseIds.length > 1 ? "col-span-5" : "col-span-6"}>
-                    <Label className="text-[11px]">Libellé</Label>
+                    <Label className="text-xs">Libellé</Label>
                     <Input
                       className="h-8 text-xs"
                       value={line.label}
@@ -634,7 +634,7 @@ export default function NouveauDecompteGestionPage() {
                     />
                   </div>
                   <div className="col-span-2">
-                    <Label className="text-[11px]">Montant</Label>
+                    <Label className="text-xs">Montant</Label>
                     <Input
                       className="h-8 text-xs text-right"
                       type="number"

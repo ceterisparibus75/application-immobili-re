@@ -60,7 +60,7 @@ export function ValuationList({
       <div className="bg-card rounded-xl shadow-brand py-12 text-center">
         <BarChart3 className="mx-auto h-12 w-12 text-[#94A3B8]/40" />
         <p className="mt-4 text-sm text-[var(--color-brand-deep)]">Aucun avis de valeur pour cet immeuble.</p>
-        <p className="text-[10px] text-muted-foreground">Cliquez sur &quot;Nouvel avis de valeur&quot; pour commencer.</p>
+        <p className="text-xs text-muted-foreground">Cliquez sur &quot;Nouvel avis de valeur&quot; pour commencer.</p>
       </div>
     );
   }
@@ -79,7 +79,7 @@ export function ValuationList({
                     </p>
                     <Badge
                       variant="outline"
-                      className={`text-[10px] font-medium ${
+                      className={`text-xs font-medium ${
                         v.status === "COMPLETED"
                           ? "border-success text-success bg-success-soft"
                           : v.status === "IN_PROGRESS"

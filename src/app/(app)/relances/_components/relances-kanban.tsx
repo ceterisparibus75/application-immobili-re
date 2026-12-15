@@ -74,7 +74,7 @@ export function RelancesKanban({ overdueInvoices }: { overdueInvoices: OverdueIn
                 {col.label}
               </span>
               <span
-                className="text-[11px] font-bold px-1.5 py-0.5 rounded-full"
+                className="text-xs font-bold px-1.5 py-0.5 rounded-full"
                 style={{ background: col.color, color: col.fg }}
               >
                 {col.invoices.length}
@@ -101,7 +101,7 @@ export function RelancesKanban({ overdueInvoices }: { overdueInvoices: OverdueIn
                         <p className="text-sm font-medium truncate">{inv.tenantName}</p>
                         <Badge
                           variant="outline"
-                          className="text-[10px] shrink-0 font-semibold"
+                          className="text-xs shrink-0 font-semibold"
                           style={{ color: col.color, borderColor: col.color }}
                         >
                           J+{days}
@@ -114,7 +114,7 @@ export function RelancesKanban({ overdueInvoices }: { overdueInvoices: OverdueIn
                         {fmt(remaining)}
                       </p>
                       {inv.paid > 0 && (
-                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                        <p className="text-xs text-muted-foreground tabular-nums">
                           Payé : {fmt(inv.paid)} / {fmt(inv.totalTTC)}
                         </p>
                       )}

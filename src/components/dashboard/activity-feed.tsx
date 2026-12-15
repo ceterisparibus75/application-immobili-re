@@ -125,7 +125,7 @@ export function ActivityFeed() {
                   {activity.entityLabel || `${activity.entity} ${activity.entityId.slice(0, 8)}…`}
                 </span>
               </p>
-              <p className="text-[10px] text-muted-foreground/60 mt-0.5">
+              <p className="text-xs text-muted-foreground/60 mt-0.5">
                 {formatDistanceToNow(new Date(activity.createdAt), { addSuffix: true, locale: fr })}
               </p>
             </div>

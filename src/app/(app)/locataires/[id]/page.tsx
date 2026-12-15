@@ -255,7 +255,7 @@ export default async function LocataireDetailPage({
           }`}>
             {balance > 0 ? "+" : ""}{fmtCurrency(balance)} €
           </p>
-          <p className="text-[10px] text-muted-foreground mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             {balance > 0 ? "Le locataire doit cette somme" : balance < 0 ? "Trop-perçu / crédit" : "Compte soldé"}
           </p>
         </div>
@@ -269,7 +269,7 @@ export default async function LocataireDetailPage({
           <p className="text-2xl font-bold tabular-nums">
             {activeLease ? `${fmtCurrency(leaseRent(activeLease))} €` : "—"}
           </p>
-          <p className="text-[10px] text-muted-foreground mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             {activeLease ? "HT / mois" : "Aucun bail actif"}
           </p>
         </div>
@@ -283,7 +283,7 @@ export default async function LocataireDetailPage({
           <p className="text-2xl font-bold tabular-nums">
             {fmtCurrency(totalFacture)} €
           </p>
-          <p className="text-[10px] text-muted-foreground mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             dont {fmtCurrency(totalPaye)} € réglés
           </p>
         </div>
@@ -301,7 +301,7 @@ export default async function LocataireDetailPage({
           <p className={`text-2xl font-bold tabular-nums ${unpaidCount > 0 ? "text-warning" : ""}`}>
             {unpaidCount}
           </p>
-          <p className="text-[10px] text-muted-foreground mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             {unpaidCount > 0 ? "non soldées" : "Tout est réglé"}
           </p>
         </div>

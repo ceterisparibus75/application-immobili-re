@@ -55,18 +55,18 @@ function SwotQuadrant({
 }) {
   return (
     <div className={`rounded-lg p-3 ${bgClass}`}>
-      <p className={`text-[11px] font-semibold uppercase tracking-wide mb-1.5 ${textClass}`}>{title}</p>
+      <p className={`text-xs font-semibold uppercase tracking-wide mb-1.5 ${textClass}`}>{title}</p>
       {items.length > 0 ? (
         <ul className="space-y-0.5">
           {items.slice(0, 4).map((item, i) => (
-            <li key={i} className={`text-[11px] ${textClass} opacity-80`}>- {item}</li>
+            <li key={i} className={`text-xs ${textClass} opacity-80`}>- {item}</li>
           ))}
           {items.length > 4 && (
-            <li className={`text-[10px] ${textClass} opacity-60`}>+ {items.length - 4} autre(s)</li>
+            <li className={`text-xs ${textClass} opacity-60`}>+ {items.length - 4} autre(s)</li>
           )}
         </ul>
       ) : (
-        <p className={`text-[10px] ${textClass} opacity-50`}>Aucun</p>
+        <p className={`text-xs ${textClass} opacity-50`}>Aucun</p>
       )}
     </div>
   );

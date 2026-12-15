@@ -227,7 +227,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                           {hasExact && (
                             <Sparkles className="inline-block h-3 w-3 ml-1.5" />
                           )}
-                          <span className="ml-1.5 text-[10px] opacity-70">
+                          <span className="ml-1.5 text-xs opacity-70">
                             ({g.invoices.length})
                           </span>
                         </button>
@@ -270,7 +270,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                             <div className="flex-1 min-w-0">
                               <p className="font-medium">
                                 {inv.invoiceNumber ?? "(brouillon)"}
-                                <Badge variant="outline" className="ml-2 text-[10px]">
+                                <Badge variant="outline" className="ml-2 text-xs">
                                   {inv.invoiceType}
                                 </Badge>
                               </p>

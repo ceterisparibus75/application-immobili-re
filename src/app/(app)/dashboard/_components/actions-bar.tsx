@@ -79,7 +79,7 @@ export function ActionsBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-[0.09em]">
+      <span className="text-xs font-semibold text-muted-foreground uppercase tracking-[0.09em]">
         Actions
       </span>
       {actions.map((action, i) => (

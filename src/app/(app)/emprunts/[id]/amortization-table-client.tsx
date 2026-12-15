@@ -271,7 +271,7 @@ export function AmortizationTableClient({
                       )}
                     </Button>
                     {isLinePartiallyPointed && (
-                      <Badge variant="warning" className="ml-1 h-4 px-1 text-[10px]">
+                      <Badge variant="warning" className="ml-1 h-5 px-1 text-xs">
                         partiel
                       </Badge>
                     )}

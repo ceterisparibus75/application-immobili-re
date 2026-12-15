@@ -72,20 +72,20 @@ export function ExpertReportUploader({
             <form ref={formRef} action={handleSubmit} className="space-y-4">
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Nom de l&apos;expert *</Label>
+                  <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nom de l&apos;expert *</Label>
                   <Input name="expertName" required placeholder="Cabinet Dupont" />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Date du rapport *</Label>
+                  <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Date du rapport *</Label>
                   <Input name="reportDate" type="date" required />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Référence</Label>
+                  <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Référence</Label>
                   <Input name="reportReference" placeholder="REF-2024-001" />
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Fichier PDF *</Label>
+                <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Fichier PDF *</Label>
                 <Input name="file" type="file" accept=".pdf" required />
               </div>
               <div className="flex justify-end gap-2">
@@ -132,7 +132,7 @@ export function ExpertReportUploader({
                   <p className="text-lg font-semibold tabular-nums text-[var(--color-brand-deep)]">{formatCurrency(report.estimatedValue)}</p>
                 )}
                 {report.methodology && (
-                  <p className="text-[10px] text-muted-foreground">{report.methodology}</p>
+                  <p className="text-xs text-muted-foreground">{report.methodology}</p>
                 )}
               </div>
             </div>

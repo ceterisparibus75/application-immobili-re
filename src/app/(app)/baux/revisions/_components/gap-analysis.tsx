@@ -12,7 +12,7 @@ function ArrearsCell({ arrears }: { arrears: IndexationRow["arrears"] }) {
   if (!arrears) return <span className="text-muted-foreground">—</span>;
   if (!arrears.applicable) {
     return (
-      <span className="text-[11px] text-muted-foreground" title={arrears.reason ?? undefined}>
+      <span className="text-xs text-muted-foreground" title={arrears.reason ?? undefined}>
         n/c
       </span>
     );
@@ -22,7 +22,7 @@ function ArrearsCell({ arrears }: { arrears: IndexationRow["arrears"] }) {
     <span title={arrears.partial ? "Total partiel : une échéance n'a pas pu être calculée" : undefined}>
       {formatCurrency(arrears.totalUnderBilledHT)}
       {arrears.partial && "*"}
-      <span className="block text-[11px] text-muted-foreground">
+      <span className="block text-xs text-muted-foreground">
         {arrears.underBilledCount} appel{arrears.underBilledCount > 1 ? "s" : ""}
       </span>
     </span>
@@ -118,7 +118,7 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                       <td className="py-2.5 text-right tabular-nums font-medium">{formatCurrency(r.gap.theoreticalRentHT ?? 0)}</td>
                       <td className="py-2.5 text-right tabular-nums">
                         +{formatCurrency(r.gap.gapAnnualHT ?? 0)}
-                        {r.gap.gapPct !== null && <p className="text-[11px] text-muted-foreground">{r.gap.gapPct.toFixed(1)} %</p>}
+                        {r.gap.gapPct !== null && <p className="text-xs text-muted-foreground">{r.gap.gapPct.toFixed(1)} %</p>}
                       </td>
                       <td className="py-2.5 text-right tabular-nums text-warning">
                         {r.gap.recoverableAnnualHT > 0 ? formatCurrency(r.gap.recoverableAnnualHT) : "—"}
@@ -129,7 +129,7 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                       <td className="py-2.5 text-right tabular-nums">
                         <ArrearsCell arrears={r.arrears} />
                       </td>
-                      <td className="hidden py-2.5 pl-3 text-[11px] text-muted-foreground lg:table-cell">
+                      <td className="hidden py-2.5 pl-3 text-xs text-muted-foreground lg:table-cell">
                         {r.gap.referenceLabel}
                         {r.gap.rebasedOn && <p>Depuis : {r.gap.rebasedOn}</p>}
                       </td>
@@ -161,7 +161,7 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
                       Rappels non facturés (info) : {formatCurrency(r.arrears?.totalUnderBilledHT ?? 0)}
                     </p>
                   )}
-                  {r.gap.referenceLabel && <p className="text-[11px] text-muted-foreground">{r.gap.referenceLabel}</p>}
+                  {r.gap.referenceLabel && <p className="text-xs text-muted-foreground">{r.gap.referenceLabel}</p>}
                 </li>
               ))}
             </ul>
@@ -216,7 +216,7 @@ export function GapAnalysisCard({ rows }: { rows: IndexationRow[] }) {
             )}
           </div>
         )}
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           Récupérable : rattrapage possible par une révision (échelle mobile et clauses contractuelles : écart complet ;
           habitation loi 1989 : variation de la dernière échéance non encore réclamée). Perdu : années non réclamées en
           habitation (art. 17-1, pas de rattrapage), y compris les révisions rejetées ou abandonnées, et loyers gelés (DPE F/G).

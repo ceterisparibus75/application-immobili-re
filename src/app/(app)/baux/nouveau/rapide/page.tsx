@@ -479,7 +479,7 @@ export default function BailRapidePage() {
                         />
                         <span className="truncate">{lotLabel(lot)}</span>
                         {checked && selectedLotIds[0] === lot.id && (
-                          <Badge variant="outline" className="ml-auto shrink-0 text-[10px]">
+                          <Badge variant="outline" className="ml-auto shrink-0 text-xs">
                             Principal
                           </Badge>
                         )}

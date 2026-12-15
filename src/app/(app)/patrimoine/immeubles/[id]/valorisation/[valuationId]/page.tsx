@@ -48,7 +48,7 @@ export default async function ValuationDetailPage({
             </h1>
             <Badge
               variant="outline"
-              className={`text-[10px] font-medium ${
+              className={`text-xs font-medium ${
                 valuation.status === "COMPLETED"
                   ? "border-success text-success bg-success-soft"
                   : valuation.status === "IN_PROGRESS"

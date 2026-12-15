@@ -153,10 +153,10 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate text-foreground">{tx.label}</p>
                   <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {new Date(tx.transactionDate).toLocaleDateString("fr-FR")}
                     </span>
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       · {tx.bankAccountName}
                     </span>
                   </div>
@@ -182,7 +182,7 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
-                        <SelectLabel className="text-[10px]">Courant</SelectLabel>
+                        <SelectLabel className="text-xs">Courant</SelectLabel>
                         {categories.filter((cat) => (cat as { recurring?: boolean }).recurring !== false).map((cat) => (
                           <SelectItem key={cat.id} value={cat.id}>
                             <div className="flex items-center gap-2">
@@ -194,7 +194,7 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                       </SelectGroup>
                       {categories.some((cat) => (cat as { recurring?: boolean }).recurring === false) && (
                         <SelectGroup>
-                          <SelectLabel className="text-[10px]">Exceptionnel</SelectLabel>
+                          <SelectLabel className="text-xs">Exceptionnel</SelectLabel>
                           {categories.filter((cat) => (cat as { recurring?: boolean }).recurring === false).map((cat) => (
                             <SelectItem key={cat.id} value={cat.id}>
                               <div className="flex items-center gap-2">
@@ -207,7 +207,7 @@ export function CategorizeSection({ societyId, onDone }: { societyId: string; on
                       )}
                       <SelectSeparator />
                       <SelectGroup>
-                        <SelectLabel className="text-[10px]">Neutre / Financement</SelectLabel>
+                        <SelectLabel className="text-xs">Neutre / Financement</SelectLabel>
                         {NEUTRAL_CATEGORIES.map((cat) => (
                           <SelectItem key={cat.id} value={cat.id}>
                             <div className="flex items-center gap-2">

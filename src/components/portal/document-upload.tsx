@@ -163,7 +163,7 @@ export function DocumentUpload({
                   {result.tags && result.tags.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-1">
                       {result.tags.map((tag) => (
-                        <span key={tag} className="text-[10px] bg-highlight-soft text-highlight px-2 py-0.5 rounded-full font-medium">
+                        <span key={tag} className="text-xs bg-highlight-soft text-highlight px-2 py-0.5 rounded-full font-medium">
                           {tag}
                         </span>
                       ))}
@@ -232,7 +232,7 @@ export function DocumentUpload({
             <p className="text-sm font-medium">{label}</p>
             <p className="text-xs text-muted-foreground mt-1">{description}</p>
             {enableAI && (
-              <div className="flex items-center justify-center gap-1.5 mt-3 text-[10px] text-highlight font-medium">
+              <div className="flex items-center justify-center gap-1.5 mt-3 text-xs text-highlight font-medium">
                 <Sparkles className="h-3 w-3" />
                 Analyse automatique par IA
               </div>

@@ -99,7 +99,7 @@ export default async function DashboardPage() {
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Capital initial emprunté</p>
                 <p className="text-lg font-semibold tabular-nums text-[var(--color-brand-deep)]">{fmt(kpis.initialLoanCapital)}</p>
-                <p className="text-[10px] text-muted-foreground mt-0.5">Total des emprunts en cours</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Total des emprunts en cours</p>
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Capital restant dû</p>
@@ -112,12 +112,12 @@ export default async function DashboardPage() {
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Capital amorti — mois</p>
                 <p className="text-lg font-semibold tabular-nums text-success">{fmt(kpis.principalAmortizedMonth)}</p>
-                <p className="text-[10px] text-muted-foreground mt-0.5">Échéances passées ce mois-ci</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Échéances passées ce mois-ci</p>
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">Capital amorti — YTD</p>
                 <p className="text-lg font-semibold tabular-nums text-success">{fmt(kpis.principalAmortizedYTD)}</p>
-                <p className="text-[10px] text-muted-foreground mt-0.5">Depuis le 1<sup>er</sup> janvier</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Depuis le 1<sup>er</sup> janvier</p>
               </div>
               <div className="bg-card p-4">
                 <p className="text-xs text-muted-foreground mb-1">LTV</p>

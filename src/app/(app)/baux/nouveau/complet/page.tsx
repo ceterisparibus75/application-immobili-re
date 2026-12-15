@@ -643,7 +643,7 @@ export default function BailCompletPage() {
                   : "bg-muted text-muted-foreground"
             )}
           >
-            {s < step ? <CheckCircle2 className="h-3.5 w-3.5" /> : <span className="h-3.5 w-3.5 flex items-center justify-center text-[10px] font-bold">{s}</span>}
+            {s < step ? <CheckCircle2 className="h-4 w-4" /> : <span className="h-4 w-4 flex items-center justify-center text-xs font-bold">{s}</span>}
             <span className="hidden sm:inline">{STEP_LABELS[s]}</span>
           </button>
         ))}

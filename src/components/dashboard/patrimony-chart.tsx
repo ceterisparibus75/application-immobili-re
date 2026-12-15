@@ -55,7 +55,7 @@ export function PatrimonyChart({ data }: { data: PatrimonyPoint[] }) {
         return (
           <g key={tick}>
             <line x1={CHART.left} x2={CHART.width - CHART.right} y1={y} y2={y} stroke="var(--color-border)" strokeDasharray="3 3" />
-            <text x={CHART.left - 8} y={y + 4} textAnchor="end" fill="currentColor" className="text-muted-foreground text-[11px]">
+            <text x={CHART.left - 8} y={y + 4} textAnchor="end" fill="currentColor" className="text-muted-foreground text-xs">
               {formatValue(tick)}
             </text>
           </g>
@@ -67,7 +67,7 @@ export function PatrimonyChart({ data }: { data: PatrimonyPoint[] }) {
         <g key={point.date}>
           <title>{`${point.date}: ${formatValue(point.value)}`}</title>
           <circle cx={point.x} cy={point.y} r="3" fill="var(--color-chart-1)" />
-          <text x={point.x} y={CHART.height - 10} textAnchor="middle" fill="currentColor" className="text-muted-foreground text-[11px]">
+          <text x={point.x} y={CHART.height - 10} textAnchor="middle" fill="currentColor" className="text-muted-foreground text-xs">
             {point.date}
           </text>
         </g>

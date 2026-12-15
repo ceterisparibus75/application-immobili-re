@@ -71,13 +71,13 @@ export function LeaseTimelineBar({
       {/* Label + statut */}
       <div className="flex items-center justify-between mb-3">
         <p
-          className="text-[11px] font-semibold uppercase tracking-[0.09em]"
+          className="text-xs font-semibold uppercase tracking-[0.09em]"
           style={{ color: "var(--color-brand-blue)" }}
         >
           Progression du bail
         </p>
         <span
-          className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+          className="text-xs font-semibold px-2 py-0.5 rounded-full"
           style={
             isExpired
               ? {
@@ -163,14 +163,14 @@ export function LeaseTimelineBar({
       {/* Dates + légende */}
       <div className="flex items-end justify-between mt-1">
         <div className="text-left">
-          <p className="text-[10px] text-muted-foreground">Début</p>
-          <p className="text-[11px] font-medium tabular-nums text-[var(--color-brand-deep)]">
+          <p className="text-xs text-muted-foreground">Début</p>
+          <p className="text-xs font-medium tabular-nums text-[var(--color-brand-deep)]">
             {fmtDate(startDate)}
           </p>
         </div>
 
         {/* Légende marqueurs */}
-        <div className="flex items-center gap-3 text-[10px] text-muted-foreground">
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
           {revisionPcts.length > 0 && (
             <span className="flex items-center gap-1">
               <span
@@ -201,8 +201,8 @@ export function LeaseTimelineBar({
         </div>
 
         <div className="text-right">
-          <p className="text-[10px] text-muted-foreground">Fin</p>
-          <p className="text-[11px] font-medium tabular-nums text-[var(--color-brand-deep)]">
+          <p className="text-xs text-muted-foreground">Fin</p>
+          <p className="text-xs font-medium tabular-nums text-[var(--color-brand-deep)]">
             {fmtDate(endDate)}
           </p>
         </div>

@@ -93,7 +93,7 @@ export function AlertsPanel({ alerts }: AlertsPanelProps) {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium leading-tight">{alert.title}</p>
-                      <Badge variant={config.badgeVariant} className="text-[10px] px-1.5 py-0 shrink-0">
+                      <Badge variant={config.badgeVariant} className="text-xs px-1.5 py-0 shrink-0">
                         {alert.category}
                       </Badge>
                     </div>

@@ -67,11 +67,11 @@ export default async function ApiDocsPage() {
             </p>
             <div className="space-y-2 text-xs">
               <div className="flex items-center gap-2">
-                <Badge variant="outline" className="text-[10px]">Bearer</Badge>
+                <Badge variant="outline" className="text-xs">Bearer</Badge>
                 <span>Token JWT via <code className="bg-muted px-1 rounded">Authorization</code></span>
               </div>
               <div className="flex items-center gap-2">
-                <Badge variant="outline" className="text-[10px]">API Key</Badge>
+                <Badge variant="outline" className="text-xs">API Key</Badge>
                 <span>Clé via header <code className="bg-muted px-1 rounded">X-API-Key</code></span>
               </div>
             </div>
@@ -86,7 +86,7 @@ export default async function ApiDocsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="bg-muted/50 rounded-lg p-3 font-mono text-[11px] leading-relaxed">
+            <div className="bg-muted/50 rounded-lg p-3 font-mono text-xs leading-relaxed">
               <div className="text-muted-foreground">{"{"}</div>
               <div className="ml-2">&quot;data&quot;: [...],</div>
               <div className="ml-2">&quot;meta&quot;: {"{"}</div>
@@ -158,12 +158,12 @@ export default async function ApiDocsPage() {
           <div className="space-y-1">
             {ENDPOINTS.map((ep) => (
               <div key={`${ep.method}-${ep.path}`} className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-accent/50 transition-colors">
-                <Badge className={`${METHOD_COLORS[ep.method]} text-[10px] font-mono w-12 justify-center`}>
+                <Badge className={`${METHOD_COLORS[ep.method]} text-xs font-mono w-12 justify-center`}>
                   {ep.method}
                 </Badge>
                 <code className="text-sm font-mono flex-1">{ep.path}</code>
                 <span className="text-xs text-muted-foreground hidden sm:inline">{ep.description}</span>
-                <Badge variant="outline" className="text-[9px]">{ep.tag}</Badge>
+                <Badge variant="outline" className="text-xs">{ep.tag}</Badge>
               </div>
             ))}
           </div>

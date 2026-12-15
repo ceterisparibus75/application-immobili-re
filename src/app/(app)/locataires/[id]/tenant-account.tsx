@@ -774,7 +774,7 @@ export function TenantAccount({
                               {formatCurrency(amount)} €
                             </TableCell>
                             <TableCell>
-                              <Badge variant={STATUS_VARIANTS[invoice.status] ?? "default"} className="text-[10px]">
+                              <Badge variant={STATUS_VARIANTS[invoice.status] ?? "default"} className="text-xs">
                                 {STATUS_LABELS[invoice.status] ?? invoice.status}
                               </Badge>
                             </TableCell>
@@ -1074,7 +1074,7 @@ export function TenantAccount({
                         {m.kind === "adjustment" && (
                           <Badge
                             variant="outline"
-                            className="text-[10px] shrink-0 border-warning-border bg-warning-soft text-warning"
+                            className="text-xs shrink-0 border-warning-border bg-warning-soft text-warning"
                           >
                             Reprise
                           </Badge>
@@ -1082,7 +1082,7 @@ export function TenantAccount({
                         {m.kind === "overpayment" && (
                           <Badge
                             variant="outline"
-                            className="text-[10px] shrink-0 border-info-border bg-info-soft text-info"
+                            className="text-xs shrink-0 border-info-border bg-info-soft text-info"
                           >
                             Surplus
                           </Badge>
@@ -1091,13 +1091,13 @@ export function TenantAccount({
                         {m.invoiceNumber && (
                           <a
                             href={`/facturation/${m.invoiceId}`}
-                            className="text-[10px] text-muted-foreground hover:underline shrink-0"
+                            className="text-xs text-muted-foreground hover:underline shrink-0"
                           >
                             {m.invoiceNumber}
                           </a>
                         )}
                         {m.status && (
-                          <Badge variant={STATUS_VARIANTS[m.status] ?? "default"} className="text-[10px] shrink-0">
+                          <Badge variant={STATUS_VARIANTS[m.status] ?? "default"} className="text-xs shrink-0">
                             {STATUS_LABELS[m.status] ?? m.status}
                           </Badge>
                         )}

@@ -334,7 +334,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
             </p>
             <p className="text-2xl font-semibold tabular-nums text-success">{okSent}</p>
             {sentNoProof > 0 && (
-              <p className="text-[10px] text-muted-foreground mt-0.5">
+              <p className="text-xs text-muted-foreground mt-0.5">
                 dont {sentNoProof} sans preuve Resend
               </p>
             )}
@@ -405,7 +405,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                         <p className="text-xs text-muted-foreground leading-tight">
                           {r.societyName} · {r.lotLabel}
                         </p>
-                        <p className="text-[11px] text-muted-foreground leading-tight">
+                        <p className="text-xs text-muted-foreground leading-tight">
                           {r.tenantBillingEmail ?? r.tenantEmail ?? <span className="text-danger font-medium">aucun email</span>}
                         </p>
                       </td>
@@ -419,7 +419,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                             >
                               {r.invoice.invoiceNumber ?? "Brouillon"}
                             </Link>
-                            <p className="text-[10px] text-muted-foreground">{formatCurrency(r.invoice.totalTTC)} TTC</p>
+                            <p className="text-xs text-muted-foreground">{formatCurrency(r.invoice.totalTTC)} TTC</p>
                           </div>
                         ) : (
                           <span className="text-xs text-danger font-medium">Aucune</span>
@@ -429,7 +429,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                         {r.invoice ? (
                           <Badge
                             variant="outline"
-                            className={`text-[10px] ${
+                            className={`text-xs ${
                               r.invoice.status === "PAYEE"
                                 ? "bg-success-soft text-success border-success-border"
                                 : r.invoice.status === "BROUILLON"
@@ -449,7 +449,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                         {r.invoice?.sentAt ? (
                           <div className="text-xs">
                             <p>{formatDate(r.invoice.sentAt)}</p>
-                            <p className="text-[11px] text-muted-foreground">{r.invoice.sentBy ?? "—"}</p>
+                            <p className="text-xs text-muted-foreground">{r.invoice.sentBy ?? "—"}</p>
                           </div>
                         ) : (
                           <span className="text-xs text-danger font-medium">Jamais envoyée</span>
@@ -461,7 +461,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                         ) : (
                           <div className="space-y-0.5">
                             {r.proofs.map((p, i) => (
-                              <div key={i} className="flex items-center gap-1 text-[11px]">
+                              <div key={i} className="flex items-center gap-1 text-xs">
                                 {p.status === "DELIVERED" ? (
                                   <CheckCircle2 className="h-3 w-3 text-success" />
                                 ) : p.status === "BOUNCED" || p.status === "COMPLAINED" ? (
@@ -482,7 +482,7 @@ export default async function DiagnosticFacturationPage(props: { searchParams: S
                       </td>
                       <td className="py-3 text-center">
                         {r.reminders > 0 ? (
-                          <Badge variant="outline" className="text-[10px]">
+                          <Badge variant="outline" className="text-xs">
                             {r.reminders}
                           </Badge>
                         ) : (

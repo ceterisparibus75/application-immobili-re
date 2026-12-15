@@ -92,7 +92,7 @@ function CopyableValue({ value }: { value: string }) {
       className="group inline-flex max-w-full items-center gap-1.5 rounded border border-transparent px-1 py-0.5 text-left hover:border-border hover:bg-muted/50"
       title="Copier"
     >
-      <code className="truncate font-mono text-[11px] text-foreground">{value}</code>
+      <code className="truncate font-mono text-xs text-foreground">{value}</code>
       {copied ? (
         <Check className="h-3 w-3 shrink-0 text-success" />
       ) : (
@@ -284,10 +284,10 @@ export function SenderDomainCard({ societyId, initial }: Props) {
                   {overview.records.map((rec, i) => (
                     <tr key={`${rec.record}-${rec.name}-${i}`}>
                       <td className="px-3 py-2 whitespace-nowrap">
-                        <Badge variant="outline" className="font-mono text-[10px]">
+                        <Badge variant="outline" className="font-mono text-xs">
                           {rec.type}
                         </Badge>
-                        <span className="ml-1 text-muted-foreground text-[10px]">{rec.record}</span>
+                        <span className="ml-1 text-muted-foreground text-xs">{rec.record}</span>
                       </td>
                       <td className="px-3 py-2">
                         <CopyableValue value={rec.name} />
@@ -303,12 +303,12 @@ export function SenderDomainCard({ societyId, initial }: Props) {
                       </td>
                       <td className="px-3 py-2">
                         {rec.status === "verified" ? (
-                          <Badge variant="default" className="text-[10px] gap-1">
+                          <Badge variant="default" className="text-xs gap-1">
                             <CheckCircle2 className="h-3 w-3" />
                             OK
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-[10px]">
+                          <Badge variant="secondary" className="text-xs">
                             {rec.status ?? "En attente"}
                           </Badge>
                         )}

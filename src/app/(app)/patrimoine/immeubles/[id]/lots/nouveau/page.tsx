@@ -242,7 +242,7 @@ export default function NouveauLotPage() {
                 name="fiscalRegime"
                 options={[{ value: "", label: "Hérité de la société" }, ...FISCAL_REGIMES]}
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Si different du regime de la societe (ex: un lot en LMNP et un autre en location nue).
               </p>
             </div>

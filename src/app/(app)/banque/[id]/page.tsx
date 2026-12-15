@@ -84,13 +84,13 @@ export default async function BankAccountDetailPage({
               <h1 className="text-2xl font-semibold tracking-tight text-foreground">
                 {account.accountName}
               </h1>
-              <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+              <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${
                 account.isActive ? "bg-success-soft text-success" : "bg-muted text-muted-foreground"
               }`}>
                 {account.isActive ? "Actif" : "Inactif"}
               </span>
               {account.connection && (
-                <span className="inline-flex text-[10px] font-medium px-2 py-0.5 rounded-full bg-[var(--color-brand-light)] text-[var(--color-brand-blue)]">
+                <span className="inline-flex text-xs font-medium px-2 py-0.5 rounded-full bg-[var(--color-brand-light)] text-[var(--color-brand-blue)]">
                   {account.qontoAccountId ? "Qonto" : "Open Banking"} · {account.connection.institutionName}
                 </span>
               )}
@@ -153,7 +153,7 @@ export default async function BankAccountDetailPage({
               <GitMerge className="h-4 w-4" />
               Rapprochement
               {account.unreconciledCount > 0 && (
-                <span className="ml-1 inline-flex text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-warning-soft text-warning">
+                <span className="ml-1 inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full bg-warning-soft text-warning">
                   {account.unreconciledCount}
                 </span>
               )}
@@ -278,7 +278,7 @@ export default async function BankAccountDetailPage({
                                   </span>
                                 )}
                                 {transaction.category && (
-                                  <span className="inline-flex text-[10px] font-medium px-1.5 py-0.5 rounded bg-accent text-accent-foreground">
+                                  <span className="inline-flex text-xs font-medium px-1.5 py-0.5 rounded bg-accent text-accent-foreground">
                                     {transaction.category}
                                   </span>
                                 )}

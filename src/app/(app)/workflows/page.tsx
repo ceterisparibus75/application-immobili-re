@@ -127,7 +127,7 @@ export default async function WorkflowsPage() {
                       )}
                       {wf.name}
                     </CardTitle>
-                    <Badge variant={wf.isActive ? "success" : "outline"} className="text-[10px]">
+                    <Badge variant={wf.isActive ? "success" : "outline"} className="text-xs">
                       {wf.isActive ? "Actif" : "Inactif"}
                     </Badge>
                   </div>
@@ -159,7 +159,7 @@ export default async function WorkflowsPage() {
                       );
                     })}
                     {steps.length > 5 && (
-                      <span className="text-[10px] text-muted-foreground ml-1">+{steps.length - 5}</span>
+                      <span className="text-xs text-muted-foreground ml-1">+{steps.length - 5}</span>
                     )}
                   </div>
 
@@ -175,7 +175,7 @@ export default async function WorkflowsPage() {
                   {wf.runs.length > 0 && (
                     <div className="space-y-1">
                       {wf.runs.map((run) => (
-                        <div key={run.id} className="flex items-center gap-2 text-[10px]">
+                        <div key={run.id} className="flex items-center gap-2 text-xs">
                           {run.status === "COMPLETED" ? (
                             <CheckCircle2 className="h-3 w-3 text-success" />
                           ) : run.status === "FAILED" ? (
@@ -184,7 +184,7 @@ export default async function WorkflowsPage() {
                             <Timer className="h-3 w-3 text-warning animate-spin" />
                           )}
                           <span className="text-muted-foreground">{formatDate(run.createdAt)}</span>
-                          <Badge variant={run.status === "COMPLETED" ? "success" : run.status === "FAILED" ? "destructive" : "outline"} className="text-[8px]">
+                          <Badge variant={run.status === "COMPLETED" ? "success" : run.status === "FAILED" ? "destructive" : "outline"} className="text-xs">
                             {run.status === "COMPLETED" ? "OK" : run.status === "FAILED" ? "Erreur" : "En cours"}
                           </Badge>
                         </div>

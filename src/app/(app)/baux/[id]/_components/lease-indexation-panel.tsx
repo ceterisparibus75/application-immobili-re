@@ -195,7 +195,7 @@ export function LeaseIndexationPanel({
                 value={
                   <span>
                     {indexation.regime ? (REGIME_SHORT_LABELS[indexation.regime] ?? indexation.regime) : "—"}
-                    <span className="block text-[11px] font-normal text-muted-foreground">
+                    <span className="block text-xs font-normal text-muted-foreground">
                       {indexation.regimeIsExplicit ? "Défini sur le bail" : "Déduit du type de bail"}
                     </span>
                   </span>
@@ -255,14 +255,14 @@ export function LeaseIndexationPanel({
                 <div>
                   <p className="text-xs text-muted-foreground">Loyer en vigueur</p>
                   <p className="text-sm font-semibold">{formatCurrency(upcomingRent.inForceRentHT)} HT</p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     jusqu&apos;à la veille du {formatDate(upcomingRent.effectiveDate)}
                   </p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Loyer à venir (révision validée)</p>
                   <p className="text-sm font-semibold text-primary">{formatCurrency(upcomingRent.upcomingRentHT)} HT</p>
-                  <p className="text-[11px] text-muted-foreground">à compter du {formatDate(upcomingRent.effectiveDate)}</p>
+                  <p className="text-xs text-muted-foreground">à compter du {formatDate(upcomingRent.effectiveDate)}</p>
                 </div>
               </div>
             )}
@@ -291,7 +291,7 @@ export function LeaseIndexationPanel({
                     </div>
                   </div>
                   {pending.formula && (
-                    <p className="break-words font-mono text-[11px] text-muted-foreground">{pending.formula}</p>
+                    <p className="break-words font-mono text-xs text-muted-foreground">{pending.formula}</p>
                   )}
                   {pending.isStale && (
                     <p className="flex items-start gap-1.5 text-xs text-destructive">
@@ -325,7 +325,7 @@ export function LeaseIndexationPanel({
                     </div>
                   </div>
                   {indexation.formula && (
-                    <p className="break-words font-mono text-[11px] text-muted-foreground">{indexation.formula}</p>
+                    <p className="break-words font-mono text-xs text-muted-foreground">{indexation.formula}</p>
                   )}
                   {indexation.nextRevisionDate && (
                     <p className="text-xs text-muted-foreground">Date d&apos;effet : {formatDate(indexation.nextRevisionDate)}</p>
