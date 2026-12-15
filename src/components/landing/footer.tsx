@@ -1,7 +1,13 @@
 import Link from "next/link";
-import { Shield, Lock, Globe } from "lucide-react";
-import { APP_NAME } from "./data";
+import { Shield, Lock, Globe, Linkedin, Youtube, MapPin } from "lucide-react";
+import { APP_NAME, SOCIAL_LINKS } from "./data";
 import { SEO_LANDINGS, SEO_LANDING_SLUGS } from "@/lib/seo-landings";
+
+const SOCIALS = [
+  { ...SOCIAL_LINKS.linkedin, icon: Linkedin },
+  { ...SOCIAL_LINKS.youtube, icon: Youtube },
+  { ...SOCIAL_LINKS.google, icon: MapPin },
+];
 
 const TRUST_BADGES = [
   { icon: Shield, label: "Conforme RGPD" },
@@ -105,9 +111,24 @@ export function Footer() {
           </div>
         </div>
 
-        {/* Copyright */}
-        <div className="mt-12 pt-8 border-t flex justify-center items-center text-sm text-muted-foreground">
+        {/* Copyright et présence en ligne */}
+        <div className="mt-12 pt-8 border-t flex flex-col-reverse sm:flex-row gap-4 justify-between items-center text-sm text-muted-foreground">
           <p>&copy; {new Date().getFullYear()} MTG HOLDING — {APP_NAME}. Tous droits réservés.</p>
+          <nav aria-label="MyGestia sur les réseaux" className="flex items-center gap-2">
+            {SOCIALS.map(({ label, title, url, icon: Icon }) => (
+              <a
+                key={label}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer me"
+                aria-label={title}
+                title={title}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border/60 hover:text-foreground hover:border-foreground/40 transition-colors"
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+              </a>
+            ))}
+          </nav>
         </div>
       </div>
     </footer>
