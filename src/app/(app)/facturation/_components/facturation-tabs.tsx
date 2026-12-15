@@ -109,9 +109,9 @@ function QueueCard({
 }) {
   const toneClass =
     tone === "danger"
-      ? "border-[var(--color-status-negative)]/25 bg-[var(--color-status-negative-bg)]/40"
+      ? "border-danger-border bg-danger-soft/40"
       : tone === "warning"
-        ? "border-[var(--color-status-caution)]/25 bg-[var(--color-status-caution-bg)]/40"
+        ? "border-warning-border bg-warning-soft/40"
         : "border-border/70 bg-card";
   const content = (
     <div className="flex items-start justify-between gap-3">
@@ -288,10 +288,10 @@ export function FacturationTabs({
                 </section>
               )}
               {overdueCount > 0 && (
-                <Card className="border-[var(--color-status-negative)]/25">
+                <Card className="border-danger-border">
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2 text-base">
-                      <AlertTriangle className="h-4 w-4 text-[var(--color-status-negative)]" />
+                      <AlertTriangle className="h-4 w-4 text-danger" />
                       Retards à traiter dans le module relance
                     </CardTitle>
                   </CardHeader>
@@ -319,7 +319,7 @@ export function FacturationTabs({
           {brouillons.length === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center px-6 py-16 text-center">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-warning-soft text-warning">
                   <FileClock className="h-7 w-7" />
                 </div>
                 <h3 className="text-lg font-semibold">Aucun brouillon à valider</h3>
@@ -386,10 +386,10 @@ export function FacturationTabs({
       {/* Onglet Relances */}
       {initialTab === "relances" && (
         <div className="space-y-6 mt-6">
-          <Card className="border-[var(--color-status-negative)]/25">
+          <Card className="border-danger-border">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-[var(--color-status-negative)]" />
+                <AlertTriangle className="h-4 w-4 text-danger" />
                 Factures en retard
               </CardTitle>
             </CardHeader>

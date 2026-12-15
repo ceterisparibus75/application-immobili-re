@@ -660,7 +660,7 @@ export default function BailCompletPage() {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
-                <Building2 className="h-4 w-4 text-blue-500" /> Immeuble
+                <Building2 className="h-4 w-4 text-info" /> Immeuble
               </CardTitle>
               {buildings.length > 0 && (
                 <label className="mt-1 flex items-center gap-2 text-sm">
@@ -707,7 +707,7 @@ export default function BailCompletPage() {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
-                <Layers className="h-4 w-4 text-emerald-500" /> Lot
+                <Layers className="h-4 w-4 text-success" /> Lot
               </CardTitle>
               {existingLotsForBuilding.length > 0 && (
                 <label className="mt-1 flex items-center gap-2 text-sm">
@@ -788,7 +788,7 @@ export default function BailCompletPage() {
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
-              <Users className="h-4 w-4 text-purple-500" /> Locataire
+              <Users className="h-4 w-4 text-highlight" /> Locataire
             </CardTitle>
             {tenants.length > 0 && (
               <label className="mt-1 flex items-center gap-2 text-sm">
@@ -1124,7 +1124,7 @@ export default function BailCompletPage() {
           <CardContent className="space-y-4">
             {/* Immeuble */}
             <div className="flex items-start gap-3">
-              <Building2 className="h-4 w-4 mt-0.5 text-blue-500" />
+              <Building2 className="h-4 w-4 mt-0.5 text-info" />
               <div>
                 <p className="text-sm font-medium">Immeuble</p>
                 <p className="text-sm text-muted-foreground">
@@ -1140,7 +1140,7 @@ export default function BailCompletPage() {
 
             {/* Lot */}
             <div className="flex items-start gap-3">
-              <Layers className="h-4 w-4 mt-0.5 text-emerald-500" />
+              <Layers className="h-4 w-4 mt-0.5 text-success" />
               <div>
                 <p className="text-sm font-medium">Lot{secondaryLotIds.length > 0 ? "s" : ""}</p>
                 <p className="text-sm text-muted-foreground">
@@ -1155,7 +1155,7 @@ export default function BailCompletPage() {
 
             {/* Locataire */}
             <div className="flex items-start gap-3">
-              <Users className="h-4 w-4 mt-0.5 text-purple-500" />
+              <Users className="h-4 w-4 mt-0.5 text-highlight" />
               <div>
                 <p className="text-sm font-medium">Locataire</p>
                 <p className="text-sm text-muted-foreground">

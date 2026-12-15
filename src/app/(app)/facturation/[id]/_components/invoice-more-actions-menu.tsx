@@ -231,7 +231,7 @@ export function InvoiceMoreActionsMenu(props: InvoiceMoreActionsProps) {
           )}
           {einvoice && einvoiceState === "success" && (
             <DropdownMenuItem disabled title={flowId ? `ID de flux : ${flowId}` : undefined}>
-              <CheckCircle2 className="text-green-600" />
+              <CheckCircle2 className="text-success" />
               Transmise à la plateforme agréée
             </DropdownMenuItem>
           )}
@@ -240,7 +240,7 @@ export function InvoiceMoreActionsMenu(props: InvoiceMoreActionsProps) {
               <Send />
               <span className="flex flex-col">
                 <span>{einvoiceState === "error" ? "Réessayer la transmission" : "Transmettre à la plateforme agréée"}</span>
-                {einvoiceWarning && <span className="text-xs text-amber-700 dark:text-amber-300">{einvoiceWarning}</span>}
+                {einvoiceWarning && <span className="text-xs text-warning">{einvoiceWarning}</span>}
               </span>
             </DropdownMenuItem>
           )}

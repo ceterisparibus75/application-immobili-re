@@ -313,7 +313,7 @@ export default function ImportStatement({
     const headerOptions = file.headers.map((h) => ({ value: h, label: h }));
 
     return (
-      <Card className="border-0 shadow-brand bg-white rounded-xl">
+      <Card className="border-0 shadow-brand bg-card rounded-xl">
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <div>
@@ -417,7 +417,7 @@ export default function ImportStatement({
           </div>
 
           {/* Aperçu premières lignes */}
-          <div className="bg-gray-50/80 rounded-lg p-3">
+          <div className="bg-muted/80 rounded-lg p-3">
             <p className="text-xs font-medium text-muted-foreground mb-2">Aperçu (3 premières lignes)</p>
             <div className="space-y-1.5 text-xs">
               {file.rows.slice(0, 3).map((row, i) => (
@@ -454,7 +454,7 @@ export default function ImportStatement({
     const totalDebit = parsedRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
 
     return (
-      <Card className="border-0 shadow-brand bg-white rounded-xl">
+      <Card className="border-0 shadow-brand bg-card rounded-xl">
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <div>
@@ -483,19 +483,19 @@ export default function ImportStatement({
         <CardContent className="space-y-4">
           {/* Résumé */}
           <div className="grid grid-cols-3 gap-3">
-            <div className="bg-gray-50/80 rounded-lg p-3 text-center">
+            <div className="bg-muted/80 rounded-lg p-3 text-center">
               <p className="text-xs text-muted-foreground">Lignes</p>
               <p className="text-lg font-bold text-[var(--color-brand-deep)]">{parsedRows.length}</p>
             </div>
-            <div className="bg-[var(--color-status-positive-bg)]/50 rounded-lg p-3 text-center">
+            <div className="bg-success-soft/50 rounded-lg p-3 text-center">
               <p className="text-xs text-muted-foreground">Entrées</p>
-              <p className="text-lg font-bold text-[var(--color-status-positive)]">
+              <p className="text-lg font-bold text-success">
                 +{totalCredit.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €
               </p>
             </div>
-            <div className="bg-[var(--color-status-negative-bg)]/50 rounded-lg p-3 text-center">
+            <div className="bg-danger-soft/50 rounded-lg p-3 text-center">
               <p className="text-xs text-muted-foreground">Sorties</p>
-              <p className="text-lg font-bold text-[var(--color-status-negative)]">
+              <p className="text-lg font-bold text-danger">
                 {totalDebit.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €
               </p>
             </div>
@@ -508,17 +508,17 @@ export default function ImportStatement({
               return (
                 <div key={i} className="flex items-center gap-2 px-3 py-2 text-xs">
                   <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${
-                    isCredit ? "bg-[var(--color-status-positive-bg)]" : "bg-[var(--color-status-negative-bg)]"
+                    isCredit ? "bg-success-soft" : "bg-danger-soft"
                   }`}>
                     {isCredit
-                      ? <ArrowDownLeft className="h-2.5 w-2.5 text-[var(--color-status-positive)]" />
-                      : <ArrowUpRight className="h-2.5 w-2.5 text-[var(--color-status-negative)]" />
+                      ? <ArrowDownLeft className="h-2.5 w-2.5 text-success" />
+                      : <ArrowUpRight className="h-2.5 w-2.5 text-danger" />
                     }
                   </div>
                   <span className="text-muted-foreground w-20 shrink-0 font-mono">{row.transactionDate}</span>
                   <span className="flex-1 truncate">{row.label}</span>
                   <span className={`font-mono font-semibold shrink-0 ${
-                    isCredit ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"
+                    isCredit ? "text-success" : "text-danger"
                   }`}>
                     {isCredit ? "+" : ""}{row.amount.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
                   </span>
@@ -561,18 +561,18 @@ export default function ImportStatement({
 
   if (step === "result" && result) {
     return (
-      <Card className="border-0 shadow-brand bg-white rounded-xl">
+      <Card className="border-0 shadow-brand bg-card rounded-xl">
         <CardContent className="py-8 text-center space-y-4">
-          <CheckCircle2 className="h-10 w-10 mx-auto text-[var(--color-status-positive)]" />
+          <CheckCircle2 className="h-10 w-10 mx-auto text-success" />
           <div>
             <p className="text-lg font-semibold text-[var(--color-brand-deep)]">Import terminé</p>
             <div className="flex justify-center gap-6 mt-3 text-sm">
               <div>
-                <p className="text-2xl font-bold text-[var(--color-status-positive)]">{result.imported}</p>
+                <p className="text-2xl font-bold text-success">{result.imported}</p>
                 <p className="text-xs text-muted-foreground">importée{result.imported > 1 ? "s" : ""}</p>
               </div>
               <div>
-                <p className="text-2xl font-bold text-[var(--color-status-caution)]">{result.duplicates}</p>
+                <p className="text-2xl font-bold text-warning">{result.duplicates}</p>
                 <p className="text-xs text-muted-foreground">doublon{result.duplicates > 1 ? "s" : ""} ignoré{result.duplicates > 1 ? "s" : ""}</p>
               </div>
               {result.skipped > 0 && (

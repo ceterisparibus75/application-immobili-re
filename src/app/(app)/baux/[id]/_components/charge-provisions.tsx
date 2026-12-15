@@ -201,7 +201,7 @@ export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActi
       )}
 
       {/* Note lien facturation */}
-      <div className="flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/20 px-3 py-2 text-xs text-blue-700 dark:text-blue-400">
+      <div className="flex items-start gap-2 rounded-md border border-info-border bg-info-soft px-3 py-2 text-xs text-info">
         <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
         <span>
           Les provisions actives sont <strong>automatiquement incluses</strong> dans les appels de loyer générés depuis ce bail.{" "}

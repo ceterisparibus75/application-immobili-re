@@ -142,7 +142,7 @@ export default async function ComptesRendusPage() {
                                     className={
                                       report.balance >= 0
                                         ? "text-destructive"
-                                        : "text-[var(--color-status-positive)]"
+                                        : "text-success"
                                     }
                                   >
                                     {report.balance >= 0 ? "+" : ""}

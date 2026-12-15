@@ -116,7 +116,7 @@ export function EditDraftForm({
 
       {/* Avertissement Actualiser */}
       {hasLease && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+        <div className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning">
           <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
           <span>
             Ce brouillon est lié à un bail. Si vous cliquez sur <strong>Actualiser</strong> depuis la page détail, les paramètres du bail écraseront vos modifications.

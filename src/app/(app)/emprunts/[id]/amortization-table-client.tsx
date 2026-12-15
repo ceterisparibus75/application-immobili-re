@@ -183,7 +183,7 @@ export function AmortizationTableClient({
 
               if (isEditing && editState) {
                 return (
-                  <tr key={line.id} className="bg-blue-50/50">
+                  <tr key={line.id} className="bg-info-soft/50">
                     <td className="py-1.5 pr-2 tabular-nums text-muted-foreground">{line.period}</td>
                     <td className="py-1.5 pr-2 whitespace-nowrap text-muted-foreground">
                       {new Date(line.dueDate).toLocaleDateString("fr-FR", { month: "short", year: "numeric" })}
@@ -227,7 +227,7 @@ export function AmortizationTableClient({
                     </td>
                     <td className="py-1 text-center">
                       <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => saveEdit(line)} disabled={isLoading} title="Enregistrer">
-                        <Check className="h-4 w-4 text-[var(--color-status-positive)]" />
+                        <Check className="h-4 w-4 text-success" />
                       </Button>
                     </td>
                     <td className="py-1 text-center">
@@ -249,7 +249,7 @@ export function AmortizationTableClient({
                     {new Date(line.dueDate).toLocaleDateString("fr-FR", { month: "short", year: "numeric" })}
                   </td>
                   <td className="py-1.5 pr-2 text-right tabular-nums">{fmt(line.principalPayment)}</td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums text-[var(--color-status-caution)]">{fmt(line.interestPayment)}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-warning">{fmt(line.interestPayment)}</td>
                   {totalInsurance > 0 && (
                     <td className="py-1.5 pr-2 text-right tabular-nums text-muted-foreground">{fmt(line.insurancePayment)}</td>
                   )}
@@ -265,7 +265,7 @@ export function AmortizationTableClient({
                       title={isLineFullyPointed ? "Marquer comme non réglée" : "Marquer comme réglée"}
                     >
                       {isLineFullyPointed ? (
-                        <CheckCircle className="h-4 w-4 text-[var(--color-status-positive)]" />
+                        <CheckCircle className="h-4 w-4 text-success" />
                       ) : (
                         <Circle className="h-4 w-4 text-muted-foreground" />
                       )}
@@ -296,7 +296,7 @@ export function AmortizationTableClient({
             <tr className="border-t font-semibold text-xs">
               <td colSpan={2} className="pt-2 pr-2">Total</td>
               <td className="pt-2 pr-2 text-right tabular-nums">{fmt(totalPrincipal)}</td>
-              <td className="pt-2 pr-2 text-right tabular-nums text-[var(--color-status-caution)]">{fmt(totalInterest)}</td>
+              <td className="pt-2 pr-2 text-right tabular-nums text-warning">{fmt(totalInterest)}</td>
               {totalInsurance > 0 && <td className="pt-2 pr-2 text-right tabular-nums text-muted-foreground">{fmt(totalInsurance)}</td>}
               <td className="pt-2 pr-2 text-right tabular-nums">{fmt(totalPayment)}</td>
               <td className="pt-2 pr-2 text-right tabular-nums text-muted-foreground">—</td>

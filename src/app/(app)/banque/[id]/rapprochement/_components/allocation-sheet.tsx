@@ -310,7 +310,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                       <div className="flex justify-between font-medium border-t pt-1 mt-1">
                         {isExact ? (
                           <>
-                            <span className="text-green-600 flex items-center gap-1">
+                            <span className="text-success flex items-center gap-1">
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               Somme exacte
                             </span>
@@ -323,7 +323,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                           </>
                         ) : (
                           <>
-                            <span className="text-amber-700">
+                            <span className="text-warning">
                               {creditExcess ? "Trop-perçu (→ avoir locataire)" : "Reste à ventiler"}
                             </span>
                             <span>{formatCurrency(delta)}</span>

@@ -29,10 +29,10 @@ const WEBHOOK_EVENTS = [
 ];
 
 const METHOD_COLORS: Record<string, string> = {
-  GET: "bg-emerald-100 text-emerald-700",
-  POST: "bg-blue-100 text-blue-700",
-  PUT: "bg-amber-100 text-amber-700",
-  DELETE: "bg-red-100 text-red-700",
+  GET: "bg-success-soft text-success",
+  POST: "bg-info-soft text-info",
+  PUT: "bg-warning-soft text-warning",
+  DELETE: "bg-danger-soft text-danger",
 };
 
 export default async function ApiDocsPage() {
@@ -57,7 +57,7 @@ export default async function ApiDocsPage() {
         <Card className="shadow-brand">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">
-              <Key className="h-4 w-4 text-amber-500" />
+              <Key className="h-4 w-4 text-warning" />
               Authentification
             </CardTitle>
           </CardHeader>
@@ -81,7 +81,7 @@ export default async function ApiDocsPage() {
         <Card className="shadow-brand">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-blue-500" />
+              <BookOpen className="h-4 w-4 text-info" />
               Format de réponse
             </CardTitle>
           </CardHeader>
@@ -101,7 +101,7 @@ export default async function ApiDocsPage() {
         <Card className="shadow-brand">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">
-              <Shield className="h-4 w-4 text-emerald-500" />
+              <Shield className="h-4 w-4 text-success" />
               Rate Limiting
             </CardTitle>
           </CardHeader>
@@ -185,7 +185,7 @@ export default async function ApiDocsPage() {
           <div className="grid gap-2 sm:grid-cols-2">
             {WEBHOOK_EVENTS.map((we) => (
               <div key={we.event} className="flex items-center gap-3 p-3 rounded-lg border">
-                <code className="text-xs font-mono bg-violet-100 text-violet-700 px-2 py-0.5 rounded">{we.event}</code>
+                <code className="text-xs font-mono bg-highlight-soft text-highlight px-2 py-0.5 rounded">{we.event}</code>
                 <span className="text-xs text-muted-foreground">{we.description}</span>
               </div>
             ))}
@@ -200,7 +200,7 @@ export default async function ApiDocsPage() {
         </CardHeader>
         <CardContent>
           <div className="bg-[#0B1120] rounded-xl p-4 overflow-x-auto">
-            <pre className="text-sm font-mono text-emerald-400 leading-relaxed">
+            <pre className="text-sm font-mono text-success leading-relaxed">
               <code>{`curl -X GET "https://app.mygestia.immo/api/v1/buildings" \\
   -H "Authorization: Bearer YOUR_TOKEN" \\
   -H "Content-Type: application/json"`}</code>

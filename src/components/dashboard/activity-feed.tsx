@@ -48,14 +48,14 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 const ACTION_COLORS: Record<string, string> = {
-  CREATE: "bg-emerald-500/10 text-emerald-600",
-  UPDATE: "bg-blue-500/10 text-blue-600",
-  DELETE: "bg-red-500/10 text-red-600",
-  GENERATE_PDF: "bg-violet-500/10 text-violet-600",
-  PAYMENT: "bg-amber-500/10 text-amber-600",
-  INVITE: "bg-cyan-500/10 text-cyan-600",
-  COMMENT: "bg-pink-500/10 text-pink-600",
-  VIEW: "bg-slate-500/10 text-slate-600",
+  CREATE: "bg-success/10 text-success",
+  UPDATE: "bg-info/10 text-info",
+  DELETE: "bg-danger/10 text-danger",
+  GENERATE_PDF: "bg-highlight/10 text-highlight",
+  PAYMENT: "bg-warning/10 text-warning",
+  INVITE: "bg-info/10 text-info",
+  COMMENT: "bg-highlight/10 text-highlight",
+  VIEW: "bg-neutral/10 text-muted-foreground",
 };
 
 /* ------------------------------------------------------------------ */
@@ -107,7 +107,7 @@ export function ActivityFeed() {
     <div className="space-y-1">
       {activities.map((activity) => {
         const Icon = ACTION_ICONS[activity.action] ?? Edit3;
-        const color = ACTION_COLORS[activity.action] ?? "bg-slate-500/10 text-slate-600";
+        const color = ACTION_COLORS[activity.action] ?? "bg-neutral/10 text-muted-foreground";
         const actionLabel = ACTION_LABELS[activity.action] ?? "a effectué une action sur";
 
         const content = (

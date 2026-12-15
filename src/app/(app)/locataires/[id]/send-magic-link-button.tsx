@@ -100,7 +100,7 @@ export function SendMagicLinkButton({ tenantId, tenantEmail, tenantName }: Props
         <p
           className={`text-xs ${
             message.type === "success"
-              ? "text-[var(--color-status-positive)]"
+              ? "text-success"
               : "text-destructive"
           }`}
         >

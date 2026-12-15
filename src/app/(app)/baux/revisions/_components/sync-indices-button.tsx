@@ -138,7 +138,7 @@ export function SyncIndicesButton({
             variant="outline"
             size={size}
             onClick={() => setListOpen(true)}
-            className="border-amber-300 text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/30"
+            className="border-warning-border text-warning hover:bg-warning-soft"
           >
             <AlertTriangle className="h-4 w-4" />
             <span className="ml-1.5">
@@ -219,7 +219,7 @@ export function SyncIndicesButton({
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-3 text-sm">
-                <p className="rounded-md border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+                <p className="rounded-md border border-warning-border bg-warning-soft/60 p-3 text-xs text-warning">
                   Les indices INSEE sont communs à toutes les sociétés : les prochaines révisions calculées sur ce trimestre
                   utiliseront cette valeur. Les révisions déjà validées ne sont pas modifiées. L&apos;opération est tracée
                   dans le journal d&apos;audit.

@@ -285,7 +285,7 @@ export default function PlanComptablePage() {
               67 comptes du Plan Comptable Général adaptés aux sociétés immobilières françaises vont être créés (classes 1, 2, 4, 5, 6 et 7).
             </DialogDescription>
           </DialogHeader>
-          <div className="rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-800 p-3 text-sm text-amber-800 dark:text-amber-200">
+          <div className="rounded-lg bg-warning-soft border border-warning-border/60 p-3 text-sm text-warning">
             Cette action ne s&apos;applique qu&apos;aux plans vides. Si vous avez déjà un plan comptable propre, utilisez plutôt la fonction <strong>Importer</strong>.
           </div>
           <DialogFooter>

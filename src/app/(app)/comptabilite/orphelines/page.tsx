@@ -30,7 +30,7 @@ export default async function OrphelinesPage() {
         </Link>
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-            <AlertTriangle className="h-6 w-6 text-[var(--color-status-caution)]" />
+            <AlertTriangle className="h-6 w-6 text-warning" />
             Écritures orphelines
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
@@ -49,7 +49,7 @@ export default async function OrphelinesPage() {
       ) : groups.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center px-6 py-14 text-center">
-            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]">
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-success-soft text-success">
               ✓
             </div>
             <h3 className="text-base font-semibold">Aucune écriture orpheline</h3>
@@ -61,7 +61,7 @@ export default async function OrphelinesPage() {
         </Card>
       ) : (
         <>
-          <Card className="border-[var(--color-status-caution)]/25 bg-[var(--color-status-caution-bg)]/40">
+          <Card className="border-warning-border bg-warning-soft/40">
             <CardContent className="p-4">
               <p className="text-sm">
                 <strong>{total}</strong> écriture{total > 1 ? "s" : ""} orpheline

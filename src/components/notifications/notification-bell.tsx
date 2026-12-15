@@ -67,15 +67,15 @@ const URGENCY_STYLES: Record<UrgencyLevel, { icon: string; bg: string; badge: st
     label: "Urgent",
   },
   action: {
-    icon: "text-amber-500",
-    bg: "bg-amber-500/5 border-l-2 border-l-amber-400",
-    badge: "bg-amber-500/10 text-amber-600",
+    icon: "text-warning",
+    bg: "bg-warning/5 border-l-2 border-l-warning",
+    badge: "bg-warning/10 text-warning",
     label: "Action requise",
   },
   info: {
-    icon: "text-blue-500",
+    icon: "text-info",
     bg: "",
-    badge: "bg-blue-500/10 text-blue-600",
+    badge: "bg-info/10 text-info",
     label: "Information",
   },
 };

@@ -195,9 +195,9 @@ export default function ImportGrandLivrePage() {
         </div>
       </div>
 
-      <Card className="border-amber-500/40 bg-amber-500/10">
+      <Card className="border-warning/40 bg-warning/10">
         <CardContent className="flex items-start gap-3 py-4 text-sm">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
           <p className="text-muted-foreground">
             Les données importées sont reprises telles que fournies dans le
             fichier. MyGestia ne garantit pas leur exactitude, leur
@@ -271,10 +271,10 @@ export default function ImportGrandLivrePage() {
 
       {result && (
         <Card
-          className={result.imported > 0 ? "border-[var(--color-status-positive)]" : "border-[var(--color-status-caution)]"}
+          className={result.imported > 0 ? "border-success" : "border-warning"}
         >
           <CardContent className="flex items-center gap-4 py-4">
-            <CheckCircle2 className="h-6 w-6 text-[var(--color-status-positive)] shrink-0" />
+            <CheckCircle2 className="h-6 w-6 text-success shrink-0" />
             <div className="flex-1">
               <p className="font-medium">
                 {result.imported} écriture(s) importée(s), {result.skipped}{" "}
@@ -443,10 +443,10 @@ export default function ImportGrandLivrePage() {
                       <TableCell className="text-sm text-muted-foreground">
                         {entry.lines.length} ligne(s)
                       </TableCell>
-                      <TableCell className="text-right text-sm text-[var(--color-status-positive)]">
+                      <TableCell className="text-right text-sm text-success">
                         {formatCurrency(entry.totalDebit)}
                       </TableCell>
-                      <TableCell className="text-right text-sm text-[var(--color-status-negative)]">
+                      <TableCell className="text-right text-sm text-danger">
                         {formatCurrency(entry.totalCredit)}
                       </TableCell>
                       <TableCell>
@@ -475,10 +475,10 @@ export default function ImportGrandLivrePage() {
                           >
                             {line.accountLabel}
                           </TableCell>
-                          <TableCell className="text-right text-xs text-[var(--color-status-positive)]">
+                          <TableCell className="text-right text-xs text-success">
                             {line.debit > 0 ? formatCurrency(line.debit) : ""}
                           </TableCell>
-                          <TableCell className="text-right text-xs text-[var(--color-status-negative)]">
+                          <TableCell className="text-right text-xs text-danger">
                             {line.credit > 0 ? formatCurrency(line.credit) : ""}
                           </TableCell>
                           <TableCell />

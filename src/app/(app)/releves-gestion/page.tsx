@@ -106,7 +106,7 @@ export default async function RelevesGestionPage() {
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-amber-500" />
+              <Clock className="h-4 w-4 text-warning" />
               <span className="text-sm text-muted-foreground">À vérifier</span>
             </div>
             <p className="text-2xl font-bold mt-1">{pendingVerification}</p>
@@ -115,7 +115,7 @@ export default async function RelevesGestionPage() {
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2">
-              <CheckCircle className="h-4 w-4 text-emerald-500" />
+              <CheckCircle className="h-4 w-4 text-success" />
               <span className="text-sm text-muted-foreground">Conformes</span>
             </div>
             <p className="text-2xl font-bold mt-1">{conformeCount}</p>
@@ -124,7 +124,7 @@ export default async function RelevesGestionPage() {
         <Card>
           <CardContent className="pt-4 pb-3">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-red-500" />
+              <AlertTriangle className="h-4 w-4 text-danger" />
               <span className="text-sm text-muted-foreground">Litiges</span>
             </div>
             <p className="text-2xl font-bold mt-1">{inDispute}</p>

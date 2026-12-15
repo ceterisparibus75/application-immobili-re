@@ -16,8 +16,8 @@ import { formatCurrency } from "@/lib/utils";
 import { CalendarClock, TrendingDown } from "lucide-react";
 
 const URGENCY_COLOR: Record<"critical" | "soon" | "normal", string> = {
-  critical: "var(--color-status-negative)",
-  soon: "var(--color-status-caution)",
+  critical: "var(--color-danger)",
+  soon: "var(--color-warning)",
   normal: "var(--color-brand-blue)",
 };
 
@@ -171,7 +171,7 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
                 dataKey="month"
                 ticks={xTicks}
                 tickFormatter={fmtMonth}
-                tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
+                tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }}
                 axisLine={false}
                 tickLine={false}
               />
@@ -180,7 +180,7 @@ export function DebtProfileChart({ profile }: { profile: DebtProfile }) {
                 tickFormatter={(v: number) =>
                   v === 0 ? "0" : `${Math.round(v / 1000)}k`
                 }
-                tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
+                tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }}
                 axisLine={false}
                 tickLine={false}
                 width={42}

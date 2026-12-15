@@ -148,7 +148,7 @@ export function IndexationSpecialClauseFields({
         <p className="text-xs text-destructive">Le plancher doit être inférieur ou égal au plafond.</p>
       )}
       {upOnlyRisk && (
-        <p className="flex gap-1.5 rounded-md border border-amber-200 bg-amber-50/50 p-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+        <p className="flex gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           Clause empêchant toute baisse : réputée non écrite en bail commercial ({UP_ONLY_CASE_LAW_SHORT}). Elle sera
           appliquée mais signalée à chaque révision ; faites-la valider juridiquement.

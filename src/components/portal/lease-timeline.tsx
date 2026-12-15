@@ -22,21 +22,21 @@ export interface TimelineEvent {
 }
 
 const EVENT_CONFIG: Record<string, { icon: React.ElementType; color: string }> = {
-  lease_start: { icon: Key, color: "bg-emerald-500 text-white" },
-  payment: { icon: CreditCard, color: "bg-green-500 text-white" },
-  invoice: { icon: FileText, color: "bg-blue-500 text-white" },
-  insurance: { icon: Shield, color: "bg-violet-500 text-white" },
-  renewal: { icon: Calendar, color: "bg-cyan-500 text-white" },
-  ticket: { icon: MessageSquare, color: "bg-pink-500 text-white" },
-  document: { icon: FileText, color: "bg-slate-500 text-white" },
-  alert: { icon: AlertTriangle, color: "bg-amber-500 text-white" },
+  lease_start: { icon: Key, color: "bg-success text-success-foreground" },
+  payment: { icon: CreditCard, color: "bg-success text-success-foreground" },
+  invoice: { icon: FileText, color: "bg-info text-info-foreground" },
+  insurance: { icon: Shield, color: "bg-highlight text-highlight-foreground" },
+  renewal: { icon: Calendar, color: "bg-info text-info-foreground" },
+  ticket: { icon: MessageSquare, color: "bg-highlight text-highlight-foreground" },
+  document: { icon: FileText, color: "bg-neutral text-neutral-foreground" },
+  alert: { icon: AlertTriangle, color: "bg-warning text-warning-foreground" },
 };
 
 const STATUS_BADGE: Record<string, string> = {
-  success: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400",
-  warning: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
-  error: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  info: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
+  success: "bg-success-soft text-success",
+  warning: "bg-warning-soft text-warning",
+  error: "bg-danger-soft text-danger",
+  info: "bg-info-soft text-info",
 };
 
 /* ------------------------------------------------------------------ */

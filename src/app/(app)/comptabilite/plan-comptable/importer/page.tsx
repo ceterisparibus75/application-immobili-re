@@ -20,10 +20,10 @@ const CLASS_LABELS: Record<string, string> = {
 };
 
 const CLASS_COLORS: Record<string, string> = {
-  "1": "bg-purple-100 text-purple-800", "2": "bg-blue-100 text-blue-800",
-  "3": "bg-cyan-100 text-cyan-800", "4": "bg-[var(--color-status-caution-bg)] text-[var(--color-status-caution)]",
-  "5": "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]", "6": "bg-[var(--color-status-negative-bg)] text-[var(--color-status-negative)]",
-  "7": "bg-[var(--color-status-positive-bg)] text-[var(--color-status-positive)]",
+  "1": "bg-highlight-soft text-highlight", "2": "bg-info-soft text-info",
+  "3": "bg-info-soft text-info", "4": "bg-warning-soft text-warning",
+  "5": "bg-success-soft text-success", "6": "bg-danger-soft text-danger",
+  "7": "bg-success-soft text-success",
 };
 
 export default function ImporterPlanComptablePage() {
@@ -123,16 +123,16 @@ export default function ImporterPlanComptablePage() {
 
       {/* Instructions */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card className="border-blue-200 bg-blue-50/50">
+        <Card className="border-info-border bg-info-soft/50">
           <CardContent className="pt-4 flex gap-3">
-            <FileSpreadsheet className="h-8 w-8 text-blue-600 flex-shrink-0" />
+            <FileSpreadsheet className="h-8 w-8 text-info flex-shrink-0" />
             <div>
               <div className="font-medium text-sm">Fichier Excel (.xlsx, .xls, .ods)</div>
               <div className="text-xs text-muted-foreground mt-1">
                 Colonnes recommandées : <strong>N° compte</strong>, <strong>Libellé</strong>, <strong>Classe</strong> (optionnel).
                 La première ligne doit être l&apos;en-tête.
               </div>
-              <Button variant="link" size="sm" className="h-6 p-0 text-xs text-blue-600" asChild>
+              <Button variant="link" size="sm" className="h-6 p-0 text-xs text-info" asChild>
                 <a href="/exemples/plan-comptable-exemple.xlsx" download>
                   <Download className="h-3 w-3 mr-1" />Télécharger le modèle Excel
                 </a>
@@ -140,9 +140,9 @@ export default function ImporterPlanComptablePage() {
             </div>
           </CardContent>
         </Card>
-        <Card className="border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)]/50">
+        <Card className="border-warning-border bg-warning-soft/50">
           <CardContent className="pt-4 flex gap-3">
-            <FileText className="h-8 w-8 text-[var(--color-status-caution)] flex-shrink-0" />
+            <FileText className="h-8 w-8 text-warning flex-shrink-0" />
             <div>
               <div className="font-medium text-sm">Fichier PDF — Analyse IA</div>
               <div className="text-xs text-muted-foreground mt-1">
@@ -175,10 +175,10 @@ export default function ImporterPlanComptablePage() {
 
       {/* Résultat d'import */}
       {importResult && (
-        <Card className="border-[var(--color-status-positive)] bg-[var(--color-status-positive-bg)]/50">
+        <Card className="border-success bg-success-soft/50">
           <CardContent className="py-6 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <CheckCircle2 className="h-8 w-8 text-[var(--color-status-positive)]" />
+              <CheckCircle2 className="h-8 w-8 text-success" />
               <div>
                 <div className="font-semibold">{importResult.imported} compte(s) importé(s) avec succès</div>
                 {importResult.skipped > 0 && (
@@ -200,7 +200,7 @@ export default function ImporterPlanComptablePage() {
             <div>
               <CardTitle className="text-base">{accounts.length} compte(s) détecté(s)</CardTitle>
               <CardDescription className="text-xs mt-0.5">
-                {parseSource === "pdf-ai" && <span className="flex items-center gap-1"><span className="text-[var(--color-status-caution)] font-medium">Extrait par IA</span> — vérifiez les numéros et libellés</span>}
+                {parseSource === "pdf-ai" && <span className="flex items-center gap-1"><span className="text-warning font-medium">Extrait par IA</span> — vérifiez les numéros et libellés</span>}
                 {parseSource === "excel" && "Extrait depuis votre fichier Excel"}
               </CardDescription>
             </div>
@@ -213,7 +213,7 @@ export default function ImporterPlanComptablePage() {
           </CardHeader>
 
           {parseSource === "pdf-ai" && (
-            <div className="mx-4 mb-3 flex items-start gap-2 p-3 bg-[var(--color-status-caution-bg)] border border-[var(--color-status-caution)]/30 rounded-lg text-xs text-[var(--color-status-caution)]">
+            <div className="mx-4 mb-3 flex items-start gap-2 p-3 bg-warning-soft border border-warning-border rounded-lg text-xs text-warning">
               <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
               <span>Vérifiez les comptes extraits par l&apos;IA avant d&apos;importer. Décochez les lignes incorrectes.</span>
             </div>
@@ -239,7 +239,7 @@ export default function ImporterPlanComptablePage() {
                   {Object.entries(byClass).sort((a, b) => a[0].localeCompare(b[0])).flatMap(([cl, clAccounts]) => [
                     <TableRow key={`class-${cl}`} className="bg-muted/40 hover:bg-muted/40">
                       <TableCell colSpan={4} className="py-1.5">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${CLASS_COLORS[cl] ?? "bg-gray-100 text-gray-800"}`}>
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${CLASS_COLORS[cl] ?? "bg-muted text-foreground"}`}>
                           Classe {cl} — {CLASS_LABELS[cl] ?? "Autres"}
                         </span>
                         <span className="ml-2 text-xs text-muted-foreground">{clAccounts.length} compte(s)</span>

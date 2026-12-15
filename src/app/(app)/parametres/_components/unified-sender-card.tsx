@@ -91,7 +91,7 @@ function CopyableValue({ value }: { value: string }) {
     >
       <code className="truncate font-mono text-[11px] text-foreground">{value}</code>
       {copied ? (
-        <Check className="h-3 w-3 shrink-0 text-[var(--color-status-positive)]" />
+        <Check className="h-3 w-3 shrink-0 text-success" />
       ) : (
         <Copy className="h-3 w-3 shrink-0 text-muted-foreground opacity-60 group-hover:opacity-100" />
       )}
@@ -244,7 +244,7 @@ export function UnifiedSenderCard() {
                 <span
                   className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
                     isConfigured
-                      ? "bg-emerald-500 text-white"
+                      ? "bg-success text-success-foreground"
                       : "bg-[var(--color-brand-blue)] text-white ring-2 ring-[var(--color-brand-blue)]/30"
                   }`}
                 >
@@ -265,7 +265,7 @@ export function UnifiedSenderCard() {
                     !isConfigured
                       ? "bg-muted text-muted-foreground"
                       : overview.status === "verified"
-                        ? "bg-emerald-500 text-white"
+                        ? "bg-success text-success-foreground"
                         : "bg-[var(--color-brand-blue)] text-white ring-2 ring-[var(--color-brand-blue)]/30"
                   }`}
                 >
@@ -316,7 +316,7 @@ export function UnifiedSenderCard() {
                   {s.hasOwnSender ? (
                     <span className="text-muted-foreground italic">Sender société propre — non couvert</span>
                   ) : (
-                    <span className="text-[var(--color-status-positive)]">
+                    <span className="text-success">
                       {isVerified ? "Utilise votre adresse unifiée" : "Sera couvert dès activation"}
                     </span>
                   )}
@@ -326,7 +326,7 @@ export function UnifiedSenderCard() {
           </div>
         )}
         {overview.coveredSocieties.length === 0 && (
-          <div className="rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+          <div className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
             Vous n&apos;êtes administrateur d&apos;aucune société. Cette configuration n&apos;aura aucun effet
             tant que vous n&apos;êtes pas nommé ADMIN_SOCIETE sur au moins une société.
           </div>
@@ -399,10 +399,10 @@ export function UnifiedSenderCard() {
         {/* DNS records */}
         {overview.records.length > 0 && !isVerified && (
           <div className="space-y-2">
-            <div className="rounded-md bg-amber-50 border border-amber-200 p-3 dark:bg-amber-950/20 dark:border-amber-800">
+            <div className="rounded-md bg-warning-soft border border-warning-border p-3">
               <div className="flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-500 shrink-0 mt-0.5" />
-                <div className="text-xs text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
+                <div className="text-xs text-warning">
                   <p className="font-medium">Ajoutez ces enregistrements DNS chez votre registrar</p>
                   <p className="mt-1">
                     Une fois propagés, cliquez sur <strong>Vérifier maintenant</strong>.
@@ -464,10 +464,10 @@ export function UnifiedSenderCard() {
         )}
 
         {isVerified && overview.senderEmail && (
-          <div className="rounded-md bg-emerald-50 border border-emerald-200 p-3 dark:bg-emerald-950/20 dark:border-emerald-800">
+          <div className="rounded-md bg-success-soft border border-success-border p-3">
             <div className="flex items-start gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-500 shrink-0 mt-0.5" />
-              <div className="text-xs text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 text-success shrink-0 mt-0.5" />
+              <div className="text-xs text-success">
                 <p className="font-medium">Adresse unifiée active</p>
                 <p className="mt-1">
                   Envois centralisés depuis <strong>{overview.senderEmail}</strong>

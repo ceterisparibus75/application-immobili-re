@@ -227,7 +227,7 @@ export default function ParametresPage() {
             </div>
           )}
           {success && (
-            <div className="rounded-md bg-[var(--color-status-positive-bg)] p-3 text-sm text-[var(--color-status-positive)] mb-4">
+            <div className="rounded-md bg-success-soft p-3 text-sm text-success mb-4">
               {success}
             </div>
           )}
@@ -362,11 +362,11 @@ export default function ParametresPage() {
           {/* Étape recovery : codes de secours */}
           {twoFAStep === "recovery" && (
             <div className="space-y-4">
-              <div className="rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3">
-                <p className="text-sm font-medium text-amber-800 dark:text-amber-200 mb-1">
+              <div className="rounded-md bg-warning-soft border border-warning-border p-3">
+                <p className="text-sm font-medium text-warning mb-1">
                   Sauvegardez vos codes de récupération
                 </p>
-                <p className="text-xs text-amber-700 dark:text-amber-300">
+                <p className="text-xs text-warning">
                   Ces codes vous permettront d'accéder à votre compte si vous perdez votre téléphone. Conservez-les en lieu sûr — ils ne seront plus affichés.
                 </p>
               </div>

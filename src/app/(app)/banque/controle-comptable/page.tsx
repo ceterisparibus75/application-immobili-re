@@ -74,7 +74,7 @@ export default async function BankAccountingControlPage() {
         <Card className="border-0 bg-card shadow-brand">
           <CardContent className="pt-5">
             <p className="text-xs text-muted-foreground">Écart à investiguer</p>
-            <p className={`mt-1 text-xl font-bold tabular-nums ${Math.abs(dashboard.accountingControl.bankToAccountingDelta) > 0.01 ? "text-[var(--color-status-negative)]" : "text-[var(--color-status-positive)]"}`}>
+            <p className={`mt-1 text-xl font-bold tabular-nums ${Math.abs(dashboard.accountingControl.bankToAccountingDelta) > 0.01 ? "text-danger" : "text-success"}`}>
               {formatCurrency(dashboard.accountingControl.bankToAccountingDelta)}
             </p>
           </CardContent>
@@ -96,9 +96,9 @@ export default async function BankAccountingControlPage() {
             <div key={anomaly.code} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 p-4">
               <div className="flex items-center gap-3">
                 {anomaly.severity === "critical" ? (
-                  <AlertTriangle className="h-5 w-5 text-[var(--color-status-negative)]" />
+                  <AlertTriangle className="h-5 w-5 text-danger" />
                 ) : (
-                  <GitMerge className="h-5 w-5 text-[var(--color-status-caution)]" />
+                  <GitMerge className="h-5 w-5 text-warning" />
                 )}
                 <div>
                   <p className="font-medium">{anomaly.label}</p>
@@ -109,7 +109,7 @@ export default async function BankAccountingControlPage() {
             </div>
           ))}
           {dashboard.accountingControl.anomalies.length === 0 && (
-            <div className="flex items-center gap-2 rounded-lg border border-border/70 p-4 text-[var(--color-status-positive)]">
+            <div className="flex items-center gap-2 rounded-lg border border-border/70 p-4 text-success">
               <CheckCircle2 className="h-5 w-5" />
               Aucun écart détecté sur la période de pilotage.
             </div>

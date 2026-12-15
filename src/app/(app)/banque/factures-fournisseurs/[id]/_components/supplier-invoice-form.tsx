@@ -326,15 +326,15 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
       <div className="space-y-4">
         {/* Indication IA */}
         {isAI && (
-          <div className="flex items-center gap-2 rounded-lg bg-blue-50 border border-blue-100 px-3 py-2 text-sm text-blue-700">
+          <div className="flex items-center gap-2 rounded-lg bg-info-soft border border-info-border px-3 py-2 text-sm text-info">
             <Sparkles className="h-4 w-4 shrink-0" />
             <span>Données extraites automatiquement par IA (confiance : {Math.round((invoice.aiConfidence ?? 0) * 100)} %)</span>
           </div>
         )}
 
         {(aiFailed || aiPending) && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)] px-3 py-2 text-sm">
-            <div className="flex items-center gap-2 text-[var(--color-status-caution)]">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm">
+            <div className="flex items-center gap-2 text-warning">
               {aiPending ? (
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
               ) : (
@@ -626,7 +626,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               />
               {isFixedAssetAccount && (
                 <div className="mt-1 space-y-2">
-                  <p className="text-xs text-[var(--color-status-caution)]">
+                  <p className="text-xs text-warning">
                     Immobilisation : la validation générera une écriture d&apos;achat en classe 2, sans charge locative.
                   </p>
                   {invoice.status === "VALIDATED" && (
@@ -689,7 +689,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               <Button
                 onClick={handleValidate}
                 disabled={validating}
-                className="flex-1 gap-1.5 bg-[var(--color-status-positive)] hover:bg-[var(--color-status-positive)]/90 text-white"
+                className="flex-1 gap-1.5 bg-success hover:bg-success/90 text-success-foreground"
               >
                 {validating ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -702,7 +702,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 onClick={() => setRejectOpen(true)}
                 disabled={rejecting}
                 variant="outline"
-                className="flex-1 gap-1.5 border-[var(--color-status-negative)] text-[var(--color-status-negative)] hover:bg-[var(--color-status-negative-bg)]"
+                className="flex-1 gap-1.5 border-danger text-danger hover:bg-danger-soft"
               >
                 <XCircle className="h-4 w-4" />
                 Rejeter
@@ -755,7 +755,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   </Button>
                 ))}
                 {!invoice.hasIban && (
-                  <p className="text-xs text-[var(--color-status-caution)] flex items-center gap-1">
+                  <p className="text-xs text-warning flex items-center gap-1">
                     <AlertTriangle className="h-3.5 w-3.5" />
                     IBAN requis pour payer via Qonto
                   </p>
@@ -784,8 +784,8 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
         )}
 
         {invoice.status === "PAID" && (
-          <div className="rounded-lg bg-[var(--color-status-positive-bg)] border border-[var(--color-status-positive)]/20 p-3 space-y-1">
-            <p className="text-sm font-medium text-[var(--color-status-positive)] flex items-center gap-2">
+          <div className="rounded-lg bg-success-soft border border-success-border p-3 space-y-1">
+            <p className="text-sm font-medium text-success flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4" />
               Facture payée
             </p>
@@ -800,8 +800,8 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
         )}
 
         {invoice.status === "REJECTED" && (
-          <div className="rounded-lg bg-[var(--color-status-negative-bg)] border border-[var(--color-status-negative)]/20 p-3 space-y-1">
-            <p className="text-sm font-medium text-[var(--color-status-negative)] flex items-center gap-2">
+          <div className="rounded-lg bg-danger-soft border border-danger-border p-3 space-y-1">
+            <p className="text-sm font-medium text-danger flex items-center gap-2">
               <XCircle className="h-4 w-4" />
               Facture rejetée
             </p>
@@ -846,7 +846,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
             <Button
               onClick={handleReject}
               disabled={rejecting || !rejectReason.trim()}
-              className="gap-1.5 bg-[var(--color-status-negative)] hover:bg-[var(--color-status-negative)]/90 text-white"
+              className="gap-1.5 bg-danger hover:bg-danger/90 text-danger-foreground"
             >
               {rejecting && <Loader2 className="h-4 w-4 animate-spin" />}
               Confirmer le rejet

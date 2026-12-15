@@ -441,17 +441,17 @@ export default function NouvelImmeubleePage() {
               </div>
 
               {analysisSuccess && (
-                <div className="rounded-md bg-[var(--color-status-positive-bg)] p-3 text-sm text-[var(--color-status-positive)]">
+                <div className="rounded-md bg-success-soft p-3 text-sm text-success">
                   Analyse terminée — les champs ont été pré-remplis. Vérifiez et complétez les informations ci-dessous.
                 </div>
               )}
 
               {/* Alertes doublons */}
               {duplicates && duplicates.buildings.length > 0 && (
-                <div className="rounded-md border border-[var(--color-status-caution)]/30 bg-[var(--color-status-caution-bg)] p-4 space-y-2">
+                <div className="rounded-md border border-warning-border bg-warning-soft p-4 space-y-2">
                   <div className="flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 text-[var(--color-status-caution)] shrink-0" />
-                    <p className="text-sm font-medium text-[var(--color-status-caution)]">
+                    <AlertTriangle className="h-4 w-4 text-warning shrink-0" />
+                    <p className="text-sm font-medium text-warning">
                       Immeubles similaires détectés
                     </p>
                   </div>
@@ -459,10 +459,10 @@ export default function NouvelImmeubleePage() {
                     {duplicates.buildings.map((b) => (
                       <div key={b.id} className="flex items-center justify-between">
                         <div>
-                          <p className="text-sm text-[var(--color-status-caution)]">
+                          <p className="text-sm text-warning">
                             <span className="font-medium">{b.name}</span> — {b.addressLine1}, {b.city}
                           </p>
-                          <p className="text-xs text-[var(--color-status-caution)]">{b.matchReason}</p>
+                          <p className="text-xs text-warning">{b.matchReason}</p>
                         </div>
                         <Link href={`/patrimoine/immeubles/${b.id}`}>
                           <Badge variant="outline" className="cursor-pointer hover:bg-accent text-xs">
@@ -472,23 +472,23 @@ export default function NouvelImmeubleePage() {
                       </div>
                     ))}
                   </div>
-                  <p className="text-xs text-[var(--color-status-caution)] ml-6">
+                  <p className="text-xs text-warning ml-6">
                     Si cet immeuble existe déjà, utilisez le lien ci-dessus au lieu de le recréer.
                   </p>
                 </div>
               )}
 
               {duplicates && duplicates.lots.length > 0 && (
-                <div className="rounded-md border border-yellow-200 bg-yellow-50 dark:border-yellow-900 dark:bg-yellow-900/20 p-4 space-y-2">
+                <div className="rounded-md border border-warning-border bg-warning-soft p-4 space-y-2">
                   <div className="flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 text-yellow-600 dark:text-yellow-400 shrink-0" />
-                    <p className="text-sm font-medium text-yellow-800 dark:text-yellow-300">
+                    <AlertTriangle className="h-4 w-4 text-warning shrink-0" />
+                    <p className="text-sm font-medium text-warning">
                       Lots existants correspondants
                     </p>
                   </div>
                   <div className="space-y-1 ml-6">
                     {duplicates.lots.map((l) => (
-                      <p key={l.id} className="text-sm text-yellow-800 dark:text-yellow-300">
+                      <p key={l.id} className="text-sm text-warning">
                         Lot <span className="font-medium">{l.number}</span> — {l.matchReason}
                       </p>
                     ))}

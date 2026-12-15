@@ -43,7 +43,7 @@ export function AiBadge({ status, id }: { status: string | null | undefined; id?
   }
   if (localStatus === "done") {
     return (
-      <span className="flex items-center gap-0.5 text-violet-500 text-[10px] font-medium" title="Analysé par IA">
+      <span className="flex items-center gap-0.5 text-highlight text-[10px] font-medium" title="Analysé par IA">
         <Sparkles className="h-3 w-3" />IA
       </span>
     );

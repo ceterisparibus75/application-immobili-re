@@ -45,16 +45,16 @@ export function PatrimonyChart({ data }: { data: PatrimonyPoint[] }) {
     >
       <defs>
         <linearGradient id="patrimonyGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="5%" stopColor="#1B4F8A" stopOpacity={0.2} />
-          <stop offset="50%" stopColor="#22B8CF" stopOpacity={0.08} />
-          <stop offset="95%" stopColor="#22B8CF" stopOpacity={0} />
+          <stop offset="5%" stopColor="var(--color-chart-1)" stopOpacity={0.2} />
+          <stop offset="50%" stopColor="var(--color-chart-2)" stopOpacity={0.08} />
+          <stop offset="95%" stopColor="var(--color-chart-2)" stopOpacity={0} />
         </linearGradient>
       </defs>
       {ticks.map((tick) => {
         const y = CHART.top + plotHeight - ((tick - min) / range) * plotHeight;
         return (
           <g key={tick}>
-            <line x1={CHART.left} x2={CHART.width - CHART.right} y1={y} y2={y} stroke="var(--border)" strokeDasharray="3 3" />
+            <line x1={CHART.left} x2={CHART.width - CHART.right} y1={y} y2={y} stroke="var(--color-border)" strokeDasharray="3 3" />
             <text x={CHART.left - 8} y={y + 4} textAnchor="end" fill="currentColor" className="text-muted-foreground text-[11px]">
               {formatValue(tick)}
             </text>
@@ -62,11 +62,11 @@ export function PatrimonyChart({ data }: { data: PatrimonyPoint[] }) {
         );
       })}
       <polygon points={areaPoints} fill="url(#patrimonyGrad)" />
-      <polyline points={linePoints} fill="none" stroke="#1B4F8A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <polyline points={linePoints} fill="none" stroke="var(--color-chart-1)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       {points.map((point) => (
         <g key={point.date}>
           <title>{`${point.date}: ${formatValue(point.value)}`}</title>
-          <circle cx={point.x} cy={point.y} r="3" fill="#1B4F8A" />
+          <circle cx={point.x} cy={point.y} r="3" fill="var(--color-chart-1)" />
           <text x={point.x} y={CHART.height - 10} textAnchor="middle" fill="currentColor" className="text-muted-foreground text-[11px]">
             {point.date}
           </text>

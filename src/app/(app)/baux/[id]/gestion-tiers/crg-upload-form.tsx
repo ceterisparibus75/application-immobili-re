@@ -180,10 +180,10 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
 
       {/* Error */}
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/20 p-4">
+        <div className="rounded-md border border-danger-border bg-danger-soft p-4">
           <div className="flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400" />
-            <p className="text-sm text-red-800 dark:text-red-300">{error}</p>
+            <AlertTriangle className="h-5 w-5 text-danger" />
+            <p className="text-sm text-danger">{error}</p>
           </div>
         </div>
       )}
@@ -193,7 +193,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
+              <CheckCircle2 className="h-4 w-4 text-success" />
               Resultat de l&apos;analyse
             </CardTitle>
           </CardHeader>
@@ -228,7 +228,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Virement net</p>
-                <p className="text-lg font-bold text-green-700 dark:text-green-400">
+                <p className="text-lg font-bold text-success">
                   {formatCurrency(analysis.report.netTransfer)}
                 </p>
               </div>
@@ -256,14 +256,14 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
             {/* Alerts */}
             {analysis.report.aiRawResponse?.alerts &&
               (analysis.report.aiRawResponse.alerts as string[]).length > 0 && (
-                <div className="rounded-md border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/20 p-3">
-                  <p className="text-xs font-medium text-red-800 dark:text-red-300 mb-1">
+                <div className="rounded-md border border-danger-border bg-danger-soft p-3">
+                  <p className="text-xs font-medium text-danger mb-1">
                     Alertes detectees
                   </p>
                   <ul className="list-disc list-inside space-y-0.5">
                     {(analysis.report.aiRawResponse.alerts as string[]).map(
                       (alert: string, i: number) => (
-                        <li key={i} className="text-xs text-red-700 dark:text-red-400">
+                        <li key={i} className="text-xs text-danger">
                           {alert}
                         </li>
                       )

@@ -247,7 +247,7 @@ export default async function RelancesPage() {
           </CardHeader>
           <CardContent>
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-[var(--color-status-negative)]" />
+              <AlertTriangle className="h-4 w-4 text-danger" />
               <span className="text-2xl font-bold">
                 {overdueData.length}
               </span>
@@ -285,7 +285,7 @@ export default async function RelancesPage() {
           </CardHeader>
           <CardContent>
             <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-amber-600" />
+              <Users className="h-4 w-4 text-warning" />
               <span className="text-2xl font-bold">
                 {tenantsWithReminders}
               </span>
@@ -304,7 +304,7 @@ export default async function RelancesPage() {
           </CardHeader>
           <CardContent>
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-[var(--color-status-positive)]" />
+              <CheckCircle2 className="h-4 w-4 text-success" />
               <span className="text-2xl font-bold">
                 {totalReminders > 0
                   ? Math.round(
@@ -348,21 +348,21 @@ export default async function RelancesPage() {
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
               className="text-[10px] font-normal"
-              style={{ backgroundColor: "var(--color-status-negative-bg)", color: "var(--color-status-negative)", borderColor: "var(--color-status-negative)" }}
+              style={{ backgroundColor: "var(--color-danger-soft)", color: "var(--color-danger)", borderColor: "var(--color-danger)" }}
             >
               En retard
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
               className="text-[10px] font-normal"
-              style={{ backgroundColor: "var(--color-status-caution-bg)", color: "var(--color-status-caution)", borderColor: "var(--color-status-caution)" }}
+              style={{ backgroundColor: "var(--color-warning-soft)", color: "var(--color-warning)", borderColor: "var(--color-warning)" }}
             >
               Relancée
             </Badge>
             <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
             <Badge
               className="text-[10px] font-normal"
-              style={{ backgroundColor: "var(--color-status-positive-bg)", color: "var(--color-status-positive)", borderColor: "var(--color-status-positive)" }}
+              style={{ backgroundColor: "var(--color-success-soft)", color: "var(--color-success)", borderColor: "var(--color-success)" }}
             >
               Payée
             </Badge>
@@ -409,7 +409,7 @@ export default async function RelancesPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <CardTitle className="text-base flex items-center gap-2">
-                <Bell className="h-4 w-4 text-[var(--color-status-negative)]" />
+                <Bell className="h-4 w-4 text-danger" />
                 Factures à relancer
               </CardTitle>
               <CardDescription>

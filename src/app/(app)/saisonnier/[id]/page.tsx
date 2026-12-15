@@ -214,7 +214,7 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
                       <div className="text-right">
                         <p className="text-sm font-mono tabular-nums font-bold">{formatCurrency(p.pricePerNight)}/nuit</p>
                         {p.weeklyDiscount && (
-                          <p className="text-[10px] text-emerald-600">-{p.weeklyDiscount}% sem.</p>
+                          <p className="text-[10px] text-success">-{p.weeklyDiscount}% sem.</p>
                         )}
                       </div>
                     </div>
@@ -237,9 +237,9 @@ export default async function SeasonalPropertyDetailPage({ params }: PageProps) 
               ) : (
                 <div className="space-y-2">
                   {property.blockedDates.map((bd) => (
-                    <div key={bd.id} className="flex items-center justify-between p-3 rounded-lg border bg-red-50/30">
+                    <div key={bd.id} className="flex items-center justify-between p-3 rounded-lg border bg-danger-soft/30">
                       <div>
-                        <p className="text-sm font-medium text-red-700">
+                        <p className="text-sm font-medium text-danger">
                           {formatDate(bd.startDate)} → {formatDate(bd.endDate)}
                         </p>
                         {bd.reason && (

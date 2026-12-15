@@ -121,9 +121,9 @@ export default async function WorkflowsPage() {
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-base flex items-center gap-2">
                       {wf.isActive ? (
-                        <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                        <div className="h-2 w-2 rounded-full bg-success animate-pulse" />
                       ) : (
-                        <div className="h-2 w-2 rounded-full bg-slate-300" />
+                        <div className="h-2 w-2 rounded-full bg-muted" />
                       )}
                       {wf.name}
                     </CardTitle>
@@ -138,7 +138,7 @@ export default async function WorkflowsPage() {
                 <CardContent className="space-y-3">
                   {/* Trigger */}
                   <div className="flex items-center gap-2 text-xs">
-                    <div className="flex h-6 w-6 items-center justify-center rounded bg-violet-100 text-violet-600">
+                    <div className="flex h-6 w-6 items-center justify-center rounded bg-highlight-soft text-highlight">
                       <TriggerIcon className="h-3 w-3" />
                     </div>
                     <span className="text-muted-foreground">Déclencheur :</span>
@@ -177,11 +177,11 @@ export default async function WorkflowsPage() {
                       {wf.runs.map((run) => (
                         <div key={run.id} className="flex items-center gap-2 text-[10px]">
                           {run.status === "COMPLETED" ? (
-                            <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                            <CheckCircle2 className="h-3 w-3 text-success" />
                           ) : run.status === "FAILED" ? (
-                            <XCircle className="h-3 w-3 text-red-500" />
+                            <XCircle className="h-3 w-3 text-danger" />
                           ) : (
-                            <Timer className="h-3 w-3 text-amber-500 animate-spin" />
+                            <Timer className="h-3 w-3 text-warning animate-spin" />
                           )}
                           <span className="text-muted-foreground">{formatDate(run.createdAt)}</span>
                           <Badge variant={run.status === "COMPLETED" ? "success" : run.status === "FAILED" ? "destructive" : "outline"} className="text-[8px]">

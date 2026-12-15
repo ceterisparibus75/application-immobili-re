@@ -76,7 +76,7 @@ export function DocumentChat({ documentId }: { documentId: string }) {
         <div className="flex-1 overflow-y-auto space-y-3 py-2 pr-1">
           {messages.map((m, i) => (
             <div key={i} className={`flex gap-2 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-              {m.role === "assistant" && <Bot className="h-5 w-5 text-violet-500 shrink-0 mt-0.5" />}
+              {m.role === "assistant" && <Bot className="h-5 w-5 text-highlight shrink-0 mt-0.5" />}
               <div
                 className={`rounded-lg px-3 py-2 text-sm max-w-[85%] whitespace-pre-wrap ${
                   m.role === "user"
@@ -91,7 +91,7 @@ export function DocumentChat({ documentId }: { documentId: string }) {
           ))}
           {loading && (
             <div className="flex gap-2 justify-start">
-              <Bot className="h-5 w-5 text-violet-500 shrink-0 mt-0.5" />
+              <Bot className="h-5 w-5 text-highlight shrink-0 mt-0.5" />
               <div className="rounded-lg px-3 py-2 bg-muted">
                 <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
               </div>

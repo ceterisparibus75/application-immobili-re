@@ -25,7 +25,7 @@ export default async function PortalUploadPage() {
         <Card className="shadow-brand">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <Shield className="h-4 w-4 text-violet-500" />
+              <Shield className="h-4 w-4 text-highlight" />
               Attestation d&apos;assurance
             </CardTitle>
             <CardDescription>
@@ -47,7 +47,7 @@ export default async function PortalUploadPage() {
         <Card className="shadow-brand">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <FileText className="h-4 w-4 text-blue-500" />
+              <FileText className="h-4 w-4 text-info" />
               Document général
             </CardTitle>
             <CardDescription>

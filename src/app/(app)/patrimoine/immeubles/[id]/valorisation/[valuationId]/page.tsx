@@ -50,16 +50,16 @@ export default async function ValuationDetailPage({
               variant="outline"
               className={`text-[10px] font-medium ${
                 valuation.status === "COMPLETED"
-                  ? "border-[var(--color-status-positive)] text-[var(--color-status-positive)] bg-[var(--color-status-positive-bg)]"
+                  ? "border-success text-success bg-success-soft"
                   : valuation.status === "IN_PROGRESS"
-                    ? "border-[var(--color-status-caution)] text-[var(--color-status-caution)] bg-[var(--color-status-caution-bg)]"
+                    ? "border-warning text-warning bg-warning-soft"
                     : ""
               }`}
             >
               {STATUS_LABELS[valuation.status] ?? valuation.status}
             </Badge>
           </div>
-          <p className="text-sm text-[#94A3B8] mt-0.5">
+          <p className="text-sm text-muted-foreground mt-0.5">
             {valuation.building.addressLine1}, {valuation.building.postalCode} {valuation.building.city}
           </p>
         </div>

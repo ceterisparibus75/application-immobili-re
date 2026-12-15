@@ -256,14 +256,14 @@ export default function LetteringPage() {
       </div>
 
       {selected.length >= 2 && !isBalanced && (
-        <Card className="border-amber-300/70 bg-amber-50/60 dark:border-amber-800/60 dark:bg-amber-950/30">
+        <Card className="border-warning-border/70 bg-warning-soft/60">
           <CardContent className="space-y-3 pt-6">
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
                 checked={allowImbalance}
                 onChange={(event) => setAllowImbalance(event.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-input accent-amber-600"
+                className="mt-0.5 h-4 w-4 rounded border-input accent-warning"
               />
               <span>
                 <span className="font-medium">Accepter un écart de {formatCurrency(difference)}</span>

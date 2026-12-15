@@ -14,15 +14,15 @@ import { requirePageSocietyAccess } from "@/lib/active-society";
 export const metadata: Metadata = { title: "Candidatures" };
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bgColor: string }> = {
-  NEW: { label: "Nouveau", color: "text-blue-700", bgColor: "bg-blue-50 border-blue-200" },
-  CONTACTED: { label: "Contacté", color: "text-cyan-700", bgColor: "bg-cyan-50 border-cyan-200" },
-  VISIT_SCHEDULED: { label: "Visite prévue", color: "text-violet-700", bgColor: "bg-violet-50 border-violet-200" },
-  VISIT_DONE: { label: "Visite faite", color: "text-indigo-700", bgColor: "bg-indigo-50 border-indigo-200" },
-  DOSSIER_RECEIVED: { label: "Dossier reçu", color: "text-amber-700", bgColor: "bg-amber-50 border-amber-200" },
-  DOSSIER_VALIDATED: { label: "Dossier validé", color: "text-emerald-700", bgColor: "bg-emerald-50 border-emerald-200" },
-  ACCEPTED: { label: "Accepté", color: "text-green-700", bgColor: "bg-green-50 border-green-200" },
-  REJECTED: { label: "Refusé", color: "text-red-700", bgColor: "bg-red-50 border-red-200" },
-  WITHDRAWN: { label: "Désisté", color: "text-slate-700", bgColor: "bg-slate-50 border-slate-200" },
+  NEW: { label: "Nouveau", color: "text-info", bgColor: "bg-info-soft border-info-border" },
+  CONTACTED: { label: "Contacté", color: "text-info", bgColor: "bg-info-soft border-info-border" },
+  VISIT_SCHEDULED: { label: "Visite prévue", color: "text-highlight", bgColor: "bg-highlight-soft border-highlight-border" },
+  VISIT_DONE: { label: "Visite faite", color: "text-info", bgColor: "bg-info-soft border-info-border" },
+  DOSSIER_RECEIVED: { label: "Dossier reçu", color: "text-warning", bgColor: "bg-warning-soft border-warning-border" },
+  DOSSIER_VALIDATED: { label: "Dossier validé", color: "text-success", bgColor: "bg-success-soft border-success-border" },
+  ACCEPTED: { label: "Accepté", color: "text-success", bgColor: "bg-success-soft border-success-border" },
+  REJECTED: { label: "Refusé", color: "text-danger", bgColor: "bg-danger-soft border-danger-border" },
+  WITHDRAWN: { label: "Désisté", color: "text-foreground", bgColor: "bg-muted border-border" },
 };
 
 // Visual pipeline columns (excludes terminal states from board)
@@ -136,9 +136,9 @@ export default async function CandidaturesPage() {
                             {candidate.score !== null && (
                               <div className={cn(
                                 "text-xs font-bold tabular-nums px-1.5 py-0.5 rounded",
-                                candidate.score >= 70 ? "bg-emerald-100 text-emerald-700" :
-                                candidate.score >= 40 ? "bg-amber-100 text-amber-700" :
-                                "bg-red-100 text-red-700"
+                                candidate.score >= 70 ? "bg-success-soft text-success" :
+                                candidate.score >= 40 ? "bg-warning-soft text-warning" :
+                                "bg-danger-soft text-danger"
                               )}>
                                 {candidate.score}
                               </div>

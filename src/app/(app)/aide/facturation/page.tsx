@@ -87,15 +87,15 @@ export default function FacturationPage() {
         </p>
         <div className="space-y-2">
           {[
-            { status: "Brouillon", color: "bg-gray-100 text-gray-700", desc: "Facture générée automatiquement, en attente de validation" },
-            { status: "Validée", color: "bg-blue-100 text-blue-700", desc: "Facture vérifiée, prête à être envoyée" },
-            { status: "Envoyée", color: "bg-indigo-100 text-indigo-700", desc: "Facture transmise au locataire par email" },
-            { status: "En attente", color: "bg-amber-100 text-amber-700", desc: "En attente de paiement avant la date d'échéance" },
-            { status: "Payée", color: "bg-emerald-100 text-emerald-700", desc: "Paiement reçu en totalité" },
-            { status: "Partiellement payée", color: "bg-orange-100 text-orange-700", desc: "Paiement partiel reçu, solde restant dû" },
-            { status: "En retard", color: "bg-red-100 text-red-700", desc: "Date d'échéance dépassée, paiement non reçu" },
-            { status: "Relancée", color: "bg-purple-100 text-purple-700", desc: "Une ou plusieurs relances envoyées" },
-            { status: "Annulée", color: "bg-gray-100 text-gray-500", desc: "Facture annulée (avoir émis)" },
+            { status: "Brouillon", color: "bg-muted text-foreground", desc: "Facture générée automatiquement, en attente de validation" },
+            { status: "Validée", color: "bg-info-soft text-info", desc: "Facture vérifiée, prête à être envoyée" },
+            { status: "Envoyée", color: "bg-info-soft text-info", desc: "Facture transmise au locataire par email" },
+            { status: "En attente", color: "bg-warning-soft text-warning", desc: "En attente de paiement avant la date d'échéance" },
+            { status: "Payée", color: "bg-success-soft text-success", desc: "Paiement reçu en totalité" },
+            { status: "Partiellement payée", color: "bg-warning-soft text-warning", desc: "Paiement partiel reçu, solde restant dû" },
+            { status: "En retard", color: "bg-danger-soft text-danger", desc: "Date d'échéance dépassée, paiement non reçu" },
+            { status: "Relancée", color: "bg-highlight-soft text-highlight", desc: "Une ou plusieurs relances envoyées" },
+            { status: "Annulée", color: "bg-muted text-muted-foreground", desc: "Facture annulée (avoir émis)" },
           ].map((s) => (
             <div key={s.status} className="flex items-center gap-3">
               <span className={`text-xs font-medium px-2.5 py-0.5 rounded-full shrink-0 ${s.color}`}>{s.status}</span>

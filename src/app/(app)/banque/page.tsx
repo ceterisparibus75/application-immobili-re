@@ -133,32 +133,32 @@ export default async function BanquePage() {
         </div>
         <div className="rounded-xl bg-card p-5 shadow-brand">
           <div className="flex items-center gap-2">
-            <ArrowDownRight className="h-4 w-4 text-[var(--color-status-positive)]" />
+            <ArrowDownRight className="h-4 w-4 text-success" />
             <p className="text-xs text-muted-foreground">Entrées période</p>
           </div>
-          <p className="mt-1 text-xl font-bold tabular-nums text-[var(--color-status-positive)]">
+          <p className="mt-1 text-xl font-bold tabular-nums text-success">
             {formatSignedCurrency(dashboard.kpis.periodCredits)}
           </p>
         </div>
         <div className="rounded-xl bg-card p-5 shadow-brand">
           <div className="flex items-center gap-2">
-            <ArrowUpRight className="h-4 w-4 text-[var(--color-status-negative)]" />
+            <ArrowUpRight className="h-4 w-4 text-danger" />
             <p className="text-xs text-muted-foreground">Sorties période</p>
           </div>
-          <p className="mt-1 text-xl font-bold tabular-nums text-[var(--color-status-negative)]">
+          <p className="mt-1 text-xl font-bold tabular-nums text-danger">
             {formatCurrency(dashboard.kpis.periodDebits)}
           </p>
         </div>
         <div className="rounded-xl bg-card p-5 shadow-brand">
           <p className="text-xs text-muted-foreground">Flux net</p>
-          <p className={`mt-1 text-xl font-bold tabular-nums ${dashboard.kpis.periodNet >= 0 ? "text-[var(--color-status-positive)]" : "text-[var(--color-status-negative)]"}`}>
+          <p className={`mt-1 text-xl font-bold tabular-nums ${dashboard.kpis.periodNet >= 0 ? "text-success" : "text-danger"}`}>
             {formatSignedCurrency(dashboard.kpis.periodNet)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">{dashboard.kpis.transactionCount} opération{dashboard.kpis.transactionCount !== 1 ? "s" : ""}</p>
         </div>
         <div className="rounded-xl bg-card p-5 shadow-brand">
           <p className="text-xs text-muted-foreground">À traiter</p>
-          <p className={`mt-1 text-2xl font-bold tabular-nums ${totalActions > 0 ? "text-[var(--color-status-caution)]" : "text-[var(--color-status-positive)]"}`}>
+          <p className={`mt-1 text-2xl font-bold tabular-nums ${totalActions > 0 ? "text-warning" : "text-success"}`}>
             {totalActions}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">{dashboard.kpis.reconciliationRate}% rapproché</p>
@@ -171,7 +171,7 @@ export default async function BanquePage() {
             <CardContent className="flex items-center justify-between p-4">
               <div>
                 <p className="text-sm font-medium">Transactions à rapprocher</p>
-                <p className="text-2xl font-bold text-[var(--color-status-caution)]">{dashboard.actionQueues.unreconciledTransactions}</p>
+                <p className="text-2xl font-bold text-warning">{dashboard.actionQueues.unreconciledTransactions}</p>
               </div>
               <GitMerge className="h-5 w-5 text-muted-foreground" />
             </CardContent>
@@ -249,7 +249,7 @@ export default async function BanquePage() {
               </>
             ) : (
               <>
-                <p className="mt-2 font-semibold text-[var(--color-status-positive)]">Aucun compte en attente</p>
+                <p className="mt-2 font-semibold text-success">Aucun compte en attente</p>
                 <p className="text-sm text-muted-foreground">Les flux sont à jour sur la période.</p>
               </>
             )}
@@ -265,7 +265,7 @@ export default async function BanquePage() {
           </div>
           <div className="rounded-lg bg-muted/40 p-4">
             <p className="text-xs font-medium uppercase text-muted-foreground">Connexions</p>
-            <p className={`mt-2 text-lg font-semibold ${connectionsAttention > 0 ? "text-[var(--color-status-caution)]" : ""}`}>
+            <p className={`mt-2 text-lg font-semibold ${connectionsAttention > 0 ? "text-warning" : ""}`}>
               {connectionsAttention > 0 ? `${connectionsAttention} à vérifier` : "Stables"}
             </p>
             <p className="text-sm text-muted-foreground">
@@ -317,10 +317,10 @@ export default async function BanquePage() {
                       <Badge variant={statusBadgeVariant(account.status)}>{PROVIDER_LABELS[account.provider]}</Badge>
                     </TableCell>
                     <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(account.currentBalance)}</TableCell>
-                    <TableCell className="text-right tabular-nums text-[var(--color-status-positive)]">{formatSignedCurrency(account.periodCredits)}</TableCell>
-                    <TableCell className="text-right tabular-nums text-[var(--color-status-negative)]">{formatCurrency(account.periodDebits)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-success">{formatSignedCurrency(account.periodCredits)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-danger">{formatCurrency(account.periodDebits)}</TableCell>
                     <TableCell className="text-right">
-                      <span className={account.unreconciledCount > 0 ? "font-semibold text-[var(--color-status-caution)]" : "text-muted-foreground"}>
+                      <span className={account.unreconciledCount > 0 ? "font-semibold text-warning" : "text-muted-foreground"}>
                         {account.unreconciledCount}
                       </span>
                     </TableCell>
@@ -360,7 +360,7 @@ export default async function BanquePage() {
               </div>
               <div className="rounded-lg bg-muted/50 p-3">
                 <p className="text-xs text-muted-foreground">Écart</p>
-                <p className={`font-semibold tabular-nums ${Math.abs(dashboard.accountingControl.bankToAccountingDelta) > 0.01 ? "text-[var(--color-status-negative)]" : "text-[var(--color-status-positive)]"}`}>
+                <p className={`font-semibold tabular-nums ${Math.abs(dashboard.accountingControl.bankToAccountingDelta) > 0.01 ? "text-danger" : "text-success"}`}>
                   {formatCurrency(dashboard.accountingControl.bankToAccountingDelta)}
                 </p>
               </div>
@@ -370,9 +370,9 @@ export default async function BanquePage() {
                 <div key={anomaly.code} className="flex items-center justify-between gap-3 rounded-lg border border-border/70 p-3">
                   <div className="flex items-center gap-2">
                     {anomaly.severity === "critical" ? (
-                      <AlertTriangle className="h-4 w-4 text-[var(--color-status-negative)]" />
+                      <AlertTriangle className="h-4 w-4 text-danger" />
                     ) : (
-                      <Clock className="h-4 w-4 text-[var(--color-status-caution)]" />
+                      <Clock className="h-4 w-4 text-warning" />
                     )}
                     <p className="text-sm">{anomaly.label}</p>
                   </div>
@@ -380,7 +380,7 @@ export default async function BanquePage() {
                 </div>
               ))}
               {dashboard.accountingControl.anomalies.length === 0 && (
-                <div className="flex items-center gap-2 rounded-lg border border-border/70 p-3 text-sm text-[var(--color-status-positive)]">
+                <div className="flex items-center gap-2 rounded-lg border border-border/70 p-3 text-sm text-success">
                   <ShieldCheck className="h-4 w-4" />
                   Aucun écart opérationnel détecté sur la période.
                 </div>
@@ -411,7 +411,7 @@ export default async function BanquePage() {
           <Card className="border-0 bg-card shadow-brand">
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">Retards fournisseurs</p>
-              <p className={`mt-1 text-xl font-bold tabular-nums ${dashboard.supplierPaymentControl.overdueCount > 0 ? "text-[var(--color-status-negative)]" : "text-[var(--color-status-positive)]"}`}>
+              <p className={`mt-1 text-xl font-bold tabular-nums ${dashboard.supplierPaymentControl.overdueCount > 0 ? "text-danger" : "text-success"}`}>
                 {formatCurrency(dashboard.supplierPaymentControl.overdueAmount)}
               </p>
               <p className="text-xs text-muted-foreground">{dashboard.supplierPaymentControl.overdueCount} échéance{dashboard.supplierPaymentControl.overdueCount !== 1 ? "s" : ""}</p>
@@ -420,7 +420,7 @@ export default async function BanquePage() {
           <Card className="border-0 bg-card shadow-brand">
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">Paiements à rapprocher</p>
-              <p className="mt-1 text-xl font-bold tabular-nums text-[var(--color-status-caution)]">
+              <p className="mt-1 text-xl font-bold tabular-nums text-warning">
                 {formatCurrency(dashboard.supplierPaymentControl.toReconcileAmount)}
               </p>
               <p className="text-xs text-muted-foreground">{dashboard.supplierPaymentControl.toReconcileCount} paiement{dashboard.supplierPaymentControl.toReconcileCount !== 1 ? "s" : ""}</p>

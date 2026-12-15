@@ -32,22 +32,22 @@ import { CandidateActions } from "./candidate-actions";
 export const metadata: Metadata = { title: "Candidature" };
 
 const STATUS_CONFIG: Record<CandidateStatus, { label: string; className: string }> = {
-  NEW: { label: "Nouveau", className: "border-blue-200 bg-blue-50 text-blue-700" },
-  CONTACTED: { label: "Contacté", className: "border-cyan-200 bg-cyan-50 text-cyan-700" },
-  VISIT_SCHEDULED: { label: "Visite prévue", className: "border-violet-200 bg-violet-50 text-violet-700" },
-  VISIT_DONE: { label: "Visite faite", className: "border-indigo-200 bg-indigo-50 text-indigo-700" },
-  DOSSIER_RECEIVED: { label: "Dossier reçu", className: "border-amber-200 bg-amber-50 text-amber-700" },
-  DOSSIER_VALIDATED: { label: "Dossier validé", className: "border-emerald-200 bg-emerald-50 text-emerald-700" },
-  ACCEPTED: { label: "Accepté", className: "border-green-200 bg-green-50 text-green-700" },
-  REJECTED: { label: "Refusé", className: "border-red-200 bg-red-50 text-red-700" },
-  WITHDRAWN: { label: "Désisté", className: "border-slate-200 bg-slate-50 text-slate-700" },
+  NEW: { label: "Nouveau", className: "border-info-border bg-info-soft text-info" },
+  CONTACTED: { label: "Contacté", className: "border-info-border bg-info-soft text-info" },
+  VISIT_SCHEDULED: { label: "Visite prévue", className: "border-highlight-border bg-highlight-soft text-highlight" },
+  VISIT_DONE: { label: "Visite faite", className: "border-info-border bg-info-soft text-info" },
+  DOSSIER_RECEIVED: { label: "Dossier reçu", className: "border-warning-border bg-warning-soft text-warning" },
+  DOSSIER_VALIDATED: { label: "Dossier validé", className: "border-success-border bg-success-soft text-success" },
+  ACCEPTED: { label: "Accepté", className: "border-success-border bg-success-soft text-success" },
+  REJECTED: { label: "Refusé", className: "border-danger-border bg-danger-soft text-danger" },
+  WITHDRAWN: { label: "Désisté", className: "border-border bg-muted text-foreground" },
 };
 
 function scoreClass(score: number | null) {
-  if (score === null) return "border-slate-200 bg-slate-50 text-slate-700";
-  if (score >= 70) return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (score >= 40) return "border-amber-200 bg-amber-50 text-amber-700";
-  return "border-red-200 bg-red-50 text-red-700";
+  if (score === null) return "border-border bg-muted text-foreground";
+  if (score >= 70) return "border-success-border bg-success-soft text-success";
+  if (score >= 40) return "border-warning-border bg-warning-soft text-warning";
+  return "border-danger-border bg-danger-soft text-danger";
 }
 
 function jsonStringArray(value: unknown): string[] {

@@ -2,7 +2,7 @@
 
 export const TOOLTIP_STYLE = {
   backgroundColor: "var(--popover)",
-  border: "1px solid var(--border)",
+  border: "1px solid var(--color-border)",
   borderRadius: "12px",
   fontSize: "12px",
   color: "var(--popover-foreground)",

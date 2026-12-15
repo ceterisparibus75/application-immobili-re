@@ -174,7 +174,7 @@ export default function NotificationPreferencesPage() {
           {saving ? "Enregistrement…" : "Enregistrer les préférences"}
         </Button>
         {saved && (
-          <span className="text-sm text-emerald-600 animate-fade-in">
+          <span className="text-sm text-success animate-fade-in">
             Préférences enregistrées
           </span>
         )}

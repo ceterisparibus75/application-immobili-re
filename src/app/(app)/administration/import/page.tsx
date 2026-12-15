@@ -408,7 +408,7 @@ export default function ImportPage() {
             </div>
 
             {ignoredHeaders.length > 0 && (
-              <div className="flex items-start gap-2 rounded-md bg-[var(--color-status-caution-bg)] p-3 text-sm text-[var(--color-status-caution)]">
+              <div className="flex items-start gap-2 rounded-md bg-warning-soft p-3 text-sm text-warning">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <div>
                   <p className="font-medium">Colonnes ignorées</p>
@@ -440,26 +440,26 @@ export default function ImportPage() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 text-[var(--color-status-positive)]" />
+              <CheckCircle2 className="h-5 w-5 text-success" />
               Import termine
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex gap-4">
-              <div className="rounded-md bg-[var(--color-status-positive-bg)] px-4 py-2">
-                <p className="text-2xl font-bold text-[var(--color-status-positive)]">
+              <div className="rounded-md bg-success-soft px-4 py-2">
+                <p className="text-2xl font-bold text-success">
                   {result.imported}
                 </p>
-                <p className="text-sm text-[var(--color-status-positive)]">
+                <p className="text-sm text-success">
                   importe{result.imported > 1 ? "s" : ""}
                 </p>
               </div>
               {result.errors.length > 0 && (
-                <div className="rounded-md bg-[var(--color-status-negative-bg)] px-4 py-2">
-                  <p className="text-2xl font-bold text-[var(--color-status-negative)]">
+                <div className="rounded-md bg-danger-soft px-4 py-2">
+                  <p className="text-2xl font-bold text-danger">
                     {result.errors.length}
                   </p>
-                  <p className="text-sm text-[var(--color-status-negative)]">
+                  <p className="text-sm text-danger">
                     erreur{result.errors.length > 1 ? "s" : ""}
                   </p>
                 </div>

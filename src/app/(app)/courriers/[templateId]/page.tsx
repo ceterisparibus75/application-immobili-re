@@ -648,7 +648,7 @@ export default function GenerateLetterPage() {
             </div>
           )}
           {success && (
-            <div className="flex items-center gap-2 text-sm text-emerald-700 bg-emerald-50 rounded-lg px-4 py-3">
+            <div className="flex items-center gap-2 text-sm text-success bg-success-soft rounded-lg px-4 py-3">
               <FileText className="h-4 w-4 flex-shrink-0" />
               {success}
             </div>

@@ -242,7 +242,7 @@ export function LeaseIndexationPanel({
                   ))}
                 </div>
                 {clauseSummary.warning && (
-                  <p className="flex gap-1.5 text-xs text-amber-800 dark:text-amber-300">
+                  <p className="flex gap-1.5 text-xs text-warning">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     {clauseSummary.warning}
                   </p>
@@ -344,10 +344,10 @@ export function LeaseIndexationPanel({
               <div
                 className={
                   isBlocking
-                    ? "flex gap-2 rounded-md border border-red-200 bg-red-50/50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/20 dark:text-red-300"
+                    ? "flex gap-2 rounded-md border border-danger-border bg-danger-soft/50 p-3 text-xs text-danger"
                     : indexation.blockCode === "NOT_DUE"
                       ? "flex gap-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground"
-                      : "flex gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300"
+                      : "flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning"
                 }
               >
                 {isBlocking ? <ShieldAlert className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
@@ -370,7 +370,7 @@ export function LeaseIndexationPanel({
                 {indexation.alerts.map((alert) => (
                   <li
                     key={alert.code}
-                    className="flex gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-2.5 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300"
+                    className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-2.5 text-xs text-warning"
                   >
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     {alert.message}

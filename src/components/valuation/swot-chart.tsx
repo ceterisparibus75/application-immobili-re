@@ -17,14 +17,14 @@ export function SwotChart({ strengths, weaknesses, opportunities, threats }: Swo
       <SwotQuadrant
         title="Forces"
         items={strengths}
-        bgClass="bg-[var(--color-status-positive-bg)]"
-        textClass="text-[var(--color-status-positive)]"
+        bgClass="bg-success-soft"
+        textClass="text-success"
       />
       <SwotQuadrant
         title="Faiblesses"
         items={weaknesses}
-        bgClass="bg-[var(--color-status-caution-bg)]"
-        textClass="text-[var(--color-status-caution)]"
+        bgClass="bg-warning-soft"
+        textClass="text-warning"
       />
       <SwotQuadrant
         title="Opportunités"
@@ -35,8 +35,8 @@ export function SwotChart({ strengths, weaknesses, opportunities, threats }: Swo
       <SwotQuadrant
         title="Menaces"
         items={threats}
-        bgClass="bg-[var(--color-status-negative-bg)]"
-        textClass="text-[var(--color-status-negative)]"
+        bgClass="bg-danger-soft"
+        textClass="text-danger"
       />
     </div>
   );

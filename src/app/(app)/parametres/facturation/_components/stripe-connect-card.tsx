@@ -153,13 +153,13 @@ export function StripeConnectCard({ societyId, initial }: Props) {
             )}
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Paiements par carte</span>
-              <span className={overview.chargesEnabled ? "text-emerald-700" : "text-amber-700"}>
+              <span className={overview.chargesEnabled ? "text-success" : "text-warning"}>
                 {overview.chargesEnabled ? "Activés" : "En attente"}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Versements bancaires</span>
-              <span className={overview.payoutsEnabled ? "text-emerald-700" : "text-amber-700"}>
+              <span className={overview.payoutsEnabled ? "text-success" : "text-warning"}>
                 {overview.payoutsEnabled ? "Activés" : "En attente"}
               </span>
             </div>

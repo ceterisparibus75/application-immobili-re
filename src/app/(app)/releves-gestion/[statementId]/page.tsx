@@ -29,10 +29,10 @@ const STATUS_CONFIG: Record<string, { label: string; variant: "default" | "secon
 };
 
 const LINE_STATUS_ICON: Record<string, { icon: typeof CheckCircle; color: string }> = {
-  OK: { icon: CheckCircle, color: "text-emerald-500" },
-  ECART: { icon: AlertTriangle, color: "text-amber-500" },
-  ANOMALIE: { icon: XCircle, color: "text-red-500" },
-  INFO: { icon: Info, color: "text-blue-400" },
+  OK: { icon: CheckCircle, color: "text-success" },
+  ECART: { icon: AlertTriangle, color: "text-warning" },
+  ANOMALIE: { icon: XCircle, color: "text-danger" },
+  INFO: { icon: Info, color: "text-info" },
 };
 
 export default async function DecompteGestionDetailPage({ params }: Props) {
@@ -231,9 +231,9 @@ export default async function DecompteGestionDetailPage({ params }: Props) {
                       </TableCell>
                       <TableCell className={`text-right text-sm font-medium ${
                         ecart === null ? "" :
-                        ecart === 0 ? "text-emerald-600" :
-                        Math.abs(ecart) < 1 ? "text-emerald-600" :
-                        "text-amber-600"
+                        ecart === 0 ? "text-success" :
+                        Math.abs(ecart) < 1 ? "text-success" :
+                        "text-warning"
                       }`}>
                         {ecart != null ? `${ecart >= 0 ? "+" : ""}${formatCurrency(ecart)}` : "—"}
                       </TableCell>

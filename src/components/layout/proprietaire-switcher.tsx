@@ -113,7 +113,7 @@ export function ProprietaireSwitcher() {
       </button>
 
       {open && canSwitch && (
-        <div className="absolute top-full left-0 mt-1 min-w-[280px] rounded-xl bg-white shadow-[0_4px_24px_rgba(12,35,64,0.12)] z-50 overflow-hidden">
+        <div className="absolute top-full left-0 mt-1 min-w-[280px] rounded-xl bg-card shadow-[0_4px_24px_rgba(12,35,64,0.12)] z-50 overflow-hidden">
           <div className="p-1.5 max-h-[400px] overflow-y-auto">
             {proprietaires.map((prop) => {
               const isActiveProp = prop.id === activeProprietaire.id;
@@ -125,18 +125,18 @@ export function ProprietaireSwitcher() {
                       "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[9px] font-bold select-none",
                       isActiveProp
                         ? "bg-brand-gradient-soft text-white"
-                        : "bg-[#F3F4F6] text-[#0C2340]",
+                        : "bg-muted text-foreground",
                     )}>
                       {getInitials(prop.displayName)}
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className={cn(
                         "text-xs font-semibold truncate",
-                        isActiveProp ? "text-[#1B4F8A]" : "text-[#0C2340]",
+                        isActiveProp ? "text-primary" : "text-foreground",
                       )}>
                         {prop.displayName}
                       </p>
-                      <p className="text-[10px] text-[#94A3B8]">
+                      <p className="text-[10px] text-muted-foreground">
                         {prop.entityType === "PERSONNE_MORALE"
                           ? (prop.legalForm ?? "Société")
                           : "Propriétaire"}
@@ -159,17 +159,17 @@ export function ProprietaireSwitcher() {
                           onClick={() => handleSelectSociety(soc)}
                           className={cn(
                             "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
-                            isActiveSoc ? "bg-[#F0F9FF]" : "hover:bg-[#F9FAFB]",
+                            isActiveSoc ? "bg-accent" : "hover:bg-muted/50",
                           )}
                         >
                           <div className="flex-1 min-w-0">
                             <p className={cn(
                               "text-xs truncate",
-                              isActiveSoc ? "font-semibold text-[#1B4F8A]" : "text-[#374151]",
+                              isActiveSoc ? "font-semibold text-primary" : "text-foreground",
                             )}>
                               {soc.name}
                             </p>
-                            <p className="text-[10px] text-[#94A3B8]">{LEGAL_FORM_LABELS[soc.legalForm] ?? soc.legalForm}</p>
+                            <p className="text-[10px] text-muted-foreground">{LEGAL_FORM_LABELS[soc.legalForm] ?? soc.legalForm}</p>
                           </div>
                           {isActiveSoc && <Check className="h-3 w-3 text-primary shrink-0" />}
                         </button>
@@ -180,11 +180,11 @@ export function ProprietaireSwitcher() {
               );
             })}
           </div>
-          <div className="border-t border-[#F1F5F9] p-1.5">
+          <div className="border-t border-border p-1.5">
             <Link
               href="/proprietaire"
               onClick={() => setOpen(false)}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-[#94A3B8] hover:bg-[#F9FAFB] hover:text-[#64748B] transition-colors"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-muted-foreground hover:bg-muted/50 hover:text-muted-foreground transition-colors"
             >
               <Settings className="h-3.5 w-3.5" />
               <span>Gérer les propriétaires</span>

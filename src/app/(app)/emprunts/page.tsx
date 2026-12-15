@@ -125,9 +125,9 @@ export default async function EmpruntsPage() {
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-3">
-              <CheckCircle className="h-8 w-8 text-[var(--color-status-positive)]/70" />
+              <CheckCircle className="h-8 w-8 text-success/70" />
               <div>
-                <p className="text-2xl font-bold text-[var(--color-status-positive)]">{fmt(totalCapital - totalRemaining)}</p>
+                <p className="text-2xl font-bold text-success">{fmt(totalCapital - totalRemaining)}</p>
                 <p className="text-xs text-muted-foreground">Capital remboursé</p>
               </div>
             </div>
@@ -136,9 +136,9 @@ export default async function EmpruntsPage() {
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-3">
-              <CalendarCheck className="h-8 w-8 text-blue-600 dark:text-blue-400/70" />
+              <CalendarCheck className="h-8 w-8 text-info" />
               <div>
-                <p className="text-2xl font-bold text-blue-600 dark:text-blue-400">
+                <p className="text-2xl font-bold text-info">
                   {fmt(totalMonthly)}
                 </p>
                 <p className="text-xs text-muted-foreground">Échéance mensuelle totale</p>
@@ -180,7 +180,7 @@ export default async function EmpruntsPage() {
                       <td className="py-2.5 px-4 text-right tabular-nums">{lenderLoans.length}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{fmt(gCapital)}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums text-destructive font-semibold">{fmt(gRemaining)}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-status-positive)]">{fmt(gPaid)}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-success">{fmt(gPaid)}</td>
                       <td className="py-2.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">
@@ -199,7 +199,7 @@ export default async function EmpruntsPage() {
                   <td className="py-2.5 px-4 text-right tabular-nums">{loans.length}</td>
                   <td className="py-2.5 px-4 text-right tabular-nums">{fmt(totalCapital)}</td>
                   <td className="py-2.5 px-4 text-right tabular-nums text-destructive">{fmt(totalRemaining)}</td>
-                  <td className="py-2.5 px-4 text-right tabular-nums text-[var(--color-status-positive)]">{fmt(totalCapital - totalRemaining)}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums text-success">{fmt(totalCapital - totalRemaining)}</td>
                   <td className="py-2.5 px-4 text-right">
                     <div className="flex items-center justify-end gap-2">
                       <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">

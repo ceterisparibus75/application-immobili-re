@@ -137,9 +137,9 @@ async function getEcheances(societyId: string | string[]): Promise<EcheanceItem[
 // ─── Helpers visuels ──────────────────────────────────────────────────────────
 
 const CATEGORY_CONFIG = {
-  bail: { bg: "#F0F9FF", color: "#1B4F8A", dot: "#1B4F8A" },
-  revision: { bg: "var(--color-status-caution-bg)", color: "var(--color-status-caution)", dot: "var(--color-status-caution)" },
-  diagnostic: { bg: "#FFF7ED", color: "#C2410C", dot: "#C2410C" },
+  bail: { bg: "var(--color-info-soft)", color: "var(--color-info)", dot: "var(--color-info)" },
+  revision: { bg: "var(--color-warning-soft)", color: "var(--color-warning)", dot: "var(--color-warning)" },
+  diagnostic: { bg: "var(--color-danger-soft)", color: "var(--color-danger)", dot: "var(--color-danger)" },
 };
 
 function urgencyLabel(days: number): string {
@@ -151,15 +151,15 @@ function urgencyLabel(days: number): string {
 }
 
 function urgencyColor(days: number): string {
-  if (days <= 7) return "var(--color-status-negative)";
-  if (days <= 30) return "var(--color-status-caution)";
-  return "#1B4F8A";
+  if (days <= 7) return "var(--color-danger)";
+  if (days <= 30) return "var(--color-warning)";
+  return "var(--color-info)";
 }
 
 function urgencyBg(days: number): string {
-  if (days <= 7) return "var(--color-status-negative-bg)";
-  if (days <= 30) return "var(--color-status-caution-bg)";
-  return "#F0F9FF";
+  if (days <= 7) return "var(--color-danger-soft)";
+  if (days <= 30) return "var(--color-warning-soft)";
+  return "var(--color-info-soft)";
 }
 
 // ─── Composant ────────────────────────────────────────────────────────────────
@@ -181,14 +181,14 @@ export async function EcheancesPanel({
   const upcoming = items.filter((i) => i.daysRemaining > 30);
 
   return (
-    <Card className="border-0 shadow-brand bg-white rounded-xl">
+    <Card className="border-0 shadow-brand bg-card rounded-xl">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base font-semibold text-[var(--color-brand-deep)]">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F0F9FF]">
-            <CalendarRange className="h-4 w-4 text-[#1B4F8A]" />
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent">
+            <CalendarRange className="h-4 w-4 text-primary" />
           </div>
           Échéances
-          <span className="ml-auto inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F0F9FF] text-[#1B4F8A]">
+          <span className="ml-auto inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent text-primary">
             90 jours
           </span>
         </CardTitle>
@@ -224,7 +224,7 @@ function EcheanceRow({ item }: { item: EcheanceItem }) {
   return (
     <Link
       href={item.href}
-      className="flex items-center gap-3 text-sm hover:bg-gray-50 rounded-lg p-2.5 -mx-1 transition-colors"
+      className="flex items-center gap-3 text-sm hover:bg-muted rounded-lg p-2.5 -mx-1 transition-colors"
     >
       {/* Dot catégorie */}
       <div
@@ -239,7 +239,7 @@ function EcheanceRow({ item }: { item: EcheanceItem }) {
 
       {/* Contenu */}
       <div className="flex-1 min-w-0">
-        <p className="font-medium truncate text-[#0C2340]">{item.label}</p>
+        <p className="font-medium truncate text-foreground">{item.label}</p>
         <p className="text-xs text-muted-foreground truncate">{item.sublabel}</p>
       </div>
 
