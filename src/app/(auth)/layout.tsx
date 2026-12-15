@@ -20,10 +20,7 @@ const features = [
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className="flex min-h-screen"
-      style={{ background: "linear-gradient(145deg, #F0F9FF 0%, #F9FAFB 100%)" }}
-    >
+    <div className="flex min-h-screen bg-[linear-gradient(145deg,#F0F9FF_0%,#F9FAFB_100%)] dark:bg-none dark:bg-background">
       {/* Panneau gauche — visible lg+ uniquement */}
       <div
         className="hidden lg:flex lg:w-[460px] xl:w-[520px] shrink-0 flex-col justify-between p-12"
@@ -97,14 +94,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           </div>
 
           {/* Carte avec verre givré */}
-          <div
-            className="w-full rounded-xl border border-border/40 shadow-brand-lg p-8"
-            style={{
-              background: "rgba(255, 255, 255, 0.9)",
-              backdropFilter: "blur(40px) saturate(200%)",
-              WebkitBackdropFilter: "blur(40px) saturate(200%)",
-            }}
-          >
+          {/* Fond de carte = jeton du thème : en mode sombre, la carte s'assombrit avec le texte
+              (une carte blanche fixe rendait titres et libellés presque invisibles). */}
+          <div className="w-full rounded-xl border border-border/40 bg-card/90 p-8 text-card-foreground shadow-brand-lg backdrop-blur-2xl backdrop-saturate-200">
             {children}
           </div>
         </div>

@@ -164,7 +164,7 @@ NEXT_PUBLIC_ZENDESK_KEY                           # Widget support Zendesk
 
 ### Route Groups
 
-- `src/app/(auth)/` — pages publiques (login, forgot-password)
+- `src/app/(auth)/` — pages publiques (login, forgot-password) ; la carte du formulaire suit le thème (`bg-card`, jamais de blanc fixe : en mode sombre le texte devenait illisible, corrigé le 15/12/2026) ; un échec réseau de connexion affiche « Rechargez la page puis réessayez »
 - `src/app/(app)/` — pages protégées, nécessitent session active + société sélectionnée
 
 ### Middleware (`src/middleware.ts` → `src/proxy.ts`)
