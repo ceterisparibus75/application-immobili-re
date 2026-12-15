@@ -1,4 +1,4 @@
-const CACHE_NAME = "mygestia-v2";
+const CACHE_NAME = "mygestia-v3";
 const OFFLINE_URL = "/offline.html";
 const STATIC_ASSETS = [
   "/",
@@ -29,10 +29,23 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
+  // Jamais d'interception hors lecture simple ni pour l'authentification et le
+  // suivi d'erreurs : un envoi (POST de connexion…) relayé par le service worker
+  // échouait sans repli possible et la page affichait « Connexion impossible »
+  // (15/12/2026). Autre origine : laissée au navigateur.
+  if (
+    event.request.method !== "GET" ||
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api/auth/") ||
+    url.pathname.startsWith("/monitoring")
+  ) {
+    return;
+  }
+
   // Network-first pour les API et chunks Next.js
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/_next/")) {
     event.respondWith(
-      fetch(event.request).catch(() => caches.match(event.request))
+      fetch(event.request).catch(async () => (await caches.match(event.request)) ?? Response.error())
     );
     return;
   }
