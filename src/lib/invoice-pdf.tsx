@@ -3,6 +3,7 @@ import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
 import { shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 import { buildInvoiceLegalMentions } from "@/lib/invoice-legal-mentions";
+import { computeAccountSituation, formatEuro, formatVatRate, issueDateLabel, sanitizeSpaces } from "@/lib/invoice-pdf-format";
 
 export type InvoicePdfData = {
   invoiceNumber: string; invoiceType: string; issueDate: string; dueDate: string;
@@ -84,14 +85,8 @@ const s = StyleSheet.create({
   footerPage: { fontSize: 7, color: GRAY, textAlign: "center" },
 });
 
-/**
- * Normalise les espaces insecables et etroits en espace standard —
- * Helvetica (@react-pdf) ne rend pas U+202F (NARROW NO-BREAK SPACE) qui est
- * desormais le separateur de milliers de Intl.NumberFormat("fr-FR") en Node
- * recent, et affiche un glyphe de fallback ("/").
- */
-function sanitizeSpaces(str: string) { return str.replace(/[\u00A0\u2000-\u200B\u2028\u2029\u202F\u205F\u3000]/g, " "); }
-function fmt(v: number) { return sanitizeSpaces(new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(v)); }
+// Formats français partagés (invoice-pdf-format.ts) : espaces insécables normalisées pour Helvetica.
+const fmt = formatEuro;
 function fmtNum(v: number) { return sanitizeSpaces(new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(v)); }
 function fmtDate(iso: string) { return new Date(iso).toLocaleDateString("fr-FR"); }
 
@@ -123,8 +118,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
   // On force le signe à partir d'isAvoir — la BDD stocke parfois totalTTC
   // positif pour les avoirs (cf. getCreditNoteAmount).
   const mentions = buildInvoiceLegalMentions(data);
-  const signedTotal = data.isAvoir ? -Math.abs(data.totalTTC) : data.totalTTC;
-  const totalToPay = data.previousBalance + signedTotal;
+  const situation = computeAccountSituation(data);
 
   // Mention légale : "{Forme juridique} au capital de {montant} €"
   const _noFormLabel = soc?.legalForm === "AUTRE" || soc?.legalForm === "PERSONNE_PHYSIQUE";
@@ -184,8 +178,8 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
         </View>
 
         <Text style={s.title}>{typeTitle(data.invoiceType, data.isAvoir)}</Text>
-        <Text style={s.infoRow}>{data.isAvoir ? "Avoir" : "Facture"} n° {data.invoiceNumber}   Émise le : {fmtDate(data.issueDate)}</Text>
-        <Text style={s.infoRow}>{"Date d'échéance : "}{fmtDate(data.dueDate)}</Text>
+        <Text style={s.infoRow}>{data.isAvoir ? "Avoir" : "Facture"} n° {data.invoiceNumber}   {issueDateLabel(data.isAvoir)} : {fmtDate(data.issueDate)}</Text>
+        {data.isAvoir ? null : <Text style={s.infoRow}>{"Date d'échéance : "}{fmtDate(data.dueDate)}</Text>}
         {data.periodStart && data.periodEnd
           ? <Text style={s.infoRow}>Période du {fmtDate(data.periodStart)} au {fmtDate(data.periodEnd)}.</Text>
           : null}
@@ -207,7 +201,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
                 <Text style={s.tdText}>{line.label}</Text>
               </View>
               <Text style={[s.colHT, s.tdText]}>{fmt(line.totalHT)}</Text>
-              <Text style={[s.colTVA, s.tdText, { color: GRAY }]}>{line.vatRate.toFixed(2)} %</Text>
+              <Text style={[s.colTVA, s.tdText, { color: GRAY }]}>{formatVatRate(line.vatRate)}</Text>
               <Text style={[s.colTTC, s.tdText]}>{fmt(line.totalTTC)}</Text>
             </View>
           ))}
@@ -232,18 +226,16 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
 
         <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginTop: 12, marginBottom: 4 }}>Situation de compte au {fmtDate(data.issueDate)}</Text>
         <Text style={{ fontSize: 8, color: GRAY, marginBottom: 6 }}>
-          {data.isAvoir
-            ? "Retrouvez ci-dessous le solde de votre compte après prise en compte de cet avoir, qui vient en déduction du montant précédemment dû."
-            : "Retrouvez ci-dessous la somme totale dont vous êtes redevable. Il s'agit du montant de votre solde précédent auquel s'ajoute le montant de cette facture."}
+          {situation.explanation}
         </Text>
         <View style={{ marginBottom: 12 }}>
           <View style={s.accountRow}><Text style={s.accountCellLeft}>Solde précédent</Text><Text style={s.accountCellRight}>{fmt(data.previousBalance)}</Text></View>
           <View style={s.accountRow}>
             <Text style={[s.accountCellLeft, { fontFamily: "Helvetica-Bold" }]}>
-              {data.isAvoir ? "Nouveau solde au " : "Total à payer au "}
-              {fmtDate(data.dueDate)}
+              {situation.label}
+              {situation.showDueDate ? " " + fmtDate(data.dueDate) : ""}
             </Text>
-            <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(Math.max(0, totalToPay - paid))}</Text>
+            <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(situation.balance)}</Text>
           </View>
         </View>
 
