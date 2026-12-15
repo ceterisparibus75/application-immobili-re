@@ -54,6 +54,7 @@ vi.mock("@/lib/prisma-tenant", () => ({
 vi.mock("@/lib/plan-limits", () => ({
   checkSubscriptionActive: vi.fn().mockResolvedValue({ active: true }),
   checkLotLimit: vi.fn().mockResolvedValue({ allowed: true }),
+  getLotQuota: vi.fn().mockResolvedValue({ limited: false }),
   checkUserLimit: vi.fn().mockResolvedValue({ allowed: true }),
   checkSocietyLimit: vi.fn().mockResolvedValue({ allowed: true }),
   getSocietyPlan: vi.fn().mockResolvedValue("PRO"),
