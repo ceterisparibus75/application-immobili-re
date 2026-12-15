@@ -65,15 +65,19 @@ export function BankAccountActionsMenu({ bankAccountId, accountName, isActive }:
     });
   }
 
-  function handleDelete() {
+  async function handleDelete() {
     if (!activeSociety) return;
-    const confirmation = prompt(
-      `Suppression DÉFINITIVE du compte « ${accountName} ».\n\nToutes les transactions importées seront supprimées. Les factures fournisseurs liées resteront, sans compte source.\n\nPour confirmer, retapez le nom du compte :`,
-    );
-    if (confirmation !== accountName) {
-      if (confirmation !== null) {
-        setError("Suppression annulée (nom non confirmé).");
-      }
+    if (
+      !(await confirm({
+        title: `Supprimer définitivement le compte « ${accountName} » ?`,
+        description:
+          "Toutes les transactions importées seront supprimées. Les factures fournisseurs liées resteront, sans compte source. Cette opération est irréversible.",
+        confirmLabel: "Supprimer définitivement",
+        destructive: true,
+        requireText: accountName,
+        requireTextLabel: `Pour confirmer, retapez le nom du compte : « ${accountName} »`,
+      }))
+    ) {
       return;
     }
     setError(null);

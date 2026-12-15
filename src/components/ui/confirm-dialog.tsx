@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -19,6 +20,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export interface ConfirmOptions {
   title: string;
@@ -27,6 +30,19 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   /** Bouton de validation rouge (suppression, action destructive). */
   destructive?: boolean;
+  /**
+   * Saisie de confirmation exigée (suppression irréversible) : le bouton de
+   * validation reste désactivé tant que l'utilisateur n'a pas retapé ce texte
+   * à l'identique (espaces de début et de fin ignorés).
+   */
+  requireText?: string;
+  /** Libellé du champ de saisie (défaut : « Pour confirmer, tapez « … » »). */
+  requireTextLabel?: string;
+}
+
+/** Vrai si la saisie correspond au texte exigé (espaces de début et de fin ignorés). */
+export function typedConfirmationMatches(typed: string, expected: string): boolean {
+  return typed.trim() === expected.trim();
 }
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
@@ -40,37 +56,75 @@ const ConfirmContext = createContext<ConfirmFn | null>(null);
  */
 export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
+  const [typed, setTyped] = useState("");
   const resolver = useRef<((value: boolean) => void) | null>(null);
+  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const settle = useCallback((value: boolean) => {
     resolver.current?.(value);
     resolver.current = null;
     setOptions(null);
+    setTyped("");
   }, []);
 
   const confirm = useCallback<ConfirmFn>((next) => {
     // Une demande encore ouverte est considérée comme refusée.
     resolver.current?.(false);
+    setTyped("");
     setOptions(next);
     return new Promise<boolean>((resolve) => {
       resolver.current = resolve;
     });
   }, []);
 
+  const required = options?.requireText;
+  const canConfirm = !required || typedConfirmationMatches(typed, required);
+
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
       <AlertDialog open={options !== null} onOpenChange={(open) => !open && settle(false)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onOpenAutoFocus={(e) => {
+            // Saisie exigée : le curseur va directement dans le champ.
+            if (options?.requireText && inputRef.current) {
+              e.preventDefault();
+              inputRef.current.focus();
+            }
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{options?.title}</AlertDialogTitle>
             {options?.description ? (
               <AlertDialogDescription>{options.description}</AlertDialogDescription>
             ) : null}
           </AlertDialogHeader>
+          {required ? (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (canConfirm) settle(true);
+              }}
+            >
+              <Label htmlFor={inputId}>
+                {options?.requireTextLabel ?? `Pour confirmer, tapez « ${required} »`}
+              </Label>
+              <Input
+                id={inputId}
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                ref={inputRef}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </form>
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => settle(false)}>Annuler</AlertDialogCancel>
             <AlertDialogAction
+              disabled={!canConfirm}
               onClick={() => settle(true)}
               className={options?.destructive ? buttonVariants({ variant: "destructive" }) : undefined}
             >
