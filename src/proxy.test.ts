@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ limit: vi.fn(), used: [] as string[] }));
+const mocks = vi.hoisted(() => ({ limit: vi.fn(), used: [] as string[], cronOk: false }));
 
 vi.mock("@/lib/auth", () => ({ auth: (handler: unknown) => handler }));
 vi.mock("@/lib/rate-limit", () => {
@@ -18,8 +18,10 @@ vi.mock("@/lib/rate-limit", () => {
     getPortalRatelimit: make("portal"),
     getAIRatelimit: make("ai"),
     getApiRatelimit: make("api"),
+    getUserApiRatelimit: make("api-user"),
   };
 });
+vi.mock("@/lib/cron-auth", () => ({ verifyCronSecret: () => mocks.cronOk }));
 
 import proxy from "./proxy";
 
@@ -58,6 +60,23 @@ describe("proxy — limitation avant les routes publiques", () => {
     expect(mocks.used[0]).toBe(`${kind}|proxy:${kind}:203.0.113.9`);
   });
 
+  it("analyse appelée par une tâche interne (secret valide) : non limitée", async () => {
+    mocks.cronOk = true;
+    try {
+      await (proxy as unknown as Handler)(req("/api/documents/doc-1/analyze"));
+    } finally {
+      mocks.cronOk = false;
+    }
+    expect(mocks.used).toEqual([]);
+  });
+
+  it("analyse lancée par un utilisateur connecté : compteur par utilisateur", async () => {
+    await (proxy as unknown as Handler)(
+      req("/api/documents/doc-1/analyze", "POST", { user: { id: "u-1" }, requires2FA: false })
+    );
+    expect(mocks.used[0]).toBe("ai|proxy:ai:user:u-1");
+  });
+
   it("renvoie 429 quand la limite est atteinte, même sur une route publique", async () => {
     mocks.limit.mockResolvedValue({ success: false, reset: Date.now() + 5_000 });
     const res = await (proxy as unknown as Handler)(req("/api/auth/callback/credentials"));
@@ -76,6 +95,41 @@ describe("proxy — limitation avant les routes publiques", () => {
     );
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toContain("/login/two-factor");
+  });
+});
+
+describe("proxy — limite des routes API", () => {
+  const FULL = { user: { id: "u-1" }, requires2FA: false, twoFactorVerified: false };
+
+  beforeEach(() => {
+    mocks.used.length = 0;
+    mocks.limit.mockReset();
+    mocks.limit.mockResolvedValue({ success: true, reset: Date.now() + 10_000 });
+  });
+
+  it("utilisateur connecté : limite par utilisateur", async () => {
+    await (proxy as unknown as Handler)(req("/api/leases", "GET", FULL));
+    expect(mocks.used).toEqual(["api-user|user:u-1"]);
+  });
+
+  it("sans session : limite stricte par IP", async () => {
+    await (proxy as unknown as Handler)(req("/api/leases", "GET"));
+    expect(mocks.used).toEqual(["api|203.0.113.9"]);
+  });
+
+  it.each(["/api/webhooks/stripe", "/api/cron/generate-drafts", "/api/public/siret"])(
+    "%s : route publique, aucune limite du proxy",
+    async (path) => {
+      await (proxy as unknown as Handler)(req(path, "POST"));
+      expect(mocks.used).toEqual([]);
+    }
+  );
+
+  it("limite atteinte : 429 avec Retry-After", async () => {
+    mocks.limit.mockResolvedValue({ success: false, reset: Date.now() + 5_000 });
+    const res = await (proxy as unknown as Handler)(req("/api/leases", "GET", FULL));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBeTruthy();
   });
 });
 

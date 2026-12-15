@@ -21,6 +21,7 @@ vi.mock("@upstash/ratelimit", () => ({
 import {
   getLoginRatelimit,
   getApiRatelimit,
+  getUserApiRatelimit,
   get2FARatelimit,
   getPortalRatelimit,
   getAIRatelimit,
@@ -121,6 +122,27 @@ describe("getApiRatelimit — 10 req / 10s", () => {
   });
 });
 
+describe("getUserApiRatelimit — 60 req / 10s", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("autorise 60 requêtes puis bloque la 61e, compteur distinct de la limite par IP", async () => {
+    const limiter = getUserApiRatelimit();
+    const key = `user:u-${Date.now()}`;
+    for (let i = 0; i < 60; i++) expect((await limiter.limit(key)).success).toBe(true);
+    expect((await limiter.limit(key)).success).toBe(false);
+    expect((await getApiRatelimit().limit(key)).success).toBe(true);
+  });
+
+  it("réinitialise après 10 s", async () => {
+    const limiter = getUserApiRatelimit();
+    const key = `user:reset-${Date.now()}`;
+    for (let i = 0; i < 61; i++) await limiter.limit(key);
+    vi.advanceTimersByTime(10_001);
+    expect((await limiter.limit(key)).success).toBe(true);
+  });
+});
+
 describe("getPortalRatelimit — 5 req / 300s", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -190,6 +212,9 @@ describe("rate-limit — branche Redis (credentials configurés)", () => {
       expect(getter()).toBeDefined();
     }
     expect(mocks.slidingWindow).toHaveBeenCalledWith(5, "15 m");
+    expect(mod.getUserApiRatelimit()).toBeDefined();
+    expect(mocks.slidingWindow).toHaveBeenCalledWith(60, "10 s");
+    expect(mocks.RatelimitCtor).toHaveBeenCalledWith(expect.objectContaining({ prefix: "rl:api-user" }));
   });
 
   it("retourne le Redis en cache lors du second appel (ligne 15)", async () => {
