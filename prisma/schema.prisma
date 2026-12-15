@@ -3025,6 +3025,9 @@ model Document {
   @@index([expiresAt])
   @@index([aiStatus])
   @@index([versionOf])
+  // Un seul numéro de version par document parent (audit A67) — script
+  // scripts/20261217_document_version_unique.sql à exécuter AVANT le déploiement.
+  @@unique([versionOf, versionNumber])
   // Index partiel (aiStatus, aiRetryCount) WHERE aiStatus = 'error' : créé par
   // scripts/20261216_document_ai_retry_count.sql (non exprimable dans Prisma).
 }
