@@ -22,13 +22,12 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { checkNumberField, numberOrNull } from "@/lib/number-input";
+import { AI_CHAT_MAX_MESSAGE_LENGTH, chatMessagesToSend, type ClientChatMessage } from "@/lib/ai-chat-input";
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 
-interface ChatMsg {
-  role: "user" | "assistant";
-  content: string;
-}
+/** `excluded` : message refusé ou message d'erreur, affiché mais jamais renvoyé (A262). */
+type ChatMsg = ClientChatMessage;
 
 interface GeneratedLetter {
   subject: string;
@@ -42,6 +41,8 @@ interface PredictionResult {
   tenantId: string;
   tenantName: string;
   lotLabel: string;
+  currentDebt: number;
+  source: "ia" | "regles";
   riskScore: number;
   riskLevel: "low" | "medium" | "high" | "critical";
   defaultProbability: number;
@@ -54,6 +55,9 @@ interface PredictionSummary {
   predictions: PredictionResult[];
   generatedAt: string;
   totalTenants: number;
+  aiAnalyzedCount: number;
+  ruleBasedCount: number;
+  aiProfileLimit: number;
   highRiskCount: number;
   totalExposure: number;
 }
@@ -67,27 +71,38 @@ function ChatbotTab() {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const sendMessage = useCallback(async () => {
-    if (!input.trim() || loading) return;
-    const userMsg: ChatMsg = { role: "user", content: input.trim() };
+    const question = input.trim();
+    if (!question || loading || question.length > AI_CHAT_MAX_MESSAGE_LENGTH) return;
+    const userMsg: ChatMsg = { role: "user", content: question };
     const newMessages = [...messages, userMsg];
     setMessages(newMessages);
     setInput("");
     setLoading(true);
 
+    // En cas d'échec, la question et le message d'erreur restent affichés mais ne
+    // seront plus renvoyés : une question refusée ne bloque pas les suivantes.
+    const fail = (message: string, restoreInput: boolean) => {
+      setMessages((prev) => [
+        ...prev.map((m) => (m === userMsg ? { ...m, excluded: true } : m)),
+        { role: "assistant", content: message, excluded: true },
+      ]);
+      if (restoreInput) setInput(question);
+    };
+
     try {
       const res = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: newMessages }),
+        body: JSON.stringify({ messages: chatMessagesToSend(newMessages) }),
       });
       const data = (await res.json()) as { reply?: string; error?: string };
-      if (data.reply) {
+      if (res.ok && data.reply) {
         setMessages((prev) => [...prev, { role: "assistant", content: data.reply! }]);
       } else {
-        setMessages((prev) => [...prev, { role: "assistant", content: data.error ?? "Erreur inconnue" }]);
+        fail(data.error ?? "Erreur inconnue", res.status === 400);
       }
     } catch {
-      setMessages((prev) => [...prev, { role: "assistant", content: "Erreur de connexion au serveur." }]);
+      fail("Erreur de connexion au serveur.", false);
     } finally {
       setLoading(false);
       setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }), 100);
@@ -133,10 +148,15 @@ function ChatbotTab() {
                 "max-w-[80%] rounded-lg px-4 py-2.5 text-sm",
                 msg.role === "user"
                   ? "bg-primary text-primary-foreground"
-                  : "bg-muted"
+                  : "bg-muted",
+                msg.excluded && msg.role === "user" && "opacity-60",
+                msg.excluded && msg.role === "assistant" && "bg-danger-soft text-danger"
               )}
             >
               <div className="whitespace-pre-wrap">{msg.content}</div>
+              {msg.excluded && msg.role === "user" && (
+                <p className="mt-1 text-xs opacity-80">Non envoyée à l&apos;assistant</p>
+              )}
             </div>
             {msg.role === "user" && (
               <div className="flex-shrink-0 h-8 w-8 rounded-full bg-muted flex items-center justify-center">
@@ -166,17 +186,23 @@ function ChatbotTab() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && sendMessage()}
             placeholder="Posez votre question..."
+            maxLength={AI_CHAT_MAX_MESSAGE_LENGTH}
+            aria-describedby="chat-input-count"
             className="flex-1 rounded-lg border bg-background px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
             disabled={loading}
           />
           <button
             onClick={sendMessage}
-            disabled={loading || !input.trim()}
+            aria-label="Envoyer la question"
+            disabled={loading || !input.trim() || input.trim().length > AI_CHAT_MAX_MESSAGE_LENGTH}
             className="rounded-lg bg-primary px-4 py-2 text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors"
           >
             <Send className="h-4 w-4" />
           </button>
         </div>
+        <p id="chat-input-count" className="mt-1 text-right text-xs text-muted-foreground">
+          {input.length.toLocaleString("fr-FR")} / {AI_CHAT_MAX_MESSAGE_LENGTH.toLocaleString("fr-FR")} caractères
+        </p>
       </div>
     </div>
   );
@@ -487,7 +513,7 @@ function PredictionTab() {
             <Card>
               <CardContent className="pt-6">
                 <p className="text-2xl font-bold">{data.totalTenants}</p>
-                <p className="text-xs text-muted-foreground">Locataires analysés</p>
+                <p className="text-xs text-muted-foreground">Locataires évalués</p>
               </CardContent>
             </Card>
             <Card>
@@ -501,7 +527,7 @@ function PredictionTab() {
                 <p className="text-2xl font-bold">
                   {data.totalExposure.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })}
                 </p>
-                <p className="text-xs text-muted-foreground">Exposition totale</p>
+                <p className="text-xs text-muted-foreground">Exposition totale (reste dû échu)</p>
               </CardContent>
             </Card>
             <Card>
@@ -513,6 +539,20 @@ function PredictionTab() {
               </CardContent>
             </Card>
           </div>
+
+          {data.totalTenants > 0 && (
+            <p className="text-sm text-muted-foreground" role="status">
+              {data.aiAnalyzedCount > 0
+                ? <>
+                    <strong>{data.aiAnalyzedCount}</strong> locataire(s) analysé(s) par l&apos;IA
+                    {data.ruleBasedCount > 0 && (
+                      <>{" "}(les {data.aiProfileLimit} plus exposés au plus), <strong>{data.ruleBasedCount}</strong> évalué(s) par le calcul de règles</>
+                    )}
+                    . L&apos;origine est indiquée sur chaque fiche.
+                  </>
+                : <>Analyse IA indisponible : les {data.totalTenants} locataire(s) ont été évalués par le calcul de règles.</>}
+            </p>
+          )}
 
           {/* Predictions list */}
           {data.predictions.length === 0 ? (
@@ -538,6 +578,9 @@ function PredictionTab() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="font-medium">{p.tenantName}</p>
                             <Badge variant="outline" className="text-xs">{p.lotLabel}</Badge>
+                            <Badge variant="secondary" className="text-xs">
+                              {p.source === "ia" ? "Analyse IA" : "Calcul de règles"}
+                            </Badge>
                             <Badge
                               className={cn(
                                 "text-xs",
@@ -577,6 +620,9 @@ function PredictionTab() {
                           {/* Stats row */}
                           <div className="mt-3 flex gap-4 text-xs text-muted-foreground">
                             <span>Probabilité impayé : <strong>{Math.round(p.defaultProbability * 100)}%</strong></span>
+                            {p.currentDebt > 0 && (
+                              <span>Reste dû échu : <strong>{p.currentDebt.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })}</strong></span>
+                            )}
                             {p.predictedDaysLate > 0 && (
                               <span>Retard estimé : <strong>{p.predictedDaysLate}j</strong></span>
                             )}

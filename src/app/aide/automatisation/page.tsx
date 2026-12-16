@@ -41,7 +41,7 @@ export default function AutomatisationPage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Chatbot</p>
-            <p>Posez des questions en français sur votre gestion : &laquo; Quels locataires ont des impayés de plus de 30 jours ? &raquo;, &laquo; Quel est mon taux d'occupation sur la SCI Soleil ? &raquo;, &laquo; Résume l'activité du mois dernier &raquo;. L'IA interroge vos données en temps réel et répond de manière contextuelle.</p>
+            <p>Posez des questions en français sur votre gestion : &laquo; Quels locataires ont des impayés de plus de 30 jours ? &raquo;, &laquo; Quel est mon taux d'occupation sur la SCI Soleil ? &raquo;, &laquo; Résume l'activité du mois dernier &raquo;. L'assistant reçoit un résumé de la société active : immeubles (dix au plus) avec leur nombre de lots, nombre de locataires et de baux en cours, impayés échus (reste dû après règlements et avoirs) avec les locataires les plus exposés, et les derniers règlements et baux. Aucun IBAN ni coordonnée complète ne lui est transmis. Une question est limitée à 4 000 caractères ; une question refusée reste affichée mais n'est pas renvoyée, la conversation continue normalement.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Générateur de courriers</p>
@@ -49,7 +49,9 @@ export default function AutomatisationPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Prédiction d'impayés</p>
-            <p>L'IA analyse l'historique de paiement de chaque locataire sur les 12 derniers mois et calcule : un score de risque, le niveau de risque (faible/moyen/élevé/critique), la probabilité de défaut, le nombre de jours de retard prévisible et des recommandations d'action.</p>
+            <p>L'analyse porte sur chaque locataire ayant au moins un bail en cours (un locataire à plusieurs baux n'a qu'une fiche) et sur l'historique de paiement des 12 derniers mois. Elle calcule : un score de risque, le niveau de risque (faible/moyen/élevé/critique), la probabilité de défaut, le nombre de jours de retard prévisible et des recommandations d'action.</p>
+            <p className="mt-2">Une facture qui n'est pas encore échue ne compte ni comme impayée ni comme retard. Le retard se compte de l'échéance au jour où les règlements et les avoirs couvrent le montant de la facture (ou jusqu'à aujourd'hui si elle n'est pas soldée) : un règlement partiel ne rend pas une facture « payée à temps », et une facture compensée par un avoir n'est pas une dette. L'exposition totale est le reste dû des factures échues de tous les locataires évalués.</p>
+            <p className="mt-2">Les 20 locataires les plus exposés (reste dû échu, puis retard) sont analysés par l'IA ; les autres sont évalués par un calcul de règles. Chaque fiche indique son origine (&laquo; Analyse IA &raquo; ou &laquo; Calcul de règles &raquo;). Une analyse ne consomme une opération IA que si l'IA est réellement sollicitée : sans locataire à analyser, rien n'est décompté.</p>
           </div>
         </div>
         <div className="rounded-lg border p-4 bg-muted/20 mt-4">
