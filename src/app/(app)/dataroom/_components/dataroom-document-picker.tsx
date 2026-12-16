@@ -14,6 +14,9 @@ type PickerItem = { id: string; fileName: string; category: string | null };
  * l'identifiant, le nom et la catégorie transitent. Une réponse dépassée est ignorée.
  * Contre-audit A273 : « Afficher plus » transmet le curseur renvoyé par la page précédente
  * (aucun numéro de page, aucun plafond) ; le bouton disparaît quand le serveur annonce la fin.
+ * Revue adverse du 16/12/2026 : le curseur est mémorisé avec la recherche qui l'a produit et
+ * n'est renvoyé qu'avec elle ; pendant l'attente de 300 ms d'une nouvelle saisie, le bouton
+ * est masqué (la liste affichée ne correspond plus à la saisie).
  */
 export function DataroomDocumentPicker({
   societyId,
@@ -28,7 +31,8 @@ export function DataroomDocumentPicker({
 }) {
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<PickerItem[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  /** Page suivante : curseur ET recherche qui l'a produit (jamais l'un sans l'autre). */
+  const [nextPage, setNextPage] = useState<{ query: string; cursor: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const sequence = useRef(0);
@@ -41,7 +45,7 @@ export function DataroomDocumentPicker({
       const result = await searchDocumentsForDataroom(societyId, dataroomId, { query: search, cursor });
       if (current !== sequence.current) return;
       setItems((previous) => (cursor === null ? result.items : [...previous, ...result.items]));
-      setNextCursor(result.hasMore ? result.nextCursor : null);
+      setNextPage(result.hasMore && result.nextCursor ? { query: search, cursor: result.nextCursor } : null);
     } catch {
       if (current === sequence.current) setError("Impossible de charger les documents. Réessayez.");
     } finally {
@@ -91,8 +95,8 @@ export function DataroomDocumentPicker({
         )}
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
-      {nextCursor && !loading && (
-        <Button type="button" variant="outline" size="sm" onClick={() => void load(query.trim(), nextCursor)}>
+      {nextPage && !loading && nextPage.query === query.trim() && (
+        <Button type="button" variant="outline" size="sm" onClick={() => void load(nextPage.query, nextPage.cursor)}>
           Afficher plus
         </Button>
       )}
