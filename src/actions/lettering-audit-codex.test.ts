@@ -11,6 +11,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefi
 
 import { createAuditLog } from "@/lib/audit";
 import { prismaMock } from "@/test/mocks/prisma";
+import { mockDraftEntryLocks } from "@/test/draft-entry-locks";
 import { mockAuthSession } from "@/test/helpers";
 import { buildFiscalYearCloseChecklist } from "./accounting-shared";
 import { deleteJournalEntry, updateJournalEntry } from "./accounting-journal-entries";
@@ -251,6 +252,7 @@ describe("A135 — le délettrage annule l'écriture d'écart", () => {
       {
         id: "entry-ecart",
         status,
+        isValidated: status === "VALIDEE",
         piece: "ECART-AB",
         fiscalYear: { isClosed: false },
         lines: [
@@ -260,6 +262,7 @@ describe("A135 — le délettrage annule l'écriture d'écart", () => {
       },
     ] as never);
     prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.deleteMany.mockResolvedValue({ count: 1 } as never);
   }
 
   it("écart de 2 € en brouillon : supprimé au délettrage (un nouveau lettrage n'en cumule pas un second)", async () => {
@@ -274,7 +277,17 @@ describe("A135 — le délettrage annule l'écriture d'écart", () => {
         where: { societyId: SOCIETY_ID, reference: "lettering-imbalance:AB" },
       })
     );
-    expect(prismaMock.journalEntry.delete).toHaveBeenCalledWith({ where: { id: "entry-ecart" } });
+    expect(prismaMock.journalEntry.deleteMany).toHaveBeenCalledWith({
+      where: { id: "entry-ecart", societyId: SOCIETY_ID, status: "BROUILLON", isValidated: false },
+    });
+    // Ordre des verrous (relecture, point 8) : exercices, écriture d'écart, lignes.
+    const sqls = prismaMock.$queryRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join("?"));
+    const fyLock = sqls.findIndex((q) => q.includes('FROM "FiscalYear"') && q.includes("FOR SHARE"));
+    const entryLock = sqls.findIndex((q) => q.includes('FROM "JournalEntry"') && q.includes('"reference"'));
+    const lineLock = sqls.findIndex((q) => q.includes('FROM "JournalEntryLine"'));
+    expect(fyLock).toBeGreaterThanOrEqual(0);
+    expect(fyLock).toBeLessThan(entryLock);
+    expect(entryLock).toBeLessThan(lineLock);
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
   });
 
@@ -292,7 +305,7 @@ describe("A135 — le délettrage annule l'écriture d'écart", () => {
     const result = await unletterEntries(SOCIETY_ID, "AB");
 
     expect(result.success).toBe(true);
-    expect(prismaMock.journalEntry.delete).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.deleteMany).not.toHaveBeenCalled();
     const data = (prismaMock.journalEntry.create.mock.calls[0][0] as {
       data: { reference: string; lines: { create: Array<{ accountId: string; debit: number; credit: number }> } };
     }).data;
@@ -321,12 +334,13 @@ describe("A136 — une ligne lettrée ne se supprime ni ne se modifie", () => {
     prismaMock.journalEntryLine.findMany.mockResolvedValue([
       { letteringCode: "AB", lettrage: "AB" },
     ] as never);
+    mockDraftEntryLocks();
 
     const result = await deleteJournalEntry(SOCIETY_ID, ENTRY_ID);
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/délettrez d'abord le groupe AB/);
-    expect(prismaMock.journalEntry.delete).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.deleteMany).not.toHaveBeenCalled();
   });
 
   function updateInput(paymentAmount: number) {

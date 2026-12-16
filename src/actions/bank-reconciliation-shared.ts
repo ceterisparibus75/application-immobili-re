@@ -3,7 +3,11 @@
 
 import { prisma } from "@/lib/prisma";
 import { balancedLines } from "@/lib/journal-balance";
-import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
+import {
+  JournalEntryNotEditableError,
+  lockDraftJournalEntries,
+  requireOpenFiscalYearIdForDate,
+} from "@/lib/accounting-period";
 import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { Prisma } from "@/generated/prisma/client";
 import { letteredLinesMessage } from "@/lib/lettering-balance";
@@ -36,7 +40,11 @@ export type AccountingJournalClient = Pick<
 >;
 
 export type PaymentReconciliationJournalClient = AccountingJournalClient &
-  Pick<Prisma.TransactionClient, "journalEntryLine" | "fixedAssetDepreciationLine" | "fixedAsset">;
+  Pick<Prisma.TransactionClient, "journalEntryLine" | "fixedAssetDepreciationLine" | "fixedAsset"> &
+  Partial<Pick<Prisma.TransactionClient, "$queryRaw">>;
+
+const BANK_ENTRY_CONFLICT_MESSAGE =
+  "La transaction a déjà une écriture de banque validée et le paiement a sa propre écriture d'encaissement : contre-passez l'une des deux avant de rapprocher";
 
 export type BankJournalTransaction = {
   id: string;
@@ -512,9 +520,14 @@ export async function resolvePaymentReconciliationJournalEntry(
         transactionEntry.status !== "BROUILLON" ||
         transactionEntry.fiscalYear?.isClosed
       ) {
-        throw new BankEntryConflictError(
-          "La transaction a déjà une écriture de banque validée et le paiement a sa propre écriture d'encaissement : contre-passez l'une des deux avant de rapprocher"
-        );
+        throw new BankEntryConflictError(BANK_ENTRY_CONFLICT_MESSAGE);
+      }
+      // Statut et exercice relus sous verrou avant la suppression (relecture R4).
+      try {
+        await lockDraftJournalEntries(client, societyId, [transactionEntry.id], "supprimer");
+      } catch (error) {
+        if (error instanceof JournalEntryNotEditableError) throw new BankEntryConflictError(BANK_ENTRY_CONFLICT_MESSAGE);
+        throw error;
       }
       // A136 (audit Codex du 15/12/2026) : une écriture lettrée ne se supprime pas.
       const letteringCodes = await findLetteringCodesOfEntries(client, [transactionEntry.id]);
@@ -527,11 +540,23 @@ export async function resolvePaymentReconciliationJournalEntry(
       });
       // Filet A118 : une dotation d'amortissement liée ne reste jamais « POSTED » sans écriture.
       await releaseDepreciationLinesForEntries(client, [transactionEntry.id]);
-      await client.journalEntry.delete({ where: { id: transactionEntry.id } });
+      const deleted = await client.journalEntry.deleteMany({
+        where: { id: transactionEntry.id, societyId, status: "BROUILLON" },
+      });
+      if (deleted.count !== 1) throw new BankEntryConflictError(BANK_ENTRY_CONFLICT_MESSAGE);
     }
   }
 
   if (!ownEntry.isValidated && ownEntry.status === "BROUILLON" && transaction.bankAccount) {
+    // Compte 512 du brouillon remplacé seulement s'il est encore un brouillon
+    // d'exercice ouvert, relu sous verrou (relecture R4) ; sinon l'écriture
+    // reste telle quelle.
+    try {
+      await lockDraftJournalEntries(client, societyId, [ownEntry.id], "modifier");
+    } catch (error) {
+      if (error instanceof JournalEntryNotEditableError) return ownEntry.id;
+      throw error;
+    }
     const bankAccount = await upsertAccountingAccount(
       client,
       societyId,
@@ -541,6 +566,7 @@ export async function resolvePaymentReconciliationJournalEntry(
       // Une ligne lettrée garde son compte (A136).
       where: {
         journalEntryId: ownEntry.id,
+        journalEntry: { status: "BROUILLON", isValidated: false },
         account: { code: { startsWith: "512" } },
         letteringCode: null,
         lettrage: null,

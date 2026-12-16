@@ -26,7 +26,8 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { startOfAccountingDay, startOfNextAccountingDay } from "@/lib/accounting-dates";
+import { fiscalYearDateRange, startOfAccountingDay, startOfNextAccountingDay } from "@/lib/accounting-dates";
+import { lockFiscalYearForWrite } from "@/lib/accounting-period";
 import {
   findFiscalYearOverlapError,
   lockSocietyFiscalYears,
@@ -140,7 +141,7 @@ export async function attachOrphansToFiscalYear(
 
     const fy = await prisma.fiscalYear.findFirst({
       where: { id: fiscalYearId, societyId },
-      select: { id: true, year: true, isClosed: true },
+      select: { id: true, year: true, isClosed: true, startDate: true, endDate: true },
     });
     if (!fy) return { success: false, error: "Exercice introuvable pour cette société" };
     if (fy.isClosed) {
@@ -150,10 +151,26 @@ export async function attachOrphansToFiscalYear(
       };
     }
 
-    const result = await prisma.journalEntry.updateMany({
-      where: { societyId, fiscalYearId: null },
-      data: { fiscalYearId },
+    // Relecture du chantier A294 : exercice verrouillé (FOR SHARE) et relu
+    // dans la transaction ; seules les orphelines DATÉES dans l'exercice y
+    // sont rattachées (ensemble unique des écritures d'un exercice, A3) — avant,
+    // toutes les orphelines l'étaient, quelle que soit leur date.
+    const result = await prisma.$transaction(async (tx) => {
+      if ((await lockFiscalYearForWrite(tx, fy.id)) === true) return null;
+      return tx.journalEntry.updateMany({
+        where: { societyId, fiscalYearId: null, entryDate: fiscalYearDateRange(fy) },
+        data: { fiscalYearId },
+      });
     });
+    if (!result) {
+      return { success: false, error: "Impossible de rattacher à un exercice clos. Choisissez un exercice ouvert." };
+    }
+    if (result.count === 0) {
+      return {
+        success: false,
+        error: `Aucune écriture orpheline n'est datée dans l'exercice ${fy.year} : choisissez l'exercice qui couvre leurs dates ou créez-le.`,
+      };
+    }
 
     await createAuditLog({
       societyId,

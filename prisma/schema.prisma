@@ -2676,10 +2676,13 @@ model JournalEntry {
   documentId    String? // Pièce justificative GED liée à l'écriture
 
   // Numéro d'écriture FEC (DGFiP A.47 A-1).
-  // Attribué au moment de la clôture de l'exercice (ou via
-  // assignFecNumbersToFiscalYear). Séquentiel par fiscalYearId, zero-paddé sur
-  // 8 chiffres, ordonné par (entryDate ASC, createdAt ASC). Immuable une fois
-  // posé — garantit l'inaltérabilité exigée par l'article 54 du CGI.
+  // Attribué dans la transaction de clôture de l'exercice (ou par sa reprise,
+  // assignMissingFecNumbers). Séquentiel par fiscalYearId, zero-paddé sur
+  // 8 chiffres, ordonné à-nouveaux d'abord puis par ordre chronologique de
+  // validation (LPF A47 A-1). Immuable une fois posé — inaltérabilité exigée
+  // par l'article 54 du CGI. Unicité par exercice : index unique partiel
+  // "JournalEntry_fiscalYearId_fecEcritureNum_key" (WHERE fecEcritureNum IS NOT
+  // NULL), créé en SQL par la migration 20261216130000 (non exprimable ici).
   fecEcritureNum String?
 
   society                     Society                      @relation(fields: [societyId], references: [id], onDelete: Cascade)
@@ -2718,6 +2721,15 @@ model JournalEntryLine {
   // (loyer encaissé pour l'usufruitier, gros travaux portés par le nu-propriétaire).
   // Renseigné manuellement par le comptable ou par un futur automate.
   auxiliaryProprietaireId String?
+
+  // Ligne FEC figée à la clôture (audit externe du 16/12/2026, A297) : la ligne
+  // exacte du fichier (18 colonnes séparées par des tabulations, libellés de
+  // compte et de compte auxiliaire, lettrage compris), posée dans la même
+  // transaction que la clôture et la numérotation. L'export d'un exercice clos
+  // la reprend telle quelle : renommer un locataire ou un compte ne modifie plus
+  // un FEC déjà numéroté. Null : ligne non figée (exercice ouvert).
+  // Script : scripts/20261216_comptabilite_fec.sql (migration-gated).
+  fecFrozenRow String?
 
   journalEntry           JournalEntry      @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
   account                AccountingAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)

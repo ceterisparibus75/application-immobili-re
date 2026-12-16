@@ -130,18 +130,26 @@ export function buildBreakdown(
 // categorizeTransactions — mettre à jour la catégorie de transactions
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * Report de la catégorie d'une transaction sur la contrepartie de son écriture
+ * de banque. Renvoie null (fait ou sans objet) ou le motif du refus, en
+ * français (relecture adverse du 16/12/2026, A4) : seule une écriture en
+ * BROUILLON d'un exercice ouvert est modifiée. Avant, la ligne d'une écriture
+ * validée, clôturée ou numérotée était réécrite (compte, montant), ce qui
+ * changeait un FEC déjà figé et une balance révisée.
+ */
 export async function syncSimpleBankJournalEntryCounterpart(
   societyId: string,
   transactionId: string,
   category: string
-): Promise<void> {
+): Promise<string | null> {
   const mappings = await loadMappingsForSociety(societyId);
   const fallback = resolveAccountForCategory(
     mappings,
     category,
     getCategoryLabel(category)
   );
-  if (!fallback) return;
+  if (!fallback) return null;
 
   const transaction = await prisma.bankTransaction.findFirst({
     where: { id: transactionId, bankAccount: { societyId } },
@@ -151,6 +159,9 @@ export async function syncSimpleBankJournalEntryCounterpart(
       journalEntry: {
         select: {
           journalType: true,
+          status: true,
+          piece: true,
+          fiscalYear: { select: { isClosed: true, year: true } },
           lines: {
             select: {
               id: true,
@@ -167,21 +178,29 @@ export async function syncSimpleBankJournalEntryCounterpart(
   });
 
   const journalEntry = transaction?.journalEntry;
-  if (!transaction || !journalEntry || journalEntry.journalType !== "BQUE") return;
-  if (journalEntry.lines.length !== 2) return;
+  if (!transaction || !journalEntry || journalEntry.journalType !== "BQUE") return null;
+  if (journalEntry.lines.length !== 2) return null;
 
   const isIncome = transaction.amount > 0;
   const bankLine = journalEntry.lines.find((line) =>
     (line.account.code.startsWith("512") || line.account.type === "5") &&
     (isIncome ? line.debit > 0 : line.credit > 0)
   );
-  if (!bankLine) return;
+  if (!bankLine) return null;
 
   const contraLine = journalEntry.lines.find((line) => line.id !== bankLine.id);
-  if (!contraLine) return;
+  if (!contraLine) return null;
   // Une ligne lettrée garde son compte et son montant (A136, audit Codex du
   // 15/12/2026) : il faut délettrer le groupe avant de recatégoriser.
-  if (contraLine.letteringCode || contraLine.lettrage) return;
+  if (contraLine.letteringCode || contraLine.lettrage) return null;
+
+  const piece = journalEntry.piece?.trim() ? ` ${journalEntry.piece.trim()}` : "";
+  if (journalEntry.fiscalYear?.isClosed) {
+    return `L'écriture de banque${piece} « ${transaction.label} » appartient à l'exercice ${journalEntry.fiscalYear.year}, clôturé : son compte n'est pas modifié.`;
+  }
+  if (journalEntry.status !== "BROUILLON") {
+    return `L'écriture de banque${piece} « ${transaction.label} » est validée : son compte n'est pas modifié. Passez une écriture de reclassement si besoin.`;
+  }
 
   const contraAccount = await prisma.accountingAccount.upsert({
     where: { societyId_code: { societyId, code: fallback.code } },
@@ -196,8 +215,13 @@ export async function syncSimpleBankJournalEntryCounterpart(
   });
 
   const amount = Math.abs(transaction.amount);
-  await prisma.journalEntryLine.update({
-    where: { id: contraLine.id },
+  // Écriture conditionnelle : un brouillon validé ou un exercice clôturé
+  // entre-temps n'est pas modifié.
+  const written = await prisma.journalEntryLine.updateMany({
+    where: {
+      id: contraLine.id,
+      journalEntry: { status: "BROUILLON", fiscalYear: { isClosed: false } },
+    },
     data: {
       accountId: contraAccount.id,
       label: transaction.label,
@@ -205,4 +229,8 @@ export async function syncSimpleBankJournalEntryCounterpart(
       credit: isIncome ? amount : 0,
     },
   });
+  if ((written?.count ?? 0) === 0) {
+    return `L'écriture de banque${piece} « ${transaction.label} » a été validée ou son exercice clôturé entre-temps : son compte n'est pas modifié.`;
+  }
+  return null;
 }

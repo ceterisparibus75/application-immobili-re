@@ -8,6 +8,8 @@ import { createAuditLog } from "@/lib/audit";
 import { bankReconciliationSchema, type BankReconciliationInput } from "@/validations/bank";
 import {
   ClosedFiscalYearError,
+  JournalEntryNotEditableError,
+  lockDraftJournalEntries,
   NoOpenFiscalYearError,
   requireOpenFiscalYearIdForDate,
 } from "@/lib/accounting-period";
@@ -521,11 +523,19 @@ export async function unreconcile(
           data: { isReconciled: false, journalEntryId: null },
         });
         if (locked.journalEntryId && !linkedIsOwnPaymentEntry) {
+          // Exercice puis écriture verrouillés, statut relu (relecture R4,
+          // audit A313) : une écriture validée entre-temps n'est pas supprimée.
+          await lockDraftJournalEntries(tx, societyId, [locked.journalEntryId], "supprimer");
           // A136 : une écriture lettrée ne se supprime pas.
           await assertEntriesNotLettered(tx, [locked.journalEntryId]);
           // Filet A118 : une dotation d'amortissement liée ne reste jamais « POSTED » sans écriture.
           await releaseDepreciationLinesForEntries(tx, [locked.journalEntryId]);
-          await tx.journalEntry.delete({ where: { id: locked.journalEntryId } });
+          const deleted = await tx.journalEntry.deleteMany({
+            where: { id: locked.journalEntryId, societyId, status: "BROUILLON" },
+          });
+          if (deleted.count !== 1) {
+            throw new JournalEntryNotEditableError("Impossible d'annuler le rapprochement : son écriture a changé entre-temps. Rechargez la page.");
+          }
         }
         // Si la suppression annule un trop-perçu, retirer l'éventuel ajustement
         await tx.tenantBalanceAdjustment.deleteMany({
@@ -566,6 +576,7 @@ export async function unreconcile(
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
     if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     if (error instanceof LetteredLineError) return { success: false, error: error.message };
+    if (error instanceof JournalEntryNotEditableError) return { success: false, error: error.message };
     console.error("[unreconcile]", error);
     return { success: false, error: "Erreur lors de l'annulation" };
   }
@@ -602,7 +613,14 @@ async function linkOrCreateBankJournalEntry(
       });
     }
   }
-  return createBankJournalEntryForTransaction(prisma, societyId, transaction);
+  // Création ET liaison dans une transaction (relecture R5) : l'exercice y est
+  // verrouillé FOR SHARE jusqu'à l'écriture ; la transaction bancaire est
+  // relue sous verrou (une écriture déjà liée entre-temps est reprise).
+  return prisma.$transaction(async (tx) => {
+    const locked = await lockBankTransaction(tx, transaction.id);
+    if (locked.journalEntryId) return locked.journalEntryId;
+    return createBankJournalEntryForTransaction(tx, societyId, transaction);
+  });
 }
 
 export async function generateJournalEntry(

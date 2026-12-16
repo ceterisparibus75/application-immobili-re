@@ -318,7 +318,7 @@ export default function NouvelleEcriturePage() {
                 : <><AlertTriangle className="h-4 w-4" />Écart : {formatCurrency(diff)}</>
               )}
             </div>
-            <Button variant="outline" size="sm" onClick={handleBalance} disabled={isBalanced || diff <= 0.01}>
+            <Button variant="outline" size="sm" onClick={handleBalance} disabled={isBalanced || diff === 0}>
               <Scale className="h-4 w-4" />
               Équilibrer
             </Button>

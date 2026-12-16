@@ -15,7 +15,7 @@ import { createAuditLog } from "@/lib/audit";
 import {
   ClosedFiscalYearError,
   NoOpenFiscalYearError,
-  resolveOpenFiscalYearIdForDate,
+  requireOpenFiscalYearIdForDate,
 } from "@/lib/accounting-period";
 import { getChargeAccountCodePrefixes, type ChargeAccountingCategory } from "@/lib/charge-accounting-mapping";
 import { encrypt, decrypt } from "@/lib/encryption";
@@ -523,15 +523,14 @@ export async function validateSupplierInvoice(
     const vatFranchise = society?.vatRegime === "FRANCHISE";
 
     const invoiceEntryDate = new Date(invoice.invoiceDate);
-    const invoiceFiscalYearId = await resolveOpenFiscalYearIdForDate(prisma, societyId, invoiceEntryDate);
-    if (!invoiceFiscalYearId) {
-      return {
-        success: false,
-        error: new NoOpenFiscalYearError(invoiceEntryDate).message,
-      };
-    }
 
     const result = await prisma.$transaction(async (tx) => {
+      // Exercice résolu DANS la transaction qui crée l'écriture : le verrou
+      // FOR SHARE tient jusqu'à l'écriture, une clôture concurrente attend
+      // (relecture A294, A2). Sans exercice ouvert : NoOpenFiscalYearError /
+      // ClosedFiscalYearError, rien n'est validé.
+      const invoiceFiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, invoiceEntryDate);
+
       // 0. Passage PENDING_REVIEW → VALIDATED par mise à jour conditionnelle,
       // AVANT la charge et l'écriture : de deux validations simultanées, une
       // seule obtient count = 1, l'autre ne crée rien (A42).
@@ -749,15 +748,12 @@ export async function markSupplierInvoicePaid(
     }
 
     const paidEntryDate = new Date(parsed.data.paidAt);
-    const paidFiscalYearId = await resolveOpenFiscalYearIdForDate(prisma, societyId, paidEntryDate);
-    if (!paidFiscalYearId) {
-      return {
-        success: false,
-        error: new NoOpenFiscalYearError(paidEntryDate).message,
-      };
-    }
 
     const result = await prisma.$transaction(async (tx) => {
+      // Exercice résolu et verrouillé (FOR SHARE) dans la transaction qui crée
+      // l'écriture de règlement (relecture A294, A2).
+      const paidFiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, paidEntryDate);
+
       // 0. Passage VALIDATED → PAID par mise à jour conditionnelle, AVANT
       // l'écriture bancaire : de deux marquages simultanés, un seul obtient
       // count = 1, l'autre ne crée rien (A43).

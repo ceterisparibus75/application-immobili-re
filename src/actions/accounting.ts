@@ -16,12 +16,14 @@ export type {
   FiscalYearRow,
   FrequentAccountRow,
   GrandLivreRow,
+  NonCompliantEntry,
 } from "@/actions/accounting-shared";
 
 export {
   getFiscalYears,
   createFiscalYear,
   closeFiscalYear,
+  resumeFiscalYearClose,
   getFiscalYearCloseChecklist,
   generateOpeningEntries,
 } from "@/actions/accounting-fiscal-years";
