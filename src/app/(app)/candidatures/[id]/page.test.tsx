@@ -109,4 +109,15 @@ describe("fiche candidature convertie", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/a été archivé/);
     expect(screen.queryByRole("button", { name: /Restaurer le locataire/ })).toBeNull();
   });
+
+  it("A369 : locataire créé introuvable → « n'est plus accessible », sans mention d'archivage ni bouton", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(null as never);
+    await renderPage();
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Le locataire créé depuis cette candidature n'est plus accessible.");
+    expect(status).not.toHaveTextContent(/archivé/);
+    expect(screen.queryByRole("button", { name: /Restaurer le locataire|Ouvrir le locataire créé|Créer le locataire/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /Préparer un bail/ })).toHaveAttribute("href", `/baux/nouveau/complet?lotId=${LOT_ID}`);
+  });
 });

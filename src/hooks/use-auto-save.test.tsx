@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildDraftKey, writeDraft } from "@/lib/form-draft";
@@ -61,5 +62,38 @@ describe("useFormDraft", () => {
     act(() => { result.current.discard(); });
     expect(localStorage.getItem(KEY)).toBeNull();
     expect(result.current.pendingDraft).toBeNull();
+  });
+
+  it("A370 : un préremplissage suivi de resetBaseline ne rend pas le formulaire modifié et n'écrit aucun brouillon", () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => {
+      const [name, setName] = useState("");
+      const draft = useFormDraft({ formId: "test", data: { name }, delay: 500 });
+      return { draft, setName };
+    });
+    // Préremplissage chargé après l'ouverture, dans le même lot que resetBaseline.
+    act(() => {
+      result.current.setName("Prérempli");
+      result.current.draft.resetBaseline();
+    });
+    expect(result.current.draft.isDirty).toBe(false);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(localStorage.getItem(KEY)).toBeNull();
+
+    // Une vraie saisie ensuite redevient « modifiée » et s'enregistre.
+    act(() => { result.current.setName("Prérempli puis corrigé"); });
+    expect(result.current.draft.isDirty).toBe(true);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(JSON.parse(localStorage.getItem(KEY)!).data).toEqual({ name: "Prérempli puis corrigé" });
+  });
+
+  it("sans resetBaseline, le même préremplissage compterait comme une saisie (témoin)", () => {
+    const { result } = renderHook(() => {
+      const [name, setName] = useState("");
+      const draft = useFormDraft({ formId: "test", data: { name }, delay: 500 });
+      return { draft, setName };
+    });
+    act(() => { result.current.setName("Prérempli"); });
+    expect(result.current.draft.isDirty).toBe(true);
   });
 });

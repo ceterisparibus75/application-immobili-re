@@ -93,7 +93,9 @@ export default async function CandidatureDetailPage({
   const convertedTenantArchivedAt = candidate.convertedTenantId && !activeTenantId
     ? (convertedTenant?.deletedAt ?? null)
     : null;
-  const convertedTenantArchived = Boolean(candidate.convertedTenantId && !activeTenantId);
+  // Fiche introuvable (supprimée ou hors société) : libellé distinct de l'archivage.
+  const convertedTenantMissing = Boolean(candidate.convertedTenantId && !convertedTenant);
+  const convertedTenantArchived = Boolean(convertedTenant?.deletedAt);
   // Restauration proposée seulement pour une fiche archivée encore présente et
   // non anonymisée (RGPD) ; l'action refait tous les contrôles sous verrou.
   const restorableTenantId = convertedTenant?.deletedAt
@@ -273,6 +275,7 @@ export default async function CandidatureDetailPage({
                 }}
                 convertedTenantId={activeTenantId}
                 convertedTenantArchived={convertedTenantArchived}
+                convertedTenantMissing={convertedTenantMissing}
                 convertedTenantArchivedAt={convertedTenantArchivedAt ? formatDate(convertedTenantArchivedAt) : null}
                 restorableTenantId={restorableTenantId}
               />

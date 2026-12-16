@@ -257,7 +257,9 @@ class TenantEmailTakenError extends Error {}
 class CandidateEmailMissingError extends Error {}
 
 const ARCHIVED_TENANT_MESSAGE =
-  "Cette candidature a déjà été convertie, mais le locataire créé a été archivé : sa fiche n'est plus accessible. Aucun nouveau locataire n'a été créé ; vous pouvez le restaurer depuis la fiche de la candidature.";
+  "Cette candidature a déjà été convertie, mais le locataire créé a été archivé : sa fiche n'est plus accessible. Aucun nouveau locataire n'a été créé ; vous pouvez le restaurer depuis la fiche de la candidature, sauf s'il a été anonymisé.";
+const MISSING_TENANT_MESSAGE =
+  "Cette candidature a déjà été convertie, mais le locataire créé n'est plus accessible. Aucun nouveau locataire n'a été créé.";
 
 /**
  * Candidature déjà convertie : renvoie le locataire créé s'il est toujours
@@ -270,10 +272,12 @@ async function alreadyConverted(
 ): Promise<ActionResult<{ tenantId: string; alreadyConverted?: boolean; message?: string }>> {
   if (!tenantId) return { success: false, error: "Cette candidature a déjà été convertie en locataire" };
   const tenant = await prisma.tenant.findFirst({
-    where: { id: tenantId, societyId, deletedAt: null },
-    select: { id: true },
+    where: { id: tenantId, societyId },
+    select: { id: true, deletedAt: true },
   });
-  if (!tenant) return { success: false, error: ARCHIVED_TENANT_MESSAGE };
+  // Fiche disparue (ou hors de la société) : libellé distinct de l'archivage.
+  if (!tenant) return { success: false, error: MISSING_TENANT_MESSAGE };
+  if (tenant.deletedAt) return { success: false, error: ARCHIVED_TENANT_MESSAGE };
   return {
     success: true,
     data: {
@@ -282,16 +286,6 @@ async function alreadyConverted(
       message: "Cette candidature a déjà été convertie : ouverture du locataire existant.",
     },
   };
-}
-
-/**
- * Clé du verrou consultatif de conversion (A368) : société + courriel
- * normalisé (espaces retirés, minuscules). Deux conversions de candidatures
- * différentes au même courriel se succèdent : la seconde voit le locataire
- * créé par la première et est refusée, comme en séquence.
- */
-function candidateConversionLockKey(societyId: string, email: string): string {
-  return `candidate-conversion:${societyId}:${email.trim().toLowerCase()}`;
 }
 
 export async function convertCandidateToTenant(
@@ -360,8 +354,12 @@ export async function convertCandidateToTenant(
         // 3. A368 : sérialisation par société + courriel normalisé, puis
         //    recherche d'un locataire existant (casse ignorée) : refus, la
         //    transaction annule la prise de conversion.
-        const lockKey = candidateConversionLockKey(societyId, email);
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+        //    Clé « candidate-conversion:<société>:<courriel> » mise en
+        //    minuscules PAR POSTGRESQL (lower), même règle de casse que la
+        //    recherche ILIKE qui suit : en JS, toLowerCase diffère pour le sigma
+        //    final grec (« ΣΑΣ » → « σας », PostgreSQL → « σασ »), deux courriels
+        //    égaux pour ILIKE obtenaient deux verrous distincts.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('candidate-conversion:' || ${societyId}::text || ':' || lower(${email}::text)))`;
         const existingTenant = await tx.tenant.findFirst({
           where: { societyId, deletedAt: null, email: { equals: escapeLikeWildcards(email), mode: "insensitive" } },
           select: { id: true },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useId, cloneElement, isValidElement, type ReactElement } from "react";
+import { useState, useEffect, useId, useRef, cloneElement, isValidElement, type ReactElement } from "react";
 import { FixedRateModeField } from "@/components/revisions/fixed-rate-mode-field";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -341,6 +341,9 @@ export default function BailCompletPage() {
     isThirdPartyManaged, managingContactId, managementFeeValue, managementFeeBasis,
   };
   const draft = useFormDraft<typeof draftData>({ formId: "bail-complet", data: draftData });
+  const resetDraftBaseline = draft.resetBaseline;
+  // A370 : le préremplissage depuis l'adresse ne s'applique qu'une fois.
+  const urlPrefillApplied = useRef(false);
   useUnsavedChangesGuard(draft.isDirty && !isLoading);
 
   function restoreDraft() {
@@ -375,9 +378,11 @@ export default function BailCompletPage() {
   }
 
   // ── Fetch données ──
+  // Dépend de l'identifiant de la société (pas de l'objet, recréé au rafraîchissement).
+  const activeSocietyId = activeSociety?.id;
   useEffect(() => {
-    if (!activeSociety) return;
-    const sid = activeSociety.id;
+    if (!activeSocietyId) return;
+    const sid = activeSocietyId;
     async function fetchOptions() {
       const [buildingList, tenantList, lotList] = await Promise.all([
         getBuildings(sid), getActiveTenants(sid), getLots(sid),
@@ -391,7 +396,12 @@ export default function BailCompletPage() {
       setLots(lotOptions);
 
       // A370 : présélection du lot visé et du locataire créé (vérifiés dans
-      // les listes de la société active), modifiables ensuite.
+      // les listes de la société active), modifiables ensuite. Une seule fois
+      // (un rechargement des listes n'écrase pas les choix de l'utilisateur),
+      // et intégrée à l'état de référence du brouillon : sans saisie, ni garde
+      // « modifications non enregistrées » ni brouillon enregistré.
+      if (urlPrefillApplied.current) return;
+      urlPrefillApplied.current = true;
       const prefill = resolveLeaseUrlPrefill(window.location.search, lotOptions, tenantList);
       if (prefill.lot) {
         setUseExistingBuilding(true);
@@ -403,10 +413,11 @@ export default function BailCompletPage() {
         setUseExistingTenant(true);
         setExistingTenantId(prefill.tenantId);
       }
+      if (prefill.lot || prefill.tenantId) resetDraftBaseline();
       setPrefillNotice(prefill.notice);
     }
     void fetchOptions();
-  }, [activeSociety]);
+  }, [activeSocietyId, resetDraftBaseline]);
 
   useEffect(() => {
     if (!isThirdPartyManaged) return;
