@@ -26,15 +26,17 @@ import {
 import {
   computeLines,
   computePeriodDates,
-  computeIssueDueDate,
   computeManagementFee,
   buildRentCallLines,
   computeInvoicePreview,
   computeRentInvoiceDraft,
   findBlockingRentCallForPart,
+  rentCallDueDate,
   rentCallHistorySelect,
   rentCallParts,
   type InvoicePreview,
+  type InvoicePreviewLine,
+  type RentCallPart,
 } from "./invoice-shared";
 import {
   findPeriodExclusion,
@@ -43,7 +45,7 @@ import {
 } from "@/lib/invoice-generation-exclusion";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
-import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
+import { findBlockingRentCall, lockLeaseRentCalls, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 
 const invoiceGenerationExclusionSchema = z.object({
   leaseId: z.string().cuid(),
@@ -308,42 +310,61 @@ export async function generateInvoiceFromLease(
       };
     }
 
-    const createdIds: string[] = [];
-    let totalTTC = 0;
+    // Lignes calculées avant la transaction (lectures éventuelles des révisions).
+    const prepared: Array<{ part: RentCallPart; rentHT: number; chargesHT: number; lines: InvoicePreviewLine[] }> = [];
     for (const part of pending) {
-      const { rentHT, chargesHT, lines: invoiceLines } = await buildRentCallLines({
+      const { rentHT, chargesHT, lines } = await buildRentCallLines({
         lease, prorated: part.prorated, periodStart, periodEnd, lotLabel, periodLabel,
       });
-      const { totalHT: partHT, totalVAT: partVAT, totalTTC: partTTC } = invoiceTotalsFromLines(invoiceLines);
-      totalTTC = roundCents(totalTTC + partTTC);
-      const { issueDate, dueDate } = part.split
-        ? computeIssueDueDate(part.periodStart, part.periodEnd, lease.billingTerm)
-        : computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
+      prepared.push({ part, rentHT, chargesHT, lines });
+    }
 
-      const invoice = await prisma.invoice.create({
-        data: {
-          societyId,
-          tenantId: part.tenantId,
-          leaseId: lease.id,
-          invoiceType: "APPEL_LOYER",
-          status: "BROUILLON",
-          issueDate,
-          dueDate,
-          periodStart: part.split ? part.periodStart : periodStart,
-          periodEnd: part.split ? part.periodEnd : periodEnd,
-          totalHT: partHT,
-          totalVAT: partVAT,
-          totalTTC: partTTC,
-          note: lease.tenant?.defaultInvoiceNote ?? null,
-          lines: { create: invoiceLines },
-        },
+    // Verrou du bail (A516, décision du 16/12/2026) : même verrou que la tâche
+    // quotidienne, puis nouvelle lecture des appels actifs sous ce verrou.
+    const outcome = await prisma.$transaction(async (tx) => {
+      await lockLeaseRentCalls(tx, lease.id);
+      const fresh = await tx.invoice.findMany({
+        where: rentCallGuardWhere(societyId, lease.id, { from: periodStart, to: periodEnd }),
+        select: RENT_CALL_GUARD_SELECT,
       });
-      createdIds.push(invoice.id);
-
-      if (lease.isThirdPartyManaged) {
-        const fee = computeManagementFee(lease, rentHT, chargesHT, partTTC);
-        if (fee.feeTTC > 0) {
-          await prisma.invoice.update({
+      const toCreate = prepared.filter(({ part }) => !findBlockingRentCallForPart(fresh ?? [], { periodStart, periodEnd }, part));
+      if (toCreate.length === 0) {
+        const existing = findBlockingRentCall(fresh ?? [], { periodStart, periodEnd }, "contained");
+        return { error: existing ? rentCallDuplicateMessage(existing) : "Aucun appel à générer pour cette période" } as const;
+      }
+      const ids: string[] = [];
+      let sumTTC = 0;
+      for (const { part, rentHT, chargesHT, lines: invoiceLines } of toCreate) {
+        const { totalHT: partHT, totalVAT: partVAT, totalTTC: partTTC } = invoiceTotalsFromLines(invoiceLines);
+        sumTTC = roundCents(sumTTC + partTTC);
+        // Échéance : règle unique avec la tâche quotidienne (décision du 16/12/2026) —
+        // à échoir, la 1ʳᵉ période partielle est exigible au jour d'entrée.
+        const dueDate = rentCallDueDate(
+          part.split ? part : { ...part, periodStart, periodEnd },
+          lease.billingTerm,
+        );
+        const fee = lease.isThirdPartyManaged ? computeManagementFee(lease, rentHT, chargesHT, partTTC) : null;
+        const invoice = await tx.invoice.create({
+          data: {
+            societyId,
+            tenantId: part.tenantId,
+            leaseId: lease.id,
+            invoiceType: "APPEL_LOYER",
+            status: "BROUILLON",
+            issueDate: new Date(),
+            dueDate,
+            periodStart: part.split ? part.periodStart : periodStart,
+            periodEnd: part.split ? part.periodEnd : periodEnd,
+            totalHT: partHT,
+            totalVAT: partVAT,
+            totalTTC: partTTC,
+            note: lease.tenant?.defaultInvoiceNote ?? null,
+            lines: { create: invoiceLines },
+          },
+        });
+        ids.push(invoice.id);
+        if (fee && fee.feeTTC > 0) {
+          await tx.invoice.update({
             where: { id: invoice.id },
             data: {
               isThirdPartyManaged: true,
@@ -355,7 +376,11 @@ export async function generateInvoiceFromLease(
           });
         }
       }
-    }
+      return { ids, totalTTC: sumTTC } as const;
+    });
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const createdIds = outcome.ids;
+    const totalTTC = outcome.totalTTC;
     const invoice = { id: createdIds[0]! };
 
     await createAuditLog({
@@ -528,42 +553,60 @@ export async function generateBatchInvoices(
           ? `${lease.lot.building.name} – Lot ${lease.lot.number}`
           : "Lot non précisé";
 
+        const prepared: Array<{ part: RentCallPart; lines: InvoicePreviewLine[] }> = [];
         for (const part of billable) {
-          const periodStart = part.periodStart;
-          const partEnd = part.periodEnd;
-          const { issueDate, dueDate } = computeIssueDueDate(periodStart, partEnd, lease.billingTerm);
-          const periodLabel = periodStart.toLocaleDateString("fr-FR", {
+          const periodLabel = part.periodStart.toLocaleDateString("fr-FR", {
             month: "long",
             year: "numeric",
           });
-
-          const { lines: invoiceLines } = await buildRentCallLines({
+          const { lines } = await buildRentCallLines({
             lease, prorated: part.prorated, periodStart: cyclePeriodStart, periodEnd, lotLabel, periodLabel,
           });
-
-          const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(invoiceLines);
-
-          await prisma.invoice.create({
-            data: {
-              societyId,
-              tenantId: part.tenantId,
-              leaseId: lease.id,
-              invoiceType: "APPEL_LOYER",
-              status: "BROUILLON",
-              issueDate,
-              dueDate,
-              periodStart,
-              periodEnd: partEnd,
-              totalHT,
-              totalVAT,
-              totalTTC,
-              note: lease.tenant?.defaultInvoiceNote ?? null,
-              lines: { create: invoiceLines },
-            },
-          });
-
-          created++;
+          prepared.push({ part, lines });
         }
+
+        // Verrou du bail (A516, décision du 16/12/2026) et nouvelle lecture sous
+        // ce verrou : la lecture groupée ci-dessus ne sert qu'à écarter vite les
+        // baux déjà appelés.
+        const inserted = await prisma.$transaction(async (tx) => {
+          await lockLeaseRentCalls(tx, lease.id);
+          const fresh = await tx.invoice.findMany({
+            where: rentCallGuardWhere(societyId, lease.id, { from: cyclePeriodStart, to: periodEnd }),
+            select: RENT_CALL_GUARD_SELECT,
+          });
+          let count = 0;
+          for (const { part, lines: invoiceLines } of prepared) {
+            if (findBlockingRentCallForPart(fresh ?? [], cycle, part)) continue;
+            const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(invoiceLines);
+            await tx.invoice.create({
+              data: {
+                societyId,
+                tenantId: part.tenantId,
+                leaseId: lease.id,
+                invoiceType: "APPEL_LOYER",
+                status: "BROUILLON",
+                issueDate: new Date(),
+                // Règle unique avec la tâche quotidienne (décision du 16/12/2026).
+                dueDate: rentCallDueDate(part, lease.billingTerm),
+                periodStart: part.periodStart,
+                periodEnd: part.periodEnd,
+                totalHT,
+                totalVAT,
+                totalTTC,
+                note: lease.tenant?.defaultInvoiceNote ?? null,
+                lines: { create: invoiceLines },
+              },
+            });
+            count++;
+          }
+          return count;
+        });
+        if (inserted === 0) {
+          skipped++;
+          alreadyIssued++;
+          continue;
+        }
+        created += inserted;
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Erreur inconnue";
         errors.push(`Bail ${lease.id} : ${msg}`);

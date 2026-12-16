@@ -1,8 +1,9 @@
-// Audit du 16/12/2026 — A516 à A520 : génération automatique des appels de loyer.
-// Scénarios de l'audit rejoués sur une base simulée en mémoire (pièces, verrou
-// consultatif par clé, transport courriel simulé) : chaque scénario est inversé,
-// le défaut ne doit plus se produire.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+// Audit du 16/12/2026 — A516 à A520 : génération automatique des appels de loyer,
+// décision du 16/12/2026 (« Création automatique » des échéances passées) et
+// relecture adverse R12. Scénarios rejoués sur une base simulée en mémoire
+// (pièces, verrou consultatif par clé, transport courriel simulé) : chaque
+// scénario est inversé, le défaut ne doit plus se produire.
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
 const { sendDraftsReadyEmail } = vi.hoisted(() => ({
@@ -25,22 +26,38 @@ let invoices: Row[] = [];
 let leases: Row[] = [];
 let seq = 0;
 
-/** Filtre minimal des clauses Prisma utilisées par la tâche. */
+/** Égalité d'une valeur de colonne (dates comparées à l'instant près, NULL = absent). */
+function same(value: unknown, expected: unknown): boolean {
+  if (expected === null) return value == null;
+  if (expected instanceof Date) return value instanceof Date && value.getTime() === expected.getTime();
+  return value === expected;
+}
+
+/** Filtre minimal des clauses Prisma utilisées par la tâche (inconnue = erreur, jamais ignorée). */
 function matches(row: Row, where: Record<string, unknown> = {}): boolean {
   return Object.entries(where).every(([field, cond]) => {
     if (field === "society") return true; // NOT_DEMO_SOCIETY : relation ignorée
     const value = row[field] as unknown;
     if (cond && typeof cond === "object" && !(cond instanceof Date)) {
       const c = cond as Record<string, unknown>;
-      if ("in" in c && !(c.in as unknown[]).includes(value)) return false;
-      if ("notIn" in c && (c.notIn as unknown[]).includes(value)) return false;
+      for (const op of Object.keys(c)) {
+        if (!["in", "notIn", "gte", "lte", "lt", "gt", "not"].includes(op)) throw new Error(`Opérateur non simulé : ${field}.${op}`);
+      }
+      if ("in" in c && !(c.in as unknown[]).some((x) => same(value, x))) return false;
+      if ("notIn" in c && (c.notIn as unknown[]).some((x) => same(value, x))) return false;
       if ("gte" in c && !(value instanceof Date && value >= (c.gte as Date))) return false;
       if ("lte" in c && !(value instanceof Date && value <= (c.lte as Date))) return false;
-      if ("not" in c && c.not === null && value == null) return false;
+      if ("gt" in c && !(value instanceof Date && value > (c.gt as Date))) return false;
+      if ("lt" in c && !(value instanceof Date && value < (c.lt as Date))) return false;
+      if ("not" in c) {
+        const n = c.not;
+        if (n && typeof n === "object" && !(n instanceof Date)) {
+          if (matches({ id: "_", [field]: value }, { [field]: n })) return false; // not: { in: […] }, etc.
+        } else if (same(value, n)) return false; // not: null, not: valeur, not: date
+      }
       return true;
     }
-    if (cond instanceof Date) return value instanceof Date && value.getTime() === cond.getTime();
-    return value === cond;
+    return same(value, cond);
   });
 }
 
@@ -57,7 +74,12 @@ function installFakeDb() {
   prismaMock.invoice.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) => {
     const rows = invoices.filter((r) => matches(r, args?.where)).map((r) => {
       const owner = leases.find((l) => l.id === r.leaseId);
-      return { ...r, creditNotes: [], tenant: owner?.tenant, lease: owner ? { lot: owner.lot } : null };
+      return {
+        ...r,
+        creditNotes: [],
+        tenant: owner?.tenant,
+        lease: owner ? { lot: owner.lot, startDate: owner.startDate, entryDate: owner.entryDate } : null,
+      };
     });
     if (barrier && args?.where?.periodStart) {
       if (++barrier.count === 2) barrier.release();
@@ -74,6 +96,15 @@ function installFakeDb() {
     const targets = invoices.filter((r) => matches(r, args.where));
     targets.forEach((r) => Object.assign(r, args.data));
     return { count: targets.length };
+  }) as never);
+  (prismaMock.invoice.groupBy as unknown as Mock).mockImplementation((async (args: { where: Record<string, unknown> }) => {
+    const out = new Map<string, Date>();
+    for (const r of invoices.filter((x) => matches(x, args.where))) {
+      const end = r.periodEnd as Date;
+      const k = r.leaseId as string;
+      if (!out.has(k) || end > out.get(k)!) out.set(k, end);
+    }
+    return [...out].map(([leaseId, periodEnd]) => ({ leaseId, _max: { periodEnd } }));
   }) as never);
   prismaMock.$transaction.mockImplementation((async (fn: (tx: unknown) => Promise<unknown>) => {
     const held: Array<() => void> = [];
@@ -142,8 +173,19 @@ async function run(y: number, m: number, day: number) {
   return res.json();
 }
 
+/** Pièce déjà émise (bail facturé normalement jusque-là). */
+function issued(start: Date, end: Date, overrides: Record<string, unknown> = {}) {
+  invoices.push({
+    id: `old-${++seq}`, leaseId: "lease-1", societyId: "society-1", tenantId: "tenant-1", invoiceType: "APPEL_LOYER",
+    status: "VALIDEE", periodStart: start, periodEnd: end, dueDate: start, issueDate: start, totalTTC: 1200,
+    draftNotificationPendingAt: null, ...overrides,
+  });
+}
+
+const created = () => invoices.filter((i) => !String(i.id).startsWith("old-"));
+
 const summary = () =>
-  invoices.map((i) => ({
+  created().map((i) => ({
     periodStart: key(i.periodStart as Date),
     periodEnd: key(i.periodEnd as Date),
     dueDate: key(i.dueDate as Date),
@@ -166,8 +208,9 @@ describe("generate-drafts — audit A516 à A520", () => {
     installFakeDb();
   });
 
-  it("A516 — deux passages simultanés le 20/04 ne créent qu'un brouillon de mai, sous verrou du bail", async () => {
+  it("A516 / R12 — deux passages simultanés le 20/04 : un seul brouillon de mai, sous verrou du bail, un seul courriel", async () => {
     leases = [lease()];
+    issued(d(2026, 4, 1), d(2026, 4, 30));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     barrier = { count: 0, release, gate };
@@ -181,15 +224,19 @@ describe("generate-drafts — audit A516 à A520", () => {
     expect(results.map((r) => r.created).sort()).toEqual([0, 1]);
     expect(results.map((r) => r.alreadyIssued).sort()).toEqual([0, 1]);
     expect(lockCalls).toEqual(["rent-call:lease-1", "rent-call:lease-1"]);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect(results.map((r) => r.notified).sort()).toEqual([0, 1]);
   });
 
-  it("A516 — un brouillon annulé est réémis au passage suivant (la garde ne bloque que les appels actifs)", async () => {
+  it("Décision du 16/12/2026 — un brouillon annulé n'est pas recréé chaque jour par la tâche", async () => {
     leases = [lease()];
+    issued(d(2026, 4, 1), d(2026, 4, 30));
     await run(2026, 4, 20);
-    invoices[0]!.status = "ANNULEE";
-    const body = await run(2026, 4, 21);
-    expect(body.created).toBe(1);
-    expect(summary().map((i) => i.status)).toEqual(["ANNULEE", "BROUILLON"]);
+    created()[0]!.status = "ANNULEE";
+    for (let day = 21; day <= 30; day++) expect((await run(2026, 4, day)).created).toBe(0);
+    expect(summary().map((i) => i.status)).toEqual(["ANNULEE"]);
+    // Juin (exigible le 01/06) reste créé à son tour : la dernière pièce, même annulée, sert de point de départ.
+    expect((await run(2026, 5, 17)).created).toBe(1);
   });
 
   it("A517 — bail trimestriel au 01/02/2026 : le 1er trimestre partiel (février-mars) a son brouillon", async () => {
@@ -232,6 +279,7 @@ describe("generate-drafts — audit A516 à A520", () => {
 
   it("A519 — à terme échu, le 20/04 : avril (exigible le 01/05) est créé, mai (exigible le 01/06) ne l'est pas", async () => {
     leases = [lease({ billingTerm: "ECHU" })];
+    issued(d(2026, 3, 1), d(2026, 3, 31));
     await run(2026, 4, 20);
     expect(summary()).toEqual([
       { periodStart: "2026-04-01", periodEnd: "2026-04-30", dueDate: "2026-05-01", totalTTC: 1200, status: "BROUILLON" },
@@ -240,6 +288,7 @@ describe("generate-drafts — audit A516 à A520", () => {
 
   it("A520 — courriel refusé : ni compté envoyé ni oublié, repris le lendemain puis soldé", async () => {
     leases = [lease({ billingTerm: "ECHU" })];
+    issued(d(2026, 3, 1), d(2026, 3, 31));
     sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus simulé" });
 
     const first = await run(2026, 4, 20);
@@ -251,9 +300,12 @@ describe("generate-drafts — audit A516 à A520", () => {
     const second = await run(2026, 4, 21);
     expect(second).toMatchObject({ created: 0, notified: 1, success: true, errors: [] });
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(2);
+    expect(sendDraftsReadyEmail.mock.calls[0]![0]).toMatchObject({ resend: false });
+    // Reprise : le courriel ne dit pas « vient de générer » (paramètre `resend`).
     expect(sendDraftsReadyEmail.mock.calls[1]![0]).toMatchObject({
       to: "gestion@example.org",
-      drafts: [expect.objectContaining({ totalTTC: 1200 })],
+      resend: true,
+      drafts: [expect.objectContaining({ totalTTC: 1200, retroactive: false })],
     });
 
     const third = await run(2026, 4, 22);
@@ -263,12 +315,126 @@ describe("generate-drafts — audit A516 à A520", () => {
 
   it("A520 — un brouillon validé entre-temps n'est plus annoncé", async () => {
     leases = [lease({ billingTerm: "ECHU" })];
+    issued(d(2026, 3, 1), d(2026, 3, 31));
     sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus simulé" });
     await run(2026, 4, 20);
-    invoices[0]!.status = "VALIDEE";
+    created()[0]!.status = "VALIDEE";
     const second = await run(2026, 4, 21);
     expect(second).toMatchObject({ notified: 0, errors: [] });
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
-    expect(invoices[0]!.draftNotificationPendingAt).toBeNull();
+    expect(created()[0]!.draftNotificationPendingAt).toBeNull();
+  });
+
+  it("A520 — échec partiel : marque remise, récapitulatif renvoyé à tous jusqu'à l'abandon (comportement en attente de décision)", async () => {
+    leases = [lease({ billingTerm: "ECHU" })];
+    issued(d(2026, 3, 1), d(2026, 3, 31));
+    prismaMock.userSociety.findMany.mockResolvedValue([
+      { userId: "u1", user: { email: "ok@example.org", firstName: "A", lastName: "A" } },
+      { userId: "u2", user: { email: "ko@example.org", firstName: "B", lastName: "B" } },
+    ] as never);
+    sendDraftsReadyEmail.mockImplementation((async (p: { to: string }) =>
+      p.to === "ko@example.org" ? { success: false, error: "refus" } : { success: true, error: undefined }) as never);
+    const first = await run(2026, 4, 20);
+    expect(first).toMatchObject({ created: 1, notified: 0, outcome: "partial" });
+    expect(created()[0]!.draftNotificationPendingAt).toBeInstanceOf(Date);
+    for (let day = 21; day <= 26; day++) await run(2026, 4, day);
+    const toOk = sendDraftsReadyEmail.mock.calls.filter((c) => (c[0] as { to: string }).to === "ok@example.org").length;
+    expect(toOk).toBe(7); // 20/04 puis 6 reprises : doublons pour le destinataire joint (point à trancher)
+  });
+
+  it("A520 — abandon au bout de 7 jours d'échecs : signalé une fois, marque retirée, plus d'envoi", async () => {
+    leases = [lease({ billingTerm: "ECHU" })];
+    issued(d(2026, 3, 1), d(2026, 3, 31));
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus simulé" });
+    for (let day = 20; day <= 27; day++) await run(2026, 4, day);
+    // Marque posée le 20/04 à 8 h et remise à sa valeur d'origine après chaque refus :
+    // essais du 20 au 27/04 (7 jours pile), abandon le 28.
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+    const abandon = await run(2026, 4, 28);
+    expect(abandon.errors.some((e: string) => e.includes("abandonné après 7 jours"))).toBe(true);
+    expect(created()[0]!.draftNotificationPendingAt).toBeNull();
+    const after = await run(2026, 4, 29);
+    expect(after.errors).toEqual([]);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+  });
+
+  it("Décision du 16/12/2026 — bail saisi le 10/03 avec un début au 01/02 : février et mars créés, rétroactifs, et annoncés comme tels", async () => {
+    leases = [lease({ startDate: d(2026, 2, 1) })];
+    const body = await run(2026, 3, 10);
+    expect(body).toMatchObject({ created: 2, retroactive: 2 });
+    expect(summary()).toEqual([
+      { periodStart: "2026-02-01", periodEnd: "2026-02-28", dueDate: "2026-02-01", totalTTC: 1200, status: "BROUILLON" },
+      { periodStart: "2026-03-01", periodEnd: "2026-03-31", dueDate: "2026-03-01", totalTTC: 1200, status: "BROUILLON" },
+    ]);
+    expect(sendDraftsReadyEmail.mock.calls[0]![0]).toMatchObject({
+      resend: false,
+      gaps: [],
+      drafts: [expect.objectContaining({ retroactive: true }), expect.objectContaining({ retroactive: true })],
+    });
+  });
+
+  it("Décision du 16/12/2026 — bail sans pièce entré il y a plus de 3 mois : 3 derniers mois seulement, le reste signalé", async () => {
+    leases = [lease({ startDate: d(2025, 1, 1) })];
+    await run(2026, 4, 20);
+    // Plancher : 20/01/2026 → échéances du 01/02, 01/03, 01/04 (rétroactives) et du 01/05.
+    expect(summary().map((i) => i.periodStart)).toEqual(["2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01"]);
+    const params = sendDraftsReadyEmail.mock.calls[0]![0] as { gaps: Array<{ from: Date; to: Date }> };
+    expect(params.gaps.map((g) => [key(g.from), key(g.to)])).toEqual([["2025-01-01", "2026-01-31"]]);
+  });
+
+  it("Décision du 16/12/2026 — bail avec pièces : la période qui suit la dernière pièce est créée même ancienne, sans plafond", async () => {
+    leases = [lease()];
+    issued(d(2025, 10, 1), d(2025, 10, 31));
+    await run(2026, 4, 20);
+    expect(summary().map((i) => i.periodStart)).toEqual([
+      "2025-11-01", "2025-12-01", "2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01",
+    ]);
+    expect((sendDraftsReadyEmail.mock.calls[0]![0] as { gaps: unknown[] }).gaps).toEqual([]);
+  });
+
+  it("Décision du 16/12/2026 — une période « facturée ailleurs » n'est pas rattrapée", async () => {
+    leases = [lease({ startDate: d(2026, 2, 1) })];
+    prismaMock.invoiceGenerationExclusion.findMany.mockResolvedValue([
+      { id: "ex-1", leaseId: "lease-1", periodStart: d(2026, 2, 1), periodEnd: d(2026, 2, 28), reason: "Autre logiciel" },
+    ] as never);
+    await run(2026, 3, 10);
+    expect(summary().map((i) => i.periodStart)).toEqual(["2026-03-01"]);
+    expect((sendDraftsReadyEmail.mock.calls[0]![0] as { gaps: unknown[] }).gaps).toEqual([]);
+  });
+
+  it("R12 (R2) — transition : ancrage au 1er juillet à échoir, pièce 2025-2026 de l'ancien code : les trois cycles existent", async () => {
+    leases = [lease({ paymentFrequency: "ANNUEL", billingAnchorMonth: 7, billingAnchorDay: 1 })];
+    issued(d(2025, 7, 1), d(2026, 6, 30));
+    for (let n = 0; n < 220; n++) {
+      const x = new Date(2026, 11, 17 + n);
+      await run(x.getFullYear(), x.getMonth() + 1, x.getDate());
+    }
+    expect(invoices.map((i) => key(i.periodStart as Date))).toEqual(["2025-07-01", "2026-07-01", "2027-07-01"]);
+    expect(summary()[0]).toMatchObject({ periodStart: "2026-07-01", dueDate: "2026-07-01" });
+  });
+
+  it("R12 (R3) — terme échu, premier passage le jour de l'échéance (01/05) : avril est créé", async () => {
+    leases = [lease({ billingTerm: "ECHU" })];
+    issued(d(2026, 3, 1), d(2026, 3, 31));
+    await run(2026, 5, 1);
+    expect(summary().map((i) => i.periodStart)).toEqual(["2026-04-01"]);
+  });
+
+  it("R12 (R5) — trimestriel à échoir, bail au 01/02, premier passage le 25/01 : un brouillon", async () => {
+    leases = [lease({ startDate: d(2026, 2, 1), paymentFrequency: "TRIMESTRIEL", currentRentHT: 3000 })];
+    await run(2026, 1, 25);
+    expect(summary()).toHaveLength(1);
+  });
+
+  it("Garde du filtre simulé : `not` sous ses différentes formes", () => {
+    const row = { id: "x", status: "BROUILLON", at: d(2026, 1, 1), none: null };
+    expect(matches(row, { none: { not: null } })).toBe(false);
+    expect(matches(row, { at: { not: null } })).toBe(true);
+    expect(matches(row, { status: { not: "ANNULEE" } })).toBe(true);
+    expect(matches(row, { status: { not: "BROUILLON" } })).toBe(false);
+    expect(matches(row, { at: { not: d(2026, 1, 1) } })).toBe(false);
+    expect(matches(row, { status: { not: { in: ["BROUILLON"] } } })).toBe(false);
+    expect(matches(row, { none: null })).toBe(true);
+    expect(() => matches(row, { status: { contains: "B" } })).toThrow();
   });
 });

@@ -5,7 +5,7 @@ import { invoiceTotalsFromLines } from "@/lib/invoice-rounding";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
-import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
+import { leaseOccupancyStart, rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import {
   buildRentCallLines,
   computePeriodContaining,
@@ -22,7 +22,7 @@ import {
   invoiceGenerationExclusionWhere,
 } from "@/lib/invoice-generation-exclusion";
 import { lockLeaseRentCalls, RENT_CALL_GUARD_SELECT, rentCallGuardWhere, type RentCallGuardRow } from "@/lib/rent-call-guard";
-import { addParisDays, parisToday } from "@/lib/paris-date";
+import { addParisDays, parisToday, toParisDay } from "@/lib/paris-date";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -51,30 +51,54 @@ export async function GET(req: NextRequest) {
 const DRAFT_HORIZON_DAYS = 15;
 /** Reprise du courriel « Brouillons prêts » en échec : abandon au-delà de 7 jours (A520). */
 const DRAFT_NOTIFICATION_RETRY_DAYS = 7;
+/**
+ * Échéances passées (décision du 16/12/2026, « Création automatique ») : pour
+ * un bail SANS aucune pièce, la tâche ne remonte pas au-delà de 3 mois ; la
+ * partie antérieure est signalée dans le courriel et se génère avec « Générer
+ * les appels ». Un bail qui a déjà une pièce est complété depuis la période
+ * qui suit sa dernière pièce, sans plafond de durée.
+ */
+const RETROACTIVE_MONTHS = 3;
+/**
+ * Garde-fou : nombre maximal de périodes examinées par bail et par passage
+ * (les plus anciennes d'abord ; le passage suivant reprend après la dernière
+ * pièce créée).
+ */
+const MAX_CYCLES_PER_LEASE = 40;
 
-type DraftSummary = { invoiceNumber: string | null; tenantName: string; lotLabel: string; totalTTC: number; dueDate: Date };
+type DraftSummary = {
+  invoiceNumber: string | null;
+  tenantName: string;
+  lotLabel: string;
+  totalTTC: number;
+  dueDate: Date;
+  retroactive: boolean;
+};
+type DraftGap = { tenantName: string; lotLabel: string; from: Date; to: Date };
 
 /**
- * Génère les brouillons d'appel de loyer dont l'échéance tombe dans les 15
- * prochains jours (audit du 16/12/2026, A516 à A520).
+ * Génère les brouillons d'appel de loyer (audit du 16/12/2026, A516 à A520 ;
+ * décision du 16/12/2026 « Création automatique » des échéances passées ;
+ * relecture R12).
  *
  * Pour chaque bail actif :
- * - périodes candidates = celle qui contient aujourd'hui et celle qui contient
- *   l'horizon (`computePeriodContaining`, cycle annuel ancré au jour près) ;
- * - chaque part (titulaire de la période, jours occupés) reçoit son échéance
- *   selon le terme (`rentCallDueDate`) : à échoir = premier jour facturé, jamais
- *   avant l'entrée ; échu = lendemain de la fin de période ;
- * - seules les parts dont l'échéance est comprise entre aujourd'hui et
- *   l'horizon sont créées. Une échéance déjà passée n'est jamais générée
- *   automatiquement (période partielle d'un bail saisi après coup : génération
- *   manuelle) ;
- * - lecture des appels existants et insertion dans une transaction sous verrou
- *   consultatif du bail (`lockLeaseRentCalls`) : deux passages simultanés ne
- *   créent qu'un brouillon.
+ * - point de départ = lendemain de la dernière pièce du bail (tout statut), à
+ *   défaut entrée dans les lieux ; pour un bail sans aucune pièce, jamais plus
+ *   de 3 mois en arrière (reste signalé par le courriel) ;
+ * - périodes candidates = de celle qui contient ce point de départ à celle qui
+ *   contient l'horizon de 15 jours (`computePeriodContaining`) ;
+ * - chaque part (titulaire, jours occupés) reçoit son échéance selon le terme
+ *   (`rentCallDueDate`) ; sont créées les parts dont l'échéance est au plus tard
+ *   à l'horizon, y compris déjà passée (brouillon rétroactif) ;
+ * - une période qui a déjà un appel, quel que soit son statut (annulé,
+ *   neutralisé), n'est jamais recréée par la tâche : réémission par « Générer
+ *   les appels » ; une période « facturée ailleurs » est sautée ;
+ * - lecture des appels et insertion dans une transaction sous verrou
+ *   consultatif du bail (`lockLeaseRentCalls`), comme la génération manuelle.
  *
  * Les brouillons créés sont marqués « courriel à envoyer »
- * (`draftNotificationPendingAt`) ; `notifyPendingDrafts` envoie ensuite le
- * récapitulatif par société et ne retire la marque qu'après un envoi accepté.
+ * (`draftNotificationPendingAt`) ; `notifyPendingDrafts` les réserve puis
+ * envoie le récapitulatif par société.
  */
 async function generateDraftInvoices() {
   const now = new Date();
@@ -141,7 +165,24 @@ async function generateDraftInvoices() {
   let skipped = 0;
   let alreadyIssued = 0;
   let excluded = 0;
+  let retroactive = 0;
   const errors: string[] = [];
+
+  // Échéances passées (décision du 16/12/2026) : on ne remonte jamais avant la
+  // période qui suit la dernière pièce du bail (tout statut, annulées comprises),
+  // ni avant l'entrée dans les lieux ; pour un bail sans pièce, ni au-delà de 3 mois.
+  const retroactiveFloor = new Date(today.getFullYear(), today.getMonth() - RETROACTIVE_MONTHS, today.getDate());
+  const lastPieces = activeLeases.length > 0
+    ? await prisma.invoice.groupBy({
+        by: ["leaseId"],
+        where: { leaseId: { in: activeLeases.map((l) => l.id) }, invoiceType: "APPEL_LOYER" },
+        _max: { periodEnd: true },
+      })
+    : [];
+  const lastPieceEnd = new Map<string, Date>();
+  for (const row of lastPieces ?? []) {
+    if (row.leaseId && row._max?.periodEnd) lastPieceEnd.set(row.leaseId, toParisDay(new Date(row._max.periodEnd)));
+  }
 
   for (const lease of activeLeases) {
     try {
@@ -150,23 +191,44 @@ async function generateDraftInvoices() {
           ? { month: lease.billingAnchorMonth, day: lease.billingAnchorDay }
           : null;
 
-      // Périodes candidates : celle d'aujourd'hui et celle de l'horizon (une
-      // période dure au moins un mois, l'horizon 15 jours : rien entre les deux).
-      const cycles: Array<{ periodStart: Date; periodEnd: Date }> = [];
-      for (const day of [today, horizon]) {
-        const cycle = computePeriodContaining(day, lease.paymentFrequency, billingAnchor);
-        if (!cycles.some((c) => c.periodStart.getTime() === cycle.periodStart.getTime())) cycles.push(cycle);
+      // Premier jour à couvrir : lendemain de la dernière pièce du bail (la
+      // période qui la suit est toujours générée, même échue — ex. cycle annuel
+      // ancré du 01/07/2026 manqué par l'ancien calcul, revue R12) ; à défaut
+      // de pièce, entrée dans les lieux, jamais plus de 3 mois en arrière (la
+      // partie antérieure est signalée par le courriel, `findDraftGaps`).
+      const occupancyStart = leaseOccupancyStart(lease);
+      const lastEnd = lastPieceEnd.get(lease.id);
+      const afterLast = lastEnd ? addParisDays(lastEnd, 1) : null;
+      const natural = afterLast && afterLast > occupancyStart ? afterLast : occupancyStart;
+      const limited = !lastEnd && natural < retroactiveFloor;
+      const coverFrom = limited ? retroactiveFloor : natural;
+      if (coverFrom > horizon) {
+        skipped++;
+        continue;
       }
 
-      // Parts dont l'échéance tombe dans la fenêtre. Sortie programmée (A77) :
-      // une part sans aucun jour occupé n'est jamais facturée ; la dernière
-      // période est proratisée jusqu'à la sortie (computeProratedPeriodRent).
+      // Périodes candidates : de celle qui contient `coverFrom` à celle qui
+      // contient l'horizon (`computePeriodContaining`, cycle annuel ancré au jour près).
+      const cycles: Array<{ periodStart: Date; periodEnd: Date }> = [];
+      let cycle = computePeriodContaining(coverFrom, lease.paymentFrequency, billingAnchor);
+      while (cycle.periodStart <= horizon && cycles.length < MAX_CYCLES_PER_LEASE) {
+        cycles.push(cycle);
+        cycle = computePeriodContaining(addParisDays(cycle.periodEnd, 1), lease.paymentFrequency, billingAnchor);
+      }
+
+      // Parts à créer : échéance au plus tard à l'horizon, part non antérieure à
+      // `coverFrom` (et, au-delà de 3 mois, échéance non antérieure au plancher).
+      // Sortie programmée (A77) : une part sans aucun jour occupé n'est jamais
+      // facturée ; la dernière période est proratisée jusqu'à la sortie.
       const due: Array<{ cycle: (typeof cycles)[number]; part: RentCallPart; dueDate: Date }> = [];
-      for (const cycle of cycles) {
-        for (const part of rentCallParts(lease, cycle.periodStart, cycle.periodEnd, !!billingAnchor)) {
+      for (const c of cycles) {
+        for (const part of rentCallParts(lease, c.periodStart, c.periodEnd, !!billingAnchor)) {
           if (part.prorated.occupancy.occupiedDays <= 0) continue;
+          if (part.periodEnd < coverFrom) continue;
           const dueDate = rentCallDueDate(part, lease.billingTerm);
-          if (dueDate >= today && dueDate <= horizon) due.push({ cycle, part, dueDate });
+          if (dueDate > horizon) continue;
+          if (limited && dueDate < retroactiveFloor) continue;
+          due.push({ cycle: c, part, dueDate });
         }
       }
       if (due.length === 0) {
@@ -226,12 +288,14 @@ async function generateDraftInvoices() {
           let candidates = candidatesByCycle.get(cycleKey);
           if (!candidates) {
             candidates = await tx.invoice.findMany({
-              where: rentCallGuardWhere(lease.societyId, lease.id, { from: draft.cycle.periodStart, to: draft.cycle.periodEnd }),
+              // Tout appel compte, même annulé ou neutralisé (décision du 16/12/2026) :
+              // la tâche ne réémet jamais une période déjà appelée.
+              where: rentCallGuardWhere(lease.societyId, lease.id, { from: draft.cycle.periodStart, to: draft.cycle.periodEnd }, { anyStatus: true }),
               select: RENT_CALL_GUARD_SELECT,
             });
             candidatesByCycle.set(cycleKey, candidates ?? []);
           }
-          if (findBlockingRentCallForPart(candidates ?? [], draft.cycle, draft.part)) continue;
+          if (findBlockingRentCallForPart(candidates ?? [], draft.cycle, draft.part, { anyStatus: true })) continue;
           const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(draft.lines);
           await tx.invoice.create({
             data: {
@@ -253,6 +317,7 @@ async function generateDraftInvoices() {
             },
           });
           count++;
+          if (draft.dueDate < today) retroactive++;
         }
         return count;
       });
@@ -278,7 +343,7 @@ async function generateDraftInvoices() {
       { errors, notifyErrors }
     );
   }
-  return { created, skipped, alreadyIssued, excluded, notified, errors: [...errors, ...notifyErrors] };
+  return { created, retroactive, skipped, alreadyIssued, excluded, notified, errors: [...errors, ...notifyErrors] };
 }
 
 function tenantDisplayName(holder: { entityType: string; companyName: string | null; firstName: string | null; lastName: string | null } | null | undefined): string {
@@ -294,10 +359,14 @@ function tenantDisplayName(holder: { entityType: string; companyName: string | n
  * `draftNotificationPendingAt` (ceux du jour et ceux d'un envoi refusé) :
  * - brouillon validé, annulé ou supprimé entre-temps : marque retirée, rien n'est annoncé ;
  * - marque de plus de 7 jours : abandon signalé une fois (erreur du passage), marque retirée ;
- * - sinon un récapitulatif par société ; la marque n'est retirée que si chaque
- *   envoi a été accepté (`success: true`). Un refus est une erreur du passage
- *   (issue partielle ou échec) et le récapitulatif repart au passage suivant,
- *   à tous les destinataires.
+ * - sinon un récapitulatif par société. Réservation AVANT l'envoi (revue R12,
+ *   modèle `reserveDailyDigest`) : mise à jour conditionnelle
+ *   « marque = valeur lue → NULL » brouillon par brouillon ; seule l'exécution
+ *   qui obtient la réservation annonce le brouillon (deux passages simultanés
+ *   n'envoient pas deux courriels). Si un envoi est refusé (`success: false`),
+ *   la marque d'origine est remise (`releaseDraftNotification`) : erreur du
+ *   passage (issue partielle ou échec) et récapitulatif renvoyé au passage
+ *   suivant, à tous les destinataires (comportement en attente de décision).
  */
 async function notifyPendingDrafts(now: Date): Promise<{ notified: number; notifyErrors: string[] }> {
   const notifyErrors: string[] = [];
@@ -311,54 +380,85 @@ async function notifyPendingDrafts(now: Date): Promise<{ notified: number; notif
       invoiceNumber: true,
       totalTTC: true,
       dueDate: true,
+      issueDate: true,
+      leaseId: true,
+      periodStart: true,
       draftNotificationPendingAt: true,
       tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
-      lease: { select: { lot: { select: { number: true, building: { select: { name: true } } } } } },
+      lease: {
+        select: {
+          startDate: true,
+          entryDate: true,
+          lot: { select: { number: true, building: { select: { name: true } } } },
+        },
+      },
     },
   });
 
   const retryLimit = new Date(now.getTime() - DRAFT_NOTIFICATION_RETRY_DAYS * 86_400_000);
-  const clear = async (ids: string[]) => {
-    if (ids.length === 0) return;
-    await prisma.invoice.updateMany({ where: { id: { in: ids } }, data: { draftNotificationPendingAt: null } });
+  /** Réserve (ou solde) un brouillon : vrai si cette exécution a retiré la marque lue. */
+  const reserve = async (id: string, read: Date) => {
+    const { count } = await prisma.invoice.updateMany({
+      where: { id, draftNotificationPendingAt: read },
+      data: { draftNotificationPendingAt: null },
+    });
+    return count === 1;
   };
 
-  const obsolete = (pending ?? []).filter((inv) => inv.status !== "BROUILLON");
-  await clear(obsolete.map((inv) => inv.id));
-
-  const bySociety = new Map<string, typeof pending>();
+  const bySociety = new Map<string, Array<(typeof pending)[number] & { draftNotificationPendingAt: Date }>>();
   for (const inv of pending ?? []) {
-    if (inv.status !== "BROUILLON") continue;
-    if (inv.draftNotificationPendingAt && inv.draftNotificationPendingAt < retryLimit) {
-      notifyErrors.push(`Société ${inv.societyId}: courriel « Brouillons prêts » abandonné après ${DRAFT_NOTIFICATION_RETRY_DAYS} jours d'échecs (brouillon ${inv.id})`);
-      await clear([inv.id]);
+    const read = inv.draftNotificationPendingAt;
+    if (!read) continue;
+    if (inv.status !== "BROUILLON") {
+      await reserve(inv.id, read);
       continue;
     }
+    if (read < retryLimit) {
+      if (await reserve(inv.id, read)) {
+        notifyErrors.push(`Société ${inv.societyId}: courriel « Brouillons prêts » abandonné après ${DRAFT_NOTIFICATION_RETRY_DAYS} jours d'échecs (brouillon ${inv.id})`);
+      }
+      continue;
+    }
+    if (!(await reserve(inv.id, read))) continue; // annoncé par une exécution simultanée
     const list = bySociety.get(inv.societyId) ?? [];
-    list.push(inv);
+    list.push({ ...inv, draftNotificationPendingAt: read });
     bySociety.set(inv.societyId, list);
   }
+
+  const release = async (invoices: Array<{ id: string; draftNotificationPendingAt: Date }>) => {
+    for (const inv of invoices) await releaseDraftNotification(inv.id, inv.draftNotificationPendingAt);
+  };
 
   let notified = 0;
   for (const [societyId, invoices] of bySociety) {
     const drafts: DraftSummary[] = invoices.map((inv) => ({
       invoiceNumber: inv.invoiceNumber,
       tenantName: tenantDisplayName(inv.tenant),
-      lotLabel: inv.lease?.lot ? `${inv.lease.lot.building.name} - Lot ${inv.lease.lot.number}` : "Lot",
+      lotLabel: draftLotLabel(inv.lease),
       totalTTC: inv.totalTTC,
       dueDate: inv.dueDate,
+      // Rétroactif : échéance déjà passée le jour de la création du brouillon.
+      retroactive: toParisDay(new Date(inv.dueDate)) < toParisDay(new Date(inv.issueDate)),
     }));
+    // Reprise : au moins un brouillon marqué avant ce passage (courriel précédent refusé).
+    const resend = invoices.some((inv) => inv.draftNotificationPendingAt.getTime() < now.getTime());
     try {
-      const result = await notifyManagersOfDrafts(societyId, drafts);
+      // Le signalement des périodes non générées ne doit jamais bloquer le courriel.
+      const gaps = await findDraftGaps(invoices).catch((err) => {
+        console.error("[cron/generate-drafts] périodes non générées", err);
+        return [] as DraftGap[];
+      });
+      const result = await notifyManagersOfDrafts(societyId, drafts, gaps, resend);
       if (result.failures.length > 0) {
+        await release(invoices);
         notifyErrors.push(
           `Société ${societyId}: courriel « Brouillons prêts » non envoyé à ${result.failures.length} destinataire(s) (${result.failures.join(" ; ")}) — nouvel essai au prochain passage`,
         );
         continue;
       }
-      await clear(invoices.map((inv) => inv.id));
       if (result.sent > 0) notified++;
     } catch (err) {
+      await release(invoices);
       const msg = err instanceof Error ? err.message : String(err);
       notifyErrors.push(`Société ${societyId}: ${msg}`);
     }
@@ -366,10 +466,76 @@ async function notifyPendingDrafts(now: Date): Promise<{ notified: number; notif
   return { notified, notifyErrors };
 }
 
+/** Envoi refusé : remet la marque d'origine, seulement si personne ne l'a reposée entre-temps. */
+async function releaseDraftNotification(id: string, previous: Date): Promise<void> {
+  await prisma.invoice.updateMany({
+    where: { id, draftNotificationPendingAt: null, status: "BROUILLON" },
+    data: { draftNotificationPendingAt: previous },
+  });
+}
+
+function draftLotLabel(lease: { lot: { number: string; building: { name: string } } | null } | null | undefined): string {
+  return lease?.lot ? `${lease.lot.building.name} - Lot ${lease.lot.number}` : "Lot";
+}
+
+/**
+ * Périodes sans appel laissées à la génération manuelle (décision du
+ * 16/12/2026, plafond de 3 mois) : pour chaque bail, le plus ancien brouillon
+ * annoncé est comparé à ce qui le précède — pièce existante (tout statut) ou
+ * période « facturée ailleurs », à défaut entrée dans les lieux. Un trou entre
+ * les deux est signalé dans le courriel. Calcul sans état : il est refait à
+ * chaque reprise du courriel.
+ */
+async function findDraftGaps(
+  invoices: Array<{
+    leaseId: string | null;
+    periodStart: Date | null;
+    tenant: Parameters<typeof tenantDisplayName>[0];
+    lease: { startDate: Date; entryDate: Date | null; lot: { number: string; building: { name: string } } | null } | null;
+  }>,
+): Promise<DraftGap[]> {
+  const earliest = new Map<string, (typeof invoices)[number]>();
+  for (const inv of invoices) {
+    if (!inv.leaseId || !inv.periodStart || !inv.lease) continue;
+    const current = earliest.get(inv.leaseId);
+    if (!current || inv.periodStart < current.periodStart!) earliest.set(inv.leaseId, inv);
+  }
+  if (earliest.size === 0) return [];
+  const leaseIds = [...earliest.keys()];
+  const [pieces, exclusions] = await Promise.all([
+    prisma.invoice.findMany({
+      where: { leaseId: { in: leaseIds }, invoiceType: "APPEL_LOYER", draftNotificationPendingAt: null },
+      select: { leaseId: true, periodEnd: true },
+    }),
+    prisma.invoiceGenerationExclusion.findMany({
+      where: { leaseId: { in: leaseIds } },
+      select: { leaseId: true, periodEnd: true },
+    }),
+  ]);
+  const gaps: DraftGap[] = [];
+  for (const [leaseId, inv] of earliest) {
+    const firstDay = toParisDay(new Date(inv.periodStart!));
+    let previousEnd: Date | null = null;
+    for (const row of [...(pieces ?? []), ...(exclusions ?? [])]) {
+      if (row.leaseId !== leaseId || !row.periodEnd) continue;
+      const end = toParisDay(new Date(row.periodEnd));
+      if (end < firstDay && (!previousEnd || end > previousEnd)) previousEnd = end;
+    }
+    const from = previousEnd ? addParisDays(previousEnd, 1) : leaseOccupancyStart(inv.lease!);
+    if (Number.isNaN(from.getTime())) continue;
+    if (from < firstDay) {
+      gaps.push({ tenantName: tenantDisplayName(inv.tenant), lotLabel: draftLotLabel(inv.lease), from, to: addParisDays(firstDay, -1) });
+    }
+  }
+  return gaps;
+}
+
 /** Envoie le récapitulatif ; rend le nombre d'envois acceptés et les refus (A520). */
 async function notifyManagersOfDrafts(
   societyId: string,
-  drafts: DraftSummary[]
+  drafts: DraftSummary[],
+  gaps: DraftGap[] = [],
+  resend = false,
 ): Promise<{ sent: number; failures: string[] }> {
   // Ne notifie que les gestionnaires qui n'ont PAS activé le digest quotidien
   // — sinon ils recevraient deux emails (celui-ci + le récap du matin).
@@ -409,6 +575,8 @@ async function notifyManagersOfDrafts(
         societyName: society.name,
         societyId,
         drafts,
+        gaps,
+        resend,
       });
       if (result?.success) sent++;
       else failures.push(result?.error ?? "envoi refusé");

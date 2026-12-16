@@ -526,6 +526,7 @@ export function findBlockingRentCallForPart<T extends RentCallGuardRow>(
   existing: readonly T[],
   cycle: { leaseId?: string | null; periodStart: Date; periodEnd: Date },
   part: Pick<RentCallPart, "periodStart" | "periodEnd">,
+  options: { anyStatus?: boolean } = {},
 ): T | null {
   const from = part.periodStart.getTime();
   const to = part.periodEnd.getTime();
@@ -533,7 +534,7 @@ export function findBlockingRentCallForPart<T extends RentCallGuardRow>(
     if (!inv.periodStart || !inv.periodEnd) return false;
     return new Date(inv.periodStart).getTime() <= to && new Date(inv.periodEnd).getTime() >= from;
   });
-  return findBlockingRentCall(overlapping, cycle, "contained");
+  return findBlockingRentCall(overlapping, cycle, "contained", options);
 }
 
 /** Sélections Prisma communes aux chargements de bail pour la facturation (titulaires, provisions datées). */
@@ -668,7 +669,7 @@ export async function computeInvoicePreview(
       : null;
   // eslint-disable-next-line prefer-const
   let { periodStart, periodEnd } = computePeriodDates(periodMonth, lease.paymentFrequency, billingAnchor);
-  const { issueDate, dueDate } = computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
+  const issueDate = new Date();
 
   // Loyer et provisions proratisés aux jours réellement occupés (entrée /
   // sortie en cours de période, toute périodicité) — src/lib/rent-period.ts.
@@ -678,6 +679,9 @@ export async function computeInvoicePreview(
   const parts = rentCallParts(lease, nominalPeriodStart, periodEnd, !!billingAnchor);
   const firstPart = parts[0]!;
   periodStart = firstPart.split ? nominalPeriodStart : firstPart.periodStart;
+  // Échéance : règle unique avec la génération et la tâche quotidienne
+  // (décision du 16/12/2026) — à échoir, 1ʳᵉ période partielle exigible au jour d'entrée.
+  const dueDate = rentCallDueDate({ periodStart, periodEnd, prorated: firstPart.prorated }, lease.billingTerm);
 
   // Locataire facturé : titulaire de la période (premier titulaire si la
   // période est partagée), pas forcément le titulaire actuel du bail.
@@ -953,7 +957,9 @@ export async function computeRentInvoiceDraft(
     restrictTo: restricted ? { start: periodStart, end: periodEnd } : null,
   });
 
-  const { issueDate, dueDate } = computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
+  const issueDate = new Date();
+  // Même règle d'échéance que la génération (décision du 16/12/2026).
+  const dueDate = rentCallDueDate({ periodStart, periodEnd, prorated }, lease.billingTerm);
   const lotLabel = lease.lot ? `${lease.lot.building.name} – Lot ${lease.lot.number}` : "Lot non précisé";
   const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
 

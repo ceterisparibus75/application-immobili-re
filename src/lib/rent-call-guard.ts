@@ -65,6 +65,7 @@ export function findBlockingRentCall<T extends RentCallGuardRow>(
   existing: readonly T[],
   period: { leaseId?: string | null; periodStart: Date | string; periodEnd: Date | string; excludeId?: string },
   mode: "contained" | "exact",
+  options: { anyStatus?: boolean } = {},
 ): T | null {
   const start = time(period.periodStart)!;
   const end = time(period.periodEnd)!;
@@ -75,7 +76,10 @@ export function findBlockingRentCall<T extends RentCallGuardRow>(
     const e = time(inv.periodEnd);
     if (s == null || e == null) continue;
     const matches = mode === "exact" ? s === start && e === end : s >= start && e <= end;
-    if (matches && isActiveRentCall(inv)) return inv;
+    // `anyStatus` (tâche quotidienne, décision du 16/12/2026) : tout appel compte,
+    // même annulé ou neutralisé — la tâche ne réémet jamais une période déjà
+    // appelée ; la réémission passe par « Générer les appels ».
+    if (matches && (options.anyStatus || isActiveRentCall(inv))) return inv;
   }
   return null;
 }
@@ -108,14 +112,14 @@ export function rentCallGuardWhere(
   societyId: string,
   leaseIds: string | readonly string[],
   range: { from: Date; to: Date },
-  options: { emittedOnly?: boolean } = {},
+  options: { emittedOnly?: boolean; anyStatus?: boolean } = {},
 ): Prisma.InvoiceWhereInput {
   if (!societyId) throw new Error("Garde des appels de loyer : société obligatoire");
   return {
     societyId,
     leaseId: typeof leaseIds === "string" ? leaseIds : { in: [...leaseIds] },
     invoiceType: "APPEL_LOYER",
-    status: { notIn: options.emittedOnly ? ["BROUILLON", "ANNULEE"] : ["ANNULEE"] },
+    ...(options.anyStatus ? {} : { status: { notIn: options.emittedOnly ? ["BROUILLON", "ANNULEE"] : ["ANNULEE"] } }),
     periodStart: { gte: range.from },
     periodEnd: { lte: range.to },
   };

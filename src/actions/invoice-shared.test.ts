@@ -849,3 +849,22 @@ describe("computeRentInvoiceDraft — prorata d'occupation", () => {
     expect(draft?.totalHT).toBe(296.67);
   });
 });
+
+describe("computeInvoicePreview — échéance de la 1ʳᵉ période partielle (décision du 16/12/2026)", () => {
+  it("bail trimestriel à échoir débutant le 01/02/2026 : aperçu de janvier-mars exigible le 01/02", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue(makeLease({
+      startDate: new Date(2026, 1, 1),
+      paymentFrequency: "TRIMESTRIEL",
+      currentRentHT: 3000,
+    }) as never);
+    prismaMock.society.findUnique.mockResolvedValue(makeSociety() as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.rentRevision.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+
+    const result = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2026-01");
+    expect(result?.dueDate).toBe(new Date(2026, 1, 1).toISOString());
+    // 59 jours sur 90 : 1 966,67 € HT, même règle que la tâche quotidienne.
+    expect(result?.totalHT).toBe(1966.67);
+  });
+});

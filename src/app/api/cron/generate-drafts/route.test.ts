@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { prismaMock } from "@/test/mocks/prisma";
 
@@ -27,6 +27,8 @@ describe("GET /api/cron/generate-drafts", () => {
     getNextInvoiceNumber.mockResolvedValue("AJHOLD-2026-0007");
     prismaMock.invoice.findFirst.mockResolvedValue(null);
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    // Bail facturé jusqu'en avril (décision du 16/12/2026 : la tâche part de la dernière pièce).
+    (prismaMock.invoice.groupBy as unknown as Mock).mockResolvedValue([{ leaseId: "lease-1", _max: { periodEnd: new Date(2026, 3, 30) } }] as never);
     prismaMock.rentRevision.findFirst.mockResolvedValue(null);
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
       fn(prismaMock)
@@ -170,6 +172,7 @@ describe("GET /api/cron/generate-drafts", () => {
     prismaMock.userSociety.findMany.mockResolvedValue([
       { user: { email: "gestionnaire@aj.fr", firstName: "Marie", lastName: "Martin" } },
     ] as never);
+    prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
     // A520 : le récapitulatif part des brouillons marqués « courriel à envoyer ».
     prismaMock.invoice.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) =>
       args?.where && "draftNotificationPendingAt" in args.where
@@ -181,8 +184,11 @@ describe("GET /api/cron/generate-drafts", () => {
             totalTTC: 1000,
             dueDate: new Date("2026-05-01T00:00:00.000Z"),
             draftNotificationPendingAt: new Date("2026-04-25T12:00:00.000Z"),
+            issueDate: new Date("2026-04-25T12:00:00.000Z"),
+            leaseId: "lease-1",
+            periodStart: new Date(2026, 4, 1),
             tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
-            lease: { lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } } },
+            lease: { startDate: new Date(2024, 0, 1), entryDate: null, lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } } },
           }]
         : []) as never);
 
@@ -194,8 +200,9 @@ describe("GET /api/cron/generate-drafts", () => {
     const body = await response.json();
 
     expect(body).toMatchObject({ success: true, created: 1, notified: 1 });
+    // Réservation avant l'envoi : marque lue → NULL (revue R12).
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ["invoice-1"] } },
+      where: { id: "invoice-1", draftNotificationPendingAt: new Date("2026-04-25T12:00:00.000Z") },
       data: { draftNotificationPendingAt: null },
     });
     expect(sendDraftsReadyEmail).toHaveBeenCalledWith(
