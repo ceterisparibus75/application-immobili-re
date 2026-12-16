@@ -14,12 +14,16 @@
  *    l'entrée dans la fenêtre de préparation de 30 jours ni une date déduite
  *    de la précédente ;
  *  - taux fixe : `fixedRateFactor`, la même fonction que le moteur de révision.
+ *
+ * Audit du 16/12/2026 (A443) : seuil L. 145-39 = `exceedsL145_39Threshold`, la
+ * règle du moteur (centimes, seuil jamais arrondi avant la comparaison).
  */
 
 import type { IndexationRegime } from "@/generated/prisma/client";
 import {
   L145_39_THRESHOLD,
   addMonthsClamped,
+  exceedsL145_39Threshold,
   applyContractualIndexationClauses,
   fixedRateFactor,
   getApplicableIndexYear,
@@ -100,8 +104,11 @@ export interface RentSimulationResult {
   steps: RentSimulationStep[];
   finalRentHT: number;
   totalVariationPct: number;
-  /** Franchissement du seuil +25 % (L. 145-39) — échelle mobile */
-  l145_39: { date: Date; rentHT: number; thresholdRentHT: number } | null;
+  /**
+   * Franchissement du seuil +25 % (L. 145-39) — échelle mobile. `thresholdRentHT`
+   * = seuil exact (fixation × 1,25, non arrondi, A443).
+   */
+  l145_39: { date: Date; rentHT: number; thresholdRentHT: number; lastFixationRentHT: number } | null;
   /** Lissage 10 %/an (baux commerciaux, déplafonnement) — informatif */
   smoothing: Array<{ year: number; rentHT: number }> | null;
   horizonEnd: Date;
@@ -155,6 +162,22 @@ export function computeSmoothingPath(startRentHT: number, targetRentHT: number, 
   return path;
 }
 
+/**
+ * Taux fixe : équivalent annuel (en %) d'un taux appliqué selon le mode du bail
+ * (A441). `PAR_REVISION` tous les 24 mois à 3 % → +1,49 %/an ; `PAR_AN` → le
+ * taux lui-même. Sert à n'écrire « par an » que pour un taux annualisé.
+ */
+export function annualizedFixedRatePct(
+  ratePct: number,
+  frequencyMonths: number,
+  mode: FixedRateMode | string | null | undefined,
+): number {
+  const freq = frequencyMonths > 0 ? frequencyMonths : 12;
+  const factor = fixedRateFactor({ ratePct, revisionCount: 1, frequencyMonths: freq, mode });
+  if (!(factor > 0)) return ratePct;
+  return Math.round((Math.pow(factor, 12 / freq) - 1) * 10000) / 100;
+}
+
 export type SimulationStart = {
   schedule: RevisionScheduleInput;
   firstScheduleIndex: number;
@@ -202,7 +225,8 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
   const freq = input.frequencyMonths > 0 ? input.frequencyMonths : 12;
   const periodYears = freq / 12;
   const fixation = input.lastFixationRentHT && input.lastFixationRentHT > 0 ? input.lastFixationRentHT : null;
-  const thresholdRentHT = fixation ? round2(fixation * (1 + L145_39_THRESHOLD)) : null;
+  // Seuil exact, pour information : la décision passe par la règle unique du moteur (A443).
+  const thresholdRentHT = fixation ? fixation * (1 + L145_39_THRESHOLD) : null;
   const isFixedRate = input.indexType === "POURCENTAGE_FIXE";
 
   const steps: RentSimulationStep[] = [];
@@ -258,8 +282,10 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
     }
     const rentAfter = round2(rent * factor);
     const crosses =
-      input.regime === "ECHELLE_MOBILE" && thresholdRentHT !== null && l145 === null && rentAfter > thresholdRentHT;
-    if (crosses && thresholdRentHT !== null) l145 = { date, rentHT: rentAfter, thresholdRentHT };
+      input.regime === "ECHELLE_MOBILE" && fixation !== null && l145 === null && exceedsL145_39Threshold(rentAfter, fixation);
+    if (crosses && fixation !== null && thresholdRentHT !== null) {
+      l145 = { date, rentHT: rentAfter, thresholdRentHT, lastFixationRentHT: fixation };
+    }
     steps.push({
       date,
       ...(overdue ? { overdue: true } : {}),
