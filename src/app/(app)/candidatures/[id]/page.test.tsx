@@ -28,6 +28,7 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("@/actions/candidate", () => ({ convertCandidateToTenant: vi.fn() }));
 vi.mock("./candidate-contact-dialog", () => ({ CandidateContactDialog: () => null }));
+vi.mock("@/actions/tenant-restore", () => ({ restoreTenant: vi.fn() }));
 
 import CandidatureDetailPage from "./page";
 
@@ -83,7 +84,9 @@ describe("fiche candidature convertie", () => {
   });
 
   it("A369 : locataire archivé → mention claire, aucun bouton vers la fiche, lien de bail sans locataire", async () => {
-    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", deletedAt: new Date("2026-12-10T10:00:00Z") } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({
+      id: "tenant-1", deletedAt: new Date("2026-12-10T10:00:00Z"), email: "titulaire@example.invalid", displayName: null,
+    } as never);
     await renderPage();
 
     expect(screen.queryByRole("button", { name: /Ouvrir le locataire créé/ })).toBeNull();
@@ -93,5 +96,17 @@ describe("fiche candidature convertie", () => {
       "href",
       `/baux/nouveau/complet?lotId=${LOT_ID}`,
     );
+    // Décision du 16/12/2026 : restauration proposée à la place de la seule mention.
+    expect(screen.getByRole("button", { name: /Restaurer le locataire/ })).toBeInTheDocument();
+  });
+
+  it("A369 : locataire archivé puis anonymisé (RGPD) → aucune restauration proposée", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue({
+      id: "tenant-1", deletedAt: new Date("2026-12-10T10:00:00Z"), email: "anonymized_tenant-1@purge.rgpd", displayName: "Locataire anonymisé",
+    } as never);
+    await renderPage();
+
+    expect(screen.getByRole("status")).toHaveTextContent(/a été archivé/);
+    expect(screen.queryByRole("button", { name: /Restaurer le locataire/ })).toBeNull();
   });
 });

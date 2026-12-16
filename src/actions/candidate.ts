@@ -257,7 +257,7 @@ class TenantEmailTakenError extends Error {}
 class CandidateEmailMissingError extends Error {}
 
 const ARCHIVED_TENANT_MESSAGE =
-  "Cette candidature a déjà été convertie, mais le locataire créé a été archivé : sa fiche n'est plus accessible. Aucun nouveau locataire n'a été créé.";
+  "Cette candidature a déjà été convertie, mais le locataire créé a été archivé : sa fiche n'est plus accessible. Aucun nouveau locataire n'a été créé ; vous pouvez le restaurer depuis la fiche de la candidature.";
 
 /**
  * Candidature déjà convertie : renvoie le locataire créé s'il est toujours

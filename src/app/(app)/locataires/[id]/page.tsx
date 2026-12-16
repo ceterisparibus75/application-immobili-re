@@ -43,6 +43,8 @@ import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { insuranceStatus } from "@/lib/tenant-insurance";
 import { TenantInsuranceCard } from "./_components/tenant-insurance-card";
+import { ArchivedTenantView } from "./_components/archived-tenant-view";
+import { getArchivedTenant } from "@/actions/tenant-restore";
 
 // ── Mappings ────────────────────────────────────────────────────────────────
 
@@ -108,7 +110,12 @@ export default async function LocataireDetailPage({
     getTenantById(societyId, id),
     getTenantAccountStatement(societyId, id),
   ]);
-  if (!tenant) notFound();
+  if (!tenant) {
+    // Locataire archivé : fiche minimale avec restauration (16/12/2026).
+    const archived = await getArchivedTenant(societyId, id);
+    if (!archived) notFound();
+    return <ArchivedTenantView societyId={societyId} tenant={archived} />;
+  }
 
   // Loyer en vigueur : une révision validée en avance n'apparaît qu'à sa date d'effet.
   const futureRevisions = await loadFutureValidatedRevisions(
