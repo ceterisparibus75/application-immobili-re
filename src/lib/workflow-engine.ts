@@ -121,7 +121,7 @@ export async function runReservedWorkflow(
       prisma.$transaction(async (tx) => {
         await effect(tx);
         await writeWorkflowRunProgress(run.id, run.lease, { ...progress, results: current }, tx);
-      }),
+      }, { maxWait: 10_000, timeout: 15_000 }),
   });
   return finalizeWorkflowRun(run.id, run.workflowId, { ...progress, results }, run.lease);
 }

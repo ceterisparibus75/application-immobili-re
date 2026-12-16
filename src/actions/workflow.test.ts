@@ -330,6 +330,8 @@ describe("A303 — exécution manuelle d'une automatisation conditionnelle", () 
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({ runId: RUN_ID, actionsPerformed: false });
     expect(result.data?.message).toMatch(/condition.*non remplie.*aucune action/i);
+    // Workflow manuel : pas de mention d'un montant ou d'une priorité absents.
+    expect(result.data?.message).not.toMatch(/montant|priorité/);
   });
 
   it("A303 — action réellement effectuée : succès avec actions", async () => {
@@ -342,5 +344,61 @@ describe("A303 — exécution manuelle d'une automatisation conditionnelle", () 
 
     const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
     expect(result.data).toMatchObject({ actionsPerformed: true });
+  });
+});
+
+describe("Revue de A302/A303 — exécution manuelle interrompue ou sans action", () => {
+  const setup = (steps: unknown[] = [{ id: "n", type: "send_notification", config: {} }], trigger: unknown = { type: "manual", config: {} }) => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    vi.mocked(executeWorkflowSteps).mockClear();
+    prismaMock.workflow.findFirst.mockResolvedValue(makeWorkflow({ steps, trigger }) as never);
+    prismaMock.workflowRun.findFirst.mockResolvedValue(null);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: RUN_ID } as never);
+    prismaMock.workflowRun.update.mockResolvedValue({} as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+  };
+
+  it("A302 — une exécution RUNNING existe : la relance est refusée sans rien exécuter", async () => {
+    setup();
+    prismaMock.workflowRun.findFirst.mockResolvedValue({ id: "run-en-cours" } as never);
+    const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
+    expect(result).toEqual({
+      success: false,
+      error: "Une exécution est en cours ou interrompue : elle sera reprise automatiquement dans 15 minutes. Ne la relancez pas.",
+    });
+    expect(prismaMock.workflowRun.create).not.toHaveBeenCalled();
+    expect(executeWorkflowSteps).not.toHaveBeenCalled();
+  });
+
+  it("A302 — exécution interrompue : message explicite, pas « Erreur lors de l'exécution »", async () => {
+    setup();
+    const { WorkflowInterruption } = await import("@/lib/workflow-steps");
+    vi.mocked(executeWorkflowSteps).mockRejectedValueOnce(new WorkflowInterruption("Diffusion interrompue : connexion perdue"));
+    const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/interrompue.*reprise automatiquement dans 15 minutes.*Ne la relancez pas/);
+  });
+
+  it("A303 — automatisation événementielle, condition fausse : le message explique l'absence de données", async () => {
+    setup([
+      { id: "c", type: "condition", config: { field: "amount", operator: "gt", value: 900 } },
+      { id: "n", type: "send_notification", config: {} },
+    ], { type: "event", config: { event: "invoice.overdue" } });
+    vi.mocked(executeWorkflowSteps).mockResolvedValueOnce([
+      { stepId: "c", status: "success", conditionMet: false },
+      { stepId: "n", status: "skipped" },
+    ]);
+    const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
+    expect(result.data?.message).toMatch(/Condition non remplie : aucune action effectuée/);
+    expect(result.data?.message).toMatch(/ni montant ni priorité/);
+  });
+
+  it("A303 — aucune action sans condition fausse : « Aucune action effectuée »", async () => {
+    setup([{ id: "c", type: "condition", config: { field: "x", operator: "exists" } }]);
+    vi.mocked(executeWorkflowSteps).mockResolvedValueOnce([{ stepId: "c", status: "success", conditionMet: true }]);
+    const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
+    expect(result.data).toMatchObject({ actionsPerformed: false });
+    expect(result.data?.message).toMatch(/^Aucune action effectuée/);
+    expect(result.data?.message).not.toMatch(/Condition non remplie/);
   });
 });

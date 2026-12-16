@@ -196,3 +196,14 @@ describe("A147 — planification effective", () => {
     expect(executeWorkflowSteps).not.toHaveBeenCalled();
   });
 });
+
+describe("Revue de A302 — interruption d'une exécution planifiée", () => {
+  it("A302 — une interruption (reprise plus tard) est comptée « interrompue », pas en échec", async () => {
+    const { WorkflowInterruption } = await import("@/lib/workflow-steps");
+    prismaMock.workflow.findMany.mockResolvedValue([SCHEDULED_WORKFLOW] as never);
+    executeWorkflowSteps.mockRejectedValueOnce(new WorkflowInterruption("Diffusion interrompue : connexion perdue"));
+    const res = await GET(new Request("http://localhost", { headers: { Authorization: "Bearer cron-secret" } }));
+    const body = await res.json();
+    expect(body).toMatchObject({ failed: 0, interrupted: 1 });
+  });
+});
