@@ -381,7 +381,7 @@ async function seedRealisticDemoPortfolio(societyId: string, adminUserId: string
   });
 
   const lease = await prisma.lease.upsert({
-    where: { leaseNumber: "BAIL-2026-0001" },
+    where: { societyId_leaseNumber: { societyId, leaseNumber: "BAIL-2026-0001" } },
     update: {
       lotId: apartment.id,
       tenantId: tenant.id,

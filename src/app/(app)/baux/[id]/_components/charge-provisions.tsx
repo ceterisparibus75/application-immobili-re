@@ -22,6 +22,7 @@ import Link from "next/link";
 import { PROVISION_LABELS } from "@/validations/chargeProvision";
 import { formatCurrency } from "@/lib/utils";
 import { checkNumberField, numberOr } from "@/lib/number-input";
+import { defaultProvisionStartDate } from "@/lib/charge-provision-defaults";
 import type { PaymentFrequency } from "@/generated/prisma/client";
 
 const FREQ_MULTIPLIERS: Record<PaymentFrequency, number> = {
@@ -66,6 +67,8 @@ type Provision = {
 
 type Props = {
   leaseId: string;
+  /** Début du bail : date d'effet proposée pour la première provision. */
+  leaseStartDate: Date;
   lotId: string;
   societyId: string;
   provisions: Provision[];
@@ -83,11 +86,13 @@ type FormState = {
   endDate: string;
 };
 
+// Date d'effet calculée à l'ouverture du formulaire (defaultProvisionStartDate),
+// jamais figée au chargement du module.
 const EMPTY_FORM: FormState = {
   label: "Provision sur charges",
   monthlyAmount: "",
   vatRate: "20",
-  startDate: new Date().toISOString().split("T")[0]!,
+  startDate: "",
   endDate: "",
 };
 
@@ -95,7 +100,7 @@ function toDateString(d: Date) {
   return new Date(d).toISOString().split("T")[0]!;
 }
 
-export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActive, leaseVatRate, leaseVatApplicable, paymentFrequency }: Props) {
+export function ChargeProvisions({ leaseId, leaseStartDate, lotId, societyId, provisions, isActive, leaseVatRate, leaseVatApplicable, paymentFrequency }: Props) {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -118,7 +123,11 @@ export function ChargeProvisions({ leaseId, lotId, societyId, provisions, isActi
 
   function openCreate() {
     setEditingId(null);
-    setForm({ ...EMPTY_FORM, vatRate: defaultVatRateForLabel(EMPTY_FORM.label) });
+    setForm({
+      ...EMPTY_FORM,
+      vatRate: defaultVatRateForLabel(EMPTY_FORM.label),
+      startDate: defaultProvisionStartDate({ leaseStartDate, existingProvisionCount: provisions.length }),
+    });
     setError(""); setAmountInvalid(false);
     setOpen(true);
   }
