@@ -10,6 +10,7 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { TimelineSection } from "./timeline-section";
 import { PORTAL_UNPAID_INVOICE_SELECT, portalAmountDue, portalUnpaidInvoiceWhere } from "@/lib/portal-amount-due";
 import { portalRentSummary } from "@/lib/portal-rent";
+import { leaseHasFile, portalLeaseFileHref } from "@/lib/portal-files";
 import { rentAmendmentsInForceSelect, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 
 export default async function PortalDashboardPage() {
@@ -218,9 +219,10 @@ export default async function PortalDashboardPage() {
                           )}
                         </div>
                       )}
-                      {lease.leaseFileUrl && (
+                      {/* A221 : contrat relu par la route du portail, jamais l'URL signée enregistrée. */}
+                      {leaseHasFile(lease) && (
                         <a
-                          href={lease.leaseFileUrl}
+                          href={portalLeaseFileHref(lease.id)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline mt-2"

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
+import { leaseHasFile, portalDocumentFileHref, portalLeaseFileHref } from "@/lib/portal-files";
 import DocumentsTabs, { type DocumentsTab } from "./_components/documents-tabs";
 import { portalUnpaidInvoiceWhere } from "@/lib/portal-amount-due";
 import {
@@ -48,6 +49,7 @@ export default async function PortalDocumentsPage({
       status: true,
       startDate: true,
       leaseFileUrl: true,
+      leaseFileStoragePath: true,
       lot: { select: { number: true, building: { select: { name: true, city: true } } } },
       society: { select: { name: true } },
     },
@@ -61,13 +63,15 @@ export default async function PortalDocumentsPage({
     where: {
       societyId: portal.societyId,
       deletedAt: null,
+      // Documents originaux : la route du portail sert leur dernière version (A221).
+      versionOf: null,
       OR: [
         { tenantId: { in: tenantIds } },
         ...(ownLeaseIds.length > 0 ? [{ leaseId: { in: ownLeaseIds } }] : []),
       ],
     },
     select: {
-      id: true, fileName: true, fileUrl: true, category: true,
+      id: true, fileName: true, category: true,
       description: true, createdAt: true, leaseId: true,
     },
     orderBy: { createdAt: "desc" },
@@ -103,7 +107,8 @@ export default async function PortalDocumentsPage({
     id: lease.id,
     status: lease.status,
     startDate: lease.startDate.toISOString(),
-    leaseFileUrl: lease.leaseFileUrl,
+    // A221 : jamais l'URL signée enregistrée (24 h) — route du portail relue à chaque consultation.
+    leaseFileHref: leaseHasFile(lease) ? portalLeaseFileHref(lease.id) : null,
     lotName: `${lease.lot.building.name} — Lot ${lease.lot.number}`,
     societyName: lease.society?.name ?? null,
     docs: gedDocuments
@@ -111,7 +116,7 @@ export default async function PortalDocumentsPage({
         (d) => d.leaseId === lease.id && !["facture", "quittance"].includes(d.category ?? "")
       )
       .map((d) => ({
-        id: d.id, fileName: d.fileName, fileUrl: d.fileUrl,
+        id: d.id, fileName: d.fileName, href: portalDocumentFileHref(d.id),
         category: d.category, description: d.description,
         createdAt: d.createdAt.toISOString(),
       })),
@@ -120,7 +125,7 @@ export default async function PortalDocumentsPage({
   const standaloneGedDocs = gedDocuments
     .filter((d) => !d.leaseId)
     .map((d) => ({
-      id: d.id, fileName: d.fileName, fileUrl: d.fileUrl,
+      id: d.id, fileName: d.fileName, href: portalDocumentFileHref(d.id),
       category: d.category, description: d.description,
       createdAt: d.createdAt.toISOString(),
     }));

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
+import { leaseHasFile, portalLeaseFileHref } from "@/lib/portal-files";
 
 export async function GET() {
   try {
@@ -26,6 +27,7 @@ export async function GET() {
         endDate: true,
         currentRentHT: true,
         leaseFileUrl: true,
+        leaseFileStoragePath: true,
         lot: {
           select: {
             number: true,
@@ -54,7 +56,13 @@ export async function GET() {
       take: 100,
     });
 
-    return NextResponse.json({ leases, invoices });
+    // A221 : jamais l'URL signée enregistrée (24 h) — adresse de la route du portail.
+    const leasesWithFile = leases.map(({ leaseFileUrl, leaseFileStoragePath, ...lease }) => ({
+      ...lease,
+      leaseFileHref: leaseHasFile({ leaseFileUrl, leaseFileStoragePath }) ? portalLeaseFileHref(lease.id) : null,
+    }));
+
+    return NextResponse.json({ leases: leasesWithFile, invoices });
   } catch (error) {
     console.error("[portal/documents]", error);
     return NextResponse.json({ error: "Accès non autorisé" }, { status: 401 });

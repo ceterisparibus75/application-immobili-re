@@ -13,17 +13,18 @@ export type DocumentsTab = "baux" | "documents" | "factures" | "quittances";
 
 const CATEGORY_LABELS: Record<string, string> = {
   bail: "Bail", avenant: "Avenant", diagnostic: "Diagnostic",
-  assurance: "Assurance", titre_propriete: "Titre de propriété",
+  assurance: "Assurance", titre_propriete: "Titre de propriété", transmis_locataire: "Document transmis",
   contrat: "Contrat", etat_des_lieux: "État des lieux",
 };
 
 type GedDoc = {
-  id: string; fileName: string; fileUrl: string;
+  /** Route du portail (A221) : jamais l'URL signée enregistrée au dépôt. */
+  id: string; fileName: string; href: string;
   category: string | null; description: string | null; createdAt: string;
 };
 
 type Lease = {
-  id: string; status: string; startDate: string; leaseFileUrl: string | null;
+  id: string; status: string; startDate: string; leaseFileHref: string | null;
   lotName: string; societyName: string | null; docs: GedDoc[];
 };
 
@@ -85,7 +86,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
         ) : (
           <div className="divide-y">
             {leases.map((lease) => {
-              const hasDownloads = lease.leaseFileUrl || lease.docs.length > 0;
+              const hasDownloads = lease.leaseFileHref || lease.docs.length > 0;
               return (
                 <div key={lease.id} className="flex items-start justify-between gap-4 px-4 py-3">
                   <div className="min-w-0">
@@ -102,15 +103,15 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                   </div>
                   {hasDownloads && (
                     <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                      {lease.leaseFileUrl && (
-                        <a href={lease.leaseFileUrl} target="_blank" rel="noopener noreferrer"
+                      {lease.leaseFileHref && (
+                        <a href={lease.leaseFileHref} target="_blank" rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent transition-colors">
                           <Download className="h-3 w-3" />
                           Bail
                         </a>
                       )}
                       {lease.docs.map((doc) => (
-                        <a key={doc.id} href={doc.fileUrl} target="_blank" rel="noopener noreferrer"
+                        <a key={doc.id} href={doc.href} target="_blank" rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent transition-colors">
                           <Download className="h-3 w-3" />
                           {CATEGORY_LABELS[doc.category ?? ""] ?? doc.fileName}
@@ -137,7 +138,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                   <p className="text-sm font-medium">{doc.description ?? doc.fileName}</p>
                   <p className="text-xs text-muted-foreground">{formatDate(new Date(doc.createdAt))}</p>
                 </div>
-                <a href={doc.fileUrl} target="_blank" rel="noopener noreferrer">
+                <a href={doc.href} target="_blank" rel="noopener noreferrer" aria-label={`Télécharger ${doc.description ?? doc.fileName}`}>
                   <Download className="h-4 w-4 text-primary hover:text-primary/80" />
                 </a>
               </div>
