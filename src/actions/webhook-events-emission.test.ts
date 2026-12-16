@@ -103,7 +103,8 @@ describe("validation → invoice.created", () => {
   beforeEach(() => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 1, invoicePrefix: "FAC" }] as never);
-    prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAC-2026-0001" } as never);
+    // Validation conditionnelle au statut BROUILLON (A274) : updateMany + contrôle du nombre.
+    prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
   });
 
@@ -117,7 +118,7 @@ describe("validation → invoice.created", () => {
 
   it("validation en échec (numérotation impossible) : rien n'est annoncé", async () => {
     prismaMock.invoice.findFirst.mockResolvedValue(invoice({ status: "BROUILLON", invoiceNumber: null, leaseId: null }) as never);
-    prismaMock.invoice.update.mockRejectedValue(new Error("conflit"));
+    prismaMock.invoice.updateMany.mockRejectedValue(new Error("conflit"));
     const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);
     expect(result.success).toBe(false);
     expect(events.emitInvoiceEvents).not.toHaveBeenCalled();
@@ -140,7 +141,7 @@ describe("validation → invoice.created", () => {
       { id: "id1", invoiceNumber: null, invoiceType: "REFACTURATION", totalTTC: 100, creditNoteForId: null, leaseId: null, periodStart: null, periodEnd: null },
       { id: "id2", invoiceNumber: null, invoiceType: "REFACTURATION", totalTTC: 100, creditNoteForId: null, leaseId: null, periodStart: null, periodEnd: null },
     ] as never);
-    prismaMock.invoice.update.mockResolvedValueOnce({} as never).mockRejectedValueOnce(new Error("conflit"));
+    prismaMock.invoice.updateMany.mockResolvedValueOnce({ count: 1 } as never).mockRejectedValueOnce(new Error("conflit"));
     const result = await validateBatchInvoices(SOCIETY_ID, ["id1", "id2"]);
     expect(result.success).toBe(false);
     expect(events.emitInvoiceEvents).toHaveBeenCalledWith(SOCIETY_ID, "invoice.created", ["id1"]);
