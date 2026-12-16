@@ -35,7 +35,7 @@ function invoiceRow(over: Partial<{
   invoiceType: string;
   status: string;
   payments: Array<{ amount: number; paidAt: Date | null }>;
-  creditNotes: Array<{ totalTTC: number; status: string; invoiceType: string }>;
+  creditNotes: Array<{ totalTTC: number; status: string; invoiceType: string; issueDate?: Date }>;
   creditNoteFor: { invoiceType: string; status: string } | null;
 }>) {
   return {
@@ -289,7 +289,7 @@ describe("buildLotRevenueBreakdown", () => {
       totalTTC: 1000,
       status: "PARTIELLEMENT_PAYE",
       payments: [{ amount: 800, paidAt: new Date("2026-04-10") }],
-      creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR" }],
+      creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR", issueDate: new Date("2026-03-15") }],
     });
     const avoir = invoiceRow({
       invoiceType: "AVOIR",
@@ -327,5 +327,121 @@ describe("buildLotRevenueBreakdown", () => {
     expect(result.totals.quittance).toBe(1000);
     expect(result.totals.encaisse).toBe(1000);
     expect(result.totals.outstanding).toBe(0);
+  });
+});
+
+// ─── Audit Codex du 16/12/2026 : A180, A181, A182 ───
+
+describe("buildLotRevenueBreakdown — droits de propriété (A180 à A182)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const FROM = new Date("2026-01-01T00:00:00");
+  const TO = new Date("2026-12-31T23:59:59");
+
+  it("A180 : usufruit temporaire expiré, nue-propriété seule → pleine propriété réunie au nu-propriétaire", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "usu", label: "Usufruitier", type: "USUFRUIT", startDate: new Date("2016-01-01"), endDate: new Date("2026-01-01") }),
+      ownershipRow({ proprietaireId: "nu", label: "Nu-propriétaire", type: "NUE_PROPRIETE", startDate: new Date("2016-01-01") }),
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      invoiceRow({ issueDate: new Date("2026-03-01"), totalTTC: 1000, status: "PAYE", payments: [{ amount: 1000, paidAt: new Date("2026-03-05") }] }),
+    ] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, FROM, TO);
+
+    expect(result.totals.encaisse).toBe(1000);
+    expect(result.byBeneficiary).toEqual([
+      expect.objectContaining({ proprietaireId: "nu", role: "PLEIN_PROPRIETAIRE", encaisse: 1000, quittance: 1000 }),
+    ]);
+    expect(result.isDismembered).toBe(false);
+    expect(result.ownershipWarnings).toEqual([]);
+    expect(result.consolidatedUsufruct).toBe(true);
+  });
+
+  it("A181 : quote-part de 40 % → ventilation suspendue avec avertissement, jamais 100 % attribués", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice", share: 0.4 }),
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      invoiceRow({ issueDate: new Date("2026-03-01"), totalTTC: 1000, status: "PAYE", payments: [{ amount: 1000, paidAt: new Date("2026-03-05") }] }),
+    ] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, FROM, TO);
+
+    expect(result.byBeneficiary).toEqual([]);
+    expect(result.ownershipWarnings).toEqual(["Droits incomplets : 40 % renseignés"]);
+    expect(result.suspended).toEqual({ encaisse: 1000, quittance: 1000, outstanding: 0 });
+    expect(result.totals.encaisse).toBe(1000);
+  });
+
+  it("A182 : trois propriétaires à un tiers chacun reçoivent exactement 12 000 € (4 000 € chacun)", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "a", label: "A", share: 1 / 3 }),
+      ownershipRow({ proprietaireId: "b", label: "B", share: 1 / 3 }),
+      ownershipRow({ proprietaireId: "c", label: "C", share: 1 / 3 }),
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue(
+      Array.from({ length: 12 }, (_, m) =>
+        invoiceRow({
+          issueDate: new Date(2026, m, 1, 12),
+          totalTTC: 1000,
+          status: "PAYE",
+          payments: [{ amount: 1000, paidAt: new Date(2026, m, 5, 12) }],
+        }),
+      ) as never,
+    );
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, FROM, TO);
+
+    const sum = result.byBeneficiary.reduce((s, l) => s + Math.round(l.encaisse * 100), 0);
+    expect(sum).toBe(1_200_000);
+    expect(result.totals.encaisse).toBe(12000);
+    expect(result.byBeneficiary.map((l) => l.encaisse)).toEqual([4000, 4000, 4000]);
+  });
+});
+
+// ─── Audit Codex du 16/12/2026, A178 : reste dû à la date d'arrêté ───
+
+describe("buildLotRevenueBreakdown — reste dû au 31/12 (A178)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("une facture de 2026 réglée en 2027 reste due de 1 000 € au 31/12/2026", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      invoiceRow({
+        issueDate: new Date("2026-12-01T10:00:00Z"),
+        totalTTC: 1000,
+        status: "PAYE",
+        payments: [{ amount: 1000, paidAt: new Date("2027-01-05T10:00:00Z") }],
+      }),
+    ] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, new Date("2026-01-01"), new Date("2026-12-31T23:59:59"));
+
+    expect(result.totals.outstanding).toBe(1000);
+    expect(result.totals.encaisse).toBe(0);
+  });
+
+  it("un règlement du 31/12 à 23 h 30 (Paris) est compté au 31/12, un avoir de janvier ne l'est pas", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
+    ] as never);
+    const facture = {
+      ...invoiceRow({
+        issueDate: new Date("2026-12-01T10:00:00Z"),
+        totalTTC: 1000,
+        status: "PAYE",
+        // 31/12/2026 23:30 à Paris = 22:30 UTC.
+        payments: [{ amount: 300, paidAt: new Date("2026-12-31T22:30:00Z") }],
+      }),
+      creditNotes: [{ totalTTC: -700, status: "VALIDEE", invoiceType: "AVOIR", issueDate: new Date("2027-01-10T10:00:00Z") }],
+    };
+    prismaMock.invoice.findMany.mockResolvedValue([facture] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, new Date("2026-01-01"), new Date("2026-12-31T23:59:59"));
+
+    expect(result.totals.outstanding).toBe(700);
   });
 });

@@ -132,3 +132,42 @@ describe("unpaidInvoiceWhere", () => {
     expect(INVOICE_REMAINING_DUE_SELECT.payments).toEqual({ select: { amount: true } });
   });
 });
+
+// ─── Audit Codex du 16/12/2026, A178 : reste dû à une date d'arrêté ───
+
+describe("règle unique des impayés — reste dû à une date (A178)", () => {
+  const ARRETE = new Date("2026-12-31T12:00:00.000Z");
+
+  it("une facture réglée en 2027 reste due de 1 000 € au 31/12/2026, statut PAYE compris", () => {
+    const f = facture({
+      status: "PAYE",
+      issueDate: new Date("2026-12-01T09:00:00.000Z"),
+      payments: [{ amount: 1000, paidAt: new Date("2027-01-05T09:00:00.000Z") }],
+    });
+    expect(invoiceRemainingDue(f)).toBe(0);
+    expect(invoiceRemainingDue(f, { asOf: ARRETE })).toBe(1000);
+  });
+
+  it("compte au jour civil de Paris : règlement du 31/12 à 23 h 30 retenu, avoir du 01/01 à 00 h 30 écarté", () => {
+    const f = facture({
+      status: "PARTIELLEMENT_PAYE",
+      issueDate: new Date("2026-12-01T09:00:00.000Z"),
+      payments: [{ amount: 300, paidAt: new Date("2026-12-31T22:30:00.000Z") }],
+      creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR", issueDate: new Date("2026-12-31T23:30:00.000Z") }],
+    });
+    expect(invoiceRemainingDue(f, { asOf: ARRETE })).toBe(700);
+  });
+
+  it("facture émise après la date d'arrêté, annulée ou en perte : rien de dû", () => {
+    expect(invoiceRemainingDue(facture({ issueDate: new Date("2027-01-02T09:00:00.000Z") }), { asOf: ARRETE })).toBe(0);
+    expect(invoiceRemainingDue(facture({ status: "ANNULEE", issueDate: PAST }), { asOf: ARRETE })).toBe(0);
+    expect(invoiceRemainingDue(facture({ status: "IRRECOUVRABLE", issueDate: PAST }), { asOf: ARRETE })).toBe(0);
+  });
+
+  it("refuse de calculer sans les dates des paiements et des avoirs", () => {
+    expect(() => invoiceRemainingDue(facture({ payments: [{ amount: 100 }] }), { asOf: ARRETE })).toThrow(/paidAt/);
+    expect(() =>
+      invoiceRemainingDue(facture({ creditNotes: [{ totalTTC: -100, status: "VALIDEE", invoiceType: "AVOIR" }] }), { asOf: ARRETE }),
+    ).toThrow(/issueDate/);
+  });
+});
