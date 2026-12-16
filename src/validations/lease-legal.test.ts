@@ -25,9 +25,10 @@ describe("getLeaseLegalIssues — dépôt de garantie", () => {
     // 2 400 €/trimestre = 800 €/mois ; terme échu : pas d'interdiction art. 22 al. 1
     expect(getLeaseLegalIssues({ ...base, baseRentHT: 2400, paymentFrequency: "TRIMESTRIEL", billingTerm: "ECHU" }).errors).toEqual([])
   })
-  it("interdit tout dépôt si le loyer est payable d'avance pour plus de deux mois", () => {
+  it("loyer payable d'avance pour plus de deux mois : avertissement (paiement mensuel de l'art. 7 possible, relecture R13)", () => {
     const r = getLeaseLegalIssues({ ...base, baseRentHT: 2400, paymentFrequency: "TRIMESTRIEL", billingTerm: "A_ECHOIR" })
-    expect(r.errors.some((e) => e.includes("plus de deux mois"))).toBe(true)
+    expect(r.errors.some((e) => e.includes("plus de deux mois"))).toBe(false)
+    expect(r.warnings.some((w) => w.includes("plus de deux mois") && w.includes("art. 7"))).toBe(true)
   })
   it("accepte 2 mois en meublé mais refuse au-delà (art. 25-6)", () => {
     const meuble = { ...base, leaseType: "MEUBLE" as const, durationMonths: 12 }

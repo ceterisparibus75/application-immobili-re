@@ -152,15 +152,17 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
       );
     }
   }
-  // Art. 22 al. 1 : loyer payable d'avance pour plus de deux mois → pas de dépôt.
+  // Art. 22 al. 1 : loyer payable d'avance pour plus de deux mois → pas de dépôt, SAUF si le
+  // locataire a demandé le paiement mensuel (art. 7) : le bailleur peut alors exiger un dépôt.
+  // L'application ne connaît pas cette demande → avertissement, jamais de refus (relecture R13).
   if (
     (UNFURNISHED_RESIDENTIAL.has(type) || unfurnishedColocation) &&
     deposit > 0 &&
     input.billingTerm === "A_ECHOIR" &&
     (PERIOD_MONTHS[input.paymentFrequency ?? "MENSUEL"] ?? 1) > 2
   ) {
-    fail("DEPOSIT_ADVANCE",
-      "Loyer payable d'avance pour une période de plus de deux mois : aucun dépôt de garantie ne peut être exigé (art. 22 de la loi du 6 juillet 1989).",
+    warnings.push(
+      "Loyer payable d'avance pour une période de plus de deux mois : aucun dépôt de garantie ne peut être exigé (art. 22 de la loi du 6 juillet 1989), sauf si le locataire a demandé le paiement mensuel du loyer (art. 7). Vérifiez ce point.",
     );
   }
 
@@ -220,7 +222,8 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     if (input.isFurnished === true) {
       if (duration < 12) warnings.push("Sous-location d'un logement meublé : une durée d'au moins un an est attendue (art. 25-7 de la loi du 6 juillet 1989).");
     } else if (input.isFurnished === false) {
-      const minimum = input.landlordNaturalPerson === false ? unfurnishedLeaseTermMonths(false) : unfurnishedLeaseTermMonths(true);
+      // Qualité du bailleur inconnue : durée la plus prudente (6 ans), relecture R13.
+      const minimum = unfurnishedLeaseTermMonths(input.landlordNaturalPerson === true);
       if (duration < minimum) {
         warnings.push(
           `Sous-location d'un logement vide : une durée d'au moins ${minimum / 12} ans est attendue (art. 10 de la loi du 6 juillet 1989).`,
@@ -239,7 +242,8 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
 
   // ── TVA ──────────────────────────────────────────────────────────────────
   if (input.vatApplicable) {
-    if (type === "HABITATION" || type === "ANAH") {
+    // Colocation déclarée vide : habitation nue (relecture R13).
+    if (type === "HABITATION" || type === "ANAH" || unfurnishedColocation) {
       fail("VAT", "Location d'habitation nue : exonérée de TVA (art. 261 D du CGI). Décochez « TVA applicable ».");
     } else if (type === "MIXTE") {
       warnings.push("Bail mixte : la partie habitation est exonérée de TVA (art. 261 D du CGI). Vérifiez que la TVA est bien due.");
