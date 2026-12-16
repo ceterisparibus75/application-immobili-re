@@ -6,6 +6,7 @@ import { isMandataireSiret, isUserSuperAdmin, normalizeSiret } from "@/lib/propr
 import { DEMO_PLAN_NAME, DEMO_SOCIETY_MAX_LOTS, isDemoSociety } from "@/lib/demo-society";
 import { stripeSubscriptionState, subscriptionStateChanged } from "@/lib/stripe-subscription-state";
 import {
+  computeCoverageWithNewSubscription,
   computeOwnerCoverage,
   isImplicitTrialRunning,
   societiesLosingCoverage,
@@ -125,27 +126,32 @@ export type SocietyLimitCheck = {
  * - Abonnement en cours : couverte tout de suite s'il reste une place dans le quota de
  *   la formule, sinon refus avec invitation à changer de formule.
  * - Sans abonnement payant : une seule société, à l'essai 14 jours.
- * - Propriétaire d'une société exemptée (groupe mandataire) : sans limite.
+ * - Sociétés exemptées (groupe mandataire) : gratuites, ne comptent pas, mais
+ *   n'ouvrent aucune création illimitée (« Quota normal », 16/12/2026).
  * Les sociétés de démonstration ne comptent pas (audit A264).
  */
 export async function checkSocietyLimit(userId: string): Promise<SocietyLimitCheck> {
   const scope = await loadOwnerScopeForUser(userId);
-  if (scope.hasExemptSociety) return { allowed: true };
 
+  // Sociétés exemptées (groupe mandataire) : gratuites et hors quota, mais elles ne
+  // donnent aucun droit de création supplémentaire (décision « Quota normal » du
+  // 16/12/2026). Le recomptage sous verrou porte sur toutes les sociétés possédées :
+  // elles s'ajoutent donc au plafond transmis.
+  const exempt = scope.exemptSocietyCount;
   const count = scope.societies.length;
   const { coverage } = scope;
   if (coverage.planId) {
     const planName = PLANS[coverage.planId].name;
     if (coverage.quota === -1) return { allowed: true, coveredBySubscription: true };
     if (count < coverage.quota) {
-      return { allowed: true, coveredBySubscription: true, maxOwnedSocieties: coverage.quota };
+      return { allowed: true, coveredBySubscription: true, maxOwnedSocieties: coverage.quota + exempt };
     }
     return {
       allowed: false,
       message: `Votre formule ${planName} couvre ${societyCountLabel(coverage.quota)} et vous en avez déjà ${count}. Passez à la formule supérieure depuis Compte › Abonnement pour créer une nouvelle société.`,
     };
   }
-  if (count === 0) return { allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 };
+  if (count === 0) return { allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 + exempt };
   return {
     allowed: false,
     message: "Sans abonnement payant, une seule société peut être créée, avec son essai gratuit de 14 jours. Souscrivez une formule depuis Compte › Abonnement pour créer d'autres sociétés.",
@@ -519,6 +525,36 @@ export async function computePlanChangeImpact(
   }
 
   return { blocked: messages.length > 0, messages, readOnlySocieties, otherReadOnlyCount };
+}
+
+/**
+ * Nouvelle souscription de `planId` sur `societyId` (sans contrat en cours) : sociétés
+ * du propriétaire qui resteront en lecture seule parce que la formule ne les couvre pas.
+ * Décision du 16/12/2026 « Autoriser » : une formule trop petite reste souscriptible,
+ * l'écran prévient avant le paiement. `blocked` ne vient que de l'usage de la société.
+ */
+export async function computeNewSubscriptionImpact(
+  societyId: string,
+  planId: PlanId,
+  viewerUserId: string
+): Promise<PlanChangeImpact> {
+  const fit = await checkUsageFitsPlan(societyId, planId);
+  const scope = await loadOwnerScopeForSociety(societyId);
+  if (!scope) return { blocked: !fit.allowed, messages: fit.message ? [fit.message] : [], readOnlySocieties: [], otherReadOnlyCount: 0 };
+  const after = computeCoverageWithNewSubscription(scope.societies, societyId, planId);
+  const uncovered = after.societies.filter((s) => !s.covered);
+  const memberships = (await prisma.userSociety.findMany({
+    where: { userId: viewerUserId, societyId: { in: uncovered.map((s) => s.societyId) } },
+    select: { societyId: true },
+  })) ?? [];
+  const visible = new Set(memberships.map((m) => m.societyId));
+  const readOnlySocieties = uncovered.filter((s) => visible.has(s.societyId)).map((s) => s.name);
+  return {
+    blocked: !fit.allowed,
+    messages: fit.message ? [fit.message] : [],
+    readOnlySocieties,
+    otherReadOnlyCount: uncovered.length - readOnlySocieties.length,
+  };
 }
 
 /** Lots et utilisateurs de la société dans les limites d'une formule (nouvelle souscription). */

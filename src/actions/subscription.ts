@@ -7,6 +7,7 @@ import { ForbiddenError } from "@/lib/permissions";
 import { createCheckoutSession, createCustomerPortalSession, expireOpenCheckoutSessions, getStripe, PLANS, PRICE_IDS, planIdFromPriceId } from "@/lib/stripe";
 import {
   checkUsageFitsPlan,
+  computeNewSubscriptionImpact,
   computePlanChangeImpact,
   getEffectivePlan,
   isSocietyBillingExempt,
@@ -626,11 +627,9 @@ export async function previewPlanChange(
 
     const existingSub = await prisma.subscription.findUnique({ where: { societyId } });
     if (!existingSub || !hasLivePaidContract(existingSub)) {
-      const fit = await checkUsageFitsPlan(societyId, planId);
-      return {
-        success: true,
-        data: { blocked: !fit.allowed, messages: fit.message ? [fit.message] : [], readOnlySocieties: [], otherReadOnlyCount: 0 },
-      };
+      // Nouvelle souscription : sociétés qui resteront en lecture seule annoncées avant
+      // le paiement (formule trop petite autorisée, décision du 16/12/2026).
+      return { success: true, data: await computeNewSubscriptionImpact(societyId, planId, context.userId) };
     }
     const impact = await computePlanChangeImpact(societyId, planId, context.userId);
     return { success: true, data: impact };

@@ -185,7 +185,43 @@ export default function AbonnementPage() {
       const preview = await previewPlanChange(activeSociety.id, planId);
       if (preview.success && preview.data) setPlanPreview(preview.data);
       else setPlanPreview({ blocked: true, messages: [preview.error ?? "Impossible de calculer les conséquences du changement de formule."], readOnlySocieties: [], otherReadOnlyCount: 0 });
-    } else {
+    } else if (activeSociety?.id) {
+      // Nouvelle souscription : avant le paiement, les sociétés que la formule choisie ne
+      // couvrira pas sont annoncées (formule trop petite autorisée, décision du 16/12/2026).
+      const preview = await previewPlanChange(activeSociety.id, planId);
+      if (!preview.success || !preview.data) {
+        toast.error(preview.error ?? "Impossible de vérifier les sociétés couvertes par cette formule.");
+        return;
+      }
+      if (preview.data.blocked) {
+        const msg = preview.data.messages.join(" ");
+        setUpgradeError(msg);
+        toast.error(msg);
+        return;
+      }
+      const lines = readOnlyList(preview.data);
+      if (lines.length > 0) {
+        const planName = PLANS_INFO.find((p) => p.id === planId)?.name ?? planId;
+        const ok = await confirm({
+          title: `Souscrire au plan ${planName} ?`,
+          description: (
+            <span className="block space-y-2">
+              <span className="block">
+                La formule {planName} ne couvrira pas toutes vos sociétés. Ces sociétés resteront en lecture seule
+                (leurs données sont conservées) :
+              </span>
+              <span className="block">
+                {lines.map((line) => (
+                  <span key={line} className="block">• {line}</span>
+                ))}
+              </span>
+              <span className="block">Vous pourrez passer à une formule supérieure à tout moment.</span>
+            </span>
+          ),
+          confirmLabel: "Souscrire quand même",
+        });
+        if (!ok) return;
+      }
       executeChangePlan(planId);
     }
   }
