@@ -227,12 +227,61 @@ describe("GET /api/cron/send-reports", () => {
 
   it("A267 — un échec des rapports de dataroom n'empêche pas les rapports consolidés", async () => {
     sendDueDataroomReports.mockRejectedValue(new Error("db"));
+    prismaMock.reportSchedule.findMany.mockResolvedValue([schedule(["a@test.fr"])] as never);
+    prismaMock.reportSchedule.update.mockResolvedValue({} as never);
     const response = await GET(
       new Request("http://localhost/api/cron/send-reports", {
         headers: { Authorization: "Bearer cron-secret" },
       }) as never
     );
-    expect(response.status).toBe(200);
+    const body = await response.json();
+    // A282 : rapport consolidé envoyé, datarooms en panne → issue partielle.
+    expect(response.status).toBe(207);
+    expect(body).toMatchObject({ outcome: "partial", success: false, sent: 1, datarooms: null });
     expect(reportError).toHaveBeenCalledWith("cron/send-reports.datarooms-failed", expect.any(Error));
+  });
+
+  describe("A282 — le résultat des datarooms décide aussi de l'issue", () => {
+    const request = () =>
+      GET(new Request("http://localhost/api/cron/send-reports", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+
+    it("une dataroom due, deux envois en échec, aucun rapport consolidé : échec (HTTP 500)", async () => {
+      sendDueDataroomReports.mockResolvedValue({ ...DATAROOMS, due: 1, errors: 1, emailsFailed: 2 });
+      const response = await request();
+      const body = await response.json();
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ success: false, outcome: "failure", datarooms: { errors: 1, emailsFailed: 2 } });
+    });
+
+    it("panne de l'envoi des datarooms sans rapport consolidé : échec", async () => {
+      sendDueDataroomReports.mockRejectedValue(new Error("db"));
+      const response = await request();
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ outcome: "failure", datarooms: null });
+    });
+
+    it("une dataroom envoyée et une en échec : issue partielle (HTTP 207)", async () => {
+      sendDueDataroomReports.mockResolvedValue({ ...DATAROOMS, due: 2, sent: 1, errors: 1, emailsSent: 1, emailsFailed: 1 });
+      const response = await request();
+      expect(response.status).toBe(207);
+      expect(await response.json()).toMatchObject({ outcome: "partial", message: "Aucune planification à exécuter" });
+    });
+
+    it("rapport consolidé envoyé mais dataroom en échec : issue partielle", async () => {
+      sendDueDataroomReports.mockResolvedValue({ ...DATAROOMS, due: 1, errors: 1, emailsFailed: 2 });
+      prismaMock.reportSchedule.findMany.mockResolvedValue([schedule(["a@test.fr"])] as never);
+      prismaMock.reportSchedule.update.mockResolvedValue({} as never);
+      const response = await request();
+      expect(response.status).toBe(207);
+      expect(await response.json()).toMatchObject({ outcome: "partial", sent: 1, errors: 0 });
+    });
+
+    it("panne de la base après l'envoi des datarooms : le bilan des datarooms figure dans la réponse", async () => {
+      sendDueDataroomReports.mockResolvedValue({ ...DATAROOMS, due: 1, sent: 1, emailsSent: 1 });
+      prismaMock.reportSchedule.findMany.mockRejectedValue(new Error("DB error"));
+      const response = await request();
+      expect(response.status).toBe(207);
+      expect(await response.json()).toMatchObject({ outcome: "partial", error: "DB error", datarooms: { sent: 1 } });
+    });
   });
 });
