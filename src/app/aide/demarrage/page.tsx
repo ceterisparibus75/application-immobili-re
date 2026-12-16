@@ -59,7 +59,7 @@ export default function DemarragePage() {
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Vous créez la SCI Soleil, SIRET 123 456 789 01234, siège au 12 rue de la Paix, 75001 Paris. Vous déposez votre logo et renseignez l'IBAN FR76 3000 6000 0112 3456 7890 189. Votre société est prête — vous pouvez maintenant ajouter des immeubles.
+            Vous créez la SCI Soleil, SIRET 123 456 789 01234, siège au 12 rue de la Paix, 75001 Paris. Vous déposez votre logo et renseignez l'IBAN FR76 3000 6000 0112 3456 7890 189. Votre société est prête et devient la société active, même si vous en gérez déjà d'autres — vous pouvez maintenant ajouter des immeubles.
           </p>
         </div>
         <InfoBox type="info">
