@@ -858,13 +858,16 @@ describe("importFromPdf", () => {
     expect(prismaMock.lease.create).not.toHaveBeenCalled();
   });
 
-  it("erreur si un bail actif existe déjà sur ce lot", async () => {
+  it("erreur si un bail actif existe déjà sur ce lot (contrôle sous verrou, A211)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.leaseLot.findFirst.mockResolvedValue({ id: "cll01234567" } as never);
+    prismaMock.lease.findMany.mockResolvedValue([
+      { id: "cother", lotId: LOT_ID, status: "EN_COURS", startDate: new Date("2025-01-01"), entryDate: null, endDate: null, exitDate: null, leaseLots: [] },
+    ] as never);
 
     const r = await importFromPdf(SOCIETY_ID, buildImportInput());
     expect(r.success).toBe(false);
-    expect(r.error).toBe("Ce lot a déjà un bail actif");
+    expect(r.error).toBe("Le(s) lot(s) A1 ont déjà un bail actif. Résiliez-le avant d'en créer un nouveau.");
+    expect(prismaMock.lease.create).not.toHaveBeenCalled();
   });
 
   it("erreur si le numéro de lot existe déjà dans cet immeuble", async () => {
@@ -1052,8 +1055,10 @@ describe("importFromPdf — branches existingId", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.building.create.mockResolvedValue({ id: BUILDING_ID } as never);
     prismaMock.lot.create.mockResolvedValue({ id: LOT_ID } as never);
-    prismaMock.lot.findMany.mockResolvedValue([{ id: "csec0123456" }] as never); // found secondary lot
-    prismaMock.leaseLot.findMany.mockResolvedValue([{ id: "cll01234567", lot: { number: "B1" } }] as never);
+    prismaMock.lot.findMany.mockResolvedValue([{ id: "csec0123456", buildingId: BUILDING_ID, number: "B1" }] as never); // found secondary lot
+    prismaMock.lease.findMany.mockResolvedValue([
+      { id: "cother", lotId: "cotherlot", status: "EN_COURS", startDate: new Date("2025-01-01"), entryDate: null, endDate: null, exitDate: null, leaseLots: [{ lotId: "csec0123456" }] },
+    ] as never);
     const input = {
       building: {
         name: "Imm", addressLine1: "1 rue", city: "Paris", postalCode: "75001", buildingType: "BUREAU" as const,
@@ -1205,6 +1210,7 @@ describe("importFromPdf — lot existant trouve", () => {
         paymentFrequency: "MENSUEL" as const, vatApplicable: true, vatRate: 20, rentFreeMonths: 0, entryFee: 0,
       },
     };
+    prismaMock.lot.findMany.mockResolvedValue([{ id: LOT_ID, buildingId: BUILDING_ID, number: "A1" }] as never);
     const r = await importFromPdf(SOCIETY_ID, input);
     expect(r.success).toBe(true);
     expect(r.data?.lotId).toBe(LOT_ID);
@@ -1303,16 +1309,16 @@ describe("importFromPdf — branches restantes", () => {
     expect(r.success).toBe(true);
   });
 
-  it("accepte les lots secondaires sans bail actif (B26 arm1)", async () => {
+  it("accepte les lots secondaires sans bail actif d'un autre immeuble sur choix explicite (B26 arm1, A213)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.lot.findMany.mockResolvedValue([{ id: "csec0123456" }] as never);
-    prismaMock.leaseLot.findMany.mockResolvedValue([] as never); // no active secondary leases
+    prismaMock.lot.findMany.mockResolvedValue([{ id: "csec0123456", buildingId: "cotherbuilding", number: "B1" }] as never);
     const r = await importFromPdf(SOCIETY_ID, {
       building: { name: "Imm", addressLine1: "1 rue", city: "Paris", postalCode: "75001", buildingType: "BUREAU" as const },
       lot: { number: "A1", lotType: "BUREAUX" as const, area: 50 },
       tenant: { entityType: "PERSONNE_MORALE" as const, companyName: "ACME", email: "a@a.fr" },
       lease: baseLease,
       secondaryLotIds: ["csec0123456"],
+      allowMultiBuilding: true,
     });
     expect(r.success).toBe(true);
   });

@@ -199,6 +199,8 @@ export default function BailRapidePage() {
     const lotId = new URLSearchParams(window.location.search).get("lotId");
     return lotId ? [lotId] : [];
   });
+  // A213 : lots de plusieurs immeubles seulement sur choix explicite.
+  const [allowMultiBuilding, setAllowMultiBuilding] = useState(false);
   const [tenantId, setTenantId] = useState<string>(
     () => typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tenantId") ?? "" : ""
   );
@@ -336,6 +338,10 @@ export default function BailRapidePage() {
     }
     if (!activeSociety) { fail("Aucune société sélectionnée"); return; }
     if (selectedLotIds.length === 0) { fail("Sélectionnez au moins un lot", "lots-group"); return; }
+    if (selectedBuildingCount > 1 && !allowMultiBuilding) {
+      fail("Les lots cochés appartiennent à plusieurs immeubles : cochez « Associer des lots de plusieurs immeubles » ou ne gardez que les lots d'un immeuble.", "allowMultiBuilding");
+      return;
+    }
 
     const isFixedRate = indexType === "POURCENTAGE_FIXE";
     // Saisies numériques : contrôlées et converties seulement à l'envoi.
@@ -374,6 +380,7 @@ export default function BailRapidePage() {
 
     const result = await createLease(activeSociety.id, {
       lotIds: selectedLotIds,
+      allowMultiBuilding: selectedBuildingCount > 1 && allowMultiBuilding,
       tenantId,
       leaseType,
       destination: (destination || null) as CreateLeaseInput["destination"],
@@ -429,6 +436,10 @@ export default function BailRapidePage() {
   }
 
   const vacantLots = lots.filter((l) => l.status === "VACANT");
+  // Immeubles des lots cochés : plusieurs → case à cocher explicite (A213).
+  const selectedBuildingCount = new Set(
+    selectedLotIds.map((id) => lots.find((l) => l.id === id)?.building.id).filter(Boolean),
+  ).size;
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -505,6 +516,20 @@ export default function BailRapidePage() {
                     );
                   })}
                 </div>
+              )}
+              {selectedBuildingCount > 1 && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    id="allowMultiBuilding"
+                    type="checkbox"
+                    checked={allowMultiBuilding}
+                    aria-invalid={errorField === "allowMultiBuilding" || undefined}
+                    onChange={(e) => setAllowMultiBuilding(e.target.checked)}
+                    className="h-4 w-4 rounded border-input"
+                  />
+                  Associer des lots de plusieurs immeubles
+                  <span className="text-xs text-muted-foreground">(les lots cochés ne sont pas tous dans le même immeuble)</span>
+                </label>
               )}
             </div>
 
