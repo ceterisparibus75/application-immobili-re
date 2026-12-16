@@ -20,6 +20,7 @@ import { EXIT_EVENT_TITLE } from "@/lib/lease-exit";
 import { toParisDayKey } from "@/lib/paris-date";
 import { legalEventResolutionFields } from "@/lib/legal-event-status";
 import type { Prisma } from "@/generated/prisma/client";
+import { emitLeasesTerminated } from "@/lib/webhooks/business-events";
 
 function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
@@ -96,7 +97,11 @@ export async function finalizeDueScheduledExits(
           lotIds: lease.leaseLots.map((ll) => ll.lotId),
         }),
       );
-      if (done) finalized++;
+      if (done) {
+        finalized++;
+        // Webhook (API publique) : après la transaction réussie (démonstration exclue par l'émission).
+        await emitLeasesTerminated(lease.societyId, [lease.id]);
+      }
     } catch (error) {
       errors.push(`Bail ${lease.id}: ${error instanceof Error ? error.message : String(error)}`);
     }

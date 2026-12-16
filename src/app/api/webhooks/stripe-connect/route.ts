@@ -7,6 +7,7 @@ import type Stripe from "stripe";
 import { env } from "@/lib/env";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
+import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 /**
  * Webhook Stripe Connect — événements relatifs aux comptes connectés
@@ -97,6 +98,8 @@ async function handleCheckoutCompleted(
   const amount = amountCents / 100;
 
   let excessAlert: StripeExcessAlert | null = null;
+  // Webhooks (API publique), émis après la transaction réussie.
+  let outcome: { societyId: string; paymentIds: string[]; paidInvoiceIds: string[] } | null = null;
   await prisma.$transaction(async (tx) => {
     // Verrou de ligne : sérialise les livraisons concurrentes pour cette facture.
     await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} FOR UPDATE`;
@@ -147,7 +150,7 @@ async function handleCheckoutCompleted(
 
     if (applied > UNPAID_EPSILON) {
       const isFullyPaid = applied >= remaining - UNPAID_EPSILON;
-      await tx.payment.create({
+      const payment = await tx.payment.create({
         data: {
           invoiceId: invoice.id,
           amount: applied,
@@ -165,6 +168,11 @@ async function handleCheckoutCompleted(
           status: isFullyPaid ? "PAYE" : "PARTIELLEMENT_PAYE",
         },
       });
+      outcome = {
+        societyId: invoice.societyId,
+        paymentIds: [payment.id],
+        paidInvoiceIds: becamePaid(invoice.status, isFullyPaid ? "PAYE" : "PARTIELLEMENT_PAYE") ? [invoice.id] : [],
+      };
     }
 
     if (excess > UNPAID_EPSILON) {
@@ -194,6 +202,8 @@ async function handleCheckoutCompleted(
     }
   });
 
+  const emitted = outcome as { societyId: string; paymentIds: string[]; paidInvoiceIds: string[] } | null;
+  if (emitted) await emitPaymentOutcome(emitted.societyId, emitted);
   if (excessAlert) await notifyStripeExcess(excessAlert);
 }
 

@@ -6,7 +6,7 @@ import { checkApiAccess } from "@/lib/plan-limits";
 import { getPublicApiOverview } from "@/actions/public-api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { WEBHOOK_EVENTS, WEBHOOK_EVENT_LABELS } from "@/lib/webhooks/events";
+import { WEBHOOK_DISABLE_THRESHOLD, WEBHOOK_EVENTS, WEBHOOK_EVENT_LABELS } from "@/lib/webhooks/events";
 import { PublicApiManager } from "./_components/public-api-manager";
 
 export const metadata = { title: "Clés API et webhooks" };
@@ -68,6 +68,7 @@ async function OverviewSection({ societyId }: { societyId: string }) {
       societyId={societyId}
       overview={overview.data}
       events={WEBHOOK_EVENTS.map((event) => ({ event, label: WEBHOOK_EVENT_LABELS[event] }))}
+      disableThreshold={WEBHOOK_DISABLE_THRESHOLD}
     />
   );
 }

@@ -52,6 +52,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
 
 // ─── Synchroniser depuis Stripe si desync detectee ────────────────────────
 
@@ -136,6 +137,7 @@ async function syncFromStripeIfNeeded(subscription: {
           cancelAt: stripeSub.cancel_at ? new Date(stripeSub.cancel_at * 1000) : null,
         },
       });
+      await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
     }
 
     return {
@@ -461,6 +463,7 @@ export async function changeSubscriptionPlan(
         currentPeriodEnd: periodEnd,
       },
     });
+    await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
 
     return { success: true, data: { updated: true } };
   } catch (error) {
@@ -512,6 +515,7 @@ export async function forceSyncSubscription(
         ...(stripeSub.trial_end ? { trialUsed: true } : {}),
       },
     });
+    await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
 
     return { success: true, data: { status: newStatus, planId: resolvedPlanId } };
   } catch (error) {
@@ -651,6 +655,7 @@ export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced
             ...(stripeSub.trial_end ? { trialUsed: true } : {}),
           },
         });
+        await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
         synced++;
       } catch (error) {
         // Stripe non configuré ou indisponible : la société n'est pas synchronisée

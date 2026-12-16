@@ -3,8 +3,15 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, Copy, KeyRound, Loader2, Trash2, Webhook } from "lucide-react";
-import { createApiKey, createWebhook, deleteWebhook, revokeApiKey, type PublicApiOverview } from "@/actions/public-api";
+import { Check, Copy, KeyRound, Loader2, Pause, Play, Trash2, Webhook } from "lucide-react";
+import {
+  createApiKey,
+  createWebhook,
+  deleteWebhook,
+  revokeApiKey,
+  setWebhookActive,
+  type PublicApiOverview,
+} from "@/actions/public-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,12 +21,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { formatDateTime } from "@/lib/utils";
+import { webhookStateLabel } from "@/lib/webhooks/state-label";
 
 type Props = {
   societyId: string;
   overview: PublicApiOverview;
   events: Array<{ event: string; label: string }>;
+  /** Essais échoués d'affilée avant désactivation automatique d'un webhook. */
+  disableThreshold: number;
 };
+
+type WebhookItem = PublicApiOverview["webhooks"][number];
+
+
 
 const DELIVERY_STATUS: Record<string, { label: string; variant: "success" | "warning" | "danger" }> = {
   SUCCEEDED: { label: "Livrée", variant: "success" },
@@ -56,12 +70,13 @@ function OneTimeSecret({ title, value, onClose }: { title: string; value: string
   );
 }
 
-export function PublicApiManager({ societyId, overview, events }: Props) {
+export function PublicApiManager({ societyId, overview, events, disableThreshold }: Props) {
   const router = useRouter();
   const confirm = useConfirm();
   const [pending, startTransition] = useTransition();
 
   const [keyName, setKeyName] = useState("");
+  const [keyReadOnly, setKeyReadOnly] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
   const keyErrorRef = useScrollToError(keyError);
@@ -76,14 +91,15 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
     e.preventDefault();
     setKeyError(null);
     startTransition(async () => {
-      const result = await createApiKey(societyId, keyName);
+      const result = await createApiKey(societyId, keyName, { readOnly: keyReadOnly });
       if (!result.success || !result.data) {
         setKeyError(result.error ?? "Erreur lors de la création de la clé API.");
         return;
       }
       setNewKey(result.data.key);
       setKeyName("");
-      toast.success("Clé API créée");
+      setKeyReadOnly(false);
+      toast.success(keyReadOnly ? "Clé API en lecture seule créée" : "Clé API créée");
       router.refresh();
     });
   }
@@ -125,6 +141,24 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
     });
   }
 
+  async function handleToggleWebhook(w: WebhookItem) {
+    const activate = !w.isActive;
+    if (!activate) {
+      const ok = await confirm({
+        title: "Désactiver ce webhook ?",
+        description: `Plus aucun événement ne sera envoyé à ${w.url} tant qu'il restera désactivé. Les livraisons en attente seront abandonnées.`,
+        confirmLabel: "Désactiver",
+      });
+      if (!ok) return;
+    }
+    startTransition(async () => {
+      const result = await setWebhookActive(societyId, w.id, activate);
+      if (!result.success) toast.error(result.error ?? "Erreur lors du changement d'état du webhook.");
+      else toast.success(activate ? "Webhook réactivé (compteur d'échecs remis à zéro)" : "Webhook désactivé");
+      router.refresh();
+    });
+  }
+
   async function handleDeleteWebhook(id: string, url: string) {
     const ok = await confirm({
       title: "Supprimer ce webhook ?",
@@ -150,7 +184,8 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
             Clés API
           </CardTitle>
           <CardDescription>
-            Chaque clé donne accès en lecture aux données de cette seule société (et à la gestion de ses webhooks).
+            Chaque clé donne accès en lecture aux données de cette seule société et à la gestion de ses webhooks.
+            Une clé en <strong>lecture seule</strong> ne peut rien créer, modifier ni supprimer (refus 403).
             Transmettez-la dans l&apos;en-tête <code className="bg-muted px-1 rounded">Authorization: Bearer &lt;clé&gt;</code>.
           </CardDescription>
         </CardHeader>
@@ -168,6 +203,16 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
                 onChange={(e) => setKeyName(e.target.value)}
                 aria-invalid={keyError ? true : undefined}
               />
+            </div>
+            <div className="flex items-center gap-2 sm:pb-2">
+              <Checkbox
+                id="api-key-read-only"
+                checked={keyReadOnly}
+                onCheckedChange={(checked) => setKeyReadOnly(checked === true)}
+              />
+              <Label htmlFor="api-key-read-only" className="text-sm font-normal">
+                Lecture seule
+              </Label>
             </div>
             <Button type="submit" disabled={pending}>
               {pending && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -189,7 +234,8 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium">
                       {k.name}{" "}
-                      {k.revokedAt ? <Badge variant="neutral">Révoquée</Badge> : <Badge variant="success">Active</Badge>}
+                      {k.revokedAt ? <Badge variant="neutral">Révoquée</Badge> : <Badge variant="success">Active</Badge>}{" "}
+                      {k.readOnly ? <Badge variant="neutral">Lecture seule</Badge> : <Badge variant="neutral">Lecture et écriture</Badge>}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       <code className="font-mono">{k.prefix}_…</code> · créée le {formatDateTime(k.createdAt)}
@@ -218,6 +264,8 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
           </CardTitle>
           <CardDescription>
             Recevez une requête POST signée (HMAC-SHA256) à chaque événement. URL HTTPS publique obligatoire.
+            Après {disableThreshold} essais de livraison échoués d&apos;affilée, un webhook est désactivé automatiquement
+            et les administrateurs sont prévenus ; la réactivation remet le compteur à zéro.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -273,15 +321,33 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
             <p className="text-sm text-muted-foreground">Aucun webhook pour le moment.</p>
           ) : (
             <ul className="divide-y rounded-lg border">
-              {overview.webhooks.map((w) => (
+              {overview.webhooks.map((w) => {
+                const state = webhookStateLabel(w);
+                return (
                 <li key={w.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium break-all">{w.url}</p>
+                    <p className="text-sm font-medium break-all">
+                      {w.url} <Badge variant={state.variant}>{state.label}</Badge>
+                    </p>
                     <p className="text-xs text-muted-foreground">
                       {w.events.join(", ")} · créé le {formatDateTime(w.createdAt)}
                       {w.via === "api" ? " par l'API" : ""}
+                      {w.isActive && w.consecutiveFailures > 0
+                        ? ` · ${w.consecutiveFailures} échec${w.consecutiveFailures > 1 ? "s" : ""} d'affilée sur ${disableThreshold} avant désactivation`
+                        : ""}
                     </p>
+                    {state.detail && <p className="text-xs text-muted-foreground mt-1">{state.detail}</p>}
                   </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => handleToggleWebhook(w)}
+                  >
+                    {w.isActive ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    {w.isActive ? "Désactiver" : "Réactiver"}
+                  </Button>
                   <Button
                     type="button"
                     variant="outline"
@@ -293,7 +359,8 @@ export function PublicApiManager({ societyId, overview, events }: Props) {
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </CardContent>
