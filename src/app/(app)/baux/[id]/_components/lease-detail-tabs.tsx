@@ -243,6 +243,8 @@ export type LeaseDetailTabsProps = {
   simulationSlot?: React.ReactNode;
   /** Rappels d'indexation non facturés (information) */
   arrearsSlot?: React.ReactNode;
+  /** Rôle GESTIONNAIRE ou plus : actions de signature électronique (envoi, vérification, récupération). */
+  canManageSignatures?: boolean;
 };
 
 // ─── Constantes d'affichage ────────────────────────────────────────────────────
@@ -276,6 +278,7 @@ export function LeaseDetailTabs({
   rentValuationSlot,
   simulationSlot,
   arrearsSlot,
+  canManageSignatures = false,
 }: LeaseDetailTabsProps) {
   return (
     <Tabs defaultValue="contrat" className="w-full">
@@ -591,6 +594,7 @@ export function LeaseDetailTabs({
             leaseFileUrl={documents.leaseFileUrl}
             signatureRequests={documents.signatureRequests}
             societyId={societyId}
+            canManage={canManageSignatures}
           />
         </div>
 

@@ -39,6 +39,7 @@ describe("archiveSignedDocument (audit Codex A129)", () => {
     prismaMock.lease.findFirst.mockResolvedValue({ id: "lease-1", lotId: "lot-1", tenantId: "tenant-1" } as never);
     prismaMock.document.create.mockResolvedValue({ id: "doc-signe" } as never);
     prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.leaseTenantHistory.findMany.mockResolvedValue([] as never);
   });
 
   it("télécharge le PDF signé, le stocke et le rattache comme document du bail", async () => {

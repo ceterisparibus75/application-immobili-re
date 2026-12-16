@@ -91,7 +91,7 @@ async function isSocietyDocumentOrLease(societyId: string, id: string): Promise<
 
 type SignatureReservation =
   | { kind: "reserved"; id: string; tenantId: string | null }
-  | { kind: "existing"; id: string; message: string }
+  | { kind: "existing"; id: string; message: string; unconfirmed: { createdAt: Date } | null }
   | { kind: "stale" };
 
 function existingSignatureMessage(existing: {
@@ -156,7 +156,14 @@ async function reserveSignatureRequest(
         orderBy: { createdAt: "desc" },
         select: { id: true, signerName: true, createdAt: true, status: true, envelopeId: true },
       });
-      if (existing) return { kind: "existing", id: existing.id, message: existingSignatureMessage(existing) };
+      if (existing) {
+        return {
+          kind: "existing",
+          id: existing.id,
+          message: existingSignatureMessage(existing),
+          unconfirmed: existing.status === "CREATING" && !existing.envelopeId ? { createdAt: existing.createdAt } : null,
+        };
+      }
     }
 
     let tenantId: string | null = null;
@@ -225,6 +232,28 @@ const SEND_UNCONFIRMED_MESSAGE =
 
 const PRIOR_SEND_CHECK_FAILED_MESSAGE =
   "Impossible de vérifier auprès de DocuSign qu'un envoi précédent de ce document n'a pas abouti : aucune enveloppe n'a été créée. Réessayez dans quelques minutes.";
+
+const UNCONFIRMED_DOCUMENT_MESSAGE =
+  "Un envoi de ce document à DocuSign n'est pas encore confirmé et aucune enveloppe n'a été retrouvée pour l'instant : aucune nouvelle enveloppe n'a été créée. Renvoyez-le dans un quart d'heure : la vérification sera refaite et, si l'envoi précédent n'a pas abouti, le document partira.";
+
+type UnconfirmedCheck = "attached" | "pending" | "failed";
+
+/**
+ * A432 (relecture) : vérification d'une demande restée « envoi en cours »
+ * sans enveloppe, au renvoi d'un document par `createSignatureRequest`
+ * (documents hors bail, sans bouton « Vérifier auprès de DocuSign »). Même
+ * règle que ce bouton : enveloppe retrouvée → rattachée (`attached`) ; rien
+ * chez DocuSign 15 min après la réservation → échec certain, renvoi possible
+ * (`failed`) ; sinon la réservation est gardée (`pending`). Lève une
+ * exception si DocuSign ne répond pas.
+ */
+async function checkUnconfirmedRequest(request: { id: string; createdAt: Date }): Promise<UnconfirmedCheck> {
+  if (await reconcileUnattachedSignatureRequest(request)) return "attached";
+  if (request.createdAt.getTime() < Date.now() - CREATING_STALE_MS && (await failUnfoundCreatingRequest(request.id))) {
+    return "failed";
+  }
+  return "pending";
+}
 
 const LEASE_VERSION_REPLACED_MESSAGE =
   "Le PDF du bail a été remplacé depuis l'ouverture de cette page : rechargez la page et vérifiez la nouvelle version avant de l'envoyer à la signature. Aucune enveloppe n'a été créée.";
@@ -318,17 +347,36 @@ export async function createSignatureRequest(
     }
 
     // 1. Enregistrement local (CREATING) sous verrou du document
-    const reservation = await reserveSignatureRequest({
-      societyId,
-      documentType,
-      documentId,
-      documentName,
-      signerEmail,
-      signerName,
-      signerClientId: clientUserId,
-      subject,
-      message,
-    });
+    const reserve = () =>
+      reserveSignatureRequest({
+        societyId,
+        documentType,
+        documentId,
+        documentName,
+        signerEmail,
+        signerName,
+        signerClientId: clientUserId,
+        subject,
+        message,
+      });
+    let reservation = await reserve();
+    if (reservation.kind === "existing" && reservation.unconfirmed) {
+      // A432 (relecture) : un document hors bail n'a pas de bouton « Vérifier
+      // auprès de DocuSign » ; la vérification est faite ici, au renvoi.
+      let check: UnconfirmedCheck;
+      try {
+        check = await checkUnconfirmedRequest({ id: reservation.id, createdAt: reservation.unconfirmed.createdAt });
+      } catch (error) {
+        console.error("[createSignatureRequest] vérification de l'envoi non confirmé", error);
+        return { success: false, error: PRIOR_SEND_CHECK_FAILED_MESSAGE };
+      }
+      if (check === "failed") {
+        reservation = await reserve();
+      } else {
+        const pendingMessage = check === "attached" ? reservation.message : UNCONFIRMED_DOCUMENT_MESSAGE;
+        return { success: true, data: { id: reservation.id, alreadyPending: true, message: pendingMessage } };
+      }
+    }
     if (reservation.kind === "existing") {
       return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
     }
@@ -665,7 +713,9 @@ export async function syncSignatureStatus(
   signatureRequestId: string
 ): Promise<ActionResult<{ status: string }>> {
   try {
-    await requireSocietyActionContext(societyId);
+    // Écrit FAILED et archive le PDF signé : même rôle que
+    // retrieveSignedDocument (relecture adverse A432).
+    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
     const record = await prisma.signatureRequest.findFirst({
       where: { id: signatureRequestId, societyId },

@@ -49,11 +49,14 @@ export function LeaseSignaturePanel({
   leaseFileUrl,
   signatureRequests,
   societyId,
+  canManage = false,
 }: {
   leaseId: string;
   leaseFileUrl: string | null;
   signatureRequests: SignatureRequest[];
   societyId: string;
+  /** Rôle GESTIONNAIRE ou plus : boutons d'envoi, de vérification et de récupération (mêmes droits que les actions serveur). */
+  canManage?: boolean;
 }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const router = useRouter();
@@ -115,7 +118,7 @@ export function LeaseSignaturePanel({
             <PenLine className="h-4 w-4" />
             Signature électronique
           </CardTitle>
-          {leaseFileUrl && !hasActiveSignature && (
+          {canManage && leaseFileUrl && !hasActiveSignature && (
             <SignatureRequestDialog
               documentUrl={leaseFileUrl}
               documentName="Bail"
@@ -171,10 +174,10 @@ export function LeaseSignaturePanel({
                     <p className="text-xs text-warning">
                       La réponse de DocuSign n&apos;a pas été reçue : l&apos;enveloppe a peut-être été créée. Un nouvel envoi
                       reste bloqué tant que la demande n&apos;est pas vérifiée (automatiquement chaque jour, ou par le bouton
-                      ci-dessous).
+                      ci-dessous pour un gestionnaire).
                     </p>
                   )}
-                  {(sr.status === "CREATING" || sr.status === "SENT" || sr.status === "DELIVERED") && (
+                  {canManage && (sr.status === "CREATING" || sr.status === "SENT" || sr.status === "DELIVERED") && (
                     <Button
                       type="button"
                       size="sm"
@@ -206,21 +209,23 @@ export function LeaseSignaturePanel({
                           ? "Le document signé n'a pas encore pu être récupéré auprès de DocuSign (nouvel essai automatique chaque jour)."
                           : "Archivage du document signé en cours."}
                       </p>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="gap-1.5"
-                        disabled={retrievingId === sr.id}
-                        onClick={() => handleRetrieve(sr.id)}
-                      >
-                        {retrievingId === sr.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Download className="h-3 w-3" aria-hidden="true" />
-                        )}
-                        Récupérer le document signé
-                      </Button>
+                      {canManage && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5"
+                          disabled={retrievingId === sr.id}
+                          onClick={() => handleRetrieve(sr.id)}
+                        >
+                          {retrievingId === sr.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          Récupérer le document signé
+                        </Button>
+                      )}
                     </div>
                   )}
                 </div>
