@@ -9,6 +9,20 @@ import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 
+const RESULT_CLASSES = new Set(["6", "7"]);
+
+/**
+ * Le changement de classe fait-il passer le compte du résultat (classes 6 et 7)
+ * hors du résultat (bilan, ou « AUX » sans collectif, exclu aussi du résultat),
+ * ou l'inverse ? Comparaison sur le premier caractère de la classe.
+ */
+function crossesResultBoundary(previousType: string, nextType: string): boolean {
+  const before = previousType.trim().charAt(0);
+  const after = nextType.trim().charAt(0);
+  if (before === after) return false;
+  return RESULT_CLASSES.has(before) !== RESULT_CLASSES.has(after);
+}
+
 /**
  * Fixe, corrige ou retire le compte collectif d'un compte auxiliaire déjà
  * présent dans le plan (décision du 16/12/2026, audit A390). Seule la fiche du
@@ -41,7 +55,55 @@ export async function setAccountCollective(
       if (!check.ok) return { success: false, error: check.error };
       nextCode = check.code;
     }
+    // Collectif limité aux comptes de tiers (classe 4), comme la liste de l'écran
+    // (décision du 16/12/2026, relecture A389).
+    if (nextCode && !nextCode.startsWith("4")) {
+      return {
+        success: false,
+        error: `Compte collectif ${nextCode} invalide : un compte collectif est un compte de tiers (classe 4, ex. 411000 ou 401000)`,
+      };
+    }
     const nextType = nextCode ? nextCode.charAt(0) : "AUX";
+
+    // Règle « Refuser si exercice clos » (décision du 16/12/2026) : un changement
+    // qui fait passer le compte du résultat (6/7) au bilan, ou l'inverse,
+    // réécrirait le résultat d'un exercice clos s'il y porte des lignes.
+    if (crossesResultBoundary(account.type, nextType)) {
+      const closedYears = await prisma.fiscalYear.findMany({
+        where: { societyId, isClosed: true },
+        select: { id: true, year: true, startDate: true, endDate: true },
+        orderBy: { year: "asc" },
+      });
+      if (closedYears.length > 0) {
+        const line = await prisma.journalEntryLine.findFirst({
+          where: {
+            accountId: account.id,
+            journalEntry: {
+              societyId,
+              OR: [
+                { fiscalYearId: { in: closedYears.map((fy) => fy.id) } },
+                // Écriture sans exercice rattaché, datée dans un exercice clos.
+                ...closedYears.map((fy) => ({
+                  fiscalYearId: null,
+                  entryDate: { gte: fy.startDate, lte: fy.endDate },
+                })),
+              ],
+            },
+          },
+          select: { journalEntry: { select: { entryDate: true, fiscalYearId: true } } },
+        });
+        if (line) {
+          const entry = line.journalEntry;
+          const year =
+            closedYears.find((fy) => fy.id === entry.fiscalYearId)?.year ??
+            closedYears.find((fy) => entry.entryDate >= fy.startDate && entry.entryDate <= fy.endDate)?.year;
+          return {
+            success: false,
+            error: `Ce compte a des écritures dans un exercice clos (${year ? `exercice ${year}` : "exercice clos"}) : passez une écriture de reclassement sur l'exercice ouvert`,
+          };
+        }
+      }
+    }
 
     const updated = await prisma.accountingAccount.update({
       where: { id: account.id },
