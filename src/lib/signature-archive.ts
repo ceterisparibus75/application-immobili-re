@@ -56,6 +56,8 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
       documentType: true,
       documentName: true,
       leaseId: true,
+      tenantId: true,
+      createdAt: true,
       signedDocumentId: true,
     },
   });
@@ -88,6 +90,7 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
         select: { id: true, lotId: true, tenantId: true },
       })
     : null;
+  const holder = await resolveSignedDocumentTenant(request, lease);
 
   const fileUrl = storageViewUrl(storagePath);
   const outcome = await prisma.$transaction(async (tx) => {
@@ -107,10 +110,12 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
         fileSize: pdf.length,
         mimeType: "application/pdf",
         category: CATEGORY_BY_TYPE[request.documentType],
-        description: "Document signé électroniquement (DocuSign)",
+        description: holder.ambiguous
+          ? "Document signé électroniquement (DocuSign) — locataire à rattacher : le titulaire du bail a changé depuis l'envoi de la demande"
+          : "Document signé électroniquement (DocuSign)",
         leaseId: lease?.id ?? null,
         lotId: lease?.lotId ?? null,
-        tenantId: lease?.tenantId ?? null,
+        tenantId: holder.tenantId,
         storagePath,
       },
       select: { id: true },
@@ -134,10 +139,83 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
     action: "CREATE",
     entity: "Document",
     entityId: outcome.documentId,
-    details: { source: "docusign", signatureRequestId: request.id, envelopeId: request.envelopeId, leaseId: lease?.id ?? null },
+    details: {
+      source: "docusign",
+      signatureRequestId: request.id,
+      envelopeId: request.envelopeId,
+      leaseId: lease?.id ?? null,
+      tenantId: holder.tenantId,
+      ...(holder.ambiguous ? { tenantAmbiguous: true } : {}),
+    },
   });
   return { status: "archived", documentId: outcome.documentId };
 }
+
+/**
+ * Locataire auquel rattacher le PDF signé (audit A434) : le titulaire du bail
+ * figé dans la demande au moment de l'envoi, jamais le titulaire courant (un
+ * transfert du bail entre l'envoi et l'archivage classait la pièce au nom du
+ * successeur).
+ *
+ * Demandes antérieures à la colonne (`tenantId` nul sur une demande de bail) :
+ * le titulaire courant n'est retenu que si l'historique du bail ne montre
+ * aucun changement de titulaire enregistré ou daté après l'envoi ; sinon le
+ * rattachement nominatif est suspendu (pièce rattachée au bail et au lot
+ * seulement, description « locataire à rattacher »).
+ */
+async function resolveSignedDocumentTenant(
+  request: { societyId: string; tenantId: string | null; createdAt: Date },
+  lease: { id: string; tenantId: string | null } | null
+): Promise<{ tenantId: string | null; ambiguous: boolean }> {
+  if (request.tenantId) {
+    // Locataire supprimé depuis : pièce sans rattachement nominatif plutôt
+    // qu'une erreur de clé étrangère à chaque essai.
+    const tenant = await prisma.tenant.findFirst({
+      where: { id: request.tenantId, societyId: request.societyId },
+      select: { id: true },
+    });
+    return { tenantId: tenant?.id ?? null, ambiguous: false };
+  }
+  if (!lease) return { tenantId: null, ambiguous: false };
+  const laterChanges = await prisma.leaseTenantHistory.count({
+    where: {
+      leaseId: lease.id,
+      OR: [
+        { createdAt: { gte: request.createdAt } },
+        { startDate: { gte: request.createdAt } },
+        { endDate: { gte: request.createdAt } },
+      ],
+    },
+  });
+  if (laterChanges > 0) return { tenantId: null, ambiguous: true };
+  return { tenantId: lease.tenantId ?? null, ambiguous: false };
+}
+
+/** Motif d'échec d'une demande sans enveloppe retrouvée chez DocuSign. */
+export const SEND_NOT_FOUND_ERROR = "Envoi interrompu : aucune enveloppe DocuSign trouvée";
+
+/** Délai au-delà duquel une demande « envoi en cours » est considérée comme interrompue. */
+export const CREATING_STALE_MS = 15 * 60 * 1000;
+
+/**
+ * Passe en échec une demande restée « envoi en cours » (sans enveloppe) dont
+ * la recherche chez DocuSign n'a rien trouvé. Conditionnelle : sans effet si
+ * l'enveloppe a été rattachée entre-temps. Retourne true si la ligne a changé.
+ */
+export async function failUnfoundCreatingRequest(signatureRequestId: string): Promise<boolean> {
+  const failed = await prisma.signatureRequest.updateMany({
+    where: { id: signatureRequestId, status: "CREATING", envelopeId: null },
+    data: { status: "FAILED", sendError: SEND_NOT_FOUND_ERROR },
+  });
+  return failed.count === 1;
+}
+
+/**
+ * Une demande envoyée sans évolution depuis ce délai est relue chez DocuSign
+ * par la reprise quotidienne (A435). Inférieur à 24 h : une tâche quotidienne
+ * qui s'exécute quelques secondes plus tôt que la veille relit quand même.
+ */
+export const SIGNATURE_STALE_SYNC_MS = 20 * 60 * 60 * 1000;
 
 /**
  * Rattache une demande restée sans enveloppe (CREATING bloqué ou FAILED) à
@@ -177,10 +255,19 @@ export async function reconcileUnattachedSignatureRequest(request: {
  * - PDF signés non archivés (moins de 5 essais) ;
  * - demandes restées « envoi en cours » plus de 15 minutes, ou en échec
  *   depuis moins de 30 jours, rattachées à leur enveloppe si DocuSign l'a
- *   créée malgré tout, sinon passées en échec.
+ *   créée malgré tout, sinon passées en échec ;
+ * - demandes envoyées sans évolution depuis 20 h, relues chez DocuSign (A435).
  */
 export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
-  const summary = { archived: 0, archiveErrors: 0, reattached: 0, markedFailed: 0 };
+  const summary = {
+    archived: 0,
+    archiveErrors: 0,
+    reattached: 0,
+    markedFailed: 0,
+    statusChecked: 0,
+    statusUpdated: 0,
+    statusErrors: 0,
+  };
 
   const toArchive = await prisma.signatureRequest.findMany({
     where: {
@@ -199,7 +286,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     if (result.status === "error") summary.archiveErrors++;
   }
 
-  const staleCreating = new Date(now.getTime() - 15 * 60 * 1000);
+  const staleCreating = new Date(now.getTime() - CREATING_STALE_MS);
   const failedWindow = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const unattached = await prisma.signatureRequest.findMany({
     where: {
@@ -218,14 +305,60 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
       if (envelopeId) {
         summary.reattached++;
       } else if (request.status === "CREATING") {
-        const failed = await prisma.signatureRequest.updateMany({
-          where: { id: request.id, status: "CREATING", envelopeId: null },
-          data: { status: "FAILED", sendError: "Envoi interrompu : aucune enveloppe DocuSign trouvée" },
-        });
-        summary.markedFailed += failed.count;
+        if (await failUnfoundCreatingRequest(request.id)) summary.markedFailed++;
       }
     } catch (error) {
       console.error("[retryPendingSignatureWork] rattachement", request.id, error);
+    }
+  }
+
+  // A435 : notification finale perdue. Les demandes envoyées (SENT ou
+  // DELIVERED) sans évolution depuis 20 h sont relues chez DocuSign, les plus
+  // anciennement vérifiées d'abord ; transitions conditionnelles habituelles,
+  // archivage si la signature est terminée. Une demande inchangée est
+  // marquée vérifiée (`updatedAt`) pour laisser la place aux suivantes.
+  const staleSent = new Date(now.getTime() - SIGNATURE_STALE_SYNC_MS);
+  const stalePending = await prisma.signatureRequest.findMany({
+    where: {
+      status: { in: ["SENT", "DELIVERED"] },
+      envelopeId: { not: null },
+      updatedAt: { lt: staleSent },
+    },
+    select: { id: true, status: true, envelopeId: true },
+    orderBy: { updatedAt: "asc" },
+    take: limit,
+  });
+  for (const request of Array.isArray(stalePending) ? stalePending : []) {
+    if (!request.envelopeId) continue;
+    try {
+      const envelope = await getEnvelopeStatus(request.envelopeId);
+      summary.statusChecked++;
+      const next = mapDocuSignStatus(envelope.status);
+      const changed = next
+        ? await applySignatureStatusUpdate(prisma, request.id, {
+            next,
+            completedAt: parseEventDate(envelope.completedDateTime),
+            declinedAt: parseEventDate(envelope.declinedDateTime),
+            voidedAt: parseEventDate(envelope.voidedDateTime),
+            voidReason: envelope.voidedReason ?? null,
+          })
+        : false;
+      if (changed) {
+        summary.statusUpdated++;
+        if (next === "COMPLETED") {
+          const archived = await archiveSignedDocument(request.id);
+          if (archived.status === "archived") summary.archived++;
+          if (archived.status === "error") summary.archiveErrors++;
+        }
+      } else {
+        await prisma.signatureRequest.updateMany({
+          where: { id: request.id, status: request.status },
+          data: { updatedAt: now },
+        });
+      }
+    } catch (error) {
+      summary.statusErrors++;
+      console.error("[retryPendingSignatureWork] lecture du statut", request.id, error);
     }
   }
 

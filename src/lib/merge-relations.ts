@@ -99,6 +99,7 @@ export const TENANT_MERGE_RELATIONS: MergeRelationMap = {
   "SepaMandate.tenantId": { action: "transfert", libelle: "mandats de prélèvement SEPA" },
   "Ticket.tenantId": { action: "transfert", libelle: "demandes du portail" },
   "SupplierInvoice.tenantId": { action: "transfert", libelle: "factures fournisseurs refacturables" },
+  "SignatureRequest.tenantId": { action: "transfert", libelle: "demandes de signature électronique (titulaire visé)" },
   "Message.linkedTenantId": { action: "transfert", libelle: "messages rattachés" },
   "RgpdStorageDeletion.tenantId": {
     action: "exclu",

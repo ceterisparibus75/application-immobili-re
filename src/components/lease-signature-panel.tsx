@@ -13,9 +13,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { PenLine, Send, CheckCircle2, XCircle, Clock, Ban, AlertTriangle, Download, Loader2, FileCheck2 } from "lucide-react";
+import { PenLine, Send, CheckCircle2, XCircle, Clock, Ban, AlertTriangle, Download, Loader2, FileCheck2, RefreshCw } from "lucide-react";
 import { SignatureRequestDialog } from "@/components/signature-request-dialog";
-import { retrieveSignedDocument } from "@/actions/signature";
+import { retrieveSignedDocument, syncSignatureStatus } from "@/actions/signature";
 
 type SignatureRequest = {
   id: string;
@@ -58,6 +58,7 @@ export function LeaseSignaturePanel({
   const [refreshKey, setRefreshKey] = useState(0);
   const router = useRouter();
   const [retrievingId, setRetrievingId] = useState<string | null>(null);
+  const [checkingId, setCheckingId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
   const hasActiveSignature = signatureRequests.some(
@@ -78,13 +79,41 @@ export function LeaseSignaturePanel({
     });
   }
 
+  /**
+   * Relit l'état de la demande chez DocuSign (audit A432 / A435) : rattache un
+   * envoi dont la réponse s'est perdue, ou constate une signature terminée
+   * dont la notification n'est pas arrivée (et archive le PDF signé).
+   */
+  function handleCheck(signatureRequestId: string, previousStatus: string) {
+    setCheckingId(signatureRequestId);
+    startTransition(async () => {
+      const result = await syncSignatureStatus(societyId, signatureRequestId);
+      setCheckingId(null);
+      if (!result.success) {
+        toast.error(result.error ?? "Vérification impossible");
+        return;
+      }
+      const status = result.data?.status ?? previousStatus;
+      if (status === previousStatus) {
+        toast.info(
+          status === "CREATING"
+            ? "Envoi toujours en cours de vérification auprès de DocuSign : réessayez dans quelques minutes."
+            : "Aucun changement chez DocuSign."
+        );
+      } else {
+        toast.success(`Statut mis à jour : ${statusDisplay(SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES, status).label}`);
+      }
+      router.refresh();
+    });
+  }
+
   return (
     <Card>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between">
           <CardTitle className="text-base flex items-center gap-2">
             <PenLine className="h-4 w-4" />
-            Signature electronique
+            Signature électronique
           </CardTitle>
           {leaseFileUrl && !hasActiveSignature && (
             <SignatureRequestDialog
@@ -101,7 +130,7 @@ export function LeaseSignaturePanel({
               trigger={
                 <Button size="sm" variant="outline">
                   <Send className="mr-2 h-3 w-3" />
-                  Envoyer a signer
+                  Envoyer à signer
                 </Button>
               }
             />
@@ -112,8 +141,8 @@ export function LeaseSignaturePanel({
         {signatureRequests.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {leaseFileUrl
-              ? "Aucune demande de signature. Uploadez le PDF du bail puis envoyez-le a signer."
-              : "Uploadez d'abord le PDF du bail avant envoi pour signature."}
+              ? "Aucune demande de signature. Déposez le PDF du bail puis envoyez-le à signer."
+              : "Déposez d'abord le PDF du bail avant l'envoi pour signature."}
           </p>
         ) : (
           <div className="space-y-3">
@@ -137,6 +166,30 @@ export function LeaseSignaturePanel({
                   </div>
                   {sr.status === "FAILED" && sr.sendError && (
                     <p className="text-xs text-danger">L&apos;envoi à DocuSign a échoué : renvoyez le document à la signature.</p>
+                  )}
+                  {sr.status === "CREATING" && sr.sendError && (
+                    <p className="text-xs text-warning">
+                      La réponse de DocuSign n&apos;a pas été reçue : l&apos;enveloppe a peut-être été créée. Un nouvel envoi
+                      reste bloqué tant que la demande n&apos;est pas vérifiée (automatiquement chaque jour, ou par le bouton
+                      ci-dessous).
+                    </p>
+                  )}
+                  {(sr.status === "CREATING" || sr.status === "SENT" || sr.status === "DELIVERED") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5"
+                      disabled={checkingId === sr.id}
+                      onClick={() => handleCheck(sr.id, sr.status)}
+                    >
+                      {checkingId === sr.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      Vérifier auprès de DocuSign
+                    </Button>
                   )}
                   {sr.status === "COMPLETED" && sr.signedDocumentUrl && (
                     <Button asChild size="sm" variant="outline" className="gap-1.5">

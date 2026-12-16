@@ -122,8 +122,12 @@ export default function DocumentsPage() {
           <p>Renseignez l'email des signataires. Chaque personne reçoit un lien sécurisé pour signer le document depuis son navigateur, sans créer de compte.</p>
         </HelpStep>
         <HelpStep number={3} title="Suivez l'avancement">
-          <p>L'état de chaque signature est visible en temps réel : en attente, signé, refusé. Une fois tous les signataires ayant signé, le document final est archivé automatiquement.</p>
+          <p>L'état de chaque signature est visible en temps réel : en attente, signé, refusé. Une fois tous les signataires ayant signé, le document final est archivé automatiquement, au nom du locataire titulaire du bail au moment de l'envoi (même si le bail a été transféré depuis).</p>
+          <p>Si l'état d'une demande ne bouge plus, le bouton <strong>Vérifier auprès de DocuSign</strong> du bail relit son état chez DocuSign et archive le document signé si la signature est terminée. {APP_NAME} fait aussi cette vérification chaque jour.</p>
         </HelpStep>
+        <InfoBox type="info">
+          C'est toujours la version actuelle du PDF du bail qui part à la signature. Si le PDF a été remplacé pendant que la page était ouverte, l'envoi est refusé : rechargez la page et vérifiez la nouvelle version. Si DocuSign ne répond pas pendant un envoi, la demande reste « Envoi en cours » et un nouvel envoi est bloqué tant qu'elle n'est pas vérifiée : cela évite d'envoyer deux fois le même bail.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="organisation" title="Organisation et recherche">

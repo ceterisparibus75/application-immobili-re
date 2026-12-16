@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
+import { DocuSignApiError } from "@/lib/docusign-errors";
 
 const {
   revalidatePath,
@@ -771,10 +772,10 @@ describe("signature — enregistrement avant envoi et verrou par document", () =
     });
   });
 
-  it("A127 : un échec de l'envoi marque la demande « échec » au lieu de la perdre", async () => {
+  it("A127 / A432 : un refus certain de DocuSign (4xx) marque la demande « échec » au lieu de la perdre", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.signatureRequest.create.mockResolvedValue({ id: "sig-ko" } as never);
-    createEnvelope.mockImplementation(() => Promise.reject(new Error("DocuSign 503")));
+    createEnvelope.mockImplementation(() => Promise.reject(new DocuSignApiError("DocuSign 400", 400)));
 
     const result = await createSignatureRequestFromUrl("society-1", leaseInput);
 
@@ -782,8 +783,26 @@ describe("signature — enregistrement avant envoi et verrou par document", () =
     expect(result.error).toMatch(/Échec de l'envoi/);
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
       where: { id: "sig-ko", status: "CREATING", envelopeId: null },
-      data: { status: "FAILED", sendError: "DocuSign 503" },
+      data: { status: "FAILED", sendError: "DocuSign 400" },
     });
+  });
+
+  it("A432 : un résultat indéterminé (5xx, coupure) conserve la réservation « envoi en cours »", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.signatureRequest.create.mockResolvedValue({ id: "sig-incertaine" } as never);
+    createEnvelope.mockImplementation(() => Promise.reject(new DocuSignApiError("DocuSign 503", 503)));
+
+    const result = await createSignatureRequestFromUrl("society-1", leaseInput);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/n'a pas été reçue/);
+    expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "sig-incertaine", status: "CREATING", envelopeId: null },
+      data: { sendError: expect.stringMatching(/^Réponse de DocuSign non reçue : envoi à confirmer/) },
+    });
+    expect(prismaMock.signatureRequest.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) })
+    );
   });
 
   it("A128 : verrouille le bail et renvoie la demande en cours sans créer de seconde enveloppe", async () => {
@@ -798,7 +817,7 @@ describe("signature — enregistrement avant envoi et verrou par document", () =
 
     expect(prismaMock.$queryRaw).toHaveBeenCalled();
     const lockSql = (prismaMock.$queryRaw.mock.calls[0][0] as unknown as string[]).join("?");
-    expect(lockSql).toMatch(/FOR UPDATE/);
+    expect(lockSql).toMatch(/FOR NO KEY UPDATE/);
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({ id: "sig-en-cours", alreadyPending: true });
     expect(result.data?.message).toMatch(/déjà en cours/);

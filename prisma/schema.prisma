@@ -3344,6 +3344,11 @@ model SignatureRequest {
 
   // Lien optionnel vers le bail
   leaseId String?
+  // Titulaire du bail figé à l'envoi (audit A434) : le PDF signé est classé à
+  // son nom, même si le bail a été transféré avant l'archivage. Sans clé
+  // étrangère (locataire vérifié à l'archivage) ; nul pour les demandes
+  // antérieures (historique du bail consulté) et hors bail.
+  tenantId String?
 
   // Dates de statut
   signedAt      DateTime?
