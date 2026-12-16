@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 /* ------------------------------------------------------------------ */
 
 interface UploadResult {
+  documentId?: string;
   fileName: string;
   category?: string;
   summary?: string;
@@ -103,7 +104,14 @@ export function DocumentUpload({
         throw new Error(json?.error?.message ?? `Erreur ${res.status}`);
       }
 
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
+
+      // A216 : succès seulement si le serveur confirme l'enregistrement (identifiant
+      // du document créé) — un statut 200 sans document n'est pas un dépôt réussi.
+      const documentId = json?.data?.document?.id;
+      if (typeof documentId !== "string" || documentId.length === 0) {
+        throw new Error("Le document n'a pas été enregistré. Réessayez ou contactez votre gestionnaire.");
+      }
 
       if (enableAI && json.analysis) {
         setAnalyzing(true);
@@ -113,6 +121,7 @@ export function DocumentUpload({
       }
 
       const uploadResult: UploadResult = {
+        documentId,
         fileName: file.name,
         category: json.analysis?.category,
         summary: json.analysis?.summary,
