@@ -49,8 +49,8 @@ vi.mock("@/lib/society-storage", async (original) => ({
   uploadSocietyStorageFile: vi.fn(),
 }));
 
-import { cancelSignatureRequest, createSignatureRequestFromUrl, syncSignatureStatus } from "@/actions/signature";
-import { archiveSignedDocument, retryPendingSignatureWork } from "@/lib/signature-archive";
+import { cancelSignatureRequest, createSignatureRequest, createSignatureRequestFromUrl, syncSignatureStatus } from "@/actions/signature";
+import { archiveSignedDocument, hasTenantChangeSince, retryPendingSignatureWork } from "@/lib/signature-archive";
 import { DocuSignApiError } from "@/lib/docusign-errors";
 
 /** Filtre Prisma simplifié (égalité, in, not, gte, lt, lte, OR, AND). */
@@ -84,6 +84,16 @@ const input = {
 };
 const send = (overrides: Partial<typeof input> = {}) => createSignatureRequestFromUrl("s", { ...input, ...overrides });
 const DAY = 24 * 60 * 60 * 1000;
+const DOC_ID = "clh3x2z4k0000qh8g7z1y2v3t";
+const sendDocument = () =>
+  createSignatureRequest("s", {
+    documentType: "MANDAT",
+    documentId: DOC_ID,
+    documentName: "Mandat.pdf",
+    documentBase64: Buffer.from("PDF mandat").toString("base64"),
+    signerEmail: "proprietaire@example.invalid",
+    signerName: "Propriétaire",
+  });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -99,8 +109,13 @@ beforeEach(() => {
   db.$queryRaw = vi.fn();
   db.lease = { findFirst: vi.fn(async () => ({ ...store.lease })) };
   db.tenant = { findFirst: async ({ where }: { where: { id: string } }) => (store.tenants.has(where.id) ? { id: where.id } : null) };
-  db.leaseTenantHistory = { count: async ({ where }: { where: Row }) => store.history.filter((h) => match(h, where)).length };
+  db.leaseTenantHistory = {
+    count: async ({ where }: { where: Row }) => store.history.filter((h) => match(h, where)).length,
+    findMany: async ({ where }: { where: Row }) =>
+      store.history.filter((h) => match({ societyId: "s", transferType: null, ...h }, where)).map((h) => ({ transferType: null, ...h })),
+  };
   db.document = {
+    findFirst: async () => ({ id: DOC_ID }),
     create: async ({ data }: { data: Row }) => {
       store.docs.push(data);
       return { id: `doc${store.docs.length}` };
@@ -269,6 +284,56 @@ describe("A432 — réponse perdue du prestataire puis renvoi", () => {
   });
 });
 
+describe("A432 (relecture) — document hors bail envoyé par createSignatureRequest", () => {
+  it("réponse perdue, rien chez DocuSign : renvoi refusé, puis accepté 15 min après sans attendre la reprise quotidienne", async () => {
+    provider.createEnvelope.mockImplementationOnce(async () => {
+      throw new TypeError("fetch failed");
+    });
+    const first = await sendDocument();
+    expect(first.success).toBe(false);
+    expect(store.rows[0]).toMatchObject({ status: "CREATING", envelopeId: null });
+
+    const early = await sendDocument();
+    expect(early).toMatchObject({ success: true, data: { id: "r0", alreadyPending: true } });
+    expect(early.data?.message).toMatch(/quart d'heure/);
+    expect(early.data?.message).not.toMatch(/sur le bail/);
+    expect(provider.createEnvelope).toHaveBeenCalledTimes(1);
+
+    store.rows[0].createdAt = new Date(Date.now() - 20 * 60 * 1000);
+    const later = await sendDocument();
+    expect(later).toEqual({ success: true, data: { id: "r1" } });
+    expect(store.rows.map((r) => r.status)).toEqual(["FAILED", "SENT"]);
+    expect(store.remote).toHaveLength(1);
+  });
+
+  it("réponse perdue mais enveloppe créée : le renvoi la rattache, aucune seconde enveloppe", async () => {
+    const accept = provider.createEnvelope.getMockImplementation()!;
+    provider.createEnvelope.mockImplementationOnce(async (x: never) => {
+      await accept(x);
+      throw new TypeError("fetch failed");
+    });
+    await sendDocument();
+
+    const again = await sendDocument();
+    expect(again).toMatchObject({ success: true, data: { id: "r0", alreadyPending: true } });
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]).toMatchObject({ status: "SENT", envelopeId: "e0" });
+    expect(store.remote).toHaveLength(1);
+  });
+
+  it("DocuSign injoignable pendant la vérification : envoi refusé sans enveloppe", async () => {
+    provider.createEnvelope.mockImplementationOnce(async () => {
+      throw new TypeError("fetch failed");
+    });
+    await sendDocument();
+    provider.findEnvelopeIdByCustomField.mockRejectedValueOnce(new Error("timeout"));
+    const result = await sendDocument();
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Impossible de vérifier/);
+    expect(provider.createEnvelope).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("A433 — onglet ouvert avant le remplacement du PDF du bail", () => {
   it("refuse l'URL d'une version remplacée : aucune réservation, aucune enveloppe", async () => {
     store.lease.leaseFileStoragePath = "leases/s/v2.pdf";
@@ -320,7 +385,10 @@ describe("A434 — transfert du bail entre la signature et l'archivage", () => {
     await send();
     Object.assign(store.rows[0], { tenantId: null, status: "COMPLETED", createdAt: new Date(Date.now() - DAY) });
     store.lease.tenantId = "successeur";
-    store.history.push({ leaseId: "b", tenantId: "successeur", createdAt: new Date(), startDate: new Date(), endDate: null });
+    store.history.push(
+      { leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - 400 * DAY), startDate: new Date(Date.now() - 400 * DAY), endDate: new Date() },
+      { leaseId: "b", tenantId: "successeur", createdAt: new Date(), startDate: new Date(), endDate: null, transferType: "CESSION_FONDS" }
+    );
 
     await archiveSignedDocument("r0");
     expect(store.docs[0].tenantId).toBeNull();
@@ -335,6 +403,73 @@ describe("A434 — transfert du bail entre la signature et l'archivage", () => {
 
     await archiveSignedDocument("r0");
     expect(store.docs[0].tenantId).toBe("ancien");
+  });
+});
+
+describe("A434 (relecture) — bail à effet futur envoyé avant le déploiement", () => {
+  it("la ligne initiale de création datée du début du bail n'est pas un changement de titulaire", async () => {
+    // Bail créé le 05/12/2026, qui commence le 01/01/2027 ; demande envoyée le
+    // 10/12/2026 avant la colonne tenantId, signée après le déploiement.
+    await send();
+    Object.assign(store.rows[0], { tenantId: null, status: "COMPLETED", createdAt: new Date("2026-12-10T10:00:00Z") });
+    store.history.push({
+      leaseId: "b",
+      tenantId: "ancien",
+      createdAt: new Date("2026-12-05T09:00:00Z"),
+      startDate: new Date("2027-01-01T00:00:00Z"),
+      endDate: null,
+    });
+
+    await archiveSignedDocument("r0");
+    expect(store.docs[0].tenantId).toBe("ancien");
+    expect(String(store.docs[0].description)).not.toMatch(/locataire à rattacher|titulaire du bail a changé/);
+  });
+
+  it("une sortie du bail après l'envoi (fin de la ligne du titulaire) n'est pas un changement", async () => {
+    await send();
+    Object.assign(store.rows[0], { tenantId: null, status: "COMPLETED", createdAt: new Date(Date.now() - DAY) });
+    store.history.push({ leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - 400 * DAY), startDate: new Date(Date.now() - 400 * DAY), endDate: new Date() });
+
+    await archiveSignedDocument("r0");
+    expect(store.docs[0].tenantId).toBe("ancien");
+  });
+});
+
+describe("hasTenantChangeSince", () => {
+  const since = new Date("2026-12-10T10:00:00Z");
+  const line = (tenantId: string, startDate: string, createdAt: string, transferType: string | null = null) => ({
+    tenantId,
+    startDate: new Date(startDate),
+    createdAt: new Date(createdAt),
+    transferType,
+  });
+
+  it("historique vide ou seule ligne initiale (même à effet futur) : aucun changement", () => {
+    expect(hasTenantChangeSince([], since)).toBe(false);
+    expect(hasTenantChangeSince([line("A", "2027-01-01", "2026-12-05")], since)).toBe(false);
+    expect(hasTenantChangeSince([line("A", "2027-01-01", "2026-12-20")], since)).toBe(false);
+  });
+
+  it("transfert programmé avant l'envoi mais à effet postérieur : changement", () => {
+    expect(
+      hasTenantChangeSince([line("A", "2025-01-01", "2025-01-01"), line("B", "2027-02-01", "2026-12-01", "CESSION_FONDS")], since)
+    ).toBe(true);
+  });
+
+  it("premier transfert sans ligne active : la ligne reconstituée de l'ancien titulaire ne compte pas, le transfert si", () => {
+    const history = [line("A", "2025-01-01", "2026-12-20"), line("B", "2026-12-20", "2026-12-20", "SUBSTITUTION")];
+    expect(hasTenantChangeSince(history, since)).toBe(true);
+    expect(hasTenantChangeSince([history[0]], since)).toBe(false);
+  });
+
+  it("transfert entièrement antérieur à l'envoi : aucun changement depuis", () => {
+    expect(
+      hasTenantChangeSince([line("A", "2024-01-01", "2024-01-01"), line("B", "2025-06-01", "2025-06-01", "AUTRE")], since)
+    ).toBe(false);
+  });
+
+  it("titulaire différent de l'origine sans type de transfert : changement", () => {
+    expect(hasTenantChangeSince([line("A", "2024-01-01", "2024-01-01"), line("B", "2026-12-15", "2026-12-15")], since)).toBe(true);
   });
 });
 

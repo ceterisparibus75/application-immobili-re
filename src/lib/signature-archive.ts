@@ -159,9 +159,10 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
  *
  * Demandes antérieures à la colonne (`tenantId` nul sur une demande de bail) :
  * le titulaire courant n'est retenu que si l'historique du bail ne montre
- * aucun changement de titulaire enregistré ou daté après l'envoi ; sinon le
- * rattachement nominatif est suspendu (pièce rattachée au bail et au lot
- * seulement, description « locataire à rattacher »).
+ * aucun vrai changement de titulaire enregistré ou prenant effet après
+ * l'envoi ; sinon le rattachement nominatif est suspendu (pièce rattachée au
+ * bail et au lot seulement, description « locataire à rattacher »).
+ * Voir `hasTenantChangeSince` pour ce qui compte comme changement.
  */
 async function resolveSignedDocumentTenant(
   request: { societyId: string; tenantId: string | null; createdAt: Date },
@@ -177,18 +178,49 @@ async function resolveSignedDocumentTenant(
     return { tenantId: tenant?.id ?? null, ambiguous: false };
   }
   if (!lease) return { tenantId: null, ambiguous: false };
-  const laterChanges = await prisma.leaseTenantHistory.count({
-    where: {
-      leaseId: lease.id,
-      OR: [
-        { createdAt: { gte: request.createdAt } },
-        { startDate: { gte: request.createdAt } },
-        { endDate: { gte: request.createdAt } },
-      ],
-    },
+  const history = await prisma.leaseTenantHistory.findMany({
+    where: { leaseId: lease.id, societyId: request.societyId },
+    select: { tenantId: true, startDate: true, createdAt: true, transferType: true },
+    orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],
   });
-  if (laterChanges > 0) return { tenantId: null, ambiguous: true };
+  if (hasTenantChangeSince(history, request.createdAt)) return { tenantId: null, ambiguous: true };
   return { tenantId: lease.tenantId ?? null, ambiguous: false };
+}
+
+export type LeaseTenantHistoryLine = {
+  tenantId: string;
+  startDate: Date;
+  createdAt: Date;
+  transferType: string | null;
+};
+
+/**
+ * Vrai si l'historique des titulaires d'un bail montre un vrai changement de
+ * titulaire enregistré (`createdAt`) ou prenant effet (`startDate`) à partir
+ * de `since` (date d'envoi de la demande).
+ *
+ * Seuls comptent les transferts : ligne portant un type de transfert
+ * (`transferLeaseTenant` le renseigne toujours) ou titulaire différent du
+ * titulaire d'origine (première ligne par date de début). La ligne initiale
+ * écrite à la création du bail (`lease-creation.ts`, `startDate` = début du
+ * bail, éventuellement futur), celle reconstituée pour l'ancien titulaire lors
+ * d'un premier transfert et les fins de ligne posées par une sortie
+ * (`endDate`) ne sont jamais un changement : un bail commençant le 01/01/2027,
+ * envoyé à la signature le 10/12/2026, n'a pas changé de titulaire.
+ * Même règle dans la requête de contrôle de
+ * scripts/20261216_signature_titulaire_fige.sql.
+ */
+export function hasTenantChangeSince(history: LeaseTenantHistoryLine[], since: Date): boolean {
+  if (history.length === 0) return false;
+  const ordered = [...history].sort(
+    (a, b) => a.startDate.getTime() - b.startDate.getTime() || a.createdAt.getTime() - b.createdAt.getTime()
+  );
+  const originalTenantId = ordered[0].tenantId;
+  return ordered.some(
+    (line) =>
+      (line.transferType !== null || line.tenantId !== originalTenantId) &&
+      (line.createdAt >= since || line.startDate >= since)
+  );
 }
 
 /** Motif d'échec d'une demande sans enveloppe retrouvée chez DocuSign. */

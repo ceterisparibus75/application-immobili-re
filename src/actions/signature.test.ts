@@ -484,8 +484,22 @@ describe("signature actions", () => {
   });
 
   describe("syncSignatureStatus", () => {
+    it.each([UserRole.LECTURE, UserRole.COMPTABLE])(
+      "refusée au rôle %s : ni lecture chez DocuSign, ni échec écrit, ni archivage (relecture A432)",
+      async (role) => {
+        mockAuthSession(role);
+        const result = await syncSignatureStatus("society-1", "sig-1");
+        expect(result.success).toBe(false);
+        expect(result.error).toMatch(/insuffisantes|refus/i);
+        expect(prismaMock.signatureRequest.findFirst).not.toHaveBeenCalled();
+        expect(getEnvelopeStatus).not.toHaveBeenCalled();
+        expect(prismaMock.signatureRequest.updateMany).not.toHaveBeenCalled();
+        expect(archiveSignedDocument).not.toHaveBeenCalled();
+      }
+    );
+
     it("synchronise le statut completed et renseigne signedAt", async () => {
-      mockAuthSession(UserRole.LECTURE);
+      mockAuthSession(UserRole.GESTIONNAIRE);
       prismaMock.signatureRequest.findFirst.mockResolvedValue({
         id: "sig-1",
         societyId: "society-1",

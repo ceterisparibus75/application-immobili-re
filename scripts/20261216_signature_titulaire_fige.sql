@@ -25,13 +25,27 @@ RESET lock_timeout;
 -- WHERE table_schema = current_schema() AND table_name = 'SignatureRequest' AND column_name = 'tenantId';
 
 -- Contrôle (lecture seule) : demandes de bail terminées non archivées dont le
--- titulaire a changé après l'envoi (elles seront archivées sans rattachement
--- nominatif, description « locataire à rattacher »).
+-- titulaire a vraiment changé après l'envoi (elles seront archivées sans
+-- rattachement nominatif, description « locataire à rattacher »). Même règle
+-- que hasTenantChangeSince (src/lib/signature-archive.ts) : seule compte une
+-- ligne de transfert (transferType renseigné) ou un titulaire différent du
+-- titulaire d'origine (première ligne par date de début), enregistrée ou
+-- prenant effet après l'envoi. La ligne initiale écrite à la création du bail
+-- (startDate = début du bail, parfois postérieur à l'envoi) ne compte jamais.
 -- SELECT sr.id, sr."leaseId", sr."createdAt"
 -- FROM "SignatureRequest" sr
 -- WHERE sr.status = 'COMPLETED' AND sr."signedDocumentId" IS NULL AND sr."leaseId" IS NOT NULL
 --   AND EXISTS (
 --     SELECT 1 FROM "LeaseTenantHistory" h
 --     WHERE h."leaseId" = sr."leaseId"
---       AND (h."createdAt" >= sr."createdAt" OR h."startDate" >= sr."createdAt" OR h."endDate" >= sr."createdAt")
+--       AND (h."createdAt" >= sr."createdAt" OR h."startDate" >= sr."createdAt")
+--       AND (
+--         h."transferType" IS NOT NULL
+--         OR h."tenantId" IS DISTINCT FROM (
+--           SELECT o."tenantId" FROM "LeaseTenantHistory" o
+--           WHERE o."leaseId" = sr."leaseId"
+--           ORDER BY o."startDate" ASC, o."createdAt" ASC
+--           LIMIT 1
+--         )
+--       )
 --   );
