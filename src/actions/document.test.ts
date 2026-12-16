@@ -7,6 +7,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 
 const { runDocumentAiReading } = vi.hoisted(() => ({ runDocumentAiReading: vi.fn() }));
+const { scheduleDocumentAiReading } = vi.hoisted(() => ({ scheduleDocumentAiReading: vi.fn() }));
+vi.mock("@/lib/document-ai-trigger", () => ({ scheduleDocumentAiReading }));
 vi.mock("@/lib/document-ai-reading", () => ({
   runDocumentAiReading,
   DOCUMENT_AI_READING_FAILED: "Erreur lors de l analyse",
@@ -244,6 +246,31 @@ describe("deleteDocument — archivage logique", () => {
 });
 
 // ─── createDocumentVersion ───────────────────────────────────────────────────
+
+describe("createDocumentVersion — analyse automatique (décision du 16/12/2026)", () => {
+  beforeEach(() => {
+    scheduleDocumentAiReading.mockReset();
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findFirst.mockResolvedValue(buildDocument({ versionNumber: 1, versions: [] }) as never);
+    prismaMock.document.create.mockImplementation((async ({ data }: { data: { aiStatus: string | null } }) => ({ id: "doc-v2", versionNumber: 2, aiStatus: data.aiStatus })) as never);
+  });
+
+  it("image : version « pending » et lecture IA lancée", async () => {
+    const r = await createDocumentVersion(SOCIETY_ID, DOC_ID, {
+      fileName: "scan.png", storagePath: `documents/${SOCIETY_ID}/versions/1_scan.png`, mimeType: "image/png",
+    });
+    expect(r.success).toBe(true);
+    expect((prismaMock.document.create.mock.calls[0][0] as { data: { aiStatus: string } }).data.aiStatus).toBe("pending");
+    expect(scheduleDocumentAiReading).toHaveBeenCalledWith("doc-v2", "createDocumentVersion.analyze");
+  });
+
+  it("format non lisible : pas de lecture", async () => {
+    await createDocumentVersion(SOCIETY_ID, DOC_ID, {
+      fileName: "notes.txt", storagePath: `documents/${SOCIETY_ID}/versions/1_notes.txt`, mimeType: "text/plain",
+    });
+    expect(scheduleDocumentAiReading).not.toHaveBeenCalled();
+  });
+});
 
 describe("createDocumentVersion — chemin et URL contrôlés", () => {
   const parent = buildDocument({

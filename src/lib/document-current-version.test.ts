@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentDocumentAiReading, currentDocumentFile, documentFileHref } from "./document-current-version";
+import { currentDocumentAiReading, currentDocumentFile, documentFileHref, latestDocumentAiReading } from "./document-current-version";
 
 const parent = {
   id: "doc-1",
@@ -69,5 +69,24 @@ describe("currentDocumentAiReading (A547)", () => {
     expect(reading.file.id).toBe("doc-2");
     expect(reading).toMatchObject({ aiSummary: null, aiTags: [], aiStatus: null, aiRetryCount: 0 });
     expect(reading.earlierReading).toEqual({ versionNumber: 1, fileName: "Bail v1.pdf", aiSummary: "Résumé v1", aiTags: ["bail"] });
+  });
+});
+
+describe("latestDocumentAiReading (analyse automatique, 16/12/2026)", () => {
+  const v1 = { ...parent, aiSummary: "Résumé v1", aiTags: ["bail"] };
+  const v2 = { id: "doc-2", fileName: "Bail v2.pdf", fileUrl: "u2", storagePath: "s2", versionNumber: 2 };
+  const v3 = { id: "doc-3", fileName: "Bail v3.pdf", fileUrl: "u3", storagePath: "s3", versionNumber: 3 };
+
+  it("aucune lecture : null", () => {
+    expect(latestDocumentAiReading({ ...parent, versions: [] })).toBeNull();
+  });
+
+  it("la lecture de plus haut numéro, versions non lues ignorées", () => {
+    const latest = latestDocumentAiReading({ ...v1, versions: [v3, { ...v2, aiSummary: "Résumé v2", aiTags: ["avenant"] }] });
+    expect(latest).toEqual({ id: "doc-2", versionNumber: 2, fileName: "Bail v2.pdf", aiSummary: "Résumé v2", aiTags: ["avenant"] });
+  });
+
+  it("aucune version lue : le document d'origine", () => {
+    expect(latestDocumentAiReading({ ...v1, versions: [v2] })?.id).toBe("doc-1");
   });
 });
