@@ -25,6 +25,11 @@ describe("isPublicRoute", () => {
     "/a-propos",
     "/pilote",
     "/pilote/sci",
+    // API publique v1 : authentifiée par clé API dans la route, jamais par session.
+    "/api/v1/buildings",
+    "/api/v1/buildings/b-1",
+    "/api/v1/webhooks/wh-1",
+    "/api/v1/openapi",
   ])("%s est public", (path) => {
     expect(isPublicRoute(path)).toBe(true);
   });
@@ -50,6 +55,9 @@ describe("isPublicRoute", () => {
     "/pilote/sci/autre",
     "/pilotes",
     "/pilote-sci",
+    "/api/v1",
+    "/api/v1x/buildings",
+    "/api/buildings",
   ])("%s n'est pas public", (path) => {
     expect(isPublicRoute(path)).toBe(false);
   });

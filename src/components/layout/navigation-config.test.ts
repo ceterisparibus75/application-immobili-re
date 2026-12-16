@@ -20,7 +20,7 @@ const ENTREES_EXISTANTES = [
   "/documents", "/dataroom", "/courriers", "/documents/preuves-envoi", "/rapports", "/import",
   "/assistant", "/workflows", "/api-docs",
   "/parametres", "/administration/supervision", "/rgpd", "/contacts", "/aide",
-  "/compte", "/compte/utilisateurs", "/compte/abonnement", "/parametres/facturation",
+  "/compte", "/compte/utilisateurs", "/compte/abonnement", "/parametres/facturation", "/parametres/api",
   "/administration", "/administration/audit", "/administration/fusions",
 ];
 

@@ -16,6 +16,7 @@ import { checkSubscriptionActive } from "@/lib/plan-limits"
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }))
+vi.mock("@/lib/after-response", () => ({ runAfterResponse: vi.fn() }))
 
 const VALID_CUID = "clh3x2z4k0000qh8g7z1y2v3t"
 
@@ -126,6 +127,25 @@ describe("createBuilding", () => {
     expect(result.success).toBe(true)
     expect(result.data?.id).toBe(VALID_CUID)
     expect(prismaMock.building.create).toHaveBeenCalledOnce()
+  })
+
+  it("émet l'événement de webhook building.created vers les webhooks abonnés de la société (API publique)", async () => {
+    mockAuthSession()
+    prismaMock.building.create.mockResolvedValue(buildBuilding({ acquisitionPdfStoragePath: "acte/secret.pdf" }) as never)
+    prismaMock.webhook.findMany.mockResolvedValue([{ id: "wh-1" }] as never)
+    prismaMock.webhookDelivery.createManyAndReturn.mockResolvedValue([{ id: "del-1" }] as never)
+    const result = await createBuilding("society-1", validInput)
+    expect(result.success).toBe(true)
+    expect(prismaMock.webhook.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { societyId: "society-1", isActive: true, events: { has: "building.created" } } })
+    )
+    const args = vi.mocked(prismaMock.webhookDelivery.createManyAndReturn).mock.calls[0][0] as unknown as {
+      data: Array<{ societyId: string; webhookId: string; event: string; payload: { type: string; data: Record<string, unknown> } }>
+    }
+    expect(args.data[0]).toEqual(expect.objectContaining({ societyId: "society-1", webhookId: "wh-1", event: "building.created" }))
+    expect(args.data[0].payload.type).toBe("building.created")
+    expect(args.data[0].payload.data).toEqual(expect.objectContaining({ id: VALID_CUID, name: "Immeuble Central", lotsCount: 0 }))
+    expect(JSON.stringify(args.data[0].payload)).not.toContain("acte/secret.pdf")
   })
 
   it("crée l'immeuble avec acquisitionDate converti en Date", async () => {

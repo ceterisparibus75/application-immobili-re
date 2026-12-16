@@ -28,6 +28,8 @@ import {
 import { formatTenantName, generateLeaseNumber } from "@/actions/lease-shared";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
+import { emitWebhookEvent } from "@/lib/webhooks/delivery";
+import { serializeLease } from "@/lib/public-api/serializers";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
@@ -268,6 +270,9 @@ export async function createLease(
         ...(legal.warnings.length > 0 ? { legalWarnings: legal.warnings } : {}),
       },
     });
+
+    // Webhook « lease.created » (API publique, offre Enterprise) : jamais bloquant.
+    await emitWebhookEvent(societyId, "lease.created", () => serializeLease(lease));
 
     revalidatePath("/baux");
     revalidateSocietyAnalytics(societyId);

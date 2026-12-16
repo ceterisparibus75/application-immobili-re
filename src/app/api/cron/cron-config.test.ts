@@ -18,6 +18,7 @@ const expectedBusinessCrons = new Map([
   ["/api/cron/sync-einvoices", "0 * * * *"],
   ["/api/cron/sync-indices", "45 6 * * *"],
   ["/api/cron/sync-subscriptions", "30 6 * * *"],
+  ["/api/cron/webhook-deliveries", "*/5 * * * *"],
 ]);
 
 describe("vercel cron configuration", () => {
