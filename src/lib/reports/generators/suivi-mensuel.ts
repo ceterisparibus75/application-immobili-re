@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
-import { LCW, LPW, CORAL, GREEN, ROW_HEIGHT } from "../constants";
+import { LCW, LPW, CORAL, GREEN, ROW_HEIGHT, FONT_TABLE } from "../constants";
 import { initPdf, drawCoverPage, pdfCur, contentStartY, minY } from "../pdf-core";
 import {
   drawSectionHeader,
@@ -32,6 +32,40 @@ function tenantLabel(tenant: TenantName | null | undefined): string {
 
 const centsEq = (a: number, b: number) => Math.abs(a - b) < 0.005;
 const fmtMonth = (v: number) => (centsEq(v, 0) ? "-" : pdfCur(v));
+/** Montant mensuel du détail : euros arrondis, sans symbole (colonnes de 34 pt lisibles jusqu'à 999 999). */
+const fmtMonthShort = (v: number) => {
+  const rounded = Math.round(v);
+  if (rounded === 0) return centsEq(v, 0) ? "-" : "0";
+  const digits = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return rounded < 0 ? `-${digits}` : digits;
+};
+
+type TextFont = { widthOfTextAtSize: (text: string, size: number) => number };
+
+/** Tronque `text` (avec « … ») pour tenir dans `maxWidth` à la taille du tableau. */
+function fitText(font: TextFont, text: string, maxWidth: number): string {
+  if (font.widthOfTextAtSize(text, FONT_TABLE) <= maxWidth) return text;
+  let cut = text;
+  while (cut.length > 1 && font.widthOfTextAtSize(`${cut}…`, FONT_TABLE) > maxWidth) cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}…`;
+}
+
+/** Découpe un texte en lignes de largeur `maxWidth` (mots entiers). */
+function wrapText(font: TextFont, text: string, size: number, maxWidth: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && font.widthOfTextAtSize(next, size) > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 
 /**
  * Tableau de suivi mensuel par immeuble (audit A356 à A361, 16/12/2026).
@@ -89,6 +123,8 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
         payments: INVOICE_REMAINING_DUE_SELECT.payments,
         creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
+      // Ordre stable : les lignes et le suffixe des homonymes ne changent pas d'un rapport à l'autre.
+      orderBy: [{ issueDate: "asc" }, { id: "asc" }],
     }),
     prisma.payment.findMany({
       // A358 : statut actuel de la facture indifférent, sauf brouillon / annulée
@@ -113,6 +149,7 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
           },
         },
       },
+      orderBy: [{ paidAt: "asc" }, { id: "asc" }],
     }),
     prisma.charge.findMany({
       where: { societyId, date: { gte: from, lte: to } },
@@ -135,10 +172,10 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
   const HDR = ["", ...MONTHS, "Année"];
 
   // Level 2 — détail par locataire (label + 12 mois + facturé + encaissé + solde)
-  const tLabelW = LCW - 12 * 30 - 3 * 52;
-  const WIDTHS_T = [tLabelW, ...Array(12).fill(30), 52, 52, 52];
+  const tLabelW = LCW - 12 * 34 - 3 * 52;
+  const WIDTHS_T = [tLabelW, ...Array(12).fill(34), 52, 52, 52];
   const ALIGNS_T: ColAlign[] = ["left", ...Array(15).fill("right") as ColAlign[]];
-  const HDR_T = ["Locataire — Lot", ...MONTHS, "Facturé", "Encaissé", "Solde"];
+  const HDR_T = ["Locataire — Lot · mois €", ...MONTHS, "Facturé", "Encaissé", "Solde"];
 
   type InvoiceRow = (typeof invoices)[number];
   type PaymentRow = (typeof payments)[number];
@@ -155,8 +192,7 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
   // Clé stable du détail : titulaire porté par la facture + lot (A356, A361).
   const rowKey = (tenantId: string | null | undefined, lot: LotRef | null | undefined) =>
     `${tenantId ?? "?"}|${lot?.id ?? lot?.number ?? ""}`;
-  const rowLabel = (tenant: TenantName | null | undefined, lot: LotRef | null | undefined) =>
-    lot?.number ? `${tenantLabel(tenant)} — ${lot.number}` : tenantLabel(tenant);
+  const lotSuffix = (lot: LotRef | null | undefined) => (lot?.number ? ` — ${lot.number}` : "");
 
   const LOW = minY();
   const TOTAL_H = ROW_HEIGHT + 2;
@@ -262,19 +298,21 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     }
 
     // ── Level 2 : détail par titulaire ─────────────────────────────────────
-    type TenantRow = { label: string; monthly: number[]; total: number; enc: number };
+    type TenantRow = { key: string; name: string; suffix: string; label: string; monthly: number[]; total: number; enc: number };
     const rows = new Map<string, TenantRow>();
-    const rowFor = (key: string, label: string): TenantRow => {
+    const rowFor = (key: string, tenant: TenantName | null | undefined, lot: LotRef | null | undefined): TenantRow => {
       let row = rows.get(key);
       if (!row) {
-        row = { label, monthly: Array(12).fill(0), total: 0, enc: 0 };
+        const name = tenantLabel(tenant);
+        const suffix = lotSuffix(lot);
+        row = { key, name, suffix, label: `${name}${suffix}`, monthly: Array(12).fill(0), total: 0, enc: 0 };
         rows.set(key, row);
       }
       return row;
     };
     for (const inv of bInvoices) {
       const lot = invoiceLot(inv);
-      const row = rowFor(rowKey(inv.tenantId, lot), rowLabel(inv.tenant, lot));
+      const row = rowFor(rowKey(inv.tenantId, lot), inv.tenant, lot);
       const amount = invoiceRevenueAmount(inv, period);
       row.monthly[revenueMonth(inv)] += amount;
       row.total += amount;
@@ -282,18 +320,23 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     // A360 : un titulaire encaissé sans facturation dans l'exercice a sa ligne.
     for (const payment of bPayments) {
       const lot = payment.invoice.lease?.lot ?? null;
-      const row = rowFor(rowKey(payment.invoice.tenantId, lot), rowLabel(payment.invoice.tenant, lot));
+      const row = rowFor(rowKey(payment.invoice.tenantId, lot), payment.invoice.tenant, lot);
       row.enc += payment.amount ?? 0;
     }
     if (rows.size === 0) continue;
 
-    // Deux titulaires distincts de même nom : libellés distingués.
+    // Deux titulaires distincts de même nom (et même lot) : suffixe « (n) ». Seul le nom
+    // est tronqué pour tenir dans la colonne : « — lot » et « (n) » restent lisibles.
     const seen = new Map<string, number>();
-    const tenantRows = [...rows.values()].sort((a, b) => a.label.localeCompare(b.label, "fr"));
+    const tenantRows = [...rows.values()].sort((a, b) =>
+      a.label.localeCompare(b.label, "fr") || a.key.localeCompare(b.key));
+    const labelWidth = WIDTHS_T[0] - 6;
     for (const row of tenantRows) {
       const n = (seen.get(row.label) ?? 0) + 1;
       seen.set(row.label, n);
-      if (n > 1) row.label = `${row.label} (${n})`;
+      const tail = `${row.suffix}${n > 1 ? ` (${n})` : ""}`;
+      const room = labelWidth - ctx.reg.widthOfTextAtSize(tail, FONT_TABLE);
+      row.label = `${fitText(ctx.reg, row.name, room)}${tail}`;
     }
 
     // A359 : la page est en paysage (hauteur LPH) et les ordonnées décroissent :
@@ -318,7 +361,7 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
       const soldeColor = solde < -0.005 ? CORAL : solde > 0.005 ? GREEN : null;
       curY = drawTableRow(curP, ctx.reg, curY, [
         row.label,
-        ...row.monthly.map(fmtMonth),
+        ...row.monthly.map(fmtMonthShort),
         pdfCur(row.total),
         pdfCur(row.enc),
         pdfCur(solde),
@@ -338,21 +381,24 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     const totSolde = totEnc - totFact;
     curY = drawTotalsRow(curP, ctx.bold, curY, [
       "TOTAL",
-      ...totMonthly.map((v) => (centsEq(v, 0) ? "" : pdfCur(v))),
+      ...totMonthly.map((v) => (centsEq(v, 0) ? "" : fmtMonthShort(v))),
       pdfCur(totFact),
       pdfCur(totEnc),
       pdfCur(totSolde),
     ], WIDTHS_T, ALIGNS_T, LPW);
 
     if (lossByKey.size > 0) {
+      // Mention complète, sur autant de lignes que nécessaire (aucune coupure).
       const lossLabels = [...lossByKey.entries()].map(([key, v]) => `${rows.get(key)?.label ?? ""} : ${pdfCur(v)}`);
-      if (curY - 26 < LOW) {
-        curP = ctx.np(true);
-        curY = contentStartY(true);
-      }
       const lossText = `Soldes comprenant une perte sur créance irrécouvrable : ${lossLabels.join(" ; ")}`;
-      drawSubText(curP, ctx.reg, curY - 12,
-        lossText.length > 190 ? `${lossText.slice(0, 189)}…` : lossText);
+      curY -= 12;
+      for (const line of wrapText(ctx.reg, lossText, 8, LCW - 12)) {
+        if (curY - 14 < LOW) {
+          curP = ctx.np(true);
+          curY = contentStartY(true);
+        }
+        curY = drawSubText(curP, ctx.reg, curY, line);
+      }
     }
   }
 

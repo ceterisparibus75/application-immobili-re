@@ -100,6 +100,7 @@ describe("GET /api/cron/send-reports", () => {
         reportTypes: ["suivi-mensuel"],
         recipients: ["gestionnaire@test.com"],
         society: { name: "SCI Test" },
+        nextRunAt: new Date("2026-04-01T08:00:00.000Z"),
       },
     ] as never);
 
@@ -134,6 +135,7 @@ describe("GET /api/cron/send-reports", () => {
         reportTypes: ["suivi-mensuel"],
         recipients: ["a@b.com"],
         society: { name: "SCI" },
+        nextRunAt: new Date("2026-04-01T08:00:00.000Z"),
       },
     ] as never);
     generateConsolidatedReport.mockRejectedValue(new Error("PDF generation failed"));
@@ -157,6 +159,7 @@ describe("GET /api/cron/send-reports", () => {
     reportTypes: ["SUIVI_MENSUEL", "ETAT_IMPAYES"],
     recipients,
     society: { name: "SCI Test" },
+    nextRunAt: new Date("2026-04-01T08:00:00.000Z"),
   });
   const run = async () =>
     (await GET(
@@ -390,6 +393,45 @@ describe("GET /api/cron/send-reports", () => {
       expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(expect.objectContaining({
         proofContext: { societyId: "soc-1", entityType: "REPORT_SCHEDULE", entityId: "sched-1:M:2026-04" },
       }));
+    });
+
+    it("clé d'idempotence stable par planification, période (échéance lue) et destinataire", async () => {
+      state.nextRunAt = new Date("2026-03-01T08:00:00.000Z"); // échéance de mars, passage le 26 avril
+      base.recipients = [" A@Test.fr "];
+      await run();
+      base.recipients = ["a@test.fr"];
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(expect.objectContaining({
+        idempotencyKey: "report:sched-1:M:2026-03:a@test.fr",
+        proofContext: expect.objectContaining({ entityId: "sched-1:M:2026-03" }),
+      }));
+    });
+
+    it("réponse perdue de la messagerie : comptée comme remise, signalée, jamais renvoyée", async () => {
+      sendConsolidatedReportEmail.mockImplementationOnce(async (params: { to: string; proofContext?: { entityType: string; entityId: string } }) => {
+        proofs.push({ ...params.proofContext!, recipientEmail: params.to, status: "SENDING", provider: "resend" });
+        return { success: false, error: "Unable to fetch data", uncertain: true };
+      });
+      const body = await run();
+      expect(body).toMatchObject({ sent: 1, emailsSent: 0, emailsFailed: 0, emailsAlreadySent: 1 });
+      expect(state.nextRunAt).toEqual(new Date("2026-05-26T08:00:00.000Z"));
+      expect(reportError).toHaveBeenCalledWith("cron/send-reports.uncertain-delivery", expect.any(Error), expect.objectContaining({ recipients: ["a@test.fr"] }));
+      // Même échéance reprise : pas de renvoi.
+      state.nextRunAt = new Date("2026-04-01T08:00:00.000Z");
+      await run();
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it("panne le dernier jour de la période, reprise le mois suivant : même clé, pas de renvoi", async () => {
+      vi.setSystemTime(new Date("2026-04-30T08:00:00.000Z"));
+      prismaMock.reportSchedule.updateMany
+        .mockImplementationOnce((async ({ data }: { data: { nextRunAt: Date } }) => { Object.assign(state, data); return { count: 1 }; }) as never)
+        .mockImplementationOnce((async () => { throw new Error("panne"); }) as never)
+        .mockImplementationOnce((async () => { throw new Error("panne"); }) as never);
+      await run();
+      state.nextRunAt = new Date("2026-04-01T08:00:00.000Z"); // réservation levée à la main
+      vi.setSystemTime(new Date("2026-05-01T09:00:00.000Z"));
+      await run();
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledTimes(1);
     });
 
     it("aucun destinataire servi : la réservation est levée, l'échéance reste due", async () => {
