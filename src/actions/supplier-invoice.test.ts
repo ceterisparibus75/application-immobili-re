@@ -460,6 +460,7 @@ describe("validateSupplierInvoice", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         charge: { create: vi.fn().mockResolvedValue({ id: "charge-1" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
@@ -504,6 +505,7 @@ describe("validateSupplierInvoice", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         charge: { create: vi.fn().mockResolvedValue({ id: "charge-1" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
@@ -552,6 +554,7 @@ describe("validateSupplierInvoice", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         charge: { create: chargeCreate },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue({ id: "acc-213", type: "2" }),
@@ -831,6 +834,7 @@ describe("markSupplierInvoicePaid", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         accountingAccount: {
           findFirst: vi.fn()
             .mockResolvedValueOnce(mockAccount401)
@@ -972,6 +976,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue({ id: "acc-60" }),
           findFirst: vi.fn().mockResolvedValue({ id: "acc-401" }),
@@ -1002,6 +1007,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         charge: { create: vi.fn().mockResolvedValue({ id: "chg-1" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
@@ -1032,6 +1038,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
           findFirst: vi.fn().mockResolvedValue(null),
@@ -1062,6 +1069,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         charge: { create: vi.fn().mockResolvedValue({ id: "chg-vat" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
@@ -1091,6 +1099,7 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         accountingAccount: { findFirst: vi.fn().mockResolvedValue(null) },
         supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
@@ -1109,6 +1118,7 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        fiscalYear: prismaMock.fiscalYear,
         accountingAccount: {
           findFirst: vi.fn()
             .mockResolvedValueOnce({ id: "acc-401" })

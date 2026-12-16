@@ -17,6 +17,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { createJournalEntry, validateJournalEntries, validateJournalEntry } from "./accounting-journal-entries";
 import { closeFiscalYear } from "./accounting-fiscal-years";
+import { bulkImportJournalEntries } from "./accounting-import";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const FISCAL_YEAR_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -461,5 +462,63 @@ describe("A3 — la date appartient à l'exercice de l'écriture", () => {
     expect(check?.status).toBe("BLOCKING");
     expect(check?.detail).toMatch(/1 écriture\(s\) hors exercice/);
     expect(result.data?.canClose).toBe(false);
+  });
+});
+
+describe("Relecture A294 (A2) — import : exercice verrouillé dans la transaction de chaque écriture", () => {
+  const importEntry = {
+    journalType: "OD",
+    entryDate: "2025-03-15",
+    piece: "IMP-1",
+    label: "Import",
+    lines: [
+      { accountCode: "411000", debit: 10, credit: 0 },
+      { accountCode: "706000", debit: 0, credit: 10 },
+    ],
+  };
+
+  function importTx(isClosed: boolean) {
+    const tx = {
+      fiscalYear: prismaMock.fiscalYear,
+      $queryRaw: vi.fn().mockResolvedValue([{ isClosed }]),
+      journalEntry: { create: vi.fn().mockResolvedValue({ id: "imported-1" }) },
+    };
+    prismaMock.$transaction.mockImplementation((async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) as never);
+    return tx;
+  }
+
+  beforeEach(() => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([
+      { id: "clh3x2z4k0010qh8g7z1y2v3a", code: "411000" },
+      { id: "clh3x2z4k0011qh8g7z1y2v3b", code: "706000" },
+    ] as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID, isClosed: false } as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    // Pré-contrôle hors transaction : exercice encore ouvert.
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+  });
+
+  it("l'écriture est créée par la transaction qui a pris FOR SHARE sur l'exercice", async () => {
+    const tx = importTx(false);
+    const result = await bulkImportJournalEntries(SOCIETY_ID, [importEntry]);
+
+    expect(result.success && result.data?.imported).toBe(1);
+    const sql = (tx.$queryRaw.mock.calls[0]?.[0] as unknown as string[]).join("?");
+    expect(sql).toMatch(/FOR SHARE/);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.journalEntry.create.mock.invocationCallOrder[0]);
+    expect(tx.journalEntry.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ fiscalYearId: FISCAL_YEAR_ID }) }));
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("exercice clôturé pendant l'import (relu sous verrou) : écriture écartée avec le motif, rien n'est créé", async () => {
+    const tx = importTx(true);
+    const result = await bulkImportJournalEntries(SOCIETY_ID, [importEntry]);
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data?.imported).toBe(0);
+    expect(result.data?.skippedDetails[0]?.reason).toBe("Impossible de créer une écriture dans un exercice clôturé");
+    expect(tx.journalEntry.create).not.toHaveBeenCalled();
   });
 });

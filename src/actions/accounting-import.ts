@@ -12,7 +12,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { resolveOpenFiscalYearIdForDate } from "@/lib/accounting-period";
+import { requireOpenFiscalYearIdForDate, resolveOpenFiscalYearIdForDate } from "@/lib/accounting-period";
 import { validateDebitCreditLines } from "@/actions/accounting-shared";
 
 // ─── Import (fonctions conservées) ───────────────────────────────────────────
@@ -199,8 +199,12 @@ export async function bulkImportJournalEntries(
           continue;
         }
         const entryDate = new Date(entry.entryDate);
-        const fiscalYearId = await resolveOpenFiscalYearIdForDate(prisma, societyId, entryDate);
-        if (!fiscalYearId) {
+        // Pré-contrôle sans verrou (message d'import) ; l'exercice est résolu
+        // de nouveau, sous verrou FOR SHARE, dans la transaction qui crée
+        // l'écriture (une transaction par écriture : un import volumineux ne
+        // tient pas une longue transaction).
+        const precheckFiscalYearId = await resolveOpenFiscalYearIdForDate(prisma, societyId, entryDate);
+        if (!precheckFiscalYearId) {
           if (errors.length < 20) errors.push(`Écriture ${entry.piece ?? entry.label}: aucun exercice fiscal ouvert`);
           recordSkipped(entry, "Aucun exercice fiscal ouvert");
           continue;
@@ -253,18 +257,24 @@ export async function bulkImportJournalEntries(
         // arrivent en brouillon pour révision par le comptable.
         if (!options.allowUnbalancedEntries) assertBalancedEntry(resolvedLines);
 
-        await prisma.journalEntry.create({
-          data: {
-            societyId,
-            journalType,
-            entryDate,
-            piece: entry.piece,
-            label: entry.label.slice(0, 255),
-            reference: entry.reference,
-            fiscalYearId,
-            status: "BROUILLON",
-            lines: { create: resolvedLines },
-          },
+        // Exercice résolu et verrouillé (FOR SHARE) dans la transaction qui
+        // crée l'écriture : une clôture concurrente attend, puis l'écriture
+        // est refusée si l'exercice a été clôturé (relecture A294, A2).
+        await prisma.$transaction(async (tx) => {
+          const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, entryDate);
+          await tx.journalEntry.create({
+            data: {
+              societyId,
+              journalType,
+              entryDate,
+              piece: entry.piece,
+              label: entry.label.slice(0, 255),
+              reference: entry.reference,
+              fiscalYearId,
+              status: "BROUILLON",
+              lines: { create: resolvedLines },
+            },
+          });
         });
         imported++;
       } catch (e) {
