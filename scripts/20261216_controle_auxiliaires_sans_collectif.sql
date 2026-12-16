@@ -19,3 +19,22 @@ WHERE a."code" !~ '^[1-9]'
   AND (a."collectiveAccountCode" IS NULL OR btrim(a."collectiveAccountCode") = '')
 GROUP BY s."name", a."code", a."label", a."type"
 ORDER BY s."name", a."code";
+
+-- LECTURE SEULE — Collectifs déjà enregistrés HORS classe 4 (relecture A389).
+-- Depuis la relecture, l'import (plan comptable, grand livre / FEC) et le
+-- plan comptable refusent un collectif hors classe 4 : ré-importer ces choix
+-- serait refusé. Les comptes listés gardent leur classe au bilan ; à
+-- rattacher à un collectif de tiers (411…, 401…) dans Comptabilité › Plan
+-- comptable si leur présentation doit changer.
+SELECT
+  s."name"                  AS societe,
+  a."code"                  AS compte,
+  a."label"                 AS intitule,
+  a."collectiveAccountCode" AS collectif,
+  a."type"                  AS classe_saisie
+FROM "AccountingAccount" a
+JOIN "Society" s ON s."id" = a."societyId"
+WHERE a."collectiveAccountCode" IS NOT NULL
+  AND btrim(a."collectiveAccountCode") <> ''
+  AND btrim(a."collectiveAccountCode") !~ '^4'
+ORDER BY s."name", a."code";

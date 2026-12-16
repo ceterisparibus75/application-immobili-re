@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   checkCollectiveAccountCode,
+  checkTiersCollectiveAccountCode,
+  crossesResultBoundary,
+  isClosingResultType,
+  statementAccountClass,
   collectiveAccountClass,
   collectiveAccountOptions,
   isAuxiliaryAccountCode,
@@ -46,5 +50,46 @@ describe("compte collectif des comptes auxiliaires (décision du 16/12/2026, A39
       "401000",
       "411100",
     ]);
+  });
+});
+
+describe("frontière résultat / bilan (relecture A389)", () => {
+  const aux = (type: string, accountType: string | null = null, collectiveAccountCode: string | null = null) => ({
+    code: "LOC009",
+    type,
+    accountType,
+    collectiveAccountCode,
+  });
+
+  it("statementAccountClass : collectif, puis classe saisie d'un seul chiffre, puis nature", () => {
+    expect(statementAccountClass(aux("AUX", "CHARGE"))).toBe("6");
+    expect(statementAccountClass(aux("AUX", "PRODUIT"))).toBe("7");
+    expect(statementAccountClass(aux("61", "ACTIF"))).toBe("BILAN");
+    expect(statementAccountClass(aux("6", "ACTIF", "411000"))).toBe("4");
+    expect(statementAccountClass({ code: "706100", type: "AUX" })).toBe("7");
+    expect(statementAccountClass(aux("AUX"))).toBeNull();
+  });
+
+  it("isClosingResultType : « 6 » et « 7 » exactement", () => {
+    expect(isClosingResultType("6")).toBe(true);
+    expect(isClosingResultType("7")).toBe(true);
+    expect(isClosingResultType("61")).toBe(false);
+    expect(isClosingResultType("AUX")).toBe(false);
+  });
+
+  it("franchit la frontière si l'une OU l'autre définition change de côté", () => {
+    // Bilan seul : AUX/CHARGE (6 au bilan, hors résultat à la clôture) → 411000.
+    expect(crossesResultBoundary(aux("AUX", "CHARGE"), aux("4", "CHARGE", "411000"))).toBe(true);
+    // Clôture seule : type 6 avec collectif 411000 (4 au bilan) → retrait : AUX/ACTIF.
+    expect(crossesResultBoundary(aux("6", "ACTIF", "411000"), aux("AUX", "ACTIF"))).toBe(true);
+    // Aucune : « 61 » / ACTIF → 411000.
+    expect(crossesResultBoundary(aux("61", "ACTIF"), aux("4", "ACTIF", "411000"))).toBe(false);
+    expect(crossesResultBoundary(aux("AUX"), aux("4", null, "401000"))).toBe(false);
+  });
+
+  it("checkTiersCollectiveAccountCode : classe 4 exigée à la saisie, la lecture reste en classes 1 à 5", () => {
+    expect(checkTiersCollectiveAccountCode("411000")).toEqual({ ok: true, code: "411000" });
+    expect(checkTiersCollectiveAccountCode("512000")).toMatchObject({ ok: false, error: expect.stringContaining("classe 4") });
+    expect(checkCollectiveAccountCode("512000")).toEqual({ ok: true, code: "512000" });
   });
 });
