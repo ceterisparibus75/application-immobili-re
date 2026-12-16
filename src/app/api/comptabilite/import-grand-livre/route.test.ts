@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeTextBuffer, isGrandLivreDelimitedText, parseFec, parseGrandLivreText } from "./route";
+import { decodeTextBuffer, isGrandLivreDelimitedText, parseFec, parseGrandLivreText } from "@/lib/grand-livre-parse";
 
 const fecRows = [
   "JournalCode\tJournalLib\tEcritureNum\tEcritureDate\tCompteNum\tCompteLib\tPieceRef\tEcritureLib\tDebit\tCredit",
