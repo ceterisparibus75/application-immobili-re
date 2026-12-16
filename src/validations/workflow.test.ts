@@ -117,3 +117,12 @@ describe("updateWorkflowSchema", () => {
     expect(updateWorkflowSchema.safeParse({ id: VALID_CUID }).success).toBe(true);
   });
 });
+
+describe("A152 — étapes non implémentées refusées à l'enregistrement", () => {
+  it.each(["generate_pdf", "delay", "create_task", "update_status"])(
+    "A152 — l'étape « %s » est refusée par le schéma", (type) => {
+      const result = createWorkflowSchema.safeParse({ ...validWorkflow, steps: [{ id: "s1", type, config: {} }] });
+      expect(result.success).toBe(false);
+    }
+  );
+});

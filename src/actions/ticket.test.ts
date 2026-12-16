@@ -704,3 +704,98 @@ describe("tickets du portail — exposition et cloisonnement", () => {
     );
   });
 });
+
+// ─── Contre-audit A144 à A146 : justificatifs individuels ─────────────────────
+
+describe("tickets — justificatifs A144 à A146", () => {
+  const sqlOf = (call: unknown[]) => (call[0] as readonly string[]).join("?");
+
+  beforeEach(() => {
+    vi.mocked(triggerEventWorkflows).mockClear();
+    vi.mocked(createInternalNotification).mockClear();
+    prismaMock.tenant.findFirst.mockResolvedValue(buildTenant() as never);
+    prismaMock.ticket.create.mockResolvedValue({ id: TICKET_ID } as never);
+    prismaMock.ticketMessage.create.mockResolvedValue({ id: MESSAGE_ID } as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: MANAGER_ID }] as never);
+  });
+
+  it("A144 — numérotation globale : la 1re demande de la société B suit le dernier numéro de la société A, sous verrou annuel", async () => {
+    const year = new Date().getUTCFullYear();
+    // La société A a déjà TK-<année>-0001 : le maximum est lu toutes sociétés confondues.
+    prismaMock.$queryRaw.mockResolvedValue([{ next: BigInt(2) }]);
+    const r = await createTicketFromPortal(TENANT_ID, "society-B", validCreateInput);
+
+    expect(r.success).toBe(true);
+    expect(r.data?.ticketNumber).toBe(`TK-${year}-0002`);
+    const lock = sqlOf(prismaMock.$executeRaw.mock.calls[0] as unknown[]);
+    expect(lock).toContain("pg_advisory_xact_lock");
+    expect(prismaMock.$executeRaw.mock.calls[0]).toContain(year);
+    const select = sqlOf(prismaMock.$queryRaw.mock.calls[0] as unknown[]);
+    expect(select).toContain('MAX(substring("ticketNumber"');
+    expect(select).not.toContain("societyId");
+    expect(prismaMock.$executeRaw).toHaveBeenCalledBefore(prismaMock.$queryRaw);
+  });
+
+  it("A145 — échec du premier message : la création est annulée avec la transaction et l'échec est signalé, sans notification", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ next: BigInt(1) }]);
+    prismaMock.ticketMessage.create.mockRejectedValueOnce(new Error("échec simulé"));
+    const r = await createTicketFromPortal(TENANT_ID, SOCIETY_ID, validCreateInput);
+
+    expect(r).toEqual({ success: false, error: "Erreur lors de la creation du ticket" });
+    // Ticket et message sont écrits par le même client transactionnel : l'erreur
+    // remonte de `$transaction`, PostgreSQL annule la création du ticket.
+    expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+    expect(prismaMock.ticket.create).toHaveBeenCalledBefore(prismaMock.ticketMessage.create);
+    await expect(prismaMock.$transaction.mock.results[0].value).rejects.toThrow("échec simulé");
+    expect(triggerEventWorkflows).not.toHaveBeenCalled();
+    expect(createInternalNotification).not.toHaveBeenCalled();
+  });
+
+  it("A148 — événement métier : la création d'un ticket par le locataire déclenche les automatisations « ticket.created » après validation", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ next: BigInt(1) }]);
+    await createTicketFromPortal(TENANT_ID, SOCIETY_ID, validCreateInput);
+    expect(triggerEventWorkflows).toHaveBeenCalledWith("ticket.created", {
+      societyId: SOCIETY_ID, entityType: "Ticket", entityId: TICKET_ID,
+      entityData: { priority: "HAUTE", category: "PLOMBERIE" },
+    });
+    expect(prismaMock.$transaction).toHaveBeenCalledBefore(vi.mocked(triggerEventWorkflows));
+  });
+
+  it("A146 — réouverture d'un ticket résolu par le gestionnaire : date et auteur de la résolution effacés", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.ticket.findFirst.mockResolvedValue(
+      buildTicket({ status: "RESOLU", resolvedAt: new Date("2026-03-01"), resolvedBy: MANAGER_ID }) as never,
+    );
+    prismaMock.ticket.update.mockResolvedValue({} as never);
+    const r = await updateTicket(SOCIETY_ID, { id: TICKET_ID, status: "EN_COURS" });
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.ticket.update).toHaveBeenCalledWith({
+      where: { id: TICKET_ID },
+      data: { status: "EN_COURS", resolvedAt: null, resolvedBy: null, closedAt: null, closedBy: null },
+    });
+  });
+
+  it("A146 — réponse du locataire sur un ticket résolu : réouverture sans date ni auteur de résolution", async () => {
+    prismaMock.ticket.findFirst.mockResolvedValue(
+      buildTicket({ status: "RESOLU", resolvedAt: new Date("2026-03-01"), resolvedBy: MANAGER_ID }) as never,
+    );
+    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+
+    expect(r.success).toBe(true);
+    expect(prismaMock.ticket.update).toHaveBeenCalledWith({
+      where: { id: TICKET_ID },
+      data: { status: "EN_COURS", resolvedAt: null, resolvedBy: null },
+    });
+  });
+
+  it("A146 — un ticket déjà résolu et re-marqué résolu garde sa date de résolution d'origine", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.ticket.findFirst.mockResolvedValue(buildTicket({ status: "RESOLU" }) as never);
+    prismaMock.ticket.update.mockResolvedValue({} as never);
+    await updateTicket(SOCIETY_ID, { id: TICKET_ID, status: "RESOLU" });
+    const data = prismaMock.ticket.update.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data).not.toHaveProperty("resolvedAt");
+    expect(data).not.toHaveProperty("resolvedBy");
+  });
+});
