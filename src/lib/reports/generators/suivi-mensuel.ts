@@ -11,6 +11,7 @@ import {
 } from "../pdf-helpers";
 import {
   invoiceRevenueAmount,
+  invoiceRevenueDate,
   invoiceRevenueWhere,
   NOT_BILLED_INVOICE_STATUSES,
   REVENUE_INVOICE_TYPES,
@@ -38,7 +39,9 @@ const fmtMonth = (v: number) => (centsEq(v, 0) ? "-" : pdfCur(v));
  * - Facturé = périmètre revenu commun (`invoice-revenue-scope.ts`) : appels de
  *   loyer, régularisations et refacturations émises, IRRECOUVRABLE comprises,
  *   MOINS les avoirs émis (montant négatif) — un mois peut être négatif. Les
- *   lignes sont rangées au mois de leur date d'émission (`issueDate`), comme avant.
+ *   lignes sont rangées au mois de la période louée (`periodStart`, à défaut
+ *   `issueDate`, décision du 16/12/2026) ; un avoir reprend la période de sa
+ *   facture d'origine et se déduit du même mois.
  * - Encaissé = règlements datés dans l'exercice sur ces mêmes factures de
  *   revenu, quel que soit le statut actuel de la facture (une facture passée
  *   en irrécouvrable garde ses encaissements, A358).
@@ -55,6 +58,10 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
   const year = opts.year ?? new Date().getFullYear();
   const from = new Date(year, 0, 1);
   const to = new Date(year, 11, 31, 23, 59, 59);
+  const period = { from, to };
+  // Mois de rattachement : `periodStart`, à défaut `issueDate` (périmètre revenu).
+  const revenueMonth = (inv: { periodStart?: Date | string | null; issueDate?: Date | string | null }) =>
+    (invoiceRevenueDate(inv) ?? new Date(inv.issueDate ?? from)).getMonth();
 
   const lotSelect = { select: { id: true, buildingId: true, number: true } } as const;
   const tenantSelect = { select: { firstName: true, lastName: true, companyName: true } } as const;
@@ -62,12 +69,9 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
   const [buildings, invoices, payments, charges] = await Promise.all([
     prisma.building.findMany({ where: { societyId }, orderBy: { name: "asc" } }),
     prisma.invoice.findMany({
-      // Le suivi mensuel range les facturations par date d'émission (`issueDate`) :
-      // c'est l'activité de l'exercice qui compte, pas la fenêtre d'encaissement.
-      where: {
-        ...invoiceRevenueWhere({ societyId }),
-        issueDate: { gte: from, lte: to },
-      },
+      // Décision du 16/12/2026 : chaque facture est rangée au mois de la période
+      // louée (`periodStart`, à défaut `issueDate`), règle commune du revenu.
+      where: invoiceRevenueWhere({ societyId, period }),
       select: {
         id: true,
         invoiceType: true,
@@ -173,9 +177,9 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     const monthlyChg: number[] = Array(12).fill(0);
 
     for (const inv of bInvoices) {
-      const m = new Date(inv.issueDate).getMonth();
+      const m = revenueMonth(inv);
       // A357 : avoirs émis déduits (montant négatif), règle unique du périmètre revenu.
-      monthlyFact[m] += invoiceRevenueAmount(inv);
+      monthlyFact[m] += invoiceRevenueAmount(inv, period);
     }
     for (const payment of bPayments) {
       const m = new Date(payment.paidAt).getMonth();
@@ -271,8 +275,8 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     for (const inv of bInvoices) {
       const lot = invoiceLot(inv);
       const row = rowFor(rowKey(inv.tenantId, lot), rowLabel(inv.tenant, lot));
-      const amount = invoiceRevenueAmount(inv);
-      row.monthly[new Date(inv.issueDate).getMonth()] += amount;
+      const amount = invoiceRevenueAmount(inv, period);
+      row.monthly[revenueMonth(inv)] += amount;
       row.total += amount;
     }
     // A360 : un titulaire encaissé sans facturation dans l'exercice a sa ligne.
