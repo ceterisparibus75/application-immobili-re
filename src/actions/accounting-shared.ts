@@ -343,12 +343,22 @@ export async function buildFiscalYearCloseChecklist(
 
   // Dotations de l'exercice non passées sur un actif sorti : la génération est
   // refusée, la régularisation se fait avec l'expert-comptable. Avertissement.
+  // Une sortie enregistrée par le parcours de sortie (16/12/2026) n'en laisse
+  // aucune : la dotation de l'année est ramenée au prorata et comptabilisée,
+  // les suivantes sont abandonnées (SKIPPED) — seules restent les sorties
+  // antérieures au parcours (statut sans date de sortie).
   const exitedAssetDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       fixedAsset: { societyId, status: { in: [...FIXED_ASSET_EXITED_STATUSES] } },
       OR: [{ status: "PLANNED" }, { status: "POSTED", journalEntryId: null }],
       ...depreciationPeriodWhere,
     },
+  }) ?? 0;
+
+  // Sorties enregistrées par le parcours de sortie dans l'exercice : dotation
+  // jusqu'à la sortie comptabilisée par l'application (information).
+  const regularizedDisposals = await db.fixedAsset.count({
+    where: { societyId, disposalDate: depreciationPeriodWhere.periodEnd },
   }) ?? 0;
 
   // Rapprochement registre ↔ journal (A363) : dotations comptabilisées dans
@@ -472,7 +482,10 @@ export async function buildFiscalYearCloseChecklist(
               .join(", ")}${mismatchedDepreciations.length > 10 ? "…" : ""}) : supprimez le brouillon et régénérez la dotation, ou régularisez avec l'expert-comptable`
           : "")
         + (exitedAssetDepreciations > 0
-          ? ` ; ${exitedAssetDepreciations} dotation(s) d'un actif sorti : dotation à régulariser avec l'expert-comptable`
+          ? ` ; ${exitedAssetDepreciations} dotation(s) d'un actif sorti : dotation à régulariser avec l'expert-comptable (sortie enregistrée sans le parcours de sortie de la fiche)`
+          : "")
+        + (regularizedDisposals > 0
+          ? ` ; ${regularizedDisposals} sortie(s) d'immobilisation enregistrée(s) dans l'application : dotation jusqu'à la sortie comptabilisée`
           : ""),
     },
   ];

@@ -221,7 +221,16 @@ export default function BanquePage() {
           Pour un exercice qui ne suit pas l&apos;année civile (du 1er juillet au 30 juin, par exemple), la dotation d&apos;une année civile est passée dans l&apos;exercice qui contient son 31 décembre ; la liste de contrôle de clôture de cet exercice la réclame tant qu&apos;elle n&apos;est pas générée.
         </p>
         <p>
-          Une immobilisation sortie du patrimoine (cédée, mise au rebut ou archivée) ne reçoit plus de dotation : la génération est refusée et son statut est conservé. Les dotations jusqu&apos;à la date de sortie se régularisent avec votre expert-comptable ; elles ne bloquent pas la clôture, la liste de contrôle les signale par un avertissement.
+          Une immobilisation sortie du patrimoine (cédée, mise au rebut ou archivée) ne reçoit plus de dotation : la génération est refusée et son statut est conservé.
+        </p>
+        <p>
+          Pour enregistrer une cession ou une mise au rebut, ouvrez la fiche de l&apos;immobilisation depuis le registre (clic sur son nom), puis le bloc <strong>Sortie du patrimoine</strong> : date de sortie, motif, prix de cession s&apos;il y en a un, commentaire. Un aperçu affiche la dotation jusqu&apos;à la sortie, le cumul des amortissements, la valeur nette comptable et le résultat de sortie. L&apos;application crée en brouillon, à la date de sortie : la dotation au prorata jusqu&apos;à cette date (comptes 681 et 28), l&apos;écriture de sortie (28 au débit pour les amortissements cumulés, 675 pour la valeur nette comptable, compte d&apos;immobilisation au crédit pour la valeur brute) et, s&apos;il y a un prix, le produit de cession (462 au débit, 775 au crédit). Les comptes 675, 775 et 462 sont créés s&apos;ils n&apos;existent pas dans votre plan comptable.
+        </p>
+        <p>
+          Exemple : un équipement de 12 000 € amorti sur 10 ans depuis le 1er janvier 2026, dotation 2026 comptabilisée, vendu 11 000 € le 15 mars 2027 : dotation 2027 de 248,39 € (deux mois et 15 jours sur 31 de mars), amortissements cumulés de 1 448,39 €, valeur nette comptable de 10 551,61 €, résultat de sortie de 448,39 €.
+        </p>
+        <p>
+          La date de sortie doit tomber dans un exercice ouvert et ne peut pas être future ; les dotations des années précédentes doivent être générées d&apos;abord. Tant que les écritures de la sortie sont en brouillon, <strong>Annuler la sortie</strong> les supprime et rétablit le plan d&apos;amortissement. Elles ne se modifient ni ne se suppriment depuis le journal. La TVA sur le prix de cession et les éventuelles régularisations de TVA restent à traiter avec votre expert-comptable. Les immobilisations sorties avant ce parcours (sans date de sortie) restent à régulariser avec votre expert-comptable ; la liste de contrôle de clôture les signale par un avertissement non bloquant.
         </p>
       </HelpSection>
 

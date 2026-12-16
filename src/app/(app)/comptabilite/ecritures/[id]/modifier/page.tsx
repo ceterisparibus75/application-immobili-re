@@ -51,6 +51,43 @@ export default async function EditJournalEntryPage({
 
   if (!entry) notFound();
 
+  // Écriture d'une sortie d'immobilisation (16/12/2026) : elle s'annule
+  // depuis la fiche de l'immobilisation (contrôle serveur dans
+  // updateJournalEntry), la page l'explique au lieu d'afficher le formulaire.
+  const disposedAsset = await prisma.fixedAsset.findFirst({
+    where: {
+      societyId,
+      OR: [
+        { disposalDepreciationEntryId: entry.id },
+        { disposalEntryId: entry.id },
+        { disposalSaleEntryId: entry.id },
+      ],
+    },
+    select: { id: true, name: true },
+  });
+  if (disposedAsset) {
+    return (
+      <Card className="max-w-2xl">
+        <CardHeader>
+          <CardTitle className="text-base">Écriture de sortie d&apos;immobilisation non modifiable</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p>
+            Cette écriture a été générée par la sortie de l&apos;immobilisation « {disposedAsset.name} ». Ses montants
+            suivent le plan d&apos;amortissement et la fiche de l&apos;immobilisation : elle ne se modifie pas au journal.
+          </p>
+          <p>
+            Pour la corriger, annulez la sortie depuis la fiche de l&apos;immobilisation tant que ses écritures sont en
+            brouillon, puis enregistrez-la de nouveau.
+          </p>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/comptabilite/immobilisations/${disposedAsset.id}`}>Ouvrir la fiche de l&apos;immobilisation</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
   // Dotation d'amortissement (A363) : le plan est la source de vérité, la
   // modification au journal est refusée (contrôle serveur dans
   // updateJournalEntry) ; la page l'explique au lieu d'afficher le formulaire.

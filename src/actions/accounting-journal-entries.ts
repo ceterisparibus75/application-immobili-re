@@ -27,7 +27,9 @@ import {
 import { fiscalYearCoversDateWhere, formatAccountingDate, isDateInFiscalYear } from "@/lib/accounting-dates";
 import {
   assertNotDepreciationEntry,
+  assertNotDisposalEntry,
   DepreciationEntryLockedError,
+  DisposalEntryLockedError,
   releaseDepreciationLinesForEntries,
 } from "@/lib/fixed-asset-depreciation";
 import {
@@ -227,6 +229,8 @@ export async function updateJournalEntry(
     // Dotation d'amortissement (A363) : le plan est la source de vérité, pas
     // de modification au journal. Contrôle refait sous verrou ci-dessous.
     await assertNotDepreciationEntry(prisma, entryId);
+    // Écriture d'une sortie d'immobilisation : s'annule depuis la fiche.
+    await assertNotDisposalEntry(prisma, entryId, "modifier");
 
     const parsed = createJournalEntrySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -281,6 +285,7 @@ export async function updateJournalEntry(
         FOR UPDATE`;
       if (current?.[0] && current[0].status !== "BROUILLON") throw new DraftNoLongerEditableError();
       await assertNotDepreciationEntry(tx, entryId);
+      await assertNotDisposalEntry(tx, entryId, "modifier");
       // A136 (audit Codex du 15/12/2026) : une ligne lettrée garde son compte
       // et son montant ; elle est recréée avec son code de lettrage.
       await lockEntryLines(tx, [entryId]);
@@ -338,6 +343,7 @@ export async function updateJournalEntry(
     if (error instanceof LetteredLineError) return { success: false, error: error.message };
     if (error instanceof DraftNoLongerEditableError) return { success: false, error: error.message };
     if (error instanceof DepreciationEntryLockedError) return { success: false, error: error.message };
+    if (error instanceof DisposalEntryLockedError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) {
       return { success: false, error: "Impossible de modifier une écriture dans un exercice clôturé" };
     }
@@ -449,6 +455,10 @@ export async function deleteJournalEntry(
       await tx.$queryRaw`
         SELECT "id" FROM "BankTransaction" WHERE "journalEntryId" = ${entryId} ORDER BY "id" FOR UPDATE`;
       await lockDraftJournalEntries(tx, societyId, [entryId], "supprimer");
+      // Sortie d'immobilisation (16/12/2026) : ses écritures, et les
+      // dotations d'un actif sorti par l'application, ne se suppriment pas
+      // au journal (contrôle sous le verrou de l'écriture).
+      await assertNotDisposalEntry(tx, entryId, "supprimer");
       await lockEntryLines(tx, [entryId]);
       await assertEntriesNotLettered(tx, [entryId]);
       const released = await releaseDepreciationLinesForEntries(tx, [entryId]);
@@ -481,6 +491,7 @@ export async function deleteJournalEntry(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof LetteredLineError) return { success: false, error: error.message };
     if (error instanceof JournalEntryNotEditableError) return { success: false, error: error.message };
+    if (error instanceof DisposalEntryLockedError) return { success: false, error: error.message };
     console.error("[deleteJournalEntry]", error);
     return { success: false, error: "Erreur lors de la suppression de l'écriture" };
   }

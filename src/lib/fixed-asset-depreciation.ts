@@ -107,6 +107,62 @@ export async function assertNotDepreciationEntry(
   if (linked) throw new DepreciationEntryLockedError(linked.fixedAsset?.name ?? null);
 }
 
+/**
+ * Écritures d'une sortie d'immobilisation (parcours du 16/12/2026) : la
+ * dotation jusqu'à la sortie, la sortie de l'actif et le produit de cession
+ * suivent la fiche de l'immobilisation. Elles ne se modifient ni ne se
+ * suppriment au journal : la sortie s'annule depuis la fiche (tant que ses
+ * écritures sont en brouillon), ce qui supprime ses écritures et rétablit le
+ * plan. Les dotations antérieures d'une immobilisation sortie par
+ * l'application sont aussi protégées : leur cumul figure dans l'écriture de
+ * sortie.
+ */
+export class DisposalEntryLockedError extends Error {
+  constructor(assetName: string | null, action: "modifier" | "supprimer") {
+    super(
+      `Cette écriture fait partie de la sortie de l'immobilisation${assetName ? ` « ${assetName} »` : ""} : ` +
+        `elle ne se ${action === "modifier" ? "modifie" : "supprime"} pas au journal. ` +
+        "Annulez la sortie depuis la fiche de l'immobilisation (Comptabilité › Immobilisations) tant que ses écritures sont en brouillon."
+    );
+    this.name = "DisposalEntryLockedError";
+  }
+}
+
+type DisposalEntryClient = Pick<Prisma.TransactionClient, "fixedAsset" | "fixedAssetDepreciationLine">;
+
+/**
+ * Lève `DisposalEntryLockedError` si l'écriture est une écriture de sortie
+ * (dotation jusqu'à la sortie, sortie de l'actif, produit de cession), ou — à
+ * la suppression — une dotation d'une immobilisation sortie par l'application. À appeler sous le
+ * verrou de l'écriture : l'annulation de la sortie prend ce même verrou avant
+ * de délier les écritures.
+ */
+export async function assertNotDisposalEntry(
+  client: DisposalEntryClient,
+  entryId: string,
+  action: "modifier" | "supprimer"
+): Promise<void> {
+  const asset = await client.fixedAsset.findFirst({
+    where: {
+      OR: [
+        { disposalDepreciationEntryId: entryId },
+        { disposalEntryId: entryId },
+        { disposalSaleEntryId: entryId },
+      ],
+    },
+    select: { name: true },
+  });
+  if (asset) throw new DisposalEntryLockedError(asset.name ?? null, action);
+  // Modification : toute dotation est déjà refusée par
+  // `assertNotDepreciationEntry` ; seule la suppression est à contrôler ici.
+  if (action === "modifier") return;
+  const line = await client.fixedAssetDepreciationLine.findFirst({
+    where: { journalEntryId: entryId, fixedAsset: { disposalDate: { not: null } } },
+    select: { fixedAsset: { select: { name: true } } },
+  });
+  if (line) throw new DisposalEntryLockedError(line.fixedAsset?.name ?? null, action);
+}
+
 /** Statuts d'une immobilisation sortie du patrimoine : plus aucune dotation. */
 export const FIXED_ASSET_EXITED_STATUSES = ["DISPOSED", "ARCHIVED"] as const;
 
