@@ -1,5 +1,6 @@
 // Chargement et stockage du courrier de révision — serveur, pas de "use server".
 
+import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -177,9 +178,24 @@ export async function loadRevisionLetterRecord(societyId: string, revisionId: st
   });
 }
 
+/** Courrier déposé pour UN envoi : document GED et chemin Storage qui lui sont propres. */
+export type StoredRevisionLetter = { storagePath: string; documentId: string };
+
+function revisionLetterStorage() {
+  const url = env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  return { supabase: createClient(url, key), bucket: env.SUPABASE_STORAGE_BUCKET ?? "documents" };
+}
+
 /**
  * Dépose le courrier dans Supabase Storage et dans la GED (Documents) si le
- * stockage est configuré. Retourne le chemin Storage, ou null (non bloquant).
+ * stockage est configuré. Retourne le chemin Storage et le document, ou null
+ * (stockage non configuré ou dépôt en échec : non bloquant).
+ *
+ * A537 (audit du 16/12/2026) : chemin UNIQUE par envoi (horodatage + identifiant
+ * aléatoire) et jamais de remplacement (`upsert: false`) — un renvoi ne réécrit plus
+ * le PDF lié à la preuve d'un envoi précédent.
  */
 export async function storeRevisionLetter(input: {
   societyId: string;
@@ -188,19 +204,22 @@ export async function storeRevisionLetter(input: {
   fileName: string;
   buffer: Buffer;
   description: string;
-}): Promise<string | null> {
-  const url = env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
+}): Promise<StoredRevisionLetter | null> {
+  const storage = revisionLetterStorage();
+  if (!storage) return null;
+  const { supabase, bucket } = storage;
+  const storagePath = `leases/${input.societyId}/revisions/${new Date().getFullYear()}/${Date.now()}_${randomUUID()}_${input.fileName}`;
   try {
-    const supabase = createClient(url, key);
-    const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
-    const storagePath = `leases/${input.societyId}/revisions/${new Date().getFullYear()}/${input.fileName}`;
     const { error } = await supabase.storage
       .from(bucket)
-      .upload(storagePath, input.buffer, { contentType: "application/pdf", upsert: true });
+      .upload(storagePath, input.buffer, { contentType: "application/pdf", upsert: false });
     if (error) throw error;
-    await prisma.document.create({
+  } catch (error) {
+    console.error("[storeRevisionLetter] Dépôt du courrier échoué (non bloquant):", error);
+    return null;
+  }
+  try {
+    const document = await prisma.document.create({
       data: {
         societyId: input.societyId,
         leaseId: input.leaseId,
@@ -213,10 +232,21 @@ export async function storeRevisionLetter(input: {
         category: "courrier",
         description: input.description,
       },
+      select: { id: true },
     });
-    return storagePath;
+    return { storagePath, documentId: document.id };
   } catch (error) {
+    // Pas de fichier orphelin : le PDF déposé est retiré si le document n'a pas été créé.
+    await Promise.resolve(supabase.storage.from(bucket).remove([storagePath])).catch(() => undefined);
     console.error("[storeRevisionLetter] Dépôt du courrier échoué (non bloquant):", error);
     return null;
   }
+}
+
+/** Retire le courrier déposé pour un envoi que la messagerie a refusé (aucun doublon au nouvel essai). */
+export async function removeRevisionLetter(societyId: string, stored: StoredRevisionLetter): Promise<void> {
+  await prisma.document.deleteMany({ where: { id: stored.documentId, societyId } });
+  const storage = revisionLetterStorage();
+  if (!storage) return;
+  await storage.supabase.storage.from(storage.bucket).remove([stored.storagePath]);
 }

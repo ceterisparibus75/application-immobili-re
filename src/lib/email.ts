@@ -368,7 +368,9 @@ export async function sendMail(
   to: string,
   subject: string,
   html: string,
-  attachments?: Array<{ filename: string; content: Buffer }>,
+  // `storagePath` (facultatif) : PDF archivé pour CET envoi, inscrit sur la preuve dès sa
+  // création (A538 : aucun rattachement séparé à reprendre après un envoi accepté).
+  attachments?: Array<{ filename: string; content: Buffer; storagePath?: string | null }>,
   replyTo?: string,
   bcc?: string | string[],
   proofContext?: EmailDeliveryProofContext,
@@ -402,6 +404,7 @@ export async function sendMail(
             filename: attachment.filename,
             content: attachment.content,
             mimeType: attachment.filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : undefined,
+            storagePath: attachment.storagePath ?? null,
           })),
         }
       : null;
@@ -556,8 +559,8 @@ interface RevisionNotificationEmailParams {
   regime?: IndexationRegime | null;
   /** Loyer de la dernière fixation (alerte L. 145-39, échelle mobile) */
   lastFixationRentHT?: number | null;
-  /** Courrier de révision PDF joint */
-  pdfAttachment?: { filename: string; content: Buffer };
+  /** Courrier de révision PDF joint (`storagePath` : son archive propre à cet envoi, A537) */
+  pdfAttachment?: { filename: string; content: Buffer; storagePath?: string | null };
   contactEmail?: string | null;
   bcc?: string | string[];
   proofContext?: EmailDeliveryProofContext;

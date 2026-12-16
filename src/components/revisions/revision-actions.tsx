@@ -33,6 +33,7 @@ import {
   recalculateRevision,
   rejectRevision,
   renounceRevision,
+  resumeRevisionNotificationRecord,
   sendRevisionNotification,
   validateRevision,
 } from "@/actions/rent-revision";
@@ -128,6 +129,8 @@ export function RevisionActions({
   const [impact, setImpact] = useState<RevisionInvoiceImpact | null>(null);
   const [impactOpen, setImpactOpen] = useState(false);
   const [refreshOnClose, setRefreshOnClose] = useState(false);
+  // A538 : courriel parti mais non enregistré sur la révision → reprise sans renvoi.
+  const [recordPending, setRecordPending] = useState(false);
 
   const isPending = revision.status === "PROPOSEE";
   const isValidated = revision.status === "VALIDEE";
@@ -221,15 +224,36 @@ export function RevisionActions({
     const result = await sendRevisionNotification(societyId, revision.id);
     setBusy(null);
     if (result.success) {
-      toast.success(
-        result.data?.letterStored
-          ? "Notification envoyée avec le courrier PDF (déposé dans les documents)"
-          : "Notification envoyée avec le courrier PDF",
-      );
+      if (result.data?.recordPending) {
+        // Envoi accepté : on ne propose JAMAIS de renvoyer, seulement de reprendre l'enregistrement.
+        setRecordPending(true);
+        toast.warning(result.data.warning ?? "Courriel envoyé : son enregistrement reste à reprendre.", {
+          duration: 15_000,
+        });
+      } else {
+        toast.success(
+          result.data?.letterStored
+            ? "Notification envoyée avec le courrier PDF (déposé dans les documents)"
+            : "Notification envoyée avec le courrier PDF",
+        );
+      }
       setDialog(null);
       router.refresh();
     } else {
       toast.error(result.error ?? "Envoi impossible");
+    }
+  }
+
+  async function handleResumeRecord() {
+    setBusy("resume");
+    const result = await resumeRevisionNotificationRecord(societyId, revision.id);
+    setBusy(null);
+    if (result.success) {
+      setRecordPending(false);
+      toast.success(result.data?.updated ? "Envoi enregistré sur la révision" : "L'envoi était déjà enregistré");
+      router.refresh();
+    } else {
+      toast.error(result.error ?? "Reprise impossible");
     }
   }
 
@@ -287,6 +311,12 @@ export function RevisionActions({
               Renoncer
             </Button>
           </>
+        )}
+        {recordPending && (
+          <Button variant="outline" size="sm" className={btn} onClick={handleResumeRecord} disabled={busy !== null}>
+            {busy === "resume" ? spinner : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+            Reprendre l&apos;enregistrement
+          </Button>
         )}
         {!revision.isStale && (
           <Button variant="outline" size="sm" className={btn} onClick={() => openDialog("notify")} disabled={busy !== null}>
@@ -404,7 +434,7 @@ export function RevisionActions({
                   conservée.
                   {revision.notifiedAt
                     ? ` La date de notification initiale (${formatDate(revision.notifiedAt)}) est conservée.`
-                    : isPending && (revision.regime === "LOI_1989" || isTriennial)
+                    : isPending && revision.regime === "LOI_1989"
                       ? " L'envoi vaut demande : la révision ne pourra pas prendre effet avant cette date."
                       : ""}
                 </DialogDescription>
@@ -412,8 +442,9 @@ export function RevisionActions({
               {isTriennial && (
                 <p className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                   Révision triennale : la demande doit être faite par lettre recommandée avec AR ou par acte de
-                  commissaire de justice. L&apos;email est informatif ; après l&apos;envoi recommandé, utilisez
-                  « Marquer notifiée » avec la date de première présentation.
+                  commissaire de justice. L&apos;email est seulement informatif : il ne fixe pas la date de la
+                  demande ni la date d&apos;effet. Après l&apos;envoi recommandé ou l&apos;acte, utilisez « Marquer
+                  notifiée » avec la date de première présentation.
                 </p>
               )}
               <DialogFooter className="gap-2 sm:gap-0">
@@ -432,6 +463,8 @@ export function RevisionActions({
                 <DialogDescription>
                   Pour un envoi hors application (LRAR, acte de commissaire de justice, remise en main propre). En
                   habitation et en triennale, cette date est la date de la demande : l&apos;effet ne peut pas la précéder.
+                  Pour une révision déjà validée, une date postérieure à sa date d&apos;effet est refusée : la
+                  révision doit d&apos;abord être régularisée.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-2">
