@@ -36,7 +36,11 @@ describe("loginSchema", () => {
 
 describe("createUserSchema", () => {
   it("accepte un utilisateur valide", () => {
-    expect(createUserSchema.safeParse({ email: "bob@example.com", name: "Bob Martin" }).success).toBe(true);
+    expect(createUserSchema.safeParse({ email: "bob@example.com", name: "Bob Martin", societyId: VALID_CUID, role: "GESTIONNAIRE" }).success).toBe(true);
+  });
+
+  it("exige la société et le rôle de rattachement (A232)", () => {
+    expect(createUserSchema.safeParse({ email: "bob@example.com", name: "Bob Martin" }).success).toBe(false);
   });
 
   it("rejette un nom trop court (< 2 chars)", () => {
@@ -48,7 +52,7 @@ describe("createUserSchema", () => {
   });
 
   it("accepte firstName comme chaîne vide", () => {
-    const result = createUserSchema.safeParse({ email: "bob@example.com", name: "Bob", firstName: "" });
+    const result = createUserSchema.safeParse({ email: "bob@example.com", name: "Bob", firstName: "", societyId: VALID_CUID, role: "LECTURE" });
     expect(result.success).toBe(true);
   });
 });

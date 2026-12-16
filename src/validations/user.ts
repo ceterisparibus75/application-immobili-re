@@ -6,10 +6,21 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Le mot de passe est requis"),
 });
 
+const userRoleSchema = z.enum([
+  "SUPER_ADMIN",
+  "ADMIN_SOCIETE",
+  "GESTIONNAIRE",
+  "COMPTABLE",
+  "LECTURE",
+]);
+
+/** Création d'un utilisateur : toujours rattaché à une société dans la même opération (A232). */
 export const createUserSchema = z.object({
   email: z.string().email("Adresse email invalide"),
   name: z.string().min(2, "Le nom doit contenir au moins 2 caractères"),
   firstName: z.string().optional().or(z.literal("")),
+  societyId: z.string().cuid("Société invalide"),
+  role: userRoleSchema,
 });
 
 export const updateUserSchema = z.object({
@@ -23,13 +34,7 @@ export const updateUserSchema = z.object({
 export const assignUserToSocietySchema = z.object({
   userId: z.string().cuid(),
   societyId: z.string().cuid(),
-  role: z.enum([
-    "SUPER_ADMIN",
-    "ADMIN_SOCIETE",
-    "GESTIONNAIRE",
-    "COMPTABLE",
-    "LECTURE",
-  ]),
+  role: userRoleSchema,
 });
 
 export const changePasswordSchema = z

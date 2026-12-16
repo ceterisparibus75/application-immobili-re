@@ -255,32 +255,29 @@ function CreateUser({
     const form = e.currentTarget;
 
     startTransition(async () => {
+      // Création et rattachement à la société en une seule opération (A232) ; l'invitation
+      // ne part qu'après le rattachement et son échec est signalé (A233).
       const result = await createUser({
         email: data.email,
         name: data.name,
         firstName: data.firstName,
-      });
-
-      if (!result.success || !result.data) {
-        toast.error(result.error ?? "Erreur lors de la création");
-        return;
-      }
-
-      // Assigner à la société
-      const assignResult = await assignUserToSociety({
-        userId: result.data.id,
         societyId,
         role: data.role as UserRole,
       });
 
-      if (assignResult.success) {
-        toast.success("Utilisateur créé — un email d'activation lui a été envoyé");
-        form.reset();
-        setOpen(false);
-        onDone();
-      } else {
-        toast.error(assignResult.error ?? "Erreur lors de l'assignation");
+      if (!result.success) {
+        toast.error(result.error ?? "Erreur lors de la création");
+        if (result.error?.includes("Renvoyer l'invitation")) onDone();
+        return;
       }
+      toast.success(
+        result.data?.alreadyActive
+          ? "Utilisateur existant ajouté à la société"
+          : "Utilisateur créé — un email d'activation lui a été envoyé"
+      );
+      form.reset();
+      setOpen(false);
+      onDone();
     });
   }
 
