@@ -70,8 +70,17 @@ export function annualStatementsToCsv(statements: AnnualStatements): string {
     rows.push([
       "Avertissement",
       account.code,
-      `${account.label} : compte auxiliaire sans compte collectif, présenté ${account.side === "ACTIF" ? "à l’actif" : "au passif"} selon son solde`,
-      formatCsvAmount(account.balance),
+      `${account.label} : compte auxiliaire sans compte collectif, solde ${account.side === "ACTIF" ? "débiteur présenté à l’actif" : "créditeur présenté au passif"}`,
+      // Valeur absolue : le sens est dans l'intitulé (relecture du 16/12/2026, m2).
+      formatCsvAmount(Math.abs(account.balance)),
+    ]);
+  }
+  for (const account of statements.balanceSheet.abnormalContraAccounts) {
+    rows.push([
+      "Avertissement",
+      account.code,
+      `${account.label} : amortissement ou dépréciation au solde débiteur (net supérieur au brut), à vérifier`,
+      formatCsvAmount(account.debitBalance),
     ]);
   }
   rows.push(

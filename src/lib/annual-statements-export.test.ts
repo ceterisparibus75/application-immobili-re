@@ -24,6 +24,7 @@ const statements: AnnualStatements = {
     balanced: false,
     gap: 834.49,
     unclassified: [],
+    abnormalContraAccounts: [],
   },
   incomeStatement: {
     charges: [{ accountId: "c1", code: "606000", label: "Charges", amount: 250 }],
@@ -67,14 +68,23 @@ describe("annualStatementsToCsv", () => {
         result: 0,
         balanced: true,
         gap: 0,
-        unclassified: [{ accountId: "x", code: "LOC001", label: "Client locataire", balance: 850, side: "ACTIF" }],
+        unclassified: [
+          { accountId: "x", code: "LOC001", label: "Client locataire", balance: 850, side: "ACTIF" },
+          { accountId: "y", code: "FOU-EDF", label: "EDF", balance: -120.5, side: "PASSIF" },
+        ],
+        abnormalContraAccounts: [{ accountId: "z", code: "281320", label: "Amortissements commerciaux", debitBalance: 40 }],
       },
     });
 
     expect(csv).toContain("Actif;213100;Immeuble;90000,00;100000,00;10000,00");
     expect(csv).toContain("Actif;TOTAL;Total actif;90850,00;100850,00;10000,00");
     expect(csv).not.toContain("Passif;281310");
-    expect(csv).toContain("Avertissement;LOC001;Client locataire : compte auxiliaire sans compte collectif, présenté à l’actif selon son solde;850,00");
+    expect(csv).toContain("Avertissement;LOC001;Client locataire : compte auxiliaire sans compte collectif, solde débiteur présenté à l’actif;850,00");
+    // m2 : valeur absolue, sens dans l'intitulé.
+    expect(csv).toContain("Avertissement;FOU-EDF;EDF : compte auxiliaire sans compte collectif, solde créditeur présenté au passif;120,50");
+    expect(csv).not.toContain("-120,50");
+    // m3 : correcteur au solde débiteur signalé.
+    expect(csv).toContain("Avertissement;281320;Amortissements commerciaux : amortissement ou dépréciation au solde débiteur (net supérieur au brut), à vérifier;40,00");
     expect(csv).toContain("Contrôle;EQUILIBRE;Actif et passif égaux au centime;0,00");
   });
 });

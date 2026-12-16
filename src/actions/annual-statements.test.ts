@@ -132,6 +132,41 @@ describe("getAnnualStatements — audit A389 à A392", () => {
     expect(data.balanceSheet.balanced).toBe(true);
   });
 
+  it("m1 : amortissement réparti au prorata du brut de plusieurs sous-comptes, total exact au centime", async () => {
+    const data = await run([
+      line("213100", 66666.67),
+      line("213110", 33333.33),
+      line("281310", -10000.01),
+      line("101000", -89999.99),
+    ]);
+
+    const [a, b] = data.balanceSheet.assets;
+    expect(a).toMatchObject({ code: "213100", gross: 66666.67, depreciationAccounts: ["281310"] });
+    expect(b).toMatchObject({ code: "213110", gross: 33333.33, depreciationAccounts: ["281310"] });
+    expect(Math.round(((a.depreciation ?? 0) + (b.depreciation ?? 0)) * 100)).toBe(1000001);
+    expect(a.depreciation).toBe(6666.67);
+    expect(b.depreciation).toBe(3333.34);
+    expect(data.balanceSheet).toMatchObject({
+      totalGrossAssets: 100000,
+      totalDepreciation: 10000.01,
+      totalAssets: 89999.99,
+      balanced: true,
+      abnormalContraAccounts: [],
+    });
+  });
+
+  it("m3 : correcteur au solde débiteur signalé", async () => {
+    const data = await run([line("213100", 1000), line("281310", 50), line("101000", -1050)]);
+
+    expect(data.balanceSheet.abnormalContraAccounts).toEqual([
+      expect.objectContaining({ code: "281310", debitBalance: 50 }),
+    ]);
+    expect(data.balanceSheet.assets).toEqual([
+      expect.objectContaining({ code: "213100", gross: 1000, depreciation: -50, amount: 1050 }),
+    ]);
+    expect(data.balanceSheet.balanced).toBe(true);
+  });
+
   it("A390 : compte auxiliaire importé conservé, signalé, et bilan équilibré", async () => {
     const data = await run([line("LOC001", 850), line("706100", -850)]);
 
