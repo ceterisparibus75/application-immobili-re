@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { FixedRateModeField } from "@/components/revisions/fixed-rate-mode-field";
 import { useRouter, useParams } from "next/navigation";
 import { updateLease } from "@/actions/lease";
 import { Button } from "@/components/ui/button";
@@ -182,6 +183,7 @@ type LeaseData = {
   baseIndexValue?: number | null;
   baseIndexQuarter?: string | null;
   fixedAnnualIndexationRate?: number | null;
+  fixedRateMode?: string | null;
   billingAnchorMonth?: number | null;
   billingAnchorDay?: number | null;
   revisionFrequency: number;
@@ -363,6 +365,10 @@ export default function ModifierBailPage() {
       baseIndexValue: numberOrNull(d.baseIndexValue ?? ""),
       baseIndexQuarter: d.baseIndexQuarter || null,
       fixedAnnualIndexationRate: numberOrNull(d.fixedAnnualIndexationRate ?? ""),
+      // Mode du taux fixe (A194) : envoyé seulement pour un bail à taux fixe.
+      ...(d.indexType === "POURCENTAGE_FIXE" && (d.fixedRateMode === "PAR_REVISION" || d.fixedRateMode === "PAR_AN")
+        ? { fixedRateMode: d.fixedRateMode as "PAR_REVISION" | "PAR_AN" }
+        : {}),
       billingAnchorMonth: numberOrNull(d.billingAnchorMonth ?? ""),
       billingAnchorDay: numberOrNull(d.billingAnchorDay ?? ""),
       revisionFrequency: numberOr(d.revisionFrequency ?? "", 12),
@@ -832,6 +838,7 @@ export default function ModifierBailPage() {
                   <p className="text-xs text-muted-foreground">
                     Pourcentage appliqué au loyer à chaque révision (ex : centrale photovoltaïque +2 %/an pendant 25 ans).
                   </p>
+                  <FixedRateModeField name="fixedRateMode" defaultValue={lease.fixedRateMode ?? "PAR_REVISION"} />
                 </div>
               ) : (
                 <>

@@ -205,6 +205,25 @@ describe("simulateur aligné sur le moteur de révision (A193 à A196)", () => {
     expect(r.steps[0].overdue).toBe(true);
   });
 
+  it("A194 — mode par bail « par année écoulée » : moteur et simulateur capitalisent tous deux (1 060,90 €)", () => {
+    const lease = fixedLease({ fixedRateMode: "PAR_AN" });
+    const proposal = computeRevisionProposal(lease, { now: NOW, indices: [], revisions: [] });
+    expect(proposal.newRentHT).toBe(1060.9);
+    expect(proposal.formula).toContain("^2");
+    const r = simulateRentIndexation(
+      input({
+        regime: proposal.regime,
+        indexType: "POURCENTAGE_FIXE",
+        fixedRateMode: "PAR_AN",
+        frequencyMonths: proposal.frequencyMonths,
+        ...simulationStartFromProposal(lease, proposal),
+        now: NOW,
+        years: 1,
+      }),
+    );
+    expect(r.steps[0].rentAfter).toBe(proposal.newRentHT);
+  });
+
   it("A196 — un bail résilié n'est pas révisable (motif LEASE_INACTIVE)", () => {
     expect(isLeaseRevisable("RESILIE")).toBe(false);
     expect(isLeaseRevisable("EN_COURS")).toBe(true);

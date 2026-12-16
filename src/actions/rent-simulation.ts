@@ -94,7 +94,7 @@ export async function getLeaseRentSimulation(
       tenantIsSme: Boolean(lease.tenantIsSme),
       territory: resolveCapTerritory(lease.lot?.building?.postalCode),
       annualVariationPct,
-      fixedRateMode: (lease as { fixedRateMode?: string | null }).fixedRateMode ?? null,
+      fixedRateMode: lease.fixedRateMode,
       years: parsed.data.years,
       now,
       frozen,
