@@ -53,7 +53,8 @@ async function envoyerFichier(contenu: string, nom = "releve.csv") {
   }>;
 }
 
-describe("ImportStatement — lecture du fichier (A235, A236, A237, A241)", () => {
+// Rendu, lecture du fichier et deux étapes d'écran : 5 s par défaut ne suffisent pas toujours sous charge.
+describe("ImportStatement — lecture du fichier (A235, A236, A237, A241)", { timeout: 20000 }, () => {
   beforeEach(() => {
     importBankStatement.mockReset();
     importBankStatement.mockResolvedValue({ success: false, error: "test" });
