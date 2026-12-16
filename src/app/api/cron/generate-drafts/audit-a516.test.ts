@@ -325,7 +325,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     expect(created()[0]!.draftNotificationPendingAt).toBeNull();
   });
 
-  it("A520 — échec partiel : marque remise, récapitulatif renvoyé à tous jusqu'à l'abandon (comportement en attente de décision)", async () => {
+  it("A520 — échec partiel : marque remise, récapitulatif renvoyé à tous jusqu'à l'abandon (décision du 16/12/2026, « Renvoyer à tous »)", async () => {
     leases = [lease({ billingTerm: "ECHU" })];
     issued(d(2026, 3, 1), d(2026, 3, 31));
     prismaMock.userSociety.findMany.mockResolvedValue([
@@ -339,7 +339,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     expect(created()[0]!.draftNotificationPendingAt).toBeInstanceOf(Date);
     for (let day = 21; day <= 26; day++) await run(2026, 4, day);
     const toOk = sendDraftsReadyEmail.mock.calls.filter((c) => (c[0] as { to: string }).to === "ok@example.org").length;
-    expect(toOk).toBe(7); // 20/04 puis 6 reprises : doublons pour le destinataire joint (point à trancher)
+    expect(toOk).toBe(7); // 20/04 puis 6 reprises : doublons acceptés pour le destinataire joint (décision du 16/12/2026)
   });
 
   it("A520 — abandon au bout de 7 jours d'échecs : signalé une fois, marque retirée, plus d'envoi", async () => {
