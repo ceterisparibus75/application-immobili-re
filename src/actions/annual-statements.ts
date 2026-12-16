@@ -36,6 +36,19 @@ export type AnnualStatementUnclassifiedAccount = {
   side: "ACTIF" | "PASSIF";
 };
 
+/**
+ * Compte correcteur d'actif (amortissement, dépréciation) au solde débiteur :
+ * dépréciation négative, net supérieur au brut — anomalie signalée (relecture
+ * du 16/12/2026, m3).
+ */
+export type AnnualStatementAbnormalContraAccount = {
+  accountId: string;
+  code: string;
+  label: string;
+  /** Solde débiteur, en valeur positive. */
+  debitBalance: number;
+};
+
 export type AnnualStatements = {
   fiscalYear: {
     id: string;
@@ -57,6 +70,8 @@ export type AnnualStatements = {
     gap: number;
     /** Comptes présentés au bilan selon le sens de leur solde faute de collectif ou de classe connue (A390). */
     unclassified: AnnualStatementUnclassifiedAccount[];
+    /** Correcteurs d'actif au solde débiteur (m3). */
+    abnormalContraAccounts: AnnualStatementAbnormalContraAccount[];
   };
   incomeStatement: {
     charges: AnnualStatementLine[];
@@ -147,6 +162,29 @@ function correctedPrefix(code: string): string | null {
   if (!/^\d{3,}$/.test(trimmed)) return null;
   const prefix = (trimmed[0] + trimmed.slice(2)).replace(/0+$/, "");
   return prefix.length >= 2 ? prefix : null;
+}
+
+/**
+ * Répartit un montant en centimes au prorata de bruts positifs (plus forts
+ * restes) : la somme des parts est exactement le montant. Null sans cible.
+ */
+function splitByGross(amount: number, grossValues: number[]): number[] | null {
+  const totalGross = grossValues.reduce((total, value) => total + value, 0);
+  if (grossValues.length === 0 || totalGross <= 0) return null;
+  const sign = amount < 0 ? -1 : 1;
+  const absolute = Math.abs(amount);
+  const raw = grossValues.map((value) => (absolute * value) / totalGross);
+  const shares = raw.map(Math.floor);
+  let remainder = absolute - shares.reduce((total, value) => total + value, 0);
+  const order = raw
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (const { index } of order) {
+    if (remainder <= 0) break;
+    shares[index] += 1;
+    remainder -= 1;
+  }
+  return shares.map((value) => sign * value);
 }
 
 export async function getAnnualStatements(
@@ -268,16 +306,31 @@ export async function getAnnualStatements(
       line.gross = line.amount;
       line.depreciation = 0;
     }
+    const abnormalContraAccounts: AnnualStatementAbnormalContraAccount[] = [];
     for (const contra of contraAssets) {
+      if (contra.amount < 0) {
+        abnormalContraAccounts.push({
+          accountId: contra.accountId,
+          code: contra.code,
+          label: contra.label,
+          debitBalance: fromCents(-contra.amount),
+        });
+      }
       const prefix = correctedPrefix(contra.code);
       const targets = prefix
-        ? assets.filter((line) => !isContraAsset(line.code) && line.code.trim().startsWith(prefix))
+        ? assets.filter(
+            (line) => !isContraAsset(line.code) && line.code.trim().startsWith(prefix) && (line.gross ?? 0) > 0
+          )
         : [];
-      if (targets.length === 1) {
-        const target = targets[0];
-        target.depreciation = (target.depreciation ?? 0) + contra.amount;
-        target.amount = (target.gross ?? 0) - target.depreciation;
-        target.depreciationAccounts = [...(target.depreciationAccounts ?? []), contra.code];
+      const shares = splitByGross(contra.amount, targets.map((line) => line.gross ?? 0));
+      if (shares) {
+        // Plusieurs sous-comptes (213100, 213110) : répartition au prorata du
+        // brut, au centime près, total exact (relecture du 16/12/2026, m1).
+        targets.forEach((target, index) => {
+          target.depreciation = (target.depreciation ?? 0) + shares[index];
+          target.amount = (target.gross ?? 0) - target.depreciation;
+          target.depreciationAccounts = [...(target.depreciationAccounts ?? []), contra.code];
+        });
       } else {
         assets.push({ ...contra, gross: 0, depreciation: contra.amount, amount: -contra.amount });
       }
@@ -323,6 +376,7 @@ export async function getAnnualStatements(
           balanced: totalAssets === totalLiabilities,
           gap: fromCents(totalAssets - totalLiabilities),
           unclassified,
+          abnormalContraAccounts,
         },
         incomeStatement: {
           charges: charges.map(toLine),

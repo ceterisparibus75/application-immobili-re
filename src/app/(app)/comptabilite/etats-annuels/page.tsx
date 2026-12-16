@@ -262,6 +262,27 @@ export default function AnnualStatementsPage() {
             </CardContent>
           </Card>
 
+          {data.balanceSheet.abnormalContraAccounts.length > 0 && (
+            <Card className="border-warning-border bg-warning-soft">
+              <CardContent className="flex items-start gap-3 py-3 text-sm">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                <div className="space-y-1">
+                  <p className="font-medium">Amortissement ou dépréciation au solde débiteur</p>
+                  <p className="text-muted-foreground">
+                    Ces comptes correcteurs devraient être créditeurs : la valeur nette dépasse la valeur brute. Vérifiez les écritures (reprise excessive, sens inversé).
+                  </p>
+                  <ul className="list-inside list-disc">
+                    {data.balanceSheet.abnormalContraAccounts.map((account) => (
+                      <li key={account.accountId}>
+                        <span className="font-mono">{account.code}</span> {account.label} : {formatCurrency(account.debitBalance)} au débit
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {data.balanceSheet.unclassified.length > 0 && (
             <Card className="border-warning-border bg-warning-soft">
               <CardContent className="flex items-start gap-3 py-3 text-sm">
