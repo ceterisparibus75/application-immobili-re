@@ -10,7 +10,8 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
-import { parseImportFile } from "@/lib/import-parser";
+import { ImportFileError, parseImportFile } from "@/lib/import-parser";
+import { cleanLotNumber, findLotWithSameNumber, lotNumberKey } from "@/lib/lot-number";
 import {
   importTenantRowSchema,
   importBuildingRowSchema,
@@ -25,6 +26,8 @@ import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 export type ParsedFileResult = {
   headers: string[];
   rows: Record<string, string>[];
+  /** Numéro de ligne d'origine de chaque enregistrement (en-tête = 1, lignes vides comptées) — A241. */
+  lineNumbers?: number[];
 };
 
 /**
@@ -61,9 +64,19 @@ export async function parseImportFileAction(
       return { success: false, error: "Le fichier est vide ou ne contient aucune ligne de donnees." };
     }
 
-    return { success: true, data: parsed };
+    // Seuls le texte et les numéros de ligne repartent vers l'écran (pas les valeurs typées).
+    return {
+      success: true,
+      data: {
+        headers: parsed.headers,
+        rows: parsed.rows,
+        ...(parsed.lineNumbers ? { lineNumbers: parsed.lineNumbers } : {}),
+      },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    // Fichier refusé à la lecture (intitulés en double…) : message destiné à l'utilisateur.
+    if (error instanceof ImportFileError) return { success: false, error: error.message };
     console.error("[parseImportFileAction]", error);
     return { success: false, error: "Erreur lors de la lecture du fichier" };
   }
@@ -302,9 +315,18 @@ function normalizeBulkImportRow(
 export async function importEntities(
   societyId: string,
   entityType: ImportEntityType,
-  data: Record<string, string>[]
+  data: Record<string, string>[],
+  lineNumbers?: number[]
 ): Promise<ActionResult<BulkImportResult>> {
   try {
+    // Numéro de ligne d'origine de chaque enregistrement (A241) : après une ligne vide, l'erreur
+    // de la ligne 4 n'est plus annoncée ligne 3. Numéros absents ou incohérents : en-tête = 1.
+    const validLineNumbers =
+      Array.isArray(lineNumbers) &&
+      lineNumbers.length === data.length &&
+      lineNumbers.every((n, k) => Number.isInteger(n) && n >= 2 && (k === 0 || n > lineNumbers[k - 1]));
+    const rowNumber = (i: number) => (validLineNumbers ? lineNumbers![i] : i + 2);
+
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
     const subCheck = await checkSubscriptionActive(societyId);
@@ -324,7 +346,7 @@ export async function importEntities(
         const parsed = importTenantRowSchema.safeParse(row);
         if (!parsed.success) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: parsed.error.errors.map((e) => e.message).join(", "),
           });
           continue;
@@ -333,7 +355,7 @@ export async function importEntities(
         const emailKey = parsed.data.email.trim().toLowerCase();
         if (seenTenantEmails.has(emailKey)) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: "Email dupliqué dans le fichier",
           });
           continue;
@@ -350,7 +372,7 @@ export async function importEntities(
         });
         if (existingTenant) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: "Un locataire existe déjà avec cet email",
           });
           continue;
@@ -398,7 +420,7 @@ export async function importEntities(
           imported++;
         } catch (err) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: err instanceof Error ? err.message : "Erreur d'insertion",
           });
         }
@@ -411,7 +433,7 @@ export async function importEntities(
         const parsed = importBuildingRowSchema.safeParse(row);
         if (!parsed.success) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: parsed.error.errors.map((e) => e.message).join(", "),
           });
           continue;
@@ -420,7 +442,7 @@ export async function importEntities(
         const buildingKey = `${parsed.data.name.trim().toLowerCase()}::${parsed.data.postalCode}`;
         if (seenBuildings.has(buildingKey)) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: "Immeuble dupliqué dans le fichier",
           });
           continue;
@@ -437,7 +459,7 @@ export async function importEntities(
         });
         if (existingBuilding) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: "Un immeuble existe déjà avec ce nom et ce code postal",
           });
           continue;
@@ -457,7 +479,7 @@ export async function importEntities(
           imported++;
         } catch (err) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: err instanceof Error ? err.message : "Erreur d'insertion",
           });
         }
@@ -478,7 +500,7 @@ export async function importEntities(
         const parsed = importLotRowSchema.safeParse(row);
         if (!parsed.success) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: parsed.error.errors.map((e) => e.message).join(", "),
           });
           continue;
@@ -495,62 +517,65 @@ export async function importEntities(
         } else {
           const resolved = await resolveBuildingByName(societyId, parsed.data);
           if ("error" in resolved) {
-            errors.push({ row: i + 2, message: resolved.error });
+            errors.push({ row: rowNumber(i), message: resolved.error });
             continue;
           }
           building = resolved;
         }
         if (!building) {
-          errors.push({ row: i + 2, message: "Immeuble introuvable dans cette societe" });
+          errors.push({ row: rowNumber(i), message: "Immeuble introuvable dans cette societe" });
           continue;
         }
 
-        const lotKey = `${building.id}::${parsed.data.reference.trim().toLowerCase()}`;
+        // Casse et espaces ignorés, dans le fichier comme en base (A240) : « a1 », « A1 » et
+        // « A 1 » sont le même lot.
+        const lotNumber = cleanLotNumber(parsed.data.reference);
+        const lotKey = `${building.id}::${lotNumberKey(lotNumber)}`;
         if (seenLots.has(lotKey)) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: "Numéro de lot dupliqué dans le fichier pour cet immeuble",
           });
           continue;
         }
         seenLots.add(lotKey);
 
-        const existingLot = await prisma.lot.findFirst({
-          where: { buildingId: building.id, number: parsed.data.reference },
-          select: { id: true },
-        });
+        const existingLot = await findLotWithSameNumber(building.id, lotNumber);
         if (existingLot) {
           errors.push({
-            row: i + 2,
-            message: `Le lot "${parsed.data.reference}" existe déjà dans cet immeuble`,
+            row: rowNumber(i),
+            message:
+              existingLot.number === lotNumber
+                ? `Le lot "${lotNumber}" existe déjà dans cet immeuble`
+                : `Le lot "${lotNumber}" existe déjà dans cet immeuble sous le numéro "${existingLot.number}" (casse et espaces ignorés)`,
           });
           continue;
         }
 
         if (limitRows.length > 0) {
-          limitRows.push(i + 2);
-          errors.push({ row: i + 2, message: `${limitLabel} : lot non importé. Passez au plan supérieur.` });
+          limitRows.push(rowNumber(i));
+          errors.push({ row: rowNumber(i), message: `${limitLabel} : lot non importé. Passez au plan supérieur.` });
           continue;
         }
 
         try {
           const outcome = await createLotUnderPlanLimit(societyId, quota.limited ? quota.maxLots : null, {
             buildingId: building.id,
-            number: parsed.data.reference,
+            number: lotNumber,
             lotType: parsed.data.type,
             area: parsed.data.surface,
             floor: parsed.data.etage || null,
             status: "VACANT",
           });
           if (outcome === "limit") {
-            limitRows.push(i + 2);
-            errors.push({ row: i + 2, message: `${limitLabel} : lot non importé. Passez au plan supérieur.` });
+            limitRows.push(rowNumber(i));
+            errors.push({ row: rowNumber(i), message: `${limitLabel} : lot non importé. Passez au plan supérieur.` });
             continue;
           }
           imported++;
         } catch (err) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: err instanceof Error ? err.message : "Erreur d'insertion",
           });
         }
@@ -567,7 +592,7 @@ export async function importEntities(
         const parsed = importContactRowSchema.safeParse(row);
         if (!parsed.success) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: parsed.error.errors.map((e) => e.message).join(", "),
           });
           continue;
@@ -580,7 +605,7 @@ export async function importEntities(
           const emailKey = email.toLowerCase();
           if (seenContactEmails.has(emailKey)) {
             errors.push({
-              row: i + 2,
+              row: rowNumber(i),
               message: "Email dupliqué dans le fichier",
             });
             continue;
@@ -597,7 +622,7 @@ export async function importEntities(
           });
           if (existingContact) {
             errors.push({
-              row: i + 2,
+              row: rowNumber(i),
               message: "Un contact existe déjà avec cet email",
             });
             continue;
@@ -607,7 +632,7 @@ export async function importEntities(
           const contactKey = `${parsed.data.contactType}::${contactName.toLowerCase()}::${company.toLowerCase()}`;
           if (seenContactNames.has(contactKey)) {
             errors.push({
-              row: i + 2,
+              row: rowNumber(i),
               message: "Contact dupliqué dans le fichier",
             });
             continue;
@@ -626,7 +651,7 @@ export async function importEntities(
           });
           if (existingContact) {
             errors.push({
-              row: i + 2,
+              row: rowNumber(i),
               message: "Un contact existe déjà avec ce nom",
             });
             continue;
@@ -653,7 +678,7 @@ export async function importEntities(
           imported++;
         } catch (err) {
           errors.push({
-            row: i + 2,
+            row: rowNumber(i),
             message: err instanceof Error ? err.message : "Erreur d'insertion",
           });
         }

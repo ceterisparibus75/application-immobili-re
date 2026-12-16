@@ -16,7 +16,12 @@ import {
   type ImportRow,
   type ImportBankStatementResult,
 } from "@/actions/bank";
-import { parseStatementDate } from "@/lib/bank-statement-import";
+import {
+  buildStatementRows,
+  classifyStatementRows,
+  type StatementCellValue,
+  type StatementColumnMapping,
+} from "@/lib/bank-statement-import";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -27,21 +32,17 @@ type Step = "upload" | "analyzing" | "mapping" | "preview" | "result";
 type ParsedFile = {
   headers: string[];
   rows: Record<string, string>[];
+  /** Valeurs typées (dates Excel, nombres), alignées sur `rows`. */
+  cellValues?: Record<string, StatementCellValue>[];
   /** Numéro de ligne d'origine de chaque enregistrement (en-tête = ligne 1). */
   lineNumbers?: number[];
+  /** Lignes vides intermédiaires, comptées comme « ignorées » (A237). */
+  emptyLines?: number[];
   filename: string;
 };
 
-type ColumnMapping = {
-  date: string;
-  amount: string;
-  label: string;
-  reference: string;
-  // Pour le cas où débit/crédit sont dans 2 colonnes séparées
-  debit: string;
-  credit: string;
-  amountMode: "single" | "split";
-};
+// Débit / crédit éventuellement dans 2 colonnes séparées (amountMode "split").
+type ColumnMapping = StatementColumnMapping;
 
 // ── Composant principal ──────────────────────────────────────────────────────
 
@@ -110,17 +111,27 @@ export default function ImportStatement({
     const base64 = Buffer.from(buffer).toString("base64");
 
     const { parseImportFile } = await import("@/lib/import-parser");
-    const result = await parseImportFile(
-      Buffer.from(base64, "base64"),
-      f.name
-    );
+    let result: Awaited<ReturnType<typeof parseImportFile>>;
+    try {
+      result = await parseImportFile(Buffer.from(base64, "base64"), f.name);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Fichier illisible");
+      return;
+    }
 
     if (result.headers.length === 0) {
       toast.error("Fichier vide ou format non reconnu");
       return;
     }
 
-    setFile({ headers: result.headers, rows: result.rows, lineNumbers: result.lineNumbers, filename: f.name });
+    setFile({
+      headers: result.headers,
+      rows: result.rows,
+      cellValues: result.cellValues,
+      lineNumbers: result.lineNumbers,
+      emptyLines: result.emptyLines,
+      filename: f.name,
+    });
 
     // Auto-détecter les colonnes par nom
     const lower = result.headers.map((h) => h.toLowerCase().trim());
@@ -182,39 +193,13 @@ export default function ImportStatement({
       return;
     }
 
-    const rows: ImportRow[] = [];
-    for (const [index, row] of file.rows.entries()) {
-      const dateVal = row[mapping.date] ?? "";
-      const labelVal = row[mapping.label] ?? "";
-      const refVal = row[mapping.reference] ?? "";
-
-      let amount: number;
-      if (mapping.amountMode === "single") {
-        amount = parseAmount(row[mapping.amount] ?? "");
-      } else {
-        const debitVal = parseAmount(row[mapping.debit] ?? "");
-        const creditVal = parseAmount(row[mapping.credit] ?? "");
-        // Débit = sortie (négatif), Crédit = entrée (positif)
-        if (debitVal !== 0) {
-          amount = -Math.abs(debitVal);
-        } else {
-          amount = Math.abs(creditVal);
-        }
-      }
-
-      if (!dateVal || !labelVal || amount === 0) continue;
-
-      rows.push({
-        transactionDate: dateVal,
-        amount,
-        label: labelVal,
-        reference: refVal || undefined,
-        line: file.lineNumbers?.[index] ?? index + 2,
-      });
-    }
+    // Aucune ligne retirée ici (A237) : chaque ligne du fichier est envoyée et reçoit un sort
+    // (importée, rejetée avec son motif, ignorée ou doublon) ; montants et dates lus par les
+    // règles communes (A235, A236), numéros de ligne d'origine conservés (A241).
+    const rows: ImportRow[] = buildStatementRows(file, mapping);
 
     if (rows.length === 0) {
-      toast.error("Aucune ligne valide trouvée avec ce mapping");
+      toast.error("Aucune ligne dans ce fichier");
       return;
     }
 
@@ -459,10 +444,15 @@ export default function ImportStatement({
   }
 
   if (step === "preview") {
-    const totalCredit = parsedRows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0);
-    // Dates inexistantes (31/02…) ou illisibles : signalées avant l'import, rejetées par le serveur.
-    const invalidDateRows = parsedRows.filter((r) => parseStatementDate(r.transactionDate) === null);
-    const totalDebit = parsedRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
+    // Classement local (sans les opérations déjà en base) : lignes rejetées et ignorées
+    // signalées avant l'import, avec leur motif ; le serveur refait le même classement.
+    const localDecisions = classifyStatementRows(parsedRows, []);
+    const candidates = localDecisions.filter((d) => d.kind === "new" || d.kind === "duplicate");
+    const invalidRows = localDecisions.filter((d) => d.kind === "invalid");
+    const ignoredRows = localDecisions.filter((d) => d.kind === "ignored");
+    const candidateRows = candidates.map((d) => parsedRows[d.index]);
+    const totalCredit = candidateRows.reduce((s, r) => s + (r.amount !== null && r.amount > 0 ? r.amount : 0), 0);
+    const totalDebit = candidateRows.reduce((s, r) => s + (r.amount !== null && r.amount < 0 ? r.amount : 0), 0);
 
     return (
       <Card className="border-0 shadow-brand bg-card rounded-xl">
@@ -480,7 +470,7 @@ export default function ImportStatement({
                     {file.filename} —{" "}
                   </span>
                 )}
-                {parsedRows.length} transaction{parsedRows.length > 1 ? "s" : ""} — les doublons exacts seront ignorés, les opérations proches d’une opération existante seront importées et signalées
+                {parsedRows.length} ligne{parsedRows.length > 1 ? "s" : ""} lue{parsedRows.length > 1 ? "s" : ""} — les doublons exacts seront écartés, les opérations proches d’une opération existante seront importées et signalées
                 {isPdf && (
                   <span className="ml-1 text-[var(--color-brand-blue)]">· extrait par IA</span>
                 )}
@@ -495,8 +485,8 @@ export default function ImportStatement({
           {/* Résumé */}
           <div className="grid grid-cols-3 gap-3">
             <div className="bg-muted/80 rounded-lg p-3 text-center">
-              <p className="text-xs text-muted-foreground">Lignes</p>
-              <p className="text-lg font-bold text-[var(--color-brand-deep)]">{parsedRows.length}</p>
+              <p className="text-xs text-muted-foreground">À importer</p>
+              <p className="text-lg font-bold text-[var(--color-brand-deep)]">{candidateRows.length}</p>
             </div>
             <div className="bg-success-soft/50 rounded-lg p-3 text-center">
               <p className="text-xs text-muted-foreground">Entrées</p>
@@ -512,15 +502,31 @@ export default function ImportStatement({
             </div>
           </div>
 
-          {invalidDateRows.length > 0 && (
+          {invalidRows.length > 0 && (
             <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft/50 p-3 text-xs text-foreground">
               <p className="flex items-center gap-1.5 font-medium">
                 <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-                {invalidDateRows.length} ligne{invalidDateRows.length > 1 ? "s" : ""} avec une date invalide ne {invalidDateRows.length > 1 ? "seront" : "sera"} pas importée{invalidDateRows.length > 1 ? "s" : ""}
+                {invalidRows.length} ligne{invalidRows.length > 1 ? "s" : ""} rejetée{invalidRows.length > 1 ? "s" : ""} : {invalidRows.length > 1 ? "elles ne seront" : "elle ne sera"} pas importée{invalidRows.length > 1 ? "s" : ""}
               </p>
               <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
-                {invalidDateRows.slice(0, 10).map((r, i) => (
-                  <li key={i}>Ligne {r.line ?? "?"} : « {r.transactionDate} »</li>
+                {invalidRows.slice(0, 10).map((d) => (
+                  <li key={d.index}>{d.kind === "invalid" ? d.reason : ""}</li>
+                ))}
+              </ul>
+              {invalidRows.length > 10 && (
+                <p className="mt-1 text-muted-foreground">… et {invalidRows.length - 10} autre{invalidRows.length - 10 > 1 ? "s" : ""}</p>
+              )}
+            </div>
+          )}
+
+          {ignoredRows.length > 0 && (
+            <div className="rounded-lg border border-border/60 bg-muted/60 p-3 text-xs text-foreground">
+              <p className="font-medium">
+                {ignoredRows.length} ligne{ignoredRows.length > 1 ? "s" : ""} ignorée{ignoredRows.length > 1 ? "s" : ""} (vide{ignoredRows.length > 1 ? "s" : ""} ou de total)
+              </p>
+              <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
+                {ignoredRows.slice(0, 5).map((d) => (
+                  <li key={d.index}>{d.kind === "ignored" ? d.reason : ""}</li>
                 ))}
               </ul>
             </div>
@@ -528,8 +534,9 @@ export default function ImportStatement({
 
           {/* Liste */}
           <div className="max-h-64 overflow-y-auto divide-y divide-border/30 rounded-lg border border-border/40">
-            {parsedRows.slice(0, 50).map((row, i) => {
-              const isCredit = row.amount >= 0;
+            {candidateRows.slice(0, 50).map((row, i) => {
+              const amount = row.amount ?? 0;
+              const isCredit = amount >= 0;
               return (
                 <div key={i} className="flex items-center gap-2 px-3 py-2 text-xs">
                   <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${
@@ -545,14 +552,14 @@ export default function ImportStatement({
                   <span className={`font-mono font-semibold shrink-0 ${
                     isCredit ? "text-success" : "text-danger"
                   }`}>
-                    {isCredit ? "+" : ""}{row.amount.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                    {isCredit ? "+" : ""}{amount.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
                   </span>
                 </div>
               );
             })}
-            {parsedRows.length > 50 && (
+            {candidateRows.length > 50 && (
               <div className="px-3 py-2 text-xs text-muted-foreground text-center">
-                … et {parsedRows.length - 50} autres lignes
+                … et {candidateRows.length - 50} autres lignes
               </div>
             )}
           </div>
@@ -563,7 +570,7 @@ export default function ImportStatement({
             </Button>
             <Button
               onClick={handleImport}
-              disabled={importing}
+              disabled={importing || candidateRows.length === 0}
               className="flex-1 rounded-lg gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white"
             >
               {importing ? (
@@ -574,7 +581,7 @@ export default function ImportStatement({
               ) : (
                 <>
                   <Upload className="h-3.5 w-3.5" />
-                  Importer {parsedRows.length} transaction{parsedRows.length > 1 ? "s" : ""}
+                  Importer {candidateRows.length} transaction{candidateRows.length > 1 ? "s" : ""}
                 </>
               )}
             </Button>
@@ -591,6 +598,9 @@ export default function ImportStatement({
           <CheckCircle2 className="h-10 w-10 mx-auto text-success" />
           <div>
             <p className="text-lg font-semibold text-[var(--color-brand-deep)]">Import terminé</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {result.totalRows} ligne{result.totalRows > 1 ? "s" : ""} dans le fichier : {result.imported} importée{result.imported > 1 ? "s" : ""}, {result.skipped} rejetée{result.skipped > 1 ? "s" : ""}, {result.ignored} ignorée{result.ignored > 1 ? "s" : ""}, {result.duplicates} doublon{result.duplicates > 1 ? "s" : ""}
+            </p>
             <div className="flex justify-center gap-6 mt-3 text-sm">
               <div>
                 <p className="text-2xl font-bold text-success">{result.imported}</p>
@@ -600,12 +610,14 @@ export default function ImportStatement({
                 <p className="text-2xl font-bold text-warning">{result.duplicates}</p>
                 <p className="text-xs text-muted-foreground">doublon{result.duplicates > 1 ? "s" : ""} écarté{result.duplicates > 1 ? "s" : ""}</p>
               </div>
-              {result.skipped > 0 && (
-                <div>
-                  <p className="text-2xl font-bold text-muted-foreground">{result.skipped}</p>
-                  <p className="text-xs text-muted-foreground">ligne{result.skipped > 1 ? "s" : ""} invalide{result.skipped > 1 ? "s" : ""}</p>
-                </div>
-              )}
+              <div>
+                <p className="text-2xl font-bold text-danger">{result.skipped}</p>
+                <p className="text-xs text-muted-foreground">rejetée{result.skipped > 1 ? "s" : ""}</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold text-muted-foreground">{result.ignored}</p>
+                <p className="text-xs text-muted-foreground">ignorée{result.ignored > 1 ? "s" : ""}</p>
+              </div>
             </div>
             {result.duplicates > 0 && (
               <p className="text-xs text-muted-foreground mt-3 flex items-center justify-center gap-1">
@@ -648,6 +660,19 @@ export default function ImportStatement({
               )}
             </div>
           )}
+          {result.ignoredRows.length > 0 && (
+            <div className="mx-auto max-w-xl rounded-lg border border-border/60 bg-muted/60 p-3 text-left text-xs text-foreground">
+              <p className="font-medium">Lignes ignorées</p>
+              <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
+                {result.ignoredRows.slice(0, 20).map((r) => (
+                  <li key={r.line}>{r.reason}</li>
+                ))}
+              </ul>
+              {result.ignored > 20 && (
+                <p className="mt-1 text-muted-foreground">… et {result.ignored - 20} autre{result.ignored - 20 > 1 ? "s" : ""}</p>
+              )}
+            </div>
+          )}
           <Button onClick={handleReset} variant="outline" className="rounded-lg">
             Nouvel import
           </Button>
@@ -657,33 +682,4 @@ export default function ImportStatement({
   }
 
   return null;
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-/** Parse un montant français : "1 234,56" → 1234.56, "-1.234,56" → -1234.56 */
-function parseAmount(raw: string): number {
-  if (!raw?.trim()) return 0;
-  let s = raw.trim();
-  // Enlever les espaces (séparateur milliers FR)
-  s = s.replace(/\s/g, "");
-  // Détecter le format FR (virgule décimale, point séparateur milliers)
-  // vs format EN (point décimal, virgule séparateur milliers)
-  if (s.includes(",") && s.includes(".")) {
-    // "1.234,56" → FR ou "1,234.56" → EN
-    const lastComma = s.lastIndexOf(",");
-    const lastDot = s.lastIndexOf(".");
-    if (lastComma > lastDot) {
-      // FR : "1.234,56" → enlever les points, virgule → point
-      s = s.replace(/\./g, "").replace(",", ".");
-    } else {
-      // EN : "1,234.56" → enlever les virgules
-      s = s.replace(/,/g, "");
-    }
-  } else if (s.includes(",")) {
-    // Virgule seule → décimale FR
-    s = s.replace(",", ".");
-  }
-  const n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
 }

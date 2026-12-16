@@ -28,6 +28,7 @@
 
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { cleanLotNumber, findLotWithSameNumber } from "@/lib/lot-number";
 import { addUtcMonthsClamped } from "@/lib/date-months";
 import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
 import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
@@ -305,12 +306,14 @@ export async function createLeaseInTransaction(
       const count = await tx.lot.count({ where: { building: { societyId } } });
       if (count >= prepared.maxLots) throw new LeaseCreationError(lotLimitMessage(prepared.maxLots, prepared.planName));
     }
-    const duplicate = await tx.lot.findFirst({ where: { buildingId, number: l.number }, select: { id: true } });
-    if (duplicate) throw new LeaseCreationError(`Le lot "${l.number}" existe déjà dans cet immeuble`);
+    // A240 : casse et espaces ignorés (« a1 », « A1 » et « A 1 » sont un seul lot).
+    const lotNumber = cleanLotNumber(l.number);
+    const duplicate = await findLotWithSameNumber(buildingId, lotNumber, { db: tx });
+    if (duplicate) throw new LeaseCreationError(`Le lot "${lotNumber}" existe déjà dans cet immeuble`);
     const lot = await tx.lot.create({
       data: {
         buildingId,
-        number: l.number,
+        number: lotNumber,
         lotType: l.lotType,
         area: l.area,
         floor: l.floor ?? null,
@@ -320,7 +323,7 @@ export async function createLeaseInTransaction(
         status: "VACANT",
       },
     });
-    primaryLot = { id: lot.id, buildingId, number: l.number };
+    primaryLot = { id: lot.id, buildingId, number: lotNumber };
     createdLot = true;
   } else {
     const primaryId = request.primaryLot.existingId;

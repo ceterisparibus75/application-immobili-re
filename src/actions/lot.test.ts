@@ -107,7 +107,7 @@ describe("createLot", () => {
   it("retourne une erreur si numéro de lot dupliqué dans le même immeuble", async () => {
     mockAuthSession()
     prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_CUID } as never)
-    prismaMock.lot.findFirst.mockResolvedValue(buildLot() as never)
+    prismaMock.lot.findMany.mockResolvedValue([buildLot()] as never)
     const result = await createLot("society-1", validInput)
     expect(result.success).toBe(false)
     expect(result.error).toContain("existe déjà")
