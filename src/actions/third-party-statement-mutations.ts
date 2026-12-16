@@ -29,6 +29,7 @@ import type {
   VerificationResult,
 } from "@/actions/third-party-statement-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 export async function createStatement(
   societyId: string,
@@ -686,6 +687,7 @@ export async function reconcileWithStatement(
       return { success: false, error: "Aucun bail à ventiler pour ce décompte" };
     }
 
+    const statementOutcome = { paymentIds: [] as string[], paidInvoiceIds: [] as string[] };
     await prisma.$transaction(async (tx) => {
       // Pour chaque bail, trouver la facture d'appel de loyer non payée et créer un paiement
       for (const info of paymentInfos) {
@@ -729,6 +731,8 @@ export async function reconcileWithStatement(
             where: { id: invoice.id },
             data: { status: newStatus },
           });
+          statementOutcome.paymentIds.push(payment.id);
+          if (becamePaid(invoice.status, newStatus)) statementOutcome.paidInvoiceIds.push(invoice.id);
 
           // Créer le rapprochement bancaire
           await tx.bankReconciliation.create({
@@ -775,6 +779,9 @@ export async function reconcileWithStatement(
         totalAmount: Math.abs(transaction.amount),
       },
     });
+
+    // Webhooks (API publique) : après la transaction réussie.
+    await emitPaymentOutcome(societyId, statementOutcome);
 
     revalidatePath("/banque");
     revalidatePath("/releves-gestion");

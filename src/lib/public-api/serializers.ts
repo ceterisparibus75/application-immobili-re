@@ -215,15 +215,71 @@ export function serializeInvoice(i: InvoiceRow) {
   };
 }
 
+/**
+ * Règlement (événement `payment.received`). Ni la référence bancaire ni la
+ * note interne ne sortent ; la facture réglée est jointe au format `Invoice`.
+ */
+export const paymentSelect = {
+  id: true,
+  invoiceId: true,
+  amount: true,
+  paidAt: true,
+  method: true,
+  createdAt: true,
+  invoice: { select: invoiceSelect },
+} as const;
+
+export type PaymentRow = {
+  id: string;
+  invoiceId: string;
+  amount: number;
+  paidAt: Date;
+  method: string | null;
+  createdAt: Date;
+  invoice: InvoiceRow;
+};
+
+export function serializePayment(p: PaymentRow) {
+  return {
+    id: p.id,
+    invoiceId: p.invoiceId,
+    tenantId: p.invoice.tenantId,
+    amount: p.amount,
+    paidAt: p.paidAt.toISOString(),
+    method: p.method,
+    createdAt: p.createdAt.toISOString(),
+    invoice: serializeInvoice(p.invoice),
+  };
+}
+
+/** Bail résilié (événement `lease.terminated`) : format `Lease` plus la date de sortie. */
+export const terminatedLeaseSelect = { ...leaseSelect, exitDate: true } as const;
+
+export type TerminatedLeaseRow = LeaseRow & { exitDate: Date | null };
+
+export function serializeTerminatedLease(l: TerminatedLeaseRow) {
+  return { ...serializeLease(l), exitDate: l.exitDate?.toISOString() ?? null };
+}
+
 export const webhookSelect = {
   id: true,
   url: true,
   events: true,
   isActive: true,
+  disabledAt: true,
+  disabledReason: true,
   createdAt: true,
 } as const;
 
-export type WebhookRow = { id: string; url: string; events: string[]; isActive: boolean; createdAt: Date };
+export type WebhookRow = {
+  id: string;
+  url: string;
+  events: string[];
+  isActive: boolean;
+  disabledAt?: Date | null;
+  disabledReason?: string | null;
+  createdAt: Date;
+};
 
 /** Le secret de signature n'est JAMAIS relu : il n'apparaît que dans la réponse de création. */
 export function serializeWebhook(w: WebhookRow) {
@@ -232,6 +288,8 @@ export function serializeWebhook(w: WebhookRow) {
     url: w.url,
     events: w.events,
     isActive: w.isActive,
+    disabledAt: w.disabledAt?.toISOString() ?? null,
+    disabledReason: w.disabledReason ?? null,
     createdAt: w.createdAt.toISOString(),
   };
 }

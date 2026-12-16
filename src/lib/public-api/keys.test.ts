@@ -3,9 +3,11 @@ import { createHash } from "crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./access-cache", () => ({ invalidateApiAccessCache: vi.fn().mockResolvedValue(undefined) }));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { createAuditLog } from "@/lib/audit";
+import { invalidateApiAccessCache } from "./access-cache";
 import { apiKeyMatchesHash, generateApiKey, hashApiKey, parseApiKeyPrefix, readBearerKey } from "./keys";
 import {
   createApiKeyForSociety,
@@ -60,6 +62,7 @@ describe("clés API — génération et vérification", () => {
 describe("gestion des clés — la clé n'est jamais stockée en clair", () => {
   beforeEach(() => {
     vi.mocked(createAuditLog).mockClear();
+    vi.mocked(invalidateApiAccessCache).mockClear();
     prismaMock.apiKey.count.mockResolvedValue(0 as never);
     prismaMock.apiKey.create.mockImplementation((async (args: { data: { prefix: string } }) => ({ id: "k-1", prefix: args.data.prefix })) as never);
   });
@@ -75,11 +78,20 @@ describe("gestion des clés — la clé n'est jamais stockée en clair", () => {
       prefix: result.prefix,
       keyHash: hashApiKey(result.key),
       createdById: "user-1",
+      readOnly: false,
     });
     const secretPart = result.key.slice(result.prefix.length + 1);
     expect(JSON.stringify(written)).not.toContain(secretPart);
     expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "CREATE", entity: "ApiKey", entityId: "k-1", societyId: "soc-1" }));
     expect(JSON.stringify(vi.mocked(createAuditLog).mock.calls)).not.toContain(secretPart);
+  });
+
+  it("clé en lecture seule : drapeau écrit et journalisé", async () => {
+    const result = await createApiKeyForSociety("soc-1", "Tableau de bord", "user-1", { readOnly: true });
+    expect(result.ok).toBe(true);
+    const written = vi.mocked(prismaMock.apiKey.create).mock.calls[0][0] as unknown as { data: Record<string, unknown> };
+    expect(written.data.readOnly).toBe(true);
+    expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ readOnly: true }) }));
   });
 
   it("nom vide ou trop long : refusé", async () => {
@@ -116,6 +128,8 @@ describe("gestion des clés — la clé n'est jamais stockée en clair", () => {
       data: { revokedAt: expect.any(Date), revokedById: "user-1" },
     });
     expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ entity: "ApiKey", entityId: "k-1", details: expect.objectContaining({ revoked: true }) }));
+    // Cache du contrôle d'offre de la société invalidé.
+    expect(invalidateApiAccessCache).toHaveBeenCalledWith("soc-1");
   });
 
   it("révocation d'une clé d'une autre société (ou déjà révoquée) : refusée, rien n'est écrit", async () => {
@@ -123,5 +137,6 @@ describe("gestion des clés — la clé n'est jamais stockée en clair", () => {
     expect(await revokeApiKeyForSociety("soc-1", "k-autre", "user-1")).toBe(false);
     expect(prismaMock.apiKey.updateMany).not.toHaveBeenCalled();
     expect(createAuditLog).not.toHaveBeenCalled();
+    expect(invalidateApiAccessCache).not.toHaveBeenCalled();
   });
 });

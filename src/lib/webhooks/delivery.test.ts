@@ -8,12 +8,17 @@ vi.mock("@/lib/after-response", () => ({
   runAfterResponse: (_label: string, task: () => Promise<unknown>) => afterMock.tasks.push(task),
 }));
 
+const notifyMock = vi.hoisted(() => ({ notifyWebhookDisabled: vi.fn(async () => undefined) }));
+vi.mock("./notify", () => notifyMock);
+
 import { prismaMock } from "@/test/mocks/prisma";
 import { encrypt } from "@/lib/encryption";
 import {
   deliverWebhook,
   emitWebhookEvent,
+  emitWebhookEvents,
   postWebhook,
+  recordWebhookFailure,
   MAX_ATTEMPTS,
   nextRetryDelayMs,
   processDueWebhookDeliveries,
@@ -21,6 +26,7 @@ import {
   signWebhookPayload,
   type WebhookPoster,
 } from "./delivery";
+import { WEBHOOK_DISABLE_THRESHOLD } from "./events";
 
 const SECRET = "whsec_test";
 
@@ -31,7 +37,7 @@ function delivery(overrides: Record<string, unknown> = {}) {
     payload: { id: "evt_1", type: "building.created", createdAt: "2026-12-17T00:00:00.000Z", data: { id: "b-1" } },
     attempts: 0,
     societyId: "soc-a",
-    webhook: { id: "wh-1", societyId: "soc-a", url: "https://hooks.exemple.fr/x", isActive: true, secretEncrypted: encrypt(SECRET) },
+    webhook: { id: "wh-1", societyId: "soc-a", url: "https://hooks.exemple.fr/x", isActive: true, secretEncrypted: encrypt(SECRET), consecutiveFailures: 0 },
     ...overrides,
   };
 }
@@ -41,6 +47,10 @@ beforeEach(() => {
   prismaMock.webhookDelivery.updateMany.mockResolvedValue({ count: 1 } as never);
   prismaMock.webhookDelivery.findUnique.mockResolvedValue(delivery() as never);
   prismaMock.webhookDelivery.update.mockResolvedValue({} as never);
+  prismaMock.webhook.update.mockResolvedValue({ consecutiveFailures: 1, isActive: true } as never);
+  prismaMock.webhook.updateMany.mockResolvedValue({ count: 1 } as never);
+  prismaMock.webhookDelivery.updateMany.mockResolvedValue({ count: 1 } as never);
+  notifyMock.notifyWebhookDisabled.mockClear();
 });
 
 describe("signature", () => {
@@ -132,7 +142,7 @@ describe("emitWebhookEvent", () => {
     prismaMock.webhookDelivery.createManyAndReturn.mockResolvedValue([{ id: "del-1" }, { id: "del-2" }] as never);
     await emitWebhookEvent("soc-a", "building.created", () => ({ id: "b-1" }));
     expect(prismaMock.webhook.findMany).toHaveBeenCalledWith({
-      where: { societyId: "soc-a", isActive: true, events: { has: "building.created" } },
+      where: { societyId: "soc-a", isActive: true, events: { has: "building.created" }, society: { isDemo: false } },
       select: { id: true },
     });
     const args = vi.mocked(prismaMock.webhookDelivery.createManyAndReturn).mock.calls[0][0] as unknown as { data: Array<Record<string, unknown>> };
@@ -166,6 +176,93 @@ describe("emitWebhookEvent", () => {
   it("une erreur ne remonte jamais à l'action métier", async () => {
     prismaMock.webhook.findMany.mockRejectedValue(new Error("base indisponible"));
     await expect(emitWebhookEvent("soc-a", "lease.created", () => ({ id: "l-1" }))).resolves.toBeUndefined();
+  });
+});
+
+describe("emitWebhookEvents — plusieurs ressources", () => {
+  it("un événement (identifiant distinct) par ressource et par webhook", async () => {
+    prismaMock.webhook.findMany.mockResolvedValue([{ id: "wh-1" }, { id: "wh-2" }] as never);
+    prismaMock.webhookDelivery.createManyAndReturn.mockResolvedValue([{ id: "d1" }, { id: "d2" }, { id: "d3" }, { id: "d4" }] as never);
+    await emitWebhookEvents("soc-a", "invoice.overdue", () => [{ id: "i-1" }, { id: "i-2" }]);
+    const args = vi.mocked(prismaMock.webhookDelivery.createManyAndReturn).mock.calls[0][0] as unknown as {
+      data: Array<{ eventId: string; webhookId: string; payload: { data: { id: string }; type: string } }>;
+    };
+    expect(args.data).toHaveLength(4);
+    expect(new Set(args.data.map((d) => d.eventId)).size).toBe(2);
+    expect(args.data.filter((d) => d.payload.data.id === "i-1").map((d) => d.webhookId).sort()).toEqual(["wh-1", "wh-2"]);
+    expect(args.data.every((d) => d.payload.type === "invoice.overdue")).toBe(true);
+  });
+
+  it("aucune ressource retenue (ex. quittance filtrée) : aucune livraison", async () => {
+    prismaMock.webhook.findMany.mockResolvedValue([{ id: "wh-1" }] as never);
+    await emitWebhookEvents("soc-a", "invoice.paid", () => []);
+    expect(prismaMock.webhookDelivery.createManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  it("société de démonstration : écartée par la requête des abonnés", async () => {
+    prismaMock.webhook.findMany.mockResolvedValue([] as never);
+    await emitWebhookEvents("soc-demo", "payment.received", () => [{ id: "p-1" }]);
+    expect(prismaMock.webhook.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ society: { isDemo: false } }) })
+    );
+  });
+});
+
+describe(`désactivation automatique après ${WEBHOOK_DISABLE_THRESHOLD} échecs d'affilée`, () => {
+  it("chaque échec est compté ; sous le seuil, nouvel essai ordinaire", async () => {
+    prismaMock.webhook.update.mockResolvedValue({ consecutiveFailures: WEBHOOK_DISABLE_THRESHOLD - 1, isActive: true } as never);
+    const poster = vi.fn<WebhookPoster>(async () => ({ status: 500 }));
+    expect(await deliverWebhook("del-1", poster)).toBe("retry");
+    expect(prismaMock.webhook.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "wh-1" }, data: { consecutiveFailures: { increment: 1 } } })
+    );
+    expect(prismaMock.webhook.updateMany).not.toHaveBeenCalled();
+    expect(notifyMock.notifyWebhookDisabled).not.toHaveBeenCalled();
+  });
+
+  it("au seuil : webhook désactivé, livraisons en attente abandonnées, administrateurs prévenus", async () => {
+    prismaMock.webhook.update.mockResolvedValue({ consecutiveFailures: WEBHOOK_DISABLE_THRESHOLD, isActive: true } as never);
+    const poster = vi.fn<WebhookPoster>(async () => ({ status: 503 }));
+    expect(await deliverWebhook("del-1", poster)).toBe("failed");
+    expect(prismaMock.webhook.updateMany).toHaveBeenCalledWith({
+      where: { id: "wh-1", societyId: "soc-a", isActive: true },
+      data: { isActive: false, disabledAt: expect.any(Date), disabledReason: "AUTO_FAILURES" },
+    });
+    expect(prismaMock.webhookDelivery.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { webhookId: "wh-1", societyId: "soc-a", status: "PENDING" }, data: expect.objectContaining({ status: "FAILED" }) })
+    );
+    expect(notifyMock.notifyWebhookDisabled).toHaveBeenCalledWith(
+      expect.objectContaining({ societyId: "soc-a", webhookId: "wh-1", failures: WEBHOOK_DISABLE_THRESHOLD, lastError: "Réponse HTTP 503" })
+    );
+    expect(prismaMock.webhookDelivery.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", nextAttemptAt: null }) })
+    );
+  });
+
+  it("déjà désactivé par un autre processus : aucune seconde notification", async () => {
+    prismaMock.webhook.update.mockResolvedValue({ consecutiveFailures: WEBHOOK_DISABLE_THRESHOLD + 1, isActive: true } as never);
+    prismaMock.webhook.updateMany.mockResolvedValue({ count: 0 } as never);
+    expect(await recordWebhookFailure("wh-1", "soc-a", "https://hooks.exemple.fr/x", "Réponse HTTP 500")).toBe(false);
+    expect(notifyMock.notifyWebhookDisabled).not.toHaveBeenCalled();
+  });
+
+  it("un succès remet le compteur à zéro", async () => {
+    prismaMock.webhookDelivery.findUnique.mockResolvedValue(delivery({ webhook: { ...delivery().webhook, consecutiveFailures: 7 } }) as never);
+    const poster = vi.fn<WebhookPoster>(async () => ({ status: 200 }));
+    expect(await deliverWebhook("del-1", poster)).toBe("succeeded");
+    expect(prismaMock.webhook.updateMany).toHaveBeenCalledWith({ where: { id: "wh-1", societyId: "soc-a" }, data: { consecutiveFailures: 0 } });
+  });
+
+  it("succès sans échec en cours : aucune écriture inutile", async () => {
+    const poster = vi.fn<WebhookPoster>(async () => ({ status: 200 }));
+    await deliverWebhook("del-1", poster);
+    expect(prismaMock.webhook.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("une erreur du compteur ne bloque pas la livraison", async () => {
+    prismaMock.webhook.update.mockRejectedValue(new Error("base indisponible"));
+    const poster = vi.fn<WebhookPoster>(async () => ({ status: 500 }));
+    expect(await deliverWebhook("del-1", poster)).toBe("retry");
   });
 });
 

@@ -45,6 +45,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
 // une facture en brouillon ou annulée, ni sur un avoir ou une quittance (ce ne
@@ -1182,7 +1183,7 @@ export async function reconcileWithInvoice(
 
     // Verrou de la transaction puis de la facture, reste disponible et reste dû
     // relus sous verrou (anomalies A03/A05, 17/12/2026).
-    const { newStatus } = await prisma.$transaction(async (tx) => {
+    const { newStatus, paymentId, previousStatus } = await prisma.$transaction(async (tx) => {
       const locked = await lockBankTransaction(tx, transactionId);
       if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
       await lockInvoices(tx, [invoiceId]);
@@ -1247,7 +1248,7 @@ export async function reconcileWithInvoice(
           data: { isReconciled: true, journalEntryId },
         });
       }
-      return { newStatus: status };
+      return { newStatus: status, paymentId: payment.id, previousStatus: fresh.status };
     });
 
     await createAuditLog({
@@ -1257,6 +1258,12 @@ export async function reconcileWithInvoice(
       entity: "BankReconciliation",
       entityId: transactionId,
       details: { invoiceId, action: "reconcile_invoice", journalType: "BQUE" },
+    });
+
+    // Webhooks (API publique) : après la transaction réussie, statut précédent relu sous verrou.
+    await emitPaymentOutcome(societyId, {
+      paymentIds: [paymentId],
+      paidInvoiceIds: becamePaid(previousStatus, newStatus) ? [invoiceId] : [],
     });
 
     revalidatePath("/banque");
@@ -1594,6 +1601,8 @@ export async function reconcileTransactionWithAllocations(
     // la génération de quittance (en dehors de la transaction pour éviter
     // d'allonger le lock et permettre la génération async via @react-pdf).
     const invoicesNewlyPaid: string[] = [];
+    // Toutes les factures soldées par la ventilation (webhook invoice.paid), statut relu sous verrou.
+    const invoicesSettled: string[] = [];
 
     const created = await prisma.$transaction(async (tx) => {
       // Verrou de la transaction puis des factures ; reste disponible et restes
@@ -1674,6 +1683,10 @@ export async function reconcileTransactionWithAllocations(
           where: { id: allocation.invoiceId },
           data: { status: newStatus },
         });
+        const freshStatus = (freshInvoices ?? []).find((i) => i.id === allocation.invoiceId)?.status;
+        if (becamePaid(freshStatus, newStatus) && !invoicesSettled.includes(allocation.invoiceId)) {
+          invoicesSettled.push(allocation.invoiceId);
+        }
 
         if (
           newStatus === "PAYE" &&
@@ -1727,6 +1740,9 @@ export async function reconcileTransactionWithAllocations(
         invoiceIds: allocations.map((a) => a.invoiceId),
       },
     });
+
+    // Webhooks (API publique) : après la transaction réussie.
+    await emitPaymentOutcome(societyId, { paymentIds: created.paymentIds, paidInvoiceIds: invoicesSettled });
 
     // Quittances auto pour les loyers fraîchement soldés. Non bloquant : si
     // la génération échoue (Storage indispo, etc.) on log et on continue.

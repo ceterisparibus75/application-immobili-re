@@ -42,6 +42,7 @@ import { getNextInvoiceNumber, getNextCreditNoteNumber } from "./invoice-shared"
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { becamePaid, emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 // Numéro alloué à la validation, pas à la création du brouillon.
 
@@ -65,7 +66,7 @@ export async function recordPayment(
     // (exercice clôturé ou absent), rien n'est enregistré et un nouvel essai ne
     // crée pas de second paiement. La facture est verrouillée pendant l'opération.
     const paidAt = new Date(parsed.data.paidAt);
-    let recorded: { paymentId: string; newStatus: InvoiceStatus; tenantId: string | null; invoiceType: string };
+    let recorded: { paymentId: string; newStatus: InvoiceStatus; previousStatus: InvoiceStatus; tenantId: string | null; invoiceType: string };
     try {
       recorded = await prisma.$transaction(async (tx) => {
         await lockInvoices(tx, [parsed.data.invoiceId]);
@@ -104,7 +105,7 @@ export async function recordPayment(
           where: { id: parsed.data.invoiceId },
           data: { status: newStatus },
         });
-        return { paymentId: payment.id, newStatus, tenantId: invoice.tenantId, invoiceType: invoice.invoiceType };
+        return { paymentId: payment.id, newStatus, previousStatus: invoice.status, tenantId: invoice.tenantId, invoiceType: invoice.invoiceType };
       });
     } catch (error) {
       if (error instanceof PaymentConflictError) return { success: false, error: error.message };
@@ -130,6 +131,12 @@ export async function recordPayment(
       entity: "Invoice",
       entityId: parsed.data.invoiceId,
       details: { paymentAmount: parsed.data.amount, newStatus },
+    });
+
+    // Webhooks (API publique) : après la transaction réussie, transition constatée sous verrou.
+    await emitPaymentOutcome(societyId, {
+      paymentIds: [recorded.paymentId],
+      paidInvoiceIds: becamePaid(recorded.previousStatus, newStatus) ? [parsed.data.invoiceId] : [],
     });
 
     revalidatePath("/facturation");
@@ -513,6 +520,10 @@ export async function validateInvoice(
       details: { transition: "BROUILLON → VALIDEE", invoiceNumber, ...(lettrage ? { lettrage } : {}) },
     });
 
+    // Webhooks (API publique) : facture émise ; facture d'origine soldée par l'avoir.
+    await emitInvoiceEvents(societyId, "invoice.created", [invoiceId]);
+    if (lettrage?.origineStatut === "PAYE") await emitInvoiceEvents(societyId, "invoice.paid", [lettrage.origineId]);
+
     revalidatePath("/facturation");
     revalidatePath(`/facturation/${invoiceId}`);
     revalidateSocietyAnalytics(societyId);
@@ -637,16 +648,30 @@ export async function validateBatchInvoices(
     // Validation séquentielle — chaque facture reçoit un numéro unique dans l'ordre
     const validatedAt = new Date();
     let lettres = 0;
-    for (const draft of aValider) {
-      await prisma.$transaction(async (tx) => {
-        const number = draft.invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
-        await tx.invoice.update({
-          where: { id: draft.id },
-          data: { status: "VALIDEE", validatedAt, invoiceNumber: number },
+    // Webhooks (API publique) : seulement les validations dont la transaction a abouti,
+    // annoncées même si une validation suivante échoue.
+    const validatedIds: string[] = [];
+    const originesSoldees: string[] = [];
+    try {
+      for (const draft of aValider) {
+        const lettrage = await prisma.$transaction(async (tx) => {
+          const number = draft.invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
+          await tx.invoice.update({
+            where: { id: draft.id },
+            data: { status: "VALIDEE", validatedAt, invoiceNumber: number },
+          });
+          await createCustomerInvoiceJournalEntry(tx, societyId, draft.id);
+          return lettrerAvoirSurOrigine(tx, societyId, draft);
         });
-        await createCustomerInvoiceJournalEntry(tx, societyId, draft.id);
-        if (await lettrerAvoirSurOrigine(tx, societyId, draft)) lettres++;
-      });
+        validatedIds.push(draft.id);
+        if (lettrage) {
+          lettres++;
+          if (lettrage.origineStatut === "PAYE") originesSoldees.push(lettrage.origineId);
+        }
+      }
+    } finally {
+      await emitInvoiceEvents(societyId, "invoice.created", validatedIds);
+      await emitInvoiceEvents(societyId, "invoice.paid", originesSoldees);
     }
 
     await createAuditLog({
@@ -775,6 +800,8 @@ export async function settleAvoir(
             data: { status: newStatus },
           });
           revalidatePath(`/facturation/${original.id}`);
+          // Webhook (API publique) : la facture d'origine (statut précédent ≠ PAYE) est soldée.
+          if (newStatus === "PAYE") await emitInvoiceEvents(societyId, "invoice.paid", [original.id]);
         }
       }
     }

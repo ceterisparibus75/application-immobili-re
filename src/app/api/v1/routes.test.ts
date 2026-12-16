@@ -25,6 +25,8 @@ vi.mock("@/lib/rate-limit", () => {
     getPublicApiReadRatelimit: make("read"),
     getPublicApiWriteRatelimit: make("write"),
     getPublicApiAuthFailureRatelimit: make("fail"),
+    // Cache du contrôle d'offre : mémoire de l'instance (pas d'Upstash en test).
+    getRateLimitRedis: () => null,
   };
 });
 vi.mock("@/lib/env", () => ({ env: process.env }));
@@ -44,6 +46,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { checkApiAccess } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
 import { generateApiKey } from "@/lib/public-api/keys";
+import { resetApiAccessMemoryCacheForTests } from "@/lib/public-api/access-cache";
 import { GET as listBuildings } from "./buildings/route";
 import { GET as getBuilding } from "./buildings/[id]/route";
 import { GET as listLots } from "./lots/route";
@@ -147,12 +150,14 @@ function wireModel(name: string) {
 const keyA = generateApiKey();
 const keyB = generateApiKey();
 const revokedKey = generateApiKey();
+const readOnlyKey = generateApiKey();
 
 function wireKeys() {
   db.apiKey = [
     { id: "k-a", societyId: SOC_A, prefix: keyA.prefix, keyHash: keyA.keyHash, revokedAt: null, lastUsedAt: null },
     { id: "k-b", societyId: SOC_B, prefix: keyB.prefix, keyHash: keyB.keyHash, revokedAt: null, lastUsedAt: new Date() },
     { id: "k-r", societyId: SOC_A, prefix: revokedKey.prefix, keyHash: revokedKey.keyHash, revokedAt: d("2026-06-01"), lastUsedAt: null },
+    { id: "k-ro", societyId: SOC_A, prefix: readOnlyKey.prefix, keyHash: readOnlyKey.keyHash, revokedAt: null, lastUsedAt: new Date(), readOnly: true },
   ];
   prismaMock.apiKey.findUnique.mockImplementation((async (args: { where: { prefix: string } }) =>
     db.apiKey.find((k) => k.prefix === args.where.prefix) ?? null) as never);
@@ -166,6 +171,7 @@ beforeEach(() => {
   rl.used.length = 0;
   rl.limit.mockReset();
   rl.limit.mockImplementation(async () => ({ success: true, reset: Date.now() + 60_000 }));
+  resetApiAccessMemoryCacheForTests();
   vi.mocked(checkApiAccess).mockReset();
   vi.mocked(checkApiAccess).mockResolvedValue({ allowed: true });
   vi.mocked(createAuditLog).mockClear();
@@ -276,6 +282,59 @@ describe.each(ROUTES)("$name — authentification et offre", (route) => {
     expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
     expect((await json(res)).error?.code).toBe("RATE_LIMIT");
     expect(rl.used).toContain(`${route.write ? "write" : "read"}|key:k-a`);
+  });
+
+  it(route.write ? "clé en lecture seule : 403 READ_ONLY_API_KEY, rien n'est écrit" : "clé en lecture seule : lecture autorisée", async () => {
+    const res = await send({ key: readOnlyKey.key });
+    if (route.write) {
+      expect(res.status).toBe(403);
+      expect((await json(res)).error).toEqual({ code: "READ_ONLY_API_KEY", message: expect.stringContaining("lecture seule") });
+      expect(prismaMock.webhook.create).not.toHaveBeenCalled();
+      expect(prismaMock.webhook.deleteMany).not.toHaveBeenCalled();
+      // Refus avant toute consommation du quota d'écriture.
+      expect(rl.used.some((u) => u.startsWith("write|"))).toBe(false);
+    } else {
+      expect(res.status).toBe(200);
+    }
+  });
+});
+
+describe("clé en lecture seule — contrôle central par méthode HTTP", () => {
+  it.each(["POST", "PUT", "PATCH", "DELETE"])("%s refusé même sur une route qui ne se déclare pas « write »", async (method) => {
+    const res = await call(listBuildings as Handler, "/buildings", { key: readOnlyKey.key, method });
+    expect(res.status).toBe(403);
+    expect((await json(res)).error?.code).toBe("READ_ONLY_API_KEY");
+  });
+
+  it("une clé ordinaire n'est pas concernée", async () => {
+    const res = await call(listBuildings as Handler, "/buildings", { method: "GET" });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("cache du contrôle d'offre", () => {
+  it("un seul contrôle pour plusieurs appels de la même société, un par société", async () => {
+    await call(listBuildings as Handler, "/buildings");
+    await call(listTenants as Handler, "/tenants");
+    await call(listBuildings as Handler, "/buildings", { key: keyB.key });
+    expect(vi.mocked(checkApiAccess).mock.calls).toEqual([[SOC_A], [SOC_B]]);
+  });
+
+  it("le refus d'une société n'est jamais servi à une autre", async () => {
+    vi.mocked(checkApiAccess).mockImplementation(async (societyId: string) =>
+      societyId === SOC_B ? { allowed: false, code: "PLAN_REQUIRED", message: "Offre Enterprise requise." } : { allowed: true }
+    );
+    expect((await call(listBuildings as Handler, "/buildings", { key: keyB.key })).status).toBe(403);
+    expect((await call(listBuildings as Handler, "/buildings")).status).toBe(200);
+    expect((await call(listBuildings as Handler, "/buildings", { key: keyB.key })).status).toBe(403);
+  });
+
+  it("une clé révoquée est refusée tout de suite malgré un contrôle d'offre en cache", async () => {
+    expect((await call(listBuildings as Handler, "/buildings")).status).toBe(200);
+    db.apiKey[0].revokedAt = new Date();
+    const res = await call(listBuildings as Handler, "/buildings");
+    expect(res.status).toBe(401);
+    expect((await json(res)).error?.code).toBe("API_KEY_REVOKED");
   });
 });
 
@@ -493,17 +552,25 @@ describe("POST /webhooks", () => {
     [{ url: "https://hooks.exemple.fr/x" }, "VALIDATION_ERROR"],
     [{ url: "https://hooks.exemple.fr/x", events: [] }, "VALIDATION_ERROR"],
     [{ url: "https://hooks.exemple.fr/x", events: ["evenement.inconnu"] }, "VALIDATION_ERROR"],
-    [{ url: "https://hooks.exemple.fr/x", events: ["invoice.paid"] }, "VALIDATION_ERROR"],
   ])("corps invalide %j : 400", async (body, code) => {
     const res = await call(createWebhookRoute as Handler, "/webhooks", { method: "POST", body });
     expect(res.status).toBe(400);
     expect((await json(res)).error?.code).toBe(code);
   });
 
-  it("événement prévu mais pas encore émis : message explicite", async () => {
-    const res = await call(createWebhookRoute as Handler, "/webhooks", { method: "POST", body: { url: "https://hooks.exemple.fr/x", events: ["invoice.paid"] } });
-    expect((await json(res)).error?.message).toContain("pas encore disponible");
+  it("événement inconnu : message qui liste les événements disponibles", async () => {
+    const res = await call(createWebhookRoute as Handler, "/webhooks", { method: "POST", body: { url: "https://hooks.exemple.fr/x", events: ["invoice.deleted"] } });
+    expect(res.status).toBe(400);
+    expect((await json(res)).error?.message).toContain("invoice.paid");
   });
+
+  it.each(["invoice.created", "invoice.paid", "invoice.overdue", "payment.received", "lease.terminated"])(
+    "nouvel événement %s : souscription acceptée",
+    async (event) => {
+      const res = await call(createWebhookRoute as Handler, "/webhooks", { method: "POST", body: { url: "https://hooks.exemple.fr/x", events: [event] } });
+      expect(res.status).toBe(201);
+    }
+  );
 
   it.each(["{pas du json", "[]", "null", "\"texte\""])("corps non objet (%s) : 400", async (raw) => {
     const res = await call(createWebhookRoute as Handler, "/webhooks", { method: "POST", body: raw });

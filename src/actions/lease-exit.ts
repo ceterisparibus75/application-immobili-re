@@ -40,6 +40,7 @@ import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-perio
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { legalEventResolutionFields } from "@/lib/legal-event-status";
+import { emitLeasesTerminated } from "@/lib/webhooks/business-events";
 
 function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
@@ -417,6 +418,10 @@ export async function recordLeaseExit(
         draftsDeleted: draftsToDelete.map((inv) => inv.id),
       },
     });
+
+    // Webhook (API publique) : résiliation effective seulement (une sortie programmée
+    // est annoncée par la tâche quotidienne le jour de la sortie).
+    if (!scheduled) await emitLeasesTerminated(societyId, [lease.id]);
 
     revalidateLease(societyId, lease.id, lease.tenantId);
     revalidatePath("/facturation");

@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { openApiSpec } from "@/lib/openapi";
 import { INVOICE_STATUSES, LEASE_STATUSES } from "@/lib/public-api/enums";
 import { WEBHOOK_EVENTS } from "@/lib/webhooks/events";
+import { PUBLIC_API_ERROR_CODES } from "@/lib/public-api/responses";
 import { InvoiceStatus, LeaseStatus } from "@/generated/prisma/client";
 
 const V1_DIR = join(process.cwd(), "src/app/api/v1");
@@ -89,6 +90,12 @@ describe("OpenAPI ↔ routes /api/v1", () => {
     expect([...LEASE_STATUSES].sort()).toEqual(Object.values(LeaseStatus).sort());
     expect([...INVOICE_STATUSES].sort()).toEqual(Object.values(InvoiceStatus).sort());
     expect(openApiSpec.components.schemas.WebhookEvent.enum).toEqual([...WEBHOOK_EVENTS]);
+  });
+
+  it("codes d'erreur documentés = codes renvoyés (dont READ_ONLY_API_KEY)", () => {
+    const codes = (openApiSpec.components.schemas.Error.properties.error as { properties: { code: { enum: string[] } } }).properties.code.enum;
+    expect(codes).toEqual(Object.keys(PUBLIC_API_ERROR_CODES));
+    expect(codes).toContain("READ_ONLY_API_KEY");
   });
 
   it("une seule méthode d'authentification documentée : Bearer avec la clé API", () => {

@@ -7,7 +7,8 @@ import { reportError } from "@/lib/non-blocking-log";
 import { runAfterResponse } from "@/lib/after-response";
 import type { Prisma } from "@/generated/prisma/client";
 import { checkWebhookUrlSyntax, createSafeLookup } from "./url-safety";
-import type { WebhookEvent } from "./events";
+import { WEBHOOK_AUTO_DISABLED_REASON, WEBHOOK_DISABLE_THRESHOLD, type WebhookEvent } from "./events";
+import { notifyWebhookDisabled } from "./notify";
 
 /**
  * Envoi des webhooks : une ligne `WebhookDelivery` par événement et par
@@ -21,6 +22,13 @@ import type { WebhookEvent } from "./events";
  * - `X-MyGestia-Signature` : `t=<horodatage unix>,v1=<HMAC-SHA256 hexadécimal>`
  *   calculé avec le secret du webhook sur `"<t>.<corps brut>"`.
  * Réponse 2xx = livrée. Redirections non suivies (échec). Délai : 10 s.
+ *
+ * Désactivation automatique : après `WEBHOOK_DISABLE_THRESHOLD` essais échoués
+ * d'affilée (toutes livraisons confondues ; un seul succès remet le compteur à
+ * zéro), le webhook est désactivé (`disabledReason = "AUTO_FAILURES"`), ses
+ * livraisons en attente sont abandonnées et les administrateurs de la société
+ * sont prévenus (notification et courriel). La réactivation depuis l'écran
+ * remet le compteur à zéro.
  */
 export const MAX_ATTEMPTS = 6;
 /** Délai avant le prochain essai, selon le nombre d'essais déjà faits (1 à 5). */
@@ -97,7 +105,7 @@ export async function deliverWebhook(deliveryId: string, poster: WebhookPoster =
       payload: true,
       attempts: true,
       societyId: true,
-      webhook: { select: { id: true, societyId: true, url: true, isActive: true, secretEncrypted: true } },
+      webhook: { select: { id: true, societyId: true, url: true, isActive: true, secretEncrypted: true, consecutiveFailures: true } },
     },
   });
   if (!delivery) return "skipped";
@@ -136,7 +144,28 @@ export async function deliverWebhook(deliveryId: string, poster: WebhookPoster =
       where: { id: delivery.id },
       data: { status: "SUCCEEDED", attempts, responseStatus: status, deliveredAt: new Date(), nextAttemptAt: null, lastError: null },
     });
+    if ((delivery.webhook.consecutiveFailures ?? 0) > 0) {
+      await prisma.webhook.updateMany({
+        where: { id: delivery.webhook.id, societyId: delivery.societyId },
+        data: { consecutiveFailures: 0 },
+      });
+    }
     return "succeeded";
+  }
+
+  const disabledNow = await recordWebhookFailure(delivery.webhook.id, delivery.societyId, delivery.webhook.url, error);
+  if (disabledNow) {
+    await prisma.webhookDelivery.update({
+      where: { id: delivery.id },
+      data: {
+        status: "FAILED",
+        attempts,
+        responseStatus: status,
+        nextAttemptAt: null,
+        lastError: truncate(`${error} — webhook désactivé après ${WEBHOOK_DISABLE_THRESHOLD} échecs d'affilée.`),
+      },
+    });
+    return "failed";
   }
 
   const exhausted = attempts >= MAX_ATTEMPTS;
@@ -151,6 +180,39 @@ export async function deliverWebhook(deliveryId: string, poster: WebhookPoster =
     },
   });
   return exhausted ? "failed" : "retry";
+}
+
+/**
+ * Compte un essai échoué du webhook ; au seuil, le désactive (une seule fois,
+ * mise à jour conditionnelle), abandonne ses livraisons en attente et prévient
+ * les administrateurs. Retourne `true` si cet échec a désactivé le webhook.
+ * Ne lève jamais d'exception.
+ */
+export async function recordWebhookFailure(webhookId: string, societyId: string, url: string, lastError: string): Promise<boolean> {
+  try {
+    const counted = await prisma.webhook.update({
+      where: { id: webhookId },
+      data: { consecutiveFailures: { increment: 1 } },
+      select: { consecutiveFailures: true, isActive: true },
+    });
+    if (!counted.isActive || counted.consecutiveFailures < WEBHOOK_DISABLE_THRESHOLD) return false;
+
+    const disabled = await prisma.webhook.updateMany({
+      where: { id: webhookId, societyId, isActive: true },
+      data: { isActive: false, disabledAt: new Date(), disabledReason: WEBHOOK_AUTO_DISABLED_REASON },
+    });
+    if (disabled.count !== 1) return false;
+
+    await prisma.webhookDelivery.updateMany({
+      where: { webhookId, societyId, status: "PENDING" },
+      data: { status: "FAILED", nextAttemptAt: null, lastError: "Webhook désactivé après une série d'échecs : livraison abandonnée." },
+    });
+    await notifyWebhookDisabled({ societyId, webhookId, url, failures: counted.consecutiveFailures, lastError });
+    return true;
+  } catch (err) {
+    reportError("webhooks.record-failure", err, { webhookId });
+    return false;
+  }
 }
 
 /** Livraisons dues (tâche planifiée). */
@@ -186,31 +248,40 @@ export async function purgeOldWebhookDeliveries(now = new Date()): Promise<numbe
 }
 
 /**
- * Émet un événement pour une société : une livraison par webhook actif abonné,
- * tentée après la réponse. `buildData` produit la ressource (sérialiseur de
- * l'API publique), appelé seulement si un webhook est abonné. Ne lève jamais d'exception (l'action métier qui
- * l'appelle ne doit pas échouer à cause d'un webhook).
+ * Émet un ou plusieurs événements du même type pour une société : une
+ * livraison par élément et par webhook actif abonné, tentées après la réponse.
+ * `buildItems` produit les ressources (sérialiseurs de l'API publique), appelé
+ * seulement si un webhook est abonné ; chaque élément reçoit son propre
+ * identifiant d'événement. La société de démonstration n'émet jamais rien.
+ * Ne lève jamais d'exception (l'action métier qui l'appelle ne doit pas
+ * échouer à cause d'un webhook).
+ *
+ * ⚠️ À appeler APRÈS la transaction métier réussie (jamais dans `$transaction`) :
+ * un événement ne doit jamais annoncer une écriture annulée.
  */
-export async function emitWebhookEvent(
+export async function emitWebhookEvents(
   societyId: string,
   event: WebhookEvent,
-  buildData: () => Record<string, unknown> | Promise<Record<string, unknown>>
+  buildItems: () => Array<Record<string, unknown>> | Promise<Array<Record<string, unknown>>>
 ): Promise<void> {
   try {
     const webhooks = await prisma.webhook.findMany({
-      where: { societyId, isActive: true, events: { has: event } },
+      where: { societyId, isActive: true, events: { has: event }, society: NOT_DEMO_SOCIETY },
       select: { id: true },
     });
     if (!webhooks?.length) return;
 
-    const eventId = `evt_${randomUUID().replace(/-/g, "")}`;
     // Sérialisation seulement s'il y a un abonné, et dans le try : une donnée
     // inattendue ne fait jamais échouer l'action métier.
-    const payload = { id: eventId, type: event, createdAt: new Date().toISOString(), data: await buildData() } as Prisma.InputJsonValue;
-    const created = await prisma.webhookDelivery.createManyAndReturn({
-      data: webhooks.map((w) => ({ societyId, webhookId: w.id, eventId, event, payload })),
-      select: { id: true },
+    const items = await buildItems();
+    if (!items?.length) return;
+    const createdAt = new Date().toISOString();
+    const data = items.flatMap((item) => {
+      const eventId = `evt_${randomUUID().replace(/-/g, "")}`;
+      const payload = { id: eventId, type: event, createdAt, data: item } as Prisma.InputJsonValue;
+      return webhooks.map((w) => ({ societyId, webhookId: w.id, eventId, event, payload }));
     });
+    const created = await prisma.webhookDelivery.createManyAndReturn({ data, select: { id: true } });
     runAfterResponse("webhooks.emit", async () => {
       for (const { id } of created) {
         try {
@@ -223,4 +294,13 @@ export async function emitWebhookEvent(
   } catch (error) {
     reportError("webhooks.emit", error, { societyId, event });
   }
+}
+
+/** Émet un événement unique (voir `emitWebhookEvents`). */
+export async function emitWebhookEvent(
+  societyId: string,
+  event: WebhookEvent,
+  buildData: () => Record<string, unknown> | Promise<Record<string, unknown>>
+): Promise<void> {
+  await emitWebhookEvents(societyId, event, async () => [await buildData()]);
 }
