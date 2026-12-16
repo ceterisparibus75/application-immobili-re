@@ -51,7 +51,6 @@ import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { getLeaseExitSummary } from "@/actions/lease-exit";
 import { LeaseExitPanel } from "./_components/lease-exit-panel";
-import { SIGNATURE_STATUS_CHECK_MAX_FAILURES } from "@/lib/signature-transitions";
 
 const TYPE_LABELS: Record<LeaseType, string> = {
   HABITATION: "Bail d'habitation (loi 1989)",
@@ -333,13 +332,11 @@ export default async function BailDetailPage({
             }}
             documents={{
               leaseFileUrl,
-              signatureRequests: (lease.signatureRequests ?? []).map(({ envelopeId, statusCheckFailures, ...sr }) => ({
+              // getLeaseById ne renvoie jamais l'identifiant d'enveloppe
+              // DocuSign : seulement `envelopeAttached` (A557) et
+              // `statusCheckAbandoned` (A558).
+              signatureRequests: (lease.signatureRequests ?? []).map((sr) => ({
                 ...sr,
-                // Identifiant DocuSign non transmis au navigateur : seuls
-                // comptent sa présence (A557) et l'arrêt de la vérification
-                // automatique (A558).
-                envelopeAttached: Boolean(envelopeId),
-                statusCheckAbandoned: (statusCheckFailures ?? 0) >= SIGNATURE_STATUS_CHECK_MAX_FAILURES,
                 createdAt:
                   sr.createdAt instanceof Date
                     ? sr.createdAt.toISOString()

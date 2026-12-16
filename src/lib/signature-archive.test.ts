@@ -134,7 +134,7 @@ describe("reprise des envois non rattachés (audit Codex A127)", () => {
     expect(findEnvelopeIdByCustomField).toHaveBeenCalledWith("mygestiaSignatureRequestId", "sig-1", new Date("2026-12-15T09:00:00Z"));
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenNthCalledWith(1, {
       where: { id: "sig-1", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
-      data: { envelopeId: "env-trouvee", status: "SENT", sendError: null },
+      data: { envelopeId: "env-trouvee", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null },
     });
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "COMPLETED", signedAt: new Date("2026-12-15T11:00:00Z") }),
@@ -143,7 +143,8 @@ describe("reprise des envois non rattachés (audit Codex A127)", () => {
 
   it("passe en échec une demande restée « envoi en cours » sans enveloppe chez DocuSign", async () => {
     prismaMock.signatureRequest.findMany
-      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never) // PDF signés à archiver
+      .mockResolvedValueOnce([] as never) // envois incertains (enveloppe rattachée)
       .mockResolvedValueOnce([{ id: "sig-bloquee", status: "CREATING", createdAt: new Date("2026-12-15T08:00:00Z") }] as never);
     findEnvelopeIdByCustomField.mockResolvedValue(null);
 

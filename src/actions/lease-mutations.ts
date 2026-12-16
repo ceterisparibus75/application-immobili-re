@@ -29,6 +29,7 @@ import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { legalEventResolutionFields } from "@/lib/legal-event-status";
+import { hasUnconfirmedSignatureSend, TRASH_BLOCKED_BY_SIGNATURE_MESSAGE } from "@/lib/signature-transitions";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
 const TRACKED_LEASE_FIELDS = [
@@ -522,14 +523,22 @@ export async function deleteLease(
 
     const lotIds = lease.leaseLots.map((ll) => ll.lotId);
 
-    await prisma.lease.update({
-      where: { id: leaseId },
-      data: {
-        deletedAt: new Date(),
-        deletedBy: context.userId,
-        archivedReason: "Suppression utilisateur",
-      },
+    // Relecture R13 : refus si un envoi en signature attend la confirmation de
+    // DocuSign, contrôlé sous le verrou de ligne pris aussi par la réservation.
+    const blocked = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Lease" WHERE id = ${leaseId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if (await hasUnconfirmedSignatureSend(tx, { leaseId })) return true;
+      await tx.lease.update({
+        where: { id: leaseId },
+        data: {
+          deletedAt: new Date(),
+          deletedBy: context.userId,
+          archivedReason: "Suppression utilisateur",
+        },
+      });
+      return false;
     });
+    if (blocked) return { success: false, error: TRASH_BLOCKED_BY_SIGNATURE_MESSAGE };
 
     // Remettre chaque lot en vacant s'il n'a plus de bail actif
     for (const lotId of lotIds) {

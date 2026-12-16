@@ -54,6 +54,10 @@ vi.mock("@/lib/society-storage", async (original) => ({
 import { createSignatureRequest, createSignatureRequestFromUrl, syncSignatureStatus } from "@/actions/signature";
 import { retryPendingSignatureWork, SIGNATURE_STATUS_CHECK_MAX_FAILURES } from "@/lib/signature-archive";
 import { notifyRecipientsOnce } from "@/lib/notifications-internal";
+import { DocuSignApiError } from "@/lib/docusign-errors";
+
+/** Refus propre à l'enveloppe (compté dans le recul, A558). */
+const envelopeRefusal = () => new DocuSignApiError("DocuSign API GET /envelopes/x -> 400: {\"errorCode\":\"INVALID_REQUEST_PARAMETER\"}", 400);
 
 /** Filtre Prisma simplifié (égalité, in, not, gte, lt, lte, OR, AND). */
 function match(row: Row, where: Row): boolean {
@@ -220,7 +224,7 @@ describe("A557 — interruption du rattachement, puis renvoi du même bail", () 
     expect(store.remote).toHaveLength(1);
   });
 
-  it("une ancienne demande « échec » déjà dotée d'une enveloppe bloque le renvoi et redevient « envoyée »", async () => {
+  it("une ancienne demande « échec » déjà dotée d'une enveloppe est lue chez DocuSign au renvoi, bloque le renvoi et prend son vrai statut « envoyée »", async () => {
     store.rows.push({ id: "old", status: "FAILED", sendError: "x", societyId: "s", leaseId: "b", documentId: "b", createdAt: ago(2), updatedAt: ago(2), envelopeId: "old-env", statusCheckFailures: 0 });
     store.remote.push({ id: "old-env", req: "old", pdf: "PDF leases/s/v1.pdf", status: "sent" });
 
@@ -239,14 +243,16 @@ describe("A557 — interruption du rattachement, puis renvoi du même bail", () 
     expect(provider.createEnvelope).not.toHaveBeenCalled();
   });
 
-  it("la reprise quotidienne remet d'abord « envoyée » les demandes incohérentes, puis les relit chez DocuSign", async () => {
+  it("la reprise quotidienne lit les envois incertains chez DocuSign et applique leur vrai statut (décision du 16/12/2026, jamais SENT à l'aveugle)", async () => {
     store.rows.push({ id: "old", status: "FAILED", societyId: "s", leaseId: "b", documentId: "b", createdAt: ago(40), updatedAt: ago(40), envelopeId: "old-env", statusCheckFailures: 0 });
     store.remote.push({ id: "old-env", req: "old", pdf: "PDF leases/s/v1.pdf", status: "voided" });
 
-    await retryPendingSignatureWork(now);
-    expect(store.rows[0].status).toBe("SENT");
-    await retryPendingSignatureWork(ago(-1));
+    const summary = await retryPendingSignatureWork(now);
     expect(store.rows[0].status).toBe("VOIDED");
+    expect(summary.repaired).toBe(1);
+    // Demande terminée : le renvoi redevient possible.
+    expect((await send()).data?.alreadyPending).toBeUndefined();
+    expect(provider.createEnvelope).toHaveBeenCalledTimes(1);
   });
 
   it("une coupure de la base après la création de l'enveloppe laisse un envoi incertain qui bloque le renvoi", async () => {
@@ -280,7 +286,7 @@ describe("A558 — enveloppes illisibles et vérification des suivantes", () => 
   it("vingt lectures impossibles n'empêchent plus la vérification de la 21e enveloppe le lendemain", async () => {
     seedTwentyOneSent();
     provider.getEnvelopeStatus.mockImplementation(async (id: string) => {
-      if (id !== "e20") throw new Error("enveloppe indisponible");
+      if (id !== "e20") throw envelopeRefusal();
       return { status: "completed" };
     });
 
@@ -298,7 +304,9 @@ describe("A558 — enveloppes illisibles et vérification des suivantes", () => 
   it("recul progressif puis abandon signalé au bout du nombre d'essais", async () => {
     store.rows.push({ id: "r0", societyId: "s", status: "SENT", documentName: "Bail.pdf", leaseId: "b", updatedAt: ago(30), createdAt: ago(31), envelopeId: "e0", statusCheckFailures: 0, statusCheckNextAt: null });
     orderedFindMany();
-    provider.getEnvelopeStatus.mockRejectedValue(new Error("enveloppe indisponible"));
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw envelopeRefusal();
+    });
 
     const delays: number[] = [];
     let day = 0;
@@ -315,7 +323,9 @@ describe("A558 — enveloppes illisibles et vérification des suivantes", () => 
     expect(store.rows[0]).toMatchObject({ status: "SENT", statusCheckFailures: SIGNATURE_STATUS_CHECK_MAX_FAILURES, statusCheckNextAt: null });
     expect(abandoned).toBe(1);
     expect(notifyRecipientsOnce).toHaveBeenCalledTimes(1);
-    expect(notifyRecipientsOnce).toHaveBeenCalledWith(expect.objectContaining({ title: "Vérification DocuSign interrompue" }));
+    expect(notifyRecipientsOnce).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Vérification DocuSign interrompue", link: "/baux/b?signature=r0" })
+    );
   });
 
   it("une vérification réussie remet le compteur d'échecs à zéro", async () => {
@@ -381,5 +391,172 @@ describe("A559 — document placé dans la corbeille", () => {
     const result = await send();
     expect(result.success).toBe(false);
     expect(provider.createEnvelope).not.toHaveBeenCalled();
+  });
+});
+
+describe("Relecture R13 et décisions du 16/12/2026 (enveloppes illisibles ou introuvables)", () => {
+  const notFound = () => new DocuSignApiError("DocuSign API GET /envelopes/x -> 400: {\"errorCode\":\"ENVELOPE_DOES_NOT_EXIST\"}", 400);
+  const sentRow = (id: string, extra: Row = {}) => ({
+    id,
+    societyId: "s",
+    status: "SENT",
+    documentName: "Bail.pdf",
+    leaseId: "b",
+    documentId: "b",
+    updatedAt: ago(30),
+    createdAt: ago(31),
+    envelopeId: `env-${id}`,
+    statusCheckFailures: 0,
+    statusCheckNextAt: null,
+    ...extra,
+  });
+
+  it("chaque demande abandonnée prévient avec un lien qui lui est propre, ton « action »", async () => {
+    store.rows.push(sentRow("r0", { statusCheckFailures: 5 }), sentRow("r1", { statusCheckFailures: 5, updatedAt: ago(29) }));
+    store.rows.push(sentRow("r2", { statusCheckFailures: 5, leaseId: null, documentId: "mandat", updatedAt: ago(28) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw envelopeRefusal();
+    });
+    expect((await retryPendingSignatureWork(now)).statusAbandoned).toBe(3);
+    const links = vi.mocked(notifyRecipientsOnce).mock.calls.map(([arg]) => arg.link);
+    expect(links).toEqual(["/baux/b?signature=r0", "/baux/b?signature=r1", "/documents?signature=r2"]);
+    const { isSignatureActionLink } = await import("@/lib/signature-notification");
+    expect(links.every(isSignatureActionLink)).toBe(true);
+    expect(isSignatureActionLink("/baux/b?documentSigne=d1")).toBe(false);
+  });
+
+  it("une relance manuelle suivie d'un nouvel abandon prévient de nouveau (fenêtre postérieure au premier avis)", async () => {
+    store.rows.push(sentRow("r0", { statusCheckFailures: 5 }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw envelopeRefusal();
+    });
+    await retryPendingSignatureWork(now);
+    expect(notifyRecipientsOnce).toHaveBeenCalledTimes(1);
+
+    // Relance : lecture réussie par le bouton.
+    provider.getEnvelopeStatus.mockImplementation(async () => ({ status: "sent" }));
+    expect((await syncSignatureStatus("s", "r0")).success).toBe(true);
+    expect(store.rows[0]).toMatchObject({ statusCheckFailures: 0 });
+
+    // Nouvel épisode d'échecs, abandon environ un mois plus tard.
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw envelopeRefusal();
+    });
+    let day = 1;
+    while (vi.mocked(notifyRecipientsOnce).mock.calls.length < 2 && day < 80) {
+      await retryPendingSignatureWork(ago(-day));
+      day++;
+    }
+    expect(notifyRecipientsOnce).toHaveBeenCalledTimes(2);
+    const second = vi.mocked(notifyRecipientsOnce).mock.calls[1][0];
+    expect(second.link).toBe("/baux/b?signature=r0");
+    // Le premier avis (envoyé à `now`) est antérieur à la fenêtre : il ne bloque pas le second.
+    expect(second.since.getTime()).toBeGreaterThan(now.getTime());
+  });
+
+  it("une transition reçue par le webhook remet le suivi à zéro : la demande abandonnée est de nouveau relue", async () => {
+    store.rows.push(sentRow("r0", { statusCheckFailures: SIGNATURE_STATUS_CHECK_MAX_FAILURES }));
+    store.remote.push({ id: "env-r0", req: "r0", pdf: "", status: "completed" });
+    orderedFindMany();
+    const { applySignatureStatusUpdate } = await import("@/lib/signature-transitions");
+    expect(await applySignatureStatusUpdate(db as never, "r0", { next: "DELIVERED", eventAt: now })).toBe(true);
+    expect(store.rows[0]).toMatchObject({ status: "DELIVERED", statusCheckFailures: 0, statusCheckNextAt: null });
+    store.rows[0].updatedAt = ago(2);
+    await retryPendingSignatureWork(now);
+    expect(store.rows[0].status).toBe("COMPLETED");
+  });
+
+  it("enveloppe introuvable confirmée par une seconde lecture : demande débloquée, journalisée, notifiée, renvoi possible", async () => {
+    store.rows.push(sentRow("r0", { status: "FAILED", sendError: "x" }));
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw notFound();
+    });
+    const summary = await retryPendingSignatureWork(now);
+    expect(provider.getEnvelopeStatus).toHaveBeenCalledTimes(2);
+    expect(summary.released).toBe(1);
+    expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: null });
+    expect(String(store.rows[0].sendError)).toMatch(/^Enveloppe introuvable chez DocuSign/);
+    expect(notifyRecipientsOnce).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Enveloppe DocuSign introuvable", link: "/baux/b?signature=r0" })
+    );
+    const { createAuditLog } = await import("@/lib/audit");
+    expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ entityId: "r0", details: expect.objectContaining({ envelopeId: "env-r0" }) }));
+
+    provider.getEnvelopeStatus.mockImplementation(async (id: string) => ({ envelopeId: id, status: "sent" }));
+    const result = await send();
+    expect(result.data?.alreadyPending).toBeUndefined();
+    expect(provider.createEnvelope).toHaveBeenCalledTimes(1);
+  });
+
+  it("une réponse « introuvable » démentie par la seconde lecture ne débloque rien", async () => {
+    store.rows.push(sentRow("r0"));
+    provider.getEnvelopeStatus.mockRejectedValueOnce(notFound()).mockResolvedValueOnce({ status: "delivered" });
+    await retryPendingSignatureWork(now);
+    expect(store.rows[0]).toMatchObject({ status: "DELIVERED", envelopeId: "env-r0" });
+    expect(notifyRecipientsOnce).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["401", () => new DocuSignApiError("DocuSign API GET -> 401: x", 401)],
+    ["503", () => new DocuSignApiError("DocuSign API GET -> 503: x", 503)],
+    ["coupure réseau", () => new TypeError("fetch failed")],
+    ["404 sans code DocuSign", () => new DocuSignApiError("DocuSign API GET -> 404: <html>", 404)],
+  ])("panne générale (%s) : jamais « introuvable », jamais comptée dans le recul", async (_label, error) => {
+    store.rows.push(sentRow("r0", { statusCheckFailures: 5 }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw error();
+    });
+    const summary = await retryPendingSignatureWork(now);
+    expect(summary).toMatchObject({ statusUnavailable: 1, statusAbandoned: 0, released: 0 });
+    expect(store.rows[0]).toMatchObject({ status: "SENT", envelopeId: "env-r0", statusCheckFailures: 5 });
+    expect(notifyRecipientsOnce).not.toHaveBeenCalled();
+  });
+
+  it("une panne générale de quatre semaines n'abandonne aucune demande", async () => {
+    store.rows.push(sentRow("r0"));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw new DocuSignApiError("DocuSign API GET -> 503: x", 503);
+    });
+    let abandoned = 0;
+    for (let day = 0; day < 35; day++) abandoned += (await retryPendingSignatureWork(ago(-day))).statusAbandoned;
+    expect(abandoned).toBe(0);
+    expect(store.rows[0]).toMatchObject({ statusCheckFailures: 0, status: "SENT" });
+  });
+
+  it("envoi incertain et DocuSign indisponible : le renvoi reste bloqué avec un message, le bouton l'explique", async () => {
+    store.rows.push(sentRow("old", { status: "FAILED", sendError: "x" }));
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw new DocuSignApiError("DocuSign API GET -> 503: x", 503);
+    });
+    const result = await send();
+    expect(result.data?.alreadyPending).toBe(true);
+    expect(result.data?.message).toMatch(/DocuSign ne répond pas/);
+    expect(provider.createEnvelope).not.toHaveBeenCalled();
+    expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: "env-old" });
+
+    const sync = await syncSignatureStatus("s", "old");
+    expect(sync.success).toBe(false);
+    expect(sync.error).toMatch(/ne répond pas/);
+  });
+});
+
+describe("classement des erreurs de lecture d'enveloppe", () => {
+  it("distingue introuvable, panne générale et refus propre à l'enveloppe", async () => {
+    const { classifyEnvelopeReadError, DocuSignAuthError, DocuSignConfigError } = await import("@/lib/docusign-errors");
+    const api = (status: number, body = "") => new DocuSignApiError(`DocuSign API GET -> ${status}: ${body}`, status);
+    expect(classifyEnvelopeReadError(api(404, '{"errorCode":"ENVELOPE_DOES_NOT_EXIST"}'))).toBe("not_found");
+    expect(classifyEnvelopeReadError(api(400, '{"errorCode":"ENVELOPE_DOES_NOT_EXIST"}'))).toBe("not_found");
+    expect(classifyEnvelopeReadError(api(404, "<html>"))).toBe("general");
+    for (const status of [401, 403, 408, 429, 500, 503]) {
+      expect(classifyEnvelopeReadError(api(status, "ENVELOPE_DOES_NOT_EXIST"))).toBe("general");
+    }
+    expect(classifyEnvelopeReadError(new DocuSignAuthError("x", 401))).toBe("general");
+    expect(classifyEnvelopeReadError(new DocuSignConfigError("x"))).toBe("general");
+    expect(classifyEnvelopeReadError(new TypeError("fetch failed"))).toBe("general");
+    expect(classifyEnvelopeReadError(api(400, '{"errorCode":"INVALID_REQUEST_PARAMETER"}'))).toBe("envelope");
   });
 });

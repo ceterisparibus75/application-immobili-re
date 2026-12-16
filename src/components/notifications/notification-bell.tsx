@@ -18,6 +18,7 @@ import { formatDistanceToNow } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
 import type { NotificationType } from "@/generated/prisma/client";
+import { isSignatureActionLink } from "@/lib/signature-notification";
 
 /* ------------------------------------------------------------------ */
 /*  Config                                                             */
@@ -63,6 +64,17 @@ const TYPE_URGENCY: Record<NotificationType, UrgencyLevel> = {
   WEBHOOK_DISABLED: "action",
 };
 
+/**
+ * Ton d'une notification : celui de son type, sauf une demande de signature à
+ * reprendre (lien `?signature=<id>` : vérification DocuSign interrompue,
+ * enveloppe introuvable) qui est une action à faire, sans nouveau type
+ * d'enum (relecture R13, 16/12/2026).
+ */
+function notificationUrgency(notif: { type: NotificationType; link?: string | null }): UrgencyLevel {
+  if (notif.type === "DOCUMENT_SIGNED" && isSignatureActionLink(notif.link)) return "action";
+  return TYPE_URGENCY[notif.type] ?? "info";
+}
+
 const URGENCY_STYLES: Record<UrgencyLevel, { icon: string; bg: string; badge: string; label: string }> = {
   urgent: {
     icon: "text-destructive",
@@ -105,10 +117,10 @@ export function NotificationBell() {
   // Filtered notifications
   const filtered = filter === "all"
     ? notifications
-    : notifications.filter((n) => TYPE_URGENCY[n.type] === filter);
+    : notifications.filter((n) => notificationUrgency(n) === filter);
 
   // Count urgent unread
-  const urgentCount = notifications.filter((n) => !n.isRead && TYPE_URGENCY[n.type] === "urgent").length;
+  const urgentCount = notifications.filter((n) => !n.isRead && notificationUrgency(n) === "urgent").length;
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -180,7 +192,7 @@ export function NotificationBell() {
           ) : (
             filtered.map((notif) => {
               const Icon = TYPE_ICONS[notif.type] ?? Bell;
-              const urgency = TYPE_URGENCY[notif.type] ?? "info";
+              const urgency = notificationUrgency(notif);
               const styles = URGENCY_STYLES[urgency];
 
               return (

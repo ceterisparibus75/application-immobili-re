@@ -10,10 +10,13 @@ import {
   attachEnvelopeAsSent,
   mapDocuSignStatus,
   parseEventDate,
-  repairAttachedUnsentRequests,
+  ATTACHED_UNSENT_WHERE,
   SIGNATURE_CORRELATION_FIELD,
   SIGNATURE_STATUS_CHECK_MAX_FAILURES,
+  SIGNATURE_STATUS_CHECK_RESET,
 } from "@/lib/signature-transitions";
+import { classifyEnvelopeReadError, type EnvelopeReadErrorKind } from "@/lib/docusign-errors";
+import { signatureRequestLink } from "@/lib/signature-notification";
 import type { SignatureDocumentType, SignatureStatus } from "@/generated/prisma/client";
 
 /**
@@ -314,36 +317,244 @@ export async function reconcileUnattachedSignatureRequest(request: {
   return envelopeId;
 }
 
-export { SIGNATURE_STATUS_CHECK_MAX_FAILURES };
+export { SIGNATURE_STATUS_CHECK_MAX_FAILURES, SIGNATURE_STATUS_CHECK_RESET };
 
 /**
  * Délai avant la prochaine vérification automatique après `failures` échecs
  * consécutifs (A558) : 20 h, 40 h, 80 h, 160 h puis 320 h (recul exponentiel).
+ * Avec la reprise quotidienne : le lendemain, puis environ 2, 4, 7 et 14 jours
+ * plus tard ; abandon vers le 29ᵉ jour après le premier échec.
  */
 export function signatureStatusCheckDelayMs(failures: number): number {
   return SIGNATURE_STALE_SYNC_MS * 2 ** Math.max(0, failures - 1);
 }
 
-/** Remise à zéro du suivi des échecs de lecture (vérification réussie, A558). */
-export const SIGNATURE_STATUS_CHECK_RESET = { statusCheckFailures: 0, statusCheckNextAt: null } as const;
+/** Motif d'une demande débloquée parce que son enveloppe n'existe pas chez DocuSign. */
+export const ENVELOPE_NOT_FOUND_ERROR =
+  "Enveloppe introuvable chez DocuSign (confirmé par deux lectures) : demande débloquée, le document peut être renvoyé";
+
+/** Demande dont l'enveloppe est relue chez DocuSign. */
+export type SignatureEnvelopeCheckRequest = {
+  id: string;
+  societyId: string;
+  status: SignatureStatus;
+  envelopeId: string;
+  documentName: string;
+  leaseId: string | null;
+  statusCheckFailures: number;
+};
 
 /**
- * A558 : enregistre un échec de lecture du statut chez DocuSign. Chaque
- * tentative date la demande (`updatedAt`) : elle passe derrière les autres au
- * passage suivant. La prochaine vérification est différée (recul
- * exponentiel) ; au bout de SIGNATURE_STATUS_CHECK_MAX_FAILURES échecs, la
- * vérification automatique s'arrête et les gestionnaires sont prévenus une
- * fois (le bouton « Vérifier auprès de DocuSign » reste disponible et relance
- * le suivi). Retourne true si la vérification vient d'être abandonnée.
+ * Résultat d'une relecture d'enveloppe (décision du 16/12/2026) :
+ * - `read` : statut lu et appliqué s'il fait avancer la demande (`changed`) ;
+ * - `released` : enveloppe introuvable confirmée, demande passée FAILED ;
+ * - `unavailable` : panne générale (401, 403, 408, 429, 5xx, réseau), rien
+ *   n'est compté, la demande reste telle quelle (nouvel essai au passage
+ *   suivant) ;
+ * - `envelope_error` : autre refus propre à l'enveloppe, compté dans le recul
+ *   exponentiel si demandé (`abandoned` = vérification automatique arrêtée).
  */
-async function recordStatusCheckFailure(
-  request: { id: string; societyId: string; status: string; documentName: string; leaseId: string | null; statusCheckFailures: number },
-  now: Date
-): Promise<boolean> {
+export type SignatureEnvelopeCheck =
+  | { kind: "read"; next: SignatureStatus | null; changed: boolean }
+  | { kind: "released" }
+  | { kind: "unavailable"; error: unknown }
+  | { kind: "envelope_error"; error: unknown; abandoned: boolean };
+
+type EnvelopeRead =
+  | { kind: "read"; envelope: Awaited<ReturnType<typeof getEnvelopeStatus>> }
+  | { kind: EnvelopeReadErrorKind; error: unknown };
+
+async function readEnvelopeOnce(envelopeId: string): Promise<EnvelopeRead> {
+  try {
+    return { kind: "read", envelope: await getEnvelopeStatus(envelopeId) };
+  } catch (error) {
+    return { kind: classifyEnvelopeReadError(error), error };
+  }
+}
+
+/**
+ * Lecture d'une enveloppe avec confirmation de l'absence : une réponse
+ * « introuvable » est suivie d'une seconde lecture immédiate ; seule une
+ * seconde réponse « introuvable » confirme. Toute autre issue de la seconde
+ * lecture l'emporte (une erreur générale n'est jamais « introuvable »).
+ */
+async function readEnvelopeConfirmingAbsence(envelopeId: string): Promise<EnvelopeRead> {
+  const first = await readEnvelopeOnce(envelopeId);
+  return first.kind === "not_found" ? readEnvelopeOnce(envelopeId) : first;
+}
+
+/**
+ * Enveloppe introuvable confirmée (décision du 16/12/2026, « déblocage
+ * automatique ») : la demande passe FAILED, l'enveloppe est détachée (motif
+ * ENVELOPE_NOT_FOUND_ERROR) et le renvoi redevient possible. Écriture
+ * conditionnelle (même enveloppe, statut non terminal). Journal (audit,
+ * reportError) et notification aux gestionnaires, propre à la demande. Si
+ * l'enveloppe existait malgré tout, le webhook ou la recherche par référence
+ * de corrélation (demandes en échec de moins de 30 jours) la rattache de
+ * nouveau. Retourne true si la demande a été débloquée.
+ */
+async function releaseMissingEnvelope(request: SignatureEnvelopeCheckRequest, now: Date): Promise<boolean> {
+  const written = await prisma.signatureRequest.updateMany({
+    where: {
+      id: request.id,
+      envelopeId: request.envelopeId,
+      status: { in: ["CREATING", "FAILED", "SENT", "DELIVERED"] },
+    },
+    data: {
+      status: "FAILED",
+      envelopeId: null,
+      sendError: ENVELOPE_NOT_FOUND_ERROR,
+      updatedAt: now,
+      ...SIGNATURE_STATUS_CHECK_RESET,
+    },
+  });
+  if (written.count !== 1) return false;
+  reportError("signature.enveloppe.introuvable", new Error("Enveloppe introuvable chez DocuSign"), {
+    signatureRequestId: request.id,
+    envelopeId: request.envelopeId,
+  });
+  try {
+    await createAuditLog({
+      societyId: request.societyId,
+      userId: undefined,
+      action: "UPDATE",
+      entity: "SignatureRequest",
+      entityId: request.id,
+      details: {
+        envelopeId: request.envelopeId,
+        previousStatus: request.status,
+        status: "FAILED",
+        reason: "enveloppe introuvable chez DocuSign, confirmée par deux lectures : demande débloquée",
+      },
+    });
+  } catch (error) {
+    reportError("signature.enveloppe.introuvable.journal", error, { signatureRequestId: request.id });
+  }
+  await notifySignatureManagers(request, {
+    title: "Enveloppe DocuSign introuvable",
+    message: `L'enveloppe DocuSign de « ${request.documentName} » n'existe pas chez DocuSign : la demande est passée en échec et le document peut être renvoyé à la signature.`,
+    errorKey: "signature.enveloppe.introuvable.notification",
+    since: new Date(0),
+  });
+  return true;
+}
+
+/**
+ * Durée minimale d'un épisode d'abandon (A558) : entre le 1ᵉʳ et le 6ᵉ échec
+ * s'écoulent au moins 20 + 40 + 80 + 160 + 320 h (620 h, environ 26 jours),
+ * plus 20 h avant la première relecture après une remise à zéro. Une
+ * notification d'abandon plus ancienne appartient donc forcément à un épisode
+ * précédent (avant une relance manuelle ou par le webhook) : fenêtre de
+ * déduplication de la notification « Vérification DocuSign interrompue ».
+ */
+export function signatureAbandonEpisodeMinMs(): number {
+  let total = 0;
+  for (let failures = 1; failures < SIGNATURE_STATUS_CHECK_MAX_FAILURES; failures++) {
+    total += signatureStatusCheckDelayMs(failures);
+  }
+  return total;
+}
+
+/**
+ * Notification aux ADMIN_SOCIETE et GESTIONNAIRE, propre à la demande (lien
+ * `?signature=<id>`, relecture R13) ; `since` borne la déduplication.
+ */
+async function notifySignatureManagers(
+  request: { id: string; societyId: string; leaseId: string | null },
+  content: { title: string; message: string; errorKey: string; since: Date }
+): Promise<void> {
+  try {
+    const managers = await prisma.userSociety.findMany({
+      where: { societyId: request.societyId, role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
+      select: { userId: true },
+    });
+    await notifyRecipientsOnce({
+      societyId: request.societyId,
+      userIds: managers.map((m) => m.userId),
+      type: "DOCUMENT_SIGNED",
+      title: content.title,
+      message: content.message,
+      link: signatureRequestLink(request),
+      since: content.since,
+    });
+  } catch (error) {
+    reportError(content.errorKey, error, { signatureRequestId: request.id });
+  }
+}
+
+/**
+ * Relit l'enveloppe d'une demande chez DocuSign et applique le résultat
+ * (décisions du 16/12/2026). Partagée par la reprise quotidienne (demandes
+ * envoyées sans évolution et « envois incertains »), le renvoi d'un document
+ * et le bouton « Vérifier auprès de DocuSign ».
+ * - Lecture réussie : transition conditionnelle vers le vrai statut (SENT,
+ *   DELIVERED, COMPLETED, DECLINED, VOIDED) ; sans transition, la demande est
+ *   datée et son suivi remis à zéro. L'archivage du PDF signé reste à
+ *   l'appelant.
+ * - Introuvable confirmé : `releaseMissingEnvelope`.
+ * - Panne générale : rien n'est compté ; avec `countFailure`, la demande est
+ *   seulement datée (`updatedAt`) pour laisser passer les suivantes.
+ * - Autre refus : avec `countFailure`, échec compté (recul exponentiel,
+ *   abandon signalé au 6ᵉ, A558).
+ */
+export async function checkSignatureEnvelope(
+  request: SignatureEnvelopeCheckRequest,
+  now: Date,
+  options: { countFailure: boolean }
+): Promise<SignatureEnvelopeCheck> {
+  const read = await readEnvelopeConfirmingAbsence(request.envelopeId);
+  if (read.kind === "not_found") {
+    await releaseMissingEnvelope(request, now);
+    return { kind: "released" };
+  }
+  if (read.kind === "general") {
+    if (options.countFailure) {
+      await prisma.signatureRequest.updateMany({
+        where: { id: request.id, status: request.status, envelopeId: request.envelopeId },
+        data: { updatedAt: now },
+      });
+    }
+    return { kind: "unavailable", error: read.error };
+  }
+  if (read.kind !== "read") {
+    const abandoned = options.countFailure ? await recordStatusCheckFailure(request, now) : false;
+    return { kind: "envelope_error", error: read.error, abandoned };
+  }
+  const { envelope } = read;
+  const next = mapDocuSignStatus(envelope.status);
+  const changed = next
+    ? await applySignatureStatusUpdate(prisma, request.id, {
+        next,
+        completedAt: parseEventDate(envelope.completedDateTime),
+        declinedAt: parseEventDate(envelope.declinedDateTime),
+        voidedAt: parseEventDate(envelope.voidedDateTime),
+        voidReason: envelope.voidedReason ?? null,
+      })
+    : false;
+  if (!changed) {
+    await prisma.signatureRequest.updateMany({
+      where: { id: request.id, status: request.status },
+      data: { updatedAt: now, ...SIGNATURE_STATUS_CHECK_RESET },
+    });
+  }
+  return { kind: "read", next, changed };
+}
+
+/**
+ * A558 : enregistre un échec de lecture propre à l'enveloppe (jamais une
+ * panne générale). Chaque tentative date la demande (`updatedAt`) : elle passe
+ * derrière les autres au passage suivant. La prochaine vérification est
+ * différée (recul exponentiel) ; au bout de SIGNATURE_STATUS_CHECK_MAX_FAILURES
+ * échecs, la vérification automatique s'arrête et les gestionnaires sont
+ * prévenus, une fois par demande (le bouton « Vérifier auprès de DocuSign »
+ * reste disponible et relance le suivi). Retourne true si la vérification
+ * vient d'être abandonnée.
+ */
+async function recordStatusCheckFailure(request: SignatureEnvelopeCheckRequest, now: Date): Promise<boolean> {
   const failures = request.statusCheckFailures + 1;
   const abandoned = failures >= SIGNATURE_STATUS_CHECK_MAX_FAILURES;
   const written = await prisma.signatureRequest.updateMany({
-    where: { id: request.id, status: request.status as SignatureStatus, statusCheckFailures: request.statusCheckFailures },
+    where: { id: request.id, status: request.status, statusCheckFailures: request.statusCheckFailures },
     data: {
       updatedAt: now,
       statusCheckFailures: failures,
@@ -355,36 +566,39 @@ async function recordStatusCheckFailure(
     signatureRequestId: request.id,
     failures,
   });
-  try {
-    const managers = await prisma.userSociety.findMany({
-      where: { societyId: request.societyId, role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
-      select: { userId: true },
-    });
-    await notifyRecipientsOnce({
-      societyId: request.societyId,
-      userIds: managers.map((m) => m.userId),
-      type: "DOCUMENT_SIGNED",
-      title: "Vérification DocuSign interrompue",
-      message: `L'état de « ${request.documentName} » n'a pas pu être lu chez DocuSign après ${failures} essais : la vérification automatique est arrêtée. Utilisez « Vérifier auprès de DocuSign ».`,
-      link: request.leaseId ? `/baux/${request.leaseId}` : "/documents",
-      since: new Date(0),
-    });
-  } catch (error) {
-    reportError("signature.verification.abandonnee.notification", error, { signatureRequestId: request.id });
-  }
+  await notifySignatureManagers(request, {
+    title: "Vérification DocuSign interrompue",
+    message: `L'état de « ${request.documentName} » n'a pas pu être lu chez DocuSign après ${failures} essais : la vérification automatique est arrêtée. Utilisez « Vérifier auprès de DocuSign ».`,
+    errorKey: "signature.verification.abandonnee.notification",
+    // Une relance (bouton, webhook) suivie d'un nouvel abandon prévient de nouveau.
+    since: new Date(now.getTime() - signatureAbandonEpisodeMinMs()),
+  });
   return true;
 }
+
+const ENVELOPE_CHECK_SELECT = {
+  id: true,
+  societyId: true,
+  status: true,
+  envelopeId: true,
+  documentName: true,
+  leaseId: true,
+  statusCheckFailures: true,
+} as const;
 
 /**
  * Reprise quotidienne (tâche lease-alerts) :
  * - PDF signés non archivés (moins de 5 essais) ;
- * - demandes « envoi en cours » ou « échec » déjà dotées d'une enveloppe
- *   (rattachement interrompu de l'ancien code) remises « envoyées » (A557) ;
+ * - « envois incertains » (`CREATING` ou `FAILED` dotés d'une enveloppe) :
+ *   enveloppe lue chez DocuSign et vrai statut appliqué (décision du
+ *   16/12/2026) ; DocuSign indisponible → la demande reste bloquante ;
  * - demandes restées « envoi en cours » plus de 15 minutes, ou en échec
  *   depuis moins de 30 jours, rattachées à leur enveloppe si DocuSign l'a
  *   créée malgré tout, sinon passées en échec ;
  * - demandes envoyées sans évolution depuis 20 h, relues chez DocuSign (A435),
- *   avec recul exponentiel et abandon signalé des lectures en échec (A558).
+ *   avec recul exponentiel et abandon signalé des lectures en échec propres à
+ *   l'enveloppe (A558) ; une panne générale ne compte pas ;
+ * - enveloppe introuvable confirmée → demande débloquée (FAILED).
  */
 export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
   const summary = {
@@ -395,7 +609,9 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     statusChecked: 0,
     statusUpdated: 0,
     statusErrors: 0,
+    statusUnavailable: 0,
     statusAbandoned: 0,
+    released: 0,
     repaired: 0,
   };
 
@@ -416,12 +632,61 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     if (result.status === "error") summary.archiveErrors++;
   }
 
-  // A557 : demandes incohérentes (enveloppe rattachée, statut resté CREATING
-  // ou FAILED) remises en cours avant toute recherche.
+  const checkAndCount = async (request: SignatureEnvelopeCheckRequest, onRead: () => void) => {
+    const check = await checkSignatureEnvelope(request, now, { countFailure: true });
+    if (check.kind === "released") {
+      summary.released++;
+      return;
+    }
+    if (check.kind === "unavailable") {
+      summary.statusUnavailable++;
+      console.error("[retryPendingSignatureWork] DocuSign indisponible", request.id, check.error);
+      return;
+    }
+    if (check.kind === "envelope_error") {
+      summary.statusErrors++;
+      if (check.abandoned) summary.statusAbandoned++;
+      console.error("[retryPendingSignatureWork] lecture du statut", request.id, check.error);
+      return;
+    }
+    onRead();
+    if (check.changed) {
+      summary.statusUpdated++;
+      if (check.next === "COMPLETED") {
+        const archived = await archiveSignedDocument(request.id);
+        if (archived.status === "archived") summary.archived++;
+        if (archived.status === "error") summary.archiveErrors++;
+      }
+    }
+  };
+
+  // A557, décision du 16/12/2026 (« Interroger DocuSign ») : envois incertains
+  // (enveloppe rattachée, statut resté CREATING ou FAILED) relus chez DocuSign,
+  // jamais remis SENT à l'aveugle.
   try {
-    summary.repaired = await repairAttachedUnsentRequests(prisma);
+    const attachedUnsent = await prisma.signatureRequest.findMany({
+      where: {
+        ...ATTACHED_UNSENT_WHERE,
+        statusCheckFailures: { lt: SIGNATURE_STATUS_CHECK_MAX_FAILURES },
+        OR: [{ statusCheckNextAt: null }, { statusCheckNextAt: { lte: now } }],
+      },
+      select: ENVELOPE_CHECK_SELECT,
+      orderBy: { updatedAt: "asc" },
+      take: limit,
+    });
+    for (const request of Array.isArray(attachedUnsent) ? attachedUnsent : []) {
+      if (!request.envelopeId) continue;
+      try {
+        await checkAndCount({ ...request, envelopeId: request.envelopeId }, () => {
+          summary.repaired++;
+        });
+      } catch (error) {
+        summary.statusErrors++;
+        console.error("[retryPendingSignatureWork] envoi incertain", request.id, error);
+      }
+    }
   } catch (error) {
-    console.error("[retryPendingSignatureWork] demandes incohérentes", error);
+    console.error("[retryPendingSignatureWork] envois incertains", error);
   }
 
   const staleCreating = new Date(now.getTime() - CREATING_STALE_MS);
@@ -452,13 +717,11 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
 
   // A435 : notification finale perdue. Les demandes envoyées (SENT ou
   // DELIVERED) sans évolution depuis 20 h sont relues chez DocuSign, les plus
-  // anciennement vérifiées d'abord ; transitions conditionnelles habituelles,
-  // archivage si la signature est terminée. Toute tentative, réussie ou non,
-  // date la demande (`updatedAt`) pour laisser la place aux suivantes.
-  // A558 : une lecture en échec diffère la prochaine vérification de cette
-  // demande (`statusCheckNextAt`, recul exponentiel) et l'abandonne au bout de
-  // SIGNATURE_STATUS_CHECK_MAX_FAILURES échecs : vingt enveloppes illisibles
-  // ne bloquent plus les suivantes.
+  // anciennement vérifiées d'abord. Toute tentative date la demande
+  // (`updatedAt`). A558 : un échec propre à l'enveloppe diffère la prochaine
+  // vérification (recul exponentiel) et l'abandonne au bout de
+  // SIGNATURE_STATUS_CHECK_MAX_FAILURES échecs ; une panne générale ne compte
+  // pas (relecture R13 : une panne de quatre semaines n'abandonne rien).
   const staleSent = new Date(now.getTime() - SIGNATURE_STALE_SYNC_MS);
   const stalePending = await prisma.signatureRequest.findMany({
     where: {
@@ -468,61 +731,16 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
       statusCheckFailures: { lt: SIGNATURE_STATUS_CHECK_MAX_FAILURES },
       OR: [{ statusCheckNextAt: null }, { statusCheckNextAt: { lte: now } }],
     },
-    select: {
-      id: true,
-      societyId: true,
-      status: true,
-      envelopeId: true,
-      documentName: true,
-      leaseId: true,
-      statusCheckFailures: true,
-    },
+    select: ENVELOPE_CHECK_SELECT,
     orderBy: { updatedAt: "asc" },
     take: limit,
   });
   for (const request of Array.isArray(stalePending) ? stalePending : []) {
     if (!request.envelopeId) continue;
-    let envelope: Awaited<ReturnType<typeof getEnvelopeStatus>>;
     try {
-      envelope = await getEnvelopeStatus(request.envelopeId);
-    } catch (error) {
-      summary.statusErrors++;
-      console.error("[retryPendingSignatureWork] lecture du statut", request.id, error);
-      try {
-        if (await recordStatusCheckFailure(request, now)) summary.statusAbandoned++;
-      } catch (recordError) {
-        console.error("[retryPendingSignatureWork] échec de lecture non enregistré", request.id, recordError);
-      }
-      continue;
-    }
-    try {
-      summary.statusChecked++;
-      const next = mapDocuSignStatus(envelope.status);
-      const changed = next
-        ? await applySignatureStatusUpdate(prisma, request.id, {
-            next,
-            completedAt: parseEventDate(envelope.completedDateTime),
-            declinedAt: parseEventDate(envelope.declinedDateTime),
-            voidedAt: parseEventDate(envelope.voidedDateTime),
-            voidReason: envelope.voidedReason ?? null,
-          })
-        : false;
-      if (changed) {
-        summary.statusUpdated++;
-        if (request.statusCheckFailures > 0) {
-          await prisma.signatureRequest.updateMany({ where: { id: request.id }, data: { ...SIGNATURE_STATUS_CHECK_RESET } });
-        }
-        if (next === "COMPLETED") {
-          const archived = await archiveSignedDocument(request.id);
-          if (archived.status === "archived") summary.archived++;
-          if (archived.status === "error") summary.archiveErrors++;
-        }
-      } else {
-        await prisma.signatureRequest.updateMany({
-          where: { id: request.id, status: request.status },
-          data: { updatedAt: now, ...SIGNATURE_STATUS_CHECK_RESET },
-        });
-      }
+      await checkAndCount({ ...request, envelopeId: request.envelopeId }, () => {
+        summary.statusChecked++;
+      });
     } catch (error) {
       summary.statusErrors++;
       console.error("[retryPendingSignatureWork] mise à jour du statut", request.id, error);

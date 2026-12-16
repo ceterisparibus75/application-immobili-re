@@ -54,3 +54,35 @@ export function isDefiniteEnvelopeRejection(error: unknown): boolean {
   }
   return false;
 }
+
+/**
+ * Classement d'un échec de LECTURE d'enveloppe (décision du 16/12/2026) :
+ * - `not_found` : DocuSign répond que l'enveloppe n'existe pas — réponse 400
+ *   ou 404 portant le code `ENVELOPE_DOES_NOT_EXIST`. Un 404 sans ce code
+ *   (adresse d'API erronée, page d'erreur d'un intermédiaire) n'est pas
+ *   « introuvable » ;
+ * - `general` : panne ou refus qui ne dit rien de l'enveloppe — configuration
+ *   absente, authentification refusée (401, 403), délai dépassé (408), trop
+ *   de requêtes (429), erreur du serveur (5xx), coupure réseau, réponse
+ *   illisible, toute erreur hors client DocuSign. Ne compte jamais comme un
+ *   échec de l'enveloppe (une panne de plusieurs semaines n'abandonne pas les
+ *   demandes) ;
+ * - `envelope` : autre refus 4xx propre à l'enveloppe (compte dans le recul
+ *   exponentiel des relectures, A558).
+ */
+export type EnvelopeReadErrorKind = "not_found" | "general" | "envelope";
+
+export const ENVELOPE_NOT_FOUND_CODE = "ENVELOPE_DOES_NOT_EXIST";
+
+export function classifyEnvelopeReadError(error: unknown): EnvelopeReadErrorKind {
+  if (!error || typeof error !== "object") return "general";
+  const { name, status, message } = error as { name?: unknown; status?: unknown; message?: unknown };
+  if (name !== "DocuSignApiError" || typeof status !== "number") return "general";
+  if ((status === 400 || status === 404) && typeof message === "string" && message.includes(ENVELOPE_NOT_FOUND_CODE)) {
+    return "not_found";
+  }
+  if (status === 401 || status === 403 || status === 408 || status === 429 || status >= 500 || status < 400) {
+    return "general";
+  }
+  return status === 404 ? "general" : "envelope";
+}

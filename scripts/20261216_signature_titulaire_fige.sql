@@ -49,11 +49,17 @@ RESET lock_timeout;
 -- WHERE table_schema = current_schema() AND table_name = 'SignatureRequest'
 --   AND column_name IN ('tenantId', 'statusCheckFailures', 'statusCheckNextAt');
 
--- Contrôle (lecture seule, A557) : demandes restées « envoi en cours » ou
--- « échec » alors qu'une enveloppe leur est rattachée (rattachement interrompu
--- de l'ancien code). Le code les remet « envoyées » de lui-même (reprise
--- quotidienne, vérification, nouvel envoi du même bail) : aucune reprise
--- manuelle n'est nécessaire.
+-- Contrôle (lecture seule, A557) — À LANCER AVANT LE DÉPLOIEMENT : demandes
+-- restées « envoi en cours » ou « échec » alors qu'une enveloppe leur est
+-- rattachée (rattachement interrompu de l'ancien code). Décision du 16/12/2026 :
+-- le code ne les remet plus « envoyées » à l'aveugle ; il lit chaque enveloppe
+-- chez DocuSign (reprise quotidienne, bouton « Vérifier auprès de DocuSign »,
+-- nouvel envoi du même bail) et applique son vrai statut. Dès le déploiement,
+-- chacune BLOQUE le renvoi de son bail ou document tant que DocuSign n'a pas
+-- répondu ; une enveloppe confirmée introuvable (deux lectures) débloque la
+-- demande (échec, notification). Une enveloppe illisible pour une autre raison
+-- garde le bail bloqué : relever ces lignes avant le déploiement pour les
+-- suivre (bouton du bail, notifications « Vérification DocuSign interrompue »).
 -- SELECT id, "societyId", "leaseId", "documentId", status, "envelopeId", "createdAt"
 -- FROM "SignatureRequest"
 -- WHERE status IN ('CREATING', 'FAILED') AND "envelopeId" IS NOT NULL;
