@@ -23,7 +23,8 @@ describe("clés API — génération et vérification", () => {
     expect(key.startsWith(`${prefix}_`)).toBe(true);
     expect(parseApiKeyPrefix(key)).toBe(prefix);
     expect(keyHash).toBe(createHash("sha256").update(key).digest("hex"));
-    expect(keyHash).not.toContain(key.split("_")[2]);
+    // Le secret (base64url) peut lui-même contenir « _ » : on le découpe après le préfixe.
+    expect(keyHash).not.toContain(key.slice(prefix.length + 1));
   });
 
   it("deux clés générées sont différentes", () => {

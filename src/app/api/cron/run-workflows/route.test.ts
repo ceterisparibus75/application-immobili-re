@@ -5,7 +5,10 @@ const { executeWorkflowSteps } = vi.hoisted(() => ({
   executeWorkflowSteps: vi.fn(),
 }));
 
-vi.mock("@/lib/workflow-engine", () => ({ executeWorkflowSteps }));
+vi.mock("@/lib/workflow-steps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflow-steps")>()),
+  executeWorkflowSteps,
+}));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
@@ -29,6 +32,7 @@ beforeEach(() => {
   prismaMock.workflowRun.update.mockResolvedValue({} as never);
   prismaMock.workflow.update.mockResolvedValue({} as never);
   executeWorkflowSteps.mockResolvedValue([{ status: "success" }]);
+  prismaMock.workflowRun.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/cron/run-workflows", () => {
@@ -190,5 +194,16 @@ describe("A147 — planification effective", () => {
     const res = await GET(new Request("http://localhost", { headers: { Authorization: "Bearer cron-secret" } }));
     expect(await res.json()).toMatchObject({ executed: 0, failed: 1 });
     expect(executeWorkflowSteps).not.toHaveBeenCalled();
+  });
+});
+
+describe("Revue de A302 — interruption d'une exécution planifiée", () => {
+  it("A302 — une interruption (reprise plus tard) est comptée « interrompue », pas en échec", async () => {
+    const { WorkflowInterruption } = await import("@/lib/workflow-steps");
+    prismaMock.workflow.findMany.mockResolvedValue([SCHEDULED_WORKFLOW] as never);
+    executeWorkflowSteps.mockRejectedValueOnce(new WorkflowInterruption("Diffusion interrompue : connexion perdue"));
+    const res = await GET(new Request("http://localhost", { headers: { Authorization: "Bearer cron-secret" } }));
+    const body = await res.json();
+    expect(body).toMatchObject({ failed: 0, interrupted: 1 });
   });
 });
