@@ -37,7 +37,9 @@ const params = {
 let asset: Row;
 let lines: Line[];
 let entries: Entry[];
-let accounts: Array<{ id: string; code: string }>;
+let accounts: Array<{ id: string; code: string; isActive?: boolean }>;
+/** Écritures des dotations déjà passées (hors écritures créées par la sortie). */
+let ledger: Array<{ id: string; status: string; fiscalYearId: string }>;
 let fy: { id: string; isClosed: boolean; startDate: Date; endDate: Date; year: number };
 let txQueue: Promise<unknown>;
 
@@ -103,6 +105,7 @@ beforeEach(() => {
   };
   entries = [];
   accounts = [{ id: "a675", code: "675000" }];
+  ledger = [{ id: "e2026", status: "VALIDEE", fiscalYearId: "fy2026" }];
   fy = { id: "fy2027", isClosed: false, year: 2027, startDate: new Date("2027-01-01"), endDate: new Date("2027-12-31") };
   txQueue = Promise.resolve();
 
@@ -146,22 +149,36 @@ beforeEach(() => {
     return { fixedAsset: { name: asset.name } };
   }) as never);
   db.fiscalYear.findFirst.mockImplementation((async () => fy) as never);
-  db.accountingAccount.findMany.mockImplementation((async ({ where }: { where: { code?: { startsWith: string } } }) =>
-    accounts.filter((a) => !where.code || a.code.startsWith(where.code.startsWith))) as never);
-  db.accountingAccount.upsert.mockImplementation((async ({ create }: { create: { code: string } }) => {
-    const created = { id: `a${create.code.slice(0, 3)}`, code: create.code };
-    accounts.push(created);
-    return created;
+  db.accountingAccount.findMany.mockImplementation((async ({ where }: { where: { code?: { startsWith: string }; isActive?: boolean } }) =>
+    accounts.filter(
+      (a) => (!where.code || a.code.startsWith(where.code.startsWith)) && (where.isActive !== true || a.isActive !== false)
+    )) as never);
+  db.accountingAccount.createMany.mockImplementation((async ({ data }: { data: Array<{ code: string }> }) => {
+    let count = 0;
+    for (const row of data) {
+      if (accounts.some((a) => a.code === row.code)) continue;
+      accounts.push({ id: `a${row.code.slice(0, 3)}`, code: row.code, isActive: true });
+      count += 1;
+    }
+    return { count };
+  }) as never);
+  db.accountingAccount.findUnique.mockImplementation((async ({ where }: { where: { societyId_code: { code: string } } }) => {
+    const hit = accounts.find((a) => a.code === where.societyId_code.code);
+    return hit ? { id: hit.id, isActive: hit.isActive !== false } : null;
   }) as never);
   db.journalEntry.create.mockImplementation((async ({ data }: { data: Row & { lines: { create: Entry["lines"] } } }) => {
     const entry = { ...data, id: `je${entries.length + 1}`, lines: data.lines.create } as Entry;
     entries.push(entry);
     return { id: entry.id };
   }) as never);
-  db.journalEntry.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) =>
-    entries
+  db.journalEntry.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) => [
+    ...entries
       .filter((e) => where.id.in.includes(e.id))
-      .map((e) => ({ ...e, piece: e.piece, isValidated: false, fiscalYear: { isClosed: false } }))) as never);
+      .map((e) => ({ ...e, piece: e.piece, isValidated: false, fiscalYear: { isClosed: false } })),
+    ...ledger
+      .filter((e) => where.id.in.includes(e.id) && !entries.some((x) => x.id === e.id))
+      .map((e) => ({ ...e, piece: null, isValidated: e.status !== "BROUILLON", fiscalYear: { isClosed: false } })),
+  ]) as never);
   db.journalEntry.findFirst.mockImplementation((async ({ where }: { where: { id: string } }) => {
     const entry = entries.find((e) => e.id === where.id);
     return entry ? { ...entry, fiscalYear: fy } : null;
@@ -241,12 +258,15 @@ describe("disposeFixedAsset — calcul et écritures", () => {
       ["a462", 11000, 0],
       ["a775", 0, 11000],
     ]);
-    expect(db.accountingAccount.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ create: expect.objectContaining({ code: "462000", type: "4" }) })
-    );
-    expect(db.accountingAccount.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ create: expect.objectContaining({ code: "775000", type: "7" }) })
-    );
+    expect(db.accountingAccount.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ code: "462000", type: "4" })],
+      skipDuplicates: true,
+    });
+    expect(db.accountingAccount.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ code: "775000", type: "7" })],
+      skipDuplicates: true,
+    });
+    expect(db.accountingAccount.upsert).not.toHaveBeenCalled();
     expect(asset).toMatchObject({ disposalPrice: 11000, disposalSaleEntryId: "je3", disposalComment: "Vente à un voisin" });
   });
 
@@ -257,7 +277,7 @@ describe("disposeFixedAsset — calcul et écritures", () => {
       ["mon462", 5000, 0],
       ["mon775", 0, 5000],
     ]);
-    expect(db.accountingAccount.upsert).not.toHaveBeenCalled();
+    expect(db.accountingAccount.createMany).not.toHaveBeenCalled();
   });
 
   it("exercice décalé (01/07/2026 – 30/06/2027) : sortie du 31/05/2027 dans cet exercice, 5 mois de 2027", async () => {
@@ -439,5 +459,80 @@ describe("clôture après une sortie enregistrée par l'application", () => {
     expect(check?.status).toBe("PASS");
     expect(check?.detail).not.toContain("à régulariser");
     expect(check?.detail).toContain("1 sortie(s) d'immobilisation enregistrée(s) dans l'application");
+  });
+});
+
+describe("relecture A363 — verrous des dotations déjà passées, comptes, messages", () => {
+  it("ordre canonique : exercices FOR SHARE (triés, dont celui de la dotation 2026), écritures des dotations FOR UPDATE (triées), dotations, immobilisation", async () => {
+    expect((await dispose()).success).toBe(true);
+    const calls = db.$queryRaw.mock.calls.map((call) => rawSql(call[0]));
+    const order = db.$queryRaw.mock.invocationCallOrder;
+    const fyLocks = calls
+      .map((sql, i) => ({ sql, i }))
+      .filter(({ sql }) => sql.includes('FROM "FiscalYear"') && sql.includes("FOR SHARE"));
+    // Exercice de la dotation 2026 (écriture existante) et exercice de la sortie, triés par id.
+    expect(fyLocks.map(({ i }) => db.$queryRaw.mock.calls[i][1])).toEqual(["fy2026", "fy2027"]);
+    const entryLockIndex = calls.findIndex((sql) => sql.includes('FROM "JournalEntry"') && sql.includes("FOR UPDATE"));
+    expect(entryLockIndex).toBeGreaterThanOrEqual(0);
+    expect(calls[entryLockIndex]).toContain('ORDER BY "id"');
+    const linesLock = order[calls.findIndex((sql) => sql.includes('FROM "FixedAssetDepreciationLine"') && sql.includes("FOR UPDATE"))];
+    expect(order[fyLocks[fyLocks.length - 1].i]).toBeLessThan(order[entryLockIndex]);
+    expect(order[entryLockIndex]).toBeLessThan(linesLock);
+  });
+
+  it("suppression de la dotation 2026 au journal avant la sortie : la sortie, qui attendait, voit la dotation à comptabiliser et refuse", async () => {
+    ledger = [];
+    entries.push({ id: "e2026", status: "BROUILLON", fiscalYearId: "fy2026", lines: [] });
+    const [removal, disposal] = await Promise.all([deleteJournalEntry(SOCIETY_ID, "e2026"), dispose()]);
+    expect(removal.success).toBe(true);
+    expect(disposal.success).toBe(false);
+    expect(disposal.error).toContain("Générez d'abord la dotation 2026");
+    expect(asset.status).toBe("ACTIVE");
+    expect(lines[0]).toMatchObject({ status: "PLANNED", journalEntryId: null });
+  });
+
+  it("une dotation comptabilisée dont l'écriture n'a pas été verrouillée (apparue entre-temps) fait recommencer", async () => {
+    ledger = [];
+    const result = await dispose();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("a changé entre-temps");
+    expect(db.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("dotation de l'année déjà VALIDÉE au-delà du prorata : le message ne propose plus de supprimer un brouillon", async () => {
+    lines[1].status = "POSTED";
+    lines[1].journalEntryId = "e2027";
+    ledger.push({ id: "e2027", status: "VALIDEE", fiscalYearId: "fy2027" });
+    const result = await dispose();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("validée et ne se supprime plus");
+    expect(result.error).not.toContain("supprimez son brouillon");
+  });
+
+  it("dotation de l'année en BROUILLON au-delà du prorata : supprimer le brouillon puis enregistrer la sortie", async () => {
+    lines[1].status = "POSTED";
+    lines[1].journalEntryId = "e2027";
+    ledger.push({ id: "e2027", status: "BROUILLON", fiscalYearId: "fy2027" });
+    const result = await dispose();
+    expect(result.error).toContain("supprimez son brouillon depuis le journal");
+  });
+
+  it("comptes 462 / 775 créés dans la transaction, après les verrous", async () => {
+    expect((await dispose({ reason: "SALE", salePrice: 1000 })).success).toBe(true);
+    const calls = db.$queryRaw.mock.calls.map((call) => rawSql(call[0]));
+    const assetLock = db.$queryRaw.mock.invocationCallOrder[calls.findIndex((sql) => sql.includes('"disposalDate" FROM "FixedAsset"'))];
+    expect(db.$transaction.mock.invocationCallOrder[0]).toBeLessThan(db.accountingAccount.createMany.mock.invocationCallOrder[0]);
+    expect(assetLock).toBeLessThan(db.accountingAccount.createMany.mock.invocationCallOrder[0]);
+  });
+
+  it("compte 675000 désactivé : pas de réactivation silencieuse, la sortie est refusée avec un message", async () => {
+    accounts = [{ id: "a675", code: "675000", isActive: false }];
+    const result = await dispose();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("Le compte 675000");
+    expect(result.error).toContain("est désactivé");
+    expect(accounts[0].isActive).toBe(false);
+    expect(db.accountingAccount.upsert).not.toHaveBeenCalled();
+    expect(db.journalEntry.create).not.toHaveBeenCalled();
   });
 });

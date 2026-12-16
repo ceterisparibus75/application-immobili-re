@@ -221,6 +221,7 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
                 amount: line.amount,
                 status: line.status,
                 journalEntryId: line.journalEntryId,
+                entryValidated: line.journalEntry ? line.journalEntry.status !== "BROUILLON" : undefined,
               }))}
             />
           )}

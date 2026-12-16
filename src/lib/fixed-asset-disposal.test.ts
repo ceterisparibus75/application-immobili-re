@@ -198,3 +198,49 @@ describe("annulation et comptes", () => {
     expect(pickAccountByPrefix([{ code: "775000" }], "675")).toBeNull();
   });
 });
+
+describe("relecture A363 — aucune dotation avant le jour de mise en service", () => {
+  const utc = (s: string) => new Date(`${s}T00:00:00.000Z`);
+  const asset = { depreciableBase: 12000, residualValue: 0, serviceStartDate: utc("2026-03-20"), durationMonths: 120, acquisitionDate: utc("2026-03-01") };
+
+  it("mise en service le 20/03/2026, sortie le 10/03/2026 : 0 € (et non 32,26 €)", () => {
+    expect(depreciationCentsUntil(asset, utc("2026-03-10"))).toBe(0);
+    expect(depreciationCentsUntil(asset, utc("2026-03-19"))).toBe(0);
+  });
+
+  it("le jour même de la mise en service, la règle du plan s'applique de nouveau", () => {
+    expect(depreciationCentsUntil(asset, utc("2026-03-20"))).toBeGreaterThan(0);
+  });
+
+  it("la sortie avant mise en service ne crée aucune dotation complémentaire", () => {
+    const plan = buildFixedAssetDisposalPlan({
+      asset,
+      lines: [{ id: "l2026", fiscalYear: 2026, amount: 1000, status: "PLANNED", journalEntryId: null }],
+      disposalDate: utc("2026-03-10"),
+      salePrice: null,
+    });
+    expect(plan.complementCents).toBe(0);
+    expect(plan.accumulatedCents).toBe(0);
+    expect(plan.disposalLine).toMatchObject({ amount: 0, skip: true });
+  });
+
+  it("dotation de l'année validée au-delà du prorata : message sans « supprimez son brouillon »", () => {
+    const run = (entryValidated: boolean | undefined) => {
+      try {
+        buildFixedAssetDisposalPlan({
+          asset,
+          lines: [{ id: "l2026", fiscalYear: 2026, amount: 1000, status: "POSTED", journalEntryId: "e1", entryValidated }],
+          disposalDate: utc("2026-03-10"),
+          salePrice: null,
+        });
+        return "";
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    expect(run(true)).toContain("validée et ne se supprime plus");
+    expect(run(true)).not.toContain("supprimez son brouillon");
+    expect(run(false)).toContain("supprimez son brouillon depuis le journal");
+    expect(run(undefined)).toContain("si elle est validée");
+  });
+});
