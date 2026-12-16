@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getLeaseOverlapWhere, getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyAt } from "./lease-scope";
+import { getLeaseOverlapWhere, getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyAt, lotOccupancyPredicate, lotOccupancyRelationsSelect } from "./lease-scope";
 
 describe("lease-scope", () => {
   it("définit le périmètre d'un bail qui chevauche un exercice financier", () => {
@@ -101,5 +101,33 @@ describe("lease-scope", () => {
     expect(before.get("A2")!.isPrimary).toBe(false);
     const after = lotOccupancyAt([lease], new Date("2027-01-02"));
     expect(after.get("A2")!.isPrimary).toBe(true);
+  });
+});
+
+describe("lotOccupancyPredicate — lots occupés à une date (A349)", () => {
+  const asOf = new Date(2026, 11, 15);
+  const lease = (id: string, lotId: string, startDate: Date, leaseLots: string[] = [lotId]) => ({
+    id, lotId, status: "EN_COURS", startDate, endDate: null, exitDate: null, deletedAt: null,
+    leaseLots: leaseLots.map((l) => ({ lotId: l })), amendments: [],
+  });
+
+  it("bail futur : lot non occupé malgré le statut OCCUPE ; bail en cours : lots principal et secondaire occupés", () => {
+    const current = lease("b1", "lot-1", new Date(2020, 0, 1), ["lot-1", "lot-2"]);
+    const lots = [
+      { id: "lot-1", status: "OCCUPE", leases: [current], leaseLots: [{ lease: current }], _count: { leases: 1, leaseLots: 1 } },
+      { id: "lot-2", status: "OCCUPE", leases: [], leaseLots: [{ lease: current }], _count: { leases: 0, leaseLots: 1 } },
+      // Bail du 01/01/2027 : la requête ne le renvoie pas (non commencé), mais il est compté rattaché.
+      { id: "lot-3", status: "OCCUPE", leases: [], leaseLots: [], _count: { leases: 1, leaseLots: 1 } },
+      { id: "lot-4", status: "OCCUPE", leases: [], leaseLots: [], _count: { leases: 0, leaseLots: 0 } },
+      { id: "lot-5", status: "VACANT", leases: [lease("b5", "lot-5", new Date(2027, 0, 1))], leaseLots: [], _count: { leases: 1, leaseLots: 1 } },
+    ];
+    const isOccupied = lotOccupancyPredicate(lots, asOf);
+    expect(lots.map(isOccupied)).toEqual([true, true, false, true, false]);
+  });
+
+  it("relations à charger : baux qui occupent à la date (non supprimés, commencés)", () => {
+    const select = lotOccupancyRelationsSelect(asOf);
+    expect(select.leases.where).toMatchObject({ deletedAt: null, startDate: { lte: asOf } });
+    expect(select.leaseLots.where.lease).toMatchObject({ deletedAt: null, startDate: { lte: asOf } });
   });
 });

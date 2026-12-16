@@ -9,7 +9,7 @@ import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
 import { buildingMarketValue, type ValuationCoverage } from "@/lib/building-market-value";
-import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyAt, occupancyLeaseSelect, type OccupancyLease } from "@/lib/reports/lease-scope";
+import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyPredicate, lotOccupancyRelationsSelect } from "@/lib/reports/lease-scope";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueDate, invoiceRevenueWhere, sumInvoiceRevenue } from "@/lib/invoice-revenue-scope";
 import {
@@ -104,13 +104,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     select: {
       name: true,
       lots: {
-        select: {
-          id: true,
-          status: true,
-          leases: { where: occupyingWhere, select: occupancyLeaseSelect },
-          leaseLots: { where: { lease: occupyingWhere }, select: { lease: { select: occupancyLeaseSelect } } },
-          _count: { select: { leases: { where: { deletedAt: null } }, leaseLots: { where: { lease: { deletedAt: null } } } } },
-        },
+        select: { id: true, status: true, ...lotOccupancyRelationsSelect(now) },
       },
     },
   });
@@ -299,21 +293,9 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   const revenueChange = calculateRevenueChange(currentMonthRevenue, prevMonthRevenue);
 
   // 3. Taux d'occupation par immeuble, à la date du jour (A349, règle des rapports)
-  const occupancyCandidates = new Map<string, OccupancyLease>();
-  for (const b of buildingsRaw) {
-    for (const lot of b.lots) {
-      for (const lease of lot.leases ?? []) occupancyCandidates.set(lease.id, lease);
-      for (const link of lot.leaseLots ?? []) occupancyCandidates.set(link.lease.id, link.lease);
-    }
-  }
-  const lotOccupancy = lotOccupancyAt([...occupancyCandidates.values()], now);
-  const isLotOccupied = (lot: (typeof buildingsRaw)[number]["lots"][number]) => {
-    if (lotOccupancy.has(lot.id)) return true;
-    // Aucun bail rattaché : le statut saisi fait foi. Un lot OCCUPE par un bail futur ou terminé
-    // (statut posé à la création du bail) n'est pas occupé aujourd'hui.
-    const linkedLeases = (lot._count?.leases ?? 0) + (lot._count?.leaseLots ?? 0);
-    return lot.status === "OCCUPE" && linkedLeases === 0;
-  };
+  // Lot sans aucun bail rattaché : le statut saisi fait foi. Un lot OCCUPE par un bail futur ou
+  // terminé (statut posé à la création du bail) n'est pas occupé aujourd'hui.
+  const isLotOccupied = lotOccupancyPredicate(buildingsRaw.flatMap((b) => b.lots), now);
   const buildingOccupancy: BuildingOccupancy[] = buildingsRaw
     .filter((b) => b.lots.length > 0)
     .map((b) => {

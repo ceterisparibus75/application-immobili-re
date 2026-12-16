@@ -1,7 +1,8 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyPredicate, lotOccupancyRelationsSelect, occupancyLeaseSelect } from "@/lib/reports/lease-scope";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
@@ -228,27 +229,35 @@ export async function deleteBuilding(
   }
 }
 
-const BUILDING_INCLUDE = {
-  lots: {
-    select: {
-      id: true,
-      number: true,
-      status: true,
-      currentRent: true,
-      area: true,
-      leases: {
-        where: { status: "EN_COURS" as const },
-        select: {
-          id: true,
-          currentRentHT: true,
-          paymentFrequency: true,
-          endDate: true,
-          rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect,
+/**
+ * Lots d'un immeuble pour la liste et ses indicateurs (A349, audit du 15/12/2026) :
+ * occupation et loyer en vigueur à `asOf` selon la règle des rapports
+ * (`src/lib/reports/lease-scope.ts`) — un bail qui n'a pas commencé n'occupe
+ * pas le lot et ne porte aucun loyer, même si sa création a passé le lot à
+ * OCCUPE. Les baux chargés sont ceux qui occupent le lot (lot principal) ;
+ * avenants de loyer et de lots réunis (`reportLeaseAmendmentsSelect`).
+ */
+function buildingInclude(asOf: Date) {
+  return {
+    lots: {
+      select: {
+        id: true,
+        number: true,
+        status: true,
+        currentRent: true,
+        area: true,
+        ...lotOccupancyRelationsSelect(asOf),
+        leases: {
+          where: getOccupyingLeaseWhere(asOf),
+          select: {
+            ...occupancyLeaseSelect,
+            currentRentHT: true,
+            paymentFrequency: true,
+            rentRevisions: rentRevisionsInForceSelect,
+          },
         },
-        take: 1,
       },
     },
-  },
   propertyValuations: {
     where: { status: "COMPLETED" as const },
     orderBy: { valuationDate: "desc" as const },
@@ -266,10 +275,17 @@ const BUILDING_INCLUDE = {
       otherCosts: true,
     },
   },
-} as const;
+  } as const satisfies Prisma.BuildingInclude;
+}
 
-type BuildingWithInclude = Prisma.BuildingGetPayload<{ include: typeof BUILDING_INCLUDE }>;
-type BuildingWithMetrics = BuildingWithInclude & {
+type BuildingWithInclude = Prisma.BuildingGetPayload<{ include: ReturnType<typeof buildingInclude> }>;
+type BuildingLotWithOccupancy = BuildingWithInclude["lots"][number] & {
+  /** Occupé à la date du calcul (règle des rapports) — le statut stocké n'est pas modifié. */
+  occupiedNow: boolean;
+};
+type BuildingWithMetrics = Omit<BuildingWithInclude, "lots"> & {
+  /** Lots avec leur bail en vigueur seul (`leases[0]`, plus récent d'abord). */
+  lots: BuildingLotWithOccupancy[];
   occupiedLots: number;
   totalLots: number;
   occupancyRate: number;
@@ -279,20 +295,29 @@ type BuildingWithMetrics = BuildingWithInclude & {
 };
 
 function computeBuildingMetrics(
-  b: BuildingWithInclude
+  b: BuildingWithInclude,
+  now: Date = new Date(),
 ): BuildingWithMetrics {
   const FREQ_MULT: Record<string, number> = { MENSUEL: 12, TRIMESTRIEL: 4, SEMESTRIEL: 2, ANNUEL: 1 };
-  const occupiedLots = b.lots.filter((l) => l.status === "OCCUPE").length;
-  const totalLots = b.lots.length;
+  const isOccupied = lotOccupancyPredicate(b.lots, now);
+  const lots: BuildingLotWithOccupancy[] = b.lots.map((lot) => ({
+    ...lot,
+    occupiedNow: isOccupied(lot),
+    leases: lot.leases
+      .filter((lease) => isLeaseOccupyingAt(lease, now))
+      .sort((x, y) => new Date(y.startDate).getTime() - new Date(x.startDate).getTime())
+      .slice(0, 1),
+  }));
+  const occupiedLots = lots.filter((l) => l.occupiedNow).length;
+  const totalLots = lots.length;
   const occupancyRate = totalLots > 0 ? Math.round((occupiedLots / totalLots) * 100) : 0;
   // Loyer en vigueur : une révision validée en avance ne compte qu'à sa date d'effet.
-  const now = new Date();
-  const annualRent = b.lots.reduce((sum, lot) => sum + lot.leases.reduce((s, lease) => s + rentInForce(lease, now) * (FREQ_MULT[lease.paymentFrequency] ?? 12), 0), 0);
+  const annualRent = lots.reduce((sum, lot) => sum + lot.leases.reduce((s, lease) => s + rentInForce(lease, now) * (FREQ_MULT[lease.paymentFrequency] ?? 12), 0), 0);
   const baseCost = (b.acquisitionPrice ?? 0) + (b.acquisitionFees ?? 0) + (b.acquisitionTaxes ?? 0) + (b.acquisitionOtherCosts ?? 0) + (b.worksCost ?? 0);
   const additionalCost = b.additionalAcquisitions.reduce((sum, a) => sum + a.acquisitionPrice + (a.acquisitionFees ?? 0) + (a.acquisitionTaxes ?? 0) + (a.otherCosts ?? 0), 0);
   const totalCost = baseCost + additionalCost;
   const yieldRate = totalCost > 0 ? (annualRent / totalCost) * 100 : null;
-  return { ...b, occupiedLots, totalLots, occupancyRate, annualRent, totalCost, yieldRate };
+  return { ...b, lots, occupiedLots, totalLots, occupancyRate, annualRent, totalCost, yieldRate };
 }
 
 export async function getBuildings(societyId: string) {
@@ -301,13 +326,13 @@ export async function getBuildings(societyId: string) {
 
   const buildings = await prisma.building.findMany({
     where: { societyId },
-    include: BUILDING_INCLUDE,
+    include: buildingInclude(new Date()),
     orderBy: { name: "asc" },
     // Plafond défensif : au-delà de 200 immeubles, utiliser getBuildingsPaginated
     take: 200,
   });
 
-  return buildings.map(computeBuildingMetrics);
+  return buildings.map((b) => computeBuildingMetrics(b));
 }
 
 /**
@@ -325,7 +350,7 @@ export async function getBuildingList(societyId: string, query: BuildingListQuer
   const where = buildBuildingListWhere(societyId, query);
   const orderBy = buildBuildingListOrderBy(query);
   const [allFiltered, cityRows] = await Promise.all([
-    prisma.building.findMany({ where, include: BUILDING_INCLUDE, orderBy }),
+    prisma.building.findMany({ where, include: buildingInclude(new Date()), orderBy }),
     // Villes de la société (options du filtre), indépendamment des autres critères.
     prisma.building.findMany({ where: { societyId }, select: { city: true }, distinct: ["city"], orderBy: { city: "asc" } }),
   ]);
@@ -347,7 +372,7 @@ export async function getBuildingList(societyId: string, query: BuildingListQuer
   const page = clampPage(query.page, total, query.pageSize);
   const { skip, take } = pageWindow(page, query.pageSize);
   return {
-    data: allFiltered.slice(skip, skip + take).map(computeBuildingMetrics),
+    data: allFiltered.slice(skip, skip + take).map((b) => computeBuildingMetrics(b)),
     total,
     page,
     pageSize: query.pageSize,
@@ -380,7 +405,7 @@ export async function getBuildingsPaginated(
   const [buildings, total] = await prisma.$transaction([
     prisma.building.findMany({
       where,
-      include: BUILDING_INCLUDE,
+      include: buildingInclude(new Date()),
       orderBy: { name: "asc" },
       take: pageSize,
       skip,
@@ -388,7 +413,7 @@ export async function getBuildingsPaginated(
     prisma.building.count({ where }),
   ]);
 
-  return { data: buildings.map(computeBuildingMetrics), total, page, pageSize };
+  return { data: buildings.map((b) => computeBuildingMetrics(b)), total, page, pageSize };
 }
 
 export async function getBuildingById(societyId: string, buildingId: string) {
@@ -403,11 +428,15 @@ export async function getBuildingById(societyId: string, buildingId: string) {
         orderBy: { number: "asc" },
         include: {
           _count: { select: { leases: true } },
+          // Baux EN_COURS, y compris un bail signé qui n'a pas commencé (A349) : la fiche
+          // affiche le bail en vigueur, à défaut le bail à venir signalé « à compter du ».
           leases: {
-            where: { status: "EN_COURS" },
+            where: { status: "EN_COURS", deletedAt: null },
+            orderBy: { startDate: "asc" },
             select: {
               id: true,
               status: true,
+              startDate: true,
               currentRentHT: true,
               paymentFrequency: true,
               tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
