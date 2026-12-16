@@ -2,14 +2,14 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@/lib/workflow-engine", () => ({
+vi.mock("@/lib/workflow-steps", () => ({
   executeWorkflowSteps: vi.fn().mockResolvedValue([]),
 }));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { createWorkflow, updateWorkflow, deleteWorkflow, toggleWorkflow, runWorkflow } from "./workflow";
-import { executeWorkflowSteps } from "@/lib/workflow-engine";
+import { executeWorkflowSteps } from "@/lib/workflow-steps";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const WORKFLOW_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -253,7 +253,7 @@ describe("runWorkflow", () => {
 
     const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
     expect(result.success).toBe(true);
-    expect(executeWorkflowSteps).toHaveBeenCalledWith([], expect.any(Object));
+    expect(executeWorkflowSteps).toHaveBeenCalledWith([], expect.any(Object), expect.any(Object));
   });
 
   it("marque le run comme FAILED si une étape échoue", async () => {

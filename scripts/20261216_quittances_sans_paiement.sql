@@ -1,3 +1,32 @@
+-- ⛔ SCRIPT NEUTRALISÉ (audit externe A289, 16/12/2026) — DÉJÀ EXÉCUTÉ, NE PAS REJOUER.
+--
+-- Exécuté en production avant le contrôle a posteriori du 16/12/2026. Le bloc DO
+-- ci-dessous lève une exception dès la première instruction ; le script d'origine
+-- est conservé plus bas DANS UN COMMENTAIRE, donc rien d'autre n'est exécutable,
+-- y compris avec psql sans ON_ERROR_STOP.
+--
+-- Faille relevée par l'audit A289 : la couverture de l'appel de loyer était
+-- comparée à CHAQUE paiement de quittance séparément, et non au cumul des paiements
+-- supprimés. Exemple : appel de 1 000 € payé 500 €, quittance portant deux paiements
+-- de 500 € → les deux étaient supprimés et la quittance passée PAYE alors que la
+-- couverture n'atteignait que 500 € pour 1 000 € supprimés. L'unicité de l'appel de
+-- loyer n'était pas vérifiée non plus, et la décision de supprimer un paiement se
+-- confondait avec celle de solder la quittance.
+--
+-- Contrôle a posteriori (lecture seule, 16/12/2026) : 0 paiement porté par une
+-- quittance, 138 quittances toutes adossées à un appel de loyer unique
+-- intégralement payé, 0 rapprochement bancaire orphelin — aucun cas de couverture
+-- utilisée deux fois. Requêtes : scripts/20261216_controle_quittances_lecture_seule.sql.
+--
+-- Toute nouvelle opération du même genre doit vérifier l'unicité de l'appel et la
+-- couverture CUMULÉE au centime, isoler les paiements multiples, négatifs, rapprochés
+-- ou déjà comptabilisés, et distinguer suppression du paiement et solde de la pièce.
+DO $$ BEGIN
+  RAISE EXCEPTION 'Script 20261216_quittances_sans_paiement.sql déjà exécuté en production (contrôlé le 16/12/2026), ne pas rejouer : voir audit A288/A289 et scripts/20261216_controle_quittances_lecture_seule.sql';
+END $$;
+
+/* ═══ ORIGINAL CONSERVÉ POUR MÉMOIRE — NE PAS EXÉCUTER ═══════════════════════
+
 -- Quittances sans paiement propre (décision du 15/12/2026).
 --
 -- Une quittance est un reçu : elle constate le paiement de l'appel de loyer de
@@ -113,3 +142,5 @@ SELECT
   (SELECT count(*) FROM "Payment") AS paiements_total,
   (SELECT count(*) FROM "BankReconciliation") AS rapprochements_total,
   (SELECT count(*) FROM "JournalEntry") AS ecritures_total;
+
+═══ FIN DE L'ORIGINAL ════════════════════════════════════════════════════ */

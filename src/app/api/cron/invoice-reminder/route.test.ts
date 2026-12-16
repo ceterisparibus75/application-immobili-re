@@ -28,7 +28,24 @@ beforeEach(() => {
   vi.mocked(sendReminderEmail).mockResolvedValue({ success: true, emailId: "re_123" });
   vi.mocked(getAllEmailCopyBcc).mockResolvedValue(["copie@bailleur.test"]);
   vi.mocked(getMandataireBccEmails).mockResolvedValue([]);
+  // Journal d'audit en mémoire : porte la transition « passée en retard » et son traitement (A291).
+  auditRows.length = 0;
+  let auditSeq = 0;
+  prismaMock.auditLog.createMany.mockImplementation((async ({ data }: { data: Array<Record<string, unknown>> }) => {
+    for (const row of data) auditRows.push({ ...row, id: "audit-" + ++auditSeq, createdAt: new Date() } as AuditRow);
+    return { count: data.length };
+  }) as never);
+  prismaMock.auditLog.findMany.mockImplementation((async ({ where }: { where: { societyId?: string; entity?: string; entityId?: { in: string[] } } }) =>
+    auditRows.filter((row) =>
+      (!where.societyId || row.societyId === where.societyId) &&
+      (!where.entity || row.entity === where.entity) &&
+      (!where.entityId || where.entityId.in.includes(row.entityId))
+    )) as never);
+  vi.mocked(triggerEventWorkflows).mockResolvedValue({ ok: true, matched: 0, started: 0, alreadyStarted: 0, failed: 0 } as never);
 });
+
+type AuditRow = { id: string; societyId: string; entity: string; entityId: string; details: Record<string, unknown>; createdAt: Date };
+const auditRows: AuditRow[] = [];
 
 import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { GET } from "./route";
@@ -101,7 +118,7 @@ describe("GET /api/cron/invoice-reminder", () => {
 
   it("crée une relance si le scénario s'applique", async () => {
     prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
-    prismaMock.invoice.updateManyAndReturn.mockResolvedValue(Array.from({ length: 1 }, (_, i) => ({ id: "inv-" + (i + 1) })) as never);
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([{ id: "inv-1", societyId: "soc-1" }] as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       {
         id: "inv-1",
@@ -145,9 +162,11 @@ describe("GET /api/cron/invoice-reminder", () => {
       remindersCreated: 1,
       remindersFailed: 0,
       remindersWithoutEmail: 0,
+      overdueEventsTriggered: 1,
+      overdueEventsFailed: 0,
     });
     expect(triggerEventWorkflows).toHaveBeenCalledWith("invoice.overdue",
-      expect.objectContaining({ societyId: "soc-1", entityId: "inv-1" }));
+      expect.objectContaining({ societyId: "soc-1", entityId: "inv-1" }), { idempotencyKey: expect.any(String) });
     expect(prismaMock.reminder.create).toHaveBeenCalledOnce();
   });
 
@@ -382,6 +401,79 @@ describe("A148 — événement métier « facture passée en retard »", () => {
     expect(triggerEventWorkflows).toHaveBeenCalledTimes(1);
     expect(triggerEventWorkflows).toHaveBeenCalledWith("invoice.overdue", {
       societyId: "soc-1", entityType: "Invoice", entityId: "inv-new", entityData: { amount: 1000 },
-    });
+    }, { idempotencyKey: expect.any(String) });
+  });
+});
+
+describe("A291 — l'événement interne « facture passée en retard » survit à une panne", () => {
+  const unpaid900 = {
+    id: "inv-900", societyId: "soc-1", tenantId: "ten-1", status: "EN_RETARD",
+    dueDate: new Date("2026-04-10T00:00:00.000Z"), totalTTC: 900, totalHT: 900, payments: [], creditNotes: [],
+    lease: { id: "lease-1", societyId: "soc-1" }, tenant: { id: "ten-1", email: "tenant@test.com" },
+  };
+  const pass = async (iso: string) => {
+    vi.setSystemTime(new Date(iso));
+    const response = await GET(new Request("http://localhost/api/cron/invoice-reminder", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+    return response.status;
+  };
+
+  beforeEach(() => {
+    prismaMock.reminderScenario.findFirst.mockResolvedValue(null);
+  });
+
+  it("A291 — panne après le passage en retard, reprise au passage suivant, second rejeu sans doublon", async () => {
+    // Passage 1 : la facture passe EN_RETARD, puis la lecture des factures échoue.
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValueOnce([{ id: "inv-900", societyId: "soc-1" }] as never);
+    prismaMock.invoice.findMany.mockRejectedValueOnce(new Error("Lecture impossible"));
+    expect(await pass("2026-04-20T08:00:00.000Z")).toBe(500);
+    expect(triggerEventWorkflows).not.toHaveBeenCalled();
+    // La transition est enregistrée dans la même transaction que le changement de statut.
+    expect(prismaMock.$transaction).toHaveBeenCalled();
+    expect(auditRows.filter((r) => r.details.etape === "transition")).toHaveLength(1);
+
+    // Passage 2 : la facture est déjà EN_RETARD (aucune transition), l'événement est quand même émis.
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([unpaid900] as never);
+    expect(await pass("2026-04-27T08:00:00.000Z")).toBe(200);
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(1);
+    expect(triggerEventWorkflows).toHaveBeenCalledWith("invoice.overdue", {
+      societyId: "soc-1", entityType: "Invoice", entityId: "inv-900", entityData: { amount: 900 },
+    }, { idempotencyKey: auditRows[0].id });
+
+    // Passage 3 : l'événement est consommé, aucun nouveau déclenchement.
+    expect(await pass("2026-05-04T08:00:00.000Z")).toBe(200);
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(1);
+  });
+
+  it("A291 — déclenchement réussi mais traitement non enregistré : le rejeu réutilise la même clé (pas de doublon côté moteur)", async () => {
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValueOnce([{ id: "inv-900", societyId: "soc-1" }] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([unpaid900] as never);
+    const createMany = prismaMock.auditLog.createMany.getMockImplementation()!;
+    prismaMock.auditLog.createMany.mockImplementation((async (args: { data: Array<{ details: { etape: string } }> }) => {
+      if (args.data.some((row) => row.details.etape === "traitement")) throw new Error("Écriture du journal impossible");
+      return createMany(args as never);
+    }) as never);
+    const first = await pass("2026-04-20T08:00:00.000Z");
+    expect(first).toBe(500);
+    prismaMock.auditLog.createMany.mockImplementation(createMany as never);
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([] as never);
+    expect(await pass("2026-04-27T08:00:00.000Z")).toBe(200);
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(2);
+    const keys = vi.mocked(triggerEventWorkflows).mock.calls.map((c) => (c[2] as { idempotencyKey: string }).idempotencyKey);
+    expect(new Set(keys).size).toBe(1);
+    expect(await pass("2026-05-04T08:00:00.000Z")).toBe(200);
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(2);
+  });
+
+  it("A291 — échec du moteur (lecture des workflows impossible) : l'événement reste en attente et le passage est signalé", async () => {
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValueOnce([{ id: "inv-900", societyId: "soc-1" }] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([unpaid900] as never);
+    vi.mocked(triggerEventWorkflows).mockResolvedValueOnce({ ok: false, matched: 0, started: 0, alreadyStarted: 0, failed: 1 } as never);
+    expect(await pass("2026-04-20T08:00:00.000Z")).toBe(500);
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([] as never);
+    expect(await pass("2026-04-27T08:00:00.000Z")).toBe(200);
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(2);
+    expect(await pass("2026-05-04T08:00:00.000Z")).toBe(200);
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(2);
   });
 });
