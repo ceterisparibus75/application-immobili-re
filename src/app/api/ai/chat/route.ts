@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { aiChatRequestSchema } from "@/lib/ai-chat-input";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { prisma } from "@/lib/prisma";
-import { chatWithAssistant, type ChatContext } from "@/lib/ai-chatbot";
+import { chatWithAssistant } from "@/lib/ai-chatbot";
+import { buildChatContext } from "@/lib/ai-chat-context";
 import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export async function POST(req: NextRequest) {
@@ -21,33 +21,8 @@ export async function POST(req: NextRequest) {
 
     const aiQuota = await aiQuotaResponse(routeContext.societyId);
     if (aiQuota) return aiQuota;
-    // Build context
-    const society = await prisma.society.findUnique({
-      where: { id: routeContext.societyId },
-      select: { name: true },
-    });
-    const user = await prisma.user.findUnique({
-      where: { id: routeContext.userId },
-      select: { name: true },
-    });
-
-    const buildings = await prisma.building.findMany({
-      where: { societyId: routeContext.societyId },
-      select: { name: true, city: true, postalCode: true },
-      take: 10,
-    });
-
-    const chatContext: ChatContext = {
-      societyName: society?.name ?? "Société",
-      userName: user?.name ?? "Utilisateur",
-      scope: {
-        buildings: buildings.map((b) => ({
-          name: b.name,
-          address: `${b.city} ${b.postalCode}`,
-          lotsCount: 0,
-        })),
-      },
-    };
+    // Contexte juste et borné de la société active (A261).
+    const chatContext = await buildChatContext({ societyId: routeContext.societyId, userId: routeContext.userId });
 
     const reply = await chatWithAssistant(parsed.data.messages, chatContext);
 
