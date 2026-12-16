@@ -256,9 +256,10 @@ export async function bulkImportJournalEntries(
           societyId,
           journalType,
           entryDate,
-          ...(entry.piece ? { piece: entry.piece } : { label: entry.label }),
+          // Libellé comparé tel qu'il est stocké (tronqué à 255 caractères).
+          ...(entry.piece ? { piece: entry.piece } : { label: entry.label.slice(0, 255) }),
         };
-        const importKey = `journal-import:${societyId}:${journalType}:${entryDate.toISOString()}:${entry.piece ? `p:${entry.piece}` : `l:${entry.label}`}`;
+        const importKey = `journal-import:${societyId}:${journalType}:${entryDate.toISOString()}:${entry.piece ? `p:${entry.piece}` : `l:${entry.label.slice(0, 255)}`}`;
         const created = await prisma.$transaction(async (tx) => {
           const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, entryDate);
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${importKey}))`;
