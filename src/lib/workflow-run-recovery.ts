@@ -1,12 +1,20 @@
 import { prisma } from "@/lib/prisma";
 import { reportError } from "@/lib/non-blocking-log";
-import { finalizeWorkflowRun, runReservedWorkflow, writeWorkflowRunProgress } from "@/lib/workflow-engine";
+import {
+  closeRunWithCounters,
+  finalizeWorkflowRun,
+  runReservedWorkflow,
+  WorkflowFinalizationError,
+  WorkflowLeaseLostError,
+  writeWorkflowRunProgress,
+} from "@/lib/workflow-engine";
 import {
   DELIVERY_STEP_TYPES,
   formatParisDateTime,
   readWorkflowRunProgress,
   REPLAYABLE_STEP_TYPES,
   stepLabel,
+  stopReasonFrom,
   TO_VERIFY_PREFIX,
   type StepResult,
   type WorkflowRunProgress,
@@ -51,6 +59,12 @@ export type WorkflowRunRecoverySummary = {
   toVerify: number;
   /** Exécutions de la société de démonstration clôturées sans rien rejouer (pas un échec). */
   demoClosed: number;
+  /**
+   * Étapes terminées mais clôture non enregistrée (A316) : l'exécution reste RUNNING et sera
+   * clôturée à un passage suivant, sans rien rejouer. Pas un échec ; alerte Sentry à partir
+   * de WORKFLOW_RUN_MAX_ATTEMPTS passages.
+   */
+  interrupted: number;
   /** Erreurs de la reprise elle-même (l'exécution reste RUNNING pour le passage suivant). */
   errors: string[];
 };
@@ -64,7 +78,7 @@ function closeRemaining(progress: WorkflowRunProgress, results: StepResult[], re
 }
 
 export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<WorkflowRunRecoverySummary> {
-  const summary: WorkflowRunRecoverySummary = { examined: 0, completed: 0, failed: 0, toVerify: 0, demoClosed: 0, errors: [] };
+  const summary: WorkflowRunRecoverySummary = { examined: 0, completed: 0, failed: 0, toVerify: 0, demoClosed: 0, interrupted: 0, errors: [] };
   const stale = await prisma.workflowRun.findMany({
     where: {
       status: "RUNNING",
@@ -83,6 +97,7 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
 
   for (const run of stale) {
     summary.examined++;
+    let attempts = 0;
     try {
       const interruptedAt = formatParisDateTime(run.startedAt);
       // Prise de main : seule l'invocation qui change startedAt poursuit. Elle ne touche PAS à
@@ -102,6 +117,7 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
       // Le passage est compté dès la prise de main (une reprise qui s'interrompt compte aussi).
       const progress = readProgress ? { ...readProgress, attempts: readProgress.attempts + 1 } : null;
       if (progress) await writeWorkflowRunProgress(run.id, now, progress);
+      attempts = progress?.attempts ?? 0;
 
       // Société de démonstration (aucun envoi réel) : clôture sans rien rejouer ni alerter.
       if (run.workflow.society?.isDemo) {
@@ -119,11 +135,11 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
 
       if (!progress) {
         const error = `${TO_VERIFY_PREFIX} : exécution interrompue (commencée le ${interruptedAt}) sans progression enregistrée ; ses effets éventuels ne sont pas rejoués.`;
-        await prisma.workflowRun.update({
-          where: { id: run.id, status: "RUNNING", startedAt: now },
-          data: { status: "FAILED", completedAt: now, error },
-        });
-        await prisma.workflow.update({ where: { id: run.workflowId }, data: { lastRunAt: now, runCount: { increment: 1 } } });
+        // A316 : clôture et compteurs ensemble, workflow verrouillé d'abord (ordre de deleteWorkflow).
+        await prisma.$transaction(
+          (tx) => closeRunWithCounters(tx, run.id, run.workflowId, now, { status: "FAILED", completedAt: now, error }, run.startedAt),
+          { maxWait: 10_000, timeout: 15_000 }
+        );
         summary.toVerify++;
         reportError("workflow-run-recovery.to-verify", new Error(error), { runId: run.id, workflowId: run.workflowId });
         continue;
@@ -154,7 +170,13 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
 
       const base: WorkflowRunProgress = { ...progress, results };
       const hasUncertain = results.some((r) => r.status === "uncertain");
-      const remaining = progress.plan.some((step) => !results.some((r) => r.stepId === step.id && r.status !== "running"));
+      // Après un arrêt (échec, condition fausse), les étapes suivantes seront seulement notées
+      // « ignorées », sans effet : il ne reste rien à exécuter. Cas d'une clôture non
+      // enregistrée (A316) : étapes terminées, la reprise clôture sans rien refaire, même
+      // workflow désactivé ou nombre de passages atteint.
+      const remaining =
+        !stopReasonFrom(results) &&
+        progress.plan.some((step) => !results.some((r) => r.stepId === step.id && r.status !== "running"));
 
       let closing: { results: StepResult[]; error?: string } | null = null;
       if (hasUncertain) {
@@ -202,6 +224,21 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
       if (outcome.status === "COMPLETED") summary.completed++;
       else summary.failed++;
     } catch (error) {
+      // A316 (revue) : clôture non enregistrée — interruption, pas une erreur de la reprise.
+      if (error instanceof WorkflowFinalizationError) {
+        summary.interrupted++;
+        if (attempts >= WORKFLOW_RUN_MAX_ATTEMPTS) {
+          reportError("workflow-run-recovery.finalization-stuck", error, {
+            runId: run.id, workflowId: run.workflowId, societyId: run.workflow.societyId, attempts,
+          });
+        }
+        continue;
+      }
+      // Workflow supprimé pendant la reprise : historique effacé, rien à clôturer.
+      if (error instanceof WorkflowLeaseLostError) {
+        summary.examined--;
+        continue;
+      }
       if (summary.errors.length < 10) {
         summary.errors.push(`Reprise ${run.workflow.name} (${run.id}) : ${error instanceof Error ? error.message : "Erreur"}`);
       }
