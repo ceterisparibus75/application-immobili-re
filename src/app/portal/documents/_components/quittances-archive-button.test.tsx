@@ -20,7 +20,7 @@ describe("QuittancesArchiveButton (A28)", () => {
 
   it("relaie l'avertissement des quittances manquantes après le téléchargement", async () => {
     fetchMock.mockResolvedValue(
-      new Response(new Blob([new Uint8Array([1])]), {
+      new Response(new Uint8Array([1]), {
         status: 200,
         headers: {
           "Content-Disposition": 'attachment; filename="quittances-2026-12-17.zip"',
@@ -55,7 +55,7 @@ describe("QuittancesArchiveButton (A28)", () => {
   });
 
   it("annonce la limite et propose le téléchargement par année", async () => {
-    fetchMock.mockResolvedValue(new Response(new Blob([new Uint8Array([1])]), { status: 200 }));
+    fetchMock.mockResolvedValue(new Response(new Uint8Array([1]), { status: 200 }));
     render(<QuittancesArchiveButton count={300} years={[2026, 2025, 2024]} />);
 
     expect(screen.getByText("Les 240 plus récentes ; téléchargez par année pour le reste.")).toBeInTheDocument();
