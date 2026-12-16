@@ -51,3 +51,19 @@ describe("computeRevisionRecordGap", () => {
     expect(hasRevisionRecordGap(computeRevisionRecordGap(rev({ notifiedAt: d(2026, 9, 10), notificationFileUrl: "b.pdf" }), proofs))).toBe(false)
   })
 })
+
+import { isEffectWithoutDemand } from "./rent-revision-proposal"
+
+describe("isEffectWithoutDemand (décision « Courriel informatif » du 16/12/2026)", () => {
+  const base = { regime: "LOI_1989" as const, status: "VALIDEE", effectiveDate: d(2026, 9, 1), notifiedAt: null }
+  it("validée, effet passé, aucune demande : écart signalé", () => {
+    expect(isEffectWithoutDemand(base, d(2026, 9, 10))).toBe(true)
+    expect(isEffectWithoutDemand({ ...base, regime: "REVISION_TRIENNALE" }, d(2026, 9, 10))).toBe(true)
+  })
+  it("pas d'écart : jour de l'effet, demande enregistrée, proposition ou échelle mobile", () => {
+    expect(isEffectWithoutDemand(base, d(2026, 9, 1))).toBe(false)
+    expect(isEffectWithoutDemand({ ...base, notifiedAt: d(2026, 8, 20) }, d(2026, 9, 10))).toBe(false)
+    expect(isEffectWithoutDemand({ ...base, status: "PROPOSEE" }, d(2026, 9, 10))).toBe(false)
+    expect(isEffectWithoutDemand({ ...base, regime: "ECHELLE_MOBILE" }, d(2026, 9, 10))).toBe(false)
+  })
+})

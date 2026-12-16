@@ -28,6 +28,7 @@ import {
   DPE_FREEZE_REFUSAL_MESSAGE,
   formatIndexQuarter,
   isDpeFreezeApplicable,
+  isEffectWithoutDemand,
   isEmailNotificationADemand,
   notificationAfterEffectError,
   resolveDpeClass,
@@ -56,6 +57,7 @@ import {
   type RevisionProofForRecord,
 } from "@/lib/revision-notification-record";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { formatDateFr } from "@/lib/paris-date";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 
@@ -710,17 +712,14 @@ async function performRevisionNotification(
 
   const now = new Date();
   const regime = resolveIndexationRegime(revision.lease);
-  const emailIsDemand = isEmailNotificationADemand(regime);
+  // Décision « Courriel informatif » (16/12/2026) : révision validée dont l'effet est passé
+  // sans demande enregistrée → le courriel part, mais ne vaut pas demande (ni date ni preuve).
+  const effectWithoutDemand = isEffectWithoutDemand(
+    { regime, status: revision.status, effectiveDate: revision.effectiveDate, notifiedAt: revision.notifiedAt },
+    now,
+  );
+  const emailIsDemand = isEmailNotificationADemand(regime) && !effectWithoutDemand;
   const setsDemand = emailIsDemand && !revision.notifiedAt;
-  if (setsDemand) {
-    const afterEffect = notificationAfterEffectError({
-      regime,
-      status: revision.status,
-      effectiveDate: revision.effectiveDate,
-      notifiedAt: now,
-    });
-    if (afterEffect) return { success: false, error: afterEffect };
-  }
 
   const letter = await buildRevisionLetterDataWithLogo(revision, now);
   const { renderRevisionLetterPdf, revisionLetterFileName } = await import("@/lib/revision-letter-pdf");
@@ -744,6 +743,7 @@ async function performRevisionNotification(
       lotLabel: letter.propertyLabel,
       effectiveDate: letter.effectiveDate.toLocaleDateString("fr-FR"),
       effectiveDateValue: letter.effectiveDate,
+      triennialInformation: letter.triennialInformation === true,
       previousRentHT: revision.previousRentHT,
       newRentHT: revision.newRentHT,
       indexType: revision.indexType,
@@ -766,7 +766,9 @@ async function performRevisionNotification(
         evidence: {
           type: "REVISION_NOTIFICATION",
           regime: letter.regime,
-          effectiveDate: letter.effectiveDate.toISOString(),
+          effectiveDate: letter.triennialInformation ? null : letter.effectiveDate.toISOString(),
+          triennialInformation: letter.triennialInformation === true,
+          effectWithoutDemand,
           pdfFileName: fileName,
           letterStoragePath: storagePath,
           // A535 : ce courriel vaut-il demande de révision ? (relu par la reprise, R13)
@@ -839,6 +841,7 @@ async function performRevisionNotification(
         letterStoragePath: storagePath,
         resent: Boolean(revision.notifiedAt),
         isDemand: emailIsDemand,
+        effectWithoutDemand,
         recordPending,
       },
     });
@@ -847,6 +850,11 @@ async function performRevisionNotification(
   }
 
   revalidateRevisionPaths(societyId, revision.lease.id);
+  if (effectWithoutDemand) {
+    warnings.push(
+      `Courriel informatif envoyé : la révision a pris effet le ${formatDateFr(revision.effectiveDate)} sans demande enregistrée. Ce courriel ne vaut pas demande (aucune date ni preuve de demande enregistrée) ; l'écart reste signalé sur la révision et se règle à la main.`,
+    );
+  }
   if (recordPending) {
     warnings.unshift(
       "Le courriel est bien parti : ne le renvoyez pas. Son enregistrement sur la révision (date de notification, courrier envoyé) n'a pas abouti : utilisez « Reprendre l'enregistrement ».",

@@ -14,7 +14,15 @@ import {
 import { EMAIL_PROOF_PENDING_TAG, EMAIL_PROOF_TAG } from "@/lib/email-delivery-transitions";
 import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
 import type { IndexationRegime } from "@/generated/prisma/client";
-import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
+import {
+  TRIENNIAL_INFORMATION_EFFECT,
+  TRIENNIAL_INFORMATION_EFFECT_ROW,
+  TRIENNIAL_INFORMATION_TITLE,
+  indexLabel,
+  isL145_39Exceeded,
+  revisionEffectSentence,
+  revisionLegalBasis,
+} from "@/lib/revision-letter";
 import { INSURANCE_EXPIRY_MISSING_MESSAGE } from "@/lib/tenant-insurance";
 
 function getResend() { return new Resend(env.RESEND_API_KEY ?? ""); }
@@ -590,6 +598,8 @@ interface RevisionNotificationEmailParams {
   proofContext?: EmailDeliveryProofContext;
   /** Date d'envoi (tests) */
   now?: Date;
+  /** Triennale avant la demande formelle : courriel d'information, sans date d'effet chiffrée (décision du 16/12/2026) */
+  triennialInformation?: boolean;
 }
 
 /** Sujet et corps HTML de la notification de révision (pur, testé). */
@@ -602,19 +612,28 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
   const sign = variationHT >= 0 ? "+" : "";
   const regime = params.regime ?? null;
   const isTriennial = regime === "REVISION_TRIENNALE";
-  const title = isTriennial ? "Demande de révision triennale du loyer" : "Révision de votre loyer";
+  const isInformation = isTriennial && params.triennialInformation === true;
+  const title = isInformation
+    ? TRIENNIAL_INFORMATION_TITLE
+    : isTriennial
+      ? "Demande de révision triennale du loyer"
+      : "Révision de votre loyer";
   const l145_39Alert = regime ? isL145_39Exceeded(regime, params.newRentHT, params.lastFixationRentHT ?? null) : false;
   const legalBasis = regime ? revisionLegalBasis(regime, { indexType: params.indexType, l145_39Alert }) : [];
 
   // M8 : plus de citation de L. 145-37 pour tous les baux — le texte suit le régime.
-  const intro = isTriennial
+  const intro = isInformation
+    ? `Nous vous informons de la révision du loyer que nous entendons demander pour le local situé : <strong>${esc(params.lotLabel)}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : isTriennial
     ? `Nous vous informons de notre demande de révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
     : regime === "LOI_1989"
       ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous procédons à la révision annuelle du loyer du logement situé : <strong>${esc(params.lotLabel)}</strong>.`
       : `Conformément aux stipulations de votre bail, nous procédons à la révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>.`;
 
   // N'affirme plus « appliqué sur les prochains appels » quand l'effet est passé.
-  const effectSentence = params.effectiveDateValue
+  const effectSentence = isInformation
+    ? TRIENNIAL_INFORMATION_EFFECT
+    : params.effectiveDateValue
     ? revisionEffectSentence(params.effectiveDateValue, now)
     : `Ce nouveau loyer est applicable à compter du ${params.effectiveDate}.`;
 
@@ -624,7 +643,7 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
     ${para(intro)}
     ${infoTable([
       { label: "Mode d'indexation", value: indexLabel(params.indexType, null) },
-      { label: "Date d'effet", value: params.effectiveDate },
+      { label: "Date d'effet", value: isInformation ? TRIENNIAL_INFORMATION_EFFECT_ROW : params.effectiveDate },
       { label: "Loyer précédent (HT)", value: fmt(params.previousRentHT) },
       { label: "Nouveau loyer (HT)", value: fmt(params.newRentHT), bold: true },
       { label: "Variation", value: `${sign}${fmt(variationHT)} (${sign}${variationPct.toFixed(2)} %)` },

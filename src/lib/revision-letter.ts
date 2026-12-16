@@ -69,7 +69,19 @@ export interface RevisionLetterData {
   lastFixationRentHT: number | null;
   /** Révision encore en attente de validation (le courrier vaut demande) */
   isProposal: boolean;
+  /**
+   * Révision triennale AVANT la demande formelle (décision « Formule sans date » du
+   * 16/12/2026) : courrier d'information, sans date d'effet chiffrée. La version remise par
+   * lettre recommandée ou par acte, qui vaut demande, garde le titre « Demande » et sa date.
+   */
+  triennialInformation?: boolean;
 }
+
+/** Titre et phrase d'effet du courrier triennal d'information (décision du 16/12/2026). */
+export const TRIENNIAL_INFORMATION_TITLE = "Information de révision triennale";
+export const TRIENNIAL_INFORMATION_EFFECT =
+  "Le nouveau loyer sera dû à compter de la demande formée par lettre recommandée avec demande d'avis de réception ou par acte extrajudiciaire (art. R. 145-20 du Code de commerce).";
+export const TRIENNIAL_INFORMATION_EFFECT_ROW = "À compter de la demande formelle";
 
 export interface RevisionLetterContent {
   title: string;
@@ -212,12 +224,19 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
   const variationPct = data.previousRentHT > 0 ? ((data.newRentHT - data.previousRentHT) / data.previousRentHT) * 100 : 0;
   const l145_39Alert = isL145_39Exceeded(data.regime, data.newRentHT, data.lastFixationRentHT);
   const isTriennial = data.regime === "REVISION_TRIENNALE";
+  const isInformation = isTriennial && data.triennialInformation === true;
   const isFixed = data.indexType === "POURCENTAGE_FIXE";
 
-  const title = isTriennial ? "Demande de révision triennale du loyer" : "Révision de votre loyer";
+  const title = isInformation
+    ? TRIENNIAL_INFORMATION_TITLE
+    : isTriennial
+      ? "Demande de révision triennale du loyer"
+      : "Révision de votre loyer";
   const subject = `${title} — ${data.propertyLabel}`;
 
-  const intro = isTriennial
+  const intro = isInformation
+    ? `Nous vous informons de la révision du loyer que nous entendons demander pour le local situé ${data.propertyLabel}, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : isTriennial
     ? `Par la présente, nous vous notifions notre demande de révision du loyer du bail portant sur le local situé ${data.propertyLabel}, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
     : data.regime === "LOI_1989"
       ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous vous informons de la révision annuelle du loyer du logement situé ${data.propertyLabel}.`
@@ -240,7 +259,7 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
   }
   if (data.scheduledDate) rows.push({ label: "Échéance contractuelle", value: fmtDateFr(data.scheduledDate) });
   rows.push(
-    { label: "Date d'effet", value: fmtDateFr(data.effectiveDate) },
+    { label: "Date d'effet", value: isInformation ? TRIENNIAL_INFORMATION_EFFECT_ROW : fmtDateFr(data.effectiveDate) },
     { label: "Loyer actuel (HT)", value: fmtEuro(data.previousRentHT) },
     { label: "Nouveau loyer (HT)", value: fmtEuro(data.newRentHT), bold: true },
     {
@@ -249,7 +268,9 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
     },
   );
 
-  const deliveryNotice = isTriennial
+  const deliveryNotice = isInformation
+    ? "Ce courrier vous est adressé à titre d'information : il ne vaut pas demande de révision. La demande sera formée par lettre recommandée avec demande d'avis de réception ou par acte extrajudiciaire (art. R. 145-20 du Code de commerce)."
+    : isTriennial
     ? "La demande de révision triennale doit être notifiée par lettre recommandée avec demande d'avis de réception ou par acte de commissaire de justice (art. L. 145-37 et R. 145-20 du Code de commerce). Un envoi par simple courrier électronique ne vaut pas demande."
     : null;
 
@@ -259,7 +280,9 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
     greeting: "Madame, Monsieur,",
     intro,
     rows,
-    effectSentence: revisionEffectSentence(data.effectiveDate, data.letterDate),
+    effectSentence: isInformation
+      ? TRIENNIAL_INFORMATION_EFFECT
+      : revisionEffectSentence(data.effectiveDate, data.letterDate),
     legalBasis: revisionLegalBasis(data.regime, { indexType: data.indexType, l145_39Alert }),
     deliveryNotice,
     closing: "Nous vous prions d'agréer, Madame, Monsieur, l'expression de nos salutations distinguées.",

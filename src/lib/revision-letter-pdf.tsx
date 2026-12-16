@@ -72,7 +72,7 @@ export function RevisionLetterPdf({ data }: { data: RevisionLetterData }) {
           {fmtDateFr(data.letterDate)}
         </Text>
 
-        {content.deliveryNotice ? <Text style={[s.small, s.bold, { marginBottom: 4 }]}>Lettre recommandée avec demande d&apos;avis de réception</Text> : null}
+        {content.deliveryNotice && !data.triennialInformation ? <Text style={[s.small, s.bold, { marginBottom: 4 }]}>Lettre recommandée avec demande d&apos;avis de réception</Text> : null}
         <Text style={s.subject}>Objet : {content.subject}</Text>
 
         <Text style={s.para}>{content.greeting}</Text>

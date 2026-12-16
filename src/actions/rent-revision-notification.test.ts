@@ -173,12 +173,27 @@ describe("A536 — une notification ne peut pas suivre la date d'effet d'une ré
     expect(prismaMock.rentRevision.update).toHaveBeenCalled()
   })
 
-  it("premier courriel après la date d'effet d'une révision validée : refusé avant tout envoi", async () => {
+  it("décision « Courriel informatif » : premier courriel après l'effet d'une révision validée → part, sans valeur de demande", async () => {
     prismaMock.rentRevision.findFirst.mockResolvedValue(validatedHabitation() as never)
     const r = await run()
-    expect(r.success).toBe(false)
-    expect(send).not.toHaveBeenCalled()
-    expect(prismaMock.rentRevision.update).not.toHaveBeenCalled()
+    expect(r.success).toBe(true)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][0].proofContext.evidence).toMatchObject({ isDemand: false, effectWithoutDemand: true })
+    // Ni date ni preuve de demande.
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
+    for (const [arg] of prismaMock.rentRevision.update.mock.calls) {
+      expect(arg.data).not.toHaveProperty("notifiedAt")
+      expect(arg.data).not.toHaveProperty("notificationProofId")
+    }
+    expect(r.data?.warning).toContain("Courriel informatif")
+    expect(r.data?.recordPending).toBeUndefined()
+  })
+
+  it("courriel le jour même de l'effet : vaut demande (effet non antérieur à la demande)", async () => {
+    vi.setSystemTime(new Date("2026-09-01T10:00:00Z"))
+    prismaMock.rentRevision.findFirst.mockResolvedValue(validatedHabitation() as never)
+    expect((await run()).success).toBe(true)
+    expect(prismaMock.rentRevision.updateMany).toHaveBeenCalled()
   })
 
   it("révision commerciale à échelle mobile : pas de contrôle (l'effet ne dépend pas de la demande)", async () => {
@@ -187,6 +202,18 @@ describe("A536 — une notification ne peut pas suivre la date d'effet d'une ré
     )
     const r = await markRevisionNotified(SOCIETY_ID, { revisionId: REVISION_ID, notifiedAt: d(2026, 9, 9) })
     expect(r.success).toBe(true)
+  })
+})
+
+describe("Décision « Formule sans date » — courriel triennal avant la demande", () => {
+  it("PDF et courriel d'information, sans date d'effet chiffrée", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(revisionRow({}, { indexationRegime: "REVISION_TRIENNALE" }) as never)
+    expect((await run()).success).toBe(true)
+    const { renderRevisionLetterPdf } = await import("@/lib/revision-letter-pdf")
+    const letter = (renderRevisionLetterPdf as unknown as { mock: { calls: Array<[{ triennialInformation?: boolean }]> } }).mock.calls.at(-1)![0]
+    expect(letter.triennialInformation).toBe(true)
+    expect(send.mock.calls[0][0].triennialInformation).toBe(true)
+    expect(send.mock.calls[0][0].proofContext.evidence.effectiveDate).toBeNull()
   })
 })
 
@@ -421,6 +448,7 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
       ...extra,
     })
     prismaMock.rentRevision.findMany.mockResolvedValue([
+      listRow("rev-c", { status: "VALIDEE", effectiveDate: d(2026, 9, 1) }),
       listRow("rev-a"),
       listRow("rev-b", { notifiedAt: new Date("2026-09-10T10:00:00Z"), notificationFileUrl: "leases/society-1/revisions/2026/b.pdf" }),
     ] as never)
@@ -435,5 +463,9 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
     const byId = new Map(r.data!.map((x) => [x.id, x.notificationRecordPending]))
     expect(byId.get("rev-a")).toBe(true)
     expect(byId.get("rev-b")).toBe(false)
+    // Décision « Courriel informatif » : alerte d'écart effet / demande sur la révision.
+    const effect = new Map(r.data!.map((x) => [x.id, x.effectWithoutDemand]))
+    expect(effect.get("rev-c")).toBe(true)
+    expect(effect.get("rev-a")).toBe(false)
   })
 })

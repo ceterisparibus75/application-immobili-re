@@ -49,6 +49,17 @@ describe("buildRevisionNotificationEmail (M8)", () => {
     expect(html).toContain("lettre recommandée");
   });
 
+  it("triennale avant la demande formelle : courriel d'information sans date d'effet chiffrée", () => {
+    const { html, subject } = buildRevisionNotificationEmail({
+      ...base, regime: "REVISION_TRIENNALE", indexType: "ILC", effectiveDate: "10/09/2026", triennialInformation: true,
+    });
+    expect(subject).toContain("Information de révision triennale");
+    expect(subject).not.toContain("Demande");
+    expect(html).not.toContain("notre demande");
+    expect(html).not.toContain("10/09/2026");
+    expect(html).toContain("à compter de la demande formée par lettre recommandée avec demande d'avis de réception ou par acte extrajudiciaire");
+  });
+
   it("échelle mobile > +25 % : mention L145-39", () => {
     const { html } = buildRevisionNotificationEmail({
       ...base,

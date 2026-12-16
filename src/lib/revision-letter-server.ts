@@ -89,7 +89,19 @@ export function revisionTenantName(tenant: {
 }
 
 /** Données du courrier à partir de la révision chargée (pure). */
-export function buildRevisionLetterData(revision: RevisionLetterRecord, letterDate: Date = new Date()): RevisionLetterData {
+/**
+ * Version du courrier : `information` (défaut) ou `demande`. Seule la révision triennale
+ * sans demande enregistrée en dépend : par défaut, courrier d'information sans date
+ * d'effet chiffrée (envoi par courriel, aperçu) ; `demande` = version à remettre par lettre
+ * recommandée avec AR ou par acte, qui vaut demande (décision du 16/12/2026).
+ */
+export type RevisionLetterVersion = "information" | "demande";
+
+export function buildRevisionLetterData(
+  revision: RevisionLetterRecord,
+  letterDate: Date = new Date(),
+  version: RevisionLetterVersion = "information",
+): RevisionLetterData {
   const lease = revision.lease;
   const regime = resolveIndexationRegime(lease);
   const building = lease.lot?.building ?? null;
@@ -154,6 +166,7 @@ export function buildRevisionLetterData(revision: RevisionLetterRecord, letterDa
     formula: revision.formula,
     lastFixationRentHT: lease.baseRentHT,
     isProposal: revision.status === "PROPOSEE",
+    triennialInformation: regime === "REVISION_TRIENNALE" && !revision.notifiedAt && version !== "demande",
   };
 }
 
@@ -164,8 +177,9 @@ export function buildRevisionLetterData(revision: RevisionLetterRecord, letterDa
 export async function buildRevisionLetterDataWithLogo(
   revision: RevisionLetterRecord,
   letterDate: Date = new Date(),
+  version: RevisionLetterVersion = "information",
 ): Promise<RevisionLetterData> {
-  const letter = buildRevisionLetterData(revision, letterDate);
+  const letter = buildRevisionLetterData(revision, letterDate, version);
   const logoDataUrl = await loadSocietyLogoDataUrl(revision.lease.society?.logoUrl);
   return logoDataUrl ? { ...letter, society: { ...letter.society, logoDataUrl } } : letter;
 }

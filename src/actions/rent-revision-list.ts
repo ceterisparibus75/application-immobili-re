@@ -10,7 +10,7 @@ import {
   revisionLeaseSelect,
   type IndexCache,
 } from "@/lib/rent-revision-loader";
-import { resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { isEffectWithoutDemand, resolveIndexationRegime } from "@/lib/rent-revision-proposal";
 import { getLeaseListIndexationStatus, type LeaseIndexationListStatus } from "@/lib/revision-list-status";
 import {
   RECORD_CANDIDATE_STATUSES,
@@ -74,6 +74,11 @@ export type SocietyRevisionItem = {
    * depuis les preuves d'envoi, sans colonne dédiée.
    */
   notificationRecordPending: boolean;
+  /**
+   * Révision validée (habitation ou triennale) dont l'effet est passé sans demande
+   * enregistrée : alerte sur la révision, réglée à la main (décision du 16/12/2026).
+   */
+  effectWithoutDemand: boolean;
   validatedAt: Date | null;
   validatedByName: string | null;
   rejectedAt: Date | null;
@@ -171,6 +176,7 @@ export async function getSocietyRevisions(
           },
         })
       : [];
+    const now = new Date();
     const proofsByRevision = new Map<string, RevisionProofForRecord[]>();
     for (const { entityId, ...proof } of proofRows) {
       if (!entityId) continue;
@@ -225,6 +231,10 @@ export async function getSocietyRevisions(
                 ),
               )
             : false,
+          effectWithoutDemand: isEffectWithoutDemand(
+            { regime: resolveIndexationRegime(r.lease), status: r.status, effectiveDate: r.effectiveDate, notifiedAt: r.notifiedAt },
+            now,
+          ),
           validatedAt: r.validatedAt,
           validatedByName: r.validatedBy ? (userName.get(r.validatedBy) ?? null) : null,
           rejectedAt: r.rejectedAt,

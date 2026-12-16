@@ -131,6 +131,8 @@ export function RevisionCard({
             notifiedAt: revision.notifiedAt,
             notificationFileUrl: revision.notificationFileUrl,
             notificationRecordPending: revision.notificationRecordPending,
+            effectWithoutDemand: revision.effectWithoutDemand,
+            effectiveDate: revision.effectiveDate,
             regime: revision.regime,
           }}
         />
