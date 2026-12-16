@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Ban,
   CheckCircle2,
   Clock,
@@ -93,6 +94,10 @@ export type RevisionActionTarget = {
   notificationFileUrl: string | null;
   /** Envoi accepté non reflété par la révision (calculé côté serveur depuis les preuves d'envoi) */
   notificationRecordPending?: boolean;
+  /** Validée, effet passé sans demande enregistrée (habitation, triennale) : alerte, courriel informatif */
+  effectWithoutDemand?: boolean;
+  /** Date d'effet (messages de l'alerte) */
+  effectiveDate?: Date | string;
   /** Régime effectif du bail */
   regime: string | null;
 };
@@ -230,10 +235,12 @@ export function RevisionActions({
     const result = await sendRevisionNotification(societyId, revision.id);
     setBusy(null);
     if (result.success) {
-      if (result.data?.recordPending) {
+      if (result.data?.recordPending || result.data?.warning) {
         // Envoi accepté : on ne propose JAMAIS de renvoyer, seulement de reprendre l'enregistrement.
-        setRecordPending(true);
-        setAcceptedSend(result.data.accepted ?? null);
+        if (result.data.recordPending) {
+          setRecordPending(true);
+          setAcceptedSend(result.data.accepted ?? null);
+        }
         toast.warning(result.data.warning ?? "Courriel envoyé : son enregistrement reste à reprendre.", {
           duration: 15_000,
         });
@@ -287,9 +294,21 @@ export function RevisionActions({
   if (isClosed) return null;
 
   const spinner = <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />;
+  const effectLabel = revision.effectiveDate ? formatDate(revision.effectiveDate) : "—";
 
   return (
     <>
+      {revision.effectWithoutDemand && (
+        <p className="mb-2 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Révision appliquée depuis le {effectLabel} sans demande enregistrée au locataire : le loyer révisé n&apos;est
+            dû qu&apos;à compter de la demande. À régler à la main : si une demande a été faite au plus tard le{" "}
+            {effectLabel}, enregistrez-la avec « Marquer notifiée » ; sinon, régularisez la révision et les appels de
+            loyer concernés. Un courriel envoyé maintenant reste informatif.
+          </span>
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {isPending && canEdit && !revision.isStale && (
           <Button size="sm" className={btn} onClick={handleValidate} disabled={busy !== null}>
@@ -341,7 +360,15 @@ export function RevisionActions({
           <Button variant="ghost" size="sm" className={btn} asChild>
             <a href={`/api/rent-revisions/${revision.id}/letter`} target="_blank" rel="noopener noreferrer">
               <FileText className="mr-1 h-3.5 w-3.5" />
-              Courrier PDF
+              {isTriennial && !revision.notifiedAt ? "Courrier d'information" : "Courrier PDF"}
+            </a>
+          </Button>
+        )}
+        {!revision.isStale && isTriennial && !revision.notifiedAt && (
+          <Button variant="ghost" size="sm" className={btn} asChild>
+            <a href={`/api/rent-revisions/${revision.id}/letter?version=demande`} target="_blank" rel="noopener noreferrer">
+              <FileText className="mr-1 h-3.5 w-3.5" />
+              Demande (LRAR ou acte)
             </a>
           </Button>
         )}
@@ -450,6 +477,13 @@ export function RevisionActions({
                       : ""}
                 </DialogDescription>
               </DialogHeader>
+              {revision.effectWithoutDemand && (
+                <p className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
+                  Courriel informatif : cette révision a pris effet le {effectLabel} sans demande enregistrée. Ce
+                  courriel ne vaudra pas demande : il ne fixe ni date de demande ni preuve de demande. L&apos;écart
+                  reste signalé sur la révision et se règle à la main.
+                </p>
+              )}
               {isTriennial && (
                 <p className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                   Révision triennale : la demande doit être faite par lettre recommandée avec AR ou par acte de

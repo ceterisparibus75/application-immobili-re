@@ -1336,3 +1336,19 @@ export function notificationAfterEffectError(input: {
     `appels de loyer à reprendre) avant d'enregistrer la notification.`
   );
 }
+
+/**
+ * Révision VALIDÉE en habitation ou en triennale, date d'effet passée, sans aucune demande
+ * enregistrée (décision « Courriel informatif » du 16/12/2026). L'effet ne pouvant précéder
+ * la demande (art. 17-1, I de la loi du 6 juillet 1989 ; art. R. 145-20 du Code de
+ * commerce), cet écart est signalé sur la révision et se règle à la main ; un courriel
+ * envoyé dans cette situation est informatif (il ne fixe ni date ni preuve de demande).
+ * Même seuil que `notificationAfterEffectError` : effet strictement antérieur au jour donné.
+ */
+export function isEffectWithoutDemand(
+  input: { regime: IndexationRegime; status: string; effectiveDate: Date; notifiedAt: Date | null },
+  now: Date,
+): boolean {
+  if (input.notifiedAt || input.status !== "VALIDEE" || !isEffectOnRequestRegime(input.regime)) return false;
+  return toParisDay(input.effectiveDate).getTime() < toParisDay(now).getTime();
+}

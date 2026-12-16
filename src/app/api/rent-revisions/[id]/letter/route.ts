@@ -7,7 +7,8 @@ export const maxDuration = 30;
 
 /**
  * GET /api/rent-revisions/[id]/letter — courrier de révision PDF (M8),
- * généré à la volée pour la société active. `?dl=1` force le téléchargement.
+ * généré à la volée pour la société active. `?dl=1` force le téléchargement ;
+ * `?version=demande` : version « Demande » d'une révision triennale (LRAR ou acte).
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -26,7 +27,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       );
     }
 
-    const letter = await buildRevisionLetterDataWithLogo(revision);
+    // Triennale sans demande enregistrée : `?version=demande` produit la version à remettre
+    // par lettre recommandée avec AR ou par acte (titre « Demande », date) ; sinon, courrier
+    // d'information sans date d'effet chiffrée (décision du 16/12/2026).
+    const version = req.nextUrl.searchParams.get("version") === "demande" ? "demande" : "information";
+    const letter = await buildRevisionLetterDataWithLogo(revision, new Date(), version);
     const buffer = await renderRevisionLetterPdf(letter);
     const fileName = revisionLetterFileName(letter);
     const disposition = req.nextUrl.searchParams.get("dl") === "1" ? "attachment" : "inline";
