@@ -11,6 +11,7 @@ import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
 import { findBlockingRentCall, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 import { prisma } from "@/lib/prisma";
+import { reportError } from "@/lib/non-blocking-log";
 import { lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -762,7 +763,7 @@ export async function cancelInvoice(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, stripeCheckoutSessionId: true, society: { select: { stripeConnectId: true } } },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (invoice.status === "ANNULEE") return { success: false, error: "Facture déjà annulée" };
@@ -777,6 +778,18 @@ export async function cancelInvoice(
       where: { id: invoiceId },
       data: { status: "ANNULEE", cancelledAt: new Date(), cancelReason: reason ?? null },
     });
+
+    // Lien de paiement encore ouvert : expiré chez Stripe (revue A299). Un échec est
+    // journalisé sans bloquer l'annulation ; un paiement tardif irait au crédit.
+    const accountId = invoice.society?.stripeConnectId;
+    if (invoice.stripeCheckoutSessionId && accountId) {
+      try {
+        const { expireInvoiceCheckout } = await import("@/lib/stripe-connect");
+        await expireInvoiceCheckout(accountId, invoice.stripeCheckoutSessionId);
+      } catch (error) {
+        reportError("cancelInvoice.expire-stripe-session", error, { invoiceId });
+      }
+    }
 
     await createAuditLog({
       societyId,

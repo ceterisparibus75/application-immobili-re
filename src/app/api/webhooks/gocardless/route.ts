@@ -9,6 +9,8 @@ import { getPayment, validateGocardlessWebhook } from "@/lib/gocardless-sepa";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 import { becamePaid, emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
+import { reportError } from "@/lib/non-blocking-log";
+import { STRIPE_EXCESS_SOURCE, stripeExcessInvoiceMarker, stripeExcessLabel } from "@/lib/stripe-excess";
 
 export async function POST(req: NextRequest) {
   const rateLimitResponse = await enforceWebhookRateLimit(req, "gocardless");
@@ -184,6 +186,11 @@ async function applyPaymentEvent(event: GcEvent) {
         data: { invoiceId: inv.id, amount, paidAt, method: "SEPA", reference: success ? reference : reversalRef },
       });
       await createCustomerPaymentJournalEntry(tx, inv.societyId, payment.id);
+      // Rejet d'un prélèvement : si un ancien lien carte payé pendant que la facture
+      // était soldée a laissé un crédit (reprise STRIPE_TROP_PERCU de cette facture),
+      // le gestionnaire est averti sous le même verrou qu'il reste à l'imputer
+      // (audit A299 : aucune imputation automatique).
+      if (amount < 0) await notifyStripeCreditToApply(tx, inv);
       const updated = { ...inv, payments: [...inv.payments, { amount }] };
       if (!["ANNULEE", "BROUILLON", "IRRECOUVRABLE"].includes(inv.status)) {
         if (invoiceOutstanding(updated, { basis: "locataire" }) <= UNPAID_EPSILON) status = "PAYE";
@@ -205,9 +212,54 @@ async function applyPaymentEvent(event: GcEvent) {
     return inv;
   });
   const outcome = webhookOutcome as { societyId: string; paymentIds: string[]; paidInvoiceIds: string[]; overdueInvoiceIds: string[] } | null;
+  // Après la transaction validée : une panne d'envoi ne fait pas répondre 500 (le
+  // rejeu serait ignoré par l'idempotence et l'événement perdu).
   if (outcome) {
-    await emitPaymentOutcome(outcome.societyId, outcome);
-    await emitInvoiceEvents(outcome.societyId, "invoice.overdue", outcome.overdueInvoiceIds);
+    try {
+      await emitPaymentOutcome(outcome.societyId, outcome);
+      await emitInvoiceEvents(outcome.societyId, "invoice.overdue", outcome.overdueInvoiceIds);
+    } catch (error) {
+      reportError("gocardless.emit-payment-outcome", error, { paymentId: id });
+    }
   }
   return applied;
+}
+
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+async function notifyStripeCreditToApply(
+  tx: Tx,
+  inv: { id: string; societyId: string; tenantId: string; invoiceNumber: string | null },
+) {
+  const credit = await tx.tenantBalanceAdjustment.findFirst({
+    where: {
+      societyId: inv.societyId,
+      tenantId: inv.tenantId,
+      source: STRIPE_EXCESS_SOURCE,
+      isReconciled: false,
+      OR: [
+        { notes: { contains: stripeExcessInvoiceMarker(inv.id) } },
+        { label: stripeExcessLabel(inv.invoiceNumber, inv.id) },
+      ],
+    },
+    select: { amount: true },
+  });
+  if (!credit) return;
+  const managers = (await tx.userSociety.findMany({
+    where: { societyId: inv.societyId, role: { in: ["GESTIONNAIRE", "ADMIN_SOCIETE"] } },
+    select: { userId: true },
+    take: 5,
+  })) ?? [];
+  for (const manager of managers) {
+    await tx.notification.create({
+      data: {
+        userId: manager.userId,
+        societyId: inv.societyId,
+        type: "SEPA_PAYMENT_FAILED",
+        title: "Crédit carte à imputer",
+        message: `Le prélèvement de la facture ${inv.invoiceNumber ?? ""} a été rejeté. Le locataire détient un crédit de ${Math.abs(Number(credit.amount)).toFixed(2)} € issu d'un paiement par carte sur cette facture : imputez ce crédit sur la facture plutôt que de le relancer.`,
+        link: `/facturation/${inv.id}`,
+      },
+    });
+  }
 }
