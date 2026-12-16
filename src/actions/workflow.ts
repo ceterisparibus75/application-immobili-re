@@ -12,9 +12,22 @@ import {
   type CreateWorkflowInput,
   type UpdateWorkflowInput,
 } from "@/validations/workflow";
-import { reserveWorkflowRun, runReservedWorkflow, WorkflowFinalizationError, WorkflowInterruption } from "@/lib/workflow-engine";
+import {
+  reserveWorkflowRun,
+  runReservedWorkflow,
+  WorkflowFinalizationError,
+  WorkflowInterruption,
+  WorkflowLeaseLostError,
+} from "@/lib/workflow-engine";
 import { reportError } from "@/lib/non-blocking-log";
-import { manualRunMessage, RUN_INTERRUPTED_MESSAGE, RUN_PENDING_MESSAGE, withFinalizationPendingNote } from "@/lib/workflow-run-progress";
+import {
+  manualRunMessage,
+  RUN_INTERRUPTED_MESSAGE,
+  RUN_PENDING_MESSAGE,
+  RUN_WORKFLOW_DELETED_DURING_MESSAGE,
+  RUN_WORKFLOW_DELETED_MESSAGE,
+  withFinalizationPendingNote,
+} from "@/lib/workflow-run-progress";
 import { newWorkflowRunProgress, workflowRunPerformedActions, type WorkflowStep } from "@/lib/workflow-run-progress";
 import {
   requireSocietyActionContext,
@@ -150,6 +163,10 @@ async function afterManualRun(societyId: string, userId: string, runId: string, 
   } catch (error) {
     reportError("actions/workflow.audit-after-run", error, { societyId, workflowId, runId });
   }
+  revalidateQuietly(societyId, workflowId, runId);
+}
+
+function revalidateQuietly(societyId: string, workflowId: string, runId?: string): void {
   try {
     revalidatePath("/workflows");
   } catch (error) {
@@ -178,6 +195,7 @@ export async function runWorkflow(
     const steps = (workflow.steps as WorkflowStep[]) ?? [];
     const progress = newWorkflowRunProgress({ societyId, triggeredBy: context.userId }, steps, new Date());
     const reservation = await reserveWorkflowRun(workflowId, progress, { refuseIfRunning: true });
+    if (reservation.status === "missing") return { success: false, error: RUN_WORKFLOW_DELETED_MESSAGE };
     if (reservation.status !== "reserved") return { success: false, error: RUN_PENDING_MESSAGE };
     const run = reservation.run;
 
@@ -220,6 +238,15 @@ export async function runWorkflow(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof WorkflowLeaseLostError) {
+      // Revue de A316 : exécution disparue = workflow supprimé pendant l'exécution (suppression
+      // en cascade) ; rien ne sera repris. Sinon, reprise par run-workflows (cas ci-dessous).
+      const stillThere = await prisma.workflow.findFirst({ where: { id: workflowId, societyId }, select: { id: true } }).catch(() => ({ id: workflowId }));
+      if (!stillThere) {
+        revalidateQuietly(societyId, workflowId);
+        return { success: false, error: RUN_WORKFLOW_DELETED_DURING_MESSAGE };
+      }
+    }
     if (error instanceof WorkflowInterruption) {
       // Exécution restée RUNNING : reprise sans doublon par run-workflows (A290/A302).
       reportError("actions/workflow.run-interrupted", error, { societyId, workflowId });

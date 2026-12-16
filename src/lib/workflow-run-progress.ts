@@ -124,6 +124,13 @@ export const RUN_PENDING_MESSAGE =
 export const RUN_INTERRUPTED_MESSAGE =
   "L’exécution a été interrompue : elle sera reprise automatiquement dans 15 minutes, sans renvoyer ce qui est déjà parti. Ne la relancez pas.";
 
+/** Workflow supprimé avant la réservation de l'exécution manuelle (revue de A316). */
+export const RUN_WORKFLOW_DELETED_MESSAGE = "Ce workflow a été supprimé : aucune exécution n’a été lancée.";
+
+/** Workflow supprimé pendant l'exécution manuelle (revue de A316) : rien ne sera repris. */
+export const RUN_WORKFLOW_DELETED_DURING_MESSAGE =
+  "Le workflow a été supprimé pendant l’exécution : elle est arrêtée et ne sera pas reprise. Les actions déjà faites restent faites.";
+
 /**
  * Exécution manuelle dont les actions sont faites mais dont la clôture n'a pas pu être
  * enregistrée (A316) : ajouté au résultat réel, jamais à la place.

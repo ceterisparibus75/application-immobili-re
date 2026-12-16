@@ -17,7 +17,14 @@ vi.mock("@/lib/action-society", async (importOriginal) => ({
 import { createAuditLog } from "@/lib/audit";
 import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { recoverStaleWorkflowRuns } from "@/lib/workflow-run-recovery";
-import { RUN_PENDING_MESSAGE, workflowRunStepResults } from "@/lib/workflow-run-progress";
+import { reportError } from "@/lib/non-blocking-log";
+import {
+  RUN_PENDING_MESSAGE,
+  RUN_WORKFLOW_DELETED_DURING_MESSAGE,
+  RUN_WORKFLOW_DELETED_MESSAGE,
+  workflowRunStepResults,
+} from "@/lib/workflow-run-progress";
+import { WORKFLOW_RUN_MAX_ATTEMPTS } from "@/lib/workflow-run-recovery";
 import { GET as runScheduled } from "@/app/api/cron/run-workflows/route";
 import { runWorkflow } from "./workflow";
 
@@ -29,6 +36,10 @@ let workflow: Wf;
 let notifications: string[];
 let events: string[];
 let locks: Map<string, Promise<void>>;
+/** Workflow supprimé (suppression en cascade de ses exécutions). */
+let deleted: boolean;
+/** Ordre des écritures de clôture (workflow / exécution). */
+let writes: string[];
 let seq = 0;
 /** Appelé après la lecture « aucune exécution RUNNING » (fenêtre de course de l'audit). */
 let afterPendingRead: () => Promise<void>;
@@ -56,6 +67,8 @@ function setup(trigger: unknown = { type: "manual", config: {} }) {
   notifications = [];
   events = [];
   locks = new Map();
+  deleted = false;
+  writes = [];
   afterPendingRead = async () => undefined;
   beforeNotification = async () => undefined;
   workflow = {
@@ -65,12 +78,20 @@ function setup(trigger: unknown = { type: "manual", config: {} }) {
   };
   process.env.CRON_SECRET = "cron-secret";
 
-  prismaMock.workflow.findFirst.mockImplementation((async () => structuredClone(workflow)) as never);
   prismaMock.workflow.findMany.mockImplementation((async () => [structuredClone(workflow)]) as never);
+  prismaMock.workflow.findFirst.mockImplementation((async () => (deleted ? null : structuredClone(workflow))) as never);
   prismaMock.workflow.update.mockImplementation((async ({ data }: { data: { runCount?: { increment: number }; lastRunAt?: Date } }) => {
+    if (deleted) throw Object.assign(new Error("Introuvable"), { code: "P2025" });
+    writes.push("workflow");
     if (data.runCount) workflow.runCount += data.runCount.increment;
     if (data.lastRunAt) workflow.lastRunAt = data.lastRunAt;
     return { ...workflow };
+  }) as never);
+  prismaMock.workflow.updateMany.mockImplementation((async ({ where, data }: { where: { OR: Array<{ lastRunAt: null | { lt: Date } }> }; data: { lastRunAt: Date } }) => {
+    const lt = where.OR.find((c) => c.lastRunAt !== null)?.lastRunAt as { lt: Date };
+    if (deleted || (workflow.lastRunAt && !(workflow.lastRunAt < lt.lt))) return { count: 0 };
+    workflow.lastRunAt = data.lastRunAt;
+    return { count: 1 };
   }) as never);
   prismaMock.userSociety.findFirst.mockResolvedValue({ userId: "user-1" } as never);
   prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
@@ -85,6 +106,7 @@ function setup(trigger: unknown = { type: "manual", config: {} }) {
     return found ? { id: found.id } : null;
   }) as never);
   prismaMock.workflowRun.create.mockImplementation((async ({ data }: { data: Record<string, unknown> }) => {
+    if (deleted) throw Object.assign(new Error("Clé étrangère"), { code: "P2003" });
     const id = String(data.id ?? `run-${++seq}`);
     if (runs.has(id)) throw Object.assign(new Error("Unique"), { code: "P2002" });
     const run: Run = { id, workflowId: String(data.workflowId), status: String(data.status), startedAt: new Date(data.startedAt as Date), completedAt: null, error: null, stepResults: null };
@@ -96,6 +118,7 @@ function setup(trigger: unknown = { type: "manual", config: {} }) {
   prismaMock.workflowRun.update.mockImplementation((async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
     const run = runs.get(String(where.id));
     if (!run || !matches(run, where)) throw Object.assign(new Error("Introuvable"), { code: "P2025" });
+    if (data.status) writes.push("exécution");
     apply(run, data);
     return { ...run };
   }) as never);
@@ -252,3 +275,71 @@ describe("A316 — action terminée, écriture du compteur en échec", () => {
     expect(notifications).toHaveLength(0);
   });
 });
+
+describe("Revue de A315/A316 — verrous, suppression, reprise en panne", () => {
+  it("clôture : le workflow est verrouillé (compteur) avant l'exécution, comme deleteWorkflow — pas d'interblocage", async () => {
+    await runWorkflow("soc-1", "wf-1");
+    expect(writes).toEqual(["workflow", "exécution"]);
+  });
+
+  it("réservation en lecture validée (ReadCommitted), verrou du workflow", async () => {
+    await runWorkflow("soc-1", "wf-1");
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: "ReadCommitted" }));
+  });
+
+  it("lastRunAt = heure réelle de l'exécution, jamais reculée par une clôture tardive", async () => {
+    prismaMock.workflow.update.mockRejectedValueOnce(new Error("panne compteur"));
+    const before = Date.now();
+    await runWorkflow("soc-1", "wf-1");
+    const startedAt = [...runs.values()][0].startedAt;
+    await recoverStaleWorkflowRuns(new Date(Date.now() + 16 * 60_000));
+    expect(workflow.lastRunAt?.getTime()).toBe(startedAt.getTime());
+    expect(startedAt.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it("workflow supprimé pendant l'exécution : message propre, jamais « sera reprise »", async () => {
+    beforeNotification = async () => {
+      deleted = true;
+      runs.clear();
+    };
+    const result = await runWorkflow("soc-1", "wf-1");
+    expect(result).toEqual({ success: false, error: RUN_WORKFLOW_DELETED_DURING_MESSAGE });
+    expect(notifications).toHaveLength(0);
+  });
+
+  it("workflow supprimé entre la lecture et la réservation (clé étrangère) : message clair", async () => {
+    afterPendingRead = async () => { deleted = true; };
+    const result = await runWorkflow("soc-1", "wf-1");
+    expect(result).toEqual({ success: false, error: RUN_WORKFLOW_DELETED_MESSAGE });
+    expect(runs.size).toBe(0);
+  });
+
+  it("reprise dont la clôture échoue : comptée « interrompue » (pas une erreur), alerte Sentry au-delà du nombre de passages", async () => {
+    prismaMock.workflow.update.mockRejectedValue(new Error("panne compteur"));
+    await runWorkflow("soc-1", "wf-1");
+    let now = Date.now();
+    for (let pass = 1; pass <= WORKFLOW_RUN_MAX_ATTEMPTS; pass++) {
+      now += 16 * 60_000;
+      const summary = await recoverStaleWorkflowRuns(new Date(now));
+      expect(summary).toMatchObject({ examined: 1, interrupted: 1, completed: 0, failed: 0, errors: [] });
+    }
+    const stuck = vi.mocked(reportError).mock.calls.filter(([key]) => key === "workflow-run-recovery.finalization-stuck");
+    expect(stuck.length).toBeGreaterThanOrEqual(1);
+    expect([...runs.values()][0].status).toBe("RUNNING");
+    expect(notifications).toHaveLength(1);
+
+    prismaMock.workflow.update.mockReset();
+    setupCounter();
+    const summary = await recoverStaleWorkflowRuns(new Date(now + 16 * 60_000));
+    expect(summary).toMatchObject({ completed: 1, interrupted: 0 });
+    expect(workflow.runCount).toBe(1);
+    expect(notifications).toHaveLength(1);
+  });
+});
+
+function setupCounter() {
+  prismaMock.workflow.update.mockImplementation((async ({ data }: { data: { runCount?: { increment: number } } }) => {
+    if (data.runCount) workflow.runCount += data.runCount.increment;
+    return { ...workflow };
+  }) as never);
+}

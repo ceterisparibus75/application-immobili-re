@@ -167,7 +167,9 @@ describe("A290 — reprise d'une exécution planifiée interrompue", () => {
     expect(run.completedAt).not.toBeNull();
     expect(workflowRunStepResults(run.stepResults).map((r) => r.status)).toEqual(["success"]);
     expect(sendMail).toHaveBeenCalledTimes(1);
-    expect(prismaMock.workflow.update).toHaveBeenCalledTimes(1);
+    // Compteur écrit d'abord (ordre des verrous, revue A316) : le premier appel a été annulé
+    // avec la transaction, le second est le seul enregistré.
+    expect(prismaMock.workflow.update).toHaveBeenCalledTimes(2);
 
     // Passages suivants : plus rien à reprendre, aucun doublon.
     await call("2026-12-16T02:40:00.000Z");
