@@ -16,6 +16,17 @@ beforeEach(() => {
   // trouvent toujours un FiscalYear valide. Les tests qui veulent couvrir le
   // cas "aucun exercice ouvert" (NoOpenFiscalYearError) ou "exercice clos"
   // (ClosedFiscalYearError) surchargent explicitement ce mock.
+  // Numérotation des baux (src/lib/lease-numbering.ts) : l'attribution
+  // atomique « UPDATE "Society" … RETURNING "nextLeaseNumber" » renvoie par
+  // défaut le numéro 1 d'une société sans préfixe ni nom (→ BAIL-AAAA-0001).
+  // Toute autre requête brute garde le comportement par défaut (undefined).
+  prismaMock.$queryRaw.mockImplementation(((query: unknown) => {
+    const sql = (query as { sql?: unknown } | null)?.sql
+    if (typeof sql === "string" && sql.includes('UPDATE "Society"') && sql.includes('"nextLeaseNumber"')) {
+      return Promise.resolve([{ value: 1, leasePrefix: null, name: null }])
+    }
+    return Promise.resolve(undefined)
+  }) as never)
   prismaMock.fiscalYear.findFirst.mockResolvedValue({
     id: "fy-default",
     isClosed: false,
