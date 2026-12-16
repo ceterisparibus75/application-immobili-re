@@ -10,11 +10,16 @@
 //   est journalisée.
 // - A108 : pagination par le vrai curseur (`starting_after_id` = identifiant
 //   de la dernière facture lue), relecture idempotente (`ppfInvoiceId` unique).
-//   Contre-audit du 19/12/2026 : au-delà de SYNC_MAX_PAGES pages, le curseur
+//   Contre-audit du 16/12/2026 : au-delà de SYNC_MAX_PAGES pages, le curseur
 //   atteint est mémorisé par société (registre du journal d'audit, entité
 //   `SYNC_CURSOR_ENTITY`, sans changement de schéma) et le passage suivant
 //   reprend à cet endroit ; une fois la fin de liste atteinte, le curseur est
 //   effacé et le passage d'après repart du début (mise à jour des statuts).
+//   Revue adverse du 16/12/2026 : le curseur est aussi mémorisé toutes les
+//   SYNC_CURSOR_SAVE_EVERY_PAGES pages (arrêt brutal de la fonction Vercel) et
+//   avant de remonter une exception ; la lecture s'arrête avant l'échéance
+//   (budget SYNC_TIME_BUDGET_MS, sous la durée maximale de la route
+//   sync-einvoices) et reprend au passage suivant.
 // - A109 : une facture reçue déjà « Encaissée » (fr:212) est créée au statut
 //   payé, comme le fait la synchronisation d'une facture existante.
 // - A110 : statuts par table exacte (`pa-client.ts`), transitions monotones :
@@ -43,6 +48,20 @@ const STORAGE_BUCKET = "documents";
 export const SYNC_PAGE_SIZE = 100;
 /** Garde-fou : nombre maximal de pages lues par passage (10 000 factures). */
 export const SYNC_MAX_PAGES = 100;
+/** Fréquence de mémorisation du curseur pendant la lecture (en pages). */
+export const SYNC_CURSOR_SAVE_EVERY_PAGES = 10;
+/**
+ * Budget de temps de lecture par défaut (depuis l'appel) : la route
+ * /api/cron/sync-einvoices a `maxDuration = 300` s ; 200 s laissent le temps
+ * d'une dernière page (téléchargements compris) et du report des statuts
+ * « Encaissée ». La route partage une seule échéance entre toutes les sociétés.
+ */
+export const SYNC_TIME_BUDGET_MS = 200_000;
+
+export type SyncReceivedInvoicesOptions = {
+  /** Échéance absolue (millisecondes depuis l'époque) : aucune page n'est demandée au-delà. */
+  deadline?: number;
+};
 /**
  * Registre du curseur de reprise : une ligne AuditLog par mémorisation
  * (`entity` = cette constante, `entityId` = société), la plus récente fait foi
@@ -116,8 +135,10 @@ function paidData(flow: Flow) {
 export async function syncReceivedInvoicesForSociety(
   societyId: string,
   siret: string,
-  userId = "system"
+  userId = "system",
+  options: SyncReceivedInvoicesOptions = {}
 ): Promise<ActionResult<{ created: number; updated: number; skipped: number }>> {
+  const deadline = options.deadline ?? Date.now() + SYNC_TIME_BUDGET_MS;
   const pa = getPAClient()!;
   const supabase = getSupabase();
   let created = 0;
@@ -252,49 +273,77 @@ export async function syncReceivedInvoicesForSociety(
     return "created";
   }
 
-  // Reprise là où le passage précédent s'est arrêté (plafond de pages atteint).
+  // Reprise là où le passage précédent s'est arrêté (plafond de pages, délai
+  // ou exception). `cursor` désigne toujours la fin de la dernière page
+  // entièrement traitée : c'est lui qui est mémorisé.
   const resume = await loadResumeCursor(societyId, siret);
   let cursor: string | undefined = resume.cursor ?? undefined;
+  let savedCursor: string | null = resume.cursor;
   let reachedEnd = false;
   let pagesRead = 0;
-  for (let pageIndex = 0; pageIndex < SYNC_MAX_PAGES; pageIndex++) {
-    const result = await pa.searchFlows(
-      { siret, direction: "in", startingAfterId: cursor, limit: SYNC_PAGE_SIZE },
-      token
-    );
-
-    for (const rejected of result.excluded ?? []) {
-      skipped++;
-      console.warn(
-        `[einvoicing-sync] Société ${societyId} : facture ${rejected.invoiceNumber || rejected.flowId} (SUPER PDP ${rejected.flowId}) non enregistrée — ${rejected.reason}`
+  let pagesSinceSave = 0;
+  const persistCursor = async (value: string | null) => {
+    if (value === savedCursor) return;
+    await saveResumeCursor(societyId, siret, value, pagesRead);
+    savedCursor = value;
+  };
+  try {
+    for (let pageIndex = 0; pageIndex < SYNC_MAX_PAGES; pageIndex++) {
+      if (Date.now() >= deadline) {
+        console.warn(`[einvoicing-sync] Société ${societyId} : délai atteint après ${pagesRead} page(s), suite au prochain passage`);
+        break;
+      }
+      const result = await pa.searchFlows(
+        { siret, direction: "in", startingAfterId: cursor, limit: SYNC_PAGE_SIZE },
+        token
       );
-    }
 
-    for (const flow of result.flows ?? []) {
-      const outcome = await syncFlow(flow);
-      if (outcome === "created") created++;
-      else if (outcome === "updated") updated++;
-      else if (outcome === "skipped") skipped++;
-    }
+      for (const rejected of result.excluded ?? []) {
+        skipped++;
+        console.warn(
+          `[einvoicing-sync] Société ${societyId} : facture ${rejected.invoiceNumber || rejected.flowId} (SUPER PDP ${rejected.flowId}) non enregistrée — ${rejected.reason}`
+        );
+      }
 
-    pagesRead++;
-    if (!result.hasMore || !result.nextCursor || result.nextCursor === cursor) {
-      reachedEnd = true;
-      break;
+      for (const flow of result.flows ?? []) {
+        const outcome = await syncFlow(flow);
+        if (outcome === "created") created++;
+        else if (outcome === "updated") updated++;
+        else if (outcome === "skipped") skipped++;
+      }
+
+      pagesRead++;
+      if (!result.hasMore || !result.nextCursor || result.nextCursor === cursor) {
+        reachedEnd = true;
+        break;
+      }
+      cursor = result.nextCursor;
+      pagesSinceSave++;
+      // Mémorisation régulière : un arrêt brutal (délai de la fonction
+      // dépassé) ne fait relire au plus que les dernières pages.
+      if (pagesSinceSave >= SYNC_CURSOR_SAVE_EVERY_PAGES) {
+        await persistCursor(cursor);
+        pagesSinceSave = 0;
+      }
+      if (pageIndex === SYNC_MAX_PAGES - 1) {
+        console.warn(`[einvoicing-sync] Société ${societyId} : ${SYNC_MAX_PAGES} pages lues, suite au prochain passage`);
+      }
     }
-    cursor = result.nextCursor;
-    if (pageIndex === SYNC_MAX_PAGES - 1) {
-      console.warn(`[einvoicing-sync] Société ${societyId} : ${SYNC_MAX_PAGES} pages lues, suite au prochain passage`);
-    }
+  } catch (error) {
+    // Exception (plateforme, enregistrement hors doublon) : la progression
+    // acquise est mémorisée avant de remonter l'erreur ; la page en échec sera
+    // relue au passage suivant (lecture idempotente).
+    if (cursor) await persistCursor(cursor);
+    throw error;
   }
 
-  // Plafond atteint : le prochain passage reprend après la dernière facture
-  // lue. Fin de liste : curseur effacé (s'il y en avait un), le prochain
-  // passage repart du début.
+  // Plafond ou délai atteint : le prochain passage reprend après la dernière
+  // page lue. Fin de liste : curseur effacé (s'il y en avait un, mémorisé
+  // avant ce passage ou pendant), le prochain passage repart du début.
   if (!reachedEnd && cursor) {
-    await saveResumeCursor(societyId, siret, cursor, pagesRead);
-  } else if (reachedEnd && resume.cursor) {
-    await saveResumeCursor(societyId, siret, null, pagesRead);
+    await persistCursor(cursor);
+  } else if (reachedEnd) {
+    await persistCursor(null);
   }
 
   if (created > 0 || updated > 0) {

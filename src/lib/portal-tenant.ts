@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getPortalSession } from "@/lib/portal-auth";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
  * Résolution du locataire d'une session portail.
@@ -51,7 +52,7 @@ export async function resolvePortalTenant(
       email: true,
       billingEmail: true,
       mandataires: {
-        where: { email: { equals: email, mode: "insensitive" }, canAccessPortal: true },
+        where: { email: { equals: escapeLikeWildcards(email), mode: "insensitive" }, canAccessPortal: true },
         select: { id: true },
         take: 1,
       },

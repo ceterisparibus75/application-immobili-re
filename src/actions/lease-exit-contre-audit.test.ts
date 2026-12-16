@@ -1,5 +1,5 @@
 /**
- * Contre-audit des corrections de la sortie du locataire (19/12/2026) :
+ * Contre-audit des corrections de la sortie du locataire (16/12/2026) :
  * scénarios exacts A78 (brouillon validé pendant l'actualisation) et A92
  * (période « facturée ailleurs »). A88 (ventilation par titulaire, 450 € /
  * 300 €) est couvert par `lease-exit-titulaires.test.ts`.

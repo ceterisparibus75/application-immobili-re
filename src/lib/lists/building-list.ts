@@ -6,6 +6,7 @@
 import type { BuildingType, Prisma } from "@/generated/prisma/client";
 import { enumFilter, labelKeys, parseListQuery, tokenSearchClauses, type RawSearchParams } from "@/lib/list-query";
 import { z } from "zod";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 export const BUILDING_TYPE_LABELS: Record<BuildingType, string> = {
   BUREAU: "Bureau",
@@ -54,7 +55,7 @@ export function buildBuildingListWhere(
   const { type, ville } = query.filters;
   const and: Prisma.BuildingWhereInput[] = [];
   if (type) and.push({ buildingType: type as BuildingType });
-  if (ville) and.push({ city: { equals: ville, mode: "insensitive" } });
+  if (ville) and.push({ city: { equals: escapeLikeWildcards(ville), mode: "insensitive" } });
   and.push(...tokenSearchClauses(query.q, buildingTokenClauses));
   return { societyId, AND: and };
 }

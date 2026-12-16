@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 export interface TenantExportData {
   tenant: Record<string, unknown>;
@@ -32,7 +33,7 @@ export async function exportTenantData(
   societyId: string,
   email: string
 ): Promise<TenantDataExport> {
-  const emailMatch = { equals: email.trim(), mode: "insensitive" as const };
+  const emailMatch = { equals: escapeLikeWildcards(email.trim()), mode: "insensitive" as const };
   const tenants = await prisma.tenant.findMany({
     where: { societyId, email: emailMatch },
     include: {

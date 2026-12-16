@@ -25,7 +25,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefi
 vi.mock("@/lib/revalidate-analytics", () => ({ revalidateSocietyAnalytics: vi.fn() }));
 
 import type { Flow } from "@/lib/pa-client";
-import { syncReceivedInvoicesForSociety } from "./einvoicing-sync";
+import { SYNC_TIME_BUDGET_MS, syncReceivedInvoicesForSociety } from "./einvoicing-sync";
 
 const SOCIETY_A = "soc-a";
 const SIRET_A = "12345678900011";
@@ -206,6 +206,76 @@ describe("A108 (contre-audit) — plus de 10 000 flux : progression mémorisée 
     searchFlows.mockClear();
     await syncReceivedInvoicesForSociety(SOCIETY_A, "12345678900029");
     expect(searchFlows.mock.calls[0][0].startingAfterId).toBeUndefined();
+  });
+
+  it("revue adverse — exception de la plateforme à la page 61 : la progression des 60 pages est mémorisée, le passage suivant y reprend", async () => {
+    platform();
+    const rows = cursorRegistry();
+    const realSearch = searchFlows.getMockImplementation()!;
+    searchFlows.mockImplementation(async (query: { startingAfterId?: string; limit: number }) => {
+      if (query.startingAfterId === "6000") throw new Error("SUPER PDP indisponible");
+      return realSearch(query);
+    });
+
+    await expect(syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A)).rejects.toThrow("SUPER PDP indisponible");
+    expect(rows.at(-1)).toMatchObject({ entity: "EInvoicingSyncCursor", details: { cursor: "6000", siret: SIRET_A } });
+
+    platform();
+    searchFlows.mockClear();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    expect(searchFlows.mock.calls[0][0].startingAfterId).toBe("6000");
+  });
+
+  it("revue adverse — exception à l'enregistrement d'une facture (hors doublon) : reprise à la page en échec", async () => {
+    platform();
+    const rows = cursorRegistry();
+    prismaMock.supplierInvoice.create.mockImplementation((async (args: { data: { ppfInvoiceId: string } }) => {
+      if (args.data.ppfInvoiceId === "5050") throw new Error("base indisponible");
+      return {};
+    }) as never);
+
+    await expect(syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A)).rejects.toThrow("base indisponible");
+    // Pages 1 à 50 terminées : la 51e (flux 5 001 à 5 100) sera relue.
+    expect(rows.at(-1)).toMatchObject({ details: { cursor: "5000" } });
+  });
+
+  it("revue adverse — progression mémorisée toutes les 10 pages (arrêt brutal de la fonction sans `finally`)", async () => {
+    platform();
+    const rows = cursorRegistry();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    const cursors = rows.map((row) => (row.details as { cursor: string | null }).cursor);
+    expect(cursors.slice(0, 3)).toEqual(["1000", "2000", "3000"]);
+    expect(cursors.at(-1)).toBe("10000");
+    expect(new Set(cursors).size).toBe(cursors.length); // pas d'écriture en double
+  });
+
+  it("revue adverse — délai dépassé : la lecture s'arrête avant l'échéance, curseur mémorisé, reprise au passage suivant", async () => {
+    platform();
+    const rows = cursorRegistry();
+    let clock = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const realSearch = searchFlows.getMockImplementation()!;
+    searchFlows.mockImplementation(async (query: { startingAfterId?: string; limit: number }) => {
+      clock += 10_000; // 10 s par page
+      return realSearch(query);
+    });
+    try {
+      const result = await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A, "system", { deadline: 1_000_000 + 125_000 });
+      expect(result.success).toBe(true);
+      expect(searchFlows).toHaveBeenCalledTimes(13);
+      expect(rows.at(-1)).toMatchObject({ details: { cursor: "1300" } });
+    } finally {
+      nowSpy.mockRestore();
+    }
+    platform();
+    searchFlows.mockClear();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    expect(searchFlows.mock.calls[0][0].startingAfterId).toBe("1300");
+  });
+
+  it("revue adverse — sans échéance fournie, le budget de temps par défaut reste sous la durée maximale de la route", () => {
+    expect(SYNC_TIME_BUDGET_MS).toBeLessThanOrEqual(240_000);
+    expect(SYNC_TIME_BUDGET_MS).toBeGreaterThan(0);
   });
 
   it("liste courte lue en entier sans curseur mémorisé : aucune écriture dans le registre", async () => {

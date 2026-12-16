@@ -11,12 +11,12 @@ const { syncReceivedInvoicesForSociety } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/pa-client", () => ({ isEInvoicingConfigured }));
-vi.mock("@/lib/einvoicing-sync", () => ({ syncReceivedInvoicesForSociety }));
+vi.mock("@/lib/einvoicing-sync", () => ({ syncReceivedInvoicesForSociety, SYNC_TIME_BUDGET_MS: 200_000 }));
 vi.mock("@/lib/einvoicing-payment-report", () => ({
   reportCollectedInvoices: vi.fn().mockResolvedValue({ reported: 0, refused: 0, failed: 0 }),
 }));
 
-import { GET } from "./route";
+import { GET, maxDuration } from "./route";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -83,8 +83,8 @@ describe("GET /api/cron/sync-einvoices", () => {
     expect(body.created).toBe(3);
     expect(body.updated).toBe(3);
     expect(body.errors).toBe(0);
-    expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-1", "12345678901234");
-    expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-2", "98765432109876");
+    expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-1", "12345678901234", "system", expect.anything());
+    expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-2", "98765432109876", "system", expect.anything());
   });
 
   it("enregistre une erreur dans le résumé si syncReceivedInvoicesForSociety échoue pour une société", async () => {
@@ -117,5 +117,51 @@ describe("GET /api/cron/sync-einvoices", () => {
     const body = await response.json();
     expect(body.errors).toBe(1);
     expect(body.summary[0].error).toBe("Network error");
+  });
+
+  it("revue adverse — durée maximale déclarée et échéance commune à toutes les sociétés : les suivantes sont reportées au passage suivant", async () => {
+    expect(maxDuration).toBe(300);
+    prismaMock.society.findMany.mockResolvedValue([
+      { id: "soc-1", name: "SCI Un", siret: "11111111111111" },
+      { id: "soc-2", name: "SCI Deux", siret: "22222222222222" },
+      { id: "soc-3", name: "SCI Trois", siret: "33333333333333" },
+    ] as never);
+    let clock = 3 * 3_600_000; // heure n° 3 : départ à la société d'indice 3 % 3 = 0
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    syncReceivedInvoicesForSociety.mockImplementation(async () => {
+      clock += 150_000; // chaque société consomme 150 s
+      return { success: true, data: { created: 1, updated: 0 } };
+    });
+    try {
+      const response = await GET(
+        new Request("http://localhost/api/cron/sync-einvoices", { headers: { Authorization: "Bearer cron-secret" } }) as never
+      );
+      const body = await response.json();
+      expect(response.status).toBe(200);
+      expect(syncReceivedInvoicesForSociety).toHaveBeenCalledTimes(2);
+      expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-1", "11111111111111", "system", { deadline: 3 * 3_600_000 + 200_000 });
+      expect(syncReceivedInvoicesForSociety).toHaveBeenCalledWith("soc-2", "22222222222222", "system", { deadline: 3 * 3_600_000 + 200_000 });
+      expect(body.deferred).toBe(1);
+      expect(body.summary.at(-1)).toMatchObject({ societyId: "soc-3", deferred: true });
+      expect(body.errors).toBe(0);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("revue adverse — le point de départ tourne d'une société à chaque heure (pas de privation durable)", async () => {
+    prismaMock.society.findMany.mockResolvedValue([
+      { id: "soc-1", name: "SCI Un", siret: "11111111111111" },
+      { id: "soc-2", name: "SCI Deux", siret: "22222222222222" },
+      { id: "soc-3", name: "SCI Trois", siret: "33333333333333" },
+    ] as never);
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(4 * 3_600_000); // heure n° 4 → indice 1
+    try {
+      await GET(new Request("http://localhost/api/cron/sync-einvoices", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+      expect(syncReceivedInvoicesForSociety.mock.calls.map((call) => call[0])).toEqual(["soc-2", "soc-3", "soc-1"]);
+      expect(prismaMock.society.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { id: "asc" } }));
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

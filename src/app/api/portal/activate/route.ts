@@ -4,6 +4,7 @@ import { compare } from "bcryptjs";
 import { createPortalSession } from "@/lib/portal-auth";
 import { portalActivateSchema } from "@/validations/portal";
 import { getPortalActivateAttemptRatelimit } from "@/lib/rate-limit";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 const INVALID_CODE = "Code invalide ou expiré. Demandez un nouveau code à votre gestionnaire.";
 
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
 
     // Trouver tous les locataires avec cet email (multi-société)
     const tenants = await prisma.tenant.findMany({
-      where: { email: { equals: email, mode: "insensitive" }, isActive: true },
+      where: { email: { equals: escapeLikeWildcards(email), mode: "insensitive" }, isActive: true },
       include: { portalAccess: true },
     });
 

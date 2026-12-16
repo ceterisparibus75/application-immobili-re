@@ -5,7 +5,9 @@ vi.mock("@/lib/audit", async (importOriginal) => {
 });
 
 import { prismaMock } from "@/test/mocks/prisma";
-import { createAuditLog, getAuditLogs, getAuditLogsForExport } from "./audit";
+import { createAuditLog, getAuditLogs, getAuditLogsForExport, TECHNICAL_AUDIT_ENTITIES } from "./audit";
+import { SYNC_CURSOR_ENTITY } from "./einvoicing-sync";
+import { DIGEST_SNAPSHOT_ENTITY } from "./digest-indexation-snapshot";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const USER_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -265,3 +267,56 @@ describe("getAuditLogsForExport", () => {
     );
   });
 });
+
+describe("entités techniques masquées du journal de la société (revue adverse du 16/12/2026)", () => {
+  /** Évalue les conditions `entity` (égalité, `notIn`) du where, `AND` compris. */
+  function entityAllowed(where: Record<string, unknown>, entity: string): boolean {
+    const conditions = [where, ...(((where.AND as Record<string, unknown>[] | undefined) ?? []))];
+    return conditions.every((condition) => {
+      const c = condition.entity as unknown;
+      if (c === undefined) return true;
+      if (typeof c === "string") return c === entity;
+      const filter = c as { notIn?: string[]; in?: string[] };
+      if (filter.notIn && filter.notIn.includes(entity)) return false;
+      if (filter.in && !filter.in.includes(entity)) return false;
+      return true;
+    });
+  }
+
+  it("liste les registres techniques du curseur de facturation électronique et du résumé quotidien", () => {
+    expect(TECHNICAL_AUDIT_ENTITIES).toEqual(expect.arrayContaining([SYNC_CURSOR_ENTITY, DIGEST_SNAPSHOT_ENTITY]));
+  });
+
+  it("getAuditLogs ne renvoie ni les curseurs de synchronisation ni les instantanés du résumé quotidien", async () => {
+    prismaMock.auditLog.findMany.mockResolvedValue([] as never);
+    prismaMock.auditLog.count.mockResolvedValue(0);
+
+    await getAuditLogs(SOCIETY_ID);
+
+    const where = prismaMock.auditLog.findMany.mock.calls[0][0]!.where as Record<string, unknown>;
+    expect(entityAllowed(where, "EInvoicingSyncCursor")).toBe(false);
+    expect(entityAllowed(where, "DailyDigest")).toBe(false);
+    expect(entityAllowed(where, "Invoice")).toBe(true);
+    expect(prismaMock.auditLog.count.mock.calls[0][0]!.where).toEqual(where);
+  });
+
+  it("même demandées explicitement (filtre ou recherche), elles restent masquées", async () => {
+    prismaMock.auditLog.findMany.mockResolvedValue([] as never);
+    prismaMock.auditLog.count.mockResolvedValue(0);
+
+    await getAuditLogs(SOCIETY_ID, { entity: "EInvoicingSyncCursor", search: "Cursor" });
+
+    const where = prismaMock.auditLog.findMany.mock.calls[0][0]!.where as Record<string, unknown>;
+    expect(entityAllowed(where, "EInvoicingSyncCursor")).toBe(false);
+  });
+
+  it("l'export CSV les masque aussi", async () => {
+    prismaMock.auditLog.findMany.mockResolvedValue([] as never);
+
+    await getAuditLogsForExport(SOCIETY_ID, { entity: "DailyDigest" });
+
+    const where = prismaMock.auditLog.findMany.mock.calls[0][0]!.where as Record<string, unknown>;
+    expect(entityAllowed(where, "DailyDigest")).toBe(false);
+  });
+});
+
