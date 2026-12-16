@@ -31,6 +31,7 @@ import {
   setDataroomChecklistItem, updateDataroomReportSettings,
 } from "@/actions/dataroom";
 import { DataroomDocumentPicker } from "./dataroom-document-picker";
+import { formatFileSize } from "@/lib/file-size";
 
 const PURPOSE_OPTIONS = [
   { value: "VENTE", label: "Vente" },
@@ -152,12 +153,6 @@ function readBranding(value: unknown): BrandingSettings {
 
 function readReportSettings(value: unknown): ReportSettings {
   return value && typeof value === "object" && !Array.isArray(value) ? value as ReportSettings : {};
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return bytes + " o";
-  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " Ko";
-  return (bytes / (1024 * 1024)).toFixed(1) + " Mo";
 }
 
 export function DataroomDetail({ societyId, dataroom }: { societyId: string; dataroom: DataroomFull }) {
@@ -833,7 +828,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                     <TableCell className="text-muted-foreground">{i + 1}</TableCell>
                     <TableCell className="font-medium">{dd.document.fileName}</TableCell>
                     <TableCell className="hidden sm:table-cell text-xs text-muted-foreground">{dd.document.category ?? "Autre"}</TableCell>
-                    <TableCell className="hidden md:table-cell text-xs text-muted-foreground">{formatFileSize(dd.document.fileSize ?? 0)}</TableCell>
+                    <TableCell className="hidden md:table-cell text-xs text-muted-foreground">{formatFileSize(dd.document.fileSize)}</TableCell>
                     <TableCell>
                       <div className="flex gap-0.5">
                         <Button

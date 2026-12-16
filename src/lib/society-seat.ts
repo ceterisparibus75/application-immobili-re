@@ -1,8 +1,11 @@
 // Contrôle commun avant d'ajouter un membre à une société (dernier lot, 17/12/2026) :
 // abonnement actif puis limite d'utilisateurs de l'offre. Partagé par le rattachement
 // (`assignUserToSociety`), la création depuis l'administration (`createUser`) et
-// l'invitation d'un contact (`inviteContactAsUser`) — même ordre, mêmes messages.
-// Sans "use server" : simple fonction serveur importée par les actions.
+// l'invitation d'un contact (`inviteContactAsUser`, compte actif ou nouveau) — même ordre,
+// mêmes messages. Depuis le 18/12/2026, CHAQUE ajout est aussi recompté sous le verrou
+// `user-limit:<société>` dans la transaction qui écrit le rattachement
+// (`reserveSeatUnderLock`) : deux ajouts simultanés ne dépassent plus le plafond.
+// Sans "use server" : simples fonctions serveur importées par les actions.
 import type { Prisma } from "@/generated/prisma/client";
 import { checkSubscriptionActive, checkUserLimit, type UserSeatLimit } from "@/lib/plan-limits";
 
@@ -40,4 +43,38 @@ export async function seatLimitRefusalUnderLock(
   if (seatLimit.maxUsers <= 0) return seatLimit.message;
   const count = await tx.userSociety.count({ where: { societyId } });
   return count >= seatLimit.maxUsers ? seatLimit.message : null;
+}
+
+/** Plafond atteint, constaté sous le verrou : lever dans la transaction, traduire en refus. */
+export class SeatLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SeatLimitError";
+  }
+}
+
+/**
+ * À appeler en tête de la transaction qui crée le rattachement `userId` ↔ `societyId`
+ * (18/12/2026) : prend le verrou `user-limit:<société>`, relit le rattachement SOUS le
+ * verrou et, s'il n'existe pas (nouvelle place), recompte le plafond
+ * (`seatLimitRefusalUnderLock`) — lève `SeatLimitError` s'il est atteint. Un membre déjà
+ * rattaché (changement de rôle, renvoi d'invitation) n'est jamais compté (A234).
+ * `userId` nul = compte pas encore créé, donc nouvelle place.
+ */
+export async function reserveSeatUnderLock(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "userSociety">,
+  params: { societyId: string; userId: string | null; seatLimit: UserSeatLimit },
+): Promise<{ alreadyMember: boolean }> {
+  const { societyId, userId, seatLimit } = params;
+  await lockSocietySeats(tx, societyId);
+  const member = userId
+    ? await tx.userSociety.findUnique({
+        where: { userId_societyId: { userId, societyId } },
+        select: { id: true },
+      })
+    : null;
+  if (member) return { alreadyMember: true };
+  const refusal = await seatLimitRefusalUnderLock(tx, societyId, seatLimit);
+  if (refusal) throw new SeatLimitError(refusal);
+  return { alreadyMember: false };
 }

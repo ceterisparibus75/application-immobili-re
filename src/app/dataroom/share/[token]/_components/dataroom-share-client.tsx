@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FileText, ExternalLink, Lock, Loader2, Download } from "lucide-react";
+import { formatFileSize } from "@/lib/file-size";
 
 const PURPOSE_LABELS: Record<string, string> = {
   VENTE: "Vente",
@@ -55,12 +56,6 @@ type Branding = {
 
 function readBranding(value: unknown): Branding {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Branding : {};
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return bytes + " o";
-  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " Ko";
-  return (bytes / (1024 * 1024)).toFixed(1) + " Mo";
 }
 
 export function DataroomShareClient({ token, meta }: { token: string; meta: Meta }) {

@@ -6,6 +6,7 @@ import { Upload, Loader2, CheckCircle, FileText, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { formatFileSize } from "@/lib/file-size";
 
 export function InsuranceUploadForm() {
   const router = useRouter();
@@ -100,7 +101,7 @@ export function InsuranceUploadForm() {
             <div className="min-w-0">
               <p className="text-sm font-medium truncate">{file.name}</p>
               <p className="text-xs text-muted-foreground">
-                {(file.size / 1024 / 1024).toFixed(1)} Mo
+                {formatFileSize(file.size)}
               </p>
             </div>
           </div>
