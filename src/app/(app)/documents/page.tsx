@@ -149,6 +149,7 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
         initialDocuments={documents}
         datarooms={datarooms}
         tenantId={tenantId}
+        initialDocumentId={params.documentId}
       />
     </div>
   );

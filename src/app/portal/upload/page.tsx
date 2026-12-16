@@ -55,9 +55,8 @@ export default async function PortalUploadPage() {
               endpoint="/api/portal/upload-document"
               accept=".pdf,.jpg,.jpeg,.png"
               maxSizeMB={10}
-              enableAI
               label="Déposer un document"
-              description="PDF, JPG ou PNG — max 10 Mo — analyse IA automatique"
+              description="PDF, JPG ou PNG — max 10 Mo — transmis à votre gestionnaire, qui le retrouve dans votre dossier"
             />
           </CardContent>
         </Card>
