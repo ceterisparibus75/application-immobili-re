@@ -23,7 +23,7 @@ describe("Portail — page Documents (cloisonnement)", () => {
 
   it("déconnecte une session dont l'accès portail est révoqué", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue(null);
-    await expect(PortalDocumentsPage()).rejects.toThrow("REDIRECT:/api/portal/logout");
+    await expect(PortalDocumentsPage({})).rejects.toThrow("REDIRECT:/api/portal/logout");
     expect(prismaMock.document.findMany).not.toHaveBeenCalled();
   });
 
@@ -34,7 +34,7 @@ describe("Portail — page Documents (cloisonnement)", () => {
     prismaMock.document.findMany.mockResolvedValue([] as never);
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
 
-    await PortalDocumentsPage();
+    await PortalDocumentsPage({});
 
     expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "tenant-1", societyId: "society-1" } })
@@ -100,7 +100,7 @@ describe("Portail — page Documents (cloisonnement)", () => {
     ] as never);
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
 
-    const first = render(await PortalDocumentsPage());
+    const first = render(await PortalDocumentsPage({}));
     let container = first.container;
     const hrefs = () => Array.from(container.querySelectorAll("a")).map((a) => a.getAttribute("href"));
     expect(hrefs()).toContain("/api/portal/leases/lease-1/file");

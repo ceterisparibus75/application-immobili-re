@@ -11,6 +11,7 @@ import {
   buildPortalInvoiceRows,
   PORTAL_INVOICE_HISTORY_LIMIT,
   PORTAL_INVOICE_LIST_SELECT,
+  portalArchivableQuittanceWhere,
   portalVisibleInvoiceWhere,
 } from "@/lib/portal-invoices";
 
@@ -20,7 +21,7 @@ const TABS: readonly DocumentsTab[] = ["baux", "documents", "factures", "quittan
 
 export default async function PortalDocumentsPage({
   searchParams,
-}: { searchParams?: Promise<{ onglet?: string }> } = {}) {
+}: { searchParams?: Promise<{ onglet?: string }> }) {
   const onglet = (await searchParams)?.onglet;
   const initialTab = TABS.find((tab) => tab === onglet) ?? "baux";
 
@@ -146,10 +147,11 @@ export default async function PortalDocumentsPage({
       paidAt: inv.dueDate?.toISOString() ?? null,
     }));
 
-  // « Télécharger tout » (A28) : nombre et années de TOUTES les quittances avec fichier, mêmes
-  // critères que /api/portal/quittances/archive (la liste ci-dessus est limitée à 100 pièces).
+  // « Télécharger tout » (A28) : nombre et années de TOUTES les quittances archivables (avec fichier,
+  // ni brouillon ni annulée), mêmes critères que /api/portal/quittances/archive (la liste
+  // ci-dessus est limitée à 100 pièces).
   const archivable = await prisma.invoice.findMany({
-    where: { tenantId: portal.tenantId, societyId: portal.societyId, invoiceType: "QUITTANCE", fileUrl: { not: null } },
+    where: portalArchivableQuittanceWhere(portal.societyId, portal.tenantId),
     select: { issueDate: true },
   });
   const quittanceArchive = {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { currentDocumentFile } from "@/lib/document-current-version";
-import { downloadSocietyStorageFile, extractSocietyStoragePath } from "@/lib/society-storage";
+import { downloadSocietyStorageFile, extractSocietyStoragePath, isSocietyStorageConfigured } from "@/lib/society-storage";
 import { resolveServedContent } from "@/lib/storage-content-type";
 import type { PortalTenantContext } from "@/lib/portal-tenant";
 
@@ -88,6 +88,13 @@ export async function servePortalFile(
   societyId: string,
   options: { download?: boolean } = {},
 ): Promise<NextResponse> {
+  // Stockage non configuré : 503 explicite, pas « Fichier introuvable » (le fichier existe).
+  if (!isSocietyStorageConfigured()) {
+    return NextResponse.json(
+      { error: "Stockage non configuré : le fichier ne peut pas être ouvert pour le moment." },
+      { status: 503 },
+    );
+  }
   const downloaded = await downloadSocietyStorageFile(file.path, societyId);
   if (!downloaded) {
     return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });

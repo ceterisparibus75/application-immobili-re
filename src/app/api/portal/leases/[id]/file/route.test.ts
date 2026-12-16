@@ -62,4 +62,12 @@ describe("GET /api/portal/leases/[id]/file (A221)", () => {
     prismaMock.lease.findFirst.mockResolvedValue({ leaseFileStoragePath: null, leaseFileUrl: null } as never);
     expect((await call("lease-1")).status).toBe(404);
   });
+
+  it("stockage non configuré : 503 explicite (essai de bout en bout du 16/12/2026)", async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    prismaMock.lease.findFirst.mockResolvedValue({ leaseFileStoragePath: "documents/soc-1/leases/lease-1/1_bail.pdf", leaseFileUrl: null } as never);
+    const response = await call("lease-1");
+    expect(response.status).toBe(503);
+    expect(storage.download).not.toHaveBeenCalled();
+  });
 });
