@@ -132,6 +132,8 @@ export type LeaseTermsInput = {
   revisionCustomMonth?: number | null;
   revisionCustomDay?: number | null;
   fixedAnnualIndexationRate?: number | null;
+  /** Mode d'application du taux fixe (A194) : par révision (défaut) ou par année écoulée. */
+  fixedRateMode?: "PAR_REVISION" | "PAR_AN" | null;
   billingAnchorMonth?: number | null;
   billingAnchorDay?: number | null;
   rentFreeMonths?: number | null;
@@ -436,6 +438,7 @@ export async function createLeaseInTransaction(
       revisionCustomMonth: terms.revisionCustomMonth ?? null,
       revisionCustomDay: terms.revisionCustomDay ?? null,
       fixedAnnualIndexationRate: terms.fixedAnnualIndexationRate ?? null,
+      fixedRateMode: terms.fixedRateMode ?? "PAR_REVISION",
       billingAnchorMonth: terms.billingAnchorMonth ?? null,
       billingAnchorDay: terms.billingAnchorDay ?? null,
       rentFreeMonths: terms.rentFreeMonths ?? 0,

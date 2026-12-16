@@ -227,6 +227,12 @@ enum IndexationRegime {
   CONTRACTUEL // Clause contractuelle hors statut (professionnel, emphytéose…)
 }
 
+/// Application d'un taux d'indexation fixe (POURCENTAGE_FIXE), choisie par bail (A194, 17/12/2026).
+enum FixedRateMode {
+  PAR_REVISION // Taux appliqué une fois à chaque révision, quelle que soit la fréquence : (1 + r)^n
+  PAR_AN // Taux annuel capitalisé sur la durée écoulée : (1 + r)^(n × fréquence / 12)
+}
+
 enum RevisionDateBasis {
   DATE_SIGNATURE // Date anniversaire de signature du bail (startDate)
   DATE_ENTREE // Date d'entrée dans les lieux (entryDate)
@@ -1205,6 +1211,9 @@ model Lease {
   // Taux d'indexation annuel fixe (en %, ex: 2.0 pour +2%/an). Utilisé
   // uniquement quand indexType = POURCENTAGE_FIXE.
   fixedAnnualIndexationRate Float?
+  // Application du taux fixe (A194) : à chaque révision (défaut, règle historique)
+  // ou par année écoulée (capitalisé). Lu par fixedRateFactor (moteur et simulateur).
+  fixedRateMode             FixedRateMode @default(PAR_REVISION)
   // Régime d'indexation explicite (null = déduit du type de bail)
   indexationRegime       IndexationRegime?
   // Indice initial du bail, figé (baseIndexValue évolue à chaque révision)

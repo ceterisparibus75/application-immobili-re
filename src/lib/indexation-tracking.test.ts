@@ -185,6 +185,16 @@ describe("computeIndexationGap (I8)", () => {
     expect(gap.referenceLabel).toBe("+2 % × 2 échéances");
   });
 
+  it("A194 — taux fixe tous les 24 mois : même règle que le moteur selon le mode du bail", () => {
+    const base = { indexType: "POURCENTAGE_FIXE", fixedAnnualIndexationRate: 3, initialIndexQuarter: null, initialIndexValue: null, now: d(2026, 12, 16) };
+    const schedule = { startDate: d(2024, 7, 1), frequencyMonths: 24, revisionDateBasis: "DATE_SIGNATURE" };
+    // Une échéance passée (01/07/2026).
+    expect(computeIndexationGap(gapInput({ ...base, schedule })).theoreticalRentHT).toBe(1030);
+    const parAn = computeIndexationGap(gapInput({ ...base, schedule, fixedRateMode: "PAR_AN" }));
+    expect(parAn.theoreticalRentHT).toBe(1060.9);
+    expect(parAn.referenceLabel).toBe("+3 %/an × 2 an(s)");
+  });
+
   it("non calculable sans indice initial", () => {
     const gap = computeIndexationGap(gapInput({ initialIndexQuarter: null }));
     expect(gap.computable).toBe(false);

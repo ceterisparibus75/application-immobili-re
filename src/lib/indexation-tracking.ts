@@ -17,6 +17,8 @@
 import type { IndexationRegime } from "@/generated/prisma/client";
 import {
   computeRevisionProposal,
+  fixedRateExponent,
+  fixedRateFactor,
   formatIndexQuarter,
   getApplicableIndexYear,
   getEffectiveRevisionFrequency,
@@ -98,6 +100,8 @@ export interface IndexationGapInput {
   initialIndexValue: number | null;
   initialIndexQuarter: string | null;
   fixedAnnualIndexationRate: number | null;
+  /** Application du taux fixe (A194), absente = à chaque révision */
+  fixedRateMode?: string | null;
   paymentFrequency: string | null;
   schedule: RevisionScheduleInput;
   /** Avenants de loyer (nouveau loyer renseigné) : le calcul théorique repart du dernier */
@@ -179,9 +183,14 @@ export function computeIndexationGap(input: IndexationGapInput): IndexationGap {
   if (input.indexType === "POURCENTAGE_FIXE") {
     const rate = input.fixedAnnualIndexationRate;
     if (rate == null) return emptyGap("Taux fixe non renseigné", perYear);
-    const n = dueDates.length; // une application du taux par échéance
-    theoretical = round2(startRent * Math.pow(1 + rate / 100, n));
-    referenceLabel = `+${rate} % × ${n} échéance${n > 1 ? "s" : ""}`;
+    const n = dueDates.length;
+    // Règle unique du taux fixe (A194), partagée avec le moteur de révision et le simulateur.
+    const fixedMode = { revisionCount: n, frequencyMonths: input.schedule.frequencyMonths, mode: input.fixedRateMode };
+    theoretical = n === 0 ? round2(startRent) : round2(startRent * fixedRateFactor({ ratePct: rate, ...fixedMode }));
+    referenceLabel =
+      input.fixedRateMode === "PAR_AN" && n > 0
+        ? `+${rate} %/an × ${String(Math.round(fixedRateExponent(fixedMode) * 100) / 100).replace(".", ",")} an(s)`
+        : `+${rate} % × ${n} échéance${n > 1 ? "s" : ""}`;
   } else {
     const initialQuarter = parseIndexQuarter(input.initialIndexQuarter);
     if (!initialQuarter) return emptyGap("Indice initial du bail non renseigné", perYear);
