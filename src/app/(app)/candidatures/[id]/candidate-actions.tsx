@@ -7,6 +7,7 @@ import { ArrowRight, Loader2, UserPlus } from "lucide-react";
 import { convertCandidateToTenant } from "@/actions/candidate";
 import { Button } from "@/components/ui/button";
 import { CandidateContactDialog, type CandidateContact } from "./candidate-contact-dialog";
+import { RestoreTenantButton } from "@/components/tenants/restore-tenant-button";
 
 type CandidateActionsProps = {
   societyId: string;
@@ -18,6 +19,8 @@ type CandidateActionsProps = {
   convertedTenantArchived?: boolean;
   /** Date d'archivage déjà formatée, si connue. */
   convertedTenantArchivedAt?: string | null;
+  /** Locataire archivé restaurable (présent, non anonymisé). */
+  restorableTenantId?: string | null;
 };
 
 export function CandidateActions({
@@ -27,6 +30,7 @@ export function CandidateActions({
   convertedTenantId,
   convertedTenantArchived = false,
   convertedTenantArchivedAt = null,
+  restorableTenantId = null,
 }: CandidateActionsProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -60,11 +64,17 @@ export function CandidateActions({
   return (
     <div className="space-y-2">
       {convertedTenantArchived ? (
-        <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
-          Le locataire créé depuis cette candidature a été archivé
-          {convertedTenantArchivedAt ? ` le ${convertedTenantArchivedAt}` : ""} : sa fiche n&apos;est plus accessible.
-          Aucun nouveau locataire ne sera créé depuis cette candidature.
-        </p>
+        <div className="space-y-2">
+          <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
+            Le locataire créé depuis cette candidature a été archivé
+            {convertedTenantArchivedAt ? ` le ${convertedTenantArchivedAt}` : ""} : sa fiche n&apos;est plus accessible.
+            Aucun nouveau locataire ne sera créé depuis cette candidature.
+            {restorableTenantId ? " Vous pouvez le restaurer." : ""}
+          </p>
+          {restorableTenantId && (
+            <RestoreTenantButton societyId={societyId} tenantId={restorableTenantId} className="w-full gap-2" />
+          )}
+        </div>
       ) : convertedTenantId ? (
         <Button
           type="button"

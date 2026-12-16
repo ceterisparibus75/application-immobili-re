@@ -29,6 +29,7 @@ import { notFound, redirect } from "next/navigation";
 import { CandidateStatusBadge } from "@/components/ui/status-badge";
 import { CandidateActions } from "./candidate-actions";
 import { candidateLeaseHref } from "./candidate-lease-href";
+import { ANONYMIZED_LABEL, isAnonymizedEmail } from "@/lib/rgpd-anonymize";
 
 export const metadata: Metadata = { title: "Candidature" };
 
@@ -85,7 +86,7 @@ export default async function CandidatureDetailPage({
   const convertedTenant = candidate.convertedTenantId
     ? await prisma.tenant.findFirst({
         where: { id: candidate.convertedTenantId, societyId },
-        select: { id: true, deletedAt: true },
+        select: { id: true, deletedAt: true, email: true, displayName: true },
       })
     : null;
   const activeTenantId = convertedTenant && !convertedTenant.deletedAt ? convertedTenant.id : null;
@@ -93,6 +94,13 @@ export default async function CandidatureDetailPage({
     ? (convertedTenant?.deletedAt ?? null)
     : null;
   const convertedTenantArchived = Boolean(candidate.convertedTenantId && !activeTenantId);
+  // Restauration proposée seulement pour une fiche archivée encore présente et
+  // non anonymisée (RGPD) ; l'action refait tous les contrôles sous verrou.
+  const restorableTenantId = convertedTenant?.deletedAt
+    && !isAnonymizedEmail(convertedTenant.email)
+    && convertedTenant.displayName !== ANONYMIZED_LABEL
+    ? convertedTenant.id
+    : null;
 
   // A370 : le bail complet est prérempli avec le lot visé et le locataire créé.
   const leaseHref = candidateLeaseHref({ lotId: lot?.id ?? null, tenantId: activeTenantId });
@@ -266,6 +274,7 @@ export default async function CandidatureDetailPage({
                 convertedTenantId={activeTenantId}
                 convertedTenantArchived={convertedTenantArchived}
                 convertedTenantArchivedAt={convertedTenantArchivedAt ? formatDate(convertedTenantArchivedAt) : null}
+                restorableTenantId={restorableTenantId}
               />
               <Button asChild variant="outline" className="w-full">
                 <Link href={leaseHref}>Créer un bail complet</Link>
