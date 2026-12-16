@@ -1,5 +1,5 @@
 // Audit Codex du 17/12/2026 — A88, A92, A93 sur la génération automatique.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
 const { sendDraftsReadyEmail } = vi.hoisted(() => ({
@@ -58,6 +58,8 @@ describe("generate-drafts — état du bail à la période facturée", () => {
     vi.setSystemTime(new Date(2026, 11, 22, 12));
     process.env.CRON_SECRET = "cron-secret";
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    // Bail facturé jusqu'en décembre 2026 (décision du 16/12/2026 : départ après la dernière pièce).
+    (prismaMock.invoice.groupBy as unknown as Mock).mockResolvedValue([{ leaseId: "lease-1", _max: { periodEnd: d(2026, 12, 31) } }] as never);
     prismaMock.invoiceGenerationExclusion.findMany.mockResolvedValue([] as never);
     prismaMock.invoice.create.mockResolvedValue({ id: "invoice-1", invoiceNumber: null } as never);
     prismaMock.society.findUnique.mockResolvedValue({ id: "society-1", name: "Société" } as never);
@@ -99,6 +101,7 @@ describe("generate-drafts — état du bail à la période facturée", () => {
     const body = await runCron();
     expect(body).toMatchObject({ created: 1 });
     vi.setSystemTime(new Date(2027, 0, 1, 12));
+    (prismaMock.invoice.groupBy as unknown as Mock).mockResolvedValue([{ leaseId: "lease-1", _max: { periodEnd: d(2027, 1, 15) } }] as never);
     prismaMock.invoice.findMany.mockResolvedValue([
       { id: "invoice-1", invoiceNumber: null, status: "BROUILLON", totalTTC: 483.87, leaseId: "lease-1", periodStart: d(2027, 1, 1), periodEnd: d(2027, 1, 15), creditNotes: [] },
     ] as never);

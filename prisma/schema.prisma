@@ -2324,6 +2324,8 @@ model Invoice {
   // Brouillon créé par la tâche generate-drafts dont le courriel « Brouillons prêts »
   // n'a pas encore été accepté (audit A520) : repris à chaque passage, remis à NULL
   // après envoi réussi, validation ou annulation du brouillon, ou abandon après 7 jours.
+  // Index partiel hors schéma Prisma : "Invoice_draftNotificationPendingAt_idx"
+  // (WHERE "draftNotificationPendingAt" IS NOT NULL, migration 20261216380000).
   draftNotificationPendingAt DateTime?
 
   // Facturation électronique (Factur-X / ZUGFeRD)

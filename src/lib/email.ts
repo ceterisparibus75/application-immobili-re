@@ -1271,7 +1271,13 @@ interface DraftsReadyEmailParams {
     lotLabel: string;
     totalTTC: number;
     dueDate: Date;
+    /** Brouillon rétroactif : échéance déjà passée à sa création (décision du 16/12/2026). */
+    retroactive?: boolean;
   }>;
+  /** Périodes sans appel que la tâche n'a pas générées (au-delà de 3 mois) : à générer à la main. */
+  gaps?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date }>;
+  /** Reprise d'un courriel précédemment refusé : pas de « vient de générer ». */
+  resend?: boolean;
 }
 
 export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Promise<EmailResult> {
@@ -1283,7 +1289,7 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
         <tr>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.tenantName)}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.lotLabel)}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};text-align:right;">${d.dueDate.toLocaleDateString("fr-FR")}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};text-align:right;">${d.dueDate.toLocaleDateString("fr-FR")}${d.retroactive ? `<br><span style="font-size:11px;color:${BRAND.muted};">rétroactif</span>` : ""}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.deep};text-align:right;font-weight:600;">${fmt(d.totalTTC)}</td>
         </tr>`
     )
@@ -1291,11 +1297,27 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
 
   const greeting = params.recipientName ? `Bonjour <strong>${esc(params.recipientName)}</strong>,` : "Bonjour,";
   const url = `${SITE_URL}/facturation?tab=brouillons`;
+  const retroactiveCount = params.drafts.filter((d) => d.retroactive).length;
+  const gaps = params.gaps ?? [];
+  const gapsBlock = gaps.length > 0
+    ? infoBox(
+        `Périodes sans appel de loyer non générées automatiquement (plus de 3 mois) : ${gaps
+          .map((g) => `${esc(g.tenantName)} (${esc(g.lotLabel)}) du ${g.from.toLocaleDateString("fr-FR")} au ${g.to.toLocaleDateString("fr-FR")}`)
+          .join(" ; ")}. Si elles doivent être facturées, utilisez « Générer les appels » ; sinon, marquez-les « facturée ailleurs ».`,
+        "warning",
+      )
+    : "";
 
   const content = `
     ${heading(`${count} brouillon${count > 1 ? "s" : ""} de facture prêt${count > 1 ? "s" : ""} à valider`)}
     ${para(greeting)}
-    ${para(`Le système vient de générer <strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer pour la société <strong>${esc(params.societyName)}</strong>. Les échéances arrivent dans les 15 prochains jours.`)}
+    ${para(
+      params.resend
+        ? `<strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer de la société <strong>${esc(params.societyName)}</strong> ${count > 1 ? "attendent" : "attend"} votre validation. Le courriel précédent n'a pas pu être envoyé.`
+        : `Le système vient de générer <strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer pour la société <strong>${esc(params.societyName)}</strong>.${retroactiveCount === 0 ? " Les échéances arrivent dans les 15 prochains jours." : retroactiveCount === count ? "" : " Les autres échéances arrivent dans les 15 prochains jours."}`
+    )}
+    ${retroactiveCount > 0 ? infoBox(`${retroactiveCount} brouillon${retroactiveCount > 1 ? "s sont rétroactifs" : " est rétroactif"} : ${retroactiveCount > 1 ? "leur" : "son"} échéance est déjà passée (période sans appel de loyer, par exemple un bail saisi après sa date de début). Vérifiez-${retroactiveCount > 1 ? "les" : "le"} avant de valider.`, "warning") : ""}
+    ${gapsBlock}
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border:1px solid ${BRAND.border};border-radius:8px;margin:16px 0;overflow:hidden;">
       <thead>
         <tr style="background:${BRAND.bg};">
