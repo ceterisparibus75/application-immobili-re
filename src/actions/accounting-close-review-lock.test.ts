@@ -89,6 +89,8 @@ describe("closeFiscalYear — révision modifiée pendant la clôture", () => {
       state.isClosed = true;
       return fn(prismaMock);
     }) as never);
+    // L'autre clôture a tout fait (A296) : rien à verrouiller, numéroter ni figer.
+    prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 0 } as never);
 
     const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
 

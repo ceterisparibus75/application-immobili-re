@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { assertBalancedEntry } from "@/lib/journal-balance";
+import { linesBalanceInCents } from "@/lib/money-cents";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -239,9 +240,8 @@ export async function bulkImportJournalEntries(
           continue;
         }
 
-        const totalDebit = resolvedLines.reduce((sum, line) => sum + line.debit, 0);
-        const totalCredit = resolvedLines.reduce((sum, line) => sum + line.credit, 0);
-        if (!options.allowUnbalancedEntries && Math.abs(totalDebit - totalCredit) > 0.01) {
+        // Équilibre au centime (A295), même règle qu'à la saisie et à la validation.
+        if (!options.allowUnbalancedEntries && !linesBalanceInCents(resolvedLines)) {
           if (errors.length < 20) {
             errors.push(`Écriture ${entry.piece ?? entry.label}: non équilibrée`);
           }

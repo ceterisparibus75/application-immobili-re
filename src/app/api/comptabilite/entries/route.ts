@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { balancedLines } from "@/lib/journal-balance";
+import { assertBalancedEntry, balancedLines, JournalBalanceError } from "@/lib/journal-balance";
+import { isZeroAmount } from "@/lib/money-cents";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -13,8 +14,9 @@ import { AmbiguousFiscalYearError, findFiscalYearForDate } from "@/lib/accountin
 
 function validateDebitCreditLines(lines: Array<{ debit: number; credit: number }>): string | null {
   const invalidLine = lines.find((line) => {
-    const hasDebit = Math.abs(line.debit) > 0.01;
-    const hasCredit = Math.abs(line.credit) > 0.01;
+    // Centimes entiers, sans tolérance (A295) : une ligne de 0,01 € compte.
+    const hasDebit = !isZeroAmount(line.debit);
+    const hasCredit = !isZeroAmount(line.credit);
     return hasDebit === hasCredit;
   });
 
@@ -90,13 +92,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const totalDebit = parsed.data.lines.reduce((s, l) => s + l.debit, 0);
-  const totalCredit = parsed.data.lines.reduce((s, l) => s + l.credit, 0);
-  if (Math.abs(totalDebit - totalCredit) > 0.01) {
-    return NextResponse.json(
-      { error: "L'écriture n'est pas équilibrée" },
-      { status: 400 }
-    );
+  // Équilibre au centime (A295) : 10,00 € contre 10,01 € est refusé.
+  try {
+    assertBalancedEntry(parsed.data.lines);
+  } catch (error) {
+    if (error instanceof JournalBalanceError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
   }
 
   const accountIds = [...new Set(parsed.data.lines.map((line) => line.accountId))];

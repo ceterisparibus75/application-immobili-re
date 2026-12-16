@@ -30,22 +30,31 @@ function formatAmount(value: number): string {
   return roundCents(value).toFixed(2);
 }
 
+function toCents(value: number): number {
+  return Math.round(value * 100);
+}
+
+/**
+ * Totaux de saisie en centimes entiers, sans tolérance (audit A295) : même
+ * règle que le serveur (`assertBalancedEntry`). Avant, un écart de 0,01 €
+ * affichait « équilibrée » et le serveur refusait l'écriture.
+ */
 export function calculateJournalEntryTotals(lines: JournalEntryAmountLine[]): JournalEntryTotals {
-  const totalDebit = roundCents(lines.reduce((sum, line) => sum + parseAmount(line.debit), 0));
-  const totalCredit = roundCents(lines.reduce((sum, line) => sum + parseAmount(line.credit), 0));
-  const difference = roundCents(Math.abs(totalDebit - totalCredit));
+  const debitCents = lines.reduce((sum, line) => sum + toCents(parseAmount(line.debit)), 0);
+  const creditCents = lines.reduce((sum, line) => sum + toCents(parseAmount(line.credit)), 0);
+  const differenceCents = Math.abs(debitCents - creditCents);
 
   return {
-    totalDebit,
-    totalCredit,
-    difference,
-    isBalanced: difference <= 0.01 && totalDebit > 0,
+    totalDebit: debitCents / 100,
+    totalCredit: creditCents / 100,
+    difference: differenceCents / 100,
+    isBalanced: differenceCents === 0 && debitCents > 0,
   };
 }
 
 export function getBalancingPatch(lines: JournalEntryAmountLine[]): JournalEntryBalancePatch | null {
   const totals = calculateJournalEntryTotals(lines);
-  if (totals.isBalanced || totals.difference <= 0.01) return null;
+  if (totals.isBalanced || totals.difference === 0) return null;
 
   if (totals.totalDebit > totals.totalCredit) {
     return { debit: "", credit: formatAmount(totals.totalDebit - totals.totalCredit) };

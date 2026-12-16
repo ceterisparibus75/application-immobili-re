@@ -2717,6 +2717,15 @@ model JournalEntryLine {
   // Renseigné manuellement par le comptable ou par un futur automate.
   auxiliaryProprietaireId String?
 
+  // Ligne FEC figée à la clôture (audit externe du 16/12/2026, A297) : la ligne
+  // exacte du fichier (18 colonnes séparées par des tabulations, libellés de
+  // compte et de compte auxiliaire, lettrage compris), posée dans la même
+  // transaction que la clôture et la numérotation. L'export d'un exercice clos
+  // la reprend telle quelle : renommer un locataire ou un compte ne modifie plus
+  // un FEC déjà numéroté. Null : ligne non figée (exercice ouvert).
+  // Script : scripts/20261216_comptabilite_fec.sql (migration-gated).
+  fecFrozenRow String?
+
   journalEntry           JournalEntry      @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
   account                AccountingAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
   auxiliaryProprietaire  Proprietaire?     @relation("JournalLineAuxiliary", fields: [auxiliaryProprietaireId], references: [id], onDelete: SetNull)
