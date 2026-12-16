@@ -21,6 +21,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 function candidateRiskIndicator(score?: number | null): "VERT" | "ORANGE" | "ROUGE" {
   if (score === null || score === undefined) return "VERT";
@@ -324,7 +325,7 @@ export async function convertCandidateToTenant(
         // 2. Locataire existant avec ce courriel (casse ignorée) : refus,
         //    la transaction annule la prise de conversion.
         const existingTenant = await tx.tenant.findFirst({
-          where: { societyId, deletedAt: null, email: { equals: email, mode: "insensitive" } },
+          where: { societyId, deletedAt: null, email: { equals: escapeLikeWildcards(email), mode: "insensitive" } },
           select: { id: true },
         });
         if (existingTenant) throw new TenantEmailTakenError();

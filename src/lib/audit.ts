@@ -11,6 +11,20 @@ interface AuditLogParams {
   ipAddress?: string;
 }
 
+/**
+ * Entités techniques écrites dans le journal d'audit comme registre interne
+ * (revue adverse du 16/12/2026) : curseur de reprise de la facturation
+ * électronique (`SYNC_CURSOR_ENTITY`, `einvoicing-sync.ts`) et instantané du
+ * résumé quotidien (`DIGEST_SNAPSHOT_ENTITY`, `digest-indexation-snapshot.ts`).
+ * Jamais montrées à la société (liste, filtres, recherche, export CSV) ; la
+ * purge d'un an les supprime comme le reste. Valeurs recopiées ici (pas
+ * d'import, pour éviter un cycle) — égalité vérifiée par `audit.test.ts`.
+ */
+export const TECHNICAL_AUDIT_ENTITIES = ["EInvoicingSyncCursor", "DailyDigest"] as const;
+
+/** Condition à ajouter au `where` de toute lecture du journal destinée à la société. */
+const HIDE_TECHNICAL_ENTITIES = { entity: { notIn: [...TECHNICAL_AUDIT_ENTITIES] } };
+
 type UserSocietyAuditLogParams = Omit<AuditLogParams, "societyId"> & {
   userId: string;
   societyIds?: string[];
@@ -105,6 +119,7 @@ export async function getAuditLogs(
 
   const where: Record<string, unknown> = {
     societyId,
+    AND: [HIDE_TECHNICAL_ENTITIES],
     ...(entity && { entity }),
     ...(action && { action }),
     ...(userId && { userId }),
@@ -165,6 +180,7 @@ export async function getAuditLogsForExport(
 
   const where: Record<string, unknown> = {
     societyId,
+    AND: [HIDE_TECHNICAL_ENTITIES],
     ...(entity && { entity }),
     ...(action && { action }),
     ...(userId && { userId }),

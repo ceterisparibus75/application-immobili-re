@@ -15,7 +15,12 @@ vi.mock("resend", () => ({
 }));
 
 import { sendMail } from "./email";
-import { applyResendDeliveryEvent, UNMATCHED_EVENTS_PROVIDER } from "./email-delivery-proof";
+import {
+  applyResendDeliveryEvent,
+  reconcileUnmatchedResendEvents,
+  UNMATCHED_EVENTS_ENTITY_TYPE,
+  UNMATCHED_EVENTS_PROVIDER,
+} from "./email-delivery-proof";
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -27,11 +32,17 @@ function matches(row: Row, where: Record<string, unknown> | undefined): boolean 
   if (!where) return true;
   return Object.entries(where).every(([key, condition]) => {
     if (key === "OR") return (condition as Record<string, unknown>[]).some((sub) => matches(row, sub));
+    if (key === "events") {
+      // Filtre relationnel `events: { none: {} }` (fiche sans événement).
+      if (!condition || typeof condition !== "object" || !("none" in condition)) throw new Error("filtre events non géré");
+      return !events.some((event) => event.proofId === row.id);
+    }
     const value = row[key];
     if (condition && typeof condition === "object" && !(condition instanceof Date)) {
       const c = condition as Record<string, unknown>;
       if ("in" in c) return (c.in as unknown[]).includes(value);
       if ("lte" in c) return value instanceof Date && value.getTime() <= (c.lte as Date).getTime();
+      if ("lt" in c) return value instanceof Date && value.getTime() < (c.lt as Date).getTime();
       throw new Error(`condition non gérée : ${key}`);
     }
     if (condition === null) return value === null || value === undefined;
@@ -82,6 +93,11 @@ function installMemoryDb() {
       count += 1;
     }
     return { count };
+  }) as never);
+  prismaMock.emailDeliveryEvent.deleteMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
+    const before = events.length;
+    events = events.filter((row) => !matches(row, where));
+    return { count: before - events.length };
   }) as never);
   prismaMock.emailDeliveryEvent.findMany.mockImplementation((async ({ where }: { where?: Record<string, unknown> }) =>
     events
@@ -177,8 +193,96 @@ describe("A230 — événement reçu avant la création tardive de la preuve", (
 
     const result = await applyResendDeliveryEvent({ providerEventId: "svix-1", event: failedEvent(tags) });
 
-    expect(result).toEqual({ matched: 0, applied: 0, held: false });
+    // Rejoué par le rapprochement, l'événement n'est pas réappliqué (historique unique).
+    expect(result).toEqual({ matched: 1, applied: 0, held: false });
     expect(proofs).toEqual([expect.objectContaining({ id: "proof-late", status: "FAILED" })]);
     expect(events).toEqual([expect.objectContaining({ proofId: "proof-late", eventType: "email.failed" })]);
+  });
+
+  it("revue adverse — un événement ajouté pendant le rapprochement n'est pas emporté par la suppression de la fiche d'attente", async () => {
+    const tags = [{ name: "mygestia_proof_pending", value: "1" }];
+    // Webhook A : conservé (aucune preuve encore).
+    await applyResendDeliveryEvent({ providerEventId: "svix-A", event: failedEvent(tags) });
+    const holder = proofs.find((row) => row.provider === UNMATCHED_EVENTS_PROVIDER)!;
+    // Preuve tardive validée.
+    proofs.push({ id: "proof-late", provider: "resend", providerMessageId: "re-123", status: "SENT", lastEventAt: null, errorMessage: null });
+
+    // Le rapprochement lit les événements en attente (seulement A) ; pendant ce
+    // temps, le webhook B (qui n'a pas vu la preuve) ajoute le sien à la fiche.
+    const delayed = {
+      type: "email.complained",
+      created_at: "2026-12-16T10:05:00.000Z",
+      data: { email_id: "re-123", tags },
+    };
+    const realFindMany = prismaMock.emailDeliveryEvent.findMany.getMockImplementation()!;
+    prismaMock.emailDeliveryEvent.findMany.mockImplementationOnce((async (args: never) => {
+      const snapshot = await (realFindMany as (a: never) => Promise<Row[]>)(args);
+      events.push({
+        id: "evt-B",
+        createdAt: new Date(),
+        proofId: holder.id,
+        provider: "resend",
+        providerEventId: "svix-B",
+        eventType: delayed.type,
+        occurredAt: new Date(delayed.created_at),
+        payload: delayed,
+      });
+      return snapshot;
+    }) as never);
+
+    expect(await reconcileUnmatchedResendEvents("re-123")).toBe(1);
+    // L'événement B n'est pas perdu : la fiche d'attente subsiste avec lui seul.
+    expect(proofs.find((row) => row.id === holder.id)).toBeDefined();
+    expect(events.filter((row) => row.proofId === holder.id).map((row) => row.providerEventId)).toEqual(["svix-B"]);
+
+    // Le rapprochement que B refait après sa conservation le rejoue, puis la fiche disparaît.
+    expect(await reconcileUnmatchedResendEvents("re-123")).toBe(1);
+    expect(proofs.some((row) => row.provider === UNMATCHED_EVENTS_PROVIDER)).toBe(false);
+    expect(events.filter((row) => row.proofId === "proof-late").map((row) => row.providerEventId).sort()).toEqual([
+      "svix-A",
+      "svix-B",
+    ]);
+    expect(proofs.find((row) => row.id === "proof-late")).toMatchObject({ complainedAt: new Date(delayed.created_at) });
+  });
+
+  it("revue adverse — fiche d'attente supprimée (cascade) juste après la conservation : l'événement est appliqué directement à la preuve", async () => {
+    const tags = [{ name: "mygestia_proof_pending", value: "1" }];
+    const realCreateMany = prismaMock.emailDeliveryEvent.createMany.getMockImplementation()!;
+    prismaMock.emailDeliveryEvent.createMany.mockImplementationOnce((async (args: never) => {
+      const result = await (realCreateMany as (a: never) => Promise<unknown>)(args);
+      // Un rapprochement concurrent valide la preuve et supprime la fiche (et, en cascade, cet événement).
+      proofs.push({ id: "proof-late", provider: "resend", providerMessageId: "re-123", status: "SENT", lastEventAt: null, errorMessage: null });
+      const holderIds = proofs.filter((row) => row.provider === UNMATCHED_EVENTS_PROVIDER).map((row) => row.id);
+      proofs = proofs.filter((row) => !holderIds.includes(row.id));
+      events = events.filter((row) => !holderIds.includes(row.proofId as string));
+      return result;
+    }) as never);
+
+    const result = await applyResendDeliveryEvent({ providerEventId: "svix-1", event: failedEvent(tags) });
+
+    expect(result).toEqual({ matched: 1, applied: 1, held: false });
+    expect(proofs).toEqual([expect.objectContaining({ id: "proof-late", status: "FAILED" })]);
+    expect(events).toEqual([expect.objectContaining({ proofId: "proof-late", providerEventId: "svix-1" })]);
+  });
+
+  it("revue adverse — fiche orpheline (rapprochement en échec à la création) : le webhook suivant, qui trouve la preuve, la rapproche", async () => {
+    const tags = [{ name: "mygestia_proof_pending", value: "1" }];
+    await applyResendDeliveryEvent({ providerEventId: "svix-1", event: failedEvent(tags) });
+    // Preuve tardive créée, mais son rapprochement a échoué (erreur avalée) : elle est restée SENT.
+    proofs.push({ id: "proof-late", provider: "resend", providerMessageId: "re-123", status: "SENT", lastEventAt: null, errorMessage: null });
+
+    const result = await applyResendDeliveryEvent({
+      providerEventId: "svix-2",
+      event: { type: "email.delivered", created_at: "2026-12-16T10:00:00.500Z", data: { email_id: "re-123" } },
+    });
+
+    expect(result.matched).toBe(1);
+    expect(proofs.some((row) => row.provider === UNMATCHED_EVENTS_PROVIDER)).toBe(false);
+    expect(proofs).toEqual([expect.objectContaining({ id: "proof-late", status: "FAILED" })]);
+    expect(events.map((row) => row.providerEventId).sort()).toEqual(["svix-1", "svix-2"]);
+  });
+
+  it("revue adverse — UNMATCHED_EVENTS_ENTITY_TYPE reste distinct des entités métier", () => {
+    expect(UNMATCHED_EVENTS_ENTITY_TYPE).toBe("UnmatchedResendEvents");
   });
 });

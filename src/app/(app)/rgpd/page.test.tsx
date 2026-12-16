@@ -22,17 +22,17 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => React.createElement("a", { href }, children),
 }));
 vi.mock("./gdpr-request-actions", () => ({
-  GdprRequestActions: ({ requestId, canRefuse }: { requestId: string; canRefuse: boolean }) =>
+  GdprRequestActions: ({ requestId, canRefuse, canCloseManually }: { requestId: string; canRefuse: boolean; canCloseManually?: boolean }) =>
     React.createElement(
       "div",
-      { "data-testid": `actions-${requestId}`, "data-can-refuse": String(canRefuse) },
+      { "data-testid": `actions-${requestId}`, "data-can-refuse": String(canRefuse), "data-can-close": String(Boolean(canCloseManually)) },
       canRefuse ? "Approuver Refuser" : "Reprendre le traitement"
     ),
 }));
 
 import RgpdPage from "./page";
 
-function request(id: string, status: string, updatedAt = new Date()) {
+function request(id: string, status: string, updatedAt = new Date(), createdAt = new Date("2026-12-01")) {
   return {
     id,
     societyId: "society-1",
@@ -40,7 +40,7 @@ function request(id: string, status: string, updatedAt = new Date()) {
     requesterEmail: `${id}@example.com`,
     requestType: "deletion",
     status,
-    createdAt: new Date("2026-12-01"),
+    createdAt,
     updatedAt,
     processedAt: null,
     processedBy: null,
@@ -56,7 +56,7 @@ describe("Page RGPD", () => {
     prismaMock.dataProcessingRecord.findMany.mockResolvedValue([] as never);
     prismaMock.consent.count.mockResolvedValue(0);
     prismaMock.gdprRequest.count.mockImplementation((async (args: { where: { status: string } }) =>
-      args.where.status === "pending" ? 37 : 2) as never);
+      args.where.status === "pending" ? 37 : args.where.status === "interrupted" ? 0 : 2) as never);
   });
 
   it("A255 — compte les demandes en attente sur TOUTES les demandes, pas sur les 20 affichées", async () => {
@@ -90,5 +90,40 @@ describe("Page RGPD", () => {
     expect(screen.getByTestId("actions-r3").getAttribute("data-can-refuse")).toBe("false");
     expect(screen.getByTestId("actions-r4").getAttribute("data-can-refuse")).toBe("false");
     expect(screen.getByText("Interrompue — à reprendre")).toBeTruthy();
+  });
+
+  it("revue adverse — une demande interrompue plus ancienne que les 20 dernières est comptée et affichée en tête", async () => {
+    const recent = Array.from({ length: 20 }, (_, i) => request(`recent-${i}`, "completed", new Date(), new Date(2026, 11, 10 + (i % 5))));
+    const old = request("ancienne", "interrupted", new Date("2026-01-05"), new Date("2026-01-05"));
+    const oldFiles = request("fichiers", "files_pending", new Date("2026-02-05"), new Date("2026-02-05"));
+    prismaMock.gdprRequest.findMany.mockImplementation((async (args: { where: { status?: unknown } }) =>
+      args.where.status ? [old, oldFiles] : recent) as never);
+    prismaMock.gdprRequest.count.mockImplementation((async (args: { where: { status: string } }) =>
+      args.where.status === "pending" ? 0 : args.where.status === "interrupted" ? 1 : 1) as never);
+
+    const { container } = render(await RgpdPage());
+
+    expect(prismaMock.gdprRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { societyId: "society-1", status: { in: ["interrupted", "files_pending", "processing"] } },
+      })
+    );
+    expect(prismaMock.gdprRequest.count).toHaveBeenCalledWith({ where: { societyId: "society-1", status: "interrupted" } });
+    expect(screen.getByText(/1 demande\(s\) interrompue\(s\) à reprendre ou à clôturer/)).toBeTruthy();
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Personne ancienne")).toBeGreaterThan(-1);
+    expect(text.indexOf("Personne ancienne")).toBeLessThan(text.indexOf("Personne recent-0"));
+    expect(text.indexOf("Personne fichiers")).toBeLessThan(text.indexOf("Personne recent-0"));
+    // Clôture manuelle proposée seulement sur la demande interrompue.
+    expect(screen.getByTestId("actions-ancienne").getAttribute("data-can-close")).toBe("true");
+  });
+
+  it("revue adverse — une demande à la fois récente et interrompue n'apparaît qu'une fois", async () => {
+    const both = request("r3", "interrupted");
+    prismaMock.gdprRequest.findMany.mockImplementation((async (args: { where: { status?: unknown } }) =>
+      args.where.status ? [both] : [request("r1", "pending"), both]) as never);
+    render(await RgpdPage());
+    expect(screen.getAllByTestId("actions-r3")).toHaveLength(1);
+    expect(screen.getByTestId("actions-r1").getAttribute("data-can-close")).toBe("false");
   });
 });

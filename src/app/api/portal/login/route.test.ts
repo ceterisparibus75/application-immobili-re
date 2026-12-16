@@ -85,3 +85,25 @@ describe("POST /api/portal/login — étape 2 (code)", () => {
     expect(mocks.createPortalSession).toHaveBeenCalledWith("tenant-1", "jean@example.com");
   });
 });
+
+describe("POST /api/portal/login — jokers d'ILIKE (revue adverse du 16/12/2026)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
+    mocks.accountLimit.mockResolvedValue({ success: true, reset: 0 });
+    prismaMock.tenant.findMany.mockResolvedValue([] as never);
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([] as never);
+  });
+
+  it("« jean_dupont@… » ne désigne pas « jean.dupont@… » : le `_` est échappé dans la recherche du locataire et du mandataire", async () => {
+    // Prisma 7.6 : `equals` sans casse = `ILIKE $1`, valeur non échappée — le code
+    // partirait à l'adresse saisie, celle d'un tiers.
+    await POST(request({ email: "jean_dupont@outlook.fr" }));
+
+    const tenantWhere = JSON.stringify(prismaMock.tenant.findMany.mock.calls[0][0]);
+    expect(tenantWhere).toContain('"equals":"jean\\\\_dupont@outlook.fr"');
+    expect(tenantWhere).not.toContain('"equals":"jean_dupont@outlook.fr"');
+    const mandataireWhere = JSON.stringify(prismaMock.tenantMandataire.findMany.mock.calls[0][0]);
+    expect(mandataireWhere).toContain('"equals":"jean\\\\_dupont@outlook.fr"');
+  });
+});

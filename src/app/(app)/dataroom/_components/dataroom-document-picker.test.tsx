@@ -59,4 +59,32 @@ describe("DataroomDocumentPicker", () => {
       vi.useRealTimers();
     }
   });
+
+  it("revue adverse — « Afficher plus » pendant l'attente de 300 ms : jamais la nouvelle saisie avec l'ancien curseur", async () => {
+    vi.useFakeTimers();
+    try {
+      searchDocumentsForDataroom
+        .mockResolvedValueOnce({ items: docs(0, 20), hasMore: true, nextCursor: "c-liste-complete" })
+        .mockResolvedValue({ items: [{ id: "b", fileName: "Bail.pdf", category: null }], hasMore: false, nextCursor: null });
+      render(<DataroomDocumentPicker societyId="s1" dataroomId="dr1" selectedId="" onSelect={vi.fn()} />);
+      await act(async () => { vi.advanceTimersByTime(0); });
+      expect(screen.getByText("Doc 0.pdf")).toBeTruthy();
+
+      // Saisie en cours : la recherche ne part qu'après 300 ms.
+      fireEvent.change(screen.getByPlaceholderText("Rechercher un document…"), { target: { value: "bail" } });
+      const more = screen.queryByRole("button", { name: "Afficher plus" });
+      if (more && !(more as HTMLButtonElement).disabled) fireEvent.click(more);
+      await act(async () => { vi.advanceTimersByTime(300); });
+
+      for (const call of searchDocumentsForDataroom.mock.calls) {
+        const { query, cursor } = call[2] as { query: string; cursor: string | null };
+        // Un curseur n'accompagne que la recherche qui l'a produit.
+        if (cursor === "c-liste-complete") expect(query).toBe("");
+      }
+      expect(searchDocumentsForDataroom).toHaveBeenLastCalledWith("s1", "dr1", { query: "bail", cursor: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+

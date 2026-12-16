@@ -12,6 +12,7 @@ import {
   SUPPLIER_INVOICE_ANALYSIS_DISCARDED_MESSAGE,
   SUPPLIER_INVOICE_EDITABLE_STATUSES,
 } from "@/lib/supplier-invoice-editing";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 export const dynamic = "force-dynamic";
 
@@ -58,7 +59,7 @@ async function resolveHistoricSupplierAssignment(
     where: {
       societyId,
       id: { not: invoiceId },
-      supplierName: { equals: normalizeSupplierName(supplierName), mode: "insensitive" },
+      supplierName: { equals: escapeLikeWildcards(normalizeSupplierName(supplierName)), mode: "insensitive" },
       OR: [
         { buildingId: { not: null } },
         { categoryId: { not: null } },

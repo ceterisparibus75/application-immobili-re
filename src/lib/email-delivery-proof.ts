@@ -80,7 +80,8 @@ export function payloadWithIntegrityHash(event: ResendDeliveryEvent): Prisma.Inp
  * `EmailDeliveryProof` sans société, au fournisseur `resend_unmatched` (jamais
  * retenue par les recherches de preuves, toutes filtrées sur la société ou sur
  * le fournisseur `resend`) ; ses événements sont rejoués sur la preuve dès sa
- * création, puis la fiche d'attente est supprimée.
+ * création (ou au webhook suivant du message), puis la fiche d'attente vide est
+ * supprimée ; la tâche data-retention-cleanup purge celles de plus de 30 jours.
  */
 export const UNMATCHED_EVENTS_PROVIDER = "resend_unmatched";
 export const UNMATCHED_EVENTS_ENTITY_TYPE = "UnmatchedResendEvents";
@@ -136,8 +137,11 @@ export async function createEmailDeliveryProof(input: {
   });
   if (proof.providerMessageId) {
     // Contre-audit A230 : un événement reçu avant la création (preuve créée
-    // après l'envoi) est rejoué ici ; un échec n'empêche pas la preuve d'exister,
-    // l'événement reste conservé et le webhook suivant refait le rapprochement.
+    // après l'envoi) est rejoué ici ; un échec n'empêche pas la preuve d'exister.
+    // L'événement reste alors conservé sur la fiche d'attente : tout webhook
+    // ultérieur du même message refait le rapprochement (y compris quand il
+    // trouve la preuve), et la tâche data-retention-cleanup purge les fiches
+    // d'attente de plus de 30 jours (revue adverse du 16/12/2026).
     try {
       await reconcileUnmatchedResendEvents(proof.providerMessageId);
     } catch (reconcileError) {
@@ -280,10 +284,16 @@ async function holdUnmatchedResendEvent(input: {
 
 /**
  * Rejoue sur la preuve du message les événements conservés en attente
- * (contre-audit A230), dans l'ordre chronologique, puis supprime les fiches
- * d'attente. Sans preuve ou sans fiche d'attente : sans effet. Rejouer deux fois
- * est sans conséquence (transitions monotones, historique unique par identifiant).
- * Renvoie le nombre d'événements rejoués.
+ * (contre-audit A230), dans l'ordre chronologique. Seuls les événements
+ * effectivement lus et rejoués sont ensuite supprimés (par identifiant), puis
+ * les fiches d'attente restées vides (suppression conditionnelle) : un
+ * événement ajouté à la fiche par un webhook concurrent pendant le
+ * rapprochement n'est plus emporté par la cascade (revue adverse du
+ * 16/12/2026) ; il est rejoué par le rapprochement que ce webhook refait.
+ * Sans preuve ou sans fiche d'attente : sans effet (deux requêtes indexées sur
+ * `providerMessageId`). Rejouer deux fois est sans conséquence (transitions
+ * monotones, historique unique par identifiant). Renvoie le nombre
+ * d'événements rejoués.
  */
 export async function reconcileUnmatchedResendEvents(providerMessageId: string): Promise<number> {
   const holders = await prisma.emailDeliveryProof.findMany({
@@ -301,23 +311,31 @@ export async function reconcileUnmatchedResendEvents(providerMessageId: string):
   const events = await prisma.emailDeliveryEvent.findMany({
     where: { proofId: { in: holderIds } },
     orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }],
-    select: { providerEventId: true, eventType: true, payload: true },
+    select: { id: true, providerEventId: true, eventType: true, payload: true },
   });
   let replayed = 0;
+  const consumedIds: string[] = [];
   for (const stored of events) {
     const event = storedEventPayload(stored.payload, stored.eventType);
-    if (!event) continue;
-    await applyEventToProofs({
-      proofIds: proofs.map((proof) => proof.id),
-      providerMessageId,
-      providerEventId: stored.providerEventId,
-      event,
-      attachMessageId: false,
-    });
-    replayed += 1;
+    // Charge utile illisible : rien à rejouer, l'événement est tout de même
+    // retiré pour que la fiche puisse disparaître.
+    if (event) {
+      await applyEventToProofs({
+        proofIds: proofs.map((proof) => proof.id),
+        providerMessageId,
+        providerEventId: stored.providerEventId,
+        event,
+        attachMessageId: false,
+      });
+      replayed += 1;
+    }
+    consumedIds.push(stored.id);
+  }
+  if (consumedIds.length > 0) {
+    await prisma.emailDeliveryEvent.deleteMany({ where: { id: { in: consumedIds } } });
   }
   await prisma.emailDeliveryProof.deleteMany({
-    where: { id: { in: holderIds }, provider: UNMATCHED_EVENTS_PROVIDER },
+    where: { id: { in: holderIds }, provider: UNMATCHED_EVENTS_PROVIDER, events: { none: {} } },
   });
   return replayed;
 }
@@ -357,7 +375,23 @@ export async function applyResendDeliveryEvent(input: {
     // La preuve a pu être créée entre la recherche et la conservation : le
     // rapprochement est refait ici (l'un des deux côtés voit toujours l'autre).
     const replayed = await reconcileUnmatchedResendEvents(providerMessageId);
-    return { matched: 0, applied: 0, held: replayed === 0 };
+    // Revue adverse du 16/12/2026 : si un rapprochement concurrent a supprimé la
+    // fiche juste après la conservation (cascade sur cet événement), la preuve
+    // existe désormais : l'événement lui est appliqué directement (historique
+    // unique par identifiant, transitions monotones : sans effet s'il l'a déjà été).
+    const lateProofs = await prisma.emailDeliveryProof.findMany({
+      where: { provider: "resend", providerMessageId },
+      select: { id: true },
+    });
+    if (lateProofs.length === 0) return { matched: 0, applied: 0, held: replayed === 0 };
+    const lateApplied = await applyEventToProofs({
+      proofIds: lateProofs.map((proof) => proof.id),
+      providerMessageId,
+      providerEventId: input.providerEventId ?? null,
+      event: input.event,
+      attachMessageId: false,
+    });
+    return { matched: lateProofs.length, applied: lateApplied, held: false };
   }
 
   const proofIds = proofs.map((proof) => proof.id);
@@ -368,5 +402,15 @@ export async function applyResendDeliveryEvent(input: {
     event: input.event,
     attachMessageId: Boolean(proofIdFromTag),
   });
+  // Revue adverse du 16/12/2026 : une fiche d'attente restée orpheline (son
+  // rapprochement à la création de la preuve a échoué) est rapprochée par tout
+  // webhook ultérieur du message, même quand la preuve est trouvée. Sans fiche :
+  // une seule requête indexée (`providerMessageId`). Un échec n'empêche pas
+  // l'événement courant d'être appliqué.
+  try {
+    await reconcileUnmatchedResendEvents(providerMessageId);
+  } catch (reconcileError) {
+    console.error("[email-delivery-proof] rapprochement des événements en attente impossible :", reconcileError);
+  }
   return { matched: proofIds.length, applied };
 }
