@@ -29,7 +29,7 @@ export const BREADCRUMB_LABELS: Record<string, string> = {
   modeles: "Modèles de bail", "gestion-tiers": "Gestion par tiers",
   rapide: "Bail rapide", complet: "Bail complet",
   // Segments statiques de src/app/(app) (relevé du 15/12/2026).
-  "api-docs": "Documentation de l'API", automatisation: "Automatisation",
+  "api-docs": "Documentation de l'API", api: "Clés API et webhooks", automatisation: "Automatisation",
   balance: "Balance", bibliotheque: "Bibliothèque", budget: "Budget",
   categories: "Catégories", cles: "Clés de répartition",
   "comptes-rendus": "Comptes rendus", connexion: "Connexion bancaire",

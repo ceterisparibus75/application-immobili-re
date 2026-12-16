@@ -165,6 +165,25 @@ describe("proxy — routes publiques et session à moitié ouverte", () => {
     expect(res.status).toBe(200);
   });
 
+  it.each([
+    ["/api/v1/buildings", "GET"],
+    ["/api/v1/buildings/b-1", "GET"],
+    ["/api/v1/webhooks", "POST"],
+    ["/api/v1/webhooks/wh-1", "DELETE"],
+  ])("API publique %s (%s) : sans session, ni redirection ni limiteur de session (clé API vérifiée par la route)", async (path, method) => {
+    mocks.used.length = 0;
+    const res = await (proxy as unknown as Handler)(req(path, method));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+    expect(mocks.used).toEqual([]);
+  });
+
+  it("une route d'API interne reste fermée sans session (pas d'ouverture par erreur)", async () => {
+    const res = await (proxy as unknown as Handler)(req("/api/buildings", "GET"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toContain("/login");
+  });
+
   it("API : session à moitié ouverte → 401", async () => {
     const res = await (proxy as unknown as Handler)(req("/api/leases", "GET", HALF));
     expect(res.status).toBe(401);

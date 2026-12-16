@@ -20,6 +20,7 @@ const FILES_WITH_REAL_EFFECTS = [
   "src/app/api/cron/bank-consent-expiration/route.ts",
   "src/app/api/cron/supplier-inbound-retry/route.ts",
   "src/lib/supplier-inbound-import.ts", // tâche supplier-inbound-retry (lecture des pièces dues)
+  "src/lib/webhooks/delivery.ts", // tâche webhook-deliveries (livraisons dues)
   "src/lib/daily-digest.ts", // tâche daily-digest
   "src/lib/rent-revision-detection.ts", // tâche rent-revisions
 ];

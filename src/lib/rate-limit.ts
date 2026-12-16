@@ -236,3 +236,39 @@ export function getSignupRatelimit(): RateLimiterLike {
   }
   return inMemorySignupLimiter;
 }
+
+// ─── API publique v1 (offre Enterprise, A247) ──────────────────────────────────
+// Clé du compteur = identifiant de la clé API (jamais la clé elle-même). Les
+// routes /api/v1/* sont publiques pour le proxy (aucune session) : elles se
+// limitent elles-mêmes après authentification (src/lib/public-api/auth.ts).
+
+const inMemoryPublicApiReadLimiter = new InMemoryRateLimiter(100, 60_000);
+const inMemoryPublicApiWriteLimiter = new InMemoryRateLimiter(30, 60_000);
+const inMemoryPublicApiAuthFailureLimiter = new InMemoryRateLimiter(20, 60_000);
+
+/** API publique, lectures : 100 requêtes par minute par clé API. */
+export function getPublicApiReadRatelimit(): RateLimiterLike {
+  const redis = getRedis();
+  if (redis) {
+    return new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(100, "60 s"), analytics: false, prefix: "rl:papi-read" });
+  }
+  return inMemoryPublicApiReadLimiter;
+}
+
+/** API publique, écritures (webhooks) : 30 requêtes par minute par clé API. */
+export function getPublicApiWriteRatelimit(): RateLimiterLike {
+  const redis = getRedis();
+  if (redis) {
+    return new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(30, "60 s"), analytics: false, prefix: "rl:papi-write" });
+  }
+  return inMemoryPublicApiWriteLimiter;
+}
+
+/** API publique, échecs d'authentification : 20 par minute par adresse IP. */
+export function getPublicApiAuthFailureRatelimit(): RateLimiterLike {
+  const redis = getRedis();
+  if (redis) {
+    return new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(20, "60 s"), analytics: false, prefix: "rl:papi-fail" });
+  }
+  return inMemoryPublicApiAuthFailureLimiter;
+}

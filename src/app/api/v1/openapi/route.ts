@@ -1,16 +1,20 @@
 import { NextResponse } from "next/server";
-import { requireAuthenticatedRouteContext } from "@/lib/api-auth";
+import { getOptionalAuthenticatedRouteContext } from "@/lib/api-auth";
+import { authenticatePublicApiRequest } from "@/lib/public-api/auth";
 import { openApiSpec } from "@/lib/openapi";
 
-export async function GET() {
-  const context = await requireAuthenticatedRouteContext();
-  if (context instanceof NextResponse) {
-    return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
+/**
+ * GET /api/v1/openapi — spécification OpenAPI 3.1. Accessible à un utilisateur
+ * connecté (page /api-docs) ou avec une clé API valide (outils d'intégration).
+ */
+export async function GET(req: Request) {
+  const session = await getOptionalAuthenticatedRouteContext();
+  if (!session) {
+    const context = await authenticatePublicApiRequest(req);
+    if (context instanceof NextResponse) return context;
   }
 
   return NextResponse.json(openApiSpec, {
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
