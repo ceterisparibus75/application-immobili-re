@@ -8,6 +8,7 @@ import {
   getReportLabel,
   getFrequencyLabel,
   reportSchedulePeriodKey,
+  reportPeriodLabel,
   REPORT_SCHEDULE_PROOF_ENTITY,
 } from "@/lib/reports/consolidated";
 import { classifyRecipientProofs, normalizeRecipient } from "@/lib/report-delivery-proofs";
@@ -40,6 +41,19 @@ function dataroomCounts(datarooms: DataroomReportsSummary | null): { succeeded: 
  * avec la page Planification (avertissement A446, `src/lib/reports/schedule-sending.ts`).
  */
 
+/**
+ * A564 (16/12/2026) : une société supprimée (suppression logique, `isActive = false`) ou
+ * de démonstration n'envoie plus aucun rapport. Relue avant la génération et avant
+ * chaque destinataire : une suppression pendant le passage arrête les envois restants.
+ */
+async function isSocietyActiveForReports(societyId: string): Promise<boolean> {
+  const society = await prisma.society.findUnique({
+    where: { id: societyId },
+    select: { isActive: true, isDemo: true },
+  });
+  return !!society && society.isActive && !society.isDemo;
+}
+
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
   if (!env.CRON_SECRET) {
@@ -65,7 +79,8 @@ export async function GET(req: NextRequest) {
       where: {
         isActive: true,
         nextRunAt: { lte: now },
-        society: NOT_DEMO_SOCIETY,
+        // A564 : ni société de démonstration, ni société supprimée (inactive).
+        society: { ...NOT_DEMO_SOCIETY, isActive: true },
       },
       include: {
         society: { select: { name: true } },
@@ -91,6 +106,11 @@ export async function GET(req: NextRequest) {
     let emailsFailed = 0;
     let emailsAlreadySent = 0;
     let emailsRejected = 0;
+    // A565 : rapports envoyés amputés d'au moins une section, et nombre de sections absentes.
+    let incompleteReports = 0;
+    let sectionsFailed = 0;
+    // A564 : planifications arrêtées parce que la société a été supprimée.
+    let societyInactive = 0;
 
     for (const schedule of dueSchedules) {
       // 1. A362 : réserver l'échéance AVANT tout envoi (mise à jour conditionnelle sur
@@ -128,16 +148,26 @@ export async function GET(req: NextRequest) {
         const uncertain = [...known.uncertain];
         let delivered = known.delivered.length + known.uncertain.length;
         let failed = 0;
+        let sentNow = 0;
+        let missingSections: string[] = [];
+        let societyGone = false;
         emailsAlreadySent += delivered;
         // A444 : un rejet connu (BOUNCED) n'est ni renvoyé ni compté comme envoyé.
         emailsRejected += known.rejected.length;
 
-        if (known.pending.length > 0) {
-          // 3. Déterminer l'année du rapport
-          const year = computeReportYear(schedule.frequency, now);
+        if (known.pending.length > 0 && !(await isSocietyActiveForReports(schedule.societyId))) {
+          societyGone = true;
+        } else if (known.pending.length > 0) {
+          // 3. Exercice du rapport : A563 — tiré de l'échéance LUE (comme la clé de période),
+          // jamais de la date du passage. Toute reprise de la même échéance produit le même
+          // exercice, la même période et le même nom de fichier.
+          const year = computeReportYear(schedule.frequency, schedule.nextRunAt);
 
           // 4. Générer le rapport consolidé (fusion PDF). Lève si aucune section n'a pu être générée.
-          const result = await generateConsolidatedReport(schedule.societyId, schedule.reportTypes, year);
+          const result = await generateConsolidatedReport(schedule.societyId, schedule.reportTypes, year, {
+            periodLabel: reportPeriodLabel(periodKey),
+          });
+          missingSections = result.failedTypes;
 
           // 5. Envoyer à chaque destinataire restant. A71 : le courriel ne liste que les sections
           // réellement présentes dans le PDF et signale celles qui ont échoué.
@@ -146,6 +176,11 @@ export async function GET(req: NextRequest) {
           const frequencyLabel = getFrequencyLabel(schedule.frequency);
 
           for (const recipient of known.pending) {
+            // A564 : société supprimée pendant le passage → aucun envoi de plus.
+            if (!(await isSocietyActiveForReports(schedule.societyId))) {
+              societyGone = true;
+              break;
+            }
             const normalized = normalizeRecipient(recipient);
             const outcome = await deliverEmail(
               "cron/send-reports.send-failed",
@@ -166,6 +201,7 @@ export async function GET(req: NextRequest) {
             );
             if (outcome.ok) {
               delivered++;
+              sentNow++;
               emailsSent++;
             } else if (outcome.uncertain) {
               // Réponse perdue : compté comme remis (décision du 16/12/2026), jamais renvoyé.
@@ -192,6 +228,25 @@ export async function GET(req: NextRequest) {
             new Error("Rapport programmé rejeté par le serveur du destinataire : non renvoyé dans la période, adresse à vérifier"),
             { ...context, periodKey, recipients: known.rejected }
           );
+        }
+
+        // A564 : société supprimée — la planification est désactivée (même choix que la
+        // suppression de la société, `deleteSociety`), l'échéance rétablie ; dernier envoi daté
+        // seulement si un rapport est parti dans ce passage. Ni erreur ni partiel : l'arrêt
+        // est voulu ; signalé pour la supervision.
+        if (societyGone) {
+          await prisma.reportSchedule.updateMany({
+            where: { id: schedule.id, nextRunAt: claimUntil },
+            data: { isActive: false, nextRunAt: schedule.nextRunAt, ...(sentNow > 0 ? { lastSentAt: now } : {}) },
+          });
+          societyInactive++;
+          if (sentNow > 0) sent++;
+          reportError(
+            "cron/send-reports.society-inactive",
+            new Error("Société supprimée : rapports programmés arrêtés et planification désactivée"),
+            { ...context, periodKey, sentBeforeStop: sentNow }
+          );
+          continue;
         }
 
         // 6. A70 (17/12/2026) : la planification n'avance que si au moins un destinataire a
@@ -233,9 +288,22 @@ export async function GET(req: NextRequest) {
           );
         }
         sent++;
+        // A565 : rapport parti sans une ou plusieurs sections (génération en échec) — signalé
+        // et compté partiel ; la planification avance quand même (pas de renvoi aux
+        // destinataires déjà servis, les sections manquantes ne sont pas réexpédiées).
+        if (missingSections.length > 0) {
+          incompleteReports++;
+          sectionsFailed += missingSections.length;
+          reportError(
+            "cron/send-reports.sections-missing",
+            new Error("Rapport programmé envoyé sans une ou plusieurs sections (génération en échec)"),
+            { ...context, periodKey, missingSections }
+          );
+        }
         // A445 : un destinataire refusé ou rejeté rend la planification partielle (bilan de la
-        // tâche 207 « partial »), même si elle avance dès un envoi accepté (A70).
-        if (failed > 0 || known.rejected.length > 0) partial++;
+        // tâche 207 « partial »), même si elle avance dès un envoi accepté (A70). A565 : de même
+        // pour un PDF amputé d'une section.
+        if (failed > 0 || known.rejected.length > 0 || missingSections.length > 0) partial++;
       } catch (scheduleError) {
         // Génération ou enregistrement impossible : réservation levée, erreur signalée. Une
         // reprise ne renvoie pas le rapport aux destinataires déjà servis (preuves d'envoi).
@@ -259,6 +327,9 @@ export async function GET(req: NextRequest) {
         emailsFailed,
         emailsAlreadySent,
         emailsRejected,
+        incompleteReports,
+        sectionsFailed,
+        societyInactive,
         datarooms,
       },
       { succeeded: sent + roomCounts.succeeded, failed: errors + partial + roomCounts.failed }

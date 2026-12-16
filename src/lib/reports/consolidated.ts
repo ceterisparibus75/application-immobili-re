@@ -46,11 +46,15 @@ export function getFrequencyLabel(frequency: string): string {
 /**
  * Génère un rapport consolidé en fusionnant plusieurs rapports PDF en un seul document.
  * Les rapports XLSX sont ignorés (seuls les PDF sont fusionnables).
+ * A563 (16/12/2026) : `periodLabel` (période de l'échéance, ex. « 2026-12 ») nomme le
+ * fichier ; sans lui, la date du jour. Une reprise de la même échéance garde ainsi le
+ * même nom de fichier, quelle que soit la date du passage.
  */
 export async function generateConsolidatedReport(
   societyId: string,
   reportTypes: string[],
-  year?: number
+  year?: number,
+  options?: { periodLabel?: string }
 ): Promise<ConsolidatedReportResult> {
   const mergedPdf = await PDFDocument.create();
   const includedTypes: string[] = [];
@@ -91,7 +95,7 @@ export async function generateConsolidatedReport(
     );
   }
 
-  const ds = new Date().toISOString().slice(0, 10);
+  const ds = options?.periodLabel ?? new Date().toISOString().slice(0, 10);
   const buffer = Buffer.from(await mergedPdf.save());
 
   return {
@@ -155,14 +159,27 @@ export function reportSchedulePeriodKey(frequency: string, runDate: Date): strin
 }
 
 /**
- * Détermine l'année du rapport à générer selon la fréquence et la date d'exécution.
- * Pour les rapports mensuels/trimestriels, c'est l'année en cours.
+ * Libellé de période d'une clé `reportSchedulePeriodKey` (« M:2026-12 » → « 2026-12 »,
+ * « T:2026-T4 » → « 2026-T4 », « A:2026 » → « 2026 ») : nom du fichier consolidé (A563).
+ */
+export function reportPeriodLabel(periodKey: string): string {
+  const index = periodKey.indexOf(":");
+  return index >= 0 ? periodKey.slice(index + 1) : periodKey;
+}
+
+/**
+ * Détermine l'exercice du rapport selon la fréquence et la date de l'ÉCHÉANCE.
+ * Pour les rapports mensuels, trimestriels et semestriels, c'est l'année de l'échéance.
  * Pour les annuels, c'est l'année précédente (bilan de l'exercice écoulé).
+ * A563 (16/12/2026) : la tâche passe l'échéance lue (`schedule.nextRunAt`), jamais la
+ * date du passage — une reprise tardive de l'échéance de décembre 2026, faite en 2027,
+ * envoyait « Exercice 2027 » aux destinataires restants alors que les premiers avaient
+ * reçu « Exercice 2026 ». Année civile de Paris, comme la clé de période.
  */
 export function computeReportYear(frequency: string, fromDate?: Date): number {
-  const runDate = fromDate ?? new Date();
+  const { year } = getParisDateParts(fromDate ?? new Date());
   if (frequency === "ANNUEL") {
-    return runDate.getFullYear() - 1;
+    return year - 1;
   }
-  return runDate.getFullYear();
+  return year;
 }

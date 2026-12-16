@@ -384,12 +384,29 @@ describe("deleteSociety", () => {
     mockAuthSession("SUPER_ADMIN", SOCIETY_ID);
     prismaMock.lease.count.mockResolvedValue(0 as never);
     prismaMock.society.update.mockResolvedValue(makeSociety({ isActive: false }) as never);
+    prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 0 } as never);
 
     const result = await deleteSociety(SOCIETY_ID);
     expect(result.success).toBe(true);
     expect(prismaMock.society.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: { isActive: false } })
     );
+  });
+
+  it("A564 — désactive les planifications de rapports de la société dans la même transaction", async () => {
+    mockAuthSession("SUPER_ADMIN", SOCIETY_ID);
+    prismaMock.lease.count.mockResolvedValue(0 as never);
+    prismaMock.society.update.mockResolvedValue(makeSociety({ isActive: false }) as never);
+    prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 2 } as never);
+
+    const result = await deleteSociety(SOCIETY_ID);
+
+    expect(result.success).toBe(true);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledWith({
+      where: { societyId: SOCIETY_ID, isActive: true },
+      data: { isActive: false },
+    });
   });
 });
 
