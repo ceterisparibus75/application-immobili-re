@@ -859,6 +859,9 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
   const [dataroomOpen, setDataroomOpen] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<{ fileId: string; summary?: string; tags?: string[] } | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  // Le formulaire d'édition, une fois ouvert, reste monté (masqué) quand on passe
+  // à un autre onglet de la même fiche : la saisie est conservée.
+  const [editOpened, setEditOpened] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -945,7 +948,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
       </div>
       <div className="flex border-b flex-shrink-0 overflow-x-auto">
         {tabs.map(t => (
-          <button key={t.key} onClick={() => setTab(t.key)}
+          <button key={t.key} onClick={() => { setTab(t.key); if (t.key === "edit") setEditOpened(true); }}
             className={cn("px-3 py-2 text-xs font-medium whitespace-nowrap flex items-center gap-1 border-b-2 transition-colors",
               tab === t.key ? "border-[var(--color-brand-blue)] text-[var(--color-brand-blue)]" : "border-transparent text-muted-foreground hover:text-foreground")}>
             {t.label}
@@ -1063,7 +1066,11 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
             )}
           </div>
         )}
-        {tab === "edit" && <EditForm key={doc.id} doc={doc} societyId={societyId} onSuccess={() => { void onRefresh(); }} onDirtyChange={onEditDirtyChange} />}
+        {editOpened && (
+          <div hidden={tab !== "edit"}>
+            <EditForm key={doc.id} doc={doc} societyId={societyId} onSuccess={() => { void onRefresh(); }} onDirtyChange={onEditDirtyChange} />
+          </div>
+        )}
       </div>
       <div className="flex items-center gap-2 px-4 py-2 border-t flex-shrink-0 flex-wrap">
         <Button asChild size="sm" variant="outline" className="gap-1.5 h-7 text-xs">

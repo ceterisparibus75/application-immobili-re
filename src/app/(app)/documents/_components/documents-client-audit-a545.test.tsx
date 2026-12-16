@@ -143,6 +143,29 @@ describe("A545 — changer de fiche pendant une édition", () => {
     expect((screen.getByPlaceholderText(/Description optionnelle/) as HTMLTextAreaElement).value).toBe("Second");
   });
 
+  it("passer à un autre onglet de la même fiche conserve la saisie, toujours protégée au changement de fiche", async () => {
+    vi.mocked(updateDocument).mockResolvedValue({ success: true });
+    vi.mocked(getDocuments).mockResolvedValue([a, b] as never);
+    open();
+    await click(button("Éditer"));
+    fireEvent.change(screen.getByPlaceholderText(/Description optionnelle/), { target: { value: "Saisie Alpha" } });
+    await click(button("Infos"));
+    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
+    await click(button("Aperçu"));
+    await click(button("Éditer"));
+    expect((screen.getByPlaceholderText(/Description optionnelle/) as HTMLTextAreaElement).value).toBe("Saisie Alpha");
+    expect(confirmMock).not.toHaveBeenCalled();
+    // Saisie toujours non enregistrée depuis un autre onglet : le changement de fiche demande confirmation.
+    await click(button("Infos"));
+    confirmMock.mockResolvedValue(false);
+    await click(row("Beta.pdf"));
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    await click(button("Éditer"));
+    await click(button("Enregistrer"));
+    expect(vi.mocked(updateDocument).mock.calls[0][1]).toBe("a");
+    expect(vi.mocked(updateDocument).mock.calls[0][2]).toMatchObject({ description: "Saisie Alpha" });
+  });
+
   it("sans saisie en cours, le changement de fiche ne demande rien", async () => {
     open();
     await click(button("Éditer"));
