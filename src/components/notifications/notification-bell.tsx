@@ -3,7 +3,7 @@
 import { useState } from "react";
 import {
   Bell, Check, Calendar, AlertTriangle, Wrench, FileSignature,
-  CreditCard, TrendingUp, MessageSquare, Settings, Filter, Landmark,
+  CreditCard, TrendingUp, MessageSquare, Settings, Filter, Landmark, FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +38,7 @@ const TYPE_ICONS: Record<NotificationType, React.ElementType> = {
   TICKET_REPLY: MessageSquare,
   TICKET_STATUS_CHANGED: MessageSquare,
   BANK_CONSENT_EXPIRING: Landmark,
+  DOCUMENT_RECEIVED: FileText,
 };
 
 type UrgencyLevel = "urgent" | "action" | "info";
@@ -57,6 +58,7 @@ const TYPE_URGENCY: Record<NotificationType, UrgencyLevel> = {
   TICKET_CREATED: "info",
   TICKET_REPLY: "info",
   TICKET_STATUS_CHANGED: "info",
+  DOCUMENT_RECEIVED: "action",
 };
 
 const URGENCY_STYLES: Record<UrgencyLevel, { icon: string; bg: string; badge: string; label: string }> = {

@@ -31,11 +31,23 @@ export const PORTAL_UNPAID_INVOICE_SELECT = {
 
 type PortalUnpaidRow = UnpaidCandidate & { dueDate: Date };
 
+/**
+ * Reste dû d'un document compté dans le montant dû du portail (A219) : règle unique
+ * (`invoiceRemainingDue`, base « locataire »), facture en litige écartée comme dans
+ * `portalUnpaidInvoiceWhere`, 0 sous le centime. Seule source du reste dû affiché au
+ * locataire : carte « Montant dû » ET liste « Factures et avoirs ».
+ */
+export function portalInvoiceRemainingDue(invoice: UnpaidCandidate): number {
+  if (invoice.status === "LITIGIEUX") return 0;
+  const remaining = invoiceRemainingDue(invoice, { basis: "locataire" });
+  return remaining > UNPAID_EPSILON ? remaining : 0;
+}
+
 /** Factures réellement dues (reste dû > 0,01 €), montant total et prochaine échéance. */
 export function portalAmountDue<T extends PortalUnpaidRow>(invoices: readonly T[]) {
   const due = invoices
-    .map((invoice) => ({ invoice, remaining: invoiceRemainingDue(invoice, { basis: "locataire" }) }))
-    .filter((row) => row.remaining > UNPAID_EPSILON)
+    .map((invoice) => ({ invoice, remaining: portalInvoiceRemainingDue(invoice) }))
+    .filter((row) => row.remaining > 0)
     .sort((a, b) => new Date(a.invoice.dueDate).getTime() - new Date(b.invoice.dueDate).getTime());
   const amountDue = Math.round(due.reduce((sum, row) => sum + row.remaining, 0) * 100) / 100;
   return {

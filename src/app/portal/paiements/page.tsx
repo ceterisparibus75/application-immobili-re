@@ -9,6 +9,7 @@ import Link from "next/link";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES } from "@/lib/labels/portal-payment-status";
 import { STATUS_TONE_TEXT_CLASSES, statusDisplay, type StatusTone } from "@/lib/labels/status-tone";
+import { portalVisibleInvoiceWhere } from "@/lib/portal-invoices";
 
 export const metadata = { title: "Historique des paiements" };
 
@@ -41,11 +42,10 @@ export default async function PortalPaiementsPage() {
 
   const invoices = await prisma.invoice.findMany({
     where: {
-      tenantId: { in: tenantIds },
-      societyId: portal.societyId,
+      // Documents visibles par le locataire (jamais de brouillon) — prédicat commun.
+      ...portalVisibleInvoiceWhere(portal.societyId, tenantIds),
       invoiceType: { in: ["QUITTANCE", "APPEL_LOYER"] },
       issueDate: { gte: since },
-      status: { not: "BROUILLON" },
     },
     include: {
       lease: {
@@ -134,7 +134,7 @@ export default async function PortalPaiementsPage() {
                             </Badge>
                             {inv.fileUrl && (
                               <a
-                                href={`/api/invoices/${inv.id}/pdf`}
+                                href={`/api/portal/invoices/${inv.id}/pdf`}
                                 className="text-xs text-primary hover:underline"
                                 target="_blank"
                                 rel="noopener noreferrer"
