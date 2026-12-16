@@ -120,4 +120,22 @@ describe("getPowensTransactions — pagination complète (A245)", () => {
     expect(result.truncated).toBe(true);
     vi.unstubAllGlobals();
   });
+
+  it("A284 — source qui a toujours une page suivante : le plafond renvoie le décalage de reprise, et la reprise lit de nouveaux identifiants", async () => {
+    const fetchMock = stubPowens(Number.MAX_SAFE_INTEGER);
+    const first = await getPowensTransactions(7, 42, "token", "2026-09-01", 3);
+    expect(first).toMatchObject({ truncated: true, nextOffset: 1_500 });
+    const second = await getPowensTransactions(7, 42, "token", "2026-09-01", 3, first.nextOffset!);
+    expect(second).toMatchObject({ truncated: true, nextOffset: 3_000 });
+    const firstIds = new Set(first.transactions.map((t) => t.id));
+    expect(second.transactions.filter((t) => !firstIds.has(t.id))).toHaveLength(1_500);
+    expect(new URL(fetchMock.mock.calls[3][0] as string).searchParams.get("offset")).toBe("1500");
+    vi.unstubAllGlobals();
+  });
+
+  it("A284 — liste complète : aucun décalage de reprise", async () => {
+    stubPowens(700);
+    expect(await getPowensTransactions(7, 42, "token")).toMatchObject({ truncated: false, nextOffset: null });
+    vi.unstubAllGlobals();
+  });
 });
