@@ -16,7 +16,7 @@ import {
   drawEmptyMessage,
 } from "../pdf-helpers";
 
-import { getActiveLeaseWhere } from "../lease-scope";
+import { getOccupyingLeaseWhere, lotOccupancyAt, occupancyLeaseSelect } from "../lease-scope";
 
 function periodsPerYear(freq: PaymentFrequency): number {
   switch (freq) {
@@ -39,31 +39,41 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
 
   const buildings = await prisma.building.findMany({
     where: { societyId, ...(buildingId ? { id: buildingId } : {}) },
-    include: {
-      lots: {
-        include: {
-          leases: {
-            where: getActiveLeaseWhere(asOf),
-            include: {
-              tenant: true,
-              rentRevisions: rentRevisionsInForceSelect,
-              chargeProvisions: {
-                where: {
-                  isActive: true,
-                  startDate: { lte: asOf },
-                  OR: [{ endDate: null }, { endDate: { gte: asOf } }],
-                },
-              },
-            },
-            take: 1,
-            orderBy: { startDate: "desc" },
-          },
-        },
-        orderBy: { number: "asc" },
-      },
-    },
+    include: { lots: { orderBy: { number: "asc" } } },
     orderBy: { name: "asc" },
   });
+
+  // Baux qui occupent un lot à la date du rapport (règle commune, A197 à A199) :
+  // contentieux compris, lots secondaires reconnus, loyer en vigueur lu avec les
+  // révisions validées ET les avenants de loyer (à effet futur exclus).
+  const leases = await prisma.lease.findMany({
+    where: { societyId, ...getOccupyingLeaseWhere(asOf) },
+    select: {
+      ...occupancyLeaseSelect,
+      leaseLots: { select: { lotId: true, lot: { select: { number: true } } } },
+      lot: { select: { number: true } },
+      tenant: true,
+      currentRentHT: true,
+      baseRentHT: true,
+      paymentFrequency: true,
+      rentRevisions: rentRevisionsInForceSelect,
+      chargeProvisions: {
+        where: {
+          isActive: true,
+          startDate: { lte: asOf },
+          OR: [{ endDate: null }, { endDate: { gte: asOf } }],
+        },
+      },
+    },
+    orderBy: { startDate: "desc" },
+  });
+  const occupancy = lotOccupancyAt(leases, asOf);
+  const lotNumber = new Map<string, string>();
+  for (const b of buildings) for (const lot of b.lots) lotNumber.set(lot.id, lot.number);
+  const primaryLotLabel = (lease: (typeof leases)[number], lotId: string) =>
+    lotNumber.get(lotId) ??
+    (lease.lotId === lotId ? lease.lot?.number : lease.leaseLots?.find((l) => l.lotId === lotId)?.lot?.number) ??
+    "principal";
 
   const ctx = await initPdf("Situation locative", "État des lots et baux actifs", opts.society);
 
@@ -93,18 +103,20 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
     let totalProvMonthly = 0;
     let totalMarket = 0;
     let lotCount = 0;
-    let occupiedLotCount = 0;
+    let rentLotCount = 0;
     let loyerM2Sum = 0;
     let loyerM2Count = 0;
     let evolSum = 0;
     let evolCount = 0;
 
-    // Pré-calcul occupation/loyer pour le sous-texte
-    const occLots = b.lots.filter((lot: any) => (lot.leases?.length ?? 0) > 0);
+    // Pré-calcul occupation/loyer pour le sous-texte. Le loyer du bail n'est compté
+    // que sur son lot principal à la date du rapport (jamais deux fois, A197).
+    const occLots = b.lots.filter((lot) => occupancy.has(lot.id));
     for (const lot of occLots) {
-      const lease = lot.leases[0];
-      // Loyer en vigueur à la date du rapport (révision validée en avance exclue avant son effet).
-      totalLoyer += rentInForce(lease, asOf) * periodsPerYear(lease.paymentFrequency);
+      const occ = occupancy.get(lot.id)!;
+      if (!occ.isPrimary) continue;
+      // Loyer en vigueur à la date du rapport (révision validée ou avenant à effet futur exclu).
+      totalLoyer += rentInForce(occ.lease, asOf) * periodsPerYear(occ.lease.paymentFrequency);
     }
     y = drawSubText(p, ctx.reg, y, `Occupation : ${occLots.length}/${b.lots.length} | Loyers annuels HC : ${pdfCur(totalLoyer)}`);
 
@@ -120,24 +132,27 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
         y = drawTableHeader(p, ctx.bold, y, HEADERS, WIDTHS, ALIGNS);
       }
 
-      const lease = lot.leases[0];
+      const occ = occupancy.get(lot.id);
+      const lease = occ?.lease;
+      // Lot secondaire : occupé par le bail, loyer porté par le lot principal.
+      const bearsRent = Boolean(occ?.isPrimary);
       const tenantName = lease?.tenant
         ? lease.tenant.entityType === "PERSONNE_MORALE"
           ? (lease.tenant.companyName ?? "-")
           : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim() || "-"
         : "Vacant";
 
-      const area = (lot as any).area ?? 0;
+      const area = lot.area ?? 0;
       const freq = lease?.paymentFrequency ?? "MENSUEL";
       const periods = periodsPerYear(freq);
-      const rentHT = lease ? rentInForce(lease, asOf) : 0;
+      const rentHT = lease && bearsRent ? rentInForce(lease, asOf) : 0;
       const loyerAnnuel = rentHT * periods;
-      const loyerMensuel = lease ? rentHT * periods / 12 : 0;
-      const loyerM2 = area > 0 && lease ? loyerMensuel / area : 0;
-      const provMonthly = lease?.chargeProvisions?.reduce((s: number, cp: any) => s + cp.monthlyAmount, 0) ?? 0;
-      const marketRent = (lot as any).marketRentValue ?? 0;
-      const baseRent = (lease as any)?.baseRentHT ?? 0;
-      const evolPct = lease && baseRent > 0
+      const loyerMensuel = bearsRent ? rentHT * periods / 12 : 0;
+      const loyerM2 = area > 0 && bearsRent ? loyerMensuel / area : 0;
+      const provMonthly = bearsRent ? (lease?.chargeProvisions?.reduce((s: number, cp: any) => s + cp.monthlyAmount, 0) ?? 0) : 0;
+      const marketRent = lot.marketRentValue ?? 0;
+      const baseRent = lease?.baseRentHT ?? 0;
+      const evolPct = bearsRent && baseRent > 0
         ? ((rentHT / baseRent) - 1) * 100
         : null;
 
@@ -146,20 +161,26 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
       totalProvMonthly += provMonthly;
       totalMarket += marketRent;
       lotCount++;
-      if (lease) {
-        occupiedLotCount++;
+      if (bearsRent) {
+        rentLotCount++;
       }
       if (loyerM2 > 0) { loyerM2Sum += loyerM2; loyerM2Count++; }
       if (evolPct !== null) { evolSum += evolPct; evolCount++; }
 
+      const rentCell = !lease
+        ? "-"
+        : bearsRent
+          ? pdfCur(loyerAnnuel)
+          : `inclus lot ${primaryLotLabel(lease, occ!.primaryLotId)}`;
+
       y = drawTableRow(p, ctx.reg, y, [
-        (lot as any).floor ?? "-",
+        lot.floor ?? "-",
         lot.number,
         lot.lotType.replace(/_/g, " "),
         area > 0 ? area.toFixed(0) : "-",
         tenantName,
         lease?.startDate ? formatDate(new Date(lease.startDate)) : "-",
-        lease ? pdfCur(loyerAnnuel) : "-",
+        rentCell,
         evolPct !== null ? evolPct.toFixed(1) + "%" : "-",
         loyerM2 > 0 ? pdfCur(loyerM2) : "-",
         marketRent > 0 ? pdfCur(marketRent) : "-",
@@ -182,7 +203,7 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
     if (y < minY() + 24) { p = ctx.np(); y = contentStartY(); }
     y = drawMoyennesRow(p, ctx.bold, y, [
       "MOYENNES", "", "", "", "", "",
-      occupiedLotCount > 0 ? pdfCur(totalLoyer / occupiedLotCount) : "",
+      rentLotCount > 0 ? pdfCur(totalLoyer / rentLotCount) : "",
       evolCount > 0 ? (evolSum / evolCount).toFixed(1) + "%" : "-",
       loyerM2Count > 0 ? pdfCur(loyerM2Sum / loyerM2Count) : "-",
       "",

@@ -17,7 +17,8 @@
  *    manquées, renonciation au-delà d'un an), pas d'effet antérieur à la
  *    demande, gel des logements DPE F/G depuis le 24/08/2022 ;
  *  - ECHELLE_MOBILE / CONTRACTUEL : variation depuis l'indice de base du bail
- *    (cumul des échéances manquées), effet à l'échéance ; taux fixe → (1+r)^n ;
+ *    (cumul des échéances manquées), effet à l'échéance ; taux fixe →
+ *    `fixedRateFactor` (règle unique, partagée avec le simulateur) ;
  *  - REVISION_TRIENNALE : tous les 3 ans au moins, effet à la date de la demande ;
  *  - plafonds légaux (bouclier loyers 2022-2024) appliqués au calcul ;
  *  - variation > ±50 % : bloquée (saisie manuelle), jamais plafonnée en silence ;
@@ -196,6 +197,55 @@ export function getEffectiveRevisionFrequency(regime: IndexationRegime, frequenc
   if (regime === "LOI_1989") return 12;
   if (regime === "REVISION_TRIENNALE") return Math.max(freq, TRIENNIAL_MIN_FREQUENCY);
   return freq;
+}
+
+// ── Bail révisable ────────────────────────────────────────────────────────
+
+/**
+ * Le bail peut-il être révisé (proposition, validation, simulation) ? Seul un
+ * bail « En cours » l'est : sinon motif `LEASE_INACTIVE`. Règle unique, lue par
+ * le moteur, la validation, le simulateur et la fiche du bail (A196).
+ */
+export function isLeaseRevisable(status: LeaseStatus | string): boolean {
+  return status === "EN_COURS";
+}
+
+// ── Taux fixe : règle d'application (A194) ────────────────────────────────
+
+export const FIXED_RATE_MODES = ["PAR_REVISION", "PAR_AN"] as const;
+export type FixedRateMode = (typeof FIXED_RATE_MODES)[number];
+
+/**
+ * Exposant d'une indexation à taux fixe sur `revisionCount` échéances de
+ * `frequencyMonths` mois. SEUL endroit où se décide la règle, lu par le moteur
+ * de révision (proposition, facturation) ET par le simulateur :
+ *  - `PAR_REVISION` (défaut, règle historique du moteur) : le taux est appliqué
+ *    une fois par échéance, quelle que soit la fréquence → (1 + r)^n
+ *    (fréquence 24 mois, 3 % : 1 000 € → 1 030 €) ;
+ *  - `PAR_AN` : taux annuel capitalisé sur la durée écoulée →
+ *    (1 + r)^(n × fréquence / 12) (fréquence 24 mois, 3 % : 1 060,90 €).
+ */
+export function fixedRateExponent(input: {
+  revisionCount: number;
+  frequencyMonths: number;
+  mode?: FixedRateMode | string | null;
+}): number {
+  const n = Math.max(1, input.revisionCount);
+  if (input.mode === "PAR_AN") {
+    const freq = input.frequencyMonths > 0 ? input.frequencyMonths : 12;
+    return (n * freq) / 12;
+  }
+  return n;
+}
+
+/** Facteur d'une indexation à taux fixe (`ratePct` en %, ex. 3 pour +3 %). */
+export function fixedRateFactor(input: {
+  ratePct: number;
+  revisionCount: number;
+  frequencyMonths: number;
+  mode?: FixedRateMode | string | null;
+}): number {
+  return Math.pow(1 + input.ratePct / 100, fixedRateExponent(input));
 }
 
 // ── Dates ─────────────────────────────────────────────────────────────────
@@ -459,6 +509,8 @@ export interface RevisionLeaseInput {
   revisionCustomMonth?: number | null;
   revisionCustomDay?: number | null;
   fixedAnnualIndexationRate?: number | null;
+  /** Application du taux fixe (A194) : absente = `PAR_REVISION`. */
+  fixedRateMode?: FixedRateMode | string | null;
   tenantIsSme?: boolean | null;
   comparisonIndexMode?: string | null;
   /** Clause d'indexation à la hausse uniquement */
@@ -605,7 +657,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
   result.effectiveDate =
     isEffectOnRequestRegime(regime) && scheduledDate.getTime() < today.getTime() ? today : scheduledDate;
 
-  if (lease.status !== "EN_COURS") {
+  if (!isLeaseRevisable(lease.status)) {
     result.blockReason = block("LEASE_INACTIVE", "Le bail n'est pas en cours : aucune révision ne peut être proposée.");
     return result;
   }
@@ -673,9 +725,12 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
       return result;
     }
     const n = regime === "LOI_1989" ? 1 : Math.max(1, situation.uncoveredCount);
+    // Règle d'application du taux fixe : fonction unique partagée avec le simulateur (A194).
+    const fixedMode = { revisionCount: n, frequencyMonths, mode: lease.fixedRateMode };
+    const exponent = fixedRateExponent(fixedMode);
     const clauses = applyContractualIndexationClauses({
       regime,
-      factor: Math.pow(1 + rate / 100, n),
+      factor: fixedRateFactor({ ratePct: rate, ...fixedMode }),
       revisionCount: n,
       legalCeiling: null,
       upOnly: lease.indexationUpOnly,
@@ -684,8 +739,11 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     });
     alerts.push(...clauses.alerts);
     result.contractualBound = clauses.bound;
+    const fmtExponent = Number.isInteger(exponent) ? String(exponent) : exponent.toFixed(2).replace(/\.?0+$/, "");
     const fixedCore =
-      n > 1 ? `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)^${n}` : `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)`;
+      exponent !== 1
+        ? `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)^${fmtExponent}`
+        : `${lease.currentRentHT.toFixed(2)} × (1 + ${rate}%)`;
     return finalize(result, lease, ctx, {
       factor: clauses.factor,
       formulaCore: clauses.formulaSuffix ? `${fixedCore}${clauses.formulaSuffix}` : fixedCore,
@@ -1043,7 +1101,7 @@ export function checkRevisionValidation(
   if (revision.status !== "PROPOSEE") {
     return block("PENDING_EXISTS", "Seule une révision en attente peut être validée.");
   }
-  if (lease.status !== "EN_COURS") {
+  if (!isLeaseRevisable(lease.status)) {
     return block("LEASE_INACTIVE", "Le bail n'est pas en cours : la révision ne peut pas être validée.");
   }
   if (Math.abs(lease.currentRentHT - revision.previousRentHT) > 0.005) {

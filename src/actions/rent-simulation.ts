@@ -6,11 +6,12 @@ import type { ActionResult } from "@/actions/society";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { getIndicesForType, loadLeaseRevisionProposal } from "@/lib/rent-revision-loader";
-import { parseIndexQuarter, resolveCapTerritory, startOfDay } from "@/lib/rent-revision-proposal";
+import { isLeaseRevisable, parseIndexQuarter, resolveCapTerritory } from "@/lib/rent-revision-proposal";
 import {
   averageAnnualIndexVariation,
   isCommercialRegime,
   simulateRentIndexation,
+  simulationStartFromProposal,
   type RentSimulationResult,
 } from "@/lib/rent-simulation";
 import { rentSimulationSchema, type RentSimulationRequest } from "@/validations/rent-simulation";
@@ -31,6 +32,9 @@ export type LeaseRentSimulation = {
   frozen: boolean;
   result: RentSimulationResult;
 };
+
+/** Message affiché à la place du simulateur pour un bail qui n'est plus en cours. */
+const LEASE_INACTIVE_SIMULATION_MESSAGE = "Bail inactif : aucune simulation d'indexation.";
 
 /** Variation par défaut sans historique d'indice exploitable. */
 const FALLBACK_VARIATION_PCT = 2;
@@ -53,6 +57,10 @@ export async function getLeaseRentSimulation(
     if (!loaded) return { success: false, error: "Bail introuvable" };
     const { lease, proposal } = loaded;
     if (!lease.indexType) return { success: false, error: "Ce bail n'a pas de clause d'indexation" };
+    // Bail inactif (motif LEASE_INACTIVE du moteur) : ni simulation ni projection (A196).
+    if (proposal.blockReason?.code === "LEASE_INACTIVE" || !isLeaseRevisable(lease.status)) {
+      return { success: false, error: LEASE_INACTIVE_SIMULATION_MESSAGE };
+    }
 
     const baseQuarter = parseIndexQuarter(lease.baseIndexQuarter)?.quarter ?? null;
     let defaultVariationPct: number;
@@ -69,11 +77,9 @@ export async function getLeaseRentSimulation(
 
     const pending = proposal.pendingRevision;
     const startRentHT = pending ? pending.newRentHT : lease.currentRentHT;
-    // Une échéance due non préparée est projetée à aujourd'hui.
-    const firstRevisionDate =
-      !pending && proposal.isDue
-        ? startOfDay(now)
-        : (proposal.nextScheduledDate ?? proposal.scheduledDate ?? startOfDay(now));
+    // Échéances contractuelles du calendrier commun (A193, A195) : une échéance due non
+    // préparée est projetée à sa date contractuelle, jamais à la date du jour.
+    const start = simulationStartFromProposal(lease, proposal);
     const annualVariationPct = parsed.data.annualVariationPct ?? defaultVariationPct;
     const frozen = proposal.blockReason?.code === "DPE_FREEZE";
 
@@ -82,12 +88,13 @@ export async function getLeaseRentSimulation(
       indexType: lease.indexType,
       startRentHT,
       lastFixationRentHT: lease.baseRentHT,
-      firstRevisionDate,
+      ...start,
       frequencyMonths: proposal.frequencyMonths,
       baseQuarter,
       tenantIsSme: Boolean(lease.tenantIsSme),
       territory: resolveCapTerritory(lease.lot?.building?.postalCode),
       annualVariationPct,
+      fixedRateMode: (lease as { fixedRateMode?: string | null }).fixedRateMode ?? null,
       years: parsed.data.years,
       now,
       frozen,

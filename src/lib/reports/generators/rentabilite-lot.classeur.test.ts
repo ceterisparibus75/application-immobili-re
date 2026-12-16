@@ -2,6 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ExcelJS from "exceljs";
 import { prismaMock } from "@/test/mocks/prisma";
 
+import { leasesFromLots } from "@/test/report-leases";
+
+/** Lots (baux imbriqués, pour les revenus) → mocks `lot.findMany` et `lease.findMany` (occupation). */
+function mockLots(lots: Array<Record<string, unknown>>) {
+  lots.forEach((lot, i) => { if (!lot.id) lot.id = `lot-auto-${i + 1}`; });
+  prismaMock.lot.findMany.mockResolvedValue(lots as never);
+  prismaMock.lease.findMany.mockResolvedValue(leasesFromLots(lots as never) as never);
+}
+
 vi.mock("@/lib/prisma", () => ({
   prisma: prismaMock,
 }));
@@ -54,7 +63,7 @@ describe("generateRentabiliteLot — classeur relu (A50)", () => {
   });
 
   it("bail résilié en mars, lot vacant, facture 3 000 € et avoir 600 € : « Vacant », statut cohérent, 2 400 € nets", async () => {
-    prismaMock.lot.findMany.mockResolvedValue([lotResilie("VACANT")] as never);
+    mockLots([lotResilie("VACANT")] as never);
 
     const result = await generateRentabiliteLot({ societyId: "society-1", type: "RENTABILITE_LOT", year: 2026 });
     const rows = await readWorkbook(result.buffer);
@@ -81,7 +90,7 @@ describe("generateRentabiliteLot — classeur relu (A50)", () => {
   it("rapport d'un exercice passé : occupation évaluée au 31 décembre", async () => {
     const lot = lotResilie("VACANT");
     lot.leases[0]!.exitDate = new Date("2026-03-31");
-    prismaMock.lot.findMany.mockResolvedValue([lot] as never);
+    mockLots([lot] as never);
 
     const result = await generateRentabiliteLot({ societyId: "society-1", type: "RENTABILITE_LOT", year: 2025 });
     const rows = await readWorkbook(result.buffer);
@@ -93,7 +102,7 @@ describe("generateRentabiliteLot — classeur relu (A50)", () => {
   });
 
   it("statut du lot contredit par les baux à la date d'édition : signalé à vérifier", async () => {
-    prismaMock.lot.findMany.mockResolvedValue([lotResilie("OCCUPE")] as never);
+    mockLots([lotResilie("OCCUPE")] as never);
 
     const result = await generateRentabiliteLot({ societyId: "society-1", type: "RENTABILITE_LOT", year: 2026 });
     const rows = await readWorkbook(result.buffer);
@@ -104,7 +113,7 @@ describe("generateRentabiliteLot — classeur relu (A50)", () => {
   });
 
   it("le filtre des factures suit le périmètre revenu (émises, avoirs compris, période bornée)", async () => {
-    prismaMock.lot.findMany.mockResolvedValue([] as never);
+    mockLots([] as never);
 
     await generateRentabiliteLot({ societyId: "society-1", type: "RENTABILITE_LOT", year: 2026 });
 
