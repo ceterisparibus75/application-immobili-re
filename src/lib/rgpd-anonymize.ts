@@ -1,8 +1,7 @@
-import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
-import { env } from "@/lib/env";
 import { extractSocietyStoragePath } from "@/lib/society-storage";
 import { insuranceStoragePrefix, isTenantInsurancePath } from "@/lib/tenant-insurance";
+import { enqueueStorageDeletions, flushStorageDeletions } from "@/lib/rgpd-storage-deletion";
 
 /**
  * Anonymisation RGPD d'un locataire (droit à l'effacement, purge de conservation).
@@ -16,7 +15,13 @@ import { insuranceStoragePrefix, isTenantInsurancePath } from "@/lib/tenant-insu
  *   portail, identité des garants, coordonnées bancaires des mandats SEPA,
  *   destinataires et copies HTML des preuves d'envoi, courriels dans le journal
  *   d'audit, documents non comptables et leurs fichiers, attestations
- *   d'assurance (dossier `insurance/<tenantId>/`, anciennes comprises).
+ *   d'assurance (dossier `insurance/<tenantId>/`, anciennes comprises), fiche
+ *   Contact principale créée avec le locataire (`Contact.tenantId`, A251) —
+ *   sauf si elle sert aussi ailleurs (voir `isContactUsedElsewhere`).
+ * - Fichiers (A252) : chemins inscrits dans la file `RgpdStorageDeletion` dans
+ *   la même transaction que l'effacement des références, puis supprimés ; un
+ *   échec du Storage laisse la file pour la reprise du cron
+ *   (`src/lib/rgpd-storage-deletion.ts`) et se lit dans `filesPending`.
  * - Conservés (obligations comptables et preuve, 10 ans) : factures, quittances,
  *   baux, avenants, états des lieux, pièces rattachées à une écriture.
  */
@@ -77,62 +82,66 @@ function storagePathsFrom(values: Array<string | null | undefined>, societyId: s
   return [...paths];
 }
 
-function storageBucketClient() {
-  const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !supabaseKey) return null;
-  return createClient(supabaseUrl, supabaseKey).storage.from(env.SUPABASE_STORAGE_BUCKET ?? "documents");
-}
+/** Usages d'une fiche Contact qui ne relèvent pas du rôle de locataire. */
+const CONTACT_USAGE_SELECT = {
+  id: true,
+  contactType: true,
+  _count: { select: { maintenances: true, managedLeases: true, thirdPartyStatements: true } },
+} as const;
+
+type ContactUsage = {
+  id: string;
+  contactType: string;
+  _count: { maintenances: number; managedLeases: number; thirdPartyStatements: number };
+};
 
 /**
- * Attestations d'assurance du locataire (A171, 17/12/2026) : rangées hors préfixe
- * société, sous `insurance/<tenantId>/`. Le chemin enregistré et TOUT le contenu du
- * dossier (attestations remplacées avant la suppression au remplacement) sont
- * effacés ; seuls les fichiers directs de ce dossier sont retenus.
+ * La fiche Contact sert-elle à autre chose qu'au locataire (A251) ? Type changé
+ * (prestataire, agence…), intervenant d'une maintenance, gestionnaire d'un bail
+ * ou tiers d'un relevé de gestion : ces usages ont leur propre base légale
+ * (contrat avec le fournisseur, pièces de gestion). La fiche est alors
+ * conservée, détachée du locataire effacé, et signalée pour revue manuelle.
  */
-async function tenantInsurancePaths(tenantId: string, storedPath: string | null): Promise<string[]> {
-  const paths = new Set<string>();
-  if (isTenantInsurancePath(storedPath, tenantId)) paths.add(storedPath);
-  const bucket = storageBucketClient();
-  if (!bucket) return [...paths];
-  const prefix = insuranceStoragePrefix(tenantId);
-  try {
-    const { data, error } = await bucket.list(prefix.slice(0, -1), { limit: 1000 });
-    if (error) {
-      console.error("[rgpd-anonymize] liste des attestations d'assurance impossible", error.message);
-    }
-    for (const object of data ?? []) {
-      const path = `${prefix}${object.name}`;
-      if (isTenantInsurancePath(path, tenantId)) paths.add(path);
-    }
-  } catch (error) {
-    console.error("[rgpd-anonymize] liste des attestations d'assurance impossible", error);
-  }
-  return [...paths];
+export function isContactUsedElsewhere(contact: ContactUsage): boolean {
+  return (
+    contact.contactType !== "LOCATAIRE" ||
+    contact._count.maintenances > 0 ||
+    contact._count.managedLeases > 0 ||
+    contact._count.thirdPartyStatements > 0
+  );
 }
 
-async function removeStorageObjects(paths: string[]): Promise<number> {
-  if (paths.length === 0) return 0;
-  const bucket = storageBucketClient();
-  if (!bucket) return 0;
-  try {
-    const { data, error } = await bucket.remove(paths);
-    if (error) {
-      console.error("[rgpd-anonymize] suppression des fichiers échouée", error.message);
-      return 0;
-    }
-    return data?.length ?? 0;
-  } catch (error) {
-    console.error("[rgpd-anonymize] suppression des fichiers échouée", error);
-    return 0;
-  }
-}
+/** Valeurs d'une fiche Contact anonymisée (la fiche reste pour les liens historiques). */
+export const ANONYMIZED_CONTACT_DATA = {
+  name: ANONYMIZED_LABEL,
+  company: null,
+  specialty: null,
+  email: null,
+  phone: null,
+  mobile: null,
+  addressLine1: null,
+  city: null,
+  postalCode: null,
+  notes: null,
+  isActive: false,
+};
 
 export type TenantAnonymizationResult = {
   tenantId: string;
   alreadyAnonymized: boolean;
   documentsDeleted: number;
   filesDeleted: number;
+  /** Fichiers ou dossiers restés dans la file de suppression (Storage en échec). */
+  filesPending: number;
+  /** Fiches Contact du locataire anonymisées. */
+  contactsAnonymized: number;
+  /** Fiches Contact conservées (utilisées ailleurs), détachées du locataire. */
+  contactsKept: number;
+};
+
+export type AnonymizeTenantOptions = {
+  /** Demande RGPD à l'origine de l'effacement (suivi des fichiers restants). */
+  gdprRequestId?: string | null;
 };
 
 /**
@@ -142,7 +151,8 @@ export type TenantAnonymizationResult = {
 export async function anonymizeTenant(
   societyId: string,
   tenantId: string,
-  knownEmails: string[] = []
+  knownEmails: string[] = [],
+  options: AnonymizeTenantOptions = {}
 ): Promise<TenantAnonymizationResult | null> {
   const tenant = await prisma.tenant.findFirst({
     where: { id: tenantId, societyId },
@@ -205,6 +215,20 @@ export async function anonymizeTenant(
     ],
     societyId
   );
+  // Attestation enregistrée + tout le dossier du locataire (anciennes versions).
+  const storagePaths = [
+    ...filePaths,
+    ...(isTenantInsurancePath(tenant.insuranceStoragePath, tenant.id) ? [tenant.insuranceStoragePath] : []),
+  ];
+  const queuedPaths = [...new Set([...storagePaths, insuranceStoragePrefix(tenant.id)])];
+
+  // Fiche Contact principale (créée avec le locataire, lien unique Contact.tenantId).
+  const linkedContacts: ContactUsage[] = await prisma.contact.findMany({
+    where: { tenantId: tenant.id },
+    select: CONTACT_USAGE_SELECT,
+  });
+  const contactsToAnonymize = linkedContacts.filter((c) => !isContactUsedElsewhere(c)).map((c) => c.id);
+  const contactsToKeep = linkedContacts.filter(isContactUsedElsewhere).map((c) => c.id);
 
   await prisma.$transaction(async (tx) => {
     await tx.tenant.update({
@@ -244,6 +268,14 @@ export async function anonymizeTenant(
         isActive: false,
       },
     });
+
+    if (contactsToAnonymize.length > 0) {
+      await tx.contact.updateMany({ where: { id: { in: contactsToAnonymize } }, data: ANONYMIZED_CONTACT_DATA });
+      await tx.contactNote.deleteMany({ where: { contactId: { in: contactsToAnonymize } } });
+    }
+    if (contactsToKeep.length > 0) {
+      await tx.contact.updateMany({ where: { id: { in: contactsToKeep } }, data: { tenantId: null } });
+    }
 
     await tx.tenantContact.deleteMany({ where: { tenantId: tenant.id } });
     await tx.portalMagicLink.deleteMany({ where: { tenantId: tenant.id } });
@@ -290,30 +322,52 @@ export async function anonymizeTenant(
         await tx.$executeRaw`UPDATE "EmailDeliveryEvent" SET "payload" = regexp_replace("payload"::text, ${pattern}, ${anonymizedEmail}, 'gi')::jsonb WHERE "proofId" = ANY(${proofIds}) AND "payload" IS NOT NULL`;
       }
     }
+
+    // Les références disparaissent de la base : la liste des fichiers à
+    // supprimer est enregistrée dans la même transaction (A252).
+    await enqueueStorageDeletions(
+      tx,
+      queuedPaths.map((storagePath) => ({
+        storagePath,
+        societyId,
+        tenantId: tenant.id,
+        gdprRequestId: options.gdprRequestId ?? null,
+      }))
+    );
   });
 
-  const filesDeleted = await removeStorageObjects([
-    ...filePaths,
-    ...(await tenantInsurancePaths(tenant.id, tenant.insuranceStoragePath)),
-  ]);
+  const storage = await flushStorageDeletions(queuedPaths);
 
   return {
     tenantId: tenant.id,
     alreadyAnonymized,
     documentsDeleted: deletableDocuments.length,
-    filesDeleted,
+    filesDeleted: storage.filesDeleted,
+    filesPending: storage.pending,
+    contactsAnonymized: contactsToAnonymize.length,
+    contactsKept: contactsToKeep.length,
   };
 }
 
 /**
  * Efface les données d'une personne qui n'est pas locataire en titre mais
- * figure comme mandataire ou contact secondaire d'un locataire de la société.
+ * figure comme mandataire ou contact secondaire d'un locataire de la société,
+ * ainsi que les fiches Contact « Locataire » orphelines de cette adresse
+ * (locataire supprimé : `Contact.tenantId` remis à null), sauf si elles
+ * servent ailleurs (`isContactUsedElsewhere`).
  */
 export async function eraseTenantRelatedPerson(societyId: string, email: string): Promise<number> {
   const insensitive = { equals: email.trim(), mode: "insensitive" as const };
-  const [mandataires, contacts] = await prisma.$transaction([
+  const orphanContacts: ContactUsage[] = await prisma.contact.findMany({
+    where: { societyId, tenantId: null, contactType: "LOCATAIRE", email: insensitive },
+    select: CONTACT_USAGE_SELECT,
+  });
+  const orphanIds = orphanContacts.filter((c) => !isContactUsedElsewhere(c)).map((c) => c.id);
+  const [mandataires, contacts, orphans] = await prisma.$transaction([
     prisma.tenantMandataire.deleteMany({ where: { email: insensitive, tenant: { societyId } } }),
     prisma.tenantContact.deleteMany({ where: { email: insensitive, tenant: { societyId } } }),
+    prisma.contact.updateMany({ where: { id: { in: orphanIds }, societyId }, data: ANONYMIZED_CONTACT_DATA }),
+    prisma.contactNote.deleteMany({ where: { contactId: { in: orphanIds } } }),
   ]);
-  return mandataires.count + contacts.count;
+  return mandataires.count + contacts.count + orphans.count;
 }

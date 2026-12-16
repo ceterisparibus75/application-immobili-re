@@ -150,11 +150,11 @@ describe("exportTenantData", () => {
 
     expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { societyId: SOCIETY_ID, email: REQUESTER_EMAIL },
+        where: { societyId: SOCIETY_ID, email: { equals: REQUESTER_EMAIL, mode: "insensitive" } },
       })
     );
     expect(prismaMock.consent.findMany).toHaveBeenCalledWith({
-      where: { email: REQUESTER_EMAIL },
+      where: { email: { equals: REQUESTER_EMAIL, mode: "insensitive" } },
     });
 
     expect(result.exportDate).toBe("2026-04-20T10:15:00.000Z");
@@ -314,6 +314,22 @@ describe("exportTenantData", () => {
         expect.objectContaining({ id: "payment-2", amount: 200 }),
       ])
     );
+  });
+
+  it("A254 — compare l'adresse sans tenir compte de la casse ni des espaces, comme l'effacement", async () => {
+    prismaMock.tenant.findMany.mockResolvedValue([] as never);
+    prismaMock.consent.findMany.mockResolvedValue([] as never);
+
+    await exportTenantData(SOCIETY_ID, " Tenant@Example.COM ");
+
+    expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { societyId: SOCIETY_ID, email: { equals: "Tenant@Example.COM", mode: "insensitive" } },
+      })
+    );
+    expect(prismaMock.consent.findMany).toHaveBeenCalledWith({
+      where: { email: { equals: "Tenant@Example.COM", mode: "insensitive" } },
+    });
   });
 
   it("duplique les consentements sur chaque locataire exporté pour le même email", async () => {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { anonymizeTenant, NOT_ANONYMIZED_TENANT_FILTER } from "@/lib/rgpd-anonymize";
+import { retryPendingStorageDeletions, type StorageDeletionRetryResult } from "@/lib/rgpd-storage-deletion";
 import {
   isOccupationRetentionExpired,
   TENANT_RETENTION_BATCH_SIZE,
@@ -99,5 +100,16 @@ async function runDataRetentionCleanup() {
     }
   }
 
-  return { auditDeleted, gdprDeleted, consentDeleted, notificationsDeleted, anonymized };
+  // 6. Fichiers restant à supprimer après une anonymisation (Storage en échec,
+  //    A252) : nouvel essai, puis clôture des demandes « files_pending » terminées.
+  //    Après l'étape 5 pour reprendre aussi ses échecs.
+  let storageDeletions: StorageDeletionRetryResult | { error: string };
+  try {
+    storageDeletions = await retryPendingStorageDeletions();
+  } catch (error) {
+    console.error("[cron/data-retention-cleanup] reprise des suppressions de fichiers échouée", error);
+    storageDeletions = { error: "Reprise des suppressions de fichiers échouée" };
+  }
+
+  return { auditDeleted, gdprDeleted, consentDeleted, notificationsDeleted, anonymized, storageDeletions };
 }
