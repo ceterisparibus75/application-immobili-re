@@ -225,10 +225,12 @@ export default function ImportPage() {
     if (!activeSociety?.id || !parsedData) return;
 
     startImporting(async () => {
+      // Numéros de ligne d'origine transmis : les erreurs citent la ligne du fichier (A241).
       const res = await importEntities(
         activeSociety.id,
         entityType,
-        parsedData.rows
+        parsedData.rows,
+        parsedData.lineNumbers
       );
       if (res.success && res.data) {
         setResult(res.data);

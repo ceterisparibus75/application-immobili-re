@@ -126,7 +126,7 @@ export default function UtilisateursPage() {
           <p>Si la messagerie refuse le courriel, un message vous le dit avec le motif : le compte reste rattaché à la société et l'invitation est « à renvoyer ». Utilisez <strong>Renvoyer l'invitation</strong> dans la liste des utilisateurs ; un nouvel essai de création avec la même adresse reprend aussi là où l'opération s'était arrêtée. Vous pouvez ensuite l'ajouter à d'autres sociétés avec des rôles différents.</p>
         </HelpStep>
         <InfoBox type="warning">
-          Le nombre d'utilisateurs est limité selon votre plan d'abonnement. Vérifiez votre quota dans Mon compte &gt; Abonnement.
+          Le nombre d'utilisateurs est limité selon votre plan d'abonnement. Vérifiez votre quota dans Mon compte &gt; Abonnement. Le plafond ne bloque que l'ajout d'un nouveau membre : vous pouvez toujours changer le rôle d'un utilisateur déjà membre de la société, même quand le plafond est atteint.
         </InfoBox>
       </HelpSection>
 

@@ -348,11 +348,9 @@ export async function assignUserToSociety(
     // Seuls ADMIN_SOCIETE+ peuvent assigner des utilisateurs
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
-    // Vérifier abonnement actif et limite d'utilisateurs
+    // Vérifier abonnement actif (le plafond d'utilisateurs est contrôlé plus bas, pour un ajout seulement)
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
-    const userCheck = await checkUserLimit(societyId);
-    if (!userCheck.allowed) return { success: false, error: userCheck.message };
 
     // Un ADMIN_SOCIETE ne peut pas créer de SUPER_ADMIN
     if (role === "SUPER_ADMIN") {
@@ -381,6 +379,13 @@ export async function assignUserToSociety(
     // Le rôle d'un super-administrateur ne se modifie que par un super-administrateur
     if (existingMembership?.role === "SUPER_ADMIN") {
       await requireSuperAdmin(context.userId);
+    }
+
+    // Plafond du plan : seulement pour un nouveau membre (A234). Changer le rôle d'un membre
+    // n'ajoute personne et reste possible quand le plafond est atteint.
+    if (!existingMembership) {
+      const userCheck = await checkUserLimit(societyId);
+      if (!userCheck.allowed) return { success: false, error: userCheck.message };
     }
 
     await prisma.userSociety.upsert({

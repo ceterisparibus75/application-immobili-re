@@ -177,6 +177,7 @@ export default function PatrimoinePage() {
             <p className="font-semibold text-foreground mb-1">Comment importer plusieurs lots en même temps ?</p>
             <p>Rendez-vous dans <strong>Import données &gt; Import CSV / Excel</strong> et déposez un fichier contenant les colonnes suivantes : numéro lot, type lot, surface, étage et nom d'immeuble. L'application vérifie les données et crée les lots automatiquement.</p>
             <p className="mt-2">Le fichier est lu tel quel, en texte : les zéros en tête sont conservés (code postal « 01000 », lot « 007 », SIRET, téléphone). Deux colonnes portant le même intitulé (par exemple deux colonnes « Surface ») font refuser le fichier avec un message qui les désigne : renommez-en une. Un numéro de lot est unique dans son immeuble sans tenir compte des majuscules ni des espaces : « a1 », « A1 » et « A 1 » désignent le même lot, que vous le créiez à la main, par import ou en modifiant un lot.</p>
+            <p className="mt-2">Les erreurs indiquent le numéro de la ligne dans votre fichier, lignes vides comprises (en-tête = ligne 1). Le format est reconnu au contenu du fichier, quelle que soit la casse de son extension (« .XLSX » ou « .xlsx ») ; l'ancien format Excel 97-2003 (.xls) n'est pas pris en charge : enregistrez le fichier au format .xlsx ou CSV.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir tous les lots vacants ?</p>
