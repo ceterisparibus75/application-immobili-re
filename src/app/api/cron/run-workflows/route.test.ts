@@ -5,7 +5,7 @@ const { executeWorkflowSteps } = vi.hoisted(() => ({
   executeWorkflowSteps: vi.fn(),
 }));
 
-vi.mock("@/lib/workflow-engine", () => ({ executeWorkflowSteps }));
+vi.mock("@/lib/workflow-steps", () => ({ executeWorkflowSteps }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
@@ -29,6 +29,7 @@ beforeEach(() => {
   prismaMock.workflowRun.update.mockResolvedValue({} as never);
   prismaMock.workflow.update.mockResolvedValue({} as never);
   executeWorkflowSteps.mockResolvedValue([{ status: "success" }]);
+  prismaMock.workflowRun.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/cron/run-workflows", () => {

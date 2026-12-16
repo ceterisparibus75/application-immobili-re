@@ -1,3 +1,30 @@
+-- ⛔ SCRIPT NEUTRALISÉ (audit externe A288, 16/12/2026) — DÉJÀ EXÉCUTÉ, NE PAS REJOUER.
+--
+-- Exécuté en production avant le contrôle a posteriori du 16/12/2026. Le bloc DO
+-- ci-dessous lève une exception dès la première instruction ; le script d'origine
+-- est conservé plus bas DANS UN COMMENTAIRE, donc rien d'autre n'est exécutable,
+-- y compris avec psql sans ON_ERROR_STOP.
+--
+-- Faille relevée par l'audit A288 : la suppression ne filtrait que le statut
+-- brouillon, l'absence de validation et de numéro FEC. Elle ne vérifiait NI que
+-- l'exercice de l'écriture est ouvert, NI l'absence de transaction bancaire liée
+-- (détachée en silence par ON DELETE SET NULL), et l'aperçu préalable ne montrait
+-- aucune de ces deux caractéristiques. Une écriture rattachée à un exercice clos
+-- ou rapprochée aurait pu être supprimée.
+--
+-- Contrôle a posteriori (lecture seule, 16/12/2026) : 0 écriture de quittance
+-- restante, 0 rapprochement bancaire orphelin — aucune trace d'un effet indésirable.
+-- Requêtes : scripts/20261216_controle_quittances_lecture_seule.sql.
+--
+-- Toute nouvelle opération du même genre doit : exiger un exercice ouvert identifié
+-- et concordant, écarter les écritures liées à une transaction bancaire pour revue
+-- manuelle, figer les identifiants contrôlés et annuler la transaction en cas d'écart.
+DO $$ BEGIN
+  RAISE EXCEPTION 'Script 20261214_suppression_ecritures_quittances.sql déjà exécuté en production (contrôlé le 16/12/2026), ne pas rejouer : voir audit A288/A289 et scripts/20261216_controle_quittances_lecture_seule.sql';
+END $$;
+
+/* ═══ ORIGINAL CONSERVÉ POUR MÉMOIRE — NE PAS EXÉCUTER ═══════════════════════
+
 -- Suppression des écritures de vente passées à tort sur les quittances
 -- (anomalie B1, audit fonctionnel du 14/12/2026).
 --
@@ -41,3 +68,5 @@ FROM "JournalEntry" je
 JOIN "Invoice" i ON je.reference = 'invoice:' || i.id || ':validation' AND i."invoiceType" = 'QUITTANCE';
 
 COMMIT;
+
+═══ FIN DE L'ORIGINAL ════════════════════════════════════════════════════ */

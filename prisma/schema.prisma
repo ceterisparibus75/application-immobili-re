@@ -4532,7 +4532,7 @@ model WorkflowRun {
   startedAt   DateTime          @default(now())
   completedAt DateTime?
   error       String?           @db.Text
-  stepResults Json? // Array de { stepId, status, output, duration }
+  stepResults Json? // Progression { version: 2, context, plan, results, attempts, firstStartedAt } (A290, src/lib/workflow-run-progress.ts) ; anciennes exécutions : tableau de résultats
 
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 

@@ -12,7 +12,8 @@ import {
   type CreateWorkflowInput,
   type UpdateWorkflowInput,
 } from "@/validations/workflow";
-import { executeWorkflowSteps } from "@/lib/workflow-engine";
+import { reservedRunData, runReservedWorkflow } from "@/lib/workflow-engine";
+import { newWorkflowRunProgress, type WorkflowStep } from "@/lib/workflow-run-progress";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -152,40 +153,14 @@ export async function runWorkflow(
     });
     if (!workflow) return { success: false, error: "Workflow introuvable" };
 
-    const run = await prisma.workflowRun.create({
-      data: {
-        workflowId,
-        triggeredBy: context.userId,
-        status: "RUNNING",
-      },
-    });
+    // Réservation avec progression (A290) : une interruption est reprise ou clôturée
+    // par la tâche run-workflows au lieu de laisser l'exécution « En cours ».
+    const steps = (workflow.steps as WorkflowStep[]) ?? [];
+    const progress = newWorkflowRunProgress({ societyId, triggeredBy: context.userId }, steps, new Date());
+    const run = await prisma.workflowRun.create({ data: reservedRunData(workflowId, progress) });
 
-    // Exécuter les étapes réellement
-    const steps = (workflow.steps as Array<{ id: string; type: string; config: Record<string, unknown> }>) ?? [];
-    const stepResults = await executeWorkflowSteps(steps, {
-      societyId,
-      triggeredBy: context.userId,
-    });
-
-    const hasFailed = stepResults.some((r) => r.status === "failed");
-
-    await Promise.all([
-      prisma.workflowRun.update({
-        where: { id: run.id },
-        data: {
-          status: hasFailed ? "FAILED" : "COMPLETED",
-          completedAt: new Date(),
-          stepResults: stepResults as never,
-          ...(hasFailed
-            ? { error: stepResults.find((r) => r.status === "failed")?.error }
-            : {}),
-        },
-      }),
-      prisma.workflow.update({
-        where: { id: workflowId },
-        data: { lastRunAt: new Date(), runCount: { increment: 1 } },
-      }),
-    ]);
+    const outcome = await runReservedWorkflow({ id: run.id, workflowId }, progress);
+    const hasFailed = outcome.status === "FAILED";
 
     await createAuditLog({
       societyId,
@@ -197,7 +172,7 @@ export async function runWorkflow(
 
     revalidatePath("/workflows");
     if (hasFailed) {
-      return { success: false, error: stepResults.find((r) => r.status === "failed")?.error || "Échec du workflow" };
+      return { success: false, error: outcome.error || "Échec du workflow" };
     }
     return { success: true, data: { runId: run.id } };
   } catch (error) {

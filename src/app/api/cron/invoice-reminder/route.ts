@@ -14,6 +14,11 @@ import { reportError } from "@/lib/non-blocking-log";
 import { deliverEmail } from "@/lib/email-delivery";
 import type { ReminderLevel } from "@/generated/prisma/client";
 import { emitInvoiceEvents, groupIdsBySociety } from "@/lib/webhooks/business-events";
+import {
+  invoiceOverdueTransitionLogs,
+  loadPendingInvoiceOverdueEvents,
+  markInvoiceOverdueEventsHandled,
+} from "@/lib/invoice-overdue-events";
 
 /** Niveau du modèle de courriel de relance (src/lib/email.ts › sendReminderEmail). */
 const LEVEL_MAP: Record<ReminderLevel, 1 | 2 | 3> = {
@@ -67,18 +72,25 @@ export async function GET(req: NextRequest) {
     // ⚠️ sentAt: { not: null } est obligatoire : une facture jamais envoyée au
     // locataire ne peut pas être "en retard" — on relancerait pour un appel
     // qu'il n'a jamais reçu (incident Crystal juin 2026).
-    const overdueResult = await prisma.invoice.updateManyAndReturn({
-      select: { id: true, societyId: true },
-      where: {
-        status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "PARTIELLEMENT_PAYE"] },
-        invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
-        dueDate: { lt: now },
-        sentAt: { not: null },
-      },
-      data: { status: "EN_RETARD" },
+    // A291 : la transition est enregistrée dans le journal d'audit DANS LA MÊME TRANSACTION
+    // (src/lib/invoice-overdue-events.ts) ; le déclenchement interne invoice.overdue se fonde
+    // sur cet état persistant et ne se perd plus si la suite du passage échoue.
+    const overdueResult = await prisma.$transaction(async (tx) => {
+      const rows = await tx.invoice.updateManyAndReturn({
+        select: { id: true, societyId: true },
+        where: {
+          status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "PARTIELLEMENT_PAYE"] },
+          invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
+          dueDate: { lt: now },
+          sentAt: { not: null },
+        },
+        data: { status: "EN_RETARD" },
+      });
+      if (rows.length > 0) {
+        await tx.auditLog.createMany({ data: invoiceOverdueTransitionLogs(rows) });
+      }
+      return rows;
     });
-
-    const newlyOverdue = new Set(overdueResult.map((invoice) => invoice.id));
 
     // Webhook invoice.overdue (API publique) : une fois par passage réel au statut
     // EN_RETARD (seules les lignes modifiées sont rendues), société par société ;
@@ -94,6 +106,8 @@ export async function GET(req: NextRequest) {
     let remindersCreated = 0;
     let remindersFailed = 0;
     let remindersWithoutEmail = 0;
+    let overdueEventsTriggered = 0;
+    let overdueEventsFailed = 0;
 
     const overdueInvoices = await prisma.invoice.findMany({
       where: {
@@ -122,6 +136,10 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    // A291 : transitions « passée en retard » non encore traitées (y compris celles d'un
+    // passage précédent interrompu), par facture.
+    const pendingOverdueEvents = await loadPendingInvoiceOverdueEvents(overdueInvoices);
+
     for (const invoice of overdueInvoices) {
       if (!invoice.lease) continue;
       // Règle unique des impayés (src/lib/invoice-unpaid.ts) : une facture déjà couverte par
@@ -130,11 +148,32 @@ export async function GET(req: NextRequest) {
       if (remaining <= UNPAID_EPSILON) continue;
 
       const societyId = invoice.societyId;
-      if (newlyOverdue.has(invoice.id)) {
-        await triggerEventWorkflows("invoice.overdue", {
+      const transitionIds = pendingOverdueEvents.get(invoice.id);
+      if (transitionIds?.length) {
+        // Clé = transition la plus récente : chaque workflow réserve event-<clé>-<workflow>,
+        // un rejeu ne relance jamais une exécution déjà réservée.
+        const triggered = await triggerEventWorkflows("invoice.overdue", {
           societyId, entityType: "Invoice", entityId: invoice.id,
           entityData: { amount: remaining },
-        });
+        }, { idempotencyKey: transitionIds[transitionIds.length - 1] });
+        if (!triggered?.ok) {
+          overdueEventsFailed++;
+          reportError(
+            "cron/invoice-reminder.overdue-event",
+            new Error("Automatisations « facture en retard » non déclenchées : nouvel essai au prochain passage"),
+            { societyId, invoiceId: invoice.id }
+          );
+        } else {
+          try {
+            await markInvoiceOverdueEventsHandled(invoice, transitionIds, triggered);
+            overdueEventsTriggered++;
+          } catch (error) {
+            // Le déclenchement a eu lieu ; au prochain passage, la même clé retrouve les
+            // exécutions réservées (aucun doublon) puis le traitement est enregistré.
+            overdueEventsFailed++;
+            reportError("cron/invoice-reminder.overdue-event-log", error, { societyId, invoiceId: invoice.id });
+          }
+        }
       }
       const leaseId = invoice.lease.id;
       const daysSinceDue = Math.floor(
@@ -290,8 +329,9 @@ export async function GET(req: NextRequest) {
         remindersCreated,
         remindersFailed,
         remindersWithoutEmail,
+        ...(overdueEventsTriggered > 0 || overdueEventsFailed > 0 ? { overdueEventsTriggered, overdueEventsFailed } : {}),
       },
-      { succeeded: remindersCreated, failed: remindersFailed }
+      { succeeded: remindersCreated + overdueEventsTriggered, failed: remindersFailed + overdueEventsFailed }
     );
   } catch (error) {
     console.error("[cron/invoice-reminder]", error);

@@ -9,6 +9,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { sendMail } from "@/lib/email";
 import { executeWorkflowSteps, triggerEventWorkflows } from "./workflow-engine";
 import type { WorkflowContext } from "./workflow-engine";
+import { workflowRunStepResults } from "./workflow-run-progress";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 
@@ -432,10 +433,80 @@ describe("automatisations — justificatifs A149, A151, A152", () => {
 
     await triggerEventWorkflows("invoice.overdue", { societyId: SOCIETY_ID });
 
-    const data = prismaMock.workflowRun.update.mock.calls.at(-1)![0].data as { status: string; stepResults: Array<{ status: string }>; error: string };
+    const data = prismaMock.workflowRun.update.mock.calls.at(-1)![0].data as { status: string; stepResults: unknown; error: string };
     expect(data.status).toBe("FAILED");
     expect(data.error).toBe("Étape non prise en charge : generate_pdf");
-    expect(data.stepResults.map((r) => r.status)).toEqual(["failed", "skipped"]);
+    expect(workflowRunStepResults(data.stepResults).map((r) => r.status)).toEqual(["failed", "skipped"]);
     expect(prismaMock.notification.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("A290 / A291 — progression par étape et déclenchement idempotent", () => {
+  const mailWorkflow = {
+    id: "wf-mail", isActive: true,
+    trigger: { type: "event", config: { event: "invoice.overdue" } },
+    steps: [{ id: "mail", type: "send_email", config: { to: "gestion@bailleur.fr" } }],
+  };
+
+  it("A290 — l'étape est notée « en cours » en base avant l'envoi, puis « réussie »", async () => {
+    const order: string[] = [];
+    prismaMock.workflow.findMany.mockResolvedValue([mailWorkflow] as never);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: "run-1" } as never);
+    prismaMock.workflowRun.update.mockImplementation((async ({ data }: { data: { stepResults?: unknown; status?: string } }) => {
+      order.push(data.status ?? workflowRunStepResults(data.stepResults).map((r) => r.status).join(","));
+      return {};
+    }) as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+    vi.mocked(sendMail).mockImplementationOnce(async () => {
+      order.push("envoi");
+      return { success: true } as never;
+    });
+
+    await triggerEventWorkflows("invoice.overdue", { societyId: SOCIETY_ID });
+
+    expect(order).toEqual(["running", "envoi", "success", "COMPLETED"]);
+    expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "run-1", status: "RUNNING" },
+    }));
+  });
+
+  it("A290 — l'écriture « en cours » échoue : l'étape n'est pas exécutée", async () => {
+    prismaMock.workflowRun.update.mockRejectedValue(new Error("base indisponible"));
+    vi.mocked(sendMail).mockClear();
+    await expect(
+      executeWorkflowSteps(mailWorkflow.steps, baseCtx, { onProgress: async () => { throw new Error("base indisponible"); } })
+    ).rejects.toThrow("base indisponible");
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  it("A290 — reprise : les étapes déjà terminées ne sont pas rejouées", async () => {
+    vi.mocked(sendMail).mockClear();
+    const results = await executeWorkflowSteps(
+      [...mailWorkflow.steps, { id: "cond", type: "condition", config: { field: "amount", operator: "gt", value: 100 } }],
+      { ...baseCtx, entityData: { amount: 900 } },
+      { previous: [{ stepId: "mail", status: "success", output: "Email envoyé" }] }
+    );
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(results.map((r) => [r.stepId, r.status])).toEqual([["mail", "success"], ["cond", "success"]]);
+  });
+
+  it("A291 — même clé d'idempotence : la réservation existante est reconnue, rien n'est rejoué", async () => {
+    vi.mocked(sendMail).mockClear();
+    prismaMock.workflow.findMany.mockResolvedValue([mailWorkflow] as never);
+    prismaMock.workflowRun.create.mockRejectedValue(Object.assign(new Error("Unique"), { code: "P2002" }));
+
+    const result = await triggerEventWorkflows("invoice.overdue", { societyId: SOCIETY_ID, entityId: "inv-1" }, { idempotencyKey: "audit-1" });
+
+    expect(prismaMock.workflowRun.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ id: "event-audit-1-wf-mail", status: "RUNNING" }),
+    }));
+    expect(result).toEqual({ ok: true, matched: 1, started: 0, alreadyStarted: 1, failed: 0 });
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  it("A291 — lecture des workflows impossible : résultat ok = false (l'événement reste à traiter)", async () => {
+    prismaMock.workflow.findMany.mockRejectedValue(new Error("DB down"));
+    const result = await triggerEventWorkflows("invoice.overdue", { societyId: SOCIETY_ID }, { idempotencyKey: "audit-1" });
+    expect(result.ok).toBe(false);
   });
 });
