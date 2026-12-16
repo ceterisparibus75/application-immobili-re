@@ -7,6 +7,9 @@ import { Download } from "lucide-react";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { PortalPaymentStatusBadge } from "@/components/ui/status-badge";
 import { QuittancesArchiveButton } from "./quittances-archive-button";
+import { portalInvoiceRowsTotalDue, type PortalInvoiceRow } from "@/lib/portal-invoices";
+
+export type DocumentsTab = "baux" | "documents" | "factures" | "quittances";
 
 const CATEGORY_LABELS: Record<string, string> = {
   bail: "Bail", avenant: "Avenant", diagnostic: "Diagnostic",
@@ -33,8 +36,11 @@ type Invoice = {
 type Props = {
   leases: Lease[];
   standaloneGedDocs: GedDoc[];
-  appelLoyer: Invoice[];
+  /** Factures et avoirs (A219) : tout document compté dans le montant dû, avec son reste dû. */
+  invoices: PortalInvoiceRow[];
   quittances: Invoice[];
+  /** Onglet ouvert à l'arrivée (`?onglet=factures` depuis « Voir les factures »). */
+  initialTab?: DocumentsTab;
   /** Quittances téléchargeables en archive (toutes, pas seulement celles listées). */
   quittanceArchive?: { count: number; years: number[] };
 };
@@ -48,14 +54,15 @@ function TabCount({ n }: { n: number }) {
   );
 }
 
-export default function DocumentsTabs({ leases, standaloneGedDocs, appelLoyer, quittances, quittanceArchive }: Props) {
+export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, quittances, quittanceArchive, initialTab = "baux" }: Props) {
+  const totalDue = portalInvoiceRowsTotalDue(invoices);
   const withFile = quittances.filter((q) => q.fileUrl);
   const archive = quittanceArchive ?? {
     count: withFile.length,
     years: Array.from(new Set(withFile.map((q) => new Date(q.issueDate).getUTCFullYear()))).sort((a, b) => b - a),
   };
   return (
-    <Tabs defaultValue="baux">
+    <Tabs defaultValue={initialTab}>
       <TabsList className="flex h-auto flex-wrap gap-1 bg-transparent p-0 border-b rounded-none pb-0">
         <TabsTrigger value="baux" className="rounded-t-md rounded-b-none border border-b-0 data-[state=active]:bg-background data-[state=active]:shadow-none">
           Baux <TabCount n={leases.length} />
@@ -63,8 +70,8 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, appelLoyer, q
         <TabsTrigger value="documents" className="rounded-t-md rounded-b-none border border-b-0 data-[state=active]:bg-background data-[state=active]:shadow-none">
           Documents <TabCount n={standaloneGedDocs.length} />
         </TabsTrigger>
-        <TabsTrigger value="appels" className="rounded-t-md rounded-b-none border border-b-0 data-[state=active]:bg-background data-[state=active]:shadow-none">
-          Appels de loyer <TabCount n={appelLoyer.length} />
+        <TabsTrigger value="factures" className="rounded-t-md rounded-b-none border border-b-0 data-[state=active]:bg-background data-[state=active]:shadow-none">
+          Factures et avoirs <TabCount n={invoices.length} />
         </TabsTrigger>
         <TabsTrigger value="quittances" className="rounded-t-md rounded-b-none border border-b-0 data-[state=active]:bg-background data-[state=active]:shadow-none">
           Quittances <TabCount n={quittances.length} />
@@ -139,34 +146,66 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, appelLoyer, q
         )}
       </TabsContent>
 
-      {/* Appels de loyer */}
-      <TabsContent value="appels" className="mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
-        {appelLoyer.length === 0 ? (
-          <p className="p-6 text-sm text-muted-foreground">Aucun appel de loyer.</p>
+      {/* Factures et avoirs (A219) */}
+      <TabsContent value="factures" className="mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b">
+          <p className="text-sm text-muted-foreground">
+            Appels de loyer, régularisations, refacturations, dépôt de garantie et avoirs
+          </p>
+          <p className="text-sm font-semibold tabular-nums" data-testid="portal-invoices-total-due">
+            Reste dû : {formatCurrency(totalDue)}
+          </p>
+        </div>
+        {invoices.length === 0 ? (
+          <p className="p-6 text-sm text-muted-foreground">Aucune facture.</p>
         ) : (
           <div className="divide-y">
-            {appelLoyer.map((inv) => (
-              <div key={inv.id} className="flex items-center justify-between px-4 py-3">
-                <div>
-                  <p className="text-sm font-medium">{inv.invoiceNumber}</p>
-                  <p className="text-xs text-muted-foreground">
-                    Émise le {formatDate(new Date(inv.issueDate))}
-                    {inv.dueDate && <> — Échéance {formatDate(new Date(inv.dueDate))}</>}
-                  </p>
+            {invoices.map((inv) => {
+              const isCreditNote = inv.invoiceType === "AVOIR";
+              const label = inv.invoiceNumber ?? inv.typeLabel;
+              return (
+                <div key={inv.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="shrink-0">{inv.typeLabel}</Badge>
+                      <p className="text-sm font-medium">{inv.invoiceNumber}</p>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Émis le {formatDate(new Date(inv.issueDate))}
+                      {!isCreditNote && inv.dueDate && <> — Échéance {formatDate(new Date(inv.dueDate))}</>}
+                      {isCreditNote && inv.creditNoteForNumber && <> — Déduit de la facture {inv.creditNoteForNumber}</>}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 sm:justify-end">
+                    <div className="text-right">
+                      <p className="text-sm font-medium tabular-nums">{formatCurrency(inv.totalTTC)}</p>
+                      {inv.remainingDue > 0 && (
+                        <p className="text-xs font-medium text-danger tabular-nums">
+                          Reste dû {formatCurrency(inv.remainingDue)}
+                        </p>
+                      )}
+                    </div>
+                    {isCreditNote ? (
+                      <Badge variant={inv.status === "ANNULEE" ? "secondary" : "success"} className="shrink-0">
+                        {inv.status === "ANNULEE" ? "Annulé" : "Avoir"}
+                      </Badge>
+                    ) : (
+                      <PortalPaymentStatusBadge status={inv.status} />
+                    )}
+                    {inv.hasFile && (
+                      <a
+                        href={`/api/portal/invoices/${inv.id}/pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Télécharger ${label}`}
+                      >
+                        <Download className="h-4 w-4 text-primary hover:text-primary/80" />
+                      </a>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-medium tabular-nums">
-                    {formatCurrency(inv.totalTTC ?? inv.totalHT)}
-                  </span>
-                  <PortalPaymentStatusBadge status={inv.status} />
-                  {inv.fileUrl && (
-                    <a href={`/api/portal/invoices/${inv.id}/pdf`} target="_blank" rel="noopener noreferrer">
-                      <Download className="h-4 w-4 text-primary hover:text-primary/80" />
-                    </a>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </TabsContent>
