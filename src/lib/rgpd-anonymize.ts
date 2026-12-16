@@ -138,11 +138,24 @@ export type TenantAnonymizationResult = {
   contactsAnonymized: number;
   /** Fiches Contact conservées (utilisées ailleurs), détachées du locataire. */
   contactsKept: number;
+  /**
+   * Fiche laissée intacte : restaurée (ou réactivée) entre la sélection et le
+   * verrou (option `onlyIfStillArchived`, cron de conservation).
+   */
+  skipped?: "restored";
 };
 
 export type AnonymizeTenantOptions = {
   /** Demande RGPD à l'origine de l'effacement (suivi des fichiers restants). */
   gdprRequestId?: string | null;
+  /**
+   * Purge de conservation : état lu à la sélection. Sous le verrou de la ligne,
+   * la fiche est sautée si elle est redevenue active (`isActive = true`) ou si
+   * elle était archivée (`deletedAt`) et ne l'est plus — restauration
+   * concurrente (`restoreTenant`). Absent : l'effacement a lieu quel que soit
+   * l'état (demande RGPD).
+   */
+  onlyIfStillArchived?: { deletedAt: Date | null };
 };
 
 /**
@@ -231,7 +244,21 @@ export async function anonymizeTenant(
   const contactsToAnonymize = linkedContacts.filter((c) => !isContactUsedElsewhere(c)).map((c) => c.id);
   const contactsToKeep = linkedContacts.filter(isContactUsedElsewhere).map((c) => c.id);
 
-  await prisma.$transaction(async (tx) => {
+  const written = await prisma.$transaction(async (tx) => {
+    // Verrou de la ligne (FOR NO KEY UPDATE, incompatible avec le FOR UPDATE de
+    // `restoreTenant`) : une restauration en cours se termine avant cette
+    // relecture, une restauration lancée ensuite attend la fin de l'effacement
+    // puis le refuse (courriel anonymisé).
+    const locked = await tx.$queryRaw<Array<{ isActive: boolean; deletedAt: Date | null }>>`
+      SELECT "isActive", "deletedAt" FROM "Tenant"
+      WHERE "id" = ${tenant.id} AND "societyId" = ${societyId}
+      FOR NO KEY UPDATE`;
+    if (options.onlyIfStillArchived) {
+      const row = locked?.[0];
+      const wasArchived = options.onlyIfStillArchived.deletedAt !== null;
+      if (!row || row.isActive || (wasArchived && row.deletedAt === null)) return false;
+    }
+
     await tx.tenant.update({
       where: { id: tenant.id },
       data: {
@@ -335,7 +362,21 @@ export async function anonymizeTenant(
         gdprRequestId: options.gdprRequestId ?? null,
       }))
     );
+    return true;
   });
+
+  if (written === false) {
+    return {
+      tenantId: tenant.id,
+      alreadyAnonymized,
+      documentsDeleted: 0,
+      filesDeleted: 0,
+      filesPending: 0,
+      contactsAnonymized: 0,
+      contactsKept: 0,
+      skipped: "restored",
+    };
+  }
 
   const storage = await flushStorageDeletions(queuedPaths);
 

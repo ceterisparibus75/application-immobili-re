@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type React from "react";
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
-import { requireSocietyAccess } from "@/lib/permissions";
+import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,7 +56,9 @@ export default async function CandidatureDetailPage({
   const societyId = cookieStore.get("active-society-id")?.value;
   if (!societyId) redirect("/");
 
-  await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
+  const access = await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
+  // Restauration d'un locataire archivé : même niveau que l'action (GESTIONNAIRE).
+  const canEdit = Boolean(access?.role && hasMinRole(access.role, "GESTIONNAIRE"));
 
   const { id } = await params;
   const candidate = await prisma.candidate.findFirst({
@@ -278,6 +280,7 @@ export default async function CandidatureDetailPage({
                 convertedTenantMissing={convertedTenantMissing}
                 convertedTenantArchivedAt={convertedTenantArchivedAt ? formatDate(convertedTenantArchivedAt) : null}
                 restorableTenantId={restorableTenantId}
+                canEdit={canEdit}
               />
               <Button asChild variant="outline" className="w-full">
                 <Link href={leaseHref}>Créer un bail complet</Link>

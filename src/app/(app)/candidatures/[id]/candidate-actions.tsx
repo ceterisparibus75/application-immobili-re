@@ -23,6 +23,8 @@ type CandidateActionsProps = {
   convertedTenantArchivedAt?: string | null;
   /** Locataire archivé restaurable (présent, non anonymisé). */
   restorableTenantId?: string | null;
+  /** GESTIONNAIRE minimum (rôle lu par la page) : bouton « Restaurer le locataire ». */
+  canEdit?: boolean;
 };
 
 export function CandidateActions({
@@ -34,7 +36,9 @@ export function CandidateActions({
   convertedTenantMissing = false,
   convertedTenantArchivedAt = null,
   restorableTenantId = null,
+  canEdit = false,
 }: CandidateActionsProps) {
+  const canRestore = Boolean(restorableTenantId) && canEdit;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [contactOpen, setContactOpen] = useState(false);
@@ -77,9 +81,9 @@ export function CandidateActions({
             Le locataire créé depuis cette candidature a été archivé
             {convertedTenantArchivedAt ? ` le ${convertedTenantArchivedAt}` : ""} : sa fiche n&apos;est plus accessible.
             Aucun nouveau locataire ne sera créé depuis cette candidature.
-            {restorableTenantId ? " Vous pouvez le restaurer." : ""}
+            {canRestore ? " Vous pouvez le restaurer." : ""}
           </p>
-          {restorableTenantId && (
+          {canRestore && restorableTenantId && (
             <RestoreTenantButton societyId={societyId} tenantId={restorableTenantId} className="w-full gap-2" />
           )}
         </div>

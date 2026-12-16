@@ -53,6 +53,7 @@ describe("anonymizeTenant", () => {
     prismaMock.rgpdStorageDeletion.createMany.mockResolvedValue({ count: 0 } as never);
     prismaMock.rgpdStorageDeletion.deleteMany.mockResolvedValue({ count: 0 } as never);
     prismaMock.rgpdStorageDeletion.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isActive: false, deletedAt: new Date("2020-01-01T00:00:00Z") }] as never);
   });
 
   it("A251 — anonymise la fiche Contact principale liée au locataire (Contact.tenantId)", async () => {
@@ -238,6 +239,51 @@ describe("anonymizeTenant", () => {
     mockTenant({ email: "anonymise-t-1@deleted.local", billingEmail: null, secondaryContacts: [], mandataires: [] });
     const result = await anonymizeTenant("soc-1", "t-1");
     expect(result?.alreadyAnonymized).toBe(true);
+  });
+
+  it("relecture adverse — prend le verrou FOR NO KEY UPDATE de la ligne avant d'écrire", async () => {
+    mockTenant();
+    await anonymizeTenant("soc-1", "t-1");
+    const call = prismaMock.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    expect(call[0].join("?")).toMatch(/FROM "Tenant"[\s\S]*"societyId" = \?[\s\S]*FOR NO KEY UPDATE/);
+    expect(call.slice(1)).toEqual(["t-1", "soc-1"]);
+    const lockOrder = prismaMock.$queryRaw.mock.invocationCallOrder[0];
+    expect(lockOrder).toBeLessThan(prismaMock.tenant.update.mock.invocationCallOrder[0]);
+  });
+
+  it("relecture adverse — purge de conservation : fiche restaurée entre la sélection et le verrou → sautée, rien d'écrit", async () => {
+    mockTenant();
+    remove.mockClear();
+    // Restauration concurrente : isActive = true, deletedAt remis à nul.
+    prismaMock.$queryRaw.mockResolvedValue([{ isActive: true, deletedAt: null }] as never);
+
+    const result = await anonymizeTenant("soc-1", "t-1", [], {
+      onlyIfStillArchived: { deletedAt: new Date("2020-01-01T00:00:00Z") },
+    });
+
+    expect(result?.skipped).toBe("restored");
+    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+    expect(prismaMock.rgpdStorageDeletion.createMany).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("relecture adverse — purge de conservation : deletedAt remis à nul seul suffit à sauter la fiche", async () => {
+    mockTenant();
+    prismaMock.$queryRaw.mockResolvedValue([{ isActive: false, deletedAt: null }] as never);
+    const result = await anonymizeTenant("soc-1", "t-1", [], {
+      onlyIfStillArchived: { deletedAt: new Date("2020-01-01T00:00:00Z") },
+    });
+    expect(result?.skipped).toBe("restored");
+    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+  });
+
+  it("relecture adverse — purge de conservation : fiche toujours archivée → anonymisée", async () => {
+    mockTenant();
+    const result = await anonymizeTenant("soc-1", "t-1", [], {
+      onlyIfStillArchived: { deletedAt: new Date("2020-01-01T00:00:00Z") },
+    });
+    expect(result?.skipped).toBeUndefined();
+    expect(prismaMock.tenant.update).toHaveBeenCalled();
   });
 
   it("ne fait rien pour un locataire d'une autre société", async () => {

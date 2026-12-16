@@ -25,8 +25,19 @@ function archivedName(tenant: ArchivedTenantSummary): string {
   return name || tenant.displayName || tenant.companyName || "Locataire";
 }
 
-/** Fiche d'un locataire archivé : état, motif et bouton « Restaurer le locataire ». */
-export function ArchivedTenantView({ societyId, tenant }: { societyId: string; tenant: ArchivedTenantSummary }) {
+/**
+ * Fiche d'un locataire archivé : état, motif et bouton « Restaurer le locataire »
+ * (GESTIONNAIRE minimum, comme l'action : `canEdit` calculé par la page).
+ */
+export function ArchivedTenantView({
+  societyId,
+  tenant,
+  canEdit,
+}: {
+  societyId: string;
+  tenant: ArchivedTenantSummary;
+  canEdit: boolean;
+}) {
   const archivedOn = tenant.deletedAt ? new Date(tenant.deletedAt).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : null;
   return (
     <div className="space-y-6 max-w-3xl">
@@ -55,13 +66,17 @@ export function ArchivedTenantView({ societyId, tenant }: { societyId: string; t
             <p className="text-muted-foreground">
               Ses données ont été anonymisées au titre du RGPD : il ne peut pas être restauré.
             </p>
-          ) : (
+          ) : canEdit ? (
             <>
               <p className="text-muted-foreground">
                 La restauration le remet dans les listes. L&apos;accès au portail n&apos;est pas rouvert : invitez-le de nouveau depuis sa fiche si besoin.
               </p>
               <RestoreTenantButton societyId={societyId} tenantId={tenant.id} />
             </>
+          ) : (
+            <p className="text-muted-foreground">
+              Seul un gestionnaire de la société peut le restaurer.
+            </p>
           )}
         </CardContent>
       </Card>

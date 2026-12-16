@@ -14,7 +14,7 @@ const TENANT_ID = "tenant-1";
 const ARCHIVED_AT = new Date("2026-12-10T10:00:00Z");
 
 function lockedRow(overrides: Record<string, unknown> = {}) {
-  return [{ id: TENANT_ID, email: "camille@example.invalid", displayName: null, deletedAt: ARCHIVED_AT, ...overrides }];
+  return [{ id: TENANT_ID, email: "camille@example.invalid", billingEmail: null, displayName: null, deletedAt: ARCHIVED_AT, ...overrides }];
 }
 
 function rawSql(): string {
@@ -28,6 +28,7 @@ describe("restoreTenant", () => {
     prismaMock.$queryRaw.mockResolvedValue(lockedRow() as never);
     prismaMock.gdprRequest.findFirst.mockResolvedValue(null as never);
     prismaMock.tenant.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.tenant.count.mockResolvedValue(0 as never);
   });
 
   it("restaure un locataire archivé sous verrou, sans rouvrir le portail, avec journal d'audit", async () => {
@@ -102,13 +103,53 @@ describe("restoreTenant", () => {
         societyId: SOCIETY_ID,
         requestType: "deletion",
         status: { in: ["pending", "processing", "interrupted", "files_pending", "completed"] },
-        requesterEmail: { equals: "camille@example.invalid", mode: "insensitive" },
+        OR: [{ requesterEmail: { equals: "camille@example.invalid", mode: "insensitive" } }],
       },
       select: { id: true },
     });
     expect(r.success).toBe(false);
     expect(r.error).toMatch(/demande d'effacement RGPD/);
     expect(prismaMock.tenant.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("relecture adverse — la demande d'effacement est aussi rapprochée par le courriel de facturation", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.$queryRaw.mockResolvedValue(lockedRow({ billingEmail: " Compta@Exemple.invalid " }) as never);
+    prismaMock.gdprRequest.findFirst.mockResolvedValue({ id: "gdpr-2" } as never);
+
+    const r = await restoreTenant(SOCIETY_ID, TENANT_ID);
+
+    expect(prismaMock.gdprRequest.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: [
+          { requesterEmail: { equals: "camille@example.invalid", mode: "insensitive" } },
+          { requesterEmail: { equals: "compta@exemple.invalid", mode: "insensitive" } },
+        ],
+      }),
+    }));
+    expect(r.success).toBe(false);
+    expect(prismaMock.tenant.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("relecture adverse — un locataire actif au même courriel : restauration faite, avertissement renvoyé", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.tenant.count.mockResolvedValue(1 as never);
+
+    const r = await restoreTenant(SOCIETY_ID, TENANT_ID);
+
+    expect(r).toEqual({
+      success: true,
+      data: { tenantId: TENANT_ID, warning: "Un locataire actif a déjà ce courriel : vérifiez qu'il ne s'agit pas d'un doublon." },
+    });
+    expect(prismaMock.tenant.count).toHaveBeenCalledWith({
+      where: {
+        societyId: SOCIETY_ID,
+        id: { not: TENANT_ID },
+        deletedAt: null,
+        email: { equals: "camille@example.invalid", mode: "insensitive" },
+      },
+    });
+    expect(prismaMock.tenant.updateMany).toHaveBeenCalled();
   });
 
   it("concurrence : la mise à jour conditionnelle ne trouve plus la ligne → refus, pas d'audit", async () => {
