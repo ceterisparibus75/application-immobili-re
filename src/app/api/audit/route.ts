@@ -1,5 +1,5 @@
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { getAuditLogs } from "@/lib/audit";
+import { getAuditLogs, TECHNICAL_AUDIT_ENTITIES } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 import type { AuditAction } from "@/generated/prisma/client";
@@ -45,7 +45,8 @@ export async function GET(req: NextRequest) {
     // Also return distinct values for filter dropdowns
     const [entities, users] = await Promise.all([
       prisma.auditLog.findMany({
-        where: { societyId },
+        // Registres techniques (curseur de synchronisation, résumé quotidien) jamais proposés.
+        where: { societyId, entity: { notIn: [...TECHNICAL_AUDIT_ENTITIES] } },
         select: { entity: true },
         distinct: ["entity"],
         orderBy: { entity: "asc" },
