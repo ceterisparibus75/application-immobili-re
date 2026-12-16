@@ -33,7 +33,7 @@ export default function DashboardPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Trésorerie / Rendement</p>
-            <p>Selon le contexte : solde de trésorerie disponible ou rendement brut annualisé. Une alerte apparaît si des baux expirent prochainement.</p>
+            <p>Selon le contexte : solde de trésorerie disponible ou rendement brut annualisé. Le rendement brut rapporte les revenus facturés des 12 derniers mois à la valeur des immeubles. Si un immeuble n&apos;a aucune valeur (ni évaluation, ni valeur de marché, ni prix d&apos;achat), le calcul ne porte que sur les immeubles valorisés, revenus compris, et la carte l&apos;indique : « sur 1 immeuble sur 2 ». Sans aucun immeuble valorisé, la carte affiche la trésorerie. Une alerte apparaît si des baux expirent prochainement.</p>
           </div>
         </div>
       </HelpSection>
@@ -187,7 +187,7 @@ export default function DashboardPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Que signifie le taux d'occupation ?</p>
-            <p>C'est le pourcentage de lots occupés par un bail actif (bail en cours, renouvelé, en contentieux, ou résilié dont le locataire n'est pas encore sorti ; lots secondaires d'un bail compris). 100% signifie que tous les lots sont loués. En dessous de 80%, une alerte orange apparaît pour signaler un taux de vacance élevé.</p>
+            <p>C'est le pourcentage de lots occupés par un bail actif (bail en cours, renouvelé, en contentieux, ou résilié dont le locataire n'est pas encore sorti ; lots secondaires d'un bail compris). Un bail signé qui n'a pas encore commencé ne compte pas : le lot reste vacant jusqu'à la date de début, et son loyer n'entre pas dans les loyers mensuels HT. Un lot marqué « Occupé » sans aucun bail enregistré est compté occupé. 100% signifie que tous les lots sont loués. En dessous de 80%, une alerte orange apparaît pour signaler un taux de vacance élevé.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment interpréter l'indicateur de concentration des risques ?</p>

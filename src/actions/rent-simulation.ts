@@ -5,7 +5,7 @@ import { ForbiddenError } from "@/lib/permissions";
 import type { ActionResult } from "@/actions/society";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
-import { getIndicesForType, loadLeaseRevisionProposal } from "@/lib/rent-revision-loader";
+import { computeProposalForLeaseRecord, getIndicesForType, loadLeaseRevisionProposal } from "@/lib/rent-revision-loader";
 import { isLeaseRevisable, parseIndexQuarter, resolveCapTerritory } from "@/lib/rent-revision-proposal";
 import {
   averageAnnualIndexVariation,
@@ -30,6 +30,11 @@ export type LeaseRentSimulation = {
   defaultVariationPct: number;
   defaultVariationSource: "INDEX_AVERAGE" | "FIXED_RATE" | "FALLBACK";
   frozen: boolean;
+  /**
+   * Proposition de révision en attente périmée (motif RENT_CHANGED : le loyer a changé
+   * depuis) : exclue du loyer de départ et du calendrier, à recalculer (A350).
+   */
+  staleProposal: boolean;
   result: RentSimulationResult;
 };
 
@@ -55,11 +60,25 @@ export async function getLeaseRentSimulation(
     const now = new Date();
     const loaded = await loadLeaseRevisionProposal(prisma, societyId, parsed.data.leaseId, { now });
     if (!loaded) return { success: false, error: "Bail introuvable" };
-    const { lease, proposal } = loaded;
+    const { lease } = loaded;
+    let { proposal } = loaded;
     if (!lease.indexType) return { success: false, error: "Ce bail n'a pas de clause d'indexation" };
     // Bail inactif (motif LEASE_INACTIVE du moteur) : ni simulation ni projection (A196).
     if (proposal.blockReason?.code === "LEASE_INACTIVE" || !isLeaseRevisable(lease.status)) {
       return { success: false, error: LEASE_INACTIVE_SIMULATION_MESSAGE };
+    }
+
+    // Proposition périmée (A350) : le moteur la déclare RENT_CHANGED (elle part d'un loyer qui
+    // n'est plus en vigueur). Elle n'alimente ni le loyer de départ ni le calendrier : la
+    // simulation repart du loyer actuel, comme si la proposition n'existait pas, et l'écran
+    // demande de la recalculer.
+    const staleProposal = proposal.blockReason?.code === "RENT_CHANGED";
+    if (staleProposal) {
+      proposal = await computeProposalForLeaseRecord(
+        prisma,
+        { ...lease, rentRevisions: (lease.rentRevisions ?? []).filter((r) => r.status !== "PROPOSEE") },
+        { now },
+      );
     }
 
     const baseQuarter = parseIndexQuarter(lease.baseIndexQuarter)?.quarter ?? null;
@@ -118,6 +137,7 @@ export async function getLeaseRentSimulation(
         defaultVariationPct,
         defaultVariationSource,
         frozen,
+        staleProposal,
         result,
       },
     };

@@ -2,6 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { ownerBornAmount, type ChargeNature } from "@/lib/charge-allocation";
 import { loanOutstandingAt } from "@/lib/loan-outstanding";
+import { startOfNextAccountingDay } from "@/lib/accounting-dates";
+import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyAt, occupancyLeaseSelect, type OccupancyLease } from "@/lib/reports/lease-scope";
 import type { ValuationInput, RentValuationInput } from "./types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,14 +18,26 @@ export async function collectBuildingData(
   today: Date = new Date()
 ): Promise<ValuationInput> {
   const twoYearsAgo = new Date(today.getTime() - 2 * 365 * DAY_MS);
+  // Date de référence (A349, A351) : baux qui occupent leur lot à cette date (règle des
+  // rapports, src/lib/reports/lease-scope.ts) et charges bornées à la fin de ce jour (Europe/Paris).
+  const occupyingWhere = getOccupyingLeaseWhere(today);
+  const referenceDayEnd = startOfNextAccountingDay(today);
   const building = await prisma.building.findFirstOrThrow({
     where: { id: buildingId, societyId },
     include: {
       lots: {
         include: {
+          // Baux qui occupent le lot à la date de référence : un bail qui n'a pas commencé
+          // n'apporte ni occupation ni loyer (il figure à part dans « baux à venir »).
           leases: {
-            where: { status: "EN_COURS" },
+            where: {
+              OR: [
+                occupyingWhere,
+                { deletedAt: null, status: { in: ["EN_COURS", "RENOUVELE"] }, startDate: { gt: today } },
+              ],
+            },
             include: {
+              leaseLots: occupancyLeaseSelect.leaseLots,
               // Loyer en vigueur (A56) : une révision validée à effet futur ne compte pas encore
               rentRevisions: rentRevisionsInForceSelect,
               amendments: rentAmendmentsInForceSelect, // avenants de loyer (A199)
@@ -37,11 +51,16 @@ export async function collectBuildingData(
               },
             },
           },
+          // Lots secondaires (LeaseLot) : un bail en cours occupe aussi ses lots secondaires.
+          leaseLots: { where: { lease: occupyingWhere }, select: { lease: { select: occupancyLeaseSelect } } },
+          _count: { select: { leases: { where: { deletedAt: null } }, leaseLots: { where: { lease: { deletedAt: null } } } } },
         },
       },
       charges: {
         where: {
-          date: { gte: new Date(today.getTime() - 365 * DAY_MS) },
+          // Douze mois écoulés jusqu'à la fin du jour de référence (A351) : une charge
+          // datée après la date de référence n'est pas une charge constatée.
+          date: { gte: new Date(today.getTime() - 365 * DAY_MS), lt: referenceDayEnd },
         },
         include: {
           category: { select: { nature: true, recoverableRate: true } },
@@ -100,25 +119,52 @@ export async function collectBuildingData(
     },
   });
 
-  // Calcul des lots occupés vs vacants
-  const occupiedLots = building.lots.filter((lot) => lot.status === "OCCUPE");
-  const vacantLots = building.lots.filter((lot) => lot.status === "VACANT");
+  // Occupation à la date de référence (A349) : règle unique des rapports. Un lot est occupé
+  // par un bail en cours à cette date ; un bail qui n'a pas commencé n'occupe rien, même si sa
+  // création a déjà passé le lot à OCCUPE. Lot sans aucun bail : le statut saisi fait foi.
+  const leasesInForce = building.lots.flatMap((lot) =>
+    lot.leases.filter((lease) => isLeaseOccupyingAt(lease, today)).map((lease) => ({ lot, lease })),
+  );
+  const upcoming = building.lots.flatMap((lot) =>
+    lot.leases
+      .filter((lease) => !lease.deletedAt && new Date(lease.startDate).getTime() > today.getTime())
+      .map((lease) => ({ lot, lease })),
+  );
+  const occupancyCandidates = new Map<string, OccupancyLease>();
+  for (const { lease } of leasesInForce) {
+    // Avenants de lot non chargés ici : la version complète (lots secondaires) prime ci-dessous.
+    occupancyCandidates.set(lease.id, { ...lease, amendments: [] });
+  }
+  for (const lot of building.lots) {
+    for (const link of lot.leaseLots ?? []) occupancyCandidates.set(link.lease.id, link.lease);
+  }
+  const occupancyByLot = lotOccupancyAt([...occupancyCandidates.values()], today);
+  const hasLinkedLease = (lot: (typeof building.lots)[number]) =>
+    lot.leases.length > 0 ||
+    (lot.leaseLots?.length ?? 0) > 0 ||
+    (lot._count?.leases ?? 0) + (lot._count?.leaseLots ?? 0) > 0;
+  const isOccupied = (lot: (typeof building.lots)[number]) =>
+    occupancyByLot.has(lot.id) || (lot.status === "OCCUPE" && !hasLinkedLease(lot));
+  const occupiedLots = building.lots.filter(isOccupied);
+  const vacantLots = building.lots.filter((lot) => !isOccupied(lot) && lot.status !== "EN_TRAVAUX" && lot.status !== "RESERVE");
   const totalArea = building.lots.reduce((sum, lot) => sum + lot.area, 0);
   const occupiedArea = occupiedLots.reduce((sum, lot) => sum + lot.area, 0);
 
-  // Baux en cours
-  const activeLeases = building.lots.flatMap((lot) =>
-    lot.leases.map((lease) => ({
-      tenant: getTenantName(lease.tenant),
-      unitDescription: `Lot ${lot.number} — ${lot.lotType}`,
-      area: lot.area,
-      annualRent: rentInForce(lease, today) * getAnnualMultiplier(lease.paymentFrequency),
-      startDate: lease.startDate.toISOString().split("T")[0],
-      endDate: lease.endDate?.toISOString().split("T")[0],
-      leaseType: lease.leaseType,
-      indexationType: lease.indexType ?? undefined,
-    }))
-  );
+  const describeLease = ({ lot, lease }: (typeof leasesInForce)[number]) => ({
+    tenant: getTenantName(lease.tenant),
+    unitDescription: `Lot ${lot.number} — ${lot.lotType}`,
+    area: lot.area,
+    annualRent: rentInForce(lease, today) * getAnnualMultiplier(lease.paymentFrequency),
+    startDate: lease.startDate.toISOString().split("T")[0],
+    endDate: lease.endDate?.toISOString().split("T")[0],
+    leaseType: lease.leaseType,
+    indexationType: lease.indexType ?? undefined,
+  });
+
+  // Baux en cours à la date de référence
+  const activeLeases = leasesInForce.map(describeLease);
+  // Engagements futurs, présentés à part : jamais dans l'occupation ni le loyer en cours
+  const upcomingLeases = upcoming.map(describeLease);
 
   const totalAnnualRent = activeLeases.reduce((sum, l) => sum + l.annualRent, 0);
 
@@ -206,6 +252,7 @@ export async function collectBuildingData(
       totalAnnualRent,
       totalAnnualCharges: annualCharges,
       leases: activeLeases,
+      upcomingLeases: upcomingLeases.length > 0 ? upcomingLeases : undefined,
       vacantUnits: vacantLots.map((lot) => ({
         description: `Lot ${lot.number} — ${lot.lotType}`,
         area: lot.area,

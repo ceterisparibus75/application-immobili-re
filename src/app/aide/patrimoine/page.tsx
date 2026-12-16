@@ -206,7 +206,7 @@ export default function PatrimoinePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Qu'est-ce que l'évaluation IA d'un immeuble ?</p>
-            <p>Il s'agit d'une estimation automatique de la valeur de votre immeuble, basée sur l'adresse, la surface, le type de bien, le taux d'occupation et les données de marché (transactions récentes DVF). Accessible depuis la fiche immeuble via le bouton <strong>Évaluation IA</strong>.</p>
+            <p>Il s'agit d'une estimation automatique de la valeur de votre immeuble, basée sur l'adresse, la surface, le type de bien, le taux d'occupation et les données de marché (transactions récentes DVF). L&apos;occupation, les loyers et les charges transmis sont ceux du jour de l&apos;évaluation : un bail qui n&apos;a pas encore commencé est signalé à part (engagement futur), sans compter dans l&apos;occupation ni dans les loyers, et une charge datée après ce jour n&apos;est pas retenue. Accessible depuis la fiche immeuble via le bouton <strong>Évaluation IA</strong>.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment ajouter des photos à un état des lieux ?</p>

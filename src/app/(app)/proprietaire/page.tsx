@@ -2,6 +2,7 @@ import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { getOwnerAnalytics, getClaimableSocieties, getConsolidatedBuildings, getConsolidatedLeases, getConsolidatedLoans } from "@/actions/owner";
 import { getConsolidatedAnalyticsData } from "@/actions/analytics";
+import { valuationScopeLabel } from "@/lib/building-market-value";
 import { getProprietaires, getProprietaire } from "@/actions/proprietaire";
 import { ensureOwnerProprietaire } from "@/lib/proprietaire-migration";
 import { getSocieties } from "@/actions/society";
@@ -185,6 +186,9 @@ export default async function ProprietaireDashboardPage({
           <p className="text-2xl font-semibold tabular-nums text-[var(--color-brand-deep)]">
             {data.kpis.grossYield !== null ? `${data.kpis.grossYield.toFixed(1).replace(".", ",")} %` : fmt(data.kpis.availableCash)}
           </p>
+          {data.kpis.grossYield !== null && valuationScopeLabel(data.kpis.valuationCoverage) && (
+            <p className="text-xs text-muted-foreground">{valuationScopeLabel(data.kpis.valuationCoverage)}</p>
+          )}
           {data.kpis.expiringLeaseCount > 0 ? (
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-warning bg-warning-soft px-1.5 py-0.5 rounded-full mt-1.5">
               <Calendar className="h-3 w-3" />
@@ -506,13 +510,17 @@ export default async function ProprietaireDashboardPage({
                 </div>
                 {data.kpis.patrimonyValue > 0 && (
                   <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
-                    <span className="text-sm text-[var(--color-brand-deep)]">Valeur patrimoine</span>
+                    <span className="text-sm text-[var(--color-brand-deep)]">
+                      Valeur patrimoine{valuationScopeLabel(data.kpis.valuationCoverage) ? ` (${valuationScopeLabel(data.kpis.valuationCoverage)})` : ""}
+                    </span>
                     <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{fmt(data.kpis.patrimonyValue)}</span>
                   </div>
                 )}
                 {data.kpis.grossYield !== null && (
                   <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50">
-                    <span className="text-sm text-[var(--color-brand-deep)]">Rendement brut</span>
+                    <span className="text-sm text-[var(--color-brand-deep)]">
+                      Rendement brut{valuationScopeLabel(data.kpis.valuationCoverage) ? ` (${valuationScopeLabel(data.kpis.valuationCoverage)})` : ""}
+                    </span>
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold tabular-nums text-[var(--color-brand-deep)]">{data.kpis.grossYield.toFixed(1).replace(".", ",")} %</span>
                       <span className={`inline-flex text-xs font-semibold px-1.5 py-0.5 rounded-full ${data.kpis.grossYield >= 5 ? "bg-success-soft text-success" : data.kpis.grossYield >= 3 ? "bg-warning-soft text-warning" : "bg-danger-soft text-danger"}`}>

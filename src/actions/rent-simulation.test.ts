@@ -5,6 +5,7 @@ import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 const loaderMocks = vi.hoisted(() => ({
   loadLeaseRevisionProposal: vi.fn(),
   getIndicesForType: vi.fn(),
+  computeProposalForLeaseRecord: vi.fn(),
 }));
 vi.mock("@/lib/rent-revision-loader", () => loaderMocks);
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   loaderMocks.loadLeaseRevisionProposal.mockReset();
   loaderMocks.getIndicesForType.mockReset();
   loaderMocks.getIndicesForType.mockResolvedValue(ILC_T2);
+  loaderMocks.computeProposalForLeaseRecord.mockReset();
 });
 
 afterEach(() => {
@@ -219,6 +221,39 @@ describe("getLeaseRentSimulation", () => {
     expect(r.success).toBe(false);
     expect(r.error).toBe("Bail inactif : aucune simulation d'indexation.");
     expect(r.data).toBeUndefined();
+  });
+
+  it("A350 — proposition périmée (RENT_CHANGED) : ni loyer de départ ni calendrier, recalcul sans elle et signalée", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    const stale = { id: "R", status: "PROPOSEE", previousRentHT: 1800, newRentHT: 1850, scheduledDate: d(2026, 4, 1), effectiveDate: d(2026, 4, 1) };
+    const validated = { id: "V", status: "VALIDEE", previousRentHT: 1700, newRentHT: 1800, scheduledDate: d(2025, 4, 1), effectiveDate: d(2025, 4, 1) };
+    loaderMocks.loadLeaseRevisionProposal.mockResolvedValueOnce({
+      lease: lease({ rentRevisions: [stale, validated] }),
+      proposal: proposal({ pendingRevision: { newRentHT: 1850 }, blockReason: { code: "RENT_CHANGED", message: "" }, nextScheduledDate: d(2027, 4, 1) }),
+    });
+    // Proposition recalculée sans la proposition périmée : l'échéance 2026 redevient due.
+    loaderMocks.computeProposalForLeaseRecord.mockResolvedValueOnce(
+      proposal({ isDue: true, scheduledDate: d(2026, 4, 1), nextScheduledDate: d(2026, 4, 1), coveredScheduleCount: 1 }),
+    );
+    const r = await getLeaseRentSimulation(SOCIETY_ID, { leaseId: LEASE_ID, years: 1 });
+    expect(r.success).toBe(true);
+    expect(r.data?.staleProposal).toBe(true);
+    expect(r.data?.startRentHT).toBe(2000); // loyer en vigueur, et non 1 850 € de la proposition périmée
+    expect(r.data?.result.steps[0].date).toEqual(d(2026, 4, 1));
+    const [, recomputed] = loaderMocks.computeProposalForLeaseRecord.mock.calls[0]!;
+    expect(recomputed.rentRevisions).toEqual([validated]);
+  });
+
+  it("A350 — proposition en attente à jour (PENDING_EXISTS) : reprise, non signalée", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    loaderMocks.loadLeaseRevisionProposal.mockResolvedValueOnce({
+      lease: lease(),
+      proposal: proposal({ pendingRevision: { newRentHT: 2080 }, blockReason: { code: "PENDING_EXISTS", message: "" } }),
+    });
+    const r = await getLeaseRentSimulation(SOCIETY_ID, { leaseId: LEASE_ID });
+    expect(r.data?.startRentHT).toBe(2080);
+    expect(r.data?.staleProposal).toBe(false);
+    expect(loaderMocks.computeProposalForLeaseRecord).not.toHaveBeenCalled();
   });
 
   it("gel DPE : loyer figé sur toute la simulation", async () => {

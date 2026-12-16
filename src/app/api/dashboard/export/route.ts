@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { getAnalyticsData } from "@/actions/analytics";
+import { valuationScopeLabel } from "@/lib/building-market-value";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { formatCurrency } from "@/lib/utils";
 
@@ -172,7 +173,9 @@ async function generateDashboardPdf(
     y = kpiRow(p, y, `Dépôts de garantie non versés (${kpis.unpaidDepositCount})`, pdfCur(kpis.unpaidDepositAmount));
   }
   if (kpis.grossYield !== null) {
-    y = kpiRow(p, y, "Rendement brut", `${kpis.grossYield.toFixed(1)}%`);
+    // Périmètre couvert quand la valorisation est incomplète (A348).
+    const scope = valuationScopeLabel(kpis.valuationCoverage);
+    y = kpiRow(p, y, scope ? `Rendement brut (${scope})` : "Rendement brut", `${kpis.grossYield.toFixed(1)}%`);
   }
   y = kpiRow(p, y, "Trésorerie disponible", pdfCur(kpis.availableCash), kpis.availableCash < 0 ? RED : BLACK);
 
@@ -185,7 +188,8 @@ async function generateDashboardPdf(
   y = kpiRow(p, y, "Lots occupes", `${kpis.occupiedLots}`);
   y = kpiRow(p, y, "Lots vacants", `${kpis.vacantLots}`, kpis.vacantLots > 0 ? RED : BLACK);
   if (kpis.patrimonyValue > 0) {
-    y = kpiRow(p, y, "Valeur patrimoine", pdfCur(kpis.patrimonyValue));
+    const patrimonyScope = valuationScopeLabel(kpis.valuationCoverage);
+    y = kpiRow(p, y, patrimonyScope ? `Valeur patrimoine (${patrimonyScope})` : "Valeur patrimoine", pdfCur(kpis.patrimonyValue));
   }
 
   y -= 10;

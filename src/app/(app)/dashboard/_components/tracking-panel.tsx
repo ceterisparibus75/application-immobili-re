@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { valuationScopeLabel, type ValuationCoverage } from "@/lib/building-market-value";
 import {
   ChevronDown,
   FileText,
@@ -118,6 +119,12 @@ function Section({
   );
 }
 
+/** Libellé suivi du périmètre couvert quand la valorisation est incomplète (A348). */
+function withScope(label: string, coverage: ValuationCoverage | undefined): string {
+  const scope = valuationScopeLabel(coverage);
+  return scope ? `${label} (${scope})` : label;
+}
+
 export type TrackingKpis = {
   totalBuildings: number;
   occupiedLots: number;
@@ -125,6 +132,8 @@ export type TrackingKpis = {
   occupancyRate: number;
   patrimonyValue: number;
   grossYield: number | null;
+  /** Périmètre de la valorisation (A348) : immeubles valorisés sur le total. */
+  valuationCoverage?: ValuationCoverage;
   totalTenants: number;
   activeLeaseCount: number;
   expiringLeaseCount: number;
@@ -206,11 +215,11 @@ export function TrackingPanel({ kpis }: { kpis: TrackingKpis }) {
             }
           />
           {kpis.patrimonyValue > 0 && (
-            <Row label="Valeur patrimoine" value={fmt(kpis.patrimonyValue)} />
+            <Row label={withScope("Valeur patrimoine", kpis.valuationCoverage)} value={fmt(kpis.patrimonyValue)} />
           )}
           {kpis.grossYield !== null && (
             <Row
-              label="Rendement brut"
+              label={withScope("Rendement brut", kpis.valuationCoverage)}
               value={`${kpis.grossYield.toFixed(1)}%`}
               badge={
                 <Badge
