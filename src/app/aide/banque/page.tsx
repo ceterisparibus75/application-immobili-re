@@ -36,6 +36,9 @@ export default function BanquePage() {
         <InfoBox type="info">
           La synchronisation automatique s'exécute chaque jour à 6h du matin. Vous pouvez aussi déclencher une synchronisation manuelle à tout moment. Trois fournisseurs sont supportés : Powens, GoCardless et Qonto.
         </InfoBox>
+        <p>
+          Le solde affiché est celui communiqué par votre banque. Si la banque ne le transmet pas lors d'une synchronisation, seules les opérations nouvellement importées modifient le solde : une opération déjà présente n'est jamais comptée deux fois, et une synchronisation interrompue puis relancée retrouve le bon solde. Tous les mouvements de la période sont récupérés, quel que soit leur nombre ; si la banque en renvoie exceptionnellement trop pour un seul passage, le compte affiche « Synchronisation incomplète » et la suite est reprise à la synchronisation suivante. Si vous avez relié plusieurs banques, chaque compte est rattaché à sa propre connexion : une banque qui demande une nouvelle authentification n'interrompt pas la synchronisation des autres.
+        </p>
       </HelpSection>
 
       <HelpSection id="transactions" title="Transactions bancaires">
