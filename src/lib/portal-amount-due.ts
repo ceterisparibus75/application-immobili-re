@@ -56,3 +56,30 @@ export function portalAmountDue<T extends PortalUnpaidRow>(invoices: readonly T[
     nextDueDate: due[0]?.invoice.dueDate ?? null,
   };
 }
+
+/**
+ * Facture échue pour le locataire (18/12/2026) : reste dû (règle du montant dû,
+ * `portalInvoiceRemainingDue`) ET échéance strictement dépassée — même critère que
+ * `isInvoiceOverdue` côté gestion. Le statut EN_RETARD n'est qu'une étiquette posée
+ * par la tâche du lundi : il ne décide jamais du retard.
+ */
+export function isPortalInvoiceOverdue(
+  invoice: { dueDate: Date | string | null | undefined; remainingDue: number },
+  now: Date = new Date(),
+): boolean {
+  if (!invoice.dueDate || !(invoice.remainingDue > 0)) return false;
+  return new Date(invoice.dueDate).getTime() < now.getTime();
+}
+
+/**
+ * Statut affiché au locataire (badge « Factures et avoirs », historique des
+ * paiements) : « En retard » (`EN_RETARD`) dès l'échéance passée s'il reste dû,
+ * quel que soit le statut enregistré (ENVOYEE, VALIDEE… affichaient « En attente ») ;
+ * sinon le statut enregistré.
+ */
+export function portalDisplayedInvoiceStatus<S extends string>(
+  invoice: { status: S; dueDate: Date | string | null | undefined; remainingDue: number },
+  now: Date = new Date(),
+): S | "EN_RETARD" {
+  return isPortalInvoiceOverdue(invoice, now) ? "EN_RETARD" : invoice.status;
+}

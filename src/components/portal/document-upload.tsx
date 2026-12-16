@@ -4,6 +4,7 @@ import { useState, useRef, useCallback } from "react";
 import { Upload, FileText, X, CheckCircle2, Loader2, Sparkles, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { formatFileSize } from "@/lib/file-size";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -225,7 +226,7 @@ export function DocumentUpload({
             <div className="text-left">
               <p className="text-sm font-medium truncate max-w-[200px]">{file.name}</p>
               <p className="text-xs text-muted-foreground">
-                {(file.size / 1024 / 1024).toFixed(1)} Mo
+                {formatFileSize(file.size)}
               </p>
             </div>
             <button

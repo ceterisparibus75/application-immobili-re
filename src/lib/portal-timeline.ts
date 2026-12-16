@@ -1,7 +1,7 @@
 import { TICKET_STATUS_LABELS, TICKET_STATUS_TONES } from "@/lib/labels/ticket-status";
 import { invoiceCreditedAmount, invoiceExpectedAmount } from "@/lib/invoice-outstanding";
 import { UNPAID_EPSILON } from "@/lib/invoice-unpaid";
-import { portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
+import { isPortalInvoiceOverdue, portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
 import { PORTAL_INVOICE_TYPE_LABELS } from "@/lib/portal-invoices";
 import type { StatusTone } from "@/lib/labels/status-tone";
 
@@ -94,7 +94,7 @@ function documentEvent(inv: TimelineInvoice, now: Date): PortalTimelineEvent {
       ? { ...base, type: "invoice", title, tone: "success", statusLabel: "Réglée" }
       : { ...base, type: "invoice", title, tone: "info", statusLabel: "Émise" };
   }
-  const overdue = inv.dueDate != null && inv.dueDate.getTime() < now.getTime();
+  const overdue = isPortalInvoiceOverdue({ dueDate: inv.dueDate, remainingDue: remaining }, now);
   return {
     ...base,
     type: "invoice",

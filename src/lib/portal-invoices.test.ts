@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { portalAmountDue } from "./portal-amount-due";
+import { isPortalInvoiceOverdue, portalAmountDue, portalDisplayedInvoiceStatus } from "./portal-amount-due";
 import {
   buildPortalInvoiceRows,
   portalInvoiceRowsTotalDue,
@@ -94,5 +94,42 @@ describe("portail — factures et avoirs (A219)", () => {
       status: { not: "BROUILLON" },
     });
     expect(() => portalVisibleInvoiceWhere("", ["t1"])).toThrow();
+  });
+});
+
+describe("portail — statut affiché « En retard » dès l'échéance passée (18/12/2026)", () => {
+  const now = new Date("2026-11-10T09:00:00Z");
+
+  it("facture envoyée, échue et non payée : « En retard » (EN_RETARD), plus « En attente »", () => {
+    const rows = buildPortalInvoiceRows(
+      [
+        doc({ id: "echue", status: "ENVOYEE", dueDate: new Date("2026-11-05") }),
+        doc({ id: "a-venir", status: "ENVOYEE", dueDate: new Date("2026-11-20") }),
+        doc({ id: "validee-echue", status: "VALIDEE", dueDate: new Date("2026-11-09") }),
+        doc({ id: "partielle-echue", status: "PARTIELLEMENT_PAYE", payments: [{ amount: 400 }] }),
+        doc({ id: "soldee", status: "ENVOYEE", payments: [{ amount: 1000 }] }),
+        doc({ id: "litige", status: "LITIGIEUX" }),
+        doc({ id: "annulee", status: "ANNULEE" }),
+      ],
+      [],
+      now,
+    );
+    const status = Object.fromEntries(rows.map((r) => [r.id, r.displayStatus]));
+    expect(status).toEqual({
+      echue: "EN_RETARD",
+      "a-venir": "ENVOYEE",
+      "validee-echue": "EN_RETARD",
+      "partielle-echue": "EN_RETARD",
+      soldee: "ENVOYEE",
+      litige: "LITIGIEUX",
+      annulee: "ANNULEE",
+    });
+  });
+
+  it("règle unique partagée : échéance strictement dépassée ET reste dû", () => {
+    expect(isPortalInvoiceOverdue({ dueDate: "2026-11-10T09:00:00Z", remainingDue: 10 }, now)).toBe(false);
+    expect(isPortalInvoiceOverdue({ dueDate: "2026-11-10T08:59:59Z", remainingDue: 10 }, now)).toBe(true);
+    expect(isPortalInvoiceOverdue({ dueDate: "2026-11-01", remainingDue: 0 }, now)).toBe(false);
+    expect(portalDisplayedInvoiceStatus({ status: "EN_ATTENTE", dueDate: "2026-11-01", remainingDue: 5 }, now)).toBe("EN_RETARD");
   });
 });

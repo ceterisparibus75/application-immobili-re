@@ -129,7 +129,7 @@ export default function UtilisateursPage() {
           <p>Vous pouvez aussi l&apos;ajouter à d&apos;autres sociétés avec des rôles différents (bouton <strong>Accès</strong>).</p>
         </HelpStep>
         <InfoBox type="warning">
-          Le nombre d&apos;utilisateurs est limité selon votre plan d&apos;abonnement, que vous créiez un utilisateur, l&apos;ajoutiez à une société ou invitiez un contact : une fois la limite atteinte, l&apos;ajout d&apos;un nouveau membre est refusé avec le message « Limite de N utilisateurs atteinte pour le plan … ». Le plafond ne bloque que l&apos;ajout d&apos;un nouveau membre : vous pouvez toujours changer le rôle d&apos;un utilisateur déjà membre de la société ou lui renvoyer son invitation, même quand le plafond est atteint. Vérifiez votre quota dans Mon compte &gt; Abonnement.
+          Le nombre d&apos;utilisateurs est limité selon votre plan d&apos;abonnement, que vous créiez un utilisateur, l&apos;ajoutiez à une société ou invitiez un contact : une fois la limite atteinte, l&apos;ajout d&apos;un nouveau membre est refusé avec le message « Limite de N utilisateurs atteinte pour le plan … ». Le plafond ne bloque que l&apos;ajout d&apos;un nouveau membre : vous pouvez toujours changer le rôle d&apos;un utilisateur déjà membre de la société ou lui renvoyer son invitation, même quand le plafond est atteint. Deux ajouts faits au même moment (par deux administrateurs, ou deux onglets) ne peuvent pas dépasser le plafond : le second est refusé avec le même message. Vérifiez votre quota dans Mon compte &gt; Abonnement.
         </InfoBox>
       </HelpSection>
 
