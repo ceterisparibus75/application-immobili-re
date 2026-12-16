@@ -13,8 +13,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, refresh }),
 }));
 
+const activeSociety = vi.hoisted(() => ({ current: { id: "society-1", isDemo: false } }));
 vi.mock("@/providers/society-provider", () => ({
-  useSociety: () => ({ activeSociety: { id: "society-1" } }),
+  useSociety: () => ({ activeSociety: activeSociety.current }),
 }));
 
 vi.mock("sonner", () => ({
@@ -32,6 +33,7 @@ describe("OnboardingWizard", () => {
     refresh.mockClear();
     toastError.mockClear();
     toastSuccess.mockClear();
+    activeSociety.current = { id: "society-1", isDemo: false };
   });
 
   afterEach(() => {
@@ -80,11 +82,60 @@ describe("OnboardingWizard", () => {
     );
     render(<OnboardingWizard />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Charger les données démo/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Ouvrir la société de démo/ }));
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("Accès refusé"));
     expect(localStorage.getItem("onboarding-wizard-seen-society-1")).toBeNull();
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+describe("OnboardingWizard — société de démonstration (A264, A265)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    push.mockClear();
+    refresh.mockClear();
+    toastError.mockClear();
+    toastSuccess.mockClear();
+    activeSociety.current = { id: "society-1", isDemo: false };
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("démo ouverte : message de la route, bascule vers le tableau de bord, guide de la société réelle en pause (pas fermé)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ data: { status: "creee", societyId: "demo-1", message: "Société de démonstration créée" } }),
+      })
+    );
+    render(<OnboardingWizard />);
+    fireEvent.click(screen.getByRole("button", { name: /Explorer une démo/ }));
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("Société de démonstration créée"));
+    expect(push).toHaveBeenCalledWith("/dashboard");
+    expect(localStorage.getItem("onboarding-wizard-seen-society-1")).toBeNull();
+    expect(sessionStorage.getItem("onboarding-wizard-paused-society-1")).toBe("true");
+  });
+
+  it("réponse sans statut reconnu : traitée comme un échec, jamais comme un succès", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { message: "Des données existent déjà" } }) })
+    );
+    render(<OnboardingWizard />);
+    fireEvent.click(screen.getByRole("button", { name: /Explorer une démo/ }));
+
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("ne s'affiche pas dans la société de démonstration", () => {
+    activeSociety.current = { id: "demo-1", isDemo: true };
+    const { container } = render(<OnboardingWizard />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 

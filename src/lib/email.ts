@@ -1,3 +1,4 @@
+import { DEMO_EMAIL_BLOCKED_MESSAGE, isDemoEmailAddress, isDemoSociety } from "@/lib/demo-society";
 import { Resend } from "resend";
 import { escapeHtml as esc } from "@/lib/html-escape";
 import { withRetry } from "@/lib/retryable";
@@ -344,6 +345,11 @@ export async function sendMail(
     // révision, décompte, brouillons…) profitent automatiquement du sender
     // société vérifié — sans avoir à propager societyId partout.
     const resolvedSocietyId = senderSocietyId ?? proofContext?.societyId ?? null;
+    // Société de démonstration ou adresse de démonstration : aucun envoi
+    // (audit A264). Refus avant tout appel à Resend, sans preuve d'envoi.
+    if (isDemoEmailAddress(to) || (await isDemoSociety(resolvedSocietyId))) {
+      return { success: false, error: DEMO_EMAIL_BLOCKED_MESSAGE };
+    }
     const { from, fromAddress } = await resolveFrom(resolvedSocietyId);
     const bccList = bcc ? (Array.isArray(bcc) ? bcc : [bcc]).filter(Boolean) : [];
     const { data, error } = await withRetry(() =>

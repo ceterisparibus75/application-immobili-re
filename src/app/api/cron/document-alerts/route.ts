@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -26,6 +27,7 @@ export async function GET(req: NextRequest) {
       deletedAt: null,
       versionOf: null,
       expiresAt: { gte: sevenDaysAgo, lte: in30days },
+      society: NOT_DEMO_SOCIETY,
     },
     include: {
       society: { select: { id: true, name: true } },

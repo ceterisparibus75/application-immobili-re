@@ -30,10 +30,10 @@ export async function GET(request: NextRequest) {
       ? requestedRedirect
       : "/dashboard";
 
-  // Préférer une société dont l'utilisateur est owner, sinon la 1re
-  // membership par date de création (cohérent avec getSocieties()).
+  // Préférer une société réelle dont l'utilisateur est owner (jamais la société
+  // de démonstration, A264), sinon la 1re membership par date de création.
   const owned = await prisma.userSociety.findFirst({
-    where: { userId: session.user.id, society: { ownerId: session.user.id } },
+    where: { userId: session.user.id, society: { ownerId: session.user.id, isDemo: false } },
     orderBy: { createdAt: "asc" },
     select: { societyId: true },
   });

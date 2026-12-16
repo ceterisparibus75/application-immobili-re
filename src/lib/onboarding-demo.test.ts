@@ -1,5 +1,6 @@
-// Données de démonstration (audit Codex du 16/12/2026, A214 et A215), testées
-// par la route POST /api/onboarding/demo.
+// Données de démonstration (audit Codex du 16/12/2026, A214 et A215). Depuis le
+// 17/12/2026 (A264), elles sont chargées dans la société de démonstration
+// dédiée (`demo-society-service.ts`) ; `createDemoData` est testée directement.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
@@ -7,12 +8,9 @@ import { addUtcMonthsClamped } from "@/lib/date-months";
 
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/encryption", () => ({ encrypt: vi.fn(() => "iban-chiffre") }));
-vi.mock("@/lib/api-society", () => ({
-  requireActiveSocietyRouteContext: vi.fn(),
-}));
 
-import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { POST } from "@/app/api/onboarding/demo/route";
+import { createDemoData, DemoAlreadyExistsError } from "@/lib/onboarding-demo";
+import { LeaseCreationError } from "@/lib/lease-creation";
 
 const SOCIETY_ID = "society-1";
 let inTransaction = false;
@@ -28,7 +26,6 @@ function trackWrite(name: string, result: unknown) {
 beforeEach(() => {
   inTransaction = false;
   writesOutsideTransaction.length = 0;
-  vi.mocked(requireActiveSocietyRouteContext).mockResolvedValue({ societyId: SOCIETY_ID, userId: "user-1" } as never);
   prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => Promise<unknown>) => {
     inTransaction = true;
     try {
@@ -56,27 +53,23 @@ beforeEach(() => {
 
 describe("A214 — démonstration créée dans une seule transaction", () => {
   it("toutes les écritures ont lieu dans la transaction", async () => {
-    const res = await POST();
-    expect(res.status).toBe(200);
+    await createDemoData(SOCIETY_ID, "user-1");
     expect(writesOutsideTransaction).toEqual([]);
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
   });
 
   it("interruption pendant la création : erreur claire, puis nouvelle tentative qui crée tout (et non « données existantes »)", async () => {
     prismaMock.bankTransaction.create.mockRejectedValueOnce(new Error("connexion perdue"));
-    const failed = await POST();
-    expect(failed.status).toBe(500);
-    expect((await failed.json()).error).toContain("Aucune donnée partielle");
+    await expect(createDemoData(SOCIETY_ID, "user-1")).rejects.toThrow("connexion perdue");
     expect(writesOutsideTransaction).toEqual([]);
 
     // La transaction annulée n'a rien laissé : l'immeuble n'existe pas.
-    const retry = await POST();
-    const body = await retry.json();
-    expect(body.data.message).toBe("Données de démonstration créées");
+    const retry = await createDemoData(SOCIETY_ID, "user-1");
+    expect(retry.leaseId).toBe("clease");
   });
 
   it("paiement marqué rapproché uniquement avec son rapprochement, au marqueur du rapprochement bancaire", async () => {
-    await POST();
+    await createDemoData(SOCIETY_ID, "user-1");
     const payment = prismaMock.payment.create.mock.calls[0][0].data as { isReconciled: boolean; notes: string; amount: number };
     expect(payment.isReconciled).toBe(true);
     expect(payment.notes).toBe("Paiement créé par le rapprochement bancaire");
@@ -87,15 +80,14 @@ describe("A214 — démonstration créée dans une seule transaction", () => {
 
   it("société qui a déjà des immeubles : rien n'est créé", async () => {
     prismaMock.building.count.mockResolvedValue(1 as never);
-    const res = await POST();
-    expect((await res.json()).data.message).toBe("Des données existent déjà");
+    await expect(createDemoData(SOCIETY_ID, "user-1")).rejects.toBeInstanceOf(DemoAlreadyExistsError);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 });
 
 describe("A215 — bail de démonstration cohérent", () => {
   it("habitation sans TVA, durée cohérente avec les dates, contrôles légaux respectés, LeaseLot créé", async () => {
-    await POST();
+    await createDemoData(SOCIETY_ID, "user-1");
     const lease = prismaMock.lease.create.mock.calls[0][0].data as {
       leaseType: string; vatApplicable: boolean; vatRate: number; durationMonths: number;
       startDate: Date; endDate: Date; baseRentHT: number; depositAmount: number; paymentFrequency: string;
@@ -112,7 +104,7 @@ describe("A215 — bail de démonstration cohérent", () => {
   });
 
   it("appel de loyer : 850 € HT sans TVA → 850 € TTC, comme le moteur de facturation (et non 1 020 €)", async () => {
-    await POST();
+    await createDemoData(SOCIETY_ID, "user-1");
     const invoice = prismaMock.invoice.create.mock.calls[0][0].data as {
       invoiceType: string; totalHT: number; totalVAT: number; totalTTC: number; lines: { create: { vatRate: number; totalTTC: number }[] };
     };
@@ -133,8 +125,7 @@ describe("A215 — bail de démonstration cohérent", () => {
   it("abonnement inactif : refus sans rien créer", async () => {
     const { checkSubscriptionActive } = await import("@/lib/plan-limits");
     vi.mocked(checkSubscriptionActive).mockResolvedValueOnce({ active: false, message: "Votre essai gratuit a expiré." } as never);
-    const res = await POST();
-    expect(res.status).toBe(400);
+    await expect(createDemoData(SOCIETY_ID, "user-1")).rejects.toBeInstanceOf(LeaseCreationError);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 });

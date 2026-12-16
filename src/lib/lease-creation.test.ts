@@ -305,7 +305,8 @@ describe("cohérence — un seul service de création de bail", () => {
   }
 
   it("le bail complet appelle createFullLease, l'import appelle importFromPdf, la démonstration createDemoData", () => {
-    expect(readFileSync(join(ROOT, "app/api/onboarding/demo/route.ts"), "utf8")).toContain("createDemoData(");
+    // Depuis A264, la route ouvre la société de démonstration dédiée, qui charge les données par createDemoData.
+    expect(readFileSync(join(ROOT, "lib/demo-society-service.ts"), "utf8")).toContain("createDemoData(");
     expect(readFileSync(join(ROOT, "app/(app)/baux/nouveau/complet/page.tsx"), "utf8")).toContain("createFullLease(");
     expect(readFileSync(join(ROOT, "app/(app)/import/page.tsx"), "utf8")).toContain("importFromPdf(");
   });

@@ -94,7 +94,7 @@ describe("owner actions", () => {
     const result = await getOwnerSocieties();
     expect(result.success).toBe(true);
     expect(prismaMock.society.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { ownerId: "user-1" } })
+      expect.objectContaining({ where: { ownerId: "user-1", isDemo: false } })
     );
   });
 

@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -59,6 +60,7 @@ export async function GET(req: NextRequest) {
       expiresAt: { lte: horizon },
       // Les connexions purement manuelles (sans provider) n'expirent pas.
       provider: { in: ["POWENS", "QONTO"] },
+      society: NOT_DEMO_SOCIETY,
     },
     select: {
       id: true,

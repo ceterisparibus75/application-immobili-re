@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -91,6 +92,7 @@ export async function GET(req: NextRequest) {
         invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
         dueDate: { lt: now },
         sentAt: { not: null }, // Safety belt : ne jamais relancer un appel jamais envoyé
+        society: NOT_DEMO_SOCIETY, // Jamais de relance dans la société de démonstration (A264)
       },
       include: {
         tenant: {

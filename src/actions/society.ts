@@ -280,6 +280,7 @@ export async function getSocieties() {
           isActive: true,
           logoUrl: true,
           ownerId: true,
+          isDemo: true,
         },
       },
     },
@@ -291,7 +292,7 @@ export async function getSocieties() {
   // Include societies owned by user but without explicit membership
   const ownedWithoutMembership = await prisma.society.findMany({
     where: { ownerId: context.userId, id: { notIn: Array.from(membershipIds) } },
-    select: { id: true, name: true, legalForm: true, siret: true, city: true, isActive: true, logoUrl: true, ownerId: true },
+    select: { id: true, name: true, legalForm: true, siret: true, city: true, isActive: true, logoUrl: true, ownerId: true, isDemo: true },
     orderBy: { name: "asc" },
   });
 
