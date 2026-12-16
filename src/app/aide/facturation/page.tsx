@@ -129,6 +129,9 @@ export default function FacturationPage() {
         <p>
           Le reste à payer tient compte des avoirs émis sur la facture. Avant de renvoyer un lien de paiement, générez-le depuis la fiche pour vérifier son montant. Si le solde a changé, le lien ouvert est remplacé.
         </p>
+        <p>
+          Un nouveau lien peut être créé tant qu'il reste un montant dû, même si la facture a déjà été payée en partie en ligne (par exemple après le rejet d'un prélèvement). Demander un lien pour une facture déjà soldée désactive le lien encore ouvert. Un ancien lien payé alors que la facture était déjà réglée par un autre moyen n'est jamais perdu ni compté deux fois : la somme est imputée à la facture dans la limite du reste dû, et l'excédent, au centime près, est inscrit une seule fois au crédit du locataire. Vous en êtes averti par une notification « Trop-perçu sur un paiement en ligne » ; ce crédit se rembourse ou s'impute ensuite comme une reprise. Le rejet d'un prélèvement n'annule que le prélèvement.
+        </p>
         <HelpStep number={1} title="Paiement total">
           <p>Depuis la fiche facture, cliquez sur <strong>Enregistrer un paiement</strong>. Sélectionnez le mode de paiement (virement, chèque, espèces, prélèvement) et la date. Le montant est pré-rempli avec le solde dû.</p>
         </HelpStep>

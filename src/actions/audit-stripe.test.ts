@@ -49,3 +49,62 @@ it("réutilise une session ouverte au bon montant", async () => {
   expect(sessions.create).not.toHaveBeenCalled();
   expect(sessions.expire).not.toHaveBeenCalled();
 });
+
+// ─── A300 (16/12/2026) : lien bloqué après rejet partiel ────────────────────
+// Facture de 1 000 € : SEPA 400 € confirmé, carte 600 € (session cs_600), puis
+// rejet du SEPA. Reste dû 400 €, statut PARTIELLEMENT_PAYE.
+const apresRejetPartiel = {
+  id: "i", societyId: "s", tenantId: "t", invoiceType: "APPEL_LOYER", status: "PARTIELLEMENT_PAYE", totalTTC: 1000,
+  payments: [
+    { amount: 400, reference: "GC:PM1" },
+    { amount: 600, reference: "cs_600" },
+    { amount: -400, reference: "GC-REV:PM1" },
+  ],
+  creditNotes: [],
+  stripePaymentPaidAt: new Date("2026-12-10"),
+  stripeCheckoutSessionId: "cs_600",
+};
+const sessionPayee = {
+  metadata: { mygestia_invoice_id: "i" }, currency: "eur", status: "complete", amount_total: 60000, url: null,
+};
+
+it("A300 — après un rejet partiel, crée un nouveau lien pour le reste dû réel (400 €)", async () => {
+  prismaMock.invoice.findFirst.mockResolvedValue(apresRejetPartiel as never);
+  prismaMock.tenantBalanceAdjustment.findFirst.mockResolvedValue(null);
+  sessions.retrieve.mockResolvedValue(sessionPayee);
+  const res = await createInvoicePaymentLink("s", "i");
+  expect(res.success).toBe(true);
+  expect(sessions.expire).not.toHaveBeenCalled();
+  expect(sessions.create.mock.calls[0][0].line_items[0].price_data.unit_amount).toBe(40000);
+});
+
+it("A300 — session payée dont le trop-perçu seul a été enregistré : nouveau lien possible", async () => {
+  prismaMock.invoice.findFirst.mockResolvedValue({
+    ...apresRejetPartiel, payments: [{ amount: 400, reference: "GC:PM1" }, { amount: -400, reference: "GC-REV:PM1" }],
+  } as never);
+  prismaMock.tenantBalanceAdjustment.findFirst.mockResolvedValue({ id: "adj" } as never);
+  sessions.retrieve.mockResolvedValue(sessionPayee);
+  const res = await createInvoicePaymentLink("s", "i");
+  expect(res.success).toBe(true);
+  expect(sessions.create.mock.calls[0][0].line_items[0].price_data.unit_amount).toBe(100000);
+});
+
+it("A300 — session payée mais pas encore enregistrée (webhook en attente) : refus explicite, aucun lien", async () => {
+  prismaMock.invoice.findFirst.mockResolvedValue({ ...apresRejetPartiel, payments: [{ amount: 400, reference: "GC:PM1" }] } as never);
+  prismaMock.tenantBalanceAdjustment.findFirst.mockResolvedValue(null);
+  sessions.retrieve.mockResolvedValue(sessionPayee);
+  const res = await createInvoicePaymentLink("s", "i");
+  expect(res.success).toBe(false);
+  expect(res.error).toMatch(/en cours d'enregistrement/);
+  expect(sessions.create).not.toHaveBeenCalled();
+});
+
+it("refuse un lien pour une facture soldée, quel que soit son statut", async () => {
+  prismaMock.invoice.findFirst.mockResolvedValue({
+    ...invoice, status: "PARTIELLEMENT_PAYE", payments: [{ amount: 800 }], stripeCheckoutSessionId: null,
+  } as never);
+  const res = await createInvoicePaymentLink("s", "i");
+  expect(res.success).toBe(false);
+  expect(res.error).toMatch(/soldée/);
+  expect(sessions.create).not.toHaveBeenCalled();
+});

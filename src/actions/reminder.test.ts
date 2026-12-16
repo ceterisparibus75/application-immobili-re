@@ -4,6 +4,9 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/email", () => ({ sendReminderEmail: vi.fn().mockResolvedValue({ success: true }) }));
 vi.mock("@/lib/email-copy", () => ({ getAllEmailCopyBcc: vi.fn().mockResolvedValue([]) }));
+vi.mock("@/actions/tenant-payment", () => ({
+  createInvoicePaymentLink: vi.fn().mockResolvedValue({ success: true, data: { url: "https://example.org/payer", sessionId: "cs_n" } }),
+}));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
@@ -145,6 +148,29 @@ describe("sendManualReminder", () => {
         data: expect.objectContaining({ level: "RELANCE_1", invoiceIds: [INVOICE_ID] }),
       })
     );
+  });
+
+  it("A300 — propose un lien de paiement après un rejet partiel malgré un paiement en ligne antérieur", async () => {
+    const { createInvoicePaymentLink } = await import("@/actions/tenant-payment");
+    const { sendReminderEmail } = await import("@/lib/email");
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
+      status: "PARTIELLEMENT_PAYE",
+      totalTTC: 1000,
+      stripePaymentPaidAt: new Date("2026-12-10"),
+      payments: [{ amount: 400 }, { amount: 600 }, { amount: -400 }],
+      lease: {
+        ...makeInvoice().lease,
+        society: { id: SOCIETY_ID, name: "Ma SCI", stripeConnectId: "acct", stripeConnectStatus: "active" },
+      },
+    }) as never);
+    prismaMock.reminder.create.mockResolvedValue({ id: REMINDER_ID } as never);
+    prismaMock.reminder.update.mockResolvedValue({} as never);
+
+    const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
+    expect(result.success).toBe(true);
+    expect(createInvoicePaymentLink).toHaveBeenCalledWith(SOCIETY_ID, INVOICE_ID);
+    expect(JSON.stringify(vi.mocked(sendReminderEmail).mock.calls.at(-1))).toContain("https://example.org/payer");
   });
 
   it("utilise l'email de facturation du locataire en priorité", async () => {

@@ -60,6 +60,7 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
     prismaMock.$queryRaw.mockResolvedValue([] as never);
+    prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
   });
 
   it("solde la facture lorsque la carte couvre le reste après avoir et virement", async () => {
@@ -206,6 +207,31 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
     expect(res.status).toBe(200);
     expect(prismaMock.payment.create).not.toHaveBeenCalled();
     expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("A299 — session déjà enregistrée en trop-perçu : rien n'est réimputé, même facture rouverte", async () => {
+    mockInvoice({ tenantId: "ten-1", payments: [{ amount: 1000, reference: "GC:PM1" }, { amount: -1000, reference: "GC-REV:PM1" }] });
+    prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([
+      { reference: "cs_1", notes: "excédent porté au crédit" },
+    ] as never);
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 100000 }));
+
+    const res = await POST(webhookRequest());
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+    expect(prismaMock.tenantBalanceAdjustment.create).not.toHaveBeenCalled();
+  });
+
+  it("A299 — reconnaît le paiement Stripe (payment_intent) noté sur un paiement existant", async () => {
+    mockInvoice({ payments: [{ amount: 1200, reference: "cs_autre", notes: "Paiement en ligne Stripe — session cs_autre, paiement pi_123" }] });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { id: "cs_nouvelle", payment_intent: "pi_123" }));
+
+    await POST(webhookRequest());
+
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
+    expect(prismaMock.tenantBalanceAdjustment.create).not.toHaveBeenCalled();
   });
 
   it("accepte une seconde session partielle d'une facture déjà payée en partie en ligne", async () => {
