@@ -191,7 +191,10 @@ export default function LocatifPage() {
             <li><strong>Habitation</strong> : le premier email vaut demande ; la révision ne prend pas effet avant sa date.</li>
             <li><strong>Révision triennale</strong> : l&apos;email est seulement informatif. La demande se fait par lettre recommandée avec AR ou par acte de commissaire de justice ; enregistrez-la ensuite avec <strong>Marquer notifiée</strong>. Exemple : email le 10 septembre, lettre recommandée présentée le 25 : la date retenue est celle du 25, jamais celle de l&apos;email.</li>
             <li><strong>Révision déjà validée</strong> (habitation ou triennale) : une notification datée après sa date d&apos;effet est refusée, car l&apos;effet ne peut pas précéder la demande. La révision doit d&apos;abord être régularisée.</li>
-            <li>Si l&apos;email est parti mais que son enregistrement n&apos;a pas abouti, un message vous le dit : <strong>ne renvoyez pas</strong> le courrier, cliquez sur <strong>Reprendre l&apos;enregistrement</strong>.</li>
+            <li><strong>Courriel refusé par la messagerie</strong> (adresse invalide, refus du prestataire) : le message « Courriel refusé par la messagerie, rien n&apos;a été envoyé ni enregistré » s&apos;affiche ; aucun courrier n&apos;est conservé pour cet envoi. Corrigez la cause puis renvoyez.</li>
+            <li><strong>Issue incertaine</strong> (la messagerie n&apos;a pas répondu à temps) : le courriel a pu partir. Ne le renvoyez pas tout de suite : consultez sa preuve dans <strong>Documents › Preuves d&apos;envoi</strong>. S&apos;il est confirmé, le bouton <strong>Reprendre l&apos;enregistrement</strong> apparaît sur la révision.</li>
+            <li>Si l&apos;email est parti mais que son enregistrement n&apos;a pas abouti, un message vous le dit : <strong>ne renvoyez pas</strong> le courrier, cliquez sur <strong>Reprendre l&apos;enregistrement</strong>. Le bouton reste affiché, même après rechargement de la page, tant que l&apos;envoi n&apos;est pas enregistré sur la révision.</li>
+            <li>Deux envois simultanés de la même révision sont impossibles : le second est refusé tant que le premier n&apos;a pas abouti.</li>
           </ul>
         </div>
         <div className="rounded-lg border p-4 bg-muted/20">

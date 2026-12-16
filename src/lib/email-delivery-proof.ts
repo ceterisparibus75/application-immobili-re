@@ -177,6 +177,18 @@ export async function markEmailDeliveryProofFailed(proofId: string, errorMessage
   });
 }
 
+/**
+ * Issue inconnue (exception sans réponse de la messagerie) : la preuve reste « en cours
+ * d'envoi » avec le motif, pour qu'un événement ultérieur du webhook (envoyé, livré, rejeté)
+ * puisse encore s'y appliquer (relecture R13 du 16/12/2026).
+ */
+export async function markEmailDeliveryProofUncertain(proofId: string, errorMessage: string): Promise<void> {
+  await prisma.emailDeliveryProof.updateMany({
+    where: { id: proofId, status: "SENDING" },
+    data: { errorMessage },
+  });
+}
+
 /** Transition et historique d'un événement Resend sur des preuves retrouvées. */
 async function applyEventToProofs(input: {
   proofIds: string[];

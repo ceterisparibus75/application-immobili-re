@@ -12,6 +12,12 @@ import {
 } from "@/lib/rent-revision-loader";
 import { resolveIndexationRegime } from "@/lib/rent-revision-proposal";
 import { getLeaseListIndexationStatus, type LeaseIndexationListStatus } from "@/lib/revision-list-status";
+import {
+  RECORD_CANDIDATE_STATUSES,
+  computeRevisionRecordGap,
+  hasRevisionRecordGap,
+  type RevisionProofForRecord,
+} from "@/lib/revision-notification-record";
 import { revisionListFilterSchema, type RevisionListFilter } from "@/validations/rent-simulation";
 
 function handleError(error: unknown, label: string, fallback: string): { success: false; error: string } {
@@ -62,6 +68,12 @@ export type SocietyRevisionItem = {
   createdAt: Date;
   notifiedAt: Date | null;
   notificationFileUrl: string | null;
+  /**
+   * Un envoi accepté n'est pas reflété par la révision (date de demande ou courrier
+   * envoyé) : bouton « Reprendre l'enregistrement » (A538, relecture R13), calculé ici
+   * depuis les preuves d'envoi, sans colonne dédiée.
+   */
+  notificationRecordPending: boolean;
   validatedAt: Date | null;
   validatedByName: string | null;
   rejectedAt: Date | null;
@@ -138,6 +150,35 @@ export async function getSocietyRevisions(
       },
     });
 
+    // Preuves d'envoi des révisions encore actives (index entityType + entityId).
+    const activeIds = revisions.filter((r) => r.status === "PROPOSEE" || r.status === "VALIDEE").map((r) => r.id);
+    const proofRows = activeIds.length
+      ? await prisma.emailDeliveryProof.findMany({
+          where: {
+            societyId,
+            entityType: "RentRevision",
+            entityId: { in: activeIds },
+            status: { in: [...RECORD_CANDIDATE_STATUSES] },
+          },
+          select: {
+            id: true,
+            entityId: true,
+            sentAt: true,
+            status: true,
+            providerMessageId: true,
+            attachmentStoragePath: true,
+            evidence: true,
+          },
+        })
+      : [];
+    const proofsByRevision = new Map<string, RevisionProofForRecord[]>();
+    for (const { entityId, ...proof } of proofRows) {
+      if (!entityId) continue;
+      const list = proofsByRevision.get(entityId) ?? [];
+      list.push(proof);
+      proofsByRevision.set(entityId, list);
+    }
+
     const userIds = [
       ...new Set(revisions.flatMap((r) => [r.validatedBy, r.rejectedById]).filter((id): id is string => Boolean(id))),
     ];
@@ -170,6 +211,20 @@ export async function getSocietyRevisions(
           createdAt: r.createdAt,
           notifiedAt: r.notifiedAt,
           notificationFileUrl: r.notificationFileUrl,
+          notificationRecordPending: proofsByRevision.has(r.id)
+            ? hasRevisionRecordGap(
+                computeRevisionRecordGap(
+                  {
+                    status: r.status,
+                    regime: resolveIndexationRegime(r.lease),
+                    effectiveDate: r.effectiveDate,
+                    notifiedAt: r.notifiedAt,
+                    notificationFileUrl: r.notificationFileUrl,
+                  },
+                  proofsByRevision.get(r.id) ?? [],
+                ),
+              )
+            : false,
           validatedAt: r.validatedAt,
           validatedByName: r.validatedBy ? (userName.get(r.validatedBy) ?? null) : null,
           rejectedAt: r.rejectedAt,

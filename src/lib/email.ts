@@ -8,6 +8,7 @@ import type { EmailDeliveryProofContext } from "@/lib/email-delivery-proof";
 import {
   createEmailDeliveryProof,
   markEmailDeliveryProofFailed,
+  markEmailDeliveryProofUncertain,
   markEmailDeliveryProofSent,
 } from "@/lib/email-delivery-proof";
 import { EMAIL_PROOF_PENDING_TAG, EMAIL_PROOF_TAG } from "@/lib/email-delivery-transitions";
@@ -320,6 +321,12 @@ interface EmailResult {
   emailId?: string;
   proofId?: string;
   proofError?: string;
+  /**
+   * Issue inconnue (A538, relecture R13) : exception pendant l'appel à la messagerie, sans
+   * réponse (délai dépassé, coupure réseau). Le courriel a pu partir : ne pas le traiter
+   * comme refusé (pas de retrait du PDF, pas d'invitation à renvoyer sans vérification).
+   */
+  uncertain?: boolean;
 }
 
 async function createProofSafely(input: Parameters<typeof createEmailDeliveryProof>[0]): Promise<{ proofId?: string; proofError?: string }> {
@@ -349,6 +356,12 @@ async function updateProofSafely(update: () => Promise<void>): Promise<string | 
 export type SendMailOptions = {
   /** Tags Resend supplémentaires (renvoyés dans les événements du webhook). */
   tags?: Array<{ name: string; value: string }>;
+  /**
+   * Issue inconnue : la preuve reste « en cours d'envoi » (SENDING, motif inscrit) au lieu
+   * de passer en échec — FAILED est terminal et masquerait un « livré » reçu ensuite par le
+   * webhook. Utilisé par la notification des révisions (relecture R13 du 16/12/2026).
+   */
+  keepProofPendingWhenUncertain?: boolean;
 };
 
 /**
@@ -379,6 +392,8 @@ export async function sendMail(
 ): Promise<EmailResult> {
   let proofId: string | undefined;
   let proofError: string | undefined;
+  let sendStarted = false;
+  let responded = false;
   try {
     // Priorité : param explicite > societyId du contexte de preuve.
     // Ainsi tous les envois "métier" (facture, quittance, relance, courrier,
@@ -424,6 +439,7 @@ export async function sendMail(
         ? [{ name: EMAIL_PROOF_PENDING_TAG, value: "1" }]
         : [];
     const tags = [...proofTag, ...(options?.tags ?? [])];
+    sendStarted = true;
     const sendResult = await withRetry(() =>
       getResend().emails.send(
         {
@@ -441,6 +457,7 @@ export async function sendMail(
         ...(proofId ? [{ idempotencyKey: `mygestia-proof-${proofId}` }] : [])
       )
     );
+    responded = true;
     const { data, error } = sendResult;
     if (error) {
       console.error("[sendMail] Resend error:", error);
@@ -469,11 +486,18 @@ export async function sendMail(
     return { success: true, emailId: data?.id, proofId, proofError };
   } catch (error) {
     console.error("[sendMail] exception:", error);
+    const uncertain = sendStarted && !responded;
     if (proofId) {
       const failedId = proofId;
-      await updateProofSafely(() => markEmailDeliveryProofFailed(failedId, String(error)));
+      if (uncertain && options?.keepProofPendingWhenUncertain) {
+        await updateProofSafely(() =>
+          markEmailDeliveryProofUncertain(failedId, `Issue incertaine (aucune réponse de la messagerie) : ${String(error)}`),
+        );
+      } else {
+        await updateProofSafely(() => markEmailDeliveryProofFailed(failedId, String(error)));
+      }
     }
-    return { success: false, error: String(error), proofId, proofError };
+    return { success: false, error: String(error), proofId, proofError, ...(uncertain ? { uncertain: true } : {}) };
   }
 }
 
@@ -632,7 +656,9 @@ export async function sendRevisionNotificationEmail(
     params.pdfAttachment ? [params.pdfAttachment] : undefined,
     undefined,
     params.bcc,
-    params.proofContext
+    params.proofContext,
+    undefined,
+    { keepProofPendingWhenUncertain: true }
   );
 }
 

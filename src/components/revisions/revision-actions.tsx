@@ -37,6 +37,7 @@ import {
   sendRevisionNotification,
   validateRevision,
 } from "@/actions/rent-revision";
+import type { AcceptedRevisionSend } from "@/actions/rent-revision-mutations";
 import { getRevisionInvoiceImpact, type RevisionInvoiceImpact } from "@/actions/revision-invoice-impact";
 import { formatDate } from "@/lib/utils";
 import { RevisionInvoiceImpactDialog, changedImpactItems } from "./revision-invoice-impact-dialog";
@@ -90,6 +91,8 @@ export type RevisionActionTarget = {
   isStale: boolean;
   notifiedAt: Date | string | null;
   notificationFileUrl: string | null;
+  /** Envoi accepté non reflété par la révision (calculé côté serveur depuis les preuves d'envoi) */
+  notificationRecordPending?: boolean;
   /** Régime effectif du bail */
   regime: string | null;
 };
@@ -131,6 +134,9 @@ export function RevisionActions({
   const [refreshOnClose, setRefreshOnClose] = useState(false);
   // A538 : courriel parti mais non enregistré sur la révision → reprise sans renvoi.
   const [recordPending, setRecordPending] = useState(false);
+  // Identifiants de l'envoi accepté (preuve absente ou non marquée) rendus par l'action d'envoi.
+  const [acceptedSend, setAcceptedSend] = useState<AcceptedRevisionSend | null>(null);
+  const showResume = recordPending || Boolean(revision.notificationRecordPending);
 
   const isPending = revision.status === "PROPOSEE";
   const isValidated = revision.status === "VALIDEE";
@@ -227,6 +233,7 @@ export function RevisionActions({
       if (result.data?.recordPending) {
         // Envoi accepté : on ne propose JAMAIS de renvoyer, seulement de reprendre l'enregistrement.
         setRecordPending(true);
+        setAcceptedSend(result.data.accepted ?? null);
         toast.warning(result.data.warning ?? "Courriel envoyé : son enregistrement reste à reprendre.", {
           duration: 15_000,
         });
@@ -246,11 +253,13 @@ export function RevisionActions({
 
   async function handleResumeRecord() {
     setBusy("resume");
-    const result = await resumeRevisionNotificationRecord(societyId, revision.id);
+    const result = await resumeRevisionNotificationRecord(societyId, revision.id, acceptedSend);
     setBusy(null);
     if (result.success) {
       setRecordPending(false);
-      toast.success(result.data?.updated ? "Envoi enregistré sur la révision" : "L'envoi était déjà enregistré");
+      setAcceptedSend(null);
+      if (result.data?.warning) toast.warning(result.data.warning, { duration: 15_000 });
+      else toast.success(result.data?.updated ? "Envoi enregistré sur la révision" : "L'envoi était déjà enregistré");
       router.refresh();
     } else {
       toast.error(result.error ?? "Reprise impossible");
@@ -312,7 +321,7 @@ export function RevisionActions({
             </Button>
           </>
         )}
-        {recordPending && (
+        {showResume && (
           <Button variant="outline" size="sm" className={btn} onClick={handleResumeRecord} disabled={busy !== null}>
             {busy === "resume" ? spinner : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
             Reprendre l&apos;enregistrement
@@ -431,7 +440,9 @@ export function RevisionActions({
                 <DialogTitle>{revision.notifiedAt ? "Renvoyer la notification" : "Notifier le locataire"}</DialogTitle>
                 <DialogDescription>
                   Un email est envoyé au locataire avec le courrier de révision en PDF, et une preuve d&apos;envoi est
-                  conservée.
+                  conservée. Si la messagerie refuse le courriel, rien n&apos;est envoyé ni enregistré et le message
+                  « Courriel refusé par la messagerie » l&apos;indique : vous pouvez renvoyer après correction. Si elle
+                  ne répond pas à temps, l&apos;issue est incertaine : vérifiez la preuve d&apos;envoi avant de renvoyer.
                   {revision.notifiedAt
                     ? ` La date de notification initiale (${formatDate(revision.notifiedAt)}) est conservée.`
                     : isPending && revision.regime === "LOI_1989"
