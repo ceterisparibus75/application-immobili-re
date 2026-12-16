@@ -14,6 +14,7 @@ import {
 } from "@/lib/fixed-assets";
 import {
   DEPRECIATION_LINE_TO_POST_WHERE,
+  fixedAssetForeignKeyMessage,
   isFixedAssetExited,
   supplierInvoiceAllocationError,
   supplierInvoiceImmobilizedCents,
@@ -37,6 +38,9 @@ const REVALIDATE_PATH = "/comptabilite/immobilisations";
 function roundCents(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
+
+const ACQUISITION_ENTRY_MISMATCH =
+  "L'écriture d'achat indiquée n'est pas celle de la facture fournisseur : rechargez la page";
 
 /** Facture fournisseur déjà affectée à d'autres plans (A364). */
 class SupplierInvoiceAllocationError extends Error {
@@ -167,7 +171,17 @@ export async function createFixedAsset(
     }
 
     const requestedCents = Math.round(roundCents(data.depreciableBase) * 100);
-    const acquisitionJournalEntryId = data.acquisitionJournalEntryId ?? supplierInvoice?.journalEntryId ?? null;
+    // Facture fournie : l'écriture d'achat est CELLE DE LA FACTURE, relue sous
+    // son verrou ; une autre valeur envoyée par le client est refusée
+    // (relecture m1 : elle l'emportait et ouvrait un second plafond, d'où
+    // 24 000 € de dotations pour un achat de 12 000 €).
+    if (
+      supplierInvoice &&
+      data.acquisitionJournalEntryId &&
+      data.acquisitionJournalEntryId !== supplierInvoice.journalEntryId
+    ) {
+      return { success: false, error: ACQUISITION_ENTRY_MISMATCH };
+    }
     // Création et contrôle d'affectation dans UNE transaction (A364) : verrou
     // de la facture (FOR UPDATE), puis verrou consultatif de l'écriture d'achat
     // (une immobilisation créée sans facture mais sur la même écriture est
@@ -175,40 +189,59 @@ export async function createFixedAsset(
     // voit la première. Le verrou consultatif ne gêne ni la clôture ni la
     // suppression de l'écriture (aucun verrou de ligne sur JournalEntry).
     const asset = await prisma.$transaction(async (tx) => {
+      let acquisitionJournalEntryId: string | null = data.acquisitionJournalEntryId ?? null;
+      let invoice: {
+        amountHT: number | null;
+        amountVAT: number | null;
+        amountTTC: number | null;
+        journalEntryId: string | null;
+        accountingAccountId: string | null;
+      } | null = null;
       if (supplierInvoice) {
         await tx.$queryRaw`
           SELECT "id" FROM "SupplierInvoice"
           WHERE "id" = ${supplierInvoice.id} AND "societyId" = ${societyId}
           FOR UPDATE`;
+        invoice = await tx.supplierInvoice.findFirst({
+          where: { id: supplierInvoice.id, societyId },
+          select: {
+            amountHT: true,
+            amountVAT: true,
+            amountTTC: true,
+            journalEntryId: true,
+            accountingAccountId: true,
+          },
+        });
+        if (!invoice) throw new SupplierInvoiceAllocationError("Facture fournisseur introuvable");
+        if (data.acquisitionJournalEntryId && data.acquisitionJournalEntryId !== invoice.journalEntryId) {
+          throw new SupplierInvoiceAllocationError(ACQUISITION_ENTRY_MISMATCH);
+        }
+        acquisitionJournalEntryId = invoice.journalEntryId ?? null;
       }
       if (acquisitionJournalEntryId) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`fixed-asset-acquisition:${acquisitionJournalEntryId}`}))`;
       }
-      if (supplierInvoice || acquisitionJournalEntryId) {
+      if (invoice || acquisitionJournalEntryId) {
+        // Plans déjà liés. Avec facture : ceux de la facture ou de son
+        // écriture. Sans facture (relecture m2) : seuls les plans de
+        // l'écriture sur le MÊME compte d'immobilisation, comme le montant
+        // immobilisé ci-dessous (213100 = 8 000 € et 213500 = 4 000 € : le
+        // plan de 4 000 € sur 213500 n'est plus refusé à tort).
         const linkedAssets = (await tx.fixedAsset.findMany({
           where: {
             societyId,
-            OR: [
-              ...(supplierInvoice ? [{ supplierInvoiceId: supplierInvoice.id }] : []),
-              ...(acquisitionJournalEntryId ? [{ acquisitionJournalEntryId }] : []),
-            ],
+            OR: invoice
+              ? [
+                  { supplierInvoiceId: supplierInvoice!.id },
+                  ...(acquisitionJournalEntryId ? [{ acquisitionJournalEntryId }] : []),
+                ]
+              : [{ acquisitionJournalEntryId, assetAccountId: data.assetAccountId }],
           },
           select: { depreciableBase: true },
         })) ?? [];
 
         let immobilizedCents: number | null;
-        if (supplierInvoice) {
-          const invoice = await tx.supplierInvoice.findFirst({
-            where: { id: supplierInvoice.id, societyId },
-            select: {
-              amountHT: true,
-              amountVAT: true,
-              amountTTC: true,
-              journalEntryId: true,
-              accountingAccountId: true,
-            },
-          });
-          if (!invoice) throw new SupplierInvoiceAllocationError("Facture fournisseur introuvable");
+        if (invoice) {
           const society = await tx.society.findUnique({ where: { id: societyId }, select: { vatRegime: true } });
           let purchaseDebit: number | null = null;
           if (invoice.journalEntryId && invoice.accountingAccountId) {
@@ -246,7 +279,7 @@ export async function createFixedAsset(
           allocatedCents: linkedAssets.reduce((sum, item) => sum + Math.round(item.depreciableBase * 100), 0),
           allocatedCount: linkedAssets.length,
           requestedCents,
-          source: supplierInvoice ? "facture" : "ecriture",
+          source: invoice ? "facture" : "ecriture",
         });
         if (allocationError) throw new SupplierInvoiceAllocationError(allocationError);
       }
@@ -304,10 +337,11 @@ export async function createFixedAsset(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof SupplierInvoiceAllocationError) return { success: false, error: error.message };
-    // Clé étrangère rompue (relecture A364) : l'écriture d'achat (ou la
-    // facture) a été supprimée entre la lecture et la création.
+    // Clé étrangère rompue (relecture A364) : facture, immeuble, écriture
+    // d'achat ou compte supprimé entre la lecture et la création ; le message
+    // nomme l'élément disparu.
     if ((error as { code?: unknown } | null)?.code === "P2003") {
-      return { success: false, error: "L'écriture d'achat vient d'être supprimée : rechargez la page" };
+      return { success: false, error: fixedAssetForeignKeyMessage(error) };
     }
     console.error("[createFixedAsset]", error);
     return { success: false, error: "Erreur lors de la création de l'immobilisation" };
