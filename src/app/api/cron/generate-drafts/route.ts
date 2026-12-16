@@ -1,4 +1,5 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
@@ -52,7 +53,7 @@ async function generateDraftInvoices() {
 
   // Recuperer tous les baux actifs avec leurs provisions de charges
   const activeLeases = await prisma.lease.findMany({
-    where: { status: "EN_COURS", isThirdPartyManaged: false },
+    where: { status: "EN_COURS", isThirdPartyManaged: false, society: NOT_DEMO_SOCIETY },
     select: {
       id: true,
       societyId: true,

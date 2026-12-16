@@ -37,6 +37,7 @@ export async function seatLimitRefusalUnderLock(
   seatLimit: UserSeatLimit,
 ): Promise<string | null> {
   if (!seatLimit.limited) return null;
+  if (seatLimit.maxUsers <= 0) return seatLimit.message;
   const count = await tx.userSociety.count({ where: { societyId } });
   return count >= seatLimit.maxUsers ? seatLimit.message : null;
 }
