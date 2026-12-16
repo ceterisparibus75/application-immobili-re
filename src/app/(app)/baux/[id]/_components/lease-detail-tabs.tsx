@@ -492,6 +492,7 @@ export function LeaseDetailTabs({
           <CardContent>
             <ChargeProvisions
               leaseId={leaseId}
+              leaseStartDate={contrat.startDate}
               lotId={lotId}
               societyId={societyId}
               provisions={loyer.provisions}
