@@ -71,6 +71,19 @@ const call = (iso: string) => {
 function setupStore(workflow: Omit<typeof EMAIL_WORKFLOW, "steps"> & { steps: Array<{ id: string; type: string; config: Record<string, unknown> }>; isDemo?: boolean }) {
   prismaMock.workflow.findMany.mockResolvedValue([workflow] as never);
   prismaMock.workflow.update.mockResolvedValue({} as never);
+  // Transaction avec annulation (A316) : une panne dans la transaction ne laisse aucune
+  // écriture d'exécution partielle, comme PostgreSQL.
+  prismaMock.$transaction.mockImplementation((async (arg: unknown) => {
+    const snapshot = new Map([...runs].map(([id, run]) => [id, structuredClone(run)]));
+    try {
+      if (typeof arg === "function") return await (arg as (tx: typeof prismaMock) => unknown)(prismaMock);
+      return await Promise.all(arg as Promise<unknown>[]);
+    } catch (error) {
+      runs.clear();
+      for (const [id, run] of snapshot) runs.set(id, run);
+      throw error;
+    }
+  }) as never);
   prismaMock.userSociety.findFirst.mockResolvedValue({ userId: "user-1" } as never);
   prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
   prismaMock.notification.create.mockResolvedValue({} as never);
@@ -135,7 +148,9 @@ describe("A290 — reprise d'une exécution planifiée interrompue", () => {
     failWrite = (data) => data.status === "COMPLETED" || data.status === "FAILED";
 
     const first = await call("2026-12-16T02:00:00.000Z");
-    expect(first.status).toBe(500);
+    // A316 : clôture non enregistrée = interruption reprise plus tard (pas un échec du créneau).
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ executed: 0, failed: 0, interrupted: 1 });
     expect(onlyRun().status).toBe("RUNNING");
 
     failWrite = () => false;
@@ -152,7 +167,9 @@ describe("A290 — reprise d'une exécution planifiée interrompue", () => {
     expect(run.completedAt).not.toBeNull();
     expect(workflowRunStepResults(run.stepResults).map((r) => r.status)).toEqual(["success"]);
     expect(sendMail).toHaveBeenCalledTimes(1);
-    expect(prismaMock.workflow.update).toHaveBeenCalledTimes(1);
+    // Compteur écrit d'abord (ordre des verrous, revue A316) : le premier appel a été annulé
+    // avec la transaction, le second est le seul enregistré.
+    expect(prismaMock.workflow.update).toHaveBeenCalledTimes(2);
 
     // Passages suivants : plus rien à reprendre, aucun doublon.
     await call("2026-12-16T02:40:00.000Z");
@@ -381,5 +398,58 @@ describe("Revue de A302 — prise de main entrelacée avec une livraison", () =>
     await call("2026-12-16T02:20:00.000Z");
     expect(served).toEqual(["A", "B", "C"]);
     expect(onlyRun().status).toBe("COMPLETED");
+  });
+});
+
+describe("A315/A316 — réservation sous verrou et clôture avec ses compteurs", () => {
+  it("A315 — le créneau planifié est réservé sous le verrou du workflow, sans contrôle des exécutions en cours", async () => {
+    setupStore(EMAIL_WORKFLOW);
+    await call("2026-12-16T02:00:00.000Z");
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+    const [, key] = vi.mocked(prismaMock.$executeRaw).mock.calls[0] as unknown as [TemplateStringsArray, string];
+    expect(key).toBe("workflow-run:wf-1");
+    expect(prismaMock.workflowRun.findFirst).not.toHaveBeenCalled();
+    expect(onlyRun().status).toBe("COMPLETED");
+  });
+
+  it("A316 — le compteur du workflow ne s'enregistre pas : rien n'est clôturé à moitié, la reprise clôture sans renvoyer le courriel", async () => {
+    setupStore(EMAIL_WORKFLOW);
+    prismaMock.workflow.update.mockRejectedValueOnce(new Error("panne compteur"));
+
+    const first = await call("2026-12-16T02:00:00.000Z");
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ failed: 0, interrupted: 1 });
+    // Transaction annulée : pas d'exécution COMPLETED avec un compteur à zéro.
+    expect(onlyRun().status).toBe("RUNNING");
+    expect(workflowRunStepResults(onlyRun().stepResults).map((r) => r.status)).toEqual(["success"]);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+
+    const later = await call("2026-12-16T02:20:00.000Z");
+    expect(later.status).toBe(200);
+    expect(onlyRun().status).toBe("COMPLETED");
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    // Un appel en échec (annulé) puis un seul compteur enregistré.
+    expect(prismaMock.workflow.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("A316 — condition fausse puis clôture non enregistrée, workflow désactivé entre-temps : clôturée COMPLETED, pas « étapes restantes non exécutées »", async () => {
+    const wf = {
+      ...EMAIL_WORKFLOW,
+      isActive: true,
+      steps: [
+        { id: "cond", type: "condition", config: { field: "amount", operator: "gt", value: 900 } },
+        EMAIL_WORKFLOW.steps[0],
+      ],
+    };
+    setupStore(wf);
+    prismaMock.workflow.update.mockRejectedValueOnce(new Error("panne compteur"));
+    await call("2026-12-16T02:00:00.000Z");
+    expect(onlyRun().status).toBe("RUNNING");
+    wf.isActive = false;
+    await call("2026-12-16T02:20:00.000Z");
+    expect(onlyRun().status).toBe("COMPLETED");
+    expect(onlyRun().error).toBeNull();
+    expect(workflowRunStepResults(onlyRun().stepResults).map((r) => r.status)).toEqual(["success", "skipped"]);
+    expect(sendMail).not.toHaveBeenCalled();
   });
 });
