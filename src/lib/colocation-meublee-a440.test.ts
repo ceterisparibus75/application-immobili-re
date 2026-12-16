@@ -1,7 +1,7 @@
 // Décision du 16/12/2026 (relecture adverse A440) : colocation et sous-location
 // suivent la règle du meublé ou du vide selon la case « Logement meublé » du bail
-// (`Lease.isFurnished`). Inconnue (baux existants) : règle la plus prudente, sans
-// deviner, et avertissement invitant à compléter.
+// (`Lease.isFurnished`). Inconnue (baux existants) : ancienne règle et avertissement
+// « terme à vérifier » (décision du 16/12/2026, voir logement-meuble-inconnu-a440.test.ts).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -14,12 +14,13 @@ const utc = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const local = (y: number, m: number, day: number) => new Date(y, m - 1, day);
 
 describe("reconduction tacite d'une colocation ou d'une sous-location", () => {
-  it("meublé 1 an ; vide 3 ou 6 ans selon le bailleur ; inconnu 1 an (période la plus courte)", () => {
+  it("meublé 1 an ; vide 3 ou 6 ans selon le bailleur ; inconnu : durée du bail, au moins un an", () => {
     for (const type of ["COLOCATION", "SOUS_LOCATION"]) {
       expect(tacitRenewalPeriodMonths(type, 36, true, true)).toBe(12);
       expect(tacitRenewalPeriodMonths(type, 12, true, false)).toBe(36);
       expect(tacitRenewalPeriodMonths(type, 12, false, false)).toBe(72);
-      expect(tacitRenewalPeriodMonths(type, 36, false, null)).toBe(12);
+      expect(tacitRenewalPeriodMonths(type, 36, false, null)).toBe(36);
+      expect(tacitRenewalPeriodMonths(type, 6, false, null)).toBe(12);
     }
   });
 
@@ -33,14 +34,14 @@ describe("reconduction tacite d'une colocation ou d'une sous-location", () => {
     expect(r.detail).not.toContain("non renseigné");
   });
 
-  it("case non renseignée : 1 an retenu par prudence et invitation à compléter", () => {
+  it("case non renseignée : ancienne règle (durée du bail), sans reconduction forcée à un an", () => {
     const r = getLeaseTermStatus(
       { leaseType: "COLOCATION", status: "EN_COURS", startDate: utc("2020-01-01"), endDate: utc("2023-01-01"),
         durationMonths: 36, exitDate: null, naturalPersonLessor: true, isFurnished: null },
       utc("2025-06-01"),
     );
     expect(r.currentTermEnd).toEqual(utc("2026-01-01"));
-    expect(r.detail).toContain("Complétez la case « Logement meublé » du bail");
+    expect(r.renewals).toBe(1);
   });
 });
 
@@ -58,8 +59,8 @@ describe("gel DPE d'une colocation", () => {
     expect(dpeFreezeStartDate({ ...coloc, isFurnished: true })).toEqual(local(2023, 1, 1));
   });
 
-  it("non renseignée : aucune devinette, seuil du 24/08/2022 (gel le plus large)", () => {
-    expect(dpeFreezeStartDate({ ...coloc, isFurnished: null })).toEqual(local(2022, 8, 24));
+  it("non renseignée : ancienne règle (reconduite pour sa durée, 3 ans) → gel au 01/01/2024", () => {
+    expect(dpeFreezeStartDate({ ...coloc, isFurnished: null })).toEqual(local(2024, 1, 1));
   });
 });
 
@@ -87,10 +88,10 @@ describe("contrôles légaux d'une colocation ou d'une sous-location", () => {
     expect(getLeaseLegalIssues({ ...coloc, depositAmount: 2000, isFurnished: true }).errors[0]).toContain("art. 25-6");
   });
 
-  it("non renseignée : règle antérieure (rien de bloqué à tort) et invitation à compléter", () => {
+  it("non renseignée : règle antérieure (rien de bloqué à tort) et « terme à vérifier »", () => {
     const r = getLeaseLegalIssues({ ...coloc, isFurnished: null });
     expect(r.errors).toEqual([]);
-    expect(r.warnings.some((w) => w.includes("Complétez la case « Logement meublé »"))).toBe(true);
+    expect(r.warnings.some((w) => w.includes("Logement meublé non renseigné : terme à vérifier"))).toBe(true);
   });
 
   it("sous-location : même répartition, en avertissement", () => {

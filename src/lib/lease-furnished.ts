@@ -8,7 +8,11 @@
  * bail (`Lease.isFurnished`) le précise :
  * - true : meublé ; false : vide ;
  * - null : inconnu (baux antérieurs au 16/12/2026, imports) — jamais deviné :
- *   la règle la plus prudente s'applique et un avertissement invite à compléter.
+ *   la règle antérieure s'applique (terme et durée minimale selon le type de
+ *   bail, reconduction pour la durée du bail, au moins un an) et l'avertissement
+ *   « Logement meublé non renseigné : terme à vérifier » s'affiche sur la fiche
+ *   du bail et dans l'alerte d'échéance, avec un lien pour renseigner la case
+ *   (décision du 16/12/2026 : « ancienne règle + avertissement »).
  *
  * Fonctions pures, utilisables côté serveur comme côté client.
  */
@@ -28,5 +32,17 @@ export function normalizeIsFurnished(leaseType: string | null | undefined, value
 }
 
 /** Avertissement d'une colocation ou sous-location dont la case n'est pas renseignée. */
-export const IS_FURNISHED_MISSING_WARNING =
-  "Logement meublé ou vide non renseigné : la règle la plus prudente est appliquée. Complétez la case « Logement meublé » du bail.";
+export const IS_FURNISHED_MISSING_WARNING = "Logement meublé non renseigné : terme à vérifier";
+
+/** Libellé du lien qui mène à la case (fiche du bail, alerte d'échéance). */
+export const IS_FURNISHED_FILL_LINK_LABEL = "Renseigner la case « Logement meublé »";
+
+/** Page où renseigner la case. */
+export function isFurnishedFillHref(leaseId: string): string {
+  return `/baux/${leaseId}/modifier`;
+}
+
+/** Colocation ou sous-location dont la case « Logement meublé » n'est pas renseignée. */
+export function isFurnishedMissing(leaseType: string | null | undefined, isFurnished: boolean | null | undefined): boolean {
+  return leaseAsksFurnished(leaseType) && (isFurnished === null || isFurnished === undefined);
+}

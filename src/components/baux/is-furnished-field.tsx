@@ -37,7 +37,7 @@ export function IsFurnishedField({
         </p>
         {value === null && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-warning">
-            <span>Non renseigné : la règle la plus prudente est appliquée.</span>
+            <span>Logement meublé non renseigné : terme à vérifier.</span>
             <Button type="button" variant="outline" size="sm" onClick={() => onChange(false)}>
               Logement vide
             </Button>

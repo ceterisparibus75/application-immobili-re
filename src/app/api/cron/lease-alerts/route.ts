@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
-import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
+import { formatLeaseRenewalAlert, getLeaseRenewalAlert, leaseRenewalAlertLink } from "@/lib/lease-renewal-alert";
 import { naturalPersonLessorOf } from "@/lib/lease-term";
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
@@ -109,7 +109,8 @@ export async function GET(req: NextRequest) {
         type: "BAIL_EXPIRING",
         title,
         message,
-        link: `/baux/${lease.id}`,
+        // Case « Logement meublé » manquante : le lien mène à la case (décision du 16/12/2026).
+        link: leaseRenewalAlertLink(alert, lease.id),
         since: alert.dedupeFrom,
       });
       if (created > 0) notificationsCreated++;

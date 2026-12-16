@@ -27,6 +27,7 @@
 import { addMonthsUtc, getNoticeRule } from "@/lib/lease-exit";
 import { toUtcDay } from "@/lib/lease-exit-prorata";
 import { getLeaseTermStatus, type LeaseTermInput } from "@/lib/lease-term";
+import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING, isFurnishedFillHref, isFurnishedMissing } from "@/lib/lease-furnished";
 
 /** Marge avant la date limite du congé, en mois. */
 export const RENEWAL_ALERT_MARGIN_MONTHS = 1;
@@ -67,6 +68,11 @@ export type LeaseRenewalAlert = {
   basis: string;
   /** Ce qui se passe au terme à défaut de congé. */
   outcome: string;
+  /**
+   * Colocation ou sous-location sans case « Logement meublé » : terme calculé
+   * selon la règle antérieure, à vérifier (décision du 16/12/2026).
+   */
+  furnishedMissing: boolean;
 };
 
 function fmt(date: Date): string {
@@ -138,7 +144,13 @@ export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date
     landlordDeadline,
     basis: months.basis,
     outcome: outcomeAtTerm(lease, termEnd),
+    furnishedMissing: isFurnishedMissing(lease.leaseType, lease.isFurnished),
   };
+}
+
+/** Lien de la notification : la case à renseigner si elle manque, sinon la fiche du bail. */
+export function leaseRenewalAlertLink(alert: LeaseRenewalAlert, leaseId: string): string {
+  return alert.furnishedMissing ? isFurnishedFillHref(leaseId) : `/baux/${leaseId}`;
 }
 
 /** Texte de la notification. */
@@ -162,6 +174,9 @@ export function formatLeaseRenewalAlert(
   if (alert.tenantNoticeMonths) parts.push(`Préavis du locataire : ${alert.tenantNoticeMonths} mois.`);
   parts.push(`Base : ${alert.basis}.`);
   parts.push(alert.outcome);
+  if (alert.furnishedMissing) {
+    parts.push(`${IS_FURNISHED_MISSING_WARNING}. Renseignez la case « ${IS_FURNISHED_LABEL} » du bail depuis le lien de cette alerte.`);
+  }
   if (alert.stage === "RAPPEL" && alert.landlordDeadline) {
     const left = Math.round((alert.landlordDeadline.getTime() - toUtcDay(now).getTime()) / (24 * 60 * 60 * 1000));
     return {

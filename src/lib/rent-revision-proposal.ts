@@ -129,7 +129,8 @@ export interface DpeFreezeInput {
   naturalPersonLessor?: boolean | null;
   /**
    * Colocation, sous-location : logement meublé (`Lease.isFurnished`, décision du
-   * 16/12/2026) ; inconnu alors que la durée en dépend → même traitement.
+   * 16/12/2026) ; inconnu → règle antérieure (durée du bail, au moins un an), comme
+   * le terme du bail (`lease-term.ts`).
    */
   isFurnished?: boolean | null;
 }
@@ -185,10 +186,12 @@ export function dpeFreezeStartDate(input: DpeFreezeInput): Date | null {
 
   const candidates: Date[] = [toParisDay(input.startDate), ...(input.renewalDates ?? []).map(toParisDay)];
   const leaseType = String(input.leaseType);
-  // Donnée inconnue (qualité du bailleur, logement meublé) : toutes les valeurs possibles
+  // Qualité du bailleur inconnue : toutes les valeurs possibles
   // sont essayées ; seule une durée qui n'en dépend pas est retenue, sinon seuil.
   const lessorValues = typeof input.naturalPersonLessor === "boolean" ? [input.naturalPersonLessor] : [true, false];
-  const furnishedValues = typeof input.isFurnished === "boolean" ? [input.isFurnished] : [true, false];
+  // Logement meublé inconnu : règle antérieure au 16/12/2026 (durée du bail), sans hypothèse
+  // (décision du 16/12/2026 « ancienne règle + avertissement »).
+  const furnishedValues: (boolean | null)[] = typeof input.isFurnished === "boolean" ? [input.isFurnished] : [null];
   const periods = new Set<number | null>();
   for (const lessor of lessorValues) {
     for (const furnished of furnishedValues) {
