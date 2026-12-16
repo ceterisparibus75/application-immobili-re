@@ -355,3 +355,67 @@ describe("A366 — immobilisation sortie", () => {
     expect(assetLock).toBeLessThan(create);
   });
 });
+
+describe("Relecture adverse de 458d2b27", () => {
+  it("C1 — un actif sorti n'entre plus dans les comptages bloquants : avertissement à régulariser", async () => {
+    db.journalEntryLine.findMany.mockResolvedValue([]);
+    db.journalEntry.count.mockResolvedValue(0);
+    db.journalEntryLine.count.mockResolvedValue(0);
+    db.fixedAssetDepreciationLine.findMany.mockResolvedValue([]);
+    // Dotation sans écriture d'un actif DISPOSED.
+    db.fixedAssetDepreciationLine.count.mockImplementation((async ({ where }: { where: { fixedAsset: { status: { notIn?: string[]; in?: string[] } } } }) => {
+      const status = where.fixedAsset.status;
+      if (status.notIn) return status.notIn.includes("DISPOSED") ? 0 : 1;
+      if (status.in) return status.in.includes("DISPOSED") ? 1 : 0;
+      return 1;
+    }) as never);
+    const checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, fy.id, db);
+    const check = checklist?.checks.find((c) => c.key === "depreciation");
+    expect(check?.status).toBe("WARNING");
+    expect(check?.detail).toContain("actif sorti : dotation à régulariser avec l'expert-comptable");
+    expect(checklist?.checks.filter((c) => c.status === "BLOCKING").map((c) => c.key)).not.toContain("depreciation");
+  });
+
+  it("M2 — clé étrangère rompue (écriture d'achat supprimée entre-temps) : message explicite", async () => {
+    db.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    db.fixedAsset.create.mockRejectedValue(Object.assign(new Error("Foreign key constraint violated"), { code: "P2003" }));
+    const result = await createFixedAsset(SOCIETY_ID, input);
+    expect(result).toEqual({ success: false, error: "L'écriture d'achat vient d'être supprimée : rechargez la page" });
+  });
+
+  it("M3 — écriture d'achat d'une autre société refusée (anti-IDOR)", async () => {
+    db.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    db.journalEntry.findFirst.mockResolvedValue(null as never);
+    const result = await createFixedAsset(SOCIETY_ID, { ...input, acquisitionJournalEntryId: "clh3x2z4k0009qh8g7z1y2v3z" });
+    expect(result).toEqual({ success: false, error: "Écriture d'achat introuvable" });
+    expect(db.journalEntry.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "clh3x2z4k0009qh8g7z1y2v3z", societyId: SOCIETY_ID } })
+    );
+    expect(db.fixedAsset.create).not.toHaveBeenCalled();
+  });
+
+  it("M3 — même plafond sur une écriture d'achat sans facture déjà liée à un plan", async () => {
+    const ACQ = "clh3x2z4k0009qh8g7z1y2v3z";
+    db.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    db.journalEntry.findFirst.mockResolvedValue({ id: ACQ } as never);
+    db.journalEntryLine.findMany.mockResolvedValue([{ debit: 12000, credit: 0 }] as never);
+    const bases: number[] = [];
+    db.fixedAsset.findMany.mockImplementation((async () => bases.map((b) => ({ depreciableBase: b }))) as never);
+    db.fixedAsset.create.mockImplementation((async ({ data }: { data: { depreciableBase: number } }) => {
+      bases.push(data.depreciableBase);
+      return { id: `asset${bases.length}` };
+    }) as never);
+
+    expect((await createFixedAsset(SOCIETY_ID, { ...input, acquisitionJournalEntryId: ACQ })).success).toBe(true);
+    const second = await createFixedAsset(SOCIETY_ID, { ...input, acquisitionJournalEntryId: ACQ });
+    expect(second.success).toBe(false);
+    expect(second.error).toContain("Cette écriture d'achat est déjà immobilisée à hauteur de 12 000,00 €");
+    expect(bases).toEqual([12000]);
+    // Verrou consultatif de l'écriture pris avant la relecture des plans liés.
+    expect(db.$executeRaw).toHaveBeenCalled();
+    expect(db.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(db.fixedAsset.findMany.mock.invocationCallOrder[0]);
+    expect(db.fixedAsset.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { societyId: SOCIETY_ID, OR: [{ acquisitionJournalEntryId: ACQ }] } })
+    );
+  });
+});
