@@ -29,6 +29,8 @@ const runs = new Map<string, Run>();
 let failWrite: (data: Record<string, unknown>) => boolean = () => false;
 /** Appelé avant chaque écriture de WorkflowRun.update (pour suspendre une exécution). */
 let beforeWrite: (data: Record<string, unknown>) => Promise<void> | void = () => undefined;
+/** Appelé avant chaque WorkflowRun.updateMany (prise de main de la reprise). */
+let beforeClaim: () => void = () => undefined;
 
 function matches(run: Run, where: Record<string, unknown>): boolean {
   if (where.id !== undefined && run.id !== where.id) return false;
@@ -92,6 +94,7 @@ function setupStore(workflow: Omit<typeof EMAIL_WORKFLOW, "steps"> & { steps: Ar
     return { ...run };
   }) as never);
   prismaMock.workflowRun.updateMany.mockImplementation((async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+    beforeClaim();
     let count = 0;
     for (const run of runs.values()) {
       if (!matches(run, where)) continue;
@@ -100,6 +103,10 @@ function setupStore(workflow: Omit<typeof EMAIL_WORKFLOW, "steps"> & { steps: Ar
       count++;
     }
     return { count };
+  }) as never);
+  prismaMock.workflowRun.findUnique.mockImplementation((async ({ where }: { where: { id: string } }) => {
+    const run = runs.get(where.id);
+    return run ? structuredClone(run) : null;
   }) as never);
   prismaMock.workflowRun.findMany.mockImplementation((async ({ where }: { where: { status?: string; startedAt?: { lt: Date } } }) => {
     return [...runs.values()]
@@ -114,6 +121,7 @@ beforeEach(() => {
   runs.clear();
   failWrite = () => false;
   beforeWrite = () => undefined;
+  beforeClaim = () => undefined;
   process.env.CRON_SECRET = "cron-secret";
   vi.mocked(sendMail).mockResolvedValue({ success: true } as never);
 });
@@ -338,5 +346,40 @@ describe("A302 — diffusion interrompue : seuls les destinataires non servis so
 
     await call("2026-12-16T02:40:00.000Z");
     expect(served).toEqual(["A", "B", "C"]);
+  });
+});
+
+describe("Revue de A302 — prise de main entrelacée avec une livraison", () => {
+  it("A302 — une livraison validée par l'exécution d'origine juste avant la prise de main n'est pas écrasée", async () => {
+    setupStore({
+      ...EMAIL_WORKFLOW,
+      steps: [{ id: "diffusion", type: "send_notification", config: { title: "Point" } }],
+    });
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "A" }, { userId: "B" }, { userId: "C" }] as never);
+    const served: string[] = [];
+    let failB = true;
+    prismaMock.notification.create.mockImplementation((async ({ data }: { data: { userId: string } }) => {
+      if (data.userId === "B" && failB) { failB = false; throw new Error("Connexion à la base perdue"); }
+      served.push(data.userId);
+      return {};
+    }) as never);
+    await call("2026-12-16T02:00:00.000Z");
+    expect(served).toEqual(["A"]);
+
+    // Entre la lecture de la reprise et sa prise de main, l'exécution d'origine sert B et
+    // enregistre sa clé (même transaction, ancien bail encore valide).
+    let once = true;
+    beforeClaim = () => {
+      if (!once) return;
+      once = false;
+      served.push("B");
+      const run = onlyRun();
+      const progress = structuredClone(run.stepResults) as { results: Array<{ stepId: string; deliveries?: Record<string, string> }> };
+      progress.results = progress.results.map((r) => r.stepId === "diffusion" ? { ...r, deliveries: { A: "done", B: "done" } } : r);
+      run.stepResults = progress;
+    };
+    await call("2026-12-16T02:20:00.000Z");
+    expect(served).toEqual(["A", "B", "C"]);
+    expect(onlyRun().status).toBe("COMPLETED");
   });
 });
