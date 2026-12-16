@@ -2,32 +2,17 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encryption";
 import {
+  BankSyncTruncatedError,
   syncAccountTransactionsInternal,
   syncQontoTransactionsInternal,
 } from "@/lib/bank-sync";
-import { getPowensConnectionsStatus } from "@/lib/powens";
+import { getPowensConnectionsStatus, getPowensUserAccounts } from "@/lib/powens";
+import { assessPowensConnections } from "@/lib/powens-connection-state";
 import { verifyCronSecret } from "@/lib/cron-auth";
-
-/**
- * États Powens qui exigent une nouvelle authentification forte avant la
- * prochaine synchronisation : la connexion est encore là côté Powens mais
- * la banque ne nous laissera pas lire les opérations tant que l'utilisateur
- * n'est pas repassé par la webview.
- */
-const POWENS_STATES_REQUIRING_RENEWAL = new Set<string>([
-  "SCARequired",
-  "webauthRequired",
-  "additionalInformationNeeded",
-  "decoupled",
-  "validating",
-  "wrongpass",
-  "actionNeeded",
-  "websiteUnavailable",
-  "bug",
-]);
+import { cronJsonResponse } from "@/lib/cron-result";
 
 // Vercel Pro : 300s de budget côté runtime. Permet d'absorber la pagination
-// Powens (jusqu'à 20 000 tx) × plusieurs sociétés sans coupure.
+// Powens (pagination complète, A245) × plusieurs sociétés.
 export const maxDuration = 300;
 
 /**
@@ -77,10 +62,13 @@ export async function GET(request: Request) {
 
   // Pré-check de l'état Powens, une fois par connexion (point 7). On lit
   // /users/{id}/connections, et si une connexion est en SCARequired, wrongpass
-  // etc. on la passe en "expired" + on skip tous ses comptes. Évite d'épuiser
-  // le crédit API en appelant /transactions sur un token qui ne retournera
-  // de toute façon rien.
+  // etc., on écarte les comptes qu'elle porte. Évite d'épuiser le crédit API
+  // en appelant /transactions sur un token qui ne retournera de toute façon
+  // rien. Toutes les connexions de l'utilisateur sont examinées et chaque
+  // compte est rattaché à sa connexion (`id_connection`) quand Powens le dit :
+  // le résultat ne dépend plus de l'ordre de la réponse (A246).
   const powensDegraded = new Set<string>(); // connection.id (BDD) à ne pas synchroniser
+  const powensDegradedAccounts = new Set<string>(); // bankAccount.id à ne pas synchroniser
 
   // Groupe les comptes par connexion : une seule lecture /connections par user
   const byConnection = new Map<string, {
@@ -88,17 +76,23 @@ export async function GET(request: Request) {
     userId: number;
     connectionIdBdd: string;
     powensConnectionId: string | null;
+    accounts: Array<{ id: string; powensAccountId: string }>;
   }>();
   for (const account of powensAccounts) {
     if (!account.connection) continue;
     if (!account.connection.powensAccessToken || !account.connection.powensUserId) continue;
-    if (byConnection.has(account.connection.id)) continue;
+    const existing = byConnection.get(account.connection.id);
+    if (existing) {
+      if (account.powensAccountId) existing.accounts.push({ id: account.id, powensAccountId: account.powensAccountId });
+      continue;
+    }
     try {
       byConnection.set(account.connection.id, {
         userToken: decrypt(account.connection.powensAccessToken),
         userId: parseInt(account.connection.powensUserId, 10),
         connectionIdBdd: account.connection.id,
         powensConnectionId: account.connection.powensConnectionId,
+        accounts: account.powensAccountId ? [{ id: account.id, powensAccountId: account.powensAccountId }] : [],
       });
     } catch {
       // token illisible — sera signalé lors de la sync
@@ -108,19 +102,39 @@ export async function GET(request: Request) {
   for (const entry of byConnection.values()) {
     try {
       const states = await getPowensConnectionsStatus(entry.userId, entry.userToken);
-      let needsRenewal = false;
-      let detectedState: string | null = null;
 
-      // Si on a un powensConnectionId, cible-le ; sinon, dès qu'une des
-      // connexions de l'user est en état dégradé on le signale.
-      const target = entry.powensConnectionId
-        ? states.find((s) => String(s.id) === entry.powensConnectionId)
-        : states[0];
-      if (target?.state && POWENS_STATES_REQUIRING_RENEWAL.has(target.state)) {
-        needsRenewal = true;
-        detectedState = target.state;
+      // Rattachement compte → connexion Powens, utile dès qu'il y a plusieurs
+      // connexions ou qu'aucun identifiant n'est enregistré.
+      const accountConnections = new Map<string, number | null | undefined>();
+      if (states.length > 1 || !entry.powensConnectionId) {
+        try {
+          const remoteAccounts = await getPowensUserAccounts(entry.userId, entry.userToken);
+          for (const remote of remoteAccounts) accountConnections.set(String(remote.id), remote.id_connection);
+        } catch {
+          // rattachement indisponible : règles prudentes d'assessPowensConnections
+        }
       }
-      if (needsRenewal) {
+
+      const assessment = assessPowensConnections({
+        powensConnectionId: entry.powensConnectionId,
+        states,
+        accounts: entry.accounts,
+        accountConnections,
+      });
+
+      if (assessment.linkPowensConnectionId) {
+        try {
+          await prisma.bankConnection.update({
+            where: { id: entry.connectionIdBdd },
+            data: { powensConnectionId: assessment.linkPowensConnectionId },
+          });
+        } catch {
+          // rattachement non enregistré : sans incidence sur ce passage
+        }
+      }
+
+      for (const accountId of assessment.degradedAccountIds) powensDegradedAccounts.add(accountId);
+      if (assessment.expireConnection) {
         await prisma.bankConnection.update({
           where: { id: entry.connectionIdBdd },
           data: { status: "expired" },
@@ -128,7 +142,11 @@ export async function GET(request: Request) {
         powensDegraded.add(entry.connectionIdBdd);
         connectionsExpiredByState++;
         console.warn(
-          `[cron/sync-bank] connexion ${entry.connectionIdBdd} marquée expired (state Powens: ${detectedState})`
+          `[cron/sync-bank] connexion ${entry.connectionIdBdd} marquée expired (state Powens: ${assessment.detectedStates.join(", ")})`
+        );
+      } else if (assessment.degradedAccountIds.size > 0) {
+        errors.push(
+          `Powens ${entry.connectionIdBdd} : renouvellement requis pour ${assessment.degradedAccountIds.size} compte(s) (${assessment.detectedStates.join(", ")})`
         );
       }
     } catch (error) {
@@ -152,6 +170,7 @@ export async function GET(request: Request) {
     if (!account.connection || account.connection.status !== "active") continue;
     if (!account.connection.powensAccessToken || !account.connection.powensUserId) continue;
     if (powensDegraded.has(account.connection.id)) continue;
+    if (powensDegradedAccounts.has(account.id)) continue;
 
     try {
       const userToken = decrypt(account.connection.powensAccessToken);
@@ -168,6 +187,9 @@ export async function GET(request: Request) {
       totalImported += imported;
       accountsSynced++;
     } catch (error) {
+      // Liste tronquée (A245) : les opérations reçues sont enregistrées, la
+      // suite sera reprise au passage suivant — compté comme un échec partiel.
+      if (error instanceof BankSyncTruncatedError) totalImported += error.imported;
       const msg = "Powens " + account.id + ": " + (error instanceof Error ? error.message : "Erreur inconnue");
       errors.push(msg);
       console.error("[cron/sync-bank]", msg);
@@ -221,11 +243,15 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json({
-    success: true,
-    accountsSynced,
-    transactionsImported: totalImported,
-    connectionsExpiredByState,
-    errors: errors.length > 0 ? errors : undefined,
-  });
+  // A248 : toutes les opérations en échec → HTTP 500 ; une partie → HTTP 207
+  // (`outcome: "partial"`), lu par daily-maintenance (`readCronOutcome`).
+  return cronJsonResponse(
+    {
+      accountsSynced,
+      transactionsImported: totalImported,
+      connectionsExpiredByState,
+      errors: errors.length > 0 ? errors : undefined,
+    },
+    { succeeded: accountsSynced, failed: errors.length }
+  );
 }

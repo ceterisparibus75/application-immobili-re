@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import {
   buildDailyDigestForUser,
   getEligibleUserIdsForDigest,
@@ -83,7 +84,8 @@ export async function GET(req: NextRequest) {
     if (errors.length > 0) {
       console.error("[cron/daily-digest]", `${sent} envoyes, ${skipped} ignores, ${errors.length} erreurs`, errors);
     }
-    return NextResponse.json({ success: true, sent, skipped, alreadySent, errors: errors.length });
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    return cronJsonResponse({ sent, skipped, alreadySent, errors: errors.length }, { succeeded: sent, failed: errors.length });
   } catch (error) {
     console.error("[cron/daily-digest]", error);
     return NextResponse.json({ error: "Erreur lors du digest quotidien" }, { status: 500 });
