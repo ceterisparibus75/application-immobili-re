@@ -34,6 +34,7 @@ vi.mock("@/lib/env", () => ({
   env: { AUTH_URL: "https://app.test", NEXT_PUBLIC_SUPABASE_URL: "https://test.invalid", SUPABASE_STORAGE_BUCKET: "documents" },
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
+vi.mock("@/lib/notifications-internal", () => ({ notifyRecipientsOnce: vi.fn(async () => 1) }));
 vi.mock("@/lib/action-society", () => ({
   requireSocietyActionContext: async () => ({ userId: "user" }),
   getOptionalSocietyActionContext: async () => ({ userId: "user" }),
@@ -52,6 +53,7 @@ vi.mock("@/lib/society-storage", async (original) => ({
 import { cancelSignatureRequest, createSignatureRequest, createSignatureRequestFromUrl, syncSignatureStatus } from "@/actions/signature";
 import { archiveSignedDocument, hasTenantChangeSince, retryPendingSignatureWork } from "@/lib/signature-archive";
 import { DocuSignApiError } from "@/lib/docusign-errors";
+import { notifyRecipientsOnce } from "@/lib/notifications-internal";
 
 /** Filtre Prisma simplifié (égalité, in, not, gte, lt, lte, OR, AND). */
 function match(row: Row, where: Row): boolean {
@@ -107,6 +109,7 @@ beforeEach(() => {
   const read = async ({ where }: { where: Row }) => store.rows.filter((r) => match(r, where)).map((r) => ({ ...r }));
   db.$transaction = async (fn: (tx: unknown) => unknown) => fn(db);
   db.$queryRaw = vi.fn();
+  db.userSociety = { findMany: async () => [{ userId: "gestionnaire" }] };
   db.lease = { findFirst: vi.fn(async () => ({ ...store.lease })) };
   db.tenant = { findFirst: async ({ where }: { where: { id: string } }) => (store.tenants.has(where.id) ? { id: where.id } : null) };
   db.leaseTenantHistory = {
@@ -381,9 +384,9 @@ describe("A434 — transfert du bail entre la signature et l'archivage", () => {
     expect(store.docs[0]).toMatchObject({ tenantId: "ancien", leaseId: "b", lotId: "lot" });
   });
 
-  it("ancienne demande sans titulaire figé et transfert postérieur : rattachement nominatif suspendu", async () => {
+  it("demande au titulaire figé et vrai transfert du bail après l'envoi : à classer, motif « transféré » (décision du 16/12/2026)", async () => {
     await send();
-    Object.assign(store.rows[0], { tenantId: null, status: "COMPLETED", createdAt: new Date(Date.now() - DAY) });
+    store.rows[0].status = "COMPLETED";
     store.lease.tenantId = "successeur";
     store.history.push(
       { leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - 400 * DAY), startDate: new Date(Date.now() - 400 * DAY), endDate: new Date() },
@@ -391,47 +394,68 @@ describe("A434 — transfert du bail entre la signature et l'archivage", () => {
     );
 
     await archiveSignedDocument("r0");
-    expect(store.docs[0].tenantId).toBeNull();
-    expect(store.docs[0].leaseId).toBe("b");
-    expect(String(store.docs[0].description)).toMatch(/locataire à rattacher/);
+    expect(store.docs[0]).toMatchObject({ tenantId: null, leaseId: "b", lotId: "lot" });
+    expect(String(store.docs[0].description)).toMatch(/à classer : le bail a été transféré/);
+    expect(notifyRecipientsOnce).toHaveBeenCalledWith(expect.objectContaining({ userIds: ["gestionnaire"], title: "Document signé à classer" }));
   });
 
-  it("ancienne demande sans titulaire figé et sans changement depuis l'envoi : titulaire du bail", async () => {
+  it("demande au titulaire figé, ligne initiale d'un bail à effet futur : rattachée au titulaire, rien à classer", async () => {
     await send();
-    Object.assign(store.rows[0], { tenantId: null, status: "COMPLETED" });
-    store.history.push({ leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - 400 * DAY), startDate: new Date(Date.now() - 400 * DAY), endDate: null });
+    store.rows[0].status = "COMPLETED";
+    store.history.push({ leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - DAY), startDate: new Date(Date.now() + 20 * DAY), endDate: null });
 
     await archiveSignedDocument("r0");
     expect(store.docs[0].tenantId).toBe("ancien");
+    expect(notifyRecipientsOnce).not.toHaveBeenCalled();
   });
 });
 
-describe("A434 (relecture) — bail à effet futur envoyé avant le déploiement", () => {
-  it("la ligne initiale de création datée du début du bail n'est pas un changement de titulaire", async () => {
-    // Bail créé le 05/12/2026, qui commence le 01/01/2027 ; demande envoyée le
-    // 10/12/2026 avant la colonne tenantId, signée après le déploiement.
+describe("Demandes envoyées avant le figement du titulaire — toujours à classer (décision du 16/12/2026)", () => {
+  const archiveOld = async (history: Row[]) => {
     await send();
+    // Bail commençant le 01/01/2027, demande du 10/12/2026 sans titulaire figé.
     Object.assign(store.rows[0], { tenantId: null, status: "COMPLETED", createdAt: new Date("2026-12-10T10:00:00Z") });
-    store.history.push({
-      leaseId: "b",
-      tenantId: "ancien",
-      createdAt: new Date("2026-12-05T09:00:00Z"),
-      startDate: new Date("2027-01-01T00:00:00Z"),
-      endDate: null,
-    });
-
+    store.history.push(...history);
     await archiveSignedDocument("r0");
-    expect(store.docs[0].tenantId).toBe("ancien");
-    expect(String(store.docs[0].description)).not.toMatch(/locataire à rattacher|titulaire du bail a changé/);
+    return store.docs[0];
+  };
+  const honest = /à classer : envoyé avant le figement du titulaire, à rattacher manuellement/;
+
+  it("bail à effet futur (ligne initiale datée du 01/01/2027) : à classer, jamais « le titulaire a changé »", async () => {
+    const doc = await archiveOld([
+      { leaseId: "b", tenantId: "ancien", createdAt: new Date("2026-12-05T09:00:00Z"), startDate: new Date("2027-01-01T00:00:00Z"), endDate: null },
+    ]);
+    expect(doc).toMatchObject({ tenantId: null, leaseId: "b", lotId: "lot" });
+    expect(String(doc.description)).toMatch(honest);
+    expect(String(doc.description)).not.toMatch(/a changé/);
+    expect(notifyRecipientsOnce).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "DOCUMENT_SIGNED", message: expect.stringMatching(/envoyé avant le figement du titulaire/) })
+    );
   });
 
-  it("une sortie du bail après l'envoi (fin de la ligne du titulaire) n'est pas un changement", async () => {
-    await send();
-    Object.assign(store.rows[0], { tenantId: null, status: "COMPLETED", createdAt: new Date(Date.now() - DAY) });
-    store.history.push({ leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - 400 * DAY), startDate: new Date(Date.now() - 400 * DAY), endDate: new Date() });
+  it("aucun changement de titulaire : à classer quand même", async () => {
+    const doc = await archiveOld([
+      { leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - 400 * DAY), startDate: new Date(Date.now() - 400 * DAY), endDate: null },
+    ]);
+    expect(doc.tenantId).toBeNull();
+    expect(String(doc.description)).toMatch(honest);
+  });
 
-    await archiveSignedDocument("r0");
-    expect(store.docs[0].tenantId).toBe("ancien");
+  it("transfert après l'envoi : à classer, même motif honnête", async () => {
+    const doc = await archiveOld([
+      { leaseId: "b", tenantId: "ancien", createdAt: new Date(Date.now() - 400 * DAY), startDate: new Date(Date.now() - 400 * DAY), endDate: new Date() },
+      { leaseId: "b", tenantId: "successeur", createdAt: new Date(), startDate: new Date(), endDate: null, transferType: "CESSION_FONDS" },
+    ]);
+    expect(doc.tenantId).toBeNull();
+    expect(String(doc.description)).toMatch(honest);
+  });
+
+  it("archivage rejoué : un seul document, notification dédupliquée par lien", async () => {
+    await archiveOld([]);
+    expect((await archiveSignedDocument("r0")).status).toBe("already");
+    expect(store.docs).toHaveLength(1);
+    expect(notifyRecipientsOnce).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(notifyRecipientsOnce).mock.calls[0][0].link).toBe("/baux/b?documentSigne=doc1");
   });
 });
 

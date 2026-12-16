@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
+import { notifyRecipientsOnce } from "@/lib/notifications-internal";
+import { reportError } from "@/lib/non-blocking-log";
 import { downloadSignedDocument, findEnvelopeIdByCustomField, getEnvelopeStatus } from "@/lib/docusign";
 import { storageViewUrl, uploadSocietyStorageFile } from "@/lib/society-storage";
 import { buildStorageFileName } from "@/lib/storage-path";
@@ -110,8 +112,8 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
         fileSize: pdf.length,
         mimeType: "application/pdf",
         category: CATEGORY_BY_TYPE[request.documentType],
-        description: holder.ambiguous
-          ? "Document signé électroniquement (DocuSign) — locataire à rattacher : le titulaire du bail a changé depuis l'envoi de la demande"
+        description: holder.toClassify
+          ? `Document signé électroniquement (DocuSign) — à classer : ${TO_CLASSIFY_REASON_TEXT[holder.toClassify]}`
           : "Document signé électroniquement (DocuSign)",
         leaseId: lease?.id ?? null,
         lotId: lease?.lotId ?? null,
@@ -145,46 +147,76 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
       envelopeId: request.envelopeId,
       leaseId: lease?.id ?? null,
       tenantId: holder.tenantId,
-      ...(holder.ambiguous ? { tenantAmbiguous: true } : {}),
+      ...(holder.toClassify ? { toClassify: holder.toClassify } : {}),
     },
   });
+  if (holder.toClassify && lease) {
+    // « À classer » signalé aux gestionnaires (décision du 16/12/2026), une seule
+    // fois par document ; un échec n'empêche pas l'archivage.
+    try {
+      const managers = await prisma.userSociety.findMany({
+        where: { societyId: request.societyId, role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
+        select: { userId: true },
+      });
+      await notifyRecipientsOnce({
+        societyId: request.societyId,
+        userIds: managers.map((m) => m.userId),
+        type: "DOCUMENT_SIGNED",
+        title: "Document signé à classer",
+        message: `« ${request.documentName} » signé électroniquement : ${TO_CLASSIFY_REASON_TEXT[holder.toClassify]}.`,
+        link: `/baux/${lease.id}?documentSigne=${outcome.documentId}`,
+        since: new Date(0),
+      });
+    } catch (error) {
+      reportError("signature.archive.a-classer", error, { signatureRequestId: request.id });
+    }
+  }
   return { status: "archived", documentId: outcome.documentId };
 }
 
+/** Motif d'un PDF signé archivé sans locataire, « à classer » (décision du 16/12/2026). */
+export type SignedDocumentToClassifyReason = "SENT_BEFORE_TENANT_FREEZE" | "LEASE_TRANSFERRED";
+
+export const TO_CLASSIFY_REASON_TEXT: Record<SignedDocumentToClassifyReason, string> = {
+  SENT_BEFORE_TENANT_FREEZE: "envoyé avant le figement du titulaire, à rattacher manuellement au locataire",
+  LEASE_TRANSFERRED: "le bail a été transféré à un autre locataire depuis l'envoi, à rattacher manuellement au locataire",
+};
+
 /**
- * Locataire auquel rattacher le PDF signé (audit A434) : le titulaire du bail
- * figé dans la demande au moment de l'envoi, jamais le titulaire courant (un
- * transfert du bail entre l'envoi et l'archivage classait la pièce au nom du
- * successeur).
+ * Locataire auquel rattacher le PDF signé (audit A434, décision du 16/12/2026).
  *
- * Demandes antérieures à la colonne (`tenantId` nul sur une demande de bail) :
- * le titulaire courant n'est retenu que si l'historique du bail ne montre
- * aucun vrai changement de titulaire enregistré ou prenant effet après
- * l'envoi ; sinon le rattachement nominatif est suspendu (pièce rattachée au
- * bail et au lot seulement, description « locataire à rattacher »).
- * Voir `hasTenantChangeSince` pour ce qui compte comme changement.
+ * - Demande antérieure au figement du titulaire (`tenantId` nul sur une
+ *   demande de bail) : TOUJOURS « à classer » — pièce rattachée au bail et au
+ *   lot sans locataire, motif « envoyé avant le figement du titulaire, à
+ *   rattacher manuellement » ; aucune déduction depuis l'historique (elle
+ *   produisait le faux motif « le titulaire a changé »).
+ * - Demande au titulaire figé : classée à son nom, avec un seul cas de
+ *   non-rattachement, le vrai transfert du bail après l'envoi
+ *   (`hasTenantChangeSince`) → « à classer », motif « transféré ». Locataire
+ *   supprimé depuis : sans rattachement nominatif (contrainte de clé).
  */
 async function resolveSignedDocumentTenant(
   request: { societyId: string; tenantId: string | null; createdAt: Date },
   lease: { id: string; tenantId: string | null } | null
-): Promise<{ tenantId: string | null; ambiguous: boolean }> {
-  if (request.tenantId) {
-    // Locataire supprimé depuis : pièce sans rattachement nominatif plutôt
-    // qu'une erreur de clé étrangère à chaque essai.
-    const tenant = await prisma.tenant.findFirst({
-      where: { id: request.tenantId, societyId: request.societyId },
-      select: { id: true },
-    });
-    return { tenantId: tenant?.id ?? null, ambiguous: false };
+): Promise<{ tenantId: string | null; toClassify: SignedDocumentToClassifyReason | null }> {
+  if (!request.tenantId) {
+    return lease
+      ? { tenantId: null, toClassify: "SENT_BEFORE_TENANT_FREEZE" }
+      : { tenantId: null, toClassify: null };
   }
-  if (!lease) return { tenantId: null, ambiguous: false };
-  const history = await prisma.leaseTenantHistory.findMany({
-    where: { leaseId: lease.id, societyId: request.societyId },
-    select: { tenantId: true, startDate: true, createdAt: true, transferType: true },
-    orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],
+  if (lease) {
+    const history = await prisma.leaseTenantHistory.findMany({
+      where: { leaseId: lease.id, societyId: request.societyId },
+      select: { tenantId: true, startDate: true, createdAt: true, transferType: true },
+      orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],
+    });
+    if (hasTenantChangeSince(history, request.createdAt)) return { tenantId: null, toClassify: "LEASE_TRANSFERRED" };
+  }
+  const tenant = await prisma.tenant.findFirst({
+    where: { id: request.tenantId, societyId: request.societyId },
+    select: { id: true },
   });
-  if (hasTenantChangeSince(history, request.createdAt)) return { tenantId: null, ambiguous: true };
-  return { tenantId: lease.tenantId ?? null, ambiguous: false };
+  return { tenantId: tenant?.id ?? null, toClassify: null };
 }
 
 export type LeaseTenantHistoryLine = {
@@ -208,7 +240,8 @@ export type LeaseTenantHistoryLine = {
  * (`endDate`) ne sont jamais un changement : un bail commençant le 01/01/2027,
  * envoyé à la signature le 10/12/2026, n'a pas changé de titulaire.
  * Même règle dans la requête de contrôle de
- * scripts/20261216_signature_titulaire_fige.sql.
+ * scripts/20261216_signature_titulaire_fige.sql. Ne sert qu'aux demandes au
+ * titulaire figé (décision du 16/12/2026).
  */
 export function hasTenantChangeSince(history: LeaseTenantHistoryLine[], since: Date): boolean {
   if (history.length === 0) return false;

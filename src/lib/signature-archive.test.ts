@@ -28,6 +28,9 @@ const COMPLETED = {
   documentType: "BAIL",
   documentName: "Bail Dupont",
   leaseId: "lease-1",
+  // Titulaire figé à l'envoi (A434) : une demande sans titulaire figé est « à classer ».
+  tenantId: "tenant-1",
+  createdAt: new Date("2026-12-01T10:00:00Z"),
   signedDocumentId: null,
 };
 
@@ -40,6 +43,7 @@ describe("archiveSignedDocument (audit Codex A129)", () => {
     prismaMock.document.create.mockResolvedValue({ id: "doc-signe" } as never);
     prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.leaseTenantHistory.findMany.mockResolvedValue([] as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
   });
 
   it("télécharge le PDF signé, le stocke et le rattache comme document du bail", async () => {
