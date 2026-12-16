@@ -8,7 +8,7 @@ import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import type { AccountType, JournalType, SensNormal } from "@/generated/prisma/client";
-import { checkTiersCollectiveAccountCode, isAuxiliaryAccountCode } from "@/lib/accounting-collective";
+import { checkTiersCollectiveAccountCode, isAuxiliaryAccountCode, storedAccountType } from "@/lib/accounting-collective";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -70,7 +70,7 @@ export async function bulkImportAccounts(
     /** Compte collectif d'un compte auxiliaire (code non numérique), ex. 411000. */
     collectiveAccountCode?: string | null;
   }>,
-): Promise<ActionResult<{ imported: number; skipped: number }>> {
+): Promise<ActionResult<{ imported: number; skipped: number; warnings: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -88,17 +88,19 @@ export async function bulkImportAccounts(
 
     let imported = 0;
     let skipped = 0;
+    const warnings: string[] = [];
 
     for (const account of accounts) {
       const code = account.code.trim().slice(0, 10);
       const label = account.label.trim().slice(0, 255);
       if (!code || !label) { skipped++; continue; }
       // Compte auxiliaire : classe de son collectif, sinon « AUX » (la classe
-      // devinée du fichier, « 6 » par défaut, en faisait une charge).
+      // devinée du fichier, « 6 » par défaut, en faisait une charge). Compte
+      // numérique : classe = premier chiffre du numéro (audit A561 : 706100 de
+      // classe « 4 » venue du fichier reportait le même produit sur deux
+      // exercices) ; une classe contraire du fichier est corrigée et signalée.
       const collectiveAccountCode = isAuxiliaryAccountCode(code) ? collectives.byCode.get(code) ?? null : null;
-      const type = isAuxiliaryAccountCode(code)
-        ? collectiveAccountCode?.charAt(0) ?? "AUX"
-        : account.type.trim().charAt(0);
+      const { type, corrected } = storedAccountType(code, account.type, collectiveAccountCode);
 
       const existing = await prisma.accountingAccount.findUnique({
         where: { societyId_code: { societyId, code } },
@@ -120,6 +122,11 @@ export async function bulkImportAccounts(
           },
         });
         imported++;
+        if (corrected && warnings.length < 50) {
+          warnings.push(
+            `${code} : classe « ${account.type.trim().charAt(0)} » du fichier remplacée par ${type} (premier chiffre du numéro de compte)`
+          );
+        }
       }
     }
 
@@ -129,11 +136,11 @@ export async function bulkImportAccounts(
       action: "CREATE",
       entity: "AccountingAccount",
       entityId: societyId,
-      details: { action: "BULK_IMPORT", imported, skipped },
+      details: { action: "BULK_IMPORT", imported, skipped, correctedClasses: warnings.length },
     });
 
     revalidatePath("/comptabilite");
-    return { success: true, data: { imported, skipped } };
+    return { success: true, data: { imported, skipped, warnings } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -225,7 +232,7 @@ export async function bulkImportJournalEntries(
               societyId,
               code,
               label,
-              type: isAuxiliaryAccountCode(code) ? collectiveAccountCode?.charAt(0) ?? "AUX" : code[0],
+              type: storedAccountType(code, null, collectiveAccountCode).type,
               collectiveAccountCode,
               isActive: true,
             };

@@ -51,7 +51,8 @@ function inferClass(code: string): string {
 
   const first = code.trim().charAt(0);
 
-  if (first >= "1" && first <= "7") return first;
+  // Compte numérique : premier chiffre, classes 8 et 9 comprises (audit A561).
+  if (first >= "1" && first <= "9") return first;
 
   // Compte auxiliaire (code non numérique, ex. LOC001) : classe donnée par son
   // compte collectif, choisi à l'import (décision du 16/12/2026, audit A390) ;
@@ -170,7 +171,9 @@ export async function POST(req: NextRequest) {
 
           const rawType = typeIdx >= 0 ? r[typeIdx] : "";
 
-          const type = rawType ? rawType.trim().charAt(0) : inferClass(code);
+          // Compte numérique : classe = premier chiffre du numéro, la colonne
+          // « classe » du fichier ne la contredit pas (audit A561).
+          const type = /^[1-9]/.test(code) ? inferClass(code) : rawType ? rawType.trim().charAt(0) : inferClass(code);
 
           return { code, label, type: (type >= "1" && type <= "7") ? type : inferClass(code) };
 
@@ -280,7 +283,7 @@ export async function POST(req: NextRequest) {
 
           label: a.label.slice(0, 255),
 
-          type: a.type ?? inferClass(a.code),
+          type: /^[1-9]/.test(a.code.trim()) ? inferClass(a.code) : a.type ?? inferClass(a.code),
 
         }));
 

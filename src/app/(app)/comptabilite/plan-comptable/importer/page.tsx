@@ -39,7 +39,7 @@ export default function ImporterPlanComptablePage() {
   const [parseSource, setParseSource] = useState<"excel" | "pdf-ai" | null>(null);
   const [accounts, setAccounts] = useState<ParsedAccount[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [importResult, setImportResult] = useState<{ imported: number; skipped: number } | null>(null);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; warnings?: string[] } | null>(null);
   // Compte collectif proposé puis choisi pour chaque compte auxiliaire
   // (décision du 16/12/2026, audit A390).
   const [planAccounts, setPlanAccounts] = useState<Array<{ code: string; label: string }>>([]);
@@ -212,6 +212,13 @@ export default function ImporterPlanComptablePage() {
                 <div className="font-semibold">{importResult.imported} compte(s) importé(s) avec succès</div>
                 {importResult.skipped > 0 && (
                   <div className="text-sm text-muted-foreground">{importResult.skipped} compte(s) ignoré(s) — déjà présents dans le plan comptable</div>
+                )}
+                {importResult.warnings && importResult.warnings.length > 0 && (
+                  <ul className="mt-2 text-sm text-warning list-disc pl-5">
+                    {importResult.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
                 )}
               </div>
             </div>

@@ -1,0 +1,254 @@
+// @vitest-environment node
+// Audit A560 à A562 (16/12/2026) : scénarios de l'audit rejoués sur
+// generateOpeningEntries et getAnnualStatements, Prisma simulé en mémoire.
+// Chaque scénario gardait un bilan équilibré : le défaut ne doit plus se
+// produire, et le contrôle de reprise compte par compte doit le signaler.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { prismaMock as db } from "@/test/mocks/prisma";
+import { mockAuthSession } from "@/test/helpers";
+import { generateOpeningEntries } from "@/actions/accounting-fiscal-years";
+import { getAnnualStatements } from "@/actions/annual-statements";
+import { bulkImportAccounts, bulkImportJournalEntries } from "@/actions/accounting-import";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
+
+const SOCIETY = "clh3x2z4k0000qh8g7z1y2v3t";
+const fy = (year: number) => ({
+  id: String(year),
+  year,
+  isClosed: year === 2025,
+  startDate: new Date(`${year}-01-01`),
+  endDate: new Date(`${year}-12-31`),
+});
+
+type Account = { id: string; code: string; label: string; type: string; accountType?: string | null; collectiveAccountCode?: string | null };
+type Line = { accountId: string; debit: number; credit: number };
+type Entry = { id: string; journalType: string; fiscalYearId?: string; piece?: string; reference?: string; entryDate: Date; label: string; lines: { create: Line[] } };
+
+let accounts: Account[];
+let entries: Entry[];
+let source: Line[];
+const line = (code: string, amount: number): Line => ({ accountId: code, debit: Math.max(0, amount), credit: Math.max(0, -amount) });
+
+function matches(entry: Entry, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, value]) => {
+    if (key === "societyId") return true;
+    if (key === "entryDate" && value && typeof value === "object" && "gte" in value) {
+      const range = value as { gte: Date; lt: Date };
+      return entry.entryDate >= range.gte && entry.entryDate < range.lt;
+    }
+    return String((entry as Record<string, unknown>)[key]) === String(value);
+  });
+}
+
+beforeEach(() => {
+  mockAuthSession("ADMIN_SOCIETE", SOCIETY);
+  accounts = [];
+  entries = [];
+  source = [];
+  db.$transaction.mockImplementation((async (fn: (tx: typeof db) => unknown) => fn(db)) as never);
+  db.$queryRaw.mockResolvedValue([{ id: "2026", isClosed: false }] as never);
+  db.fiscalYear.findFirst.mockImplementation((async ({ where }: { where: { id?: string } }) => fy(Number(where.id || 2026))) as never);
+  db.fiscalYear.findUnique.mockImplementation((async ({ where }: { where: { societyId_year?: { year: number } } }) =>
+    fy(where.societyId_year?.year ?? 2026)) as never);
+  db.fiscalYear.count.mockResolvedValue(1);
+  db.accountingAccount.findUnique.mockResolvedValue(null);
+  db.accountingAccount.findMany.mockImplementation((async () => accounts) as never);
+  db.accountingAccount.create.mockImplementation((async ({ data }: { data: Account }) => {
+    const created = { ...data, id: data.code };
+    accounts.push(created);
+    return created;
+  }) as never);
+  db.accountingAccount.upsert.mockImplementation((async ({ create }: { create: Account }) => {
+    const existing = accounts.find((a) => a.code === create.code);
+    if (existing) return existing;
+    const created = { ...create, id: create.code };
+    accounts.push(created);
+    return created;
+  }) as never);
+  db.journalEntry.findFirst.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+    entries.find((entry) => matches(entry, where)) ?? null) as never);
+  db.journalEntry.create.mockImplementation((async ({ data }: { data: Omit<Entry, "id"> }) => {
+    const row = { ...data, id: `e${entries.length}` };
+    entries.push(row);
+    return row;
+  }) as never);
+  db.journalEntryLine.findMany.mockImplementation((async ({ where }: { where: { journalEntry: { entryDate: { gte: Date } } } }) => {
+    const rows =
+      where.journalEntry.entryDate.gte < fy(2025).endDate
+        ? source.map((l) => ({ ...l, journalEntry: { journalType: "OD" } }))
+        : entries.flatMap((e) => e.lines.create.map((l) => ({ ...l, journalEntry: { journalType: e.journalType } })));
+    return rows.map((r) => ({ ...r, account: accounts.find((a) => a.id === r.accountId) }));
+  }) as never);
+});
+
+async function plan(codes: Record<string, string>) {
+  const result = await bulkImportAccounts(
+    SOCIETY,
+    Object.entries(codes).map(([code, type]) => ({ code, label: `Compte ${code}`, type }))
+  );
+  expect(result.success).toBe(true);
+  return result;
+}
+
+async function report(year: string) {
+  const r = await getAnnualStatements(SOCIETY, year);
+  expect(r.success).toBe(true);
+  const b = r.data!.balanceSheet;
+  return { actif: b.totalAssets, passif: b.totalLiabilities, résultat: b.result, équilibre: b.balanced, reprise: b.openingCheck };
+}
+
+describe("A560 — comptes auxiliaires non soldés sans règle de report", () => {
+  it("génération refusée avec la liste des comptes, aucune écriture créée", async () => {
+    await plan({ "512000": "5", "101000": "1", LOC001: "4", FOU001: "4" });
+    source = [line("512000", 500), line("101000", -500), line("LOC001", 850), line("FOU001", -850)];
+    expect((await report("2025")).actif).toBe(1350);
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("LOC001");
+    expect(op.error).toContain("FOU001");
+    expect(op.error).toContain("850,00 € débiteur");
+    expect(entries).toHaveLength(0);
+  });
+
+  it("une fois rattachés à leur collectif, les deux soldes sont repris et la reprise est conforme", async () => {
+    await plan({ "512000": "5", "101000": "1", LOC001: "4", FOU001: "4" });
+    for (const [code, collective] of [["LOC001", "411000"], ["FOU001", "401000"]]) {
+      Object.assign(accounts.find((a) => a.code === code)!, { collectiveAccountCode: collective, type: "4" });
+    }
+    source = [line("512000", 500), line("101000", -500), line("LOC001", 850), line("FOU001", -850)];
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+    expect(op.success).toBe(true);
+
+    const après = await report("2026");
+    expect([après.actif, après.passif, après.équilibre]).toEqual([1350, 1350, true]);
+    expect(après.reprise).toEqual({ status: "CONFORME", previousYear: 2025, discrepancies: [] });
+  });
+
+  it("contrôle de reprise : des à-nouveaux anciens qui omettent les auxiliaires sont signalés malgré l'équilibre", async () => {
+    await plan({ "512000": "5", "101000": "1", LOC001: "4", FOU001: "4" });
+    source = [line("512000", 500), line("101000", -500), line("LOC001", 850), line("FOU001", -850)];
+    // À-nouveaux générés avant le correctif : banque et capital seulement.
+    entries.push({
+      id: "ancien",
+      journalType: "AN",
+      fiscalYearId: "2026",
+      entryDate: new Date("2026-01-01"),
+      label: "À-nouveaux 2026",
+      lines: { create: [line("512000", 500), line("101000", -500)] },
+    });
+
+    const après = await report("2026");
+
+    expect(après.équilibre).toBe(true);
+    expect(après.reprise.status).toBe("ECARTS");
+    expect(après.reprise.discrepancies).toEqual([
+      { code: "FOU001", label: "Compte FOU001", expected: -850, actual: 0 },
+      { code: "LOC001", label: "Compte LOC001", expected: 850, actual: 0 },
+    ]);
+  });
+});
+
+describe("A561 — classe du fichier contraire au numéro", () => {
+  it("la classe découle du numéro, l'import le signale, le produit n'est reporté qu'une fois", async () => {
+    const imported = await plan({ "512000": "5", "706100": "4" });
+    expect(accounts.find((a) => a.code === "706100")?.type).toBe("7");
+    expect(imported.data?.warnings).toEqual([
+      "706100 : classe « 4 » du fichier remplacée par 7 (premier chiffre du numéro de compte)",
+    ]);
+    source = [line("512000", 3000), line("706100", -3000)];
+
+    expect((await report("2025")).résultat).toBe(3000);
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+    expect(op.success).toBe(true);
+    expect(entries[0].lines.create.map((l) => l.accountId).sort()).toEqual(["120000", "512000"]);
+
+    const après = await report("2026");
+    expect(après.résultat).toBe(0);
+    expect(après.reprise.status).toBe("CONFORME");
+  });
+
+  it("classe stockée incohérente déjà en base (avant le correctif) : même critère au bilan et aux à-nouveaux", async () => {
+    accounts.push(
+      { id: "512000", code: "512000", label: "Banque", type: "5" },
+      { id: "706100", code: "706100", label: "Loyers", type: "4" }
+    );
+    source = [line("512000", 3000), line("706100", -3000)];
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(true);
+    expect((await report("2026")).résultat).toBe(0);
+  });
+});
+
+describe("A562 — à-nouveaux déjà importés sans référence interne", () => {
+  it("génération refusée, la pièce importée est citée, les soldes ne sont pas doublés", async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 7500), line("101000", -7500)];
+    const imported = await bulkImportJournalEntries(SOCIETY, [
+      {
+        journalType: "AN",
+        entryDate: "2026-01-01",
+        piece: "AN-2026",
+        label: "À-nouveaux 2026",
+        lines: source.map((l) => ({ accountCode: l.accountId, debit: l.debit, credit: l.credit })),
+      },
+    ]);
+    expect(imported.data?.imported).toBe(1);
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("« AN-2026 » du 01/01/2026");
+    expect(entries).toHaveLength(1);
+    const après = await report("2026");
+    expect([après.actif, après.reprise.status]).toEqual([7500, "CONFORME"]);
+  });
+
+  it("écriture AN sans exercice rattaché, datée dans l'exercice cible : détectée aussi", async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 7500), line("101000", -7500)];
+    entries.push({
+      id: "orpheline",
+      journalType: "AN",
+      piece: "REPRISE",
+      entryDate: new Date("2026-01-01"),
+      label: "Reprise",
+      lines: { create: [line("512000", 7500), line("101000", -7500)] },
+    });
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("« REPRISE »");
+    expect(entries).toHaveLength(1);
+  });
+
+  it("contrôle de reprise : des à-nouveaux doublés sont signalés malgré l'équilibre", async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 7500), line("101000", -7500)];
+    for (const id of ["a", "b"]) {
+      entries.push({
+        id,
+        journalType: "AN",
+        fiscalYearId: "2026",
+        entryDate: new Date("2026-01-01"),
+        label: "À-nouveaux",
+        lines: { create: [line("512000", 7500), line("101000", -7500)] },
+      });
+    }
+
+    const après = await report("2026");
+
+    expect([après.actif, après.équilibre, après.reprise.status]).toEqual([15000, true, "ECARTS"]);
+    expect(après.reprise.discrepancies.map((d) => [d.code, d.expected, d.actual])).toEqual([
+      ["101000", -7500, -15000],
+      ["512000", 7500, 15000],
+    ]);
+  });
+});

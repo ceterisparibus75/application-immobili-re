@@ -36,6 +36,7 @@ function statements(id: string, year: number, products: number): AnnualStatement
       gap: 0,
       unclassified: [],
       abnormalContraAccounts: [],
+      openingCheck: { status: "NON_CONTROLE", previousYear: null, discrepancies: [] },
     },
     incomeStatement: {
       charges: [],

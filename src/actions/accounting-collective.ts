@@ -57,9 +57,9 @@ export async function setAccountCollective(
 
       // Règle « Refuser si exercice clos » (décision du 16/12/2026) : un
       // changement qui fait passer le compte du résultat (6/7) au bilan, ou
-      // l'inverse, selon le bilan de gestion OU la clôture
-      // (`crossesResultBoundary`), réécrirait le résultat d'un exercice clos
-      // s'il y porte des lignes.
+      // l'inverse, selon le critère unique de classe du bilan de gestion et
+      // des à-nouveaux (`crossesResultBoundary`, audit A561), réécrirait le
+      // résultat d'un exercice clos s'il y porte des lignes.
       const after = { code: account.code, type: nextType, accountType: account.accountType, collectiveAccountCode: nextCode };
       if (crossesResultBoundary(account, after)) {
         const closedYears = (await tx.fiscalYear.findMany({

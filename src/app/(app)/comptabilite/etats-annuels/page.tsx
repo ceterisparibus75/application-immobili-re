@@ -283,6 +283,30 @@ export default function AnnualStatementsPage() {
             </Card>
           )}
 
+          {data.balanceSheet.openingCheck?.status === "ECARTS" && (
+            <Card className="border-warning-border bg-warning-soft">
+              <CardContent className="flex items-start gap-3 py-3 text-sm">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                <div className="space-y-1">
+                  <p className="font-medium">
+                    Les à-nouveaux ne reprennent pas exactement les soldes de clôture {data.balanceSheet.openingCheck.previousYear}
+                  </p>
+                  <p className="text-muted-foreground">
+                    Rapprochement compte par compte entre la clôture de l’exercice précédent et le journal des à-nouveaux (AN). Un compte omis ou repris deux fois peut laisser le bilan équilibré : vérifiez le journal AN.
+                  </p>
+                  <ul className="list-inside list-disc">
+                    {data.balanceSheet.openingCheck.discrepancies.map((discrepancy) => (
+                      <li key={discrepancy.code}>
+                        <span className="font-mono">{discrepancy.code}</span> {discrepancy.label} : à-nouveau{" "}
+                        {formatCurrency(discrepancy.actual)}, solde de clôture {formatCurrency(discrepancy.expected)} (débit − crédit)
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {data.balanceSheet.unclassified.length > 0 && (
             <Card className="border-warning-border bg-warning-soft">
               <CardContent className="flex items-start gap-3 py-3 text-sm">
