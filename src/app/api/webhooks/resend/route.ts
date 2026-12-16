@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Webhook } from "svix";
-import type { Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 import { applyResendDeliveryEvent } from "@/lib/email-delivery-proof";
+import { applyChargeStatementDeliveryEvent } from "@/lib/charge-statement-delivery-events";
+import { deliveryEventTransition, resendMessageId } from "@/lib/email-delivery-transitions";
 
 export const dynamic = "force-dynamic";
 
@@ -35,33 +35,6 @@ function verifyResendWebhook(rawBody: string, request: NextRequest): ResendWebho
   }
 }
 
-function providerMessageId(event: ResendWebhookEvent): string | null {
-  const data = event.data ?? {};
-  const id = data.email_id ?? data.emailId ?? data.id;
-  return typeof id === "string" && id.trim() ? id.trim() : null;
-}
-
-function eventDate(event: ResendWebhookEvent): Date {
-  const raw = event.created_at;
-  const date = raw ? new Date(raw) : new Date();
-  return Number.isNaN(date.getTime()) ? new Date() : date;
-}
-
-function statusPatch(type: string, occurredAt: Date) {
-  switch (type) {
-    case "email.delivered":
-      return { status: "DELIVERED" as const, deliveredAt: occurredAt };
-    case "email.bounced":
-      return { status: "BOUNCED" as const, bouncedAt: occurredAt };
-    case "email.complained":
-      return { status: "COMPLAINED" as const, complainedAt: occurredAt };
-    case "email.delivery_delayed":
-      return { status: "DELIVERY_DELAYED" as const };
-    default:
-      return null;
-  }
-}
-
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const rateLimitResponse = await enforceWebhookRateLimit(request, "resend");
   if (rateLimitResponse) return rateLimitResponse;
@@ -73,48 +46,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Webhook Resend non autorisé" }, { status });
   }
 
-  const messageId = providerMessageId(event);
-  const patch = statusPatch(event.type, eventDate(event));
-  if (!messageId || !patch) {
+  // A229 : liste exacte des événements de remise (SDK resend 6.12, `WebhookEvent`),
+  // `email.failed` et `email.suppressed` compris.
+  if (!resendMessageId(event) || !deliveryEventTransition(event.type, event.data)) {
     return NextResponse.json({ ok: true, ignored: true });
   }
 
+  // Une erreur de base remonte en 500 : Resend renvoie alors l'événement, que
+  // l'historique (une ligne par preuve et par identifiant) et les transitions
+  // monotones rendent sans effet s'il avait déjà été appliqué.
   const providerEventId = request.headers.get("svix-id") ?? request.headers.get("webhook-id") ?? null;
   const genericProofResult = await applyResendDeliveryEvent({ providerEventId, event });
+  const chargeResult = await applyChargeStatementDeliveryEvent({ providerEventId, event });
 
-  const deliveries = await prisma.chargeStatementDelivery.findMany({
-    where: { provider: "resend", providerMessageId: messageId },
-    select: { id: true },
+  return NextResponse.json({
+    ok: true,
+    matched: chargeResult.matched,
+    applied: chargeResult.applied,
+    genericMatched: genericProofResult.matched,
   });
-
-  if (deliveries.length === 0) {
-    return NextResponse.json({ ok: true, matched: 0, genericMatched: genericProofResult.matched });
-  }
-
-  const occurredAt = eventDate(event);
-  const deliveryIds = deliveries.map((delivery) => delivery.id);
-
-  await prisma.chargeStatementDelivery.updateMany({
-    where: { id: { in: deliveryIds } },
-    data: {
-      ...patch,
-      lastEventAt: occurredAt,
-      lastEventType: event.type,
-    },
-  });
-
-  const payload = JSON.parse(JSON.stringify(event)) as Prisma.InputJsonValue;
-  await prisma.chargeStatementDeliveryEvent.createMany({
-    data: deliveryIds.map((deliveryId) => ({
-      deliveryId,
-      provider: "resend",
-      providerEventId,
-      eventType: event.type,
-      occurredAt,
-      payload,
-    })),
-    skipDuplicates: true,
-  });
-
-  return NextResponse.json({ ok: true, matched: deliveryIds.length, genericMatched: genericProofResult.matched });
 }

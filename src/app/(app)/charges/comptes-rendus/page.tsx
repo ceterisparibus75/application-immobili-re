@@ -164,7 +164,7 @@ export default async function ComptesRendusPage() {
                                   <><Clock className="h-3 w-3" /> Brouillon</>
                                 )}
                               </Badge>
-                              {latestDelivery && <DeliveryProofBadge sentAt={latestDelivery.createdAt} />}
+                              {latestDelivery && <DeliveryProofBadge sentAt={latestDelivery.createdAt} status={latestDelivery.status} errorMessage={latestDelivery.errorMessage} />}
                               {latestDelivery && <DeliveryProofPdfButton deliveryId={latestDelivery.id} />}
                               <ChargeStatementPdfButton regularizationId={report.id} />
                               {report.isFinalized && report.lease.tenant.email && (
