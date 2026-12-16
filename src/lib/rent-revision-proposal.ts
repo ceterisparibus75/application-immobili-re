@@ -67,6 +67,40 @@ export const MAX_AUTOMATIC_VARIATION = 0.5;
 /** Seuil d'alerte L145-39 : +25 % depuis la dernière fixation. */
 export const L145_39_THRESHOLD = 0.25;
 
+/**
+ * Règle UNIQUE du seuil L145-39 (audit A443), lue par le moteur, le courrier de
+ * révision et le simulateur : le loyer dépasse-t-il de plus de 25 % celui de la
+ * dernière fixation ? Comparaison en centimes entiers, sans arrondir le seuil :
+ * loyer (centimes) × 100 > fixation (centimes) × 125. Fixation 1 000,03 € → seuil
+ * exact 1 250,0375 € : 1 250,04 € le dépasse (l'ancien simulateur arrondissait le
+ * seuil à 1 250,04 € puis ne déclenchait rien). Sans fixation connue : jamais.
+ */
+export function exceedsL145_39Threshold(rentHT: number, lastFixationRentHT: number | null | undefined): boolean {
+  if (lastFixationRentHT == null || !(lastFixationRentHT > 0) || !Number.isFinite(rentHT)) return false;
+  const rentCents = Math.round(Number((rentHT * 100).toFixed(6)));
+  const fixationCents = Math.round(Number((lastFixationRentHT * 100).toFixed(6)));
+  return rentCents * 100 > fixationCents * Math.round((1 + L145_39_THRESHOLD) * 100);
+}
+
+/**
+ * Gel des loyers des logements F/G (loi Climat et résilience) applicable à une
+ * échéance : règle unique du moteur (motif DPE_FREEZE) et du simulateur, qui
+ * l'évalue même quand une proposition en attente masque ce motif (audit A440).
+ */
+export function isDpeFreezeApplicable(
+  regime: IndexationRegime,
+  dpeClass: string | null | undefined,
+  scheduledDate: Date | null | undefined,
+): boolean {
+  return (
+    regime === "LOI_1989" &&
+    Boolean(dpeClass) &&
+    DPE_FROZEN_CLASSES.has(String(dpeClass).toUpperCase()) &&
+    scheduledDate != null &&
+    scheduledDate.getTime() >= DPE_FREEZE_START.getTime()
+  );
+}
+
 /** Fréquence minimale de la révision triennale (L145-38). */
 export const TRIENNIAL_MIN_FREQUENCY = 36;
 
@@ -698,12 +732,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
   }
 
   // DPE F/G (I7)
-  if (
-    regime === "LOI_1989" &&
-    ctx.dpeClass &&
-    DPE_FROZEN_CLASSES.has(ctx.dpeClass.toUpperCase()) &&
-    scheduledDate.getTime() >= DPE_FREEZE_START.getTime()
-  ) {
+  if (ctx.dpeClass && isDpeFreezeApplicable(regime, ctx.dpeClass, scheduledDate)) {
     if (ctx.dpeSource === "DIAGNOSTIC") {
       alerts.push({ code: "DPE_FROM_DIAGNOSTIC", message: "Classe DPE déduite du dernier diagnostic de l'immeuble." });
     }
@@ -954,7 +983,7 @@ function finalize(
   }
   if (result.regime === "ECHELLE_MOBILE") {
     const fixation = ctx.lastFixationRentHT ?? lease.baseRentHT ?? null;
-    if (fixation && fixation > 0 && newRentHT > fixation * (1 + L145_39_THRESHOLD)) {
+    if (fixation && exceedsL145_39Threshold(newRentHT, fixation)) {
       result.alerts.push({
         code: "L145_39_THRESHOLD",
         message: `Loyer révisé supérieur de plus de 25 % au loyer de la dernière fixation (${fixation.toFixed(2)}) : révision judiciaire possible (art. L145-39).`,

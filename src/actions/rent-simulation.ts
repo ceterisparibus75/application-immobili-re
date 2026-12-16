@@ -6,8 +6,15 @@ import type { ActionResult } from "@/actions/society";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { computeProposalForLeaseRecord, getIndicesForType, loadLeaseRevisionProposal } from "@/lib/rent-revision-loader";
-import { isLeaseRevisable, parseIndexQuarter, resolveCapTerritory } from "@/lib/rent-revision-proposal";
 import {
+  isDpeFreezeApplicable,
+  isLeaseRevisable,
+  parseIndexQuarter,
+  resolveCapTerritory,
+  resolveDpeClass,
+} from "@/lib/rent-revision-proposal";
+import {
+  annualizedFixedRatePct,
   averageAnnualIndexVariation,
   isCommercialRegime,
   simulateRentIndexation,
@@ -24,8 +31,17 @@ export type LeaseRentSimulation = {
   lastFixationRentHT: number | null;
   frequencyMonths: number;
   years: number;
-  /** Hypothèse retenue (%/an) */
+  /**
+   * Hypothèse retenue, en % : variation annuelle de l'indice, ou taux fixe
+   * appliqué selon `fixedRateMode` (par révision ou par an, A441).
+   */
   annualVariationPct: number;
+  /** Hypothèse saisie par l'utilisateur (sinon valeur par défaut, A442) */
+  customVariation: boolean;
+  /** Taux fixe : mode d'application du bail (null hors taux fixe, A441) */
+  fixedRateMode: "PAR_REVISION" | "PAR_AN" | null;
+  /** Taux fixe : équivalent annuel de l'hypothèse (null hors taux fixe, A441) */
+  annualizedVariationPct: number | null;
   /** Hypothèse par défaut et son origine */
   defaultVariationPct: number;
   defaultVariationSource: "INDEX_AVERAGE" | "FIXED_RATE" | "FALLBACK";
@@ -35,6 +51,12 @@ export type LeaseRentSimulation = {
    * depuis) : exclue du loyer de départ et du calendrier, à recalculer (A350).
    */
   staleProposal: boolean;
+  /**
+   * Proposition de révision en attente sur un logement au loyer gelé (DPE F/G) :
+   * le gel prime, la simulation part du loyer en vigueur ; proposition à
+   * réexaminer (A440).
+   */
+  frozenPendingProposal: boolean;
   result: RentSimulationResult;
 };
 
@@ -94,13 +116,28 @@ export async function getLeaseRentSimulation(
       defaultVariationSource = avg === null ? "FALLBACK" : "INDEX_AVERAGE";
     }
 
-    const pending = proposal.pendingRevision;
+    // Gel DPE (A440) : le moteur renvoie d'abord PENDING_EXISTS quand une proposition est en
+    // attente, ce qui masquait DPE_FREEZE. Le gel est évalué à part, avec la même règle
+    // (`isDpeFreezeApplicable`) à la date de la proposition : il prime, la simulation part du
+    // loyer en vigueur et la proposition est signalée à réexaminer.
+    const pendingRevision = proposal.pendingRevision;
+    const frozenPendingProposal =
+      pendingRevision !== null &&
+      isDpeFreezeApplicable(
+        proposal.regime,
+        resolveDpeClass(lease.lot?.dpeClass, lease.lot?.building?.diagnostics ?? []).dpeClass,
+        pendingRevision.scheduledDate ?? proposal.scheduledDate,
+      );
+    const frozen = proposal.blockReason?.code === "DPE_FREEZE" || frozenPendingProposal;
+    const pending = frozenPendingProposal ? null : pendingRevision;
     const startRentHT = pending ? pending.newRentHT : lease.currentRentHT;
     // Échéances contractuelles du calendrier commun (A193, A195) : une échéance due non
     // préparée est projetée à sa date contractuelle, jamais à la date du jour.
     const start = simulationStartFromProposal(lease, proposal);
+    const customVariation = parsed.data.annualVariationPct != null;
     const annualVariationPct = parsed.data.annualVariationPct ?? defaultVariationPct;
-    const frozen = proposal.blockReason?.code === "DPE_FREEZE";
+    const isFixedRate = lease.indexType === "POURCENTAGE_FIXE";
+    const fixedRateMode = isFixedRate ? (lease.fixedRateMode === "PAR_AN" ? "PAR_AN" : "PAR_REVISION") : null;
 
     const result = simulateRentIndexation({
       regime: proposal.regime,
@@ -134,10 +171,16 @@ export async function getLeaseRentSimulation(
         frequencyMonths: proposal.frequencyMonths,
         years: parsed.data.years,
         annualVariationPct,
+        customVariation,
+        fixedRateMode,
+        annualizedVariationPct: fixedRateMode
+          ? annualizedFixedRatePct(annualVariationPct, proposal.frequencyMonths, fixedRateMode)
+          : null,
         defaultVariationPct,
         defaultVariationSource,
         frozen,
         staleProposal,
+        frozenPendingProposal,
         result,
       },
     };
