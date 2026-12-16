@@ -42,6 +42,15 @@ Correctifs A01 à A11 et A20 de l'audit Codex (branche `chantier/paiements-concu
 - **Échéances d'emprunt** (A20) : `amountMatches` exige l'égalité au centime (fini la tolérance de 2 % qui créait débit 1 000 € / crédit 985 €) — pour le rapprochement comme pour les suggestions. Choix : refuser plutôt qu'absorber l'écart, faute de compte d'écart dans le plan comptable de l'application et pour ne pas modifier d'office intérêts ou assurance. Toute écriture du module de rapprochement passe par `assertBalancedJournalLines` (débit = crédit au centime, sinon `UnbalancedJournalEntryError` : « Écriture déséquilibrée : débit … € et crédit … €. Le rapprochement n'a pas été enregistré. »).
 - **Constat production (lecture seule, 17/12/2026)** : aucune transaction dont les affectations dépassent le montant, aucun virement réparti entre plusieurs locataires, aucun paiement en double (y compris sessions Stripe et GoCardless), aucun mandat SEPA ; 20 transactions rapprochées sans écriture BQUE ; 11 transactions closes avec surplus implicite (132,68 € au total, un seul locataire chacune) ; 2 reprises rapprochées (6 055,67 €) comptées à tort dans les rapports d'impayés jusqu'à ce correctif ; 168 paiements que l'ancienne règle des deux minutes aurait supprimés à l'annulation (tous des virements).
 
+## Réception des factures fournisseurs et preuves d'envoi (audit Codex du 16/12/2026, A224 à A231)
+
+Branche `chantier/reception-preuves`.
+
+- **Réception par courriel** (`src/app/api/webhooks/email-inbound/route.ts`, règles dans `src/lib/supplier-inbound.ts`, testées) :
+  - **A224** — une pièce jointe s'identifie par son identifiant Resend (`attachments[].id` du webhook `email.received`, repris par `emails.receiving.attachments.list/get`), puis son Content-ID ; jamais par son nom (deux « facture.pdf » donnaient une seule facture, avec le contenu de la première). Référence `FINV-EMAIL-<courriel>-<pièce>` et chemin de stockage `documents/<société>/supplier-invoices/email/<courriel>/<pièce>_<nom>` uniques par pièce et stables d'une tentative à l'autre (`upsert: true` : une reprise réécrit le même objet).
+  - **A226** — la boîte configurée est cherchée parmi to, cc et bcc (adresses en minuscules, `inboxEmail in [...]`), puis, à défaut, dans les en-têtes Delivered-To / X-Original-To lus par `emails.receiving.get` (absents du webhook).
+  - **A227** — une pièce sans nom devient « piece-jointe-<n>.pdf » (n = rang dans le courriel) ; candidates : type PDF, nom en .pdf ou type générique (`application/octet-stream`…) ; un PDF est reconnu par son type MIME ou par « %PDF- » dans ses premiers octets (sinon écarté).
+
 ## Environnement de développement
 
 **Plateforme cible : macOS.** Dev exclusivement sur macOS (Darwin) — l'historique du repo a démarré sur Windows mais le développement actuel se fait sur Mac.
