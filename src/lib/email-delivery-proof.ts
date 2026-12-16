@@ -1,6 +1,13 @@
 import { createHash } from "crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import {
+  deliveryEventTransition,
+  deliveryTransitionData,
+  deliveryTransitionWhere,
+  resendEventDate,
+  resendMessageId,
+} from "@/lib/email-delivery-transitions";
 
 export type EmailDeliveryProofContext = {
   societyId?: string | null;
@@ -51,7 +58,7 @@ function stableJsonStringify(value: unknown): string {
     .join(",")}}`;
 }
 
-function payloadWithIntegrityHash(event: ResendDeliveryEvent): Prisma.InputJsonValue {
+export function payloadWithIntegrityHash(event: ResendDeliveryEvent): Prisma.InputJsonValue {
   const payloadSha256 = sha256(stableJsonStringify(event));
   return safeJson({
     ...event,
@@ -61,31 +68,6 @@ function payloadWithIntegrityHash(event: ResendDeliveryEvent): Prisma.InputJsonV
       payloadCanonicalization: "stable-json-v1",
     },
   });
-}
-
-function messageId(event: ResendDeliveryEvent): string | null {
-  const raw = event.data?.email_id ?? event.data?.emailId ?? event.data?.id;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
-}
-
-function occurredAt(event: ResendDeliveryEvent): Date {
-  const date = event.created_at ? new Date(event.created_at) : new Date();
-  return Number.isNaN(date.getTime()) ? new Date() : date;
-}
-
-function statusPatch(type: string, date: Date) {
-  switch (type) {
-    case "email.delivered":
-      return { status: "DELIVERED" as const, deliveredAt: date };
-    case "email.bounced":
-      return { status: "BOUNCED" as const, bouncedAt: date };
-    case "email.complained":
-      return { status: "COMPLAINED" as const, complainedAt: date };
-    case "email.delivery_delayed":
-      return { status: "DELIVERY_DELAYED" as const, deliveryDelayedAt: date };
-    default:
-      return null;
-  }
 }
 
 export async function createEmailDeliveryProof(input: {
@@ -139,30 +121,40 @@ export async function createEmailDeliveryProof(input: {
   });
 }
 
+/**
+ * Applique un événement Resend aux preuves du message (A228, A229) : transition
+ * monotone et conditionnelle (`email-delivery-transitions.ts`), historique
+ * systématique (une ligne par preuve et par identifiant d'événement).
+ */
 export async function applyResendDeliveryEvent(input: {
   providerEventId?: string | null;
   event: ResendDeliveryEvent;
-}): Promise<{ matched: number }> {
-  const providerMessageId = messageId(input.event);
-  const date = occurredAt(input.event);
-  const patch = statusPatch(input.event.type, date);
-  if (!providerMessageId || !patch) return { matched: 0 };
+}): Promise<{ matched: number; applied: number }> {
+  const providerMessageId = resendMessageId(input.event);
+  const date = resendEventDate(input.event);
+  const transition = deliveryEventTransition(input.event.type, input.event.data);
+  if (!providerMessageId || !transition) return { matched: 0, applied: 0 };
 
   const proofs = await prisma.emailDeliveryProof.findMany({
     where: { provider: "resend", providerMessageId },
     select: { id: true },
   });
-  if (proofs.length === 0) return { matched: 0 };
+  if (proofs.length === 0) return { matched: 0, applied: 0 };
 
   const proofIds = proofs.map((proof) => proof.id);
-  await prisma.emailDeliveryProof.updateMany({
-    where: { id: { in: proofIds } },
-    data: {
-      ...patch,
-      lastEventAt: date,
-      lastEventType: input.event.type,
-    },
+  const { count: applied } = await prisma.emailDeliveryProof.updateMany({
+    where: deliveryTransitionWhere(proofIds, transition.next, date),
+    data: deliveryTransitionData(input.event.type, transition, date),
   });
+
+  // Événement ignoré (plus ancien ou statut terminal) : son horodatage propre
+  // est tout de même conservé s'il manquait (ex. livraison reçue après une plainte).
+  if (transition.dateField) {
+    await prisma.emailDeliveryProof.updateMany({
+      where: { id: { in: proofIds }, [transition.dateField]: null },
+      data: { [transition.dateField]: date },
+    });
+  }
 
   await prisma.emailDeliveryEvent.createMany({
     data: proofIds.map((proofId) => ({
@@ -176,5 +168,5 @@ export async function applyResendDeliveryEvent(input: {
     skipDuplicates: true,
   });
 
-  return { matched: proofIds.length };
+  return { matched: proofIds.length, applied };
 }

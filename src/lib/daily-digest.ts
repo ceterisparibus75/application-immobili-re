@@ -139,11 +139,14 @@ async function buildSocietyBlock(
         expiresAt: { gte: now, lte: in30Days },
       },
     }),
+    // Échecs des dernières 24 h : envoi refusé, rejet, `email.failed` ou
+    // `email.suppressed` (A229) — y compris ceux signalés par Resend après coup
+    // pour un envoi plus ancien (`lastEventAt` = dernier événement appliqué).
     prisma.emailDeliveryProof.count({
       where: {
         societyId,
         status: { in: ["FAILED", "BOUNCED"] },
-        sentAt: { gte: yesterday },
+        OR: [{ sentAt: { gte: yesterday } }, { lastEventAt: { gte: yesterday } }],
       },
     }),
     // Motifs mémorisés par le cron rent-revisions (I16) et le contrôle de
