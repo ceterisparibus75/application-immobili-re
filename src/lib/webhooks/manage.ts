@@ -1,0 +1,125 @@
+import { randomBytes } from "crypto";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { encrypt } from "@/lib/encryption";
+import { createAuditLog } from "@/lib/audit";
+import { serializeWebhook, webhookSelect } from "@/lib/public-api/serializers";
+import { checkWebhookUrl } from "./url-safety";
+import { WEBHOOK_EVENTS, PLANNED_WEBHOOK_EVENTS } from "./events";
+
+/**
+ * Création et suppression des webhooks, communes à l'API publique
+ * (`/api/v1/webhooks`) et à l'écran Paramètres › Clés API et webhooks.
+ * Fonctions internes sans contrôle d'accès : l'appelant a déjà prouvé la
+ * société (clé API ou rôle ADMIN_SOCIETE). Jamais dans un fichier "use server".
+ */
+
+export const MAX_WEBHOOKS_PER_SOCIETY = 10;
+
+export const createWebhookSchema = z.object({
+  url: z.string({ required_error: "L'URL est obligatoire." }).trim().min(1, "L'URL est obligatoire.").max(2048, "L'URL dépasse 2 048 caractères."),
+  events: z
+    .array(z.string(), { required_error: "Indiquez au moins un événement.", invalid_type_error: "« events » doit être une liste." })
+    .min(1, "Indiquez au moins un événement.")
+    .max(WEBHOOK_EVENTS.length, "Trop d'événements.")
+    .superRefine((events, ctx) => {
+      const unknown = events.filter((e) => !(WEBHOOK_EVENTS as readonly string[]).includes(e));
+      if (unknown.length === 0) return;
+      const planned = unknown.filter((e) => (PLANNED_WEBHOOK_EVENTS as readonly string[]).includes(e));
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          planned.length > 0
+            ? `Événement(s) pas encore disponible(s) : ${planned.join(", ")}. Événements disponibles : ${WEBHOOK_EVENTS.join(", ")}.`
+            : `Événement(s) inconnu(s) : ${unknown.join(", ")}. Événements disponibles : ${WEBHOOK_EVENTS.join(", ")}.`,
+      });
+    }),
+});
+
+export type CreateWebhookInput = z.infer<typeof createWebhookSchema>;
+
+export type WebhookActor = { userId?: string | null; apiKeyId?: string | null; apiKeyPrefix?: string | null; ipAddress?: string };
+
+export type CreateWebhookResult =
+  | { ok: true; webhook: ReturnType<typeof serializeWebhook> & { secret: string } }
+  | { ok: false; code: "VALIDATION_ERROR" | "INVALID_WEBHOOK_URL" | "WEBHOOK_LIMIT"; message: string; details?: unknown };
+
+export function generateWebhookSecret(): string {
+  return `whsec_${randomBytes(32).toString("base64url")}`;
+}
+
+export async function createWebhookForSociety(
+  societyId: string,
+  input: unknown,
+  actor: WebhookActor
+): Promise<CreateWebhookResult> {
+  const parsed = createWebhookSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      message: parsed.error.errors.map((e) => e.message).join(" "),
+      details: parsed.error.errors.map((e) => ({ champ: e.path.join("."), message: e.message })),
+    };
+  }
+
+  const urlCheck = await checkWebhookUrl(parsed.data.url);
+  if (!urlCheck.ok) return { ok: false, code: "INVALID_WEBHOOK_URL", message: urlCheck.reason };
+
+  const count = await prisma.webhook.count({ where: { societyId } });
+  if (count >= MAX_WEBHOOKS_PER_SOCIETY) {
+    return {
+      ok: false,
+      code: "WEBHOOK_LIMIT",
+      message: `Limite de ${MAX_WEBHOOKS_PER_SOCIETY} webhooks par société atteinte : supprimez-en un avant d'en créer un autre.`,
+    };
+  }
+
+  const secret = generateWebhookSecret();
+  const events = [...new Set(parsed.data.events)];
+  const webhook = await prisma.webhook.create({
+    data: {
+      societyId,
+      url: urlCheck.url.toString(),
+      events,
+      secretEncrypted: encrypt(secret),
+      createdById: actor.userId ?? null,
+      apiKeyId: actor.apiKeyId ?? null,
+    },
+    select: webhookSelect,
+  });
+
+  await createAuditLog({
+    societyId,
+    userId: actor.userId ?? undefined,
+    action: "CREATE",
+    entity: "Webhook",
+    entityId: webhook.id,
+    details: { url: webhook.url, events, via: actor.apiKeyId ? "api" : "application", apiKeyPrefix: actor.apiKeyPrefix ?? undefined },
+    ipAddress: actor.ipAddress,
+  });
+
+  return { ok: true, webhook: { ...serializeWebhook(webhook), secret } };
+}
+
+/** Supprime un webhook de la société (404 logique si absent ou d'une autre société). */
+export async function deleteWebhookForSociety(societyId: string, webhookId: string, actor: WebhookActor): Promise<boolean> {
+  const existing = await prisma.webhook.findFirst({
+    where: { id: webhookId, societyId },
+    select: { id: true, url: true },
+  });
+  if (!existing) return false;
+  const result = await prisma.webhook.deleteMany({ where: { id: webhookId, societyId } });
+  if (result.count === 0) return false;
+
+  await createAuditLog({
+    societyId,
+    userId: actor.userId ?? undefined,
+    action: "DELETE",
+    entity: "Webhook",
+    entityId: webhookId,
+    details: { url: existing.url, via: actor.apiKeyId ? "api" : "application", apiKeyPrefix: actor.apiKeyPrefix ?? undefined },
+    ipAddress: actor.ipAddress,
+  });
+  return true;
+}

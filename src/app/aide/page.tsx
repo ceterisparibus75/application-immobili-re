@@ -57,7 +57,7 @@ const searchableGuides = [
   { slug: "saisonnier", title: "Location saisonnière", description: "Gestion des biens saisonniers, réservations, tarification et revenus par nuitée." },
   { slug: "copropriete", title: "Copropriété", description: "Tantièmes, assemblées générales, budgets prévisionnels et gestion des lots en copropriété." },
   { slug: "courriers-relances", title: "Courriers et relances", description: "Modèles de lettres conformes, relances automatiques à 3 niveaux et génération de courriers IA." },
-  { slug: "automatisation", title: "Automatisation et IA", description: "Workflows automatisés, assistant IA, prédiction d'impayés, import intelligent et tickets." },
+  { slug: "automatisation", title: "Automatisation et IA", description: "Workflows automatisés, assistant IA, prédiction d'impayés, import intelligent, tickets, API publique et webhooks." },
   { slug: "glossaire", title: "Glossaire immobilier", description: "Tous les termes essentiels expliqués : IRL, ILC, LTV, FEC, tantièmes, charges récupérables, SEPA…" },
   { slug: "depannage", title: "Problèmes fréquents et solutions", description: "Solutions pas à pas pour les problèmes les plus courants : connexion, emails, factures, banque, portail." },
 ];
@@ -178,7 +178,7 @@ const guides = [
     slug: "automatisation",
     icon: <Zap className="h-5 w-5" />,
     title: "Automatisation et IA",
-    description: "Workflows, assistant IA, import intelligent et tickets.",
+    description: "Workflows, assistant IA, import intelligent, tickets et API.",
     color: "bg-warning/10 text-warning",
   },
 ];

@@ -67,6 +67,10 @@
     {
       "path": "/api/cron/bank-consent-expiration",
       "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/cron/webhook-deliveries",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

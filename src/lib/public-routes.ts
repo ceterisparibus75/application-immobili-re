@@ -16,6 +16,12 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
   // elle-même (requireActiveSocietyRouteContext refuse une session à moitié ouverte).
   if (isAnalyzeApiRoute(pathname)) return true;
 
+  // API publique v1 (offre Enterprise) : authentifiée par clé API dans chaque route
+  // (`withPublicApi` / `authenticatePublicApiRequest`, src/lib/public-api/auth.ts),
+  // jamais par la session ; limitée par clé dans la route. `/api/v1/openapi`
+  // accepte une session complète OU une clé valide.
+  if (pathname.startsWith("/api/v1/")) return true;
+
   // Data room partagée par lien : page publique /dataroom/share/<jeton> et route /api/dataroom/<jeton>.
   if (/^\/dataroom\/share\/[^/]+\/?$/.test(pathname)) return true;
   if (/^\/api\/dataroom\/[^/]+\/?$/.test(pathname)) return true;
