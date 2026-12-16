@@ -16,10 +16,14 @@ const statements: AnnualStatements = {
       { accountId: "a2", code: "411000", label: "Client; test", amount: 99.99 },
     ],
     liabilities: [{ accountId: "p1", code: "120000", label: "Résultat \"bénéfice\"", amount: 500 }],
+    totalGrossAssets: 1334.49,
+    totalDepreciation: 0,
     totalAssets: 1334.49,
     totalLiabilities: 500,
     result: 500,
     balanced: false,
+    gap: 834.49,
+    unclassified: [],
   },
   incomeStatement: {
     charges: [{ accountId: "c1", code: "606000", label: "Charges", amount: 250 }],
@@ -38,12 +42,40 @@ describe("annualStatementsToCsv", () => {
     expect(csv).toContain("Nature;Bilan de gestion et résultat simplifié");
     expect(csv).toContain("Usage;Document de pilotage interne hors liasse fiscale");
     expect(csv).toContain("Période;2025-01-01 au 2025-12-31");
-    expect(csv).toContain("Section;Compte;Intitulé;Montant");
+    expect(csv).toContain("Section;Compte;Intitulé;Montant;Brut;Amortissements et dépréciations");
     expect(csv).toContain("Actif;512000;Banque;1234,50");
     expect(csv).toContain("Actif;411000;\"Client; test\";99,99");
     expect(csv).toContain("Passif;120000;\"Résultat \"\"bénéfice\"\"\";500,00");
     expect(csv).toContain("Résultat;RESULTAT;Résultat de l'exercice;500,00");
+    expect(csv).toContain("Contrôle;ECART;Écart actif − passif;834,49");
     expect(csv.endsWith("\r\n")).toBe(true);
+  });
+
+  it("A389/A390 : actif en brut, amortissements et net, compte non rattaché signalé", () => {
+    const csv = annualStatementsToCsv({
+      ...statements,
+      balanceSheet: {
+        assets: [
+          { accountId: "i", code: "213100", label: "Immeuble", amount: 90000, gross: 100000, depreciation: 10000, depreciationAccounts: ["281310"] },
+          { accountId: "x", code: "LOC001", label: "Client locataire", amount: 850, gross: 850, depreciation: 0 },
+        ],
+        liabilities: [{ accountId: "c", code: "101000", label: "Capital", amount: 90850 }],
+        totalGrossAssets: 100850,
+        totalDepreciation: 10000,
+        totalAssets: 90850,
+        totalLiabilities: 90850,
+        result: 0,
+        balanced: true,
+        gap: 0,
+        unclassified: [{ accountId: "x", code: "LOC001", label: "Client locataire", balance: 850, side: "ACTIF" }],
+      },
+    });
+
+    expect(csv).toContain("Actif;213100;Immeuble;90000,00;100000,00;10000,00");
+    expect(csv).toContain("Actif;TOTAL;Total actif;90850,00;100850,00;10000,00");
+    expect(csv).not.toContain("Passif;281310");
+    expect(csv).toContain("Avertissement;LOC001;Client locataire : compte non rattaché à une classe du plan comptable, présenté à l’actif selon son solde;850,00");
+    expect(csv).toContain("Contrôle;EQUILIBRE;Actif et passif égaux au centime;0,00");
   });
 });
 

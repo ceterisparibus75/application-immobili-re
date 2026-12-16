@@ -13,7 +13,24 @@ export type AnnualStatementLine = {
   accountId: string;
   code: string;
   label: string;
+  /** Montant présenté (net pour l'actif : brut − amortissements et dépréciations). */
   amount: number;
+  /** Actif seulement : valeur brute. */
+  gross?: number;
+  /** Actif seulement : amortissements et dépréciations portés en déduction (comptes 28, 29, 39, 49, 59). */
+  depreciation?: number;
+  /** Actif seulement : comptes correcteurs déduits sur cette ligne. */
+  depreciationAccounts?: string[];
+};
+
+/** Compte dont la classe n'a pu être déduite ni du code ni de la fiche (compte auxiliaire importé). */
+export type AnnualStatementUnclassifiedAccount = {
+  accountId: string;
+  code: string;
+  label: string;
+  /** Solde signé (débit − crédit). */
+  balance: number;
+  side: "ACTIF" | "PASSIF";
 };
 
 export type AnnualStatements = {
@@ -26,10 +43,17 @@ export type AnnualStatements = {
   balanceSheet: {
     assets: AnnualStatementLine[];
     liabilities: AnnualStatementLine[];
+    totalGrossAssets: number;
+    totalDepreciation: number;
     totalAssets: number;
     totalLiabilities: number;
     result: number;
+    /** Égalité exacte au centime de l'actif net et du passif (résultat compris). */
     balanced: boolean;
+    /** Actif − passif (0 si équilibré). */
+    gap: number;
+    /** Comptes présentés au bilan selon le sens de leur solde faute de classe connue (A390). */
+    unclassified: AnnualStatementUnclassifiedAccount[];
   };
   incomeStatement: {
     charges: AnnualStatementLine[];
@@ -40,13 +64,76 @@ export type AnnualStatements = {
   };
 };
 
-function roundCents(value: number): number {
-  return Math.round(value * 100) / 100;
+// Calculs en centimes entiers (A392, audit du 16/12/2026) : un solde d'un
+// centime n'est plus écarté et l'équilibre est contrôlé à l'égalité exacte.
+function toCents(value: number | { toString(): string }): number {
+  return Math.round(Number(value) * 100);
 }
 
-function pushLine(lines: AnnualStatementLine[], line: AnnualStatementLine): void {
-  if (Math.abs(line.amount) <= 0.01) return;
-  lines.push({ ...line, amount: roundCents(line.amount) });
+function fromCents(cents: number): number {
+  return cents / 100;
+}
+
+type CentsLine = {
+  accountId: string;
+  code: string;
+  label: string;
+  amount: number;
+  gross?: number;
+  depreciation?: number;
+  depreciationAccounts?: string[];
+};
+
+function toLine(line: CentsLine): AnnualStatementLine {
+  return {
+    accountId: line.accountId,
+    code: line.code,
+    label: line.label,
+    amount: fromCents(line.amount),
+    ...(line.gross !== undefined ? { gross: fromCents(line.gross) } : {}),
+    ...(line.depreciation !== undefined ? { depreciation: fromCents(line.depreciation) } : {}),
+    ...(line.depreciationAccounts?.length ? { depreciationAccounts: line.depreciationAccounts } : {}),
+  };
+}
+
+/**
+ * Classe comptable d'un compte : premier chiffre du code (PCG), à défaut la
+ * classe saisie sur la fiche, à défaut la nature de la fiche (A390 : les comptes
+ * alphanumériques créés par l'import du grand livre, type « AUX », étaient omis).
+ * Rend null quand rien ne permet de rattacher le compte.
+ */
+function accountClass(account: { code: string; type: string; accountType?: string | null }): string | null {
+  const code = account.code.trim();
+  if (/^[1-9]/.test(code)) return code[0];
+  if (/^[1-9]$/.test(account.type.trim())) return account.type.trim();
+  switch (account.accountType) {
+    case "CHARGE":
+      return "6";
+    case "PRODUIT":
+      return "7";
+    case "ACTIF":
+    case "PASSIF":
+    case "ACTIF_NEGATIF":
+      return "BILAN";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Compte correcteur d'actif (PCG : 28 amortissements, 29/39/49/59 dépréciations),
+ * présenté en déduction de l'actif brut (A389).
+ */
+function isContraAsset(code: string, accountType?: string | null): boolean {
+  return /^(28|29|39|49|59)/.test(code.trim()) || accountType === "ACTIF_NEGATIF";
+}
+
+/** Préfixe du compte d'actif corrigé : 281310 → 2131, 491100 → 411. Null si trop large. */
+function correctedPrefix(code: string): string | null {
+  const trimmed = code.trim();
+  if (!/^\d{3,}$/.test(trimmed)) return null;
+  const prefix = (trimmed[0] + trimmed.slice(2)).replace(/0+$/, "");
+  return prefix.length >= 2 ? prefix : null;
 }
 
 export async function getAnnualStatements(
@@ -73,13 +160,13 @@ export async function getAnnualStatements(
       select: {
         debit: true,
         credit: true,
-        account: { select: { id: true, code: true, label: true, type: true } },
+        account: { select: { id: true, code: true, label: true, type: true, accountType: true } },
       },
     });
 
     const byAccount = new Map<
       string,
-      { accountId: string; code: string; label: string; classe: string; debit: number; credit: number }
+      { accountId: string; code: string; label: string; type: string; accountType: string | null; balance: number }
     >();
     for (const line of lines) {
       const key = line.account.id;
@@ -87,88 +174,123 @@ export async function getAnnualStatements(
         accountId: line.account.id,
         code: line.account.code,
         label: line.account.label,
-        classe: line.account.type,
-        debit: 0,
-        credit: 0,
+        type: line.account.type,
+        accountType: line.account.accountType ?? null,
+        balance: 0,
       };
-      current.debit = roundCents(current.debit + line.debit);
-      current.credit = roundCents(current.credit + line.credit);
+      current.balance += toCents(line.debit) - toCents(line.credit);
       byAccount.set(key, current);
     }
 
-    const assets: AnnualStatementLine[] = [];
-    const liabilities: AnnualStatementLine[] = [];
-    const charges: AnnualStatementLine[] = [];
-    const products: AnnualStatementLine[] = [];
+    const assets: CentsLine[] = [];
+    const liabilities: CentsLine[] = [];
+    const charges: CentsLine[] = [];
+    const products: CentsLine[] = [];
+    const contraAssets: CentsLine[] = [];
+    const unclassified: AnnualStatementUnclassifiedAccount[] = [];
 
     for (const account of [...byAccount.values()].sort((a, b) => a.code.localeCompare(b.code))) {
-      const debitBalance = roundCents(account.debit - account.credit);
-      const creditBalance = roundCents(account.credit - account.debit);
-      const baseLine = {
-        accountId: account.accountId,
-        code: account.code,
-        label: account.label,
-      };
+      // Seul un solde nul est écarté (A392).
+      if (account.balance === 0) continue;
+      const debitBalance = account.balance;
+      const creditBalance = -account.balance;
+      const baseLine = { accountId: account.accountId, code: account.code, label: account.label };
+      const classe = accountClass(account);
 
-      if (account.classe === "6") {
-        pushLine(charges, { ...baseLine, amount: debitBalance });
-      } else if (account.classe === "7") {
-        pushLine(products, { ...baseLine, amount: creditBalance });
-      } else if (["2", "3", "5"].includes(account.classe)) {
-        if (debitBalance >= 0) pushLine(assets, { ...baseLine, amount: debitBalance });
-        else pushLine(liabilities, { ...baseLine, amount: creditBalance });
-      } else if (account.classe === "1") {
-        if (creditBalance >= 0) pushLine(liabilities, { ...baseLine, amount: creditBalance });
-        else pushLine(assets, { ...baseLine, amount: debitBalance });
-      } else if (account.classe === "4") {
-        if (debitBalance >= 0) pushLine(assets, { ...baseLine, amount: debitBalance });
-        else pushLine(liabilities, { ...baseLine, amount: creditBalance });
+      if (classe === "6") {
+        charges.push({ ...baseLine, amount: debitBalance });
+      } else if (classe === "7") {
+        products.push({ ...baseLine, amount: creditBalance });
+      } else if (classe !== null && classe !== "BILAN" && ["2", "3", "4", "5"].includes(classe) && isContraAsset(account.code, account.accountType)) {
+        // Amortissements et dépréciations : en déduction de l'actif, jamais au
+        // passif (A389 : 10 000 € d'amortissements majoraient les deux côtés).
+        contraAssets.push({ ...baseLine, amount: creditBalance });
+      } else if (classe === "1") {
+        if (creditBalance >= 0) liabilities.push({ ...baseLine, amount: creditBalance });
+        else assets.push({ ...baseLine, amount: debitBalance });
+      } else if (classe === "2" || classe === "3" || classe === "4" || classe === "5" || classe === "BILAN") {
+        if (account.accountType === "ACTIF_NEGATIF") contraAssets.push({ ...baseLine, amount: creditBalance });
+        else if (debitBalance >= 0) assets.push({ ...baseLine, amount: debitBalance });
+        else liabilities.push({ ...baseLine, amount: creditBalance });
+      } else {
+        // Classe inconnue (compte auxiliaire importé, classes 8, 9) : présenté
+        // selon le sens de son solde et signalé, jamais omis (A390).
+        const side = debitBalance >= 0 ? "ACTIF" : "PASSIF";
+        if (side === "ACTIF") assets.push({ ...baseLine, amount: debitBalance });
+        else liabilities.push({ ...baseLine, amount: creditBalance });
+        unclassified.push({ ...baseLine, balance: fromCents(account.balance), side });
       }
     }
 
-    const totalCharges = roundCents(charges.reduce((sum, line) => sum + line.amount, 0));
-    const totalProducts = roundCents(products.reduce((sum, line) => sum + line.amount, 0));
-    const result = roundCents(totalProducts - totalCharges);
-    const totalAssetsBeforeResult = roundCents(assets.reduce((sum, line) => sum + line.amount, 0));
-    const totalLiabilitiesBeforeResult = roundCents(liabilities.reduce((sum, line) => sum + line.amount, 0));
+    // Colonnes brut / amortissements / net de l'actif : chaque correcteur est
+    // déduit de l'unique ligne d'actif qu'il corrige (281310 → 2131xx), à défaut
+    // présenté sur sa propre ligne (brut 0, net négatif).
+    for (const line of assets) {
+      line.gross = line.amount;
+      line.depreciation = 0;
+    }
+    for (const contra of contraAssets) {
+      const prefix = correctedPrefix(contra.code);
+      const targets = prefix
+        ? assets.filter((line) => !isContraAsset(line.code) && line.code.trim().startsWith(prefix))
+        : [];
+      if (targets.length === 1) {
+        const target = targets[0];
+        target.depreciation = (target.depreciation ?? 0) + contra.amount;
+        target.amount = (target.gross ?? 0) - target.depreciation;
+        target.depreciationAccounts = [...(target.depreciationAccounts ?? []), contra.code];
+      } else {
+        assets.push({ ...contra, gross: 0, depreciation: contra.amount, amount: -contra.amount });
+      }
+    }
+    assets.sort((a, b) => a.code.localeCompare(b.code));
+
+    const sum = (items: CentsLine[], pick: (line: CentsLine) => number) =>
+      items.reduce((total, line) => total + pick(line), 0);
+    const totalCharges = sum(charges, (line) => line.amount);
+    const totalProducts = sum(products, (line) => line.amount);
+    const result = totalProducts - totalCharges;
 
     if (result >= 0) {
-      liabilities.push({
-        accountId: "result",
-        code: "120000",
-        label: "Résultat de l'exercice",
-        amount: result,
-      });
+      liabilities.push({ accountId: "result", code: "120000", label: "Résultat de l'exercice", amount: result });
     } else {
       assets.push({
         accountId: "result",
         code: "129000",
         label: "Résultat de l'exercice",
-        amount: Math.abs(result),
+        amount: -result,
+        gross: -result,
+        depreciation: 0,
       });
     }
 
-    const totalAssets = roundCents(totalAssetsBeforeResult + (result < 0 ? Math.abs(result) : 0));
-    const totalLiabilities = roundCents(totalLiabilitiesBeforeResult + (result >= 0 ? result : 0));
+    const totalGrossAssets = sum(assets, (line) => line.gross ?? line.amount);
+    const totalDepreciation = sum(assets, (line) => line.depreciation ?? 0);
+    const totalAssets = sum(assets, (line) => line.amount);
+    const totalLiabilities = sum(liabilities, (line) => line.amount);
 
     return {
       success: true,
       data: {
         fiscalYear,
         balanceSheet: {
-          assets,
-          liabilities,
-          totalAssets,
-          totalLiabilities,
-          result,
-          balanced: Math.abs(totalAssets - totalLiabilities) <= 0.01,
+          assets: assets.map(toLine),
+          liabilities: liabilities.map(toLine),
+          totalGrossAssets: fromCents(totalGrossAssets),
+          totalDepreciation: fromCents(totalDepreciation),
+          totalAssets: fromCents(totalAssets),
+          totalLiabilities: fromCents(totalLiabilities),
+          result: fromCents(result),
+          balanced: totalAssets === totalLiabilities,
+          gap: fromCents(totalAssets - totalLiabilities),
+          unclassified,
         },
         incomeStatement: {
-          charges,
-          products,
-          totalCharges,
-          totalProducts,
-          result,
+          charges: charges.map(toLine),
+          products: products.map(toLine),
+          totalCharges: fromCents(totalCharges),
+          totalProducts: fromCents(totalProducts),
+          result: fromCents(result),
         },
       },
     };
