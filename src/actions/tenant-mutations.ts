@@ -38,6 +38,8 @@ import { formatAccountingDate } from "@/lib/accounting-dates";
 import { toCents } from "@/lib/money-cents";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { emitWebhookEvent } from "@/lib/webhooks/delivery";
+import { serializeTenant } from "@/lib/public-api/serializers";
 
 export async function createTenant(
   societyId: string,
@@ -163,6 +165,9 @@ export async function createTenant(
       }).catch((err) => console.error("[createTenant] portal email error", err));
     }
 
+    // Webhook « tenant.created » (API publique, offre Enterprise) : jamais bloquant.
+    await emitWebhookEvent(societyId, "tenant.created", () => serializeTenant(tenant));
+
     return { success: true, data: { id: tenant.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
@@ -235,6 +240,8 @@ export async function updateTenant(
           mobile: updated.mobile ?? null,
         },
       });
+      // Webhook « tenant.updated » (API publique, offre Enterprise) : jamais bloquant.
+      await emitWebhookEvent(societyId, "tenant.updated", () => serializeTenant(updated));
     }
 
     revalidatePath("/locataires");

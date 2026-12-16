@@ -29,6 +29,8 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cleanLotNumber, findLotWithSameNumber } from "@/lib/lot-number";
+import { emitWebhookEvent } from "@/lib/webhooks/delivery";
+import { leaseSelect, serializeLease } from "@/lib/public-api/serializers";
 import { addUtcMonthsClamped } from "@/lib/date-months";
 import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
 import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
@@ -520,5 +522,12 @@ export async function createLeaseWithService(request: LeaseCreationRequest): Pro
   const prepared = await prepareLeaseCreation(request);
   const result = await prisma.$transaction((tx) => createLeaseInTransaction(tx, prepared));
   await recordLeaseCreationAudit(prepared, result);
+  // Webhook « lease.created » (API publique A247, offre Enterprise) : émis pour tout bail créé
+  // par le service (bail rapide, bail complet, import PDF), jamais bloquant ; le bail n'est relu
+  // que si un webhook y est abonné.
+  await emitWebhookEvent(request.societyId, "lease.created", async () => {
+    const lease = await prisma.lease.findUniqueOrThrow({ where: { id: result.leaseId }, select: leaseSelect });
+    return serializeLease(lease);
+  });
   return result;
 }

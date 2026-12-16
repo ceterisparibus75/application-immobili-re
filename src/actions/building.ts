@@ -28,6 +28,8 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { emitWebhookEvent } from "@/lib/webhooks/delivery";
+import { serializeBuilding } from "@/lib/public-api/serializers";
 
 export async function createBuilding(
   societyId: string,
@@ -81,6 +83,9 @@ export async function createBuilding(
       entityId: building.id,
       details: { name: building.name, city: building.city },
     });
+
+    // Webhook « building.created » (API publique, offre Enterprise) : jamais bloquant.
+    await emitWebhookEvent(societyId, "building.created", () => serializeBuilding(building));
 
     revalidatePath("/patrimoine/immeubles");
     revalidatePath("/dashboard");

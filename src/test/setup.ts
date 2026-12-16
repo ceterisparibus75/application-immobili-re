@@ -60,6 +60,7 @@ vi.mock("@/lib/plan-limits", () => ({
   checkSocietyLimit: vi.fn().mockResolvedValue({ allowed: true }),
   getSocietyPlan: vi.fn().mockResolvedValue("PRO"),
   isSocietyBillingExempt: vi.fn().mockResolvedValue(false),
+  checkApiAccess: vi.fn().mockResolvedValue({ allowed: true }),
 }))
 
 // next/font/google n'est exécutable qu'à la compilation Next (SWC) : sous Vitest, chaque

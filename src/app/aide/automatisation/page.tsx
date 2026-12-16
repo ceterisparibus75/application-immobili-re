@@ -119,6 +119,32 @@ export default function AutomatisationPage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="api-publique" title="API publique et webhooks (Enterprise)">
+        <p>
+          L&apos;<strong>API publique</strong> donne à vos outils (comptabilité, tableur, outil décisionnel) un accès en lecture aux immeubles, lots, locataires, baux et factures d&apos;une société, et les prévient de certains événements par <strong>webhook</strong>. Elle est réservée à l&apos;offre Enterprise ; la documentation technique se trouve dans <strong>Documents et réglages › API / Développeurs</strong>.
+        </p>
+        <p className="font-semibold text-foreground mt-4 mb-2">Créer une clé API</p>
+        <ul className="list-disc pl-5 space-y-1">
+          <li>Un administrateur de la société ouvre <strong>Documents et réglages › Clés API et webhooks</strong>, nomme la clé puis clique sur <strong>Créer une clé</strong>.</li>
+          <li>La clé (« mgk_… ») ne s&apos;affiche <strong>qu&apos;une seule fois</strong> : copiez-la aussitôt. {APP_NAME} n&apos;en conserve qu&apos;une empreinte et ne peut pas vous la redonner ; en cas de perte, créez-en une autre.</li>
+          <li>Votre outil la transmet dans l&apos;en-tête <code>Authorization: Bearer &lt;clé&gt;</code>. Elle ne donne accès qu&apos;aux données de cette société.</li>
+          <li><strong>Révoquer</strong> coupe l&apos;accès immédiatement et définitivement. La liste indique la date de dernière utilisation de chaque clé.</li>
+        </ul>
+        <p className="font-semibold text-foreground mt-4 mb-2">Webhooks</p>
+        <p>
+          Indiquez une adresse HTTPS publique et cochez les événements voulus (nouvel immeuble, nouveau locataire, locataire modifié, nouveau bail). Un secret de signature s&apos;affiche une seule fois : votre outil s&apos;en sert pour vérifier que chaque envoi vient bien de {APP_NAME}. En cas d&apos;échec, l&apos;envoi est retenté jusqu&apos;à six fois en 15 heures ; le <strong>journal des livraisons</strong> montre le résultat de chaque envoi.
+        </p>
+        <InfoBox type="warning">
+          Si l&apos;abonnement n&apos;est plus Enterprise ou n&apos;est plus actif, l&apos;API est suspendue : les appels sont refusés, sans que les clés soient supprimées. Les adresses internes (localhost, réseaux privés, adresses IP) sont refusées pour les webhooks.
+        </InfoBox>
+        <div className="rounded-lg border p-4 bg-muted/20 mt-4">
+          <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
+          <p className="text-sm">
+            Votre expert-comptable veut récupérer chaque mois les factures de la SCI Soleil. Vous créez la clé « Cabinet comptable » et la lui transmettez par un canal sûr. Son logiciel appelle <code>/api/v1/invoices?from=2026-11-01&amp;to=2026-11-30</code> et reçoit les factures de novembre, 100 par page au plus. À la fin de la mission, vous révoquez la clé.
+          </p>
+        </div>
+      </HelpSection>
+
       <HelpSection id="indices" title="Indices INSEE">
         <p>
           L'onglet <strong>Indices INSEE</strong> de l'écran <strong>Révisions</strong> suit les 4 indices de référence pour les révisions de loyer :

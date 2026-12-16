@@ -516,6 +516,42 @@ export async function checkSignatureFeature(societyId: string): Promise<{ allowe
   return { allowed: true };
 }
 
+/**
+ * Accès à l'API publique v1 (offre Enterprise, décision A247 du 17/12/2026).
+ *
+ * Autorisé si la société est exemptée (groupe mandataire), ou si son abonnement
+ * est actif (couverture de groupe comprise, `checkSubscriptionActive`) ET que
+ * son plan effectif est ENTERPRISE. Vérifié à CHAQUE requête de l'API : un
+ * abonnement expiré ou rétrogradé coupe l'accès immédiatement, sans révoquer
+ * les clés.
+ */
+export type ApiAccessCheck =
+  | { allowed: true }
+  | { allowed: false; code: "PLAN_REQUIRED" | "SUBSCRIPTION_INACTIVE"; message: string };
+
+export async function checkApiAccess(societyId: string): Promise<ApiAccessCheck> {
+  if (await isSocietyBillingExempt(societyId)) return { allowed: true };
+
+  const subscription = await checkSubscriptionActive(societyId);
+  if (!subscription.active) {
+    return {
+      allowed: false,
+      code: "SUBSCRIPTION_INACTIVE",
+      message: `L'abonnement de la société n'est plus actif : l'accès à l'API est suspendu.${subscription.message ? ` ${subscription.message}` : ""}`,
+    };
+  }
+
+  const plan = await getEffectivePlan(societyId);
+  if (plan !== "ENTERPRISE") {
+    return {
+      allowed: false,
+      code: "PLAN_REQUIRED",
+      message: "L'API publique est réservée à l'offre Enterprise. Changez d'offre depuis Compte › Abonnement pour l'activer.",
+    };
+  }
+  return { allowed: true };
+}
+
 /** Retrouve le planId d'une societe (STARTER par defaut).
  *  Si le statut n'est pas ACTIVE et qu'un abonnement Stripe existe,
  *  synchronise silencieusement depuis Stripe pour avoir le bon plan. */
