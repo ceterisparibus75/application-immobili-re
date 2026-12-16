@@ -84,6 +84,14 @@ jobs:
             fi
           done
           npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - name: Base déjà complète (comme la production) — la migration de rattrapage ne doit rien changer
+        env:
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mygestia_ci_complet
+          DIRECT_URL: postgresql://postgres:postgres@localhost:5432/mygestia_ci_complet
+        run: |
+          psql -h localhost -U postgres -d mygestia_ci -c 'CREATE DATABASE mygestia_ci_complet'
+          bash .github/scripts/base-comme-production.sh
 
   test:
     name: Unit Tests

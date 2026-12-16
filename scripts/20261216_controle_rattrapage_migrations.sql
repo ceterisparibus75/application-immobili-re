@@ -14,9 +14,15 @@
 -- build, qui bloquerait alors les déploiements suivants — P3009).
 -- ============================================================================
 
--- 1. Historique des migrations : les 46 migrations existantes doivent être
---    appliquées (finished_at renseigné, rolled_back_at vide). Attendu : 46
---    lignes « appliquee = true », dont 20260511120000_add_amendment_lot_document.
+-- 1. Historique des migrations : les 46 migrations du dépôt doivent être
+--    appliquées (finished_at renseigné, rolled_back_at vide), dont
+--    20260511120000_add_amendment_lot_document. Relevé de production du
+--    16/12/2026 : 49 lignes = 46 appliquées + 2 doublons annulés
+--    (rolled_back_at renseigné) de 20260502221000_add_fixed_assets et
+--    20260625180000_tenant_default_invoice_note + 1 ligne annulée de
+--    20261007230000_journal_entry_fiscal_year_not_null, migration absente du
+--    dépôt (citée dans FAILED_CANDIDATES de scripts/prisma-migrate-safe.sh).
+--    Ces 3 lignes annulées sont sans effet sur `prisma migrate deploy`.
 SELECT migration_name,
        finished_at IS NOT NULL AND rolled_back_at IS NULL AS appliquee,
        checksum, finished_at, rolled_back_at, applied_steps_count
@@ -257,6 +263,11 @@ autres AS (
   SELECT 'colonne', 'JournalEntry.updatedAt', 'sans défaut : la migration poserait DEFAULT CURRENT_TIMESTAMP'
   WHERE EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'JournalEntry' AND column_name = 'updatedAt' AND column_default IS NULL)
   UNION ALL
+  SELECT 'RLS', c.relname, 'désactivée : la migration l''activerait'
+  FROM pg_class c
+  WHERE c.relnamespace = 'public'::regnamespace AND NOT c.relrowsecurity
+    AND c.relname IN ('InvoiceNumberSequence', 'RgpdStorageDeletion', 'SupplierInboundAttachment', 'ApiKey', 'Webhook', 'WebhookDelivery')
+  UNION ALL
   SELECT 'colonne', 'LeaseAmendment.documentId', 'absente (migration 20260511120000)'
   WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'LeaseAmendment' AND column_name = 'documentId')
 )
@@ -265,4 +276,25 @@ UNION ALL SELECT * FROM ecarts_enums
 UNION ALL SELECT * FROM ecarts_index
 UNION ALL SELECT * FROM ecarts_contraintes
 UNION ALL SELECT * FROM autres
+ORDER BY 1, 2;
+
+-- 3. Propriétaires des tables et types touchés par la migration (un ALTER
+--    exige d'en être propriétaire ; rôle de connexion du build : celui de
+--    DIRECT_URL). Relevé du 16/12/2026 : tout appartient à `postgres`, rôle de
+--    connexion `postgres`. Attendu : une seule valeur de « proprietaire », égale
+--    au rôle de connexion (current_user affiché à titre de rappel).
+SELECT 'table' AS nature, c.relname AS objet, pg_get_userbyid(c.relowner) AS proprietaire, current_user AS role_courant
+FROM pg_class c
+WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+  AND c.relname IN ('AccountReview', 'BankAccount', 'Candidate', 'ChargeStatementDeliveryEvent', 'Document', 'Invoice',
+                    'InvoiceGenerationExclusion', 'JournalEntry', 'Lease', 'SignatureRequest', 'Society',
+                    'TenantBalanceAdjustment', 'UserSociety', 'InvoiceNumberSequence', 'RgpdStorageDeletion',
+                    'SupplierInboundAttachment', 'ApiKey', 'Webhook', 'WebhookDelivery')
+UNION ALL
+SELECT 'type', t.typname, pg_get_userbyid(t.typowner), current_user
+FROM pg_type t
+WHERE t.typnamespace = 'public'::regnamespace
+  AND t.typname IN ('BuildingType', 'ChargeStatementDeliveryStatus', 'EmailDeliveryProofStatus', 'InvoiceType',
+                    'LegalForm', 'LotType', 'NotificationType', 'SignatureStatus', 'FixedRateMode',
+                    'SupplierInboundAttachmentStatus', 'WebhookDeliveryStatus')
 ORDER BY 1, 2;
