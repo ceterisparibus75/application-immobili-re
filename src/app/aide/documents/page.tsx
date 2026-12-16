@@ -199,7 +199,7 @@ export default function DocumentsPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Que se passe-t-il si j'ouvre un autre document pendant une modification ?</p>
-            <p>Si l'onglet <strong>Éditer</strong> contient des modifications non enregistrées, {APP_NAME} vous demande d'abord si vous voulez les abandonner. Si vous refusez, la fiche en cours reste ouverte avec votre saisie ; si vous acceptez, l'autre document s'ouvre avec ses propres informations. Une modification n'est jamais enregistrée sur un autre document que celui que vous éditiez.</p>
+            <p>Si l'onglet <strong>Éditer</strong> contient des modifications non enregistrées, {APP_NAME} vous demande d'abord si vous voulez les abandonner. Si vous refusez, la fiche en cours reste ouverte avec votre saisie ; si vous acceptez, l'autre document s'ouvre avec ses propres informations. Une modification n'est jamais enregistrée sur un autre document que celui que vous éditiez. Passer à un autre onglet de la même fiche (Aperçu, IA, Infos…) conserve votre saisie : vous la retrouvez en revenant sur <strong>Éditer</strong>.</p>
           </div>
         </div>
       </HelpSection>
