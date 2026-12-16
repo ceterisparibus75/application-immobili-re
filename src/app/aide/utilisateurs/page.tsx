@@ -120,13 +120,16 @@ export default function UtilisateursPage() {
           <p>Depuis le menu déroulant utilisateur en haut à droite, cliquez sur <strong>Utilisateurs</strong>, ou ouvrez la rubrique <strong>Documents et réglages › Utilisateurs</strong> du menu.</p>
         </HelpStep>
         <HelpStep number={2} title="Créez le nouvel utilisateur">
-          <p>Cliquez sur <strong>Créer un utilisateur</strong>. Renseignez l'email, le nom et le prénom. Un mot de passe temporaire sera envoyé automatiquement par email.</p>
+          <p>Cliquez sur <strong>Créer un utilisateur</strong>. Renseignez l'email, le nom et le prénom, la société et le rôle. Le compte est créé, rattaché à la société et reçoit par courriel un lien pour créer son mot de passe (valable 72 heures). Si l'adresse correspond à un compte déjà actif sur MyGestia, il est seulement rattaché à la société.</p>
         </HelpStep>
-        <HelpStep number={3} title="Attribuez un rôle">
-          <p>Sélectionnez le rôle de l'utilisateur pour la société courante. Vous pouvez aussi l'ajouter à d'autres sociétés avec des rôles différents.</p>
+        <HelpStep number={3} title="Vérifiez l'envoi de l'invitation">
+          <p>L&apos;invitation n&apos;est annoncée réussie que si la messagerie a accepté le courriel. En cas d&apos;échec, un message l&apos;indique avec le motif : le compte reste rattaché, la liste affiche « Invitation à renvoyer » (avec le motif) et le bouton <strong>Renvoyer l&apos;invitation</strong> envoie un nouveau lien. Tant que l&apos;utilisateur ne s&apos;est pas connecté, vous pouvez renvoyer l&apos;invitation.</p>
+        </HelpStep>
+        <HelpStep number={4} title="Ajoutez d'autres accès si besoin">
+          <p>Vous pouvez aussi l'ajouter à d'autres sociétés avec des rôles différents (bouton <strong>Accès</strong>).</p>
         </HelpStep>
         <InfoBox type="warning">
-          Le nombre d'utilisateurs est limité selon votre plan d'abonnement. Vérifiez votre quota dans Mon compte &gt; Abonnement.
+          Le nombre d'utilisateurs est limité selon votre plan d'abonnement, que vous créiez un utilisateur, l&apos;ajoutiez à une société ou invitiez un contact : une fois la limite atteinte, l&apos;ajout est refusé avec le message « Limite de N utilisateurs atteinte pour le plan … ». Renvoyer l&apos;invitation à un utilisateur déjà rattaché reste possible. Vérifiez votre quota dans Mon compte &gt; Abonnement.
         </InfoBox>
       </HelpSection>
 

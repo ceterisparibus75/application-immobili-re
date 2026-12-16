@@ -272,7 +272,18 @@ function UserRow({
         </td>
         <td className="p-3 text-xs">
           {neverLoggedIn ? (
-            <span className="text-warning font-medium">En attente d&apos;activation</span>
+            user.invitationSentAt ? (
+              <span className="text-warning font-medium" title={`Invitation envoyée le ${formatDateTime(user.invitationSentAt)}`}>
+                En attente d&apos;activation
+              </span>
+            ) : (
+              <span className="text-danger font-medium" title={user.invitationError ?? undefined}>
+                Invitation à renvoyer
+                {user.invitationError && (
+                  <span className="block font-normal text-muted-foreground">Échec : {user.invitationError}</span>
+                )}
+              </span>
+            )
           ) : (
             <span className="text-muted-foreground">{formatDateTime(user.lastLoginAt)}</span>
           )}
@@ -476,30 +487,34 @@ function CreateUserDialog({
       return;
     }
 
+    const selectedRole = role as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE";
     startTransition(async () => {
-      // 1. Créer l'utilisateur (ou récupérer l'existant)
-      const createResult = await createUser({ name, firstName, email });
+      // Création, rattachement à la société et invitation en une seule action
+      const createResult = await createUser({ name, firstName, email, societyId: selectedSociety, role: selectedRole });
       if (!createResult.success || !createResult.data) {
-        toast.error(createResult.error ?? "Erreur lors de la création");
+        // Courriel refusé : le compte est rattaché, l'invitation reste à renvoyer (motif affiché).
+        toast.error(createResult.error ?? "Erreur lors de la création", { duration: 15000 });
+        if (createResult.data?.id) onClose();
         return;
       }
 
-      // 2. Assigner à la société
+      if (!createResult.data.alreadyActive) {
+        toast.success("Utilisateur créé et invité par email");
+        onClose();
+        return;
+      }
+
+      // Compte déjà actif : simple rattachement à la société
       const assignResult = await assignUserToSociety({
         userId: createResult.data.id,
         societyId: selectedSociety,
-        role: role as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE",
+        role: selectedRole,
       });
-
       if (assignResult.success) {
-        if (createResult.data.alreadyActive) {
-          toast.success("Utilisateur existant ajouté à la société");
-        } else {
-          toast.success("Utilisateur créé et invité par email");
-        }
+        toast.success("Utilisateur existant ajouté à la société");
         onClose();
       } else {
-        toast.error(assignResult.error ?? "Créé mais erreur d'assignation");
+        toast.error(assignResult.error ?? "Erreur lors de l'assignation");
       }
     });
   }

@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import type { Prisma } from "@/generated/prisma/client";
-import { resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { getEffectiveRevisionFrequency, resolveIndexationRegime } from "@/lib/rent-revision-proposal";
 import { quarterLabel, resolveLetterEffectiveDate, type RevisionLetterData } from "@/lib/revision-letter";
 import { loadSocietyLogoDataUrl } from "@/lib/society-logo";
 
@@ -36,6 +36,7 @@ export const revisionLetterSelect = {
       startDate: true,
       baseRentHT: true,
       fixedAnnualIndexationRate: true,
+      revisionFrequency: true,
       tenant: {
         select: {
           entityType: true,
@@ -125,6 +126,7 @@ export function buildRevisionLetterData(revision: RevisionLetterRecord, letterDa
     leaseStartDate: lease.startDate,
     indexType: revision.indexType,
     fixedRatePct: isFixed ? (lease.fixedAnnualIndexationRate ?? null) : null,
+    revisionFrequencyMonths: isFixed ? getEffectiveRevisionFrequency(regime, lease.revisionFrequency) : null,
     base: isFixed ? null : { value: revision.baseIndexValue, quarter: quarterLabel(revision.baseQuarter, revision.baseYear) },
     reference: isFixed
       ? null

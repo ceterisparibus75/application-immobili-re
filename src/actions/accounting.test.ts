@@ -235,6 +235,8 @@ describe("closeFiscalYear", () => {
     prismaMock.accountReview.count.mockResolvedValue(0 as never);
     prismaMock.fiscalYear.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 5 } as never);
+    // Verrou de l'exercice pris dans la transaction de clôture.
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false, year: 2025 }] as never);
 
     const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
     expect(result.success).toBe(true);

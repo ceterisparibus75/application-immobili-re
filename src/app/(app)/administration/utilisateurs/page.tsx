@@ -176,6 +176,8 @@ export default async function UtilisateursPage() {
                     lastLoginAt: Date | null;
                     createdAt: Date;
                     role?: string;
+                    invitationSentAt?: Date | null;
+                    invitationError?: string | null;
                   }>).map((user) => (
                     <tr key={user.id} className="border-b hover:bg-muted/30">
                       <td className="p-3">
@@ -200,7 +202,13 @@ export default async function UtilisateursPage() {
                       <td className="p-3 text-muted-foreground text-xs">
                         {user.lastLoginAt
                           ? formatDateTime(user.lastLoginAt)
-                          : "Jamais"}
+                          : user.invitationSentAt
+                            ? `Jamais — invitation envoyée le ${formatDateTime(user.invitationSentAt)}`
+                            : (
+                              <span className="text-danger" title={user.invitationError ?? undefined}>
+                                Jamais — invitation à renvoyer (Compte › Utilisateurs)
+                              </span>
+                            )}
                       </td>
                       <td className="p-3 text-right">
                         <UsersClient

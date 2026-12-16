@@ -12,7 +12,6 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { checkSubscriptionActive, checkUserLimit } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
 import { hash, compare } from "bcryptjs";
 import { randomBytes } from "crypto";
@@ -28,26 +27,53 @@ import {
 import type { ModulePermissions } from "@/lib/permissions";
 import { revalidatePath } from "next/cache";
 import { sendNewUserInviteEmail } from "@/lib/email";
+import { deliverEmail } from "@/lib/email-delivery";
+import { newMemberRefusal } from "@/lib/society-seat";
+import { invitationDeliveryData, invitationNotSentMessage } from "@/lib/contact-invitation";
 import { env } from "@/lib/env";
 import type { ActionResult } from "./society";
 
+const INVITATION_RETRY_PLACE = "dans Compte › Utilisateurs";
+const INVITATION_TOKEN_TTL_MS = 72 * 60 * 60 * 1000;
+
+function displayName(name: string | null | undefined, firstName: string | null | undefined, email: string): string {
+  return `${name ?? ""}${firstName ? " " + firstName : ""}`.trim() || email;
+}
+
+/** Envoi du lien d'activation par la brique commune : seul un courriel accepté compte comme envoyé. */
+async function deliverInvitation(
+  scope: string,
+  user: { id: string; email: string; label: string },
+  resetToken: string,
+  context: Record<string, unknown>,
+) {
+  const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
+  return deliverEmail(
+    scope,
+    () => sendNewUserInviteEmail({
+      to: user.email,
+      name: user.label,
+      email: user.email,
+      resetUrl: `${baseUrl}/reset-password?token=${resetToken}`,
+      appUrl: baseUrl,
+    }),
+    { userId: user.id, ...context },
+  );
+}
+
+/**
+ * Création d'un utilisateur depuis l'administration (17/12/2026), alignée sur
+ * `inviteContactAsUser` : compte créé (ou lien d'activation renouvelé pour un compte
+ * jamais connecté) ET rattaché à la société dans une même transaction ; abonnement et
+ * limite d'utilisateurs contrôlés pour une nouvelle place ; envoi par `deliverEmail`,
+ * résultat suivi sur `UserSociety.invitationSentAt` / `invitationError`. Un refus de la
+ * messagerie renvoie `success: false` avec son motif : l'invitation reste à renvoyer.
+ * Compte déjà actif : `alreadyActive`, l'appelant le rattache par `assignUserToSociety`.
+ */
 export async function createUser(
   input: CreateUserInput
 ): Promise<ActionResult<{ id: string; alreadyActive?: boolean }>> {
   try {
-    const context = await requireAuthenticatedActionContext();
-
-    // SUPER_ADMIN ou ADMIN_SOCIETE d'au moins une société peuvent créer des utilisateurs
-    const isAllowed = await prisma.userSociety.findFirst({
-      where: {
-        userId: context.userId,
-        role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] },
-      },
-    });
-    if (!isAllowed) {
-      return { success: false, error: "Droits insuffisants pour créer un utilisateur" };
-    }
-
     const parsed = createUserSchema.safeParse(input);
     if (!parsed.success) {
       return {
@@ -55,73 +81,118 @@ export async function createUser(
         error: parsed.error.errors.map((e) => e.message).join(", "),
       };
     }
-
     const data = parsed.data;
+    const { societyId, role } = data;
 
-    // Si l'email existe déjà mais que le compte n'est pas activé, réutiliser le compte
-    const existing = await prisma.user.findUnique({
-      where: { email: data.email.toLowerCase() },
-    });
-    if (existing) {
-      if (existing.lastLoginAt) {
-        // Compte déjà actif : retourner son id pour que l'appelant puisse l'assigner à la société
-        return { success: true, data: { id: existing.id, alreadyActive: true } };
-      }
-      // Compte non activé : renvoyer l'invitation et retourner l'id existant
-      const resetToken = randomBytes(32).toString("hex");
-      const resetTokenExpiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: { resetToken, resetTokenExpiresAt },
-      });
-      const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
-      const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
-      await sendNewUserInviteEmail({
-        to: existing.email,
-        name: `${data.name}${data.firstName ? " " + data.firstName : ""}`,
-        email: existing.email,
-        resetUrl,
-        appUrl: baseUrl,
-      }).catch((err) => console.error("[createUser] resend invite error", err));
-      return { success: true, data: { id: existing.id } };
+    // ADMIN_SOCIETE (ou plus) de la société où l'utilisateur est créé
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    if (role === "SUPER_ADMIN") {
+      await requireSuperAdmin(context.userId);
     }
 
-    // Générer un mot de passe aléatoire (l'utilisateur le changera via le lien email)
-    const tempPassword = randomBytes(16).toString("base64url");
-    const passwordHash = await hash(tempPassword, 12);
+    const email = data.email.toLowerCase();
+    const label = displayName(data.name, data.firstName, email);
+    const existing = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, lastLoginAt: true },
+    });
+    if (existing?.lastLoginAt) {
+      // Compte déjà actif : l'appelant l'assigne à la société (cloisonnement de assignUserToSociety)
+      return { success: true, data: { id: existing.id, alreadyActive: true } };
+    }
 
-    // Générer un token de réinitialisation (valide 72h pour laisser le temps au nouvel utilisateur)
+    // Nouvelle place dans la société : abonnement et limite d'utilisateurs de l'offre.
+    const alreadyMember = existing
+      ? await prisma.userSociety.findUnique({
+          where: { userId_societyId: { userId: existing.id, societyId } },
+          select: { id: true },
+        })
+      : null;
+    if (!alreadyMember) {
+      const refusal = await newMemberRefusal(societyId);
+      if (refusal) return { success: false, error: refusal };
+    }
+
+    // Lien de création du mot de passe (valide 72 h)
     const resetToken = randomBytes(32).toString("hex");
-    const resetTokenExpiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    const resetTokenExpiresAt = new Date(Date.now() + INVITATION_TOKEN_TTL_MS);
 
-    const user = await prisma.user.create({
-      data: {
-        email: data.email.toLowerCase(),
-        name: data.name,
-        firstName: data.firstName || null,
-        passwordHash,
-        resetToken,
-        resetTokenExpiresAt,
+    let userId: string;
+    try {
+      const passwordHash = existing ? null : await hash(randomBytes(16).toString("base64url"), 12);
+      userId = await prisma.$transaction(async (tx) => {
+        const user = existing
+          ? await tx.user.update({
+              where: { id: existing.id },
+              data: { resetToken, resetTokenExpiresAt },
+              select: { id: true },
+            })
+          : await tx.user.create({
+              data: {
+                email,
+                name: data.name,
+                firstName: data.firstName || null,
+                passwordHash: passwordHash!,
+                resetToken,
+                resetTokenExpiresAt,
+              },
+              select: { id: true },
+            });
+        // Rattachement idempotent : un rôle existant est conservé.
+        await tx.userSociety.upsert({
+          where: { userId_societyId: { userId: user.id, societyId } },
+          update: {},
+          create: { userId: user.id, societyId, role },
+        });
+        return user.id;
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return {
+          success: false,
+          error: "Une invitation est déjà en cours pour cette adresse : réessayez dans un instant.",
+        };
+      }
+      throw error;
+    }
+
+    const delivery = await deliverInvitation("createUser", { id: userId, email, label }, resetToken, { societyId });
+    await prisma.userSociety.updateMany({
+      where: { userId, societyId },
+      data: invitationDeliveryData(delivery),
+    });
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: existing ? "UPDATE" : "CREATE",
+      entity: "User",
+      entityId: userId,
+      details: {
+        email,
+        role,
+        source: "admin_create",
+        event: delivery.ok ? (existing ? "INVITATION_RESENT" : "INVITATION_SENT") : "INVITATION_NOT_SENT",
       },
     });
 
     revalidatePath("/administration/utilisateurs");
+    revalidatePath("/compte/utilisateurs");
 
-    // Envoi de l'email d'invitation avec lien de création de mot de passe
-    const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
-    const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
-
-    await sendNewUserInviteEmail({
-      to: user.email,
-      name: `${data.name}${data.firstName ? " " + data.firstName : ""}`,
-      email: user.email,
-      resetUrl,
-      appUrl: baseUrl,
-    }).catch((err) => console.error("[createUser] email error", err));
-
-    return { success: true, data: { id: user.id } };
+    if (!delivery.ok) {
+      // `data.id` : le compte existe et est rattaché (l'écran ferme le formulaire).
+      return {
+        success: false,
+        error: invitationNotSentMessage(label, delivery.error, INVITATION_RETRY_PLACE),
+        data: { id: userId },
+      };
+    }
+    return { success: true, data: { id: userId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof ForbiddenError) {
       return { success: false, error: error.message };
     }
     console.error("[createUser]", error);
@@ -161,25 +232,33 @@ export async function resendInvitation(
 
     // Générer un nouveau token (72h)
     const resetToken = randomBytes(32).toString("hex");
-    const resetTokenExpiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    const resetTokenExpiresAt = new Date(Date.now() + INVITATION_TOKEN_TTL_MS);
 
     await prisma.user.update({
       where: { id: userId },
       data: { resetToken, resetTokenExpiresAt },
     });
 
-    const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
-    const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
-
-    await sendNewUserInviteEmail({
-      to: user.email,
-      name: `${user.name ?? ""}${user.firstName ? " " + user.firstName : ""}`.trim() || user.email,
-      email: user.email,
-      resetUrl,
-      appUrl: baseUrl,
+    // Envoi contrôlé : le résultat est suivi sur chaque rattachement du compte.
+    const delivery = await deliverInvitation(
+      "resendInvitation",
+      { id: user.id, email: user.email, label: displayName(user.name, user.firstName, user.email) },
+      resetToken,
+      { requestedBy: context.userId },
+    );
+    await prisma.userSociety.updateMany({
+      where: { userId },
+      data: invitationDeliveryData(delivery),
     });
 
     revalidatePath("/compte/utilisateurs");
+    revalidatePath("/administration/utilisateurs");
+    if (!delivery.ok) {
+      return {
+        success: false,
+        error: `Le courriel d'invitation n'a pas été envoyé (${delivery.error}). L'invitation reste à renvoyer.`,
+      };
+    }
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
@@ -225,11 +304,9 @@ export async function assignUserToSociety(
     // Seuls ADMIN_SOCIETE+ peuvent assigner des utilisateurs
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
-    // Vérifier abonnement actif et limite d'utilisateurs
-    const subCheck = await checkSubscriptionActive(societyId);
-    if (!subCheck.active) return { success: false, error: subCheck.message };
-    const userCheck = await checkUserLimit(societyId);
-    if (!userCheck.allowed) return { success: false, error: userCheck.message };
+    // Vérifier abonnement actif et limite d'utilisateurs (règle commune `newMemberRefusal`)
+    const refusal = await newMemberRefusal(societyId);
+    if (refusal) return { success: false, error: refusal };
 
     // Un ADMIN_SOCIETE ne peut pas créer de SUPER_ADMIN
     if (role === "SUPER_ADMIN") {
@@ -498,6 +575,8 @@ export async function getUsers(societyId?: string) {
     return memberships.map((m) => ({
       ...m.user,
       role: m.role,
+      invitationSentAt: m.invitationSentAt,
+      invitationError: m.invitationError,
     }));
   }
 
@@ -716,6 +795,10 @@ export type ManagedUser = {
   isActive: boolean;
   lastLoginAt: string | null;
   emailCopyEnabled: boolean;
+  /** Dernier envoi d'invitation accepté par la messagerie (tous rattachements), ISO */
+  invitationSentAt: string | null;
+  /** Motif du dernier échec d'envoi de l'invitation */
+  invitationError: string | null;
   accesses: UserAccess[];
 };
 
@@ -788,10 +871,19 @@ export async function getAllManagedUsers(): Promise<
               isActive: u.isActive,
               lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
               emailCopyEnabled: u.emailCopyEnabled,
+              invitationSentAt: null,
+              invitationError: null,
               accesses: [],
             });
           }
-          userMap.get(u.id)!.accesses.push({
+          const managed = userMap.get(u.id)!;
+          // Invitation : l'envoi accepté le plus récent fait foi ; à défaut, le motif d'échec.
+          const sentAt = ms.invitationSentAt?.toISOString() ?? null;
+          if (sentAt && (!managed.invitationSentAt || sentAt > managed.invitationSentAt)) {
+            managed.invitationSentAt = sentAt;
+          }
+          managed.invitationError = managed.invitationSentAt ? null : managed.invitationError ?? ms.invitationError ?? null;
+          managed.accesses.push({
             proprietaireId: prop.id,
             proprietaireLabel: prop.label,
             societyId: society.id,

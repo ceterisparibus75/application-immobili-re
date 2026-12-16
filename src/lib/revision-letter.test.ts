@@ -131,8 +131,20 @@ describe("buildRevisionLetterContent", () => {
     const c = buildRevisionLetterContent(
       letter({ regime: "CONTRACTUEL", indexType: "POURCENTAGE_FIXE", fixedRatePct: 2, base: null, reference: null }),
     );
-    expect(c.rows[0].value).toContain("2 % par an");
+    expect(c.rows[0].value).toBe("Taux fixe contractuel de 2 % à chaque révision");
     expect(c.rows.some((r) => r.label === "Nouvel indice")).toBe(false);
+  });
+
+  it("taux fixe : jamais « par an » d'office, fréquence de révision indiquée si connue", () => {
+    const annual = buildRevisionLetterContent(
+      letter({ regime: "CONTRACTUEL", indexType: "POURCENTAGE_FIXE", fixedRatePct: 2.5, revisionFrequencyMonths: 12, base: null, reference: null }),
+    );
+    expect(annual.rows[0].value).toBe("Taux fixe contractuel de 2,5 % à chaque révision (révision annuelle)");
+    const triennial = buildRevisionLetterContent(
+      letter({ regime: "CONTRACTUEL", indexType: "POURCENTAGE_FIXE", fixedRatePct: 3, revisionFrequencyMonths: 36, base: null, reference: null }),
+    );
+    expect(triennial.rows[0].value).toBe("Taux fixe contractuel de 3 % à chaque révision (révision tous les 36 mois)");
+    expect(triennial.rows[0].value).not.toContain("par an");
   });
 });
 
@@ -175,6 +187,20 @@ describe("buildRevisionLetterData", () => {
       },
     },
   } as unknown as RevisionLetterRecord; // fixture partielle du select
+
+  it("taux fixe : fréquence de révision du bail transmise au courrier", () => {
+    const fixed = {
+      ...record,
+      indexType: "POURCENTAGE_FIXE",
+      lease: { ...record.lease, leaseType: "COMMERCIAL", indexationRegime: "CONTRACTUEL", revisionFrequency: 36, fixedAnnualIndexationRate: 3 },
+    } as unknown as RevisionLetterRecord;
+    const data = buildRevisionLetterData(fixed, d(2026, 12, 8));
+    expect(data.fixedRatePct).toBe(3);
+    expect(data.revisionFrequencyMonths).toBe(36);
+    expect(buildRevisionLetterContent(data).rows[0].value).toBe(
+      "Taux fixe contractuel de 3 % à chaque révision (révision tous les 36 mois)",
+    );
+  });
 
   it("régime déduit, trimestre lu dans la formule, adresse du bien à défaut d'adresse locataire", () => {
     const data = buildRevisionLetterData(record, d(2026, 12, 8));

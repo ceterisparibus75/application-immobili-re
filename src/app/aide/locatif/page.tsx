@@ -191,7 +191,7 @@ export default function LocatifPage() {
           <p>Le simulateur projette le loyer sur 1 à 9 ans avec les mêmes règles que la révision réelle :</p>
           <ul className="list-disc pl-6 space-y-1 mt-1">
             <li><strong>Dates contractuelles</strong> : chaque hausse tombe à l&apos;échéance du bail, calculée depuis sa date d&apos;origine. Une échéance proche (moins de 30 jours) reste à sa date : au 16 décembre 2026, une révision prévue au 1er janvier 2027 apparaît au 1er janvier 2027, puis au 1er janvier 2028 et 2029 (3 hausses sur 3 ans). Un bail signé un 29 février est révisé le 28 février les années ordinaires et le 29 février les années bissextiles. Une échéance passée non encore préparée apparaît à sa date, avec la mention « échéance non traitée ».</li>
-            <li><strong>Taux fixe</strong> : le taux est appliqué une fois à chaque révision, quelle que soit la fréquence (3 % tous les 24 mois : 1 000 € deviennent 1 030 €), exactement comme la révision proposée puis facturée.</li>
+            <li><strong>Taux fixe</strong> : le taux est appliqué une fois à chaque révision, quelle que soit la fréquence (3 % tous les 24 mois : 1 000 € deviennent 1 030 €), exactement comme la révision proposée puis facturée. Le courrier de révision l&apos;écrit ainsi : « Taux fixe contractuel de 3 % à chaque révision (révision tous les 24 mois) ».</li>
             <li><strong>Bail qui n&apos;est plus en cours</strong> (résilié, renouvelé, en contentieux…) : aucune révision n&apos;est possible, la fiche affiche « Simulation d&apos;indexation indisponible : le bail n&apos;est plus en cours » à la place du simulateur.</li>
           </ul>
         </div>
