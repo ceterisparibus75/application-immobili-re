@@ -316,6 +316,29 @@ describe("sendDraftsReadyEmail — périodes à générer à la main (relecture 
     expect(sent.html).not.toContain("0 brouillon");
   });
 
+  it("brouillon automatique supprimé (décision du 16/12/2026) : rubrique « À vérifier » avec la date de suppression", async () => {
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [],
+      deleted: [{ tenantName: "Locataire D", lotLabel: "Essai - Lot 4", from: new Date(2027, 0, 1), to: new Date(2027, 0, 31), deletedAt: new Date("2026-12-17T14:00:00Z") }],
+    });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { subject: string; html: string };
+    expect(sent.subject).toBe("Appels de loyer à vérifier — SCI Essai");
+    expect(sent.html).toContain("À vérifier.");
+    expect(sent.html).toContain("brouillon supprimé le 17/12/2026");
+    expect(sent.html).toContain("ne seront plus créées automatiquement");
+  });
+
+  it("brouillon à échéance passée (décision du 16/12/2026, « Échéance d'origine ») : signalé déjà échu, relances habituelles annoncées", async () => {
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai",
+      drafts: [{ invoiceNumber: null, tenantName: "Locataire E", lotLabel: "Essai - Lot 5", dueDate: new Date(2026, 2, 1), totalTTC: 1200, retroactive: true }],
+    });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { html: string };
+    expect(sent.html).toContain("déjà échu");
+    expect(sent.html).toContain("échéance d'origine");
+    expect(sent.html).toContain("scénario de relance habituel");
+  });
+
   it("avec brouillons : les deux rubriques accompagnent le tableau", async () => {
     await sendDraftsReadyEmail({
       to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", gaps: [gaps[1]!],
