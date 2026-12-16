@@ -69,14 +69,16 @@ describe("exceedsL145_39Threshold (A443)", () => {
   });
 });
 
-describe("isDpeFreezeApplicable (A440)", () => {
-  it("habitation F/G à une échéance postérieure au 24/08/2022", () => {
-    expect(isDpeFreezeApplicable("LOI_1989", "F", new Date(2027, 0, 1))).toBe(true);
-    expect(isDpeFreezeApplicable("LOI_1989", "g", new Date(2027, 0, 1))).toBe(true);
-    expect(isDpeFreezeApplicable("LOI_1989", "E", new Date(2027, 0, 1))).toBe(false);
-    expect(isDpeFreezeApplicable("ECHELLE_MOBILE", "F", new Date(2027, 0, 1))).toBe(false);
-    expect(isDpeFreezeApplicable("LOI_1989", "F", new Date(2022, 0, 1))).toBe(false);
-    expect(isDpeFreezeApplicable("LOI_1989", null, new Date(2027, 0, 1))).toBe(false);
+describe("isDpeFreezeApplicable (A440, contrat en cours)", () => {
+  const base = { regime: "LOI_1989" as const, leaseType: "HABITATION", dpeClass: "F", postalCode: "75011" };
+  const lease2024 = { ...base, startDate: new Date(2024, 0, 1), endDate: new Date(2027, 0, 1), durationMonths: 36 };
+  it("classe, régime et date d'effet", () => {
+    expect(isDpeFreezeApplicable(lease2024, new Date(2027, 0, 1))).toBe(true);
+    expect(isDpeFreezeApplicable({ ...lease2024, dpeClass: "g" }, new Date(2027, 0, 1))).toBe(true);
+    expect(isDpeFreezeApplicable({ ...lease2024, dpeClass: "E" }, new Date(2027, 0, 1))).toBe(false);
+    expect(isDpeFreezeApplicable({ ...lease2024, regime: "ECHELLE_MOBILE" }, new Date(2027, 0, 1))).toBe(false);
+    expect(isDpeFreezeApplicable({ ...lease2024, dpeClass: null }, new Date(2027, 0, 1))).toBe(false);
+    expect(isDpeFreezeApplicable(lease2024, null)).toBe(false);
   });
 });
 

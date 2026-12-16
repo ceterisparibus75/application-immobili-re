@@ -69,6 +69,18 @@ const RENEWAL_MONTHS_BY_TYPE: Record<string, (durationMonths: number) => number>
   RURAL: (d) => Math.max(108, d),
 };
 
+/**
+ * Durée, en mois, d'une période de reconduction tacite du bail (convention
+ * ci-dessus : durée initiale, au moins 3 ans en habitation vide, 1 an en
+ * meublé) ; null si le type de bail n'est pas reconduit tacitement. Règle
+ * partagée par le terme du bail et par le gel DPE (date du contrat en cours,
+ * `dpeFreezeStartDate`, `rent-revision-proposal.ts`).
+ */
+export function tacitRenewalPeriodMonths(leaseType: string, durationMonths: number | null | undefined): number | null {
+  const rule = RENEWAL_MONTHS_BY_TYPE[leaseType];
+  return rule ? rule(durationMonths ?? 0) : null;
+}
+
 function toDate(value: Date | string): Date {
   return value instanceof Date ? new Date(value.getTime()) : new Date(value);
 }
@@ -93,9 +105,8 @@ export function getLeaseTermStatus(lease: LeaseTermInput, now: Date = new Date()
     return { regime: "EN_COURS", isRunning: true, currentTermEnd: endDate, renewals: 0, shortLabel: null, detail: null };
   }
 
-  const renewalRule = RENEWAL_MONTHS_BY_TYPE[lease.leaseType];
-  if (renewalRule) {
-    const period = renewalRule(lease.durationMonths ?? 0);
+  const period = tacitRenewalPeriodMonths(lease.leaseType, lease.durationMonths);
+  if (period !== null) {
     let termEnd = endDate;
     let renewals = 0;
     while (termEnd.getTime() < now.getTime() && renewals < 100) {

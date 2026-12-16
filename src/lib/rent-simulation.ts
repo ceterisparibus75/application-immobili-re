@@ -76,6 +76,11 @@ export interface RentSimulationInput {
   now: Date;
   /** Loyer gelé (DPE F/G) : aucune hausse projetée */
   frozen?: boolean;
+  /**
+   * Gel DPE à partir de cette date (`dpeFreezeStartDate`) : les échéances dont la
+   * date d'effet (échéance, au plus tôt aujourd'hui) l'atteint sont gelées.
+   */
+  freezeFrom?: Date | null;
   /** Valeur locative cible en cas de déplafonnement (lissage informatif) */
   uncappedTargetRentHT?: number | null;
   /** Clauses particulières du bail (mêmes règles que computeRevisionProposal) */
@@ -244,7 +249,10 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
     // contractuelle) ; les autres échéances passées sont ignorées.
     if (overdue && !(isFirst && input.firstStepDue)) continue;
     const revisionCount = isFirst ? Math.max(1, input.firstStepRevisionCount ?? 1) : 1;
-    let factor = input.frozen
+    const effective = overdue ? today : date;
+    const stepFrozen =
+      Boolean(input.frozen) || (input.freezeFrom != null && effective.getTime() >= startOfDay(input.freezeFrom).getTime());
+    let factor = stepFrozen
       ? 1
       : isFixedRate
         ? fixedRateFactor({
@@ -256,7 +264,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
         : Math.pow(1 + input.annualVariationPct / 100, periodYears * revisionCount);
     let legalCap: RentSimulationStep["legalCap"] = null;
     let legalCeiling: number | null = null;
-    if (!input.frozen && !isFixedRate && input.baseQuarter) {
+    if (!stepFrozen && !isFixedRate && input.baseQuarter) {
       const refYear = getApplicableIndexYear(input.indexType, input.baseQuarter, date);
       const cap = getLegalIndexCap(input.indexType, input.baseQuarter, refYear, {
         territory: input.territory,
@@ -269,7 +277,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
         legalCap = { pct: cap.maxAnnualVariationPct, legalRef: cap.legalRef };
       }
     }
-    if (!input.frozen) {
+    if (!stepFrozen) {
       factor = applyContractualIndexationClauses({
         regime: input.regime,
         factor,

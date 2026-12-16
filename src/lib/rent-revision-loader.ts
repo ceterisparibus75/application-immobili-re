@@ -28,6 +28,9 @@ export const revisionLeaseSelect = {
   baseRentHT: true,
   startDate: true,
   entryDate: true,
+  // Gel DPE : date du contrat en cours (reconductions, renouvellements).
+  endDate: true,
+  durationMonths: true,
   revisionFrequency: true,
   revisionDateBasis: true,
   revisionCustomMonth: true,
@@ -58,6 +61,13 @@ export const revisionLeaseSelect = {
         },
       },
     },
+  },
+  // Renouvellements (gel DPE : un renouvellement est un nouveau contrat). Les
+  // sélections qui redéfinissent `amendments` (tableau de bord, rappels) y
+  // incluent aussi les avenants RENOUVELLEMENT.
+  amendments: {
+    where: { amendmentType: "RENOUVELLEMENT" },
+    select: { amendmentType: true, effectiveDate: true },
   },
   rentRevisions: {
     orderBy: { effectiveDate: "desc" },
@@ -125,8 +135,15 @@ export async function buildRevisionProposalContext(
     dpeClass: dpe.dpeClass,
     dpeSource: dpe.source,
     territory: resolveCapTerritory(lease.lot?.building?.postalCode),
+    postalCode: lease.lot?.building?.postalCode ?? null,
+    renewalDates: renewalDatesOf(lease.amendments),
     lastFixationRentHT: lease.baseRentHT,
   };
+}
+
+/** Dates d'effet des avenants de renouvellement (gel DPE). */
+export function renewalDatesOf(amendments: Array<{ amendmentType?: string | null; effectiveDate: Date }> | null | undefined): Date[] {
+  return (amendments ?? []).filter((a) => a.amendmentType === "RENOUVELLEMENT").map((a) => a.effectiveDate);
 }
 
 export async function computeProposalForLeaseRecord(

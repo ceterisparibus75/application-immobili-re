@@ -77,7 +77,14 @@ export function RentSimulator({
       : ({ status: "empty" } as const);
     const invalid = [variationInput, targetInput].flatMap((p) => (p.status === "invalid" ? [p.message] : []));
     if (invalid.length > 0) {
-      setError(`${invalid.join(" ")} La simulation affichée reste celle de la dernière hypothèse calculée.`);
+      // Premier calcul sans simulation affichée : rien à conserver, on demande de corriger.
+      setError(
+        `${invalid.join(" ")} ${
+          data
+            ? "La simulation affichée reste celle de la dernière hypothèse calculée."
+            : "Aucune simulation n'a encore été calculée : corrigez la saisie puis relancez le calcul."
+        }`,
+      );
       return;
     }
     setLoading(true);
@@ -192,7 +199,21 @@ export function RentSimulator({
             {data.frozen && (
               <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
-                <p>Logement classé F ou G : loyer gelé, aucune hausse projetée.</p>
+                <p>
+                  Logement classé F ou G : loyer gelé, aucune hausse projetée (art. 17-1, III, loi du 6 juillet 1989).
+                </p>
+              </div>
+            )}
+
+            {!data.frozen && data.freezeFrom && (
+              <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <p>
+                  Logement classé F ou G : le contrat en cours a été conclu avant l&apos;entrée en vigueur du gel ; le loyer
+                  sera gelé à partir du {new Date(data.freezeFrom).toLocaleDateString("fr-FR")} (renouvellement ou
+                  reconduction tacite du bail), et aucune hausse n&apos;est projetée à partir de cette date (art. 17-1,
+                  III, loi du 6 juillet 1989).
+                </p>
               </div>
             )}
 
