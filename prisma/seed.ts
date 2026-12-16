@@ -71,6 +71,17 @@ async function main() {
 
   console.log(`Admin assigned to ${society.name} as SUPER_ADMIN`);
 
+  // Abonnement actif sans Stripe : sans lui, toute création (immeuble, lot, bail…) est
+  // refusée (« Aucun abonnement trouvé ») et les parcours métier Playwright échouent (A285).
+  // Offre PRO et non ENTERPRISE : l'offre ENTERPRISE impose le 2FA aux administrateurs.
+  await prisma.subscription.upsert({
+    where: { societyId: society.id },
+    update: {},
+    create: { societyId: society.id, planId: "PRO", status: "ACTIVE" },
+  });
+
+  console.log("Abonnement actif (PRO, sans Stripe) attaché à la société de démonstration");
+
   // ─── Plan comptable complet SCI ────────────────────────────────────────
   type AccountSeed = { code: string; label: string; type: string; accountType?: string; sensNormal?: string };
   const accounts: AccountSeed[] = [
@@ -286,7 +297,7 @@ async function main() {
   console.log("\nSeed completed!");
   console.log("Login credentials:");
   console.log("  Email: admin@gestimmo.fr");
-  console.log("  Password: Admin123!");
+  console.log("  Mot de passe : valeur de SEED_ADMIN_PASSWORD");
 }
 
 async function seedRealisticDemoPortfolio(societyId: string, adminUserId: string) {
@@ -509,6 +520,20 @@ async function seedInvoices(societyId: string, tenantId: string, leaseId: string
       },
     });
   }
+
+  // Compteur de numérotation amorcé sur les numéros insérés ci-dessus, comme le fait
+  // scripts/20261214_compteurs_numerotation_factures.sql en production : sinon la première
+  // validation reprend DEMO-2026-0001 et échoue sur l'index unique (A285).
+  const lastValue = invoices.length;
+  await prisma.invoiceNumberSequence.upsert({
+    where: { societyId_series_year: { societyId, series: "FACTURE", year: 2026 } },
+    update: {},
+    create: { societyId, series: "FACTURE", year: 2026, lastValue },
+  });
+  await prisma.invoiceNumberSequence.updateMany({
+    where: { societyId, series: "FACTURE", year: 2026, lastValue: { lt: lastValue } },
+    data: { lastValue },
+  });
 }
 
 async function seedBanking(societyId: string) {

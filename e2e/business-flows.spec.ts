@@ -1,37 +1,131 @@
-import { expect, type Page, test } from "@playwright/test"
+import { expect, type Locator, type Page, test } from "@playwright/test"
 
+/**
+ * Parcours métier destructifs (A285, 16/12/2026) : ils créent un immeuble, un lot, un
+ * locataire et un bail, génèrent l'appel de loyer par /facturation/generer, valident le
+ * brouillon, puis encaissent l'appel et contrôlent la quittance de CETTE facture.
+ *
+ * Deux cibles possibles :
+ * - préproduction : E2E_BASE_URL désigne l'environnement ensemencé (pas de serveur local) ;
+ * - poste local : E2E_BASE_URL absent, Playwright compile et démarre l'application contre
+ *   DATABASE_URL, qui doit alors désigner une base PostgreSQL locale ensemencée
+ *   (`npm run db:seed`). Une base distante est refusée.
+ * Dans les deux cas : E2E_RUN_BUSINESS_FLOWS=1, E2E_EMAIL et E2E_PASSWORD.
+ */
 const shouldRunBusinessFlows = process.env.E2E_RUN_BUSINESS_FLOWS === "1"
 const e2eBaseUrl = process.env.E2E_BASE_URL || ""
 const e2eEmail = process.env.E2E_EMAIL || ""
 const e2ePassword = process.env.E2E_PASSWORD || ""
 
-if (shouldRunBusinessFlows && (!e2eBaseUrl || !e2eEmail || !e2ePassword)) {
-  throw new Error(
-    "Business E2E requires E2E_BASE_URL, E2E_EMAIL and E2E_PASSWORD to target a seeded staging environment."
-  )
+if (shouldRunBusinessFlows) {
+  if (!e2eEmail || !e2ePassword) {
+    throw new Error("Parcours métier : E2E_EMAIL et E2E_PASSWORD sont obligatoires (compte ensemencé).")
+  }
+  if (!e2eBaseUrl) {
+    const databaseUrl = process.env.DATABASE_URL || ""
+    const host = databaseUrl ? new URL(databaseUrl).hostname : ""
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
+      throw new Error(
+        "Parcours métier en local : DATABASE_URL doit désigner une base PostgreSQL locale ensemencée " +
+          "(localhost). Pour une préproduction, renseignez E2E_BASE_URL."
+      )
+    }
+  }
 }
 
 test.skip(
   !shouldRunBusinessFlows,
-  "Set E2E_RUN_BUSINESS_FLOWS=1 to run destructive staging business-flow tests."
+  "E2E_RUN_BUSINESS_FLOWS=1 active les parcours métier destructifs (préproduction ou base locale)."
 )
+
 function resourceIdFromUrl(url: string, segment: string) {
   const match = new RegExp(`/${segment}/([^/?#]+)`).exec(new URL(url).pathname)
-  expect(match?.[1], `Expected URL to contain /${segment}/:id`).toBeTruthy()
+  expect(match?.[1], `L'adresse devrait contenir /${segment}/:id`).toBeTruthy()
   return match![1]
 }
 
+/** Date du jour à Paris (AAAA-MM-JJ), comme les valeurs par défaut de l'application. */
 function todayISO() {
-  return new Date().toISOString().slice(0, 10)
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date())
 }
 
-async function signIn(page: Page) {
+/** Montant affiché « 1 800,00 € » ou « 1 800 € » → nombre. */
+function parseEuros(text: string): number {
+  const match = text.match(/(-?[\d\s  ]+(?:,\d{1,2})?)\s*€/)
+  expect(match, `Montant introuvable dans : ${text}`).toBeTruthy()
+  return parseFloat(match![1].replace(/[\s  ]/g, "").replace(",", "."))
+}
+
+function guideAccueil(page: Page): Locator {
+  return page.getByRole("dialog", { name: "Bienvenue sur MyGestia" })
+}
+
+/**
+ * Guide d'accueil : il s'ouvre en fenêtre modale pour toute société où il n'a pas été
+ * fermé (nouveau navigateur = nouveau profil) et intercepte alors les clics. On le ferme
+ * explicitement après la connexion ; le gestionnaire reste en filet de sécurité s'il
+ * réapparaît (changement de société active).
+ */
+async function fermerGuideAccueil(page: Page) {
+  const guide = guideAccueil(page)
+  await page.addLocatorHandler(guide, async () => {
+    await guide.getByRole("button", { name: "Passer le guide" }).click()
+    await expect(guide).toBeHidden()
+  })
+  await page.goto("/dashboard")
+  // Le guide dépend du stockage local : il n'apparaît qu'après l'hydratation.
+  const visible = await guide.waitFor({ state: "visible", timeout: 5_000 }).then(
+    () => true,
+    () => false
+  )
+  if (visible) {
+    await guide.getByRole("button", { name: "Passer le guide" }).click()
+    await expect(guide).toBeHidden()
+  }
+}
+
+async function signIn(page: Page, baseURL: string) {
   await page.goto("/login")
   await expect(page.getByLabel("Adresse email")).toBeVisible()
   await page.locator("#email").fill(e2eEmail)
   await page.locator("#password").fill(e2ePassword)
   await page.getByRole("button", { name: /se connecter/i }).click()
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
+  // Les cookies de session sont liés à l'origine : 127.0.0.1 et localhost ne se valent pas.
+  expect(
+    new URL(page.url()).origin,
+    "L'application a redirigé vers une autre origine que l'adresse testée (vérifier AUTH_URL)"
+  ).toBe(new URL(baseURL).origin)
+  await fermerGuideAccueil(page)
+}
+
+/**
+ * Exercice comptable : la validation passe l'écriture de vente et le paiement celle
+ * d'encaissement ; il faut un exercice ouvert couvrant la date du jour. On le crée s'il
+ * manque (année civile), on échoue clairement s'il est clôturé.
+ */
+async function ensureOpenFiscalYear(page: Page) {
+  const year = todayISO().slice(0, 4)
+
+  // La liste des exercices est chargée par une action serveur après l'affichage.
+  const loaded = page.waitForResponse(
+    (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/comptabilite/cloture"
+  )
+  await page.goto("/comptabilite/cloture")
+  await expect(page.getByRole("heading", { name: "Exercices et Clôture" })).toBeVisible()
+  await loaded
+
+  const yearRow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: year, exact: true }) })
+  if ((await yearRow.count()) === 0) {
+    await page.getByRole("button", { name: "Nouvel exercice" }).click()
+    await expect(page.locator("#fiscal-year")).toHaveValue(year)
+    const dates = page.locator('input[type="date"]')
+    await dates.nth(0).fill(`${year}-01-01`)
+    await dates.nth(1).fill(`${year}-12-31`)
+    await page.getByRole("button", { name: "Créer l'exercice" }).click()
+    await expect(yearRow).toHaveCount(1, { timeout: 15_000 })
+  }
+  await expect(yearRow, `L'exercice ${year} doit être ouvert pour valider et encaisser`).toContainText("En cours")
 }
 
 async function createBuilding(page: Page, suffix: string) {
@@ -49,8 +143,9 @@ async function createBuilding(page: Page, suffix: string) {
   await page.locator("#totalArea").fill("120")
   await page.getByRole("button", { name: /créer l'immeuble/i }).click()
 
-  await expect(page).toHaveURL(/\/patrimoine\/immeubles\/[^/]+$/, { timeout: 20_000 })
-  await expect(page.getByText(buildingName)).toBeVisible()
+  await expect(page).toHaveURL(/\/patrimoine\/immeubles\/(?!nouveau$)[^/]+$/, { timeout: 20_000 })
+  // Le nom figure aussi dans le fil d'Ariane : on cible le titre de la page.
+  await expect(page.getByRole("heading", { level: 1, name: buildingName })).toBeVisible()
 
   return { id: resourceIdFromUrl(page.url(), "immeubles"), name: buildingName }
 }
@@ -67,8 +162,8 @@ async function createLot(page: Page, buildingId: string, suffix: string) {
   await page.locator("#marketRentValue").fill("1500")
   await page.getByRole("button", { name: /créer le lot/i }).click()
 
-  await expect(page).toHaveURL(/\/patrimoine\/immeubles\/[^/]+\/lots\/[^/]+$/, { timeout: 20_000 })
-  await expect(page.getByText(lotNumber)).toBeVisible()
+  await expect(page).toHaveURL(/\/patrimoine\/immeubles\/[^/]+\/lots\/(?!nouveau$)[^/]+$/, { timeout: 20_000 })
+  await expect(page.getByRole("heading", { level: 1, name: `Lot ${lotNumber}` })).toBeVisible()
 
   return { id: resourceIdFromUrl(page.url(), "lots"), number: lotNumber }
 }
@@ -85,13 +180,13 @@ async function createTenant(page: Page, suffix: string) {
   await page.locator("#email").fill(tenantEmail)
   await page.getByRole("button", { name: /créer le locataire/i }).click()
 
-  await expect(page).toHaveURL(/\/locataires\/[^/]+$/, { timeout: 20_000 })
-  await expect(page.getByText(companyName)).toBeVisible()
+  await expect(page).toHaveURL(/\/locataires\/(?!nouveau$)[^/]+$/, { timeout: 20_000 })
+  await expect(page.getByRole("heading", { level: 1, name: companyName })).toBeVisible()
 
   return { id: resourceIdFromUrl(page.url(), "locataires"), name: companyName }
 }
 
-async function createLease(page: Page, lotId: string, tenantId: string) {
+async function createLease(page: Page, lotId: string, tenantId: string, tenantName: string) {
   await page.goto(`/baux/nouveau/rapide?lotId=${lotId}&tenantId=${tenantId}`)
   await expect(page.getByRole("heading", { name: "Bail rapide" })).toBeVisible()
   await expect(page.locator(`input[type="checkbox"]:checked`)).toHaveCount(1)
@@ -104,132 +199,172 @@ async function createLease(page: Page, lotId: string, tenantId: string) {
   await page.locator("#depositAmount").fill("3000")
   await page.getByRole("button", { name: /créer le bail/i }).click()
 
-  await expect(page).toHaveURL(/\/baux\/[^/]+$/, { timeout: 20_000 })
+  await expect(page).toHaveURL(/\/baux\/(?!nouveau)[^/]+$/, { timeout: 20_000 })
+  await expect(page.getByRole("heading", { level: 1, name: tenantName })).toBeVisible()
 
   return { id: resourceIdFromUrl(page.url(), "baux") }
 }
 
-async function createInvoiceFromLease(page: Page, leaseId: string) {
+/**
+ * Génération de l'appel de loyer par l'écran actuel (/facturation/generer) : on ne
+ * sélectionne que le bail du test, on prévisualise puis on confirme. Un brouillon est créé.
+ */
+async function generateRentCall(page: Page, lotNumber: string) {
   const periodMonth = todayISO().slice(0, 7)
 
-  await page.goto("/facturation/nouvelle")
-  await expect(page.getByRole("heading", { name: "Nouvelle facture" })).toBeVisible()
-  await expect(page.locator("#leaseId").locator(`option[value="${leaseId}"]`)).toHaveCount(1, { timeout: 15_000 })
-  await page.locator("#leaseId").selectOption(leaseId)
+  await page.goto("/facturation/generer")
+  await expect(page.getByRole("heading", { name: "Générer les appels de loyers" })).toBeVisible()
   await page.locator("#periodMonth").fill(periodMonth)
-  await page.getByRole("button", { name: /prévisualiser/i }).click()
-  await expect(page.getByRole("heading", { name: "Aperçu de la facture" })).toBeVisible({ timeout: 20_000 })
-  await page.getByRole("button", { name: /confirmer et générer/i }).first().click()
 
-  await expect(page).toHaveURL(/\/facturation\/[^/]+$/, { timeout: 20_000 })
+  const leaseRow = page.locator("label").filter({ hasText: `Lot ${lotNumber}` })
+  await expect(leaseRow).toHaveCount(1, { timeout: 15_000 })
+  await page.getByRole("checkbox", { name: "Tout sélectionner" }).uncheck()
+  await leaseRow.getByRole("checkbox").check()
 
-  return { id: resourceIdFromUrl(page.url(), "facturation") }
+  await page.getByRole("button", { name: "Prévisualiser 1 facture" }).click()
+  await expect(page.getByRole("heading", { name: "Prévisualisation" })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole("button", { name: "Confirmer — générer 1 facture" }).click()
+
+  await expect(page.getByRole("heading", { name: "Résultat de la génération" })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText("1 brouillon créé", { exact: true })).toBeVisible()
 }
 
-/**
- * Reads the invoice TTC amount from the detail page (parses a "€" string).
- * Robust to fr-FR formatting like "1 800,00 €" or "1800,00 €".
- */
-async function readInvoiceTotalTTC(page: Page): Promise<number> {
-  const text = await page
-    .getByText(/Total TTC/i)
-    .first()
-    .locator("..")
-    .innerText()
-  const match = text.match(/([\d\s ]+(?:,\d{1,2})?)\s*€/)
-  expect(match, `Could not parse Total TTC from: ${text}`).toBeTruthy()
-  const normalized = match![1].replace(/[\s ]/g, "").replace(",", ".")
-  const value = parseFloat(normalized)
-  expect(Number.isFinite(value) && value > 0, `Parsed invalid TTC: ${value}`).toBe(true)
-  return value
+/** Lignes de facturation du locataire (onglet « Facturation » de sa fiche) d'un type donné. */
+function tenantInvoiceRows(page: Page, type: string) {
+  return page.getByRole("row").filter({ has: page.getByRole("cell", { name: type, exact: true }) })
+}
+
+/** Le locataire est propre au test : son unique appel de loyer est la facture ciblée. */
+async function findRentCallDraft(page: Page, tenantId: string) {
+  await page.goto(`/locataires/${tenantId}`)
+  await expect(page.getByRole("heading", { level: 3, name: /^Facturation \(\d+\)$/ })).toBeVisible()
+  const rentCalls = tenantInvoiceRows(page, "Appel de loyer")
+  await expect(rentCalls).toHaveCount(1, { timeout: 15_000 })
+  await expect(rentCalls).toContainText("Brouillon")
+  const href = await rentCalls.getByRole("link", { name: "Brouillon" }).getAttribute("href")
+  expect(href, "Lien vers le brouillon introuvable").toBeTruthy()
+  const period = (await rentCalls.getByRole("cell").nth(3).innerText()).trim()
+  return { id: resourceIdFromUrl(new URL(href!, page.url()).toString(), "facturation"), period }
+}
+
+async function validateDraft(page: Page, invoiceId: string) {
+  await page.goto(`/facturation/${invoiceId}`)
+  await expect(page.getByText("Brouillon", { exact: true }).first()).toBeVisible()
+  await page.getByRole("button", { name: "Valider", exact: true }).click()
+  await expect(page.getByText("Validée", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+  const title = page.getByRole("heading", { level: 1 })
+  await expect(title).toHaveText(/\S/)
+  return { invoiceNumber: (await title.innerText()).trim() }
 }
 
 async function recordFullPayment(page: Page, invoiceId: string) {
   await page.goto(`/facturation/${invoiceId}`)
-  await expect(page).toHaveURL(new RegExp(`/facturation/${invoiceId}$`))
+  const remainingRow = page.getByText("Reste à payer", { exact: true }).locator("..")
+  const remaining = parseEuros(await remainingRow.innerText())
+  expect(remaining, "Reste à payer de l'appel de loyer").toBeGreaterThan(0)
 
-  // Read the TTC amount before clicking — we need it to fill the payment form
-  const totalTTC = await readInvoiceTotalTTC(page)
+  await page.getByRole("button", { name: "Enregistrer un paiement" }).click()
+  const form = page.locator("form").filter({ hasText: "Nouveau paiement" })
+  await expect(form).toBeVisible()
+  const reference = `E2E-PAY-${Date.now()}`
+  await form.locator("#amount").fill(remaining.toFixed(2).replace(".", ","))
+  await form.locator("#paidAt").fill(todayISO())
+  await form.locator("#method").selectOption("Virement")
+  await form.locator("#reference").fill(reference)
+  await form.getByRole("button", { name: "Valider", exact: true }).click()
 
-  await page.getByRole("button", { name: /enregistrer un paiement/i }).click()
-  await expect(page.getByText("Nouveau paiement")).toBeVisible()
+  await expect(form).toBeHidden({ timeout: 15_000 })
+  await expect(page.getByText("Payée", { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText(`Réf: ${reference}`)).toBeVisible()
+  await expect(page.getByText("Reste à payer", { exact: true })).toBeHidden()
 
-  await page.locator("#amount").fill(totalTTC.toFixed(2))
-  await page.locator("#paidAt").fill(todayISO())
-  await page.locator("#method").selectOption("Virement")
-  await page.locator("#reference").fill(`E2E-PAY-${Date.now()}`)
-
-  await page.getByRole("button", { name: /^valider$/i }).click()
-
-  // After router.refresh(), the form unmounts and the page shows the payment in the timeline
-  await expect(page.getByText("Nouveau paiement")).toBeHidden({ timeout: 15_000 })
-
-  // The invoice should be flagged as PAYE (badge or status text)
-  await expect(page.getByText(/^pay(é|e|ee)$/i).first()).toBeVisible({ timeout: 15_000 })
-
-  return { totalTTC }
+  return { amount: remaining, reference }
 }
 
 /**
- * Auto-receipt is fired async by recordPayment → may take a few seconds.
- * Polls the receipts list of the same tenant.
+ * La quittance est émise après la réponse du paiement : on recharge la fiche du locataire
+ * jusqu'à voir LA quittance de la période de l'appel encaissé, puis on contrôle son détail.
  */
-async function waitForAutoReceipt(page: Page, tenantId: string) {
-  const deadline = Date.now() + 30_000
-  while (Date.now() < deadline) {
+async function expectReceiptForInvoice(
+  page: Page,
+  tenantId: string,
+  invoice: { id: string; period: string },
+  amount: number
+) {
+  const receipts = tenantInvoiceRows(page, "Quittance")
+  await expect(async () => {
     await page.goto(`/locataires/${tenantId}`)
-    // Receipts/Quittances usually appear as QUITTANCE-prefixed invoiceNumber
-    const receiptBadge = page.getByText(/quittance/i).first()
-    if (await receiptBadge.isVisible().catch(() => false)) {
-      return
-    }
-    await page.waitForTimeout(2_000)
-  }
-  throw new Error("Auto-receipt (quittance) was not generated within 30 s after full payment")
+    await expect(receipts).toHaveCount(1, { timeout: 2_000 })
+  }).toPass({ timeout: 45_000, intervals: [1_000, 2_000, 3_000] })
+  await expect(receipts.getByRole("cell").nth(3)).toHaveText(invoice.period)
+
+  const href = await receipts.getByRole("link").first().getAttribute("href")
+  expect(href, "Lien vers la quittance introuvable").toBeTruthy()
+  const receiptId = resourceIdFromUrl(new URL(href!, page.url()).toString(), "facturation")
+  expect(receiptId).not.toBe(invoice.id)
+
+  await page.goto(`/facturation/${receiptId}`)
+  await expect(page.getByText(/^Quittance de loyer —/)).toBeVisible()
+  await expect(page.getByText("Règlement constaté (appel de loyer)")).toBeVisible()
+  const settled = await page.getByText(/^\+ [\d\s  ,]+ €$/).first().innerText()
+  expect(parseEuros(settled)).toBeCloseTo(amount, 2)
+
+  // Sur l'appel encaissé, le bouton de rattrapage n'apparaît plus : sa quittance existe.
+  await page.goto(`/facturation/${invoice.id}`)
+  await expect(page.getByText("Payée", { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole("button", { name: "Générer la quittance" })).toHaveCount(0)
+
+  return { id: receiptId }
 }
 
-test.describe("parcours métier staging", () => {
-  test("crée un immeuble, un lot, un locataire, un bail puis une facture", async ({ page }) => {
-    const suffix = `${Date.now()}`
+async function createLeaseFixture(page: Page, suffix: string) {
+  const building = await test.step("créer un immeuble", () => createBuilding(page, suffix))
+  const lot = await test.step("créer un lot vacant", () => createLot(page, building.id, suffix))
+  const tenant = await test.step("créer un locataire", () => createTenant(page, suffix))
+  const lease = await test.step("créer un bail actif", () => createLease(page, lot.id, tenant.id, tenant.name))
+  return { building, lot, tenant, lease }
+}
 
-    await signIn(page)
+test.describe("parcours métier", () => {
+  test.setTimeout(180_000)
 
-    const building = await test.step("créer un immeuble", () => createBuilding(page, suffix))
-    const lot = await test.step("créer un lot vacant", () => createLot(page, building.id, suffix))
-    const tenant = await test.step("créer un locataire", () => createTenant(page, suffix))
-    const lease = await test.step("créer un bail actif", () => createLease(page, lot.id, tenant.id))
-    const invoice = await test.step("générer une facture depuis le bail", () =>
-      createInvoiceFromLease(page, lease.id)
-    )
+  test.beforeEach(async ({ page, baseURL }) => {
+    await test.step("se connecter et fermer le guide d'accueil", () => signIn(page, baseURL!))
+    await test.step("s'assurer d'un exercice comptable ouvert", () => ensureOpenFiscalYear(page))
+  })
 
-    expect({ building, lot, tenant, lease, invoice }).toMatchObject({
+  test("crée un immeuble, un lot, un locataire, un bail, génère l'appel de loyer et valide le brouillon", async ({
+    page,
+  }) => {
+    const { building, lot, tenant, lease } = await createLeaseFixture(page, `${Date.now()}`)
+
+    await test.step("générer l'appel de loyer du bail", () => generateRentCall(page, lot.number))
+    const draft = await test.step("retrouver le brouillon du bail", () => findRentCallDraft(page, tenant.id))
+    const validated = await test.step("valider le brouillon", () => validateDraft(page, draft.id))
+
+    expect({ building, lot, tenant, lease, validated }).toMatchObject({
       building: { name: expect.stringContaining("E2E Immeuble") },
       lot: { number: expect.stringContaining("E2E-") },
       tenant: { name: expect.stringContaining("E2E Locataire") },
       lease: { id: expect.any(String) },
-      invoice: { id: expect.any(String) },
+      validated: { invoiceNumber: expect.stringMatching(/\S/) },
     })
   })
 
-  test("encaissement complet : facture → paiement total → quittance auto", async ({ page }) => {
-    const suffix = `${Date.now()}`
+  test("encaissement complet : appel de loyer validé → paiement total → quittance de cette facture", async ({
+    page,
+  }) => {
+    const { lot, tenant } = await createLeaseFixture(page, `${Date.now()}`)
 
-    await signIn(page)
-
-    const building = await test.step("créer un immeuble", () => createBuilding(page, suffix))
-    const lot = await test.step("créer un lot vacant", () => createLot(page, building.id, suffix))
-    const tenant = await test.step("créer un locataire", () => createTenant(page, suffix))
-    const lease = await test.step("créer un bail actif", () => createLease(page, lot.id, tenant.id))
-    const invoice = await test.step("générer un appel de loyer", () =>
-      createInvoiceFromLease(page, lease.id)
-    )
-    const payment = await test.step("encaisser le paiement total", () =>
-      recordFullPayment(page, invoice.id)
-    )
-    await test.step("vérifier la génération auto de la quittance", () =>
-      waitForAutoReceipt(page, tenant.id)
+    await test.step("générer l'appel de loyer du bail", () => generateRentCall(page, lot.number))
+    const invoice = await test.step("retrouver le brouillon du bail", () => findRentCallDraft(page, tenant.id))
+    await test.step("valider le brouillon", () => validateDraft(page, invoice.id))
+    const payment = await test.step("encaisser le paiement total", () => recordFullPayment(page, invoice.id))
+    const receipt = await test.step("vérifier la quittance de la facture encaissée", () =>
+      expectReceiptForInvoice(page, tenant.id, invoice, payment.amount)
     )
 
-    expect(payment.totalTTC).toBeGreaterThan(0)
+    expect(payment.amount).toBeGreaterThan(0)
+    expect(receipt.id).toBeTruthy()
   })
 })

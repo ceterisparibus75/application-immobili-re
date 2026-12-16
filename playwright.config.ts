@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test"
 
-const baseURL = process.env.E2E_BASE_URL || "http://localhost:3000"
+// Serveur local : port réglable (E2E_PORT) pour ne pas réutiliser par erreur un autre
+// serveur déjà lancé sur 3000. Toujours « localhost » : AUTH_URL et cookies en dépendent (A285).
+const localPort = process.env.E2E_PORT || "3000"
+const baseURL = process.env.E2E_BASE_URL || `http://localhost:${localPort}`
 const shouldStartLocalServer = !process.env.E2E_BASE_URL
 
 export default defineConfig({
@@ -22,11 +25,15 @@ export default defineConfig({
     },
   ],
   webServer: shouldStartLocalServer ? {
-    command: "npm run build && npm run start",
+    command: `npm run build && npm run start -- -p ${localPort}`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 360_000,
     env: {
+      // Jamais de migration depuis un test : `npm run build` lancerait sinon prisma migrate deploy.
+      SKIP_PRISMA_MIGRATE: "1",
+      // Fuseau des fonctions Vercel : les dates calculées côté serveur restent celles de la production.
+      TZ: "UTC",
       DATABASE_URL: process.env.DATABASE_URL || "postgresql://fake:fake@127.0.0.1:65432/fake?connect_timeout=1",
       DIRECT_URL: process.env.DIRECT_URL || "postgresql://fake:fake@127.0.0.1:65432/fake?connect_timeout=1",
       AUTH_SECRET: process.env.AUTH_SECRET || "e2e-test-secret-with-at-least-32-chars",
