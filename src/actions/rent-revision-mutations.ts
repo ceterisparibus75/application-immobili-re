@@ -26,6 +26,8 @@ import {
   computeRevisionProposal,
   computeValidatedEffectiveDate,
   formatIndexQuarter,
+  isDpeFreezeApplicable,
+  resolveDpeClass,
   resolveIndexationRegime,
   startOfDay,
   type RevisionProposal,
@@ -42,6 +44,10 @@ import {
 } from "@/lib/revision-letter-server";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+
+/** Message de refus d'une hausse sur un logement au loyer gelé (A440, décision du 16/12/2026). */
+const DPE_FREEZE_VALIDATION_MESSAGE =
+  "Logement classé F ou G : hausse de loyer interdite (gel), rejetez la proposition";
 
 /** Conflit détecté dans la transaction (double validation, loyer modifié). */
 class RevisionConflictError extends Error {}
@@ -92,7 +98,28 @@ export async function validateRevision(
 
     const revision = await prisma.rentRevision.findFirst({
       where: { id: revisionId, lease: { societyId } },
-      include: { lease: true },
+      include: {
+        lease: {
+          include: {
+            // Classe DPE (gel F/G, A440) : même lecture que le moteur (lot, sinon diagnostic).
+            lot: {
+              select: {
+                dpeClass: true,
+                building: {
+                  select: {
+                    diagnostics: {
+                      where: { type: { contains: "DPE", mode: "insensitive" } },
+                      orderBy: { performedAt: "desc" },
+                      take: 5,
+                      select: { type: true, performedAt: true, result: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
     if (!revision) return { success: false, error: "Révision introuvable" };
     if (revision.status === "VALIDEE") return { success: false, error: "Cette révision est déjà validée" };
@@ -111,6 +138,15 @@ export async function validateRevision(
       notifiedAt: revision.notifiedAt,
       validationDate: now,
     });
+    // Gel DPE (A440, décision du 16/12/2026) : une proposition qui AUGMENTE le loyer d'un
+    // logement F/G est refusée si le gel s'applique à sa date d'effet (règle unique
+    // `isDpeFreezeApplicable`, celle du moteur et du simulateur). Seul chemin qui valide une
+    // hausse : la validation groupée passe par cette action, le cron et la préparation
+    // manuelle ne valident d'office que des révisions sans changement de loyer.
+    const dpeClass = resolveDpeClass(revision.lease.lot?.dpeClass, revision.lease.lot?.building?.diagnostics ?? []).dpeClass;
+    if (revision.newRentHT - revision.previousRentHT > 0.005 && isDpeFreezeApplicable(regime, dpeClass, effectiveDate)) {
+      return { success: false, error: DPE_FREEZE_VALIDATION_MESSAGE };
+    }
     const isFixedRate = revision.indexType === "POURCENTAGE_FIXE";
     const newBaseIndexQuarter = isFixedRate ? null : resolveNewBaseIndexQuarter(revision);
     const revisionLabel = `Révision du ${effectiveDate.toLocaleDateString("fr-FR")}`;

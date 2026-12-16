@@ -270,6 +270,81 @@ describe("validateRevision", () => {
     expect(r.data?.effectiveDate).toBe(d(2026, 2, 10).toISOString())
   })
 
+  describe("A440 : gel DPE (logement F/G), décision du 16/12/2026", () => {
+    const habitation = (lot: unknown) => ({
+      id: LEASE_CUID, status: "EN_COURS", currentRentHT: 1000, leaseType: "HABITATION", indexationRegime: null, lot,
+    })
+    const frozenProposal = (overrides: Record<string, unknown> = {}) =>
+      pendingRevision({
+        indexType: "IRL", scheduledDate: d(2027, 1, 1), effectiveDate: d(2027, 1, 1), newRentHT: 1020,
+        lease: habitation({ dpeClass: "F", building: { diagnostics: [] } }),
+        ...overrides,
+      })
+
+    it("refuse la validation d'une hausse : rien n'est écrit", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(d(2026, 12, 16))
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      prismaMock.rentRevision.findFirst.mockResolvedValue(frozenProposal() as never)
+      const r = await validateRevision(SOCIETY_ID, VALID_CUID)
+      expect(r.success).toBe(false)
+      expect(r.error).toBe("Logement classé F ou G : hausse de loyer interdite (gel), rejetez la proposition")
+      expect(prismaMock.$transaction).not.toHaveBeenCalled()
+      expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
+      expect(prismaMock.lease.updateMany).not.toHaveBeenCalled()
+    })
+
+    it("classe G déduite du dernier diagnostic de l'immeuble : même refus", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(d(2026, 12, 16))
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      prismaMock.rentRevision.findFirst.mockResolvedValue(
+        frozenProposal({
+          lease: habitation({ dpeClass: null, building: { diagnostics: [{ type: "DPE", performedAt: d(2025, 3, 1), result: "Classe G" }] } }),
+        }) as never,
+      )
+      const r = await validateRevision(SOCIETY_ID, VALID_CUID)
+      expect(r.error).toContain("hausse de loyer interdite (gel)")
+    })
+
+    it("proposition sans hausse : reste validable", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(d(2026, 12, 16))
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      prismaMock.rentRevision.findFirst.mockResolvedValue(frozenProposal({ newRentHT: 1000, newIndexValue: 100 }) as never)
+      const r = await validateRevision(SOCIETY_ID, VALID_CUID)
+      expect(r.success).toBe(true)
+    })
+
+    it("témoin : classe D, la hausse est validée", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(d(2026, 12, 16))
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      prismaMock.rentRevision.findFirst.mockResolvedValue(
+        frozenProposal({ lease: habitation({ dpeClass: "D", building: { diagnostics: [] } }) }) as never,
+      )
+      const r = await validateRevision(SOCIETY_ID, VALID_CUID)
+      expect(r.success).toBe(true)
+      expect(r.data?.newRentHT).toBe(1020)
+    })
+
+    it("la validation groupée, qui appelle validateRevision, remonte le refus", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(d(2026, 12, 16))
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      prismaMock.rentRevision.findFirst.mockResolvedValue(frozenProposal() as never)
+      const { runSequentialValidation } = await import("@/lib/revision-bulk-validation")
+      const impact = vi.fn()
+      const [result] = await runSequentialValidation(
+        [{ revisionId: VALID_CUID, leaseId: LEASE_CUID, tenantName: "Locataire" }],
+        { validate: (id) => validateRevision(SOCIETY_ID, id), impact },
+      )
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain("hausse de loyer interdite (gel)")
+      expect(impact).not.toHaveBeenCalled()
+    })
+  })
+
   it("erreur générique si la base échoue", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.rentRevision.findFirst.mockRejectedValue(new Error("DB"))
