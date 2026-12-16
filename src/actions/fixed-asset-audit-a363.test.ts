@@ -70,7 +70,8 @@ beforeEach(() => {
   asset = { id: ASSET_ID, ...input, status: "ACTIVE", depreciationLines: [line] };
   entry = null;
   lockedAssetStatus = "ACTIVE";
-  db.fixedAsset.findFirst.mockImplementation((async () => asset) as never);
+  // Recherche d'une écriture de sortie (OR sur les écritures de sortie) : aucune ici.
+  db.fixedAsset.findFirst.mockImplementation((async ({ where }: { where?: Row } = {}) => (where?.OR ? null : asset)) as never);
   db.fixedAsset.updateMany.mockImplementation((async ({ where, data }: { where: Row; data: Row }) => {
     if (where.status && where.status !== asset.status) return { count: 0 };
     Object.assign(asset, data);

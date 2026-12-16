@@ -132,7 +132,9 @@ export default async function FixedAssetsPage() {
                   return (
                     <TableRow key={asset.id}>
                       <TableCell className="min-w-72">
-                        <div className="font-medium">{asset.name}</div>
+                        <Link href={`/comptabilite/immobilisations/${asset.id}`} className="font-medium hover:underline">
+                          {asset.name}
+                        </Link>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
                           <Badge variant="outline">{preset?.label ?? asset.category}</Badge>
                           <FixedAssetStatusBadge status={asset.status} />
@@ -164,11 +166,20 @@ export default async function FixedAssetsPage() {
                           </div>
                         ) : (
                           <span className="text-sm text-muted-foreground">
-                            {exited ? "Sortie du patrimoine : plus de dotation" : "Plan terminé"}
+                            {exited
+                              ? asset.disposalDate
+                                ? `Sortie le ${formatDate(asset.disposalDate)}`
+                                : "Sortie du patrimoine : plus de dotation"
+                              : "Plan terminé"}
                           </span>
                         )}
                       </TableCell>
                       <TableCell className="text-right">
+                        {!nextLine && !exited && (
+                          <Button variant="outline" size="sm" asChild>
+                            <Link href={`/comptabilite/immobilisations/${asset.id}`}>Fiche</Link>
+                          </Button>
+                        )}
                         {nextLine && (
                           <PostDepreciationButton
                             societyId={societyId}
