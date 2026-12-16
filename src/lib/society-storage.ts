@@ -41,6 +41,11 @@ export function isSocietyStoragePath(path: string, societyId: string): boolean {
   return SOCIETY_ID_FOLDERS.has(root) && owner === societyId && rest.length > 0 && rest.every(Boolean);
 }
 
+/** Le stockage des fichiers est-il configuré (URL du projet et clé de service) ? */
+export function isSocietyStorageConfigured(): boolean {
+  return Boolean(env.NEXT_PUBLIC_SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
 function storageBucket(): string {
   return env.SUPABASE_STORAGE_BUCKET ?? "documents";
 }
