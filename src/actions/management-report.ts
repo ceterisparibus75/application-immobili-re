@@ -5,6 +5,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
+import { roundInvoiceLines } from "@/lib/invoice-rounding";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -340,9 +341,10 @@ export async function confirmManagementReport(
         });
       }
 
-      const totalHT = lines.reduce((sum, l) => sum + l.totalHT, 0);
-      const totalVAT = lines.reduce((sum, l) => sum + l.totalVAT, 0);
-      const totalTTC = lines.reduce((sum, l) => sum + l.totalTTC, 0);
+      // Arrondi au centime par ligne, totaux = somme des lignes (règle unique A287).
+      const roundedLines = roundInvoiceLines(lines);
+      lines.splice(0, lines.length, ...roundedLines.lines);
+      const { totalHT, totalVAT, totalTTC } = roundedLines.totals;
 
       // Create the invoice
       const invoice = await tx.invoice.create({
