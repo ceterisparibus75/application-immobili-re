@@ -10,7 +10,7 @@
 //     (`checkSubscriptionActive`, couverture de groupe comprise), contrôles
 //     légaux bloquants (`getLeaseLegalIssues`, forme juridique du bailleur),
 //     dates (`computeLeaseEndDate`), plafond de lots du plan si un lot est
-//     créé (`getLotQuota`, plan effectif du groupe), numéro de bail.
+//     créé (`getLotQuota`, plan effectif du groupe).
 //  2. `createLeaseInTransaction` (dans la transaction de l'appelant) :
 //     immeuble et lot éventuellement créés (plafond recompté sous verrou
 //     consultatif `lot-limit:<société>`, comme l'import en masse — A86),
@@ -20,6 +20,10 @@
 //     `lotsOccupiedByOtherLeases` — A91, A211), locataire existant actif ou
 //     créé, bail (TVA et honoraires tels que saisis), historique du
 //     titulaire, `LeaseLot` (principal + secondaires) et statut des lots.
+//     Le numéro de bail est attribué juste avant la création du bail, dans la
+//     transaction (`allocateLeaseNumber`, `src/lib/lease-numbering.ts`, seul
+//     point d'attribution) : deux créations simultanées ont deux numéros
+//     distincts et une création annulée rend son numéro.
 //  3. `recordLeaseCreationAudit` après validation de la transaction.
 //
 // `createLeaseWithService` enchaîne les trois étapes dans une transaction
@@ -36,7 +40,7 @@ import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
 import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
 import { createAuditLog } from "@/lib/audit";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
-import { generateLeaseNumber } from "@/actions/lease-shared";
+import { allocateLeaseNumber } from "@/lib/lease-numbering";
 import type {
   BuildingType,
   LotType,
@@ -169,7 +173,8 @@ export type PreparedLeaseCreation = {
   request: LeaseCreationRequest;
   startDate: Date;
   endDate: Date;
-  leaseNumber: string | null;
+  /** Attribuer un numéro de bail dans la transaction de création (oui par défaut). */
+  assignLeaseNumber: boolean;
   /** Plafond de lots à recompter sous verrou si un lot est créé ; null = pas de plafond. */
   maxLots: number | null;
   planName: string | null;
@@ -178,6 +183,8 @@ export type PreparedLeaseCreation = {
 
 export type LeaseCreationResult = {
   leaseId: string;
+  /** Numéro attribué dans la transaction ; null si la numérotation a été écartée. */
+  leaseNumber: string | null;
   buildingId: string;
   lotId: string;
   lotIds: string[];
@@ -206,7 +213,7 @@ function toStartDate(value: string | Date): Date {
   return date;
 }
 
-/** Étape 1, hors transaction : abonnement, contrôles légaux, dates, plafond de lots, numéro. */
+/** Étape 1, hors transaction : abonnement, contrôles légaux, dates, plafond de lots (le numéro est attribué à l'étape 2). */
 export async function prepareLeaseCreation(
   request: LeaseCreationRequest,
   options: { assignLeaseNumber?: boolean } = {},
@@ -245,9 +252,9 @@ export async function prepareLeaseCreation(
     }
   }
 
-  const leaseNumber = options.assignLeaseNumber === false ? null : await generateLeaseNumber(societyId);
+  const assignLeaseNumber = options.assignLeaseNumber !== false;
 
-  return { request, startDate, endDate, leaseNumber, maxLots, planName, legalWarnings: legal.warnings };
+  return { request, startDate, endDate, assignLeaseNumber, maxLots, planName, legalWarnings: legal.warnings };
 }
 
 /** Étape 2, dans la transaction de l'appelant : création atomique sous verrous. */
@@ -403,14 +410,18 @@ export async function createLeaseInTransaction(
     tenantId = tenant.id;
   }
 
-  // 6. Bail, historique du titulaire, LeaseLot (principal + secondaires).
+  // 6. Numéro de bail attribué atomiquement (verrou de la ligne société jusqu'au commit),
+  //    au plus tard possible pour limiter la durée du verrou.
+  const leaseNumber = prepared.assignLeaseNumber ? await allocateLeaseNumber(tx, societyId) : null;
+
+  // 7. Bail, historique du titulaire, LeaseLot (principal + secondaires).
   const indexed = Boolean(terms.indexType) && terms.indexType !== "POURCENTAGE_FIXE";
   const lease = await tx.lease.create({
     data: {
       societyId,
       lotId: primaryLot.id,
       tenantId,
-      leaseNumber: prepared.leaseNumber,
+      leaseNumber,
       leaseTemplateId: terms.leaseTemplateId ?? null,
       leaseType: terms.leaseType,
       destination: terms.destination ?? null,
@@ -465,12 +476,13 @@ export async function createLeaseInTransaction(
     data: { societyId, leaseId: lease.id, tenantId, startDate },
   });
 
-  // 7. Statut des lots ; loyer pratiqué sur le lot principal.
+  // 8. Statut des lots ; loyer pratiqué sur le lot principal.
   await tx.lot.updateMany({ where: { id: { in: allLotIds } }, data: { status: "OCCUPE" } });
   await tx.lot.update({ where: { id: primaryLot.id }, data: { currentRent: terms.baseRentHT } });
 
   return {
     leaseId: lease.id,
+    leaseNumber,
     buildingId: primaryLot.buildingId,
     lotId: primaryLot.id,
     lotIds: allLotIds,
@@ -499,6 +511,7 @@ export async function recordLeaseCreationAudit(
     details: {
       source: AUDIT_SOURCE[request.source],
       leaseId: result.leaseId,
+      ...(result.leaseNumber ? { leaseNumber: result.leaseNumber } : {}),
       buildingId: result.buildingId,
       lotId: result.lotId,
       lotIds: result.lotIds,

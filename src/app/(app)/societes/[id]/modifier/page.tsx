@@ -23,6 +23,7 @@ import { getLogoProxyUrl } from "@/lib/utils";
 import { LEGAL_FORMS } from "@/lib/constants";
 import { checkNumberField, normalizeNumberInput } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import { LeasePrefixCard } from "./_components/lease-prefix-card";
 
 export default function ModifierSocietePage() {
   const router = useRouter();
@@ -385,6 +386,9 @@ export default function ModifierSocietePage() {
           </Button>
         </div>
       </form>
+
+      {/* Numérotation des baux : enregistrée à part (bouton propre, journal d'audit). */}
+      <LeasePrefixCard societyId={id} />
     </div>
   );
 }
