@@ -156,3 +156,24 @@ export function resendEventDate(event: { created_at?: string }): Date {
   const date = event.created_at ? new Date(event.created_at) : new Date();
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }
+
+/**
+ * Tags Resend qui portent l'identifiant local de la preuve (A230) : la preuve
+ * est créée avant l'appel à Resend et son identifiant part avec le courriel ;
+ * un événement reçu avant le rattachement de l'identifiant Resend la retrouve.
+ * Valeurs autorisées par Resend : lettres ASCII, chiffres, « _ » et « - ».
+ */
+export const EMAIL_PROOF_TAG = "mygestia_proof";
+export const CHARGE_DELIVERY_TAG = "mygestia_charge_delivery";
+
+/** Valeur d'un tag dans un événement Resend (`tags` en objet, ou en liste `{ name, value }`). */
+export function resendTag(event: { data?: Record<string, unknown> }, name: string): string | null {
+  const tags = event.data?.tags;
+  let value: unknown = null;
+  if (Array.isArray(tags)) {
+    value = (tags as Array<{ name?: unknown; value?: unknown }>).find((tag) => tag?.name === name)?.value ?? null;
+  } else if (tags && typeof tags === "object") {
+    value = (tags as Record<string, unknown>)[name];
+  }
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value) ? value : null;
+}

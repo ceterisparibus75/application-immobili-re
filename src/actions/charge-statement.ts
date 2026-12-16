@@ -1,6 +1,7 @@
 "use server";
 
 import { createHash } from "crypto";
+import { CHARGE_DELIVERY_TAG } from "@/lib/email-delivery-transitions";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -142,37 +143,10 @@ export async function sendChargeRegularization(
 
     const emailQuotaError = await consumeEmailQuota(societyId);
     if (emailQuotaError) return { success: false, error: emailQuotaError };
-    const emailResult = await sendChargeStatementEmail({
-      to: tenant.email,
-      tenantName,
-      societyName: society?.name ?? "Votre gestionnaire",
-      fiscalYear: reg.fiscalYear,
-      balance: reg.balance,
-      pdfBuffer,
-      proofContext: {
-        societyId,
-        sentById: context.userId,
-        entityType: "CHARGE_STATEMENT",
-        entityId: reg.id,
-        tenantId: tenant.id,
-        leaseId: reg.lease.id,
-        recipientName: tenantName,
-        evidence: {
-          route: "sendChargeRegularization",
-          regularizationId: reg.id,
-          fiscalYear: reg.fiscalYear,
-          periodStart: reg.periodStart.toISOString(),
-          periodEnd: reg.periodEnd.toISOString(),
-          lotNumber: reg.lease.lot.number,
-          buildingName: reg.lease.lot.building.name,
-        },
-      },
-    });
 
-    if (!emailResult.success) {
-      return { success: false, error: emailResult.error ?? "Erreur lors de l'envoi du décompte" };
-    }
-
+    // A230 : la preuve du décompte est créée AVANT l'envoi (statut SENDING) et
+    // son identifiant part en tag : un événement Resend immédiat la retrouve
+    // avant le rattachement de l'identifiant Resend.
     const pdfSha256 = createHash("sha256").update(pdfBuffer).digest("hex");
     const delivery = await prisma.chargeStatementDelivery.create({
       data: {
@@ -188,8 +162,8 @@ export async function sendChargeRegularization(
         recipientEmail: tenant.email,
         recipientName: tenantName,
         provider: "resend",
-        providerMessageId: emailResult.emailId,
-        status: "SENT",
+        providerMessageId: null,
+        status: "SENDING",
         pdfSha256,
         pdfSizeBytes: pdfBuffer.length,
         evidence: {
@@ -201,6 +175,57 @@ export async function sendChargeRegularization(
         },
       },
     });
+
+    const emailResult = await sendChargeStatementEmail({
+      to: tenant.email,
+      tenantName,
+      societyName: society?.name ?? "Votre gestionnaire",
+      fiscalYear: reg.fiscalYear,
+      balance: reg.balance,
+      pdfBuffer,
+      tags: [{ name: CHARGE_DELIVERY_TAG, value: delivery.id }],
+      proofContext: {
+        societyId,
+        sentById: context.userId,
+        entityType: "CHARGE_STATEMENT",
+        entityId: reg.id,
+        tenantId: tenant.id,
+        leaseId: reg.lease.id,
+        recipientName: tenantName,
+        evidence: {
+          route: "sendChargeRegularization",
+          regularizationId: reg.id,
+          chargeStatementDeliveryId: delivery.id,
+          fiscalYear: reg.fiscalYear,
+          periodStart: reg.periodStart.toISOString(),
+          periodEnd: reg.periodEnd.toISOString(),
+          lotNumber: reg.lease.lot.number,
+          buildingName: reg.lease.lot.building.name,
+        },
+      },
+    });
+
+    if (!emailResult.success) {
+      const errorMessage = emailResult.error ?? "Erreur lors de l'envoi du décompte";
+      // Trace de la tentative refusée (statut « Échec » et motif sur la page des décomptes).
+      await prisma.chargeStatementDelivery.updateMany({
+        where: { id: delivery.id, status: "SENDING" },
+        data: { status: "FAILED", errorMessage },
+      });
+      return { success: false, error: errorMessage };
+    }
+
+    const { count: markedSent } = await prisma.chargeStatementDelivery.updateMany({
+      where: { id: delivery.id, status: "SENDING" },
+      data: { status: "SENT", providerMessageId: emailResult.emailId ?? null },
+    });
+    if (markedSent === 0 && emailResult.emailId) {
+      // Un événement immédiat est déjà passé : on rattache seulement l'identifiant.
+      await prisma.chargeStatementDelivery.updateMany({
+        where: { id: delivery.id, providerMessageId: null },
+        data: { providerMessageId: emailResult.emailId },
+      });
+    }
 
     await createAuditLog({
       societyId,
