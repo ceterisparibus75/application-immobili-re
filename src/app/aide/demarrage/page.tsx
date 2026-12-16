@@ -149,7 +149,7 @@ export default function DemarragePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Recherche globale (Ctrl+K)</p>
-            <p>Tapez <strong>Ctrl+K</strong> (ou Cmd+K sur Mac) pour ouvrir la recherche globale. Trouvez instantanément un locataire, un immeuble, un bail ou un document par son nom.</p>
+            <p>Tapez <strong>Ctrl+K</strong> (ou Cmd+K sur Mac) pour ouvrir la recherche globale. Trouvez instantanément un locataire, un immeuble, un bail ou un document par son nom. Un document trouvé s'ouvre directement ; les éléments supprimés n'apparaissent pas. Vos recherches récentes sont propres à votre compte et à la société active, et sont effacées à la déconnexion.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Sélecteur de société</p>

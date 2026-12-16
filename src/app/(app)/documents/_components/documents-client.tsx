@@ -978,8 +978,10 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function DocumentsClient({ initialDocuments, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId: _initTenantId }: {
+export function DocumentsClient({ initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId: _initTenantId }: {
   initialDocuments: DocumentItem[];
+  /** Document à ouvrir à l'arrivée (lien de la recherche globale, A206). */
+  initialDocumentId?: string;
   societyId: string;
   datarooms: { id: string; name: string }[];
   buildingId?: string; lotId?: string; leaseId?: string; tenantId?: string;
@@ -990,7 +992,9 @@ export function DocumentsClient({ initialDocuments, societyId, datarooms, buildi
   const [sortKey, setSortKey] = useState<SortKey>("createdAt");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [activeDoc, setActiveDoc] = useState<DocumentItem | null>(null);
+  const [activeDoc, setActiveDoc] = useState<DocumentItem | null>(
+    () => (initialDocumentId ? findDocumentById(initialDocuments, initialDocumentId) ?? null : null),
+  );
   const [building, setBuilding] = useState(initBuildingId ?? "all");
   const [category, setCategory] = useState("all");
   const [themeFilter, setThemeFilter] = useState("all");

@@ -23,6 +23,11 @@ export interface SearchResult {
   meta?: string;
 }
 
+/**
+ * Recherche globale. Les entités supprimées logiquement (`deletedAt` : Tenant,
+ * Lease, Document — seules à porter ce champ) n'apparaissent jamais (A206,
+ * audit Codex du 16/12/2026).
+ */
 export async function GET(req: NextRequest) {
   const context = await requireActiveSocietyRouteContext();
   if (context instanceof NextResponse) return context;
@@ -88,6 +93,7 @@ export async function GET(req: NextRequest) {
       where: {
         societyId,
         isActive: true,
+        deletedAt: null,
         OR: [
           { firstName: { contains: q, mode: "insensitive" } },
           { lastName: { contains: q, mode: "insensitive" } },
@@ -141,6 +147,7 @@ export async function GET(req: NextRequest) {
     const leases = await prisma.lease.findMany({
       where: {
         societyId,
+        deletedAt: null,
         OR: [
           { leaseNumber: { contains: q, mode: "insensitive" } },
           { tenant: { firstName: { contains: q, mode: "insensitive" } } },
@@ -196,6 +203,7 @@ export async function GET(req: NextRequest) {
     const documents = await prisma.document.findMany({
       where: {
         societyId,
+        deletedAt: null,
         OR: [
           { fileName: { contains: q, mode: "insensitive" } },
           { description: { contains: q, mode: "insensitive" } },
