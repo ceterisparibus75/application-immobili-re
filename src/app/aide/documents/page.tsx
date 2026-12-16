@@ -69,11 +69,14 @@ export default function DocumentsPage() {
         <HelpStep number={1} title="Suivre le statut">
           <p>Les cartes de synthèse indiquent les emails envoyés, livrés, retardés, rejetés, en plainte ou échoués. Les filtres permettent d'isoler un statut (ou l'ensemble des échecs de livraison : rejetés ou en échec, comme dans le lien du digest quotidien), un module métier, un destinataire ou une période.</p>
         </HelpStep>
-        <HelpStep number={2} title="Consulter une preuve">
+        <HelpStep number={2} title="Comprendre l'ordre des statuts">
+          <p>Le statut ne revient jamais en arrière : <strong>Envoyé</strong>, puis <strong>Retardé</strong>, puis <strong>Livré</strong>. <strong>Rejeté</strong>, <strong>Plainte</strong> et <strong>Échec</strong> sont définitifs. Une notification ancienne reçue en retard (par exemple un retard de 8 h 15 reçu après la livraison de 8 h 20) est conservée dans l'historique mais ne change pas le statut. <strong>Échec</strong> couvre un envoi refusé par Resend et une adresse placée sur sa liste de suppression (le courriel n'est pas parti) ; le motif est affiché sur la preuve et l'échec figure dans le récapitulatif quotidien.</p>
+        </HelpStep>
+        <HelpStep number={3} title="Consulter une preuve">
           <p>La page détail affiche l'historique complet des événements Resend, les horodatages, les empreintes SHA-256, le contexte métier lié et les preuves associées au même document ou au même destinataire.</p>
         </HelpStep>
-        <HelpStep number={3} title="Exporter le dossier de preuve">
-          <p>Vous pouvez exporter une attestation PDF pour un envoi précis, un export JSON complet avec les données techniques ou un export CSV filtré pour un audit global.</p>
+        <HelpStep number={4} title="Exporter le dossier de preuve">
+          <p>Vous pouvez exporter une attestation PDF pour un envoi précis, un export JSON complet avec les données techniques ou un export CSV filtré pour un audit global. L'export CSV contient toutes les preuves de la période choisie, jusqu'à 100 000 lignes ; au-delà, aucun fichier n'est produit et un message vous demande de réduire la période.</p>
         </HelpStep>
         <InfoBox type="info">
           Les notifications reçues de Resend (webhooks) sont conservées avec leur propre empreinte. Cela permet de prouver que le statut affiché provient bien d'un événement reçu et horodaté.

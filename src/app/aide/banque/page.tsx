@@ -96,6 +96,17 @@ export default function BanquePage() {
         </div>
       </HelpSection>
 
+      <HelpSection id="factures-fournisseurs-courriel" title="Factures fournisseurs reçues par courriel">
+        <p>
+          Chaque société peut disposer d'une adresse de réception dédiée (<strong>factures-…@inbox.mygestia.immo</strong>). Les PDF joints aux courriels reçus à cette adresse arrivent dans <strong>Banque &gt; Factures fournisseurs</strong>, au statut « En attente de validation », puis sont analysés par l'IA.
+        </p>
+        <ul className="list-disc pl-5 space-y-1">
+          <li><strong>Chaque pièce jointe compte</strong> : deux PDF portant le même nom (par exemple deux « facture.pdf ») dans un même courriel donnent deux factures distinctes, chacune avec son propre fichier.</li>
+          <li><strong>Adresse reconnue partout</strong> : l'adresse de réception est reconnue en destinataire principal, en copie ou en copie cachée, même après d'autres adresses, ainsi que dans les en-têtes de remise d'un transfert (Delivered-To).</li>
+          <li><strong>PDF sans nom</strong> : un PDF joint sans nom de fichier est importé sous le nom « piece-jointe-1.pdf », « piece-jointe-2.pdf »… selon sa place dans le courriel. Un PDF envoyé avec un type générique est reconnu par son contenu.</li>
+        </ul>
+      </HelpSection>
+
       <HelpSection id="comptabilite" title="Module comptabilité">
         <p>
           La page <strong>Comptabilité</strong> centralise toute votre tenue de comptes : écritures comptables, grand livre, balance, plan comptable et exports réglementaires.

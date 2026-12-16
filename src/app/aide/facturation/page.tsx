@@ -219,7 +219,7 @@ export default function FacturationPage() {
           <p>La preuve conserve l'empreinte SHA-256 du HTML de l'email et du PDF joint. Si le PDF est archivé dans Documents, le chemin de stockage est également conservé.</p>
         </HelpStep>
         <HelpStep number={3} title="Gérer les échecs et renvois">
-          <p>Les statuts <strong>Rejeté</strong>, <strong>Plainte</strong>, <strong>Retardé</strong> ou <strong>Échec</strong> permettent d'identifier les emails à traiter. Un renvoi crée une nouvelle preuve sans modifier la date du premier envoi de la facture.</p>
+          <p>Les statuts <strong>Rejeté</strong>, <strong>Plainte</strong>, <strong>Retardé</strong> ou <strong>Échec</strong> permettent d'identifier les emails à traiter (<strong>Échec</strong> : envoi refusé par Resend ou adresse sur sa liste de suppression, motif affiché sur la preuve). Un statut ne revient jamais en arrière : une notification ancienne reçue en retard est seulement ajoutée à l'historique. Un renvoi crée une nouvelle preuve sans modifier la date du premier envoi de la facture.</p>
         </HelpStep>
         <InfoBox type="info">
           Pour un contrôle ou un litige, exportez l'attestation PDF de la preuve ou le JSON complet depuis la page détail.

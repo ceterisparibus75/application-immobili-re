@@ -80,6 +80,7 @@ export async function getInvoicesWithFailedDelivery(
       sentAt: true,
       bouncedAt: true,
       complainedAt: true,
+      lastEventAt: true,
     },
   });
 
@@ -134,7 +135,9 @@ export async function getInvoicesWithFailedDelivery(
       status: proof.status as FailureStatus,
       recipientEmail: proof.recipientEmail,
       recipientName: proof.recipientName,
-      failedAt: proof.bouncedAt ?? proof.complainedAt ?? proof.sentAt,
+      // FAILED (refus à l'envoi, email.failed, email.suppressed — A229) : date du
+      // dernier événement appliqué, sinon date d'envoi.
+      failedAt: proof.bouncedAt ?? proof.complainedAt ?? proof.lastEventAt ?? proof.sentAt,
       errorMessage: proof.errorMessage,
       tenantId: invoice.tenantId,
       tenantName: invoice.tenant ? displayTenantName(invoice.tenant) : "—",

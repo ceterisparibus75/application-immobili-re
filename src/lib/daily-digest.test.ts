@@ -140,3 +140,23 @@ describe("digest quotidien — suivi de l'indexation", () => {
     expect(html).toContain("nouveau ou modifié");
   });
 });
+
+describe("digest quotidien — échecs d'envoi (A229)", () => {
+  it("compte une preuve passée en « Échec » par un événement Resend des dernières 24 h, même envoyée avant", async () => {
+    const { matchesWhere } = await import("@/test/fake-rows");
+    const rows = [
+      // email.failed / email.suppressed reçu hier soir pour un envoi d'il y a trois jours.
+      { societyId: "society-1", status: "FAILED", sentAt: new Date(2026, 11, 5, 9, 0), lastEventAt: new Date(2026, 11, 7, 20, 0) },
+      // Échec ancien, déjà signalé.
+      { societyId: "society-1", status: "BOUNCED", sentAt: new Date(2026, 11, 1, 9, 0), lastEventAt: new Date(2026, 11, 1, 9, 5) },
+      // Livré : pas un échec.
+      { societyId: "society-1", status: "DELIVERED", sentAt: new Date(2026, 11, 7, 20, 0), lastEventAt: new Date(2026, 11, 7, 20, 1) },
+    ];
+    prismaMock.emailDeliveryProof.count.mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      rows.filter((row) => matchesWhere(row, args.where)).length) as never);
+
+    const digest = await buildDailyDigestForUser("user-1", NOW);
+
+    expect(digest?.societies[0].emailDeliveryIssues).toBe(1);
+  });
+});
