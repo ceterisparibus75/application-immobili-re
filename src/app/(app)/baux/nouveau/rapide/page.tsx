@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { FixedRateModeField } from "@/components/revisions/fixed-rate-mode-field";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createLease } from "@/actions/lease";
@@ -215,6 +216,7 @@ export default function BailRapidePage() {
   const [baseIndexValue, setBaseIndexValue] = useState("");
   const [baseIndexQuarter, setBaseIndexQuarter] = useState("");
   const [fixedAnnualIndexationRate, setFixedAnnualIndexationRate] = useState("");
+  const [fixedRateMode, setFixedRateMode] = useState<"PAR_REVISION" | "PAR_AN">("PAR_REVISION");
   const [indexationRegime, setIndexationRegime] = useState<IndexationRegimeValue | "">("");
   const [tenantIsSme, setTenantIsSme] = useState(false);
   const [comparisonIndexMode, setComparisonIndexMode] = useState<ComparisonIndexModeValue | "">("");
@@ -390,6 +392,7 @@ export default function BailRapidePage() {
       baseIndexValue: !isFixedRate ? numberOrNull(baseIndexValue) : null,
       baseIndexQuarter: !isFixedRate ? baseIndexQuarter || null : null,
       fixedAnnualIndexationRate: isFixedRate ? numberOrNull(fixedAnnualIndexationRate) : null,
+      fixedRateMode: isFixedRate ? fixedRateMode : "PAR_REVISION",
       indexationRegime: indexType ? indexationRegime || null : null,
       tenantIsSme: indexType ? tenantIsSme : false,
       comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
@@ -685,6 +688,7 @@ export default function BailRapidePage() {
                   <p className="text-xs text-muted-foreground">
                     Pourcentage appliqué au loyer à chaque révision (centrales photovoltaïques, baux emphytéotiques, etc.).
                   </p>
+                  <FixedRateModeField value={fixedRateMode} onChange={(v) => setFixedRateMode(v === "PAR_AN" ? "PAR_AN" : "PAR_REVISION")} />
                 </div>
               ) : (
                 <>

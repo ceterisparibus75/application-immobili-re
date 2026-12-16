@@ -210,6 +210,7 @@ export async function loadIndexationDashboard(
       initialIndexValue: lease.initialIndexValue,
       initialIndexQuarter: lease.initialIndexQuarter,
       fixedAnnualIndexationRate: lease.fixedAnnualIndexationRate,
+      fixedRateMode: lease.fixedRateMode,
       paymentFrequency: lease.paymentFrequency,
       schedule: {
         startDate: lease.startDate,

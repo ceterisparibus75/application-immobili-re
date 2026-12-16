@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useId, cloneElement, isValidElement, type ReactElement } from "react";
+import { FixedRateModeField } from "@/components/revisions/fixed-rate-mode-field";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { importFromPdf, type ImportInput } from "@/actions/import";
@@ -290,6 +291,7 @@ export default function BailCompletPage() {
   const [baseIndexValue, setBaseIndexValue] = useState("");
   const [baseIndexQuarter, setBaseIndexQuarter] = useState("");
   const [fixedAnnualIndexationRate, setFixedAnnualIndexationRate] = useState("");
+  const [fixedRateMode, setFixedRateMode] = useState<"PAR_REVISION" | "PAR_AN">("PAR_REVISION");
   const [indexationRegime, setIndexationRegime] = useState<IndexationRegimeValue | "">("");
   const [tenantIsSme, setTenantIsSme] = useState(false);
   const [comparisonIndexMode, setComparisonIndexMode] = useState<ComparisonIndexModeValue | "">("");
@@ -323,7 +325,7 @@ export default function BailCompletPage() {
     useExistingTenant, existingTenantId, tenantForm,
     leaseType, destination, startDate, durationMonths, frequency, billingTerm,
     vatApplicable, vatRate, baseRentHT, depositAmount,
-    indexType, baseIndexValue, baseIndexQuarter, fixedAnnualIndexationRate,
+    indexType, baseIndexValue, baseIndexQuarter, fixedAnnualIndexationRate, fixedRateMode,
     indexationRegime, tenantIsSme, comparisonIndexMode, indexationUpOnly,
     indexationFloorPct, indexationCapPct, billingAnchorMonth, billingAnchorDay,
     revisionFrequency, revisionDateBasis, revisionCustomMonth, revisionCustomDay,
@@ -350,6 +352,7 @@ export default function BailCompletPage() {
     setBaseRentHT(d.baseRentHT); setDepositAmount(d.depositAmount);
     setIndexType(d.indexType); setBaseIndexValue(d.baseIndexValue); setBaseIndexQuarter(d.baseIndexQuarter);
     setFixedAnnualIndexationRate(d.fixedAnnualIndexationRate);
+    setFixedRateMode(d.fixedRateMode === "PAR_AN" ? "PAR_AN" : "PAR_REVISION");
     setIndexationRegime(d.indexationRegime); setTenantIsSme(d.tenantIsSme);
     setComparisonIndexMode(d.comparisonIndexMode); setIndexationUpOnly(d.indexationUpOnly);
     setIndexationFloorPct(d.indexationFloorPct); setIndexationCapPct(d.indexationCapPct);
@@ -570,6 +573,7 @@ export default function BailCompletPage() {
         baseIndexValue: numberOrNull(baseIndexValue),
         baseIndexQuarter: baseIndexQuarter || null,
         fixedAnnualIndexationRate: numberOrNull(fixedAnnualIndexationRate),
+        fixedRateMode: indexType === "POURCENTAGE_FIXE" ? fixedRateMode : "PAR_REVISION",
         indexationRegime: indexType ? indexationRegime || null : null,
         tenantIsSme: indexType ? tenantIsSme : false,
         comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
@@ -1010,6 +1014,7 @@ export default function BailCompletPage() {
                     <p className="text-xs text-muted-foreground">
                       Pourcentage appliqué au loyer à chaque révision (centrales photovoltaïques, baux emphytéotiques, etc.).
                     </p>
+                    <FixedRateModeField value={fixedRateMode} onChange={(v) => setFixedRateMode(v === "PAR_AN" ? "PAR_AN" : "PAR_REVISION")} />
                   </div>
                 ) : (
                   <>

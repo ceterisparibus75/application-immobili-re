@@ -243,6 +243,7 @@ export async function importFromPdf(
           baseIndexValue: input.lease.baseIndexValue ?? null,
           baseIndexQuarter: input.lease.baseIndexQuarter ?? null,
           fixedAnnualIndexationRate: input.lease.fixedAnnualIndexationRate ?? null,
+          fixedRateMode: input.lease.fixedRateMode === "PAR_AN" ? "PAR_AN" : "PAR_REVISION",
           indexationRegime: clause.data.indexationRegime,
           tenantIsSme: clause.data.tenantIsSme,
           comparisonIndexMode: clause.data.comparisonIndexMode,
