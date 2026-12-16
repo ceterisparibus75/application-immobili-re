@@ -57,7 +57,7 @@ export async function GET(request: Request) {
         // A315 : même verrou de réservation que l'exécution manuelle (créneau jamais
         // bloqué par une exécution en cours ; doublon de créneau = déjà réservé).
         const reservation = await reserveWorkflowRun(wf.id, progress, { id: "schedule-" + wf.id + "-" + slot });
-        if (reservation.status !== "reserved") continue;
+        if (reservation.status !== "reserved") continue; // créneau déjà réservé ou workflow supprimé
         const run = reservation.run;
 
         const outcome = await runReservedWorkflow(
@@ -95,7 +95,7 @@ export async function GET(request: Request) {
     try {
       recovery = await recoverStaleWorkflowRuns(now);
     } catch (err) {
-      recovery = { examined: 0, completed: 0, failed: 0, toVerify: 0, demoClosed: 0, errors: [err instanceof Error ? err.message : "Erreur"] };
+      recovery = { examined: 0, completed: 0, failed: 0, toVerify: 0, demoClosed: 0, interrupted: 0, errors: [err instanceof Error ? err.message : "Erreur"] };
     }
     for (const message of recovery.errors) if (errors.length < 10) errors.push(message);
     // Une clôture en échec ou « à vérifier » compte comme un échec (signalé une seule fois :
@@ -109,10 +109,10 @@ export async function GET(request: Request) {
         scheduled: scheduled.length,
         executed,
         failed,
-        ...(interrupted > 0 ? { interrupted } : {}),
+        ...(interrupted + recovery.interrupted > 0 ? { interrupted: interrupted + recovery.interrupted } : {}),
         errors: errors.length > 0 ? errors : undefined,
         ...(recovery.examined > 0 || recovery.errors.length > 0
-          ? { recovery: { examined: recovery.examined, completed: recovery.completed, failed: recovery.failed, toVerify: recovery.toVerify, demoClosed: recovery.demoClosed } }
+          ? { recovery: { examined: recovery.examined, completed: recovery.completed, failed: recovery.failed, toVerify: recovery.toVerify, demoClosed: recovery.demoClosed, interrupted: recovery.interrupted } }
           : {}),
       },
       { succeeded: executed + recovery.completed, failed: failed + recoveryFailed }

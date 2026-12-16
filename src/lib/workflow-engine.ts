@@ -46,6 +46,10 @@ function isUniqueViolation(error: unknown): boolean {
   return !!error && typeof error === "object" && "code" in error && error.code === "P2002";
 }
 
+function isForeignKeyViolation(error: unknown): boolean {
+  return !!error && typeof error === "object" && "code" in error && error.code === "P2003";
+}
+
 function isRecordNotFound(error: unknown): boolean {
   return !!error && typeof error === "object" && "code" in error && error.code === "P2025";
 }
@@ -84,7 +88,7 @@ export class WorkflowFinalizationError extends WorkflowInterruption {
     readonly outcome: { status: "COMPLETED" | "FAILED"; error?: string; results: StepResult[] },
     cause?: unknown
   ) {
-    super(`Clôture de l’exécution ${runId} non enregistrée : étapes terminées, clôture reprise automatiquement`, cause);
+    super(`Clôture de l’exécution ${runId} non enregistrée (étapes terminées)`, cause);
     this.name = "WorkflowFinalizationError";
   }
 }
@@ -106,31 +110,60 @@ export async function finalizeWorkflowRun(
 ): Promise<{ status: "COMPLETED" | "FAILED"; error?: string; results: StepResult[] }> {
   const outcome = { ...workflowRunOutcome(progress.results), results: progress.results };
   try {
-    await prisma.$transaction(async (tx) => {
-      try {
-        await tx.workflowRun.update({
-          where: { id: runId, status: "RUNNING", startedAt: lease },
-          data: {
-            status: outcome.status,
-            completedAt: now,
-            stepResults: progress as never,
-            ...(outcome.error ? { error: outcome.error } : {}),
-          },
-        });
-      } catch (error) {
-        if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
-        throw error;
-      }
-      await tx.workflow.update({
-        where: { id: workflowId },
-        data: { lastRunAt: now, runCount: { increment: 1 } },
-      });
-    }, { maxWait: 10_000, timeout: 15_000 });
+    await prisma.$transaction((tx) => closeRunWithCounters(tx, runId, workflowId, lease, {
+      status: outcome.status,
+      completedAt: now,
+      stepResults: progress as never,
+      ...(outcome.error ? { error: outcome.error } : {}),
+    }, workflowRunStartedAt(progress, now)), { maxWait: 10_000, timeout: 15_000 });
   } catch (error) {
     if (error instanceof WorkflowLeaseLostError) throw error;
     throw new WorkflowFinalizationError(runId, outcome, error);
   }
   return outcome;
+}
+
+/** Heure réelle de l'exécution (premier démarrage) pour `lastRunAt`, sinon `fallback`. */
+function workflowRunStartedAt(progress: Pick<WorkflowRunProgress, "firstStartedAt">, fallback: Date): Date {
+  const started = new Date(progress.firstStartedAt);
+  return Number.isNaN(started.getTime()) ? fallback : started;
+}
+
+type CloseDb = Pick<Prisma.TransactionClient, "workflow" | "workflowRun">;
+
+/**
+ * Clôture d'une exécution et compteurs du workflow, dans la transaction de l'appelant.
+ * Ordre des verrous (revue de A316) : le WORKFLOW d'abord (compteur), l'exécution
+ * ensuite — même ordre que `deleteWorkflow` (workflow, puis exécutions en cascade) ;
+ * l'ordre inverse provoquait un interblocage (40P01) avec une suppression simultanée.
+ * Workflow supprimé (P2025 sur le compteur) ou exécution reprise/clôturée (P2025 sur
+ * l'exécution) → WorkflowLeaseLostError, transaction annulée.
+ * `lastRunAt` = heure réelle de l'exécution, jamais reculée par une clôture tardive.
+ */
+export async function closeRunWithCounters(
+  tx: CloseDb,
+  runId: string,
+  workflowId: string,
+  lease: Date,
+  data: { status: "COMPLETED" | "FAILED"; completedAt: Date; error?: string; stepResults?: never },
+  ranAt: Date
+): Promise<void> {
+  try {
+    await tx.workflow.update({ where: { id: workflowId }, data: { runCount: { increment: 1 } } });
+  } catch (error) {
+    if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
+    throw error;
+  }
+  await tx.workflow.updateMany({
+    where: { id: workflowId, OR: [{ lastRunAt: null }, { lastRunAt: { lt: ranAt } }] },
+    data: { lastRunAt: ranAt },
+  });
+  try {
+    await tx.workflowRun.update({ where: { id: runId, status: "RUNNING", startedAt: lease }, data });
+  } catch (error) {
+    if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
+    throw error;
+  }
 }
 
 // ─── Réservation sérialisée par workflow (audit A315, 16/12/2026) ────────────
@@ -145,7 +178,9 @@ export type WorkflowRunReservation =
   /** Exécution manuelle refusée : une exécution du workflow est déjà RUNNING. */
   | { status: "pending" }
   /** Identifiant déjà réservé (créneau planifié ou clé d'événement) : rien à faire. */
-  | { status: "duplicate" };
+  | { status: "duplicate" }
+  /** Workflow supprimé pendant la réservation (clé étrangère) : rien n'a été créé. */
+  | { status: "missing" };
 
 /**
  * Réserve une exécution (WorkflowRun RUNNING avec sa progression) sous le verrou
@@ -180,9 +215,10 @@ export async function reserveWorkflowRun(
         select: { id: true },
       });
       return { status: "reserved", run } as const;
-    }, { maxWait: 10_000, timeout: 10_000 });
+    }, { maxWait: 10_000, timeout: 10_000, isolationLevel: "ReadCommitted" });
   } catch (error) {
     if (options.id && isUniqueViolation(error)) return { status: "duplicate" };
+    if (isForeignKeyViolation(error)) return { status: "missing" };
     throw error;
   }
 }
@@ -265,6 +301,7 @@ export async function triggerEventWorkflows(
       try {
         // A315 : réservation sous le verrou du workflow (jamais bloquée par une exécution en cours).
         const reservation = await reserveWorkflowRun(wf.id, progress, { id: runId });
+        if (reservation.status === "missing") continue; // workflow supprimé entre-temps
         if (reservation.status !== "reserved") {
           result.alreadyStarted++;
           continue;
