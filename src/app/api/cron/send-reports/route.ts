@@ -7,6 +7,7 @@ import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { deliverEmail } from "@/lib/email-delivery";
 import { reportError } from "@/lib/non-blocking-log";
+import { sendDueDataroomReports } from "@/lib/dataroom-reports";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -20,6 +21,13 @@ export async function GET(req: NextRequest) {
   try {
     const now = new Date();
 
+    // 0. A267 (16/12/2026) : rapports de consultation programmés des datarooms
+    // (`Dataroom.reportSettings`). Un échec ici n'empêche pas les rapports consolidés.
+    const datarooms = await sendDueDataroomReports(now).catch((dataroomError) => {
+      reportError("cron/send-reports.datarooms-failed", dataroomError);
+      return null;
+    });
+
     // 1. Trouver les planifications actives dont la date d'exécution est atteinte
     const dueSchedules = await prisma.reportSchedule.findMany({
       where: {
@@ -32,7 +40,7 @@ export async function GET(req: NextRequest) {
     });
 
     if (dueSchedules.length === 0) {
-      return NextResponse.json({ success: true, message: "Aucune planification à exécuter", sent: 0 });
+      return NextResponse.json({ success: true, message: "Aucune planification à exécuter", sent: 0, datarooms });
     }
 
     let sent = 0;
@@ -110,6 +118,7 @@ export async function GET(req: NextRequest) {
         errors,
         emailsSent,
         emailsFailed,
+        datarooms,
       },
       { succeeded: sent, failed: errors }
     );

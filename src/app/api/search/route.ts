@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
+import { rankByRelevance } from "@/lib/search-ranking";
 
 export interface SearchResult {
   id: string;
@@ -23,10 +24,28 @@ export interface SearchResult {
   meta?: string;
 }
 
+/** Candidats lus par catégorie avant classement en mémoire (A271). */
+const CANDIDATES = 20;
+
+function currency(amount: number): string {
+  return amount.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
+}
+
+function personName(t: { companyName: string | null; firstName: string | null; lastName: string | null }): string {
+  return t.companyName ?? [t.firstName, t.lastName].filter(Boolean).join(" ");
+}
+
 /**
  * Recherche globale. Les entités supprimées logiquement (`deletedAt` : Tenant,
  * Lease, Document — seules à porter ce champ) n'apparaissent jamais (A206,
  * audit Codex du 16/12/2026).
+ *
+ * Pertinence (A271) : chaque catégorie lit jusqu'à `CANDIDATES` résultats « contient » ;
+ * les catégories à identifiant (lots, factures, baux, factures fournisseurs, tickets) et les
+ * documents ajoutent une requête dédiée « début du texte » triée par identifiant, qui ramène
+ * toujours la correspondance exacte. Le tout est classé par `rankByRelevance` (exact, début,
+ * contient) puis tronqué. Parallélisme (A272) : toutes les requêtes partent ensemble
+ * (`Promise.all`) ; chacune garde le filtre société et l'exclusion des supprimés.
  */
 export async function GET(req: NextRequest) {
   const context = await requireActiveSocietyRouteContext();
@@ -39,234 +58,243 @@ export async function GET(req: NextRequest) {
   if (q.length < 2) return NextResponse.json({ data: [] });
 
   const typeFilter = url.searchParams.get("type")?.trim() ?? "";
-  const results: SearchResult[] = [];
+  const wants = (type: SearchResult["type"]) => !typeFilter || typeFilter === type;
+  const contains = { contains: q, mode: "insensitive" as const };
+  const startsWith = { startsWith: q, mode: "insensitive" as const };
+  const searches: Array<Promise<SearchResult[]>> = [];
 
   // Immeubles
-  if (!typeFilter || typeFilter === "building") {
+  if (wants("building")) searches.push((async () => {
     const buildings = await prisma.building.findMany({
       where: {
         societyId,
-        OR: [
-          { name: { contains: q, mode: "insensitive" } },
-          { addressLine1: { contains: q, mode: "insensitive" } },
-          { city: { contains: q, mode: "insensitive" } },
-        ],
+        OR: [{ name: contains }, { addressLine1: contains }, { city: contains }],
       },
-      take: 3,
+      take: CANDIDATES,
       select: { id: true, name: true, addressLine1: true, city: true },
     });
-    for (const b of buildings) {
-      results.push({
-        id: b.id, type: "building",
-        title: b.name, subtitle: [b.addressLine1, b.city].filter(Boolean).join(", "),
-        href: `/patrimoine/immeubles/${b.id}`,
-      });
-    }
-  }
+    return rankByRelevance([buildings], q, {
+      limit: 3, fields: (b) => [b.name, b.addressLine1, b.city], label: (b) => b.name,
+    }).map((b) => ({
+      id: b.id, type: "building" as const,
+      title: b.name, subtitle: [b.addressLine1, b.city].filter(Boolean).join(", "),
+      href: `/patrimoine/immeubles/${b.id}`,
+    }));
+  })());
 
   // Lots
-  if (!typeFilter || typeFilter === "lot") {
-    const lots = await prisma.lot.findMany({
-      where: {
-        building: { societyId },
-        OR: [
-          { number: { contains: q, mode: "insensitive" } },
-          { description: { contains: q, mode: "insensitive" } },
-        ],
-      },
-      take: 3,
-      include: { building: { select: { name: true } } },
-    });
-    for (const l of lots) {
-      results.push({
-        id: l.id, type: "lot",
-        title: l.number ?? l.id,
-        subtitle: l.building.name,
-        href: `/patrimoine/immeubles/${l.buildingId}/lots/${l.id}`,
-      });
-    }
-  }
+  if (wants("lot")) searches.push((async () => {
+    const select = { id: true, number: true, buildingId: true, building: { select: { name: true } } } as const;
+    const [prefix, broad] = await Promise.all([
+      prisma.lot.findMany({
+        where: { building: { societyId }, number: startsWith },
+        orderBy: { number: "asc" },
+        take: 3,
+        select,
+      }),
+      prisma.lot.findMany({
+        where: { building: { societyId }, OR: [{ number: contains }, { description: contains }] },
+        take: CANDIDATES,
+        select,
+      }),
+    ]);
+    return rankByRelevance([prefix, broad], q, {
+      limit: 3, fields: (l) => [l.number], label: (l) => l.number ?? l.id,
+    }).map((l) => ({
+      id: l.id, type: "lot" as const,
+      title: l.number ?? l.id,
+      subtitle: l.building.name,
+      href: `/patrimoine/immeubles/${l.buildingId}/lots/${l.id}`,
+    }));
+  })());
 
   // Locataires
-  if (!typeFilter || typeFilter === "tenant") {
+  if (wants("tenant")) searches.push((async () => {
     const tenants = await prisma.tenant.findMany({
       where: {
         societyId,
         isActive: true,
         deletedAt: null,
-        OR: [
-          { firstName: { contains: q, mode: "insensitive" } },
-          { lastName: { contains: q, mode: "insensitive" } },
-          { email: { contains: q, mode: "insensitive" } },
-          { companyName: { contains: q, mode: "insensitive" } },
-        ],
+        OR: [{ firstName: contains }, { lastName: contains }, { email: contains }, { companyName: contains }],
       },
-      take: 4,
+      take: CANDIDATES,
+      select: { id: true, entityType: true, companyName: true, firstName: true, lastName: true, email: true },
     });
-    for (const t of tenants) {
-      results.push({
-        id: t.id, type: "tenant",
-        title: t.entityType === "PERSONNE_MORALE"
-          ? (t.companyName ?? t.id)
-          : [t.firstName, t.lastName].filter(Boolean).join(" "),
-        subtitle: t.email ?? undefined,
-        href: `/locataires/${t.id}`,
-      });
-    }
-  }
+    const title = (t: (typeof tenants)[number]) => t.entityType === "PERSONNE_MORALE"
+      ? (t.companyName ?? t.id)
+      : [t.firstName, t.lastName].filter(Boolean).join(" ");
+    return rankByRelevance([tenants], q, {
+      limit: 4, fields: (t) => [title(t), t.companyName, t.lastName, t.firstName, t.email], label: title,
+    }).map((t) => ({
+      id: t.id, type: "tenant" as const,
+      title: title(t),
+      subtitle: t.email ?? undefined,
+      href: `/locataires/${t.id}`,
+    }));
+  })());
 
   // Factures
-  if (!typeFilter || typeFilter === "invoice") {
-    const invoices = await prisma.invoice.findMany({
-      where: {
-        societyId,
-        OR: [
-          { invoiceNumber: { contains: q, mode: "insensitive" } },
-          { tenant: { firstName: { contains: q, mode: "insensitive" } } },
-          { tenant: { lastName: { contains: q, mode: "insensitive" } } },
-          { tenant: { companyName: { contains: q, mode: "insensitive" } } },
-        ],
-      },
-      take: 3,
-      include: { tenant: { select: { firstName: true, lastName: true, companyName: true } } },
-    });
-    for (const inv of invoices) {
-      const tenantName = inv.tenant.companyName ?? [inv.tenant.firstName, inv.tenant.lastName].filter(Boolean).join(" ");
-      results.push({
-        id: inv.id, type: "invoice",
-        title: inv.invoiceNumber ?? "Brouillon",
-        subtitle: tenantName,
-        href: `/facturation/${inv.id}`,
-        meta: `${inv.totalTTC.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })}`,
-      });
-    }
-  }
+  if (wants("invoice")) searches.push((async () => {
+    const select = {
+      id: true, invoiceNumber: true, totalTTC: true,
+      tenant: { select: { firstName: true, lastName: true, companyName: true } },
+    } as const;
+    const [prefix, broad] = await Promise.all([
+      prisma.invoice.findMany({
+        where: { societyId, invoiceNumber: startsWith },
+        orderBy: { invoiceNumber: "asc" },
+        take: 3,
+        select,
+      }),
+      prisma.invoice.findMany({
+        where: {
+          societyId,
+          OR: [
+            { invoiceNumber: contains },
+            { tenant: { firstName: contains } },
+            { tenant: { lastName: contains } },
+            { tenant: { companyName: contains } },
+          ],
+        },
+        take: CANDIDATES,
+        select,
+      }),
+    ]);
+    return rankByRelevance([prefix, broad], q, {
+      limit: 3, fields: (inv) => [inv.invoiceNumber, personName(inv.tenant)], label: (inv) => inv.invoiceNumber ?? "",
+    }).map((inv) => ({
+      id: inv.id, type: "invoice" as const,
+      title: inv.invoiceNumber ?? "Brouillon",
+      subtitle: personName(inv.tenant),
+      href: `/facturation/${inv.id}`,
+      meta: currency(inv.totalTTC),
+    }));
+  })());
 
   // Baux
-  if (!typeFilter || typeFilter === "lease") {
-    const leases = await prisma.lease.findMany({
-      where: {
-        societyId,
-        deletedAt: null,
-        OR: [
-          { leaseNumber: { contains: q, mode: "insensitive" } },
-          { tenant: { firstName: { contains: q, mode: "insensitive" } } },
-          { tenant: { lastName: { contains: q, mode: "insensitive" } } },
-          { tenant: { companyName: { contains: q, mode: "insensitive" } } },
-          { lot: { number: { contains: q, mode: "insensitive" } } },
-          { lot: { building: { name: { contains: q, mode: "insensitive" } } } },
-        ],
-      },
-      take: 3,
-      include: {
-        tenant: { select: { firstName: true, lastName: true, companyName: true } },
-        lot: { select: { number: true, building: { select: { name: true } } } },
-      },
-    });
-    for (const lease of leases) {
-      const tenantName = lease.tenant.companyName ?? [lease.tenant.firstName, lease.tenant.lastName].filter(Boolean).join(" ");
-      results.push({
-        id: lease.id,
-        type: "lease",
-        title: lease.leaseNumber ?? `Bail ${lease.lot.number ?? lease.id}`,
-        subtitle: [tenantName, lease.lot.building.name].filter(Boolean).join(" - "),
-        href: `/baux/${lease.id}`,
-      });
-    }
-  }
+  if (wants("lease")) searches.push((async () => {
+    const select = {
+      id: true, leaseNumber: true,
+      tenant: { select: { firstName: true, lastName: true, companyName: true } },
+      lot: { select: { number: true, building: { select: { name: true } } } },
+    } as const;
+    const [prefix, broad] = await Promise.all([
+      prisma.lease.findMany({
+        where: { societyId, deletedAt: null, OR: [{ leaseNumber: startsWith }, { lot: { number: startsWith } }] },
+        orderBy: { leaseNumber: "asc" },
+        take: 3,
+        select,
+      }),
+      prisma.lease.findMany({
+        where: {
+          societyId,
+          deletedAt: null,
+          OR: [
+            { leaseNumber: contains },
+            { tenant: { firstName: contains } },
+            { tenant: { lastName: contains } },
+            { tenant: { companyName: contains } },
+            { lot: { number: contains } },
+            { lot: { building: { name: contains } } },
+          ],
+        },
+        take: CANDIDATES,
+        select,
+      }),
+    ]);
+    const title = (lease: (typeof broad)[number]) => lease.leaseNumber ?? `Bail ${lease.lot.number ?? lease.id}`;
+    return rankByRelevance([prefix, broad], q, {
+      limit: 3,
+      fields: (lease) => [lease.leaseNumber, lease.lot.number, personName(lease.tenant), lease.lot.building.name],
+      label: title,
+    }).map((lease) => ({
+      id: lease.id,
+      type: "lease" as const,
+      title: title(lease),
+      subtitle: [personName(lease.tenant), lease.lot.building.name].filter(Boolean).join(" - "),
+      href: `/baux/${lease.id}`,
+    }));
+  })());
 
   // Contacts
-  if (!typeFilter || typeFilter === "contact") {
+  if (wants("contact")) searches.push((async () => {
     const contacts = await prisma.contact.findMany({
-      where: {
-        societyId,
-        OR: [
-          { name: { contains: q, mode: "insensitive" } },
-          { email: { contains: q, mode: "insensitive" } },
-          { company: { contains: q, mode: "insensitive" } },
-        ],
-      },
-      take: 3,
+      where: { societyId, OR: [{ name: contains }, { email: contains }, { company: contains }] },
+      take: CANDIDATES,
       select: { id: true, name: true, email: true, company: true },
     });
-    for (const c of contacts) {
-      results.push({
-        id: c.id, type: "contact",
-        title: c.name, subtitle: c.company ?? c.email ?? undefined,
-        href: `/contacts/${c.id}`,
-      });
-    }
-  }
+    return rankByRelevance([contacts], q, {
+      limit: 3, fields: (c) => [c.name, c.company, c.email], label: (c) => c.name,
+    }).map((c) => ({
+      id: c.id, type: "contact" as const,
+      title: c.name, subtitle: c.company ?? c.email ?? undefined,
+      href: `/contacts/${c.id}`,
+    }));
+  })());
 
   // Documents
-  if (!typeFilter || typeFilter === "document") {
-    const documents = await prisma.document.findMany({
-      where: {
-        societyId,
-        deletedAt: null,
-        OR: [
-          { fileName: { contains: q, mode: "insensitive" } },
-          { description: { contains: q, mode: "insensitive" } },
-          { category: { contains: q, mode: "insensitive" } },
-        ],
-      },
-      take: 3,
-      select: { id: true, fileName: true, category: true, description: true },
-    });
-    for (const doc of documents) {
-      results.push({
-        id: doc.id,
-        type: "document",
-        title: doc.fileName,
-        subtitle: doc.category ?? doc.description ?? undefined,
-        href: `/documents?documentId=${encodeURIComponent(doc.id)}`,
-      });
-    }
-  }
+  if (wants("document")) searches.push((async () => {
+    const select = { id: true, fileName: true, category: true, description: true } as const;
+    const [prefix, broad] = await Promise.all([
+      prisma.document.findMany({
+        where: { societyId, deletedAt: null, fileName: startsWith },
+        orderBy: { fileName: "asc" },
+        take: 3,
+        select,
+      }),
+      prisma.document.findMany({
+        where: {
+          societyId,
+          deletedAt: null,
+          OR: [{ fileName: contains }, { description: contains }, { category: contains }],
+        },
+        take: CANDIDATES,
+        select,
+      }),
+    ]);
+    return rankByRelevance([prefix, broad], q, {
+      limit: 3, fields: (doc) => [doc.fileName, doc.description, doc.category], label: (doc) => doc.fileName,
+    }).map((doc) => ({
+      id: doc.id,
+      type: "document" as const,
+      title: doc.fileName,
+      subtitle: doc.category ?? doc.description ?? undefined,
+      href: `/documents?documentId=${encodeURIComponent(doc.id)}`,
+    }));
+  })());
 
   // Comptes bancaires
-  if (!typeFilter || typeFilter === "bankAccount") {
+  if (wants("bankAccount")) searches.push((async () => {
     const bankAccounts = await prisma.bankAccount.findMany({
-      where: {
-        societyId,
-        OR: [
-          { accountName: { contains: q, mode: "insensitive" } },
-          { bankName: { contains: q, mode: "insensitive" } },
-        ],
-      },
-      take: 3,
-      select: {
-        id: true,
-        accountName: true,
-        bankName: true,
-        currentBalance: true,
-      },
+      where: { societyId, OR: [{ accountName: contains }, { bankName: contains }] },
+      take: CANDIDATES,
+      select: { id: true, accountName: true, bankName: true, currentBalance: true },
     });
-    for (const account of bankAccounts) {
-      results.push({
-        id: account.id,
-        type: "bankAccount",
-        title: account.accountName,
-        subtitle: account.bankName,
-        href: `/banque/${account.id}`,
-        meta: account.currentBalance.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }),
-      });
-    }
-  }
+    return rankByRelevance([bankAccounts], q, {
+      limit: 3, fields: (a) => [a.accountName, a.bankName], label: (a) => a.accountName,
+    }).map((account) => ({
+      id: account.id,
+      type: "bankAccount" as const,
+      title: account.accountName,
+      subtitle: account.bankName,
+      href: `/banque/${account.id}`,
+      meta: currency(account.currentBalance),
+    }));
+  })());
 
   // Charges
-  if (!typeFilter || typeFilter === "charge") {
+  if (wants("charge")) searches.push((async () => {
     const charges = await prisma.charge.findMany({
       where: {
         societyId,
         OR: [
-          { description: { contains: q, mode: "insensitive" } },
-          { supplierName: { contains: q, mode: "insensitive" } },
-          { category: { name: { contains: q, mode: "insensitive" } } },
-          { building: { name: { contains: q, mode: "insensitive" } } },
+          { description: contains },
+          { supplierName: contains },
+          { category: { name: contains } },
+          { building: { name: contains } },
         ],
       },
-      take: 3,
+      take: CANDIDATES,
       select: {
         id: true,
         description: true,
@@ -276,121 +304,130 @@ export async function GET(req: NextRequest) {
         category: { select: { name: true } },
       },
     });
-    for (const charge of charges) {
-      results.push({
-        id: charge.id,
-        type: "charge",
-        title: charge.description,
-        subtitle: [charge.supplierName, charge.building.name, charge.category.name].filter(Boolean).join(" - "),
-        href: `/charges/${charge.id}`,
-        meta: charge.amount.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }),
-      });
-    }
-  }
+    return rankByRelevance([charges], q, {
+      limit: 3,
+      fields: (c) => [c.description, c.supplierName, c.category.name, c.building.name],
+      label: (c) => c.description,
+    }).map((charge) => ({
+      id: charge.id,
+      type: "charge" as const,
+      title: charge.description,
+      subtitle: [charge.supplierName, charge.building.name, charge.category.name].filter(Boolean).join(" - "),
+      href: `/charges/${charge.id}`,
+      meta: currency(charge.amount),
+    }));
+  })());
 
   // Factures fournisseurs
-  if (!typeFilter || typeFilter === "supplierInvoice") {
-    const supplierInvoices = await prisma.supplierInvoice.findMany({
-      where: {
-        societyId,
-        OR: [
-          { reference: { contains: q, mode: "insensitive" } },
-          { fileName: { contains: q, mode: "insensitive" } },
-          { supplierName: { contains: q, mode: "insensitive" } },
-          { invoiceNumber: { contains: q, mode: "insensitive" } },
-          { emailSubject: { contains: q, mode: "insensitive" } },
-        ],
-      },
-      take: 3,
-      select: {
-        id: true,
-        reference: true,
-        fileName: true,
-        supplierName: true,
-        invoiceNumber: true,
-        amountTTC: true,
-        status: true,
-      },
-    });
-    for (const invoice of supplierInvoices) {
-      results.push({
-        id: invoice.id,
-        type: "supplierInvoice",
-        title: invoice.reference ?? invoice.invoiceNumber ?? invoice.fileName,
-        subtitle: invoice.supplierName ?? invoice.fileName,
-        href: `/banque/factures-fournisseurs/${invoice.id}`,
-        meta: invoice.amountTTC != null
-          ? invoice.amountTTC.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })
-          : invoice.status,
-      });
-    }
-  }
+  if (wants("supplierInvoice")) searches.push((async () => {
+    const select = {
+      id: true, reference: true, fileName: true, supplierName: true,
+      invoiceNumber: true, amountTTC: true, status: true,
+    } as const;
+    const [prefix, broad] = await Promise.all([
+      prisma.supplierInvoice.findMany({
+        where: { societyId, OR: [{ reference: startsWith }, { invoiceNumber: startsWith }] },
+        orderBy: { reference: "asc" },
+        take: 3,
+        select,
+      }),
+      prisma.supplierInvoice.findMany({
+        where: {
+          societyId,
+          OR: [
+            { reference: contains },
+            { fileName: contains },
+            { supplierName: contains },
+            { invoiceNumber: contains },
+            { emailSubject: contains },
+          ],
+        },
+        take: CANDIDATES,
+        select,
+      }),
+    ]);
+    const title = (invoice: (typeof broad)[number]) => invoice.reference ?? invoice.invoiceNumber ?? invoice.fileName;
+    return rankByRelevance([prefix, broad], q, {
+      limit: 3,
+      fields: (invoice) => [invoice.reference, invoice.invoiceNumber, invoice.supplierName, invoice.fileName],
+      label: title,
+    }).map((invoice) => ({
+      id: invoice.id,
+      type: "supplierInvoice" as const,
+      title: title(invoice),
+      subtitle: invoice.supplierName ?? invoice.fileName,
+      href: `/banque/factures-fournisseurs/${invoice.id}`,
+      meta: invoice.amountTTC != null ? currency(invoice.amountTTC) : invoice.status,
+    }));
+  })());
 
   // Tickets locataires
-  if (!typeFilter || typeFilter === "ticket") {
-    const tickets = await prisma.ticket.findMany({
-      where: {
-        societyId,
-        OR: [
-          { ticketNumber: { contains: q, mode: "insensitive" } },
-          { subject: { contains: q, mode: "insensitive" } },
-          { description: { contains: q, mode: "insensitive" } },
-          { location: { contains: q, mode: "insensitive" } },
-          { tenant: { firstName: { contains: q, mode: "insensitive" } } },
-          { tenant: { lastName: { contains: q, mode: "insensitive" } } },
-          { tenant: { companyName: { contains: q, mode: "insensitive" } } },
-        ],
-      },
-      take: 3,
-      select: {
-        id: true,
-        ticketNumber: true,
-        subject: true,
-        status: true,
-        priority: true,
-        tenant: { select: { firstName: true, lastName: true, companyName: true } },
-      },
-    });
-    for (const ticket of tickets) {
-      const tenantName = ticket.tenant.companyName
-        ?? [ticket.tenant.firstName, ticket.tenant.lastName].filter(Boolean).join(" ");
-      results.push({
-        id: ticket.id,
-        type: "ticket",
-        title: `${ticket.ticketNumber} - ${ticket.subject}`,
-        subtitle: tenantName || undefined,
-        href: `/tickets/${ticket.id}`,
-        meta: ticket.status,
-      });
-    }
-  }
+  if (wants("ticket")) searches.push((async () => {
+    const select = {
+      id: true,
+      ticketNumber: true,
+      subject: true,
+      status: true,
+      priority: true,
+      tenant: { select: { firstName: true, lastName: true, companyName: true } },
+    } as const;
+    const [prefix, broad] = await Promise.all([
+      prisma.ticket.findMany({
+        where: { societyId, ticketNumber: startsWith },
+        orderBy: { ticketNumber: "asc" },
+        take: 3,
+        select,
+      }),
+      prisma.ticket.findMany({
+        where: {
+          societyId,
+          OR: [
+            { ticketNumber: contains },
+            { subject: contains },
+            { description: contains },
+            { location: contains },
+            { tenant: { firstName: contains } },
+            { tenant: { lastName: contains } },
+            { tenant: { companyName: contains } },
+          ],
+        },
+        take: CANDIDATES,
+        select,
+      }),
+    ]);
+    return rankByRelevance([prefix, broad], q, {
+      limit: 3,
+      fields: (t) => [t.ticketNumber, t.subject, personName(t.tenant)],
+      label: (t) => t.ticketNumber,
+    }).map((ticket) => ({
+      id: ticket.id,
+      type: "ticket" as const,
+      title: `${ticket.ticketNumber} - ${ticket.subject}`,
+      subtitle: personName(ticket.tenant) || undefined,
+      href: `/tickets/${ticket.id}`,
+      meta: ticket.status,
+    }));
+  })());
 
   // Planifications de rapports
-  if (!typeFilter || typeFilter === "reportSchedule") {
+  if (wants("reportSchedule")) searches.push((async () => {
     const schedules = await prisma.reportSchedule.findMany({
-      where: {
-        societyId,
-        name: { contains: q, mode: "insensitive" },
-      },
-      take: 3,
-      select: {
-        id: true,
-        name: true,
-        frequency: true,
-        isActive: true,
-      },
+      where: { societyId, name: contains },
+      take: CANDIDATES,
+      select: { id: true, name: true, frequency: true, isActive: true },
     });
-    for (const schedule of schedules) {
-      results.push({
-        id: schedule.id,
-        type: "reportSchedule",
-        title: schedule.name,
-        subtitle: `Rapport ${schedule.frequency.toLowerCase()}`,
-        href: "/rapports/planification",
-        meta: schedule.isActive ? "Actif" : "Inactif",
-      });
-    }
-  }
+    return rankByRelevance([schedules], q, {
+      limit: 3, fields: (s) => [s.name], label: (s) => s.name,
+    }).map((schedule) => ({
+      id: schedule.id,
+      type: "reportSchedule" as const,
+      title: schedule.name,
+      subtitle: `Rapport ${schedule.frequency.toLowerCase()}`,
+      href: "/rapports/planification",
+      meta: schedule.isActive ? "Actif" : "Inactif",
+    }));
+  })());
 
-  return NextResponse.json({ data: results });
+  const groups = await Promise.all(searches);
+  return NextResponse.json({ data: groups.flat() });
 }

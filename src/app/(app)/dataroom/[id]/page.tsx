@@ -2,7 +2,6 @@ import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { getDataroom } from "@/actions/dataroom";
-import { getDocuments } from "@/actions/document";
 import { DataroomDetail } from "../_components/dataroom-detail";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
@@ -18,7 +17,6 @@ export default async function DataroomDetailPage({ params }: { params: Promise<{
   const dataroom = await getDataroom(societyId, id);
   if (!dataroom) notFound();
 
-  const allDocuments = await getDocuments(societyId);
-
-  return <DataroomDetail societyId={societyId} dataroom={dataroom} allDocuments={allDocuments} />;
+  // A273 : la GED n'est plus chargée ici ; le sélecteur la cherche à son ouverture.
+  return <DataroomDetail societyId={societyId} dataroom={dataroom} />;
 }

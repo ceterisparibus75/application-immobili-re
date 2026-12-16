@@ -55,7 +55,7 @@ describe("GET /api/search", () => {
           { category: { contains: "bail", mode: "insensitive" } },
         ],
       },
-      take: 3,
+      take: 20,
       select: { id: true, fileName: true, category: true, description: true },
     });
   });
@@ -94,7 +94,7 @@ describe("GET /api/search", () => {
           { bankName: { contains: "lcl", mode: "insensitive" } },
         ],
       },
-      take: 3,
+      take: 20,
       select: {
         id: true,
         accountName: true,
