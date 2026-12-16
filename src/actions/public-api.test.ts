@@ -17,7 +17,8 @@ import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { UserRole } from "@/generated/prisma/client";
 import { checkApiAccess } from "@/lib/plan-limits";
 import { hashApiKey } from "@/lib/public-api/keys";
-import { createApiKey, createWebhook, deleteWebhook, getPublicApiOverview, revokeApiKey } from "./public-api";
+import { createAuditLog } from "@/lib/audit";
+import { createApiKey, createWebhook, deleteWebhook, getPublicApiOverview, revokeApiKey, setWebhookActive } from "./public-api";
 
 const SOC = "society-1";
 
@@ -42,7 +43,10 @@ describe("actions Clés API et webhooks — rôle administrateur", () => {
     expect((await revokeApiKey(SOC, "k-1")).success).toBe(false);
     expect((await createWebhook(SOC, { url: "https://hooks.exemple.fr/x", events: ["lease.created"] })).success).toBe(false);
     expect((await deleteWebhook(SOC, "wh-1")).success).toBe(false);
+    expect((await setWebhookActive(SOC, "wh-1", true)).success).toBe(false);
+    expect((await setWebhookActive(SOC, "wh-1", false)).success).toBe(false);
     expect((await getPublicApiOverview(SOC)).success).toBe(false);
+    expect(prismaMock.webhook.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.apiKey.create).not.toHaveBeenCalled();
     expect(prismaMock.webhook.create).not.toHaveBeenCalled();
   });
@@ -136,5 +140,89 @@ describe("getPublicApiOverview", () => {
     expect(webhookArgs.select).not.toHaveProperty("secretEncrypted");
     const deliveryArgs = vi.mocked(prismaMock.webhookDelivery.findMany).mock.calls[0][0] as { where: unknown };
     expect(deliveryArgs.where).toEqual({ societyId: SOC });
+  });
+});
+
+describe("createApiKey — lecture seule", () => {
+  it("case « Lecture seule » cochée : clé créée en lecture seule", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    const result = await createApiKey(SOC, "Tableau de bord", { readOnly: true });
+    expect(result.success).toBe(true);
+    const written = vi.mocked(prismaMock.apiKey.create).mock.calls[0][0] as unknown as { data: Record<string, unknown> };
+    expect(written.data.readOnly).toBe(true);
+  });
+
+  it("par défaut : lecture et écriture", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    await createApiKey(SOC, "Logiciel comptable");
+    const written = vi.mocked(prismaMock.apiKey.create).mock.calls[0][0] as unknown as { data: Record<string, unknown> };
+    expect(written.data.readOnly).toBe(false);
+  });
+});
+
+describe("setWebhookActive — bouton activer / désactiver", () => {
+  beforeEach(() => {
+    vi.mocked(createAuditLog).mockClear();
+    prismaMock.webhook.findFirst.mockResolvedValue({
+      id: "wh-1", url: "https://hooks.exemple.fr/x", isActive: false, consecutiveFailures: 15, disabledReason: "AUTO_FAILURES",
+    } as never);
+    prismaMock.webhook.updateMany.mockResolvedValue({ count: 1 } as never);
+  });
+
+  it("réactivation : compteur d'échecs remis à zéro, motif effacé, journalisée", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    const result = await setWebhookActive(SOC, "wh-1", true);
+    expect(result.success).toBe(true);
+    expect(prismaMock.webhook.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "wh-1", societyId: SOC } }));
+    expect(prismaMock.webhook.updateMany).toHaveBeenCalledWith({
+      where: { id: "wh-1", societyId: SOC },
+      data: { isActive: true, consecutiveFailures: 0, disabledAt: null, disabledReason: null },
+    });
+    expect(createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ entity: "Webhook", entityId: "wh-1", details: expect.objectContaining({ active: true, failuresReset: 15 }) })
+    );
+  });
+
+  it("désactivation manuelle : datée, motif MANUAL", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    prismaMock.webhook.findFirst.mockResolvedValue({ id: "wh-1", url: "https://hooks.exemple.fr/x", isActive: true, consecutiveFailures: 0, disabledReason: null } as never);
+    const result = await setWebhookActive(SOC, "wh-1", false);
+    expect(result.success).toBe(true);
+    expect(prismaMock.webhook.updateMany).toHaveBeenCalledWith({
+      where: { id: "wh-1", societyId: SOC },
+      data: { isActive: false, disabledAt: expect.any(Date), disabledReason: "MANUAL" },
+    });
+  });
+
+  it("webhook d'une autre société : introuvable, rien n'est modifié", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    prismaMock.webhook.findFirst.mockResolvedValue(null as never);
+    const result = await setWebhookActive(SOC, "wh-autre", true);
+    expect(result).toEqual({ success: false, error: "Webhook introuvable." });
+    expect(prismaMock.webhook.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("réactivation hors Enterprise : refusée ; désactivation toujours possible", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    vi.mocked(checkApiAccess).mockResolvedValue({ allowed: false, code: "PLAN_REQUIRED", message: "L'API publique est réservée à l'offre Enterprise." });
+    expect((await setWebhookActive(SOC, "wh-1", true)).success).toBe(false);
+    expect(prismaMock.webhook.updateMany).not.toHaveBeenCalled();
+    expect((await setWebhookActive(SOC, "wh-1", false)).success).toBe(true);
+  });
+
+  it("aperçu : état, compteur et motif de désactivation renvoyés à l'écran", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    prismaMock.apiKey.findMany.mockResolvedValue([] as never);
+    prismaMock.webhook.findMany.mockResolvedValue([
+      {
+        id: "wh-1", url: "https://hooks.exemple.fr/x", events: ["invoice.paid"], isActive: false, createdAt: new Date(), apiKeyId: null,
+        consecutiveFailures: 15, disabledAt: new Date("2026-12-18T09:00:00Z"), disabledReason: "AUTO_FAILURES",
+      },
+    ] as never);
+    prismaMock.webhookDelivery.findMany.mockResolvedValue([] as never);
+    const result = await getPublicApiOverview(SOC);
+    expect(result.data!.webhooks[0]).toEqual(
+      expect.objectContaining({ isActive: false, consecutiveFailures: 15, disabledAt: "2026-12-18T09:00:00.000Z", disabledReason: "AUTO_FAILURES" })
+    );
   });
 });

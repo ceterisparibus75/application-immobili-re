@@ -3433,6 +3433,8 @@ enum NotificationType {
   BANK_CONSENT_EXPIRING
   /// Document déposé par un locataire sur son portail (A217) — scripts/20261217_notification_document_recu.sql
   DOCUMENT_RECEIVED
+  /// Webhook de l'API publique désactivé après une série d'échecs — scripts/20261218_api_ameliorations.sql
+  WEBHOOK_DISABLED
 }
 
 /// Notification in-app
@@ -4965,6 +4967,8 @@ model ApiKey {
   revokedAt   DateTime?
   createdById String?
   revokedById String?
+  /// Clé en lecture seule : toute requête d'écriture (POST, PUT, PATCH, DELETE) est refusée (403 READ_ONLY_API_KEY).
+  readOnly    Boolean   @default(false)
 
   society   Society   @relation(fields: [societyId], references: [id], onDelete: Cascade)
   createdBy User?     @relation("ApiKeyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -4989,6 +4993,12 @@ model Webhook {
   createdById     String?
   /// Clé API ayant créé le webhook (création par l'API), sinon null.
   apiKeyId        String?
+  /// Essais de livraison échoués d'affilée (remis à zéro par un succès ou une réactivation).
+  consecutiveFailures Int      @default(0)
+  /// Date de la dernière désactivation (automatique ou manuelle), null si actif.
+  disabledAt      DateTime?
+  /// Motif de la désactivation : AUTO_FAILURES (série d'échecs) ou MANUAL.
+  disabledReason  String?
 
   society    Society           @relation(fields: [societyId], references: [id], onDelete: Cascade)
   createdBy  User?             @relation("WebhookCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)

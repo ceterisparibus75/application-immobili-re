@@ -23,6 +23,7 @@ import { consumeAiQuota } from "@/lib/ai-quota";
 // « lecture puis mise à jour » n'était pas atomique (doublons possibles).
 import { getNextInvoiceNumber } from "@/actions/invoice-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -409,6 +410,10 @@ export async function confirmManagementReport(
         netTransfer: report.netTransfer,
       },
     });
+
+    // Webhooks (API publique) : facture émise directement réglée par l'agence.
+    await emitInvoiceEvents(societyId, "invoice.created", [result.invoiceId]);
+    await emitPaymentOutcome(societyId, { paymentIds: [result.paymentId], paidInvoiceIds: [result.invoiceId] });
 
     revalidatePath(`/baux/${leaseId}`);
     revalidatePath("/facturation");

@@ -12,7 +12,7 @@ import {
   revokeApiKeyForSociety,
   type ApiKeySummary,
 } from "@/lib/public-api/manage-keys";
-import { createWebhookForSociety, deleteWebhookForSociety } from "@/lib/webhooks/manage";
+import { createWebhookForSociety, deleteWebhookForSociety, setWebhookActiveForSociety } from "@/lib/webhooks/manage";
 
 /**
  * Écran Paramètres › Clés API et webhooks (API publique v1, offre Enterprise).
@@ -29,6 +29,9 @@ type WebhookSummary = {
   isActive: boolean;
   createdAt: string;
   via: "api" | "application";
+  consecutiveFailures: number;
+  disabledAt: string | null;
+  disabledReason: string | null;
 };
 
 type DeliverySummary = {
@@ -72,7 +75,17 @@ export async function getPublicApiOverview(societyId: string): Promise<ActionRes
       listApiKeysForSociety(societyId),
       prisma.webhook.findMany({
         where: { societyId },
-        select: { id: true, url: true, events: true, isActive: true, createdAt: true, apiKeyId: true },
+        select: {
+          id: true,
+          url: true,
+          events: true,
+          isActive: true,
+          createdAt: true,
+          apiKeyId: true,
+          consecutiveFailures: true,
+          disabledAt: true,
+          disabledReason: true,
+        },
         orderBy: { createdAt: "desc" },
       }),
       prisma.webhookDelivery.findMany({
@@ -104,6 +117,9 @@ export async function getPublicApiOverview(societyId: string): Promise<ActionRes
           isActive: w.isActive,
           createdAt: w.createdAt.toISOString(),
           via: w.apiKeyId ? "api" : "application",
+          consecutiveFailures: w.consecutiveFailures,
+          disabledAt: w.disabledAt?.toISOString() ?? null,
+          disabledReason: w.disabledReason,
         })),
         deliveries: deliveries.map((d) => ({
           id: d.id,
@@ -125,13 +141,14 @@ export async function getPublicApiOverview(societyId: string): Promise<ActionRes
 
 export async function createApiKey(
   societyId: string,
-  name: string
+  name: string,
+  options: { readOnly?: boolean } = {}
 ): Promise<ActionResult<{ id: string; prefix: string; key: string }>> {
   try {
     const { context, access } = await requireApiAdmin(societyId);
     if (!access.allowed) return { success: false, error: access.message };
 
-    const result = await createApiKeyForSociety(societyId, name, context.userId);
+    const result = await createApiKeyForSociety(societyId, name, context.userId, { readOnly: options?.readOnly === true });
     if (!result.ok) return { success: false, error: result.message };
     revalidatePath(PAGE_PATH);
     return { success: true, data: { id: result.id, prefix: result.prefix, key: result.key } };
@@ -179,5 +196,32 @@ export async function deleteWebhook(societyId: string, webhookId: string): Promi
     return { success: true };
   } catch (error) {
     return actionError(error, "deleteWebhook", "Erreur lors de la suppression du webhook.");
+  }
+}
+
+/**
+ * Active ou désactive un webhook. La désactivation est toujours possible
+ * (comme la suppression) ; la réactivation exige, comme la création, l'offre
+ * Enterprise et un abonnement actif, et remet à zéro le compteur d'échecs
+ * d'affilée.
+ */
+export async function setWebhookActive(societyId: string, webhookId: string, active: boolean): Promise<ActionResult> {
+  try {
+    if (typeof active !== "boolean") return { success: false, error: "État demandé invalide." };
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    if (active) {
+      const access = await checkApiAccess(societyId);
+      if (!access.allowed) return { success: false, error: access.message };
+    }
+    const updated = await setWebhookActiveForSociety(societyId, webhookId, active, { userId: context.userId });
+    if (!updated) return { success: false, error: "Webhook introuvable." };
+    revalidatePath(PAGE_PATH);
+    return { success: true };
+  } catch (error) {
+    return actionError(
+      error,
+      "setWebhookActive",
+      active ? "Erreur lors de la réactivation du webhook." : "Erreur lors de la désactivation du webhook."
+    );
   }
 }

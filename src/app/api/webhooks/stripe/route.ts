@@ -10,6 +10,18 @@ import {
   needsCurrentSubscriptionCheck,
   StripeSubscriptionConflictError,
 } from "@/lib/stripe-subscription-events";
+import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
+
+/** Événements traités ci-dessous, qui peuvent changer l'abonnement d'une société. */
+const SUBSCRIPTION_EVENT_TYPES = new Set<string>([
+  "checkout.session.completed",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "invoice.payment_failed",
+  "invoice.payment_succeeded",
+  "invoice.paid",
+]);
 
 export async function POST(request: NextRequest) {
   const rateLimitResponse = await enforceWebhookRateLimit(request, "stripe");
@@ -60,6 +72,9 @@ export async function POST(request: NextRequest) {
       default:
         break;
     }
+    // Abonnement susceptible d'avoir changé : contrôle d'offre de l'API publique
+    // remis à zéro pour toutes les sociétés (un abonnement de groupe en couvre plusieurs).
+    if (SUBSCRIPTION_EVENT_TYPES.has(event.type)) await invalidateApiAccessCache();
   } catch (err) {
     console.error(`[stripe-webhook] Error handling ${event.type}:`, err);
     return NextResponse.json(

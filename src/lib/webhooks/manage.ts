@@ -5,7 +5,7 @@ import { encrypt } from "@/lib/encryption";
 import { createAuditLog } from "@/lib/audit";
 import { serializeWebhook, webhookSelect } from "@/lib/public-api/serializers";
 import { checkWebhookUrl } from "./url-safety";
-import { WEBHOOK_EVENTS, PLANNED_WEBHOOK_EVENTS } from "./events";
+import { WEBHOOK_EVENTS, WEBHOOK_MANUAL_DISABLED_REASON } from "./events";
 
 /**
  * Création et suppression des webhooks, communes à l'API publique
@@ -25,13 +25,9 @@ export const createWebhookSchema = z.object({
     .superRefine((events, ctx) => {
       const unknown = events.filter((e) => !(WEBHOOK_EVENTS as readonly string[]).includes(e));
       if (unknown.length === 0) return;
-      const planned = unknown.filter((e) => (PLANNED_WEBHOOK_EVENTS as readonly string[]).includes(e));
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message:
-          planned.length > 0
-            ? `Événement(s) pas encore disponible(s) : ${planned.join(", ")}. Événements disponibles : ${WEBHOOK_EVENTS.join(", ")}.`
-            : `Événement(s) inconnu(s) : ${unknown.join(", ")}. Événements disponibles : ${WEBHOOK_EVENTS.join(", ")}.`,
+        message: `Événement(s) inconnu(s) : ${unknown.join(", ")}. Événements disponibles : ${WEBHOOK_EVENTS.join(", ")}.`,
       });
     }),
 });
@@ -119,6 +115,51 @@ export async function deleteWebhookForSociety(societyId: string, webhookId: stri
     entity: "Webhook",
     entityId: webhookId,
     details: { url: existing.url, via: actor.apiKeyId ? "api" : "application", apiKeyPrefix: actor.apiKeyPrefix ?? undefined },
+    ipAddress: actor.ipAddress,
+  });
+  return true;
+}
+
+/**
+ * Active ou désactive un webhook de la société. La réactivation remet à zéro
+ * le compteur d'échecs d'affilée et efface le motif de désactivation ; la
+ * désactivation manuelle est datée (motif MANUAL). `false` si le webhook est
+ * absent ou d'une autre société.
+ */
+export async function setWebhookActiveForSociety(
+  societyId: string,
+  webhookId: string,
+  active: boolean,
+  actor: WebhookActor
+): Promise<boolean> {
+  const existing = await prisma.webhook.findFirst({
+    where: { id: webhookId, societyId },
+    select: { id: true, url: true, isActive: true, consecutiveFailures: true, disabledReason: true },
+  });
+  if (!existing) return false;
+
+  const result = await prisma.webhook.updateMany({
+    where: { id: webhookId, societyId },
+    data: active
+      ? { isActive: true, consecutiveFailures: 0, disabledAt: null, disabledReason: null }
+      : { isActive: false, disabledAt: new Date(), disabledReason: WEBHOOK_MANUAL_DISABLED_REASON },
+  });
+  if (result.count === 0) return false;
+
+  await createAuditLog({
+    societyId,
+    userId: actor.userId ?? undefined,
+    action: "UPDATE",
+    entity: "Webhook",
+    entityId: webhookId,
+    details: {
+      url: existing.url,
+      active,
+      previousActive: existing.isActive,
+      ...(active ? { failuresReset: existing.consecutiveFailures, previousDisabledReason: existing.disabledReason } : {}),
+      via: actor.apiKeyId ? "api" : "application",
+      apiKeyPrefix: actor.apiKeyPrefix ?? undefined,
+    },
     ipAddress: actor.ipAddress,
   });
   return true;
