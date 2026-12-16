@@ -91,7 +91,8 @@ export default function SecuritePage() {
         </p>
         <ul className="list-disc pl-5 space-y-1">
           <li><strong>Suppression</strong> : la fiche locataire, sa fiche contact, ses contacts secondaires et mandataires sont anonymisés et ses documents non comptables supprimés (factures, quittances et baux sont conservés). Une fiche contact qui sert aussi ailleurs (par exemple un fournisseur) est conservée, détachée du locataire, et signalée dans la demande pour que vous la revoyiez. Impossible tant qu'un bail est en cours.</li>
-          <li><strong>Statut « Anonymisé — fichiers en suppression »</strong> : les données sont effacées de la base mais certains fichiers n'ont pas encore pu être supprimés du stockage. Un nouvel essai est fait automatiquement chaque semaine ; la demande passe alors à « Traité ».</li>
+          <li><strong>Statut « Anonymisé — fichiers en suppression »</strong> : les données sont effacées de la base mais certains fichiers n'ont pas encore pu être supprimés du stockage. Un nouvel essai est fait automatiquement chaque semaine ; la demande passe alors à « Traité ». Une reprise du traitement ne clôture jamais une demande dont un fichier attend encore sa suppression.</li>
+          <li><strong>Statut « Interrompue — à reprendre »</strong> : le traitement s'est arrêté (erreur technique) alors que des données avaient déjà été modifiées. La demande ne peut plus être refusée : seul le bouton <strong>Reprendre le traitement</strong> est proposé, il termine l'effacement là où il s'était arrêté.</li>
           <li><strong>Accès et portabilité</strong> : l'adresse est recherchée sans tenir compte des majuscules. Si aucune donnée n'est trouvée, l'application vous le signale ; vérifiez l'adresse ou confirmez la clôture (elle est notée dans la demande).</li>
         </ul>
 
