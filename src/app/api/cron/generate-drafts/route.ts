@@ -366,7 +366,7 @@ function tenantDisplayName(holder: { entityType: string; companyName: string | n
  *   n'envoient pas deux courriels). Si un envoi est refusé (`success: false`),
  *   la marque d'origine est remise (`releaseDraftNotification`) : erreur du
  *   passage (issue partielle ou échec) et récapitulatif renvoyé au passage
- *   suivant, à tous les destinataires (comportement en attente de décision).
+ *   suivant, à tous les destinataires (décision du 16/12/2026, « Renvoyer à tous »).
  */
 async function notifyPendingDrafts(now: Date): Promise<{ notified: number; notifyErrors: string[] }> {
   const notifyErrors: string[] = [];
