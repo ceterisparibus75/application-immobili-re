@@ -105,13 +105,24 @@ npm run test:coverage      # Avec rapport de couverture
 # Tests E2E (Playwright)
 npm run test:e2e           # Lancer les tests E2E (build + start automatiques)
 npm run test:e2e:a11y      # Audit accessibilité Axe des pages publiques + shell protégé
-npm run test:e2e:business  # Parcours staging destructif : immeuble → lot → locataire → bail → facture
+npm run test:e2e:business  # Parcours destructifs : immeuble → lot → locataire → bail → appel généré (/facturation/generer) → validation → paiement → quittance
 npm run test:e2e:mobile    # Audit mobile Playwright : pages publiques, menu, routes protégées
 npm run test:e2e:ui        # Mode UI Playwright
-# Tests dans e2e/, uniquement Chromium, base URL http://localhost:3000
+# Tests dans e2e/, uniquement Chromium, base URL http://localhost:3000 (E2E_PORT pour un autre port local)
+# Serveur local lancé par Playwright : SKIP_PRISMA_MIGRATE=1 (aucune migration) et TZ=UTC (fuseau Vercel) forcés.
 # ⚠️ Couverture E2E minimale : seulement auth.spec.ts + navigation.spec.ts — ne pas s'y fier pour la non-régression
-# Business E2E : exige E2E_RUN_BUSINESS_FLOWS=1 + E2E_BASE_URL + E2E_EMAIL + E2E_PASSWORD.
+# Business E2E : exige E2E_RUN_BUSINESS_FLOWS=1 + E2E_EMAIL + E2E_PASSWORD, et soit E2E_BASE_URL (préproduction),
+# soit DATABASE_URL vers une base PostgreSQL LOCALE ensemencée (le test refuse tout hôte autre que localhost).
 # Le workflow GitHub "Business E2E" le lance chaque lundi 04:00 UTC sur staging et échoue si les secrets manquent.
+# Parcours métier en local (A285, 16/12/2026) — jamais contre Supabase, clés tierces fictives :
+#   1. PostgreSQL jetable (ex. `npx embedded-postgres` ou Docker), base vide sur localhost
+#   2. DATABASE_URL=postgresql://…@localhost:<port>/<base> npx prisma db push      # base locale UNIQUEMENT
+#   3. DATABASE_URL=… SEED_ADMIN_PASSWORD=<16 car. min> npm run db:seed            # admin@gestimmo.fr, société avec abonnement PRO actif
+#   4. E2E_RUN_BUSINESS_FLOWS=1 DATABASE_URL=… DIRECT_URL=… E2E_EMAIL=admin@gestimmo.fr \
+#      E2E_PASSWORD=<SEED_ADMIN_PASSWORD> E2E_PORT=3285 npm run test:e2e:business   # compile puis démarre le serveur
+# Les tests ferment eux-mêmes le guide d'accueil (« Passer le guide ») et créent l'exercice de l'année
+# en cours s'il manque (/comptabilite/cloture) ; ils échouent s'il est clôturé. Ne pas fixer E2E_BASE_URL
+# sur 127.0.0.1 quand AUTH_URL vaut localhost : la session est perdue (origine différente).
 
 # Base de données
 npm run db:generate        # Régénérer le client Prisma après modif du schéma
