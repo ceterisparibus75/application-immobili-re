@@ -1,3 +1,4 @@
+import type { Mock } from "vitest";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
@@ -534,6 +535,8 @@ describe("getDataroom", () => {
   it("retourne la dataroom par son ID", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
+    prismaMock.dataroomAccess.count.mockResolvedValue(0 as never);
+    (prismaMock.dataroomAccess.groupBy as unknown as Mock).mockResolvedValue([] as never);
     const r = await getDataroom(SOCIETY_ID, DATAROOM_ID);
     expect(r).not.toBeNull();
     expect(r?.id).toBe(DATAROOM_ID);
