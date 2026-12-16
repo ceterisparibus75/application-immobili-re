@@ -1,5 +1,6 @@
 "use client";
 
+import { activeSocietyCookieString } from "@/lib/active-society-cookie";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createSociety } from "@/actions/society";
@@ -352,6 +353,9 @@ export default function NouvelleSocietePage() {
     setIsLoading(false);
 
     if (result.success) {
+      // La nouvelle société devient la société active (audit A266) : l'action
+      // pose déjà le cookie ; on le pose aussi ici avant la navigation.
+      if (result.data?.id) document.cookie = activeSocietyCookieString(result.data.id);
       router.push("/dashboard");
       router.refresh();
     } else {
