@@ -5,27 +5,56 @@ import { prisma } from "@/lib/prisma";
 import { logAiCall } from "@/lib/ai-logger";
 import { withRetry } from "@/lib/retryable";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
+import { fromCents, sumCents, toCents } from "@/lib/money-cents";
+import {
+  CREDIT_NOTE_NOT_EMITTED_STATUSES,
+  INVOICE_NOT_EMITTED_STATUSES,
+  invoiceCreditedAmount,
+  invoiceExpectedAmount,
+  type OutstandingCreditNote,
+} from "@/lib/invoice-outstanding";
+import {
+  NON_RECEIVABLE_INVOICE_TYPES,
+  SECURITY_DEPOSIT_INVOICE_TYPE,
+  UNPAID_EPSILON,
+  UNPAID_INVOICE_STATUSES,
+  invoiceRemainingDue,
+  type UnpaidCandidate,
+} from "@/lib/invoice-unpaid";
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 
+/**
+ * Profil de paiement d'un LOCATAIRE (audit A260 du 16/12/2026) : tous ses baux en
+ * cours de la société sont regroupés — un locataire à deux baux n'est compté
+ * qu'une fois et n'a qu'une carte à l'écran.
+ */
 export interface TenantPaymentProfile {
   tenantId: string;
   tenantName: string;
-  leaseId: string;
+  /** Baux en cours regroupés dans ce profil. */
+  leaseIds: string[];
+  /** Lots des baux, séparés par une virgule. */
   lotLabel: string;
+  /** Somme des loyers mensuels équivalents des baux. */
   monthlyRent: number;
-  /** Payment history: last 12 months */
+  /**
+   * Factures échues ou déjà réglées (12 derniers mois, plus les impayés plus
+   * anciens encore ouverts). Une facture non échue et non soldée n'y figure pas.
+   */
   paymentHistory: Array<{
     month: string;
     dueDate: string;
+    /** Date du règlement complet (cumul règlements + avoirs ≥ montant). */
     paidDate: string | null;
     amount: number;
+    /** Jours de l'échéance au règlement complet, ou à aujourd'hui si non soldée. */
     daysLate: number;
     status: "on_time" | "late" | "unpaid";
   }>;
-  /** Current outstanding balance */
+  /** Reste dû des factures ÉCHUES (règle commune, avoirs déduits). */
   currentDebt: number;
-  /** Lease start date */
+  /** Lease start date (le plus ancien des baux) */
   leaseStartDate: string;
   /** Number of late payments in last 12 months */
   latePaymentCount: number;
@@ -33,10 +62,17 @@ export interface TenantPaymentProfile {
   avgDaysLate: number;
 }
 
+/** Origine d'une prédiction : modèle d'IA, ou calcul déterministe par règles (secours). */
+export type PredictionSource = "ia" | "regles";
+
 export interface PredictionResult {
   tenantId: string;
   tenantName: string;
   lotLabel: string;
+  /** Reste dû échu du locataire (le même que celui de l'exposition totale). */
+  currentDebt: number;
+  /** Origine de l'évaluation (A259). */
+  source: PredictionSource;
   /** Risk score 0-100 (100 = highest risk) */
   riskScore: number;
   /** Risk level */
@@ -54,17 +90,100 @@ export interface PredictionResult {
 export interface PredictionSummary {
   predictions: PredictionResult[];
   generatedAt: string;
+  /** Locataires distincts évalués (IA + règles) : tous les locataires à bail en cours. */
   totalTenants: number;
+  /** Locataires évalués par le modèle d'IA. */
+  aiAnalyzedCount: number;
+  /** Locataires évalués par le calcul de règles. */
+  ruleBasedCount: number;
+  /** Plafond de profils envoyés à l'IA par analyse. */
+  aiProfileLimit: number;
   highRiskCount: number;
+  /** Reste dû échu de tous les locataires évalués. */
   totalExposure: number;
 }
 
 /* ─── Data collection ───────────────────────────────────────────── */
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Au-delà de 5 jours après l'échéance, un règlement complet compte comme un retard. */
+export const LATE_TOLERANCE_DAYS = 5;
+
+function daysBetween(from: Date, to: Date): number {
+  return Math.max(0, Math.floor((to.getTime() - from.getTime()) / DAY_MS));
+}
+
+export type PredictionInvoice = Omit<UnpaidCandidate, "payments" | "creditNotes" | "dueDate"> & {
+  issueDate: Date;
+  dueDate: Date;
+  payments: Array<{ amount: number; paidAt: Date }>;
+  creditNotes?: Array<OutstandingCreditNote & { issueDate: Date }> | null;
+};
+
+/**
+ * Date du règlement complet : premier jour où le cumul des règlements et des avoirs
+ * émis (règle commune `invoiceCreditedAmount`) couvre le montant attendu
+ * (`invoiceExpectedAmount`, net du mandataire en gestion de tiers). Calcul en centimes.
+ */
+export function invoiceSettlementDate(invoice: PredictionInvoice): Date | null {
+  const events = [
+    ...invoice.payments.map((p) => ({ at: p.paidAt, cents: toCents(p.amount ?? 0) })),
+    ...(invoice.creditNotes ?? []).map((cn) => ({ at: cn.issueDate, cents: toCents(invoiceCreditedAmount({ creditNotes: [cn] })) })),
+  ]
+    .filter((e) => e.cents !== 0)
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+  const target = toCents(invoiceExpectedAmount(invoice)) - toCents(UNPAID_EPSILON);
+  let covered = 0;
+  for (const event of events) {
+    covered += event.cents;
+    if (covered >= target) return event.at;
+  }
+  return null;
+}
+
+/**
+ * Ligne d'historique d'une facture (audits A257-A258), ou `null` si elle n'est ni
+ * échue ni soldée (elle ne dit encore rien du comportement du locataire) :
+ * - non soldée (reste dû commun > 0,01 €) et échue : « unpaid », retard de
+ *   l'échéance à aujourd'hui, reste dû compté dans la dette ;
+ * - soldée : retard de l'échéance au règlement complet, « late » au-delà de 5 jours ;
+ * - passée en perte (IRRECOUVRABLE) : incident « unpaid », hors dette (sortie des impayés).
+ */
+export function invoicePaymentRecord(invoice: PredictionInvoice, now: Date) {
+  const dueDate = invoice.dueDate;
+  const overdue = dueDate.getTime() < now.getTime();
+  const remaining = invoiceRemainingDue(invoice);
+  const base = {
+    month: invoice.issueDate.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }),
+    dueDate: dueDate.toISOString().split("T")[0],
+    amount: invoice.totalTTC,
+  };
+
+  if (invoice.status === "IRRECOUVRABLE") {
+    if (!overdue) return null;
+    return { ...base, paidDate: null, daysLate: daysBetween(dueDate, now), status: "unpaid" as const, overdueDebt: 0 };
+  }
+  if (remaining > UNPAID_EPSILON) {
+    if (!overdue) return null;
+    return { ...base, paidDate: null, daysLate: daysBetween(dueDate, now), status: "unpaid" as const, overdueDebt: remaining };
+  }
+  // Soldée. Sans règlement ni avoir couvrant le montant (facture marquée payée sans
+  // trace), aucun retard n'est imputé.
+  const settledAt = invoiceSettlementDate(invoice);
+  const daysLate = settledAt ? daysBetween(dueDate, settledAt) : 0;
+  return {
+    ...base,
+    paidDate: settledAt?.toISOString().split("T")[0] ?? null,
+    daysLate,
+    status: daysLate > LATE_TOLERANCE_DAYS ? ("late" as const) : ("on_time" as const),
+    overdueDebt: 0,
+  };
+}
+
 export async function collectTenantPaymentData(
-  societyId: string
+  societyId: string,
+  now: Date = new Date(),
 ): Promise<TenantPaymentProfile[]> {
-  const now = new Date();
   const twelveMonthsAgo = new Date(now);
   twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
 
@@ -72,6 +191,8 @@ export async function collectTenantPaymentData(
     where: {
       societyId,
       status: "EN_COURS",
+      deletedAt: null,
+      tenant: { deletedAt: null },
     },
     include: {
       tenant: {
@@ -92,82 +213,111 @@ export async function collectTenantPaymentData(
       },
       invoices: {
         where: {
-          issueDate: { gte: twelveMonthsAgo },
           // Créances seulement : une quittance (reçu, sans paiement propre depuis le
-          // 15/12/2026) passerait pour impayée, un avoir n'est pas dû par le locataire.
-          invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
-          status: { notIn: ["BROUILLON", "ANNULEE"] },
+          // 15/12/2026) passerait pour impayée, un avoir n'est pas dû par le locataire ;
+          // le dépôt de garantie est suivi à part, jamais comme un impayé.
+          invoiceType: { notIn: [...NON_RECEIVABLE_INVOICE_TYPES, SECURITY_DEPOSIT_INVOICE_TYPE] },
+          status: { notIn: [...INVOICE_NOT_EMITTED_STATUSES] },
+          // 12 derniers mois, plus les impayés plus anciens encore ouverts (dette réelle).
+          OR: [{ issueDate: { gte: twelveMonthsAgo } }, { status: { in: [...UNPAID_INVOICE_STATUSES] } }],
         },
-        include: {
-          payments: true,
+        select: {
+          id: true,
+          issueDate: true,
+          dueDate: true,
+          totalTTC: true,
+          status: true,
+          invoiceType: true,
+          isThirdPartyManaged: true,
+          expectedNetAmount: true,
+          payments: { select: { amount: true, paidAt: true } },
+          creditNotes: {
+            where: { invoiceType: "AVOIR", status: { notIn: [...CREDIT_NOTE_NOT_EMITTED_STATUSES] } },
+            select: { totalTTC: true, status: true, invoiceType: true, issueDate: true },
+          },
         },
-        orderBy: { issueDate: "asc" },
+        orderBy: { dueDate: "asc" },
       },
     },
+    orderBy: { startDate: "asc" },
   });
 
-  return leases.map((lease) => {
+  type Accumulator = {
+    tenantId: string;
+    tenantName: string;
+    leaseIds: string[];
+    lots: string[];
+    rentCents: number;
+    debtCents: number;
+    leaseStart: Date;
+    history: Array<TenantPaymentProfile["paymentHistory"][number]>;
+  };
+  const byTenant = new Map<string, Accumulator>();
+
+  for (const lease of leases) {
     const tenantName = lease.tenant.entityType === "PERSONNE_MORALE"
       ? (lease.tenant.companyName ?? "Société")
       : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim();
-
-    const lotLabel = lease.lot.description || lease.lot.number;
-
-    const paymentHistory = lease.invoices.map((inv) => {
-      const totalPaid = inv.payments.reduce((sum, p) => sum + p.amount, 0);
-      const lastPayment = inv.payments.length > 0
-        ? inv.payments.sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime())[0]
-        : null;
-
-      const dueDate = inv.dueDate;
-      const paidDate = lastPayment?.paidAt ?? null;
-      const daysLate = paidDate && dueDate
-        ? Math.max(0, Math.floor((paidDate.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24)))
-        : (totalPaid < inv.totalTTC ? 999 : 0);
-
-      let status: "on_time" | "late" | "unpaid" = "on_time";
-      if (totalPaid < inv.totalTTC && !paidDate) {
-        status = "unpaid";
-      } else if (daysLate > 5) {
-        status = "late";
-      }
-
-      return {
-        month: inv.issueDate.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }),
-        dueDate: dueDate.toISOString().split("T")[0],
-        paidDate: paidDate?.toISOString().split("T")[0] ?? null,
-        amount: inv.totalTTC,
-        daysLate,
-        status,
+    let acc = byTenant.get(lease.tenant.id);
+    if (!acc) {
+      acc = {
+        tenantId: lease.tenant.id,
+        tenantName,
+        leaseIds: [],
+        lots: [],
+        rentCents: 0,
+        debtCents: 0,
+        leaseStart: lease.startDate,
+        history: [],
       };
-    });
+      byTenant.set(lease.tenant.id, acc);
+    }
+    acc.leaseIds.push(lease.id);
+    acc.lots.push(lease.lot.description || lease.lot.number);
+    acc.rentCents += toCents(monthlyEquivalent(lease.currentRentHT ?? lease.baseRentHT, lease.paymentFrequency));
+    if (lease.startDate.getTime() < acc.leaseStart.getTime()) acc.leaseStart = lease.startDate;
+    for (const invoice of lease.invoices) {
+      const record = invoicePaymentRecord(invoice, now);
+      if (!record) continue;
+      const { overdueDebt, ...line } = record;
+      acc.debtCents += toCents(overdueDebt);
+      acc.history.push(line);
+    }
+  }
 
+  return [...byTenant.values()].map((acc) => {
+    const paymentHistory = acc.history.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     const latePayments = paymentHistory.filter((p) => p.status === "late" || p.status === "unpaid");
-    const currentDebt = lease.invoices
-      .filter((inv) => {
-        const totalPaid = inv.payments.reduce((sum, p) => sum + p.amount, 0);
-        return totalPaid < inv.totalTTC;
-      })
-      .reduce((sum, inv) => {
-        const totalPaid = inv.payments.reduce((s, p) => s + p.amount, 0);
-        return sum + (inv.totalTTC - totalPaid);
-      }, 0);
-
     return {
-      tenantId: lease.tenant.id,
-      tenantName,
-      leaseId: lease.id,
-      lotLabel,
-      monthlyRent: monthlyEquivalent(lease.currentRentHT ?? lease.baseRentHT, lease.paymentFrequency),
+      tenantId: acc.tenantId,
+      tenantName: acc.tenantName,
+      leaseIds: acc.leaseIds,
+      lotLabel: acc.lots.join(", "),
+      monthlyRent: fromCents(acc.rentCents),
       paymentHistory,
-      currentDebt: Math.round(currentDebt * 100) / 100,
-      leaseStartDate: lease.startDate.toISOString().split("T")[0],
+      currentDebt: fromCents(acc.debtCents),
+      leaseStartDate: acc.leaseStart.toISOString().split("T")[0],
       latePaymentCount: latePayments.length,
       avgDaysLate: latePayments.length > 0
         ? Math.round(latePayments.reduce((s, p) => s + p.daysLate, 0) / latePayments.length)
         : 0,
     };
   });
+}
+
+/**
+ * Ordre de priorité pour l'IA (A259) : reste dû échu décroissant, puis plus long
+ * retard ouvert, retard moyen et nombre d'incidents. Tri stable.
+ */
+export function rankProfilesByRisk(profiles: TenantPaymentProfile[]): TenantPaymentProfile[] {
+  const openDelay = (p: TenantPaymentProfile) =>
+    p.paymentHistory.reduce((max, h) => (h.status === "unpaid" ? Math.max(max, h.daysLate) : max), 0);
+  return [...profiles].sort((a, b) =>
+    toCents(b.currentDebt) - toCents(a.currentDebt)
+    || openDelay(b) - openDelay(a)
+    || b.avgDaysLate - a.avgDaysLate
+    || b.latePaymentCount - a.latePaymentCount
+  );
 }
 
 /* ─── Rule-based scoring (works without AI) ─────────────────────── */
@@ -264,6 +414,8 @@ export function calculateRiskScore(profile: TenantPaymentProfile): PredictionRes
     tenantId: profile.tenantId,
     tenantName: profile.tenantName,
     lotLabel: profile.lotLabel,
+    currentDebt: profile.currentDebt,
+    source: "regles",
     riskScore: score,
     riskLevel,
     defaultProbability: Math.round(defaultProbability * 100) / 100,
@@ -275,6 +427,17 @@ export function calculateRiskScore(profile: TenantPaymentProfile): PredictionRes
 
 /* ─── AI-enhanced prediction (optional) ─────────────────────────── */
 
+/** Profils envoyés au modèle par analyse : les plus exposés (A259). */
+export const AI_PREDICTION_MAX_PROFILES = 20;
+
+/**
+ * Évalue TOUS les profils (audit A259 du 16/12/2026) : les 20 plus exposés
+ * (`rankProfilesByRisk`) partent à l'IA, les autres — et tout profil sans réponse
+ * exploitable — sont évalués par `calculateRiskScore`. Chaque prédiction porte son
+ * origine (`source`). Le modèle n'est appelé que s'il y a au moins un profil et une
+ * clé : l'appelant ne décompte le quota IA que dans ce cas. Résultats dans l'ordre
+ * des profils reçus.
+ */
 export async function predictWithAI(
   profiles: TenantPaymentProfile[]
 ): Promise<PredictionResult[]> {
@@ -284,15 +447,14 @@ export async function predictWithAI(
 
   const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 
-  // Batch profiles into a single prompt (up to 20 tenants)
-  const batch = profiles.slice(0, 20);
+  const batch = rankProfilesByRisk(profiles).slice(0, AI_PREDICTION_MAX_PROFILES);
   const profilesSummary = batch.map((p, i) => {
     const history = p.paymentHistory.map((h) =>
-      `  ${h.month}: ${h.status === "on_time" ? "OK" : h.status === "late" ? `retard ${h.daysLate}j` : "impayé"}`
+      `  ${h.month}: ${h.status === "on_time" ? "OK" : h.status === "late" ? `retard ${h.daysLate}j` : `impayé depuis ${h.daysLate}j`}`
     ).join("\n");
 
     return `[${i + 1}] ${p.tenantName} — ${p.lotLabel}
-  Loyer: ${p.monthlyRent} €/mois | Dette: ${p.currentDebt} € | Bail depuis: ${p.leaseStartDate}
+  Loyer: ${p.monthlyRent} €/mois | Reste dû échu: ${p.currentDebt} € | Bail depuis: ${p.leaseStartDate}
   Retards: ${p.latePaymentCount}/${p.paymentHistory.length} | Retard moyen: ${p.avgDaysLate}j
   Historique:
 ${history}`;
@@ -343,8 +505,14 @@ Règles :
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
     const parsed = JSON.parse(jsonrepair(jsonMatch?.[0] ?? "[]")) as Array<Partial<PredictionResult>>;
 
-    return batch.map((profile, i) => {
+    const aiByProfile = new Map<TenantPaymentProfile, Partial<PredictionResult>>();
+    batch.forEach((profile, i) => {
       const aiResult = parsed[i];
+      if (aiResult && typeof aiResult === "object") aiByProfile.set(profile, aiResult);
+    });
+
+    return profiles.map((profile) => {
+      const aiResult = aiByProfile.get(profile);
       const fallback = calculateRiskScore(profile);
 
       if (!aiResult) return fallback;
@@ -353,6 +521,8 @@ Règles :
         tenantId: profile.tenantId,
         tenantName: profile.tenantName,
         lotLabel: profile.lotLabel,
+        currentDebt: profile.currentDebt,
+        source: "ia" as const,
         riskScore: typeof aiResult.riskScore === "number" ? aiResult.riskScore : fallback.riskScore,
         riskLevel: (["low", "medium", "high", "critical"].includes(aiResult.riskLevel ?? "")
           ? aiResult.riskLevel
@@ -379,4 +549,26 @@ Règles :
     console.error("[AI Prediction] Falling back to rule-based scoring:", error);
     return profiles.map(calculateRiskScore);
   }
+}
+
+/**
+ * Résumé affiché (A259) : indicateurs calculés sur les MÊMES profils que les
+ * prédictions (tous les locataires à bail en cours), montants sommés en centimes.
+ */
+export function buildPredictionSummary(
+  predictions: PredictionResult[],
+  generatedAt: Date = new Date(),
+): PredictionSummary {
+  const sorted = [...predictions].sort((a, b) => b.riskScore - a.riskScore);
+  const aiAnalyzedCount = sorted.filter((p) => p.source === "ia").length;
+  return {
+    predictions: sorted,
+    generatedAt: generatedAt.toISOString(),
+    totalTenants: sorted.length,
+    aiAnalyzedCount,
+    ruleBasedCount: sorted.length - aiAnalyzedCount,
+    aiProfileLimit: AI_PREDICTION_MAX_PROFILES,
+    highRiskCount: sorted.filter((p) => p.riskLevel === "high" || p.riskLevel === "critical").length,
+    totalExposure: fromCents(sumCents(sorted.map((p) => p.currentDebt))),
+  };
 }
