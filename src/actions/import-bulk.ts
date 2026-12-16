@@ -22,6 +22,7 @@ import {
 import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
 import type { Prisma } from "@/generated/prisma/client";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 export type ParsedFileResult = {
   headers: string[];
@@ -140,7 +141,7 @@ async function resolveBuildingByName(
 ): Promise<{ id: string } | { error: string }> {
   const name = row.buildingName.trim();
   const candidates: BuildingCandidate[] = await prisma.building.findMany({
-    where: { societyId, name: { equals: name, mode: "insensitive" } },
+    where: { societyId, name: { equals: escapeLikeWildcards(name), mode: "insensitive" } },
     select: { id: true, city: true, postalCode: true, addressLine1: true },
     orderBy: { createdAt: "asc" },
   });
@@ -366,7 +367,7 @@ export async function importEntities(
           where: {
             societyId,
             deletedAt: null,
-            email: { equals: parsed.data.email, mode: "insensitive" },
+            email: { equals: escapeLikeWildcards(parsed.data.email), mode: "insensitive" },
           },
           select: { id: true },
         });
@@ -453,7 +454,7 @@ export async function importEntities(
           where: {
             societyId,
             postalCode: parsed.data.postalCode,
-            name: { equals: parsed.data.name, mode: "insensitive" },
+            name: { equals: escapeLikeWildcards(parsed.data.name), mode: "insensitive" },
           },
           select: { id: true },
         });
@@ -616,7 +617,7 @@ export async function importEntities(
             where: {
               societyId,
               isActive: true,
-              email: { equals: email, mode: "insensitive" },
+              email: { equals: escapeLikeWildcards(email), mode: "insensitive" },
             },
             select: { id: true },
           });
@@ -644,8 +645,8 @@ export async function importEntities(
               societyId,
               isActive: true,
               contactType: parsed.data.contactType,
-              name: { equals: contactName, mode: "insensitive" },
-              company: company ? { equals: company, mode: "insensitive" } : null,
+              name: { equals: escapeLikeWildcards(contactName), mode: "insensitive" },
+              company: company ? { equals: escapeLikeWildcards(company), mode: "insensitive" } : null,
             },
             select: { id: true },
           });
