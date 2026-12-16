@@ -457,7 +457,13 @@ export async function deleteJournalEntry(
       await lockDraftJournalEntries(tx, societyId, [entryId], "supprimer");
       // Sortie d'immobilisation (16/12/2026) : ses écritures, et les
       // dotations d'un actif sorti par l'application, ne se suppriment pas
-      // au journal (contrôle sous le verrou de l'écriture).
+      // au journal. Contrôle sous le verrou de l'écriture (exercice FOR
+      // SHARE puis écriture FOR UPDATE, ci-dessus) : la sortie prend ce même
+      // verrou sur les écritures des dotations déjà passées AVANT son calcul
+      // (relecture A363). Une sortie en cours fait donc attendre la
+      // suppression, qui relit ensuite l'actif sorti et refuse ; une
+      // suppression en cours fait attendre la sortie, qui voit la dotation
+      // redevenue « à comptabiliser » et refuse.
       await assertNotDisposalEntry(tx, entryId, "supprimer");
       await lockEntryLines(tx, [entryId]);
       await assertEntriesNotLettered(tx, [entryId]);

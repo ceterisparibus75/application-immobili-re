@@ -43,13 +43,20 @@ function daysInUtcMonth(year: number, monthIndex: number): number {
 
 /**
  * Cumul des amortissements (centimes) au soir de `date` (jour civil UTC, comme
- * une date saisie « AAAA-MM-JJ »), selon la règle du plan.
+ * une date saisie « AAAA-MM-JJ »), selon la règle du plan. Zéro avant le jour
+ * de mise en service.
  */
 export function depreciationCentsUntil(input: DepreciationScheduleInput, date: Date): number {
   const totalCents = toCents(input.depreciableBase) - toCents(input.residualValue ?? 0);
   const months = input.durationMonths;
   if (totalCents <= 0 || !Number.isInteger(months) || months <= 0) return 0;
   const start = input.serviceStartDate;
+  // Aucune dotation avant le jour de mise en service (relecture A363) : la
+  // comparaison se fait au JOUR, pas au mois. Une sortie le 10/03/2026 d'un
+  // bien mis en service le 20/03/2026 donnait 32,26 € (10/31 du premier mois).
+  const startDay = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+  const day = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  if (day < startDay) return 0;
   const monthIndex =
     (date.getUTCFullYear() - start.getUTCFullYear()) * 12 + (date.getUTCMonth() - start.getUTCMonth());
   if (monthIndex < 0) return 0;
@@ -67,7 +74,34 @@ export type DisposalLineState = {
   amount: number;
   status: "PLANNED" | "POSTED" | "SKIPPED";
   journalEntryId: string | null;
+  /**
+   * Écriture de la dotation validée (ou clôturée) : elle ne se supprime plus
+   * au journal. Absent (écran, données anciennes) : statut inconnu, le message
+   * présente les deux cas.
+   */
+  entryValidated?: boolean;
 };
+
+/**
+ * Conduite à tenir quand une dotation déjà comptabilisée empêche la sortie
+ * (relecture A363) : « supprimer son brouillon » est impossible si l'écriture
+ * est validée — seul l'expert-comptable peut alors régulariser.
+ */
+function postedLineRemedy(lines: readonly DisposalLineState[]): string {
+  if (lines.length > 0 && lines.every((line) => line.entryValidated === false)) {
+    return "supprimez son brouillon depuis le journal (la dotation redevient « à comptabiliser »), puis enregistrez la sortie.";
+  }
+  if (lines.length > 0 && lines.every((line) => line.entryValidated === true)) {
+    return (
+      "son écriture est validée et ne se supprime plus : la sortie ne peut pas être enregistrée par l'application " +
+      "tant que cette dotation n'est pas régularisée avec l'expert-comptable."
+    );
+  }
+  return (
+    "si son écriture est encore en brouillon, supprimez-le depuis le journal puis enregistrez la sortie ; " +
+    "si elle est validée, elle ne se supprime plus : régularisez avec l'expert-comptable avant d'enregistrer la sortie."
+  );
+}
 
 export type FixedAssetDisposalPlan = {
   disposalYear: number;
@@ -102,7 +136,8 @@ export class FixedAssetDisposalError extends Error {
  *   appartient à son propre exercice) ;
  * - dotation d'une année postérieure déjà comptabilisée ;
  * - dotation de l'année de sortie déjà comptabilisée pour un montant supérieur
- *   au prorata (supprimer d'abord son brouillon).
+ *   au prorata (supprimer d'abord son brouillon s'il en est un ; une écriture
+ *   validée se régularise avec l'expert-comptable).
  */
 export function buildFixedAssetDisposalPlan(input: {
   asset: DepreciationScheduleInput & { acquisitionDate: Date };
@@ -134,7 +169,7 @@ export function buildFixedAssetDisposalPlan(input: {
   if (postedAfter.length > 0) {
     throw new FixedAssetDisposalError(
       `La dotation ${postedAfter.map((line) => line.fiscalYear).join(", ")} est déjà comptabilisée alors qu'elle suit la date de sortie : ` +
-        "supprimez son brouillon (ou régularisez avec l'expert-comptable) avant d'enregistrer la sortie."
+        postedLineRemedy(postedAfter)
     );
   }
 
@@ -147,8 +182,8 @@ export function buildFixedAssetDisposalPlan(input: {
   const complementCents = accumulatedCents - postedCents;
   if (complementCents < 0) {
     throw new FixedAssetDisposalError(
-      `La dotation ${disposalYear} est déjà comptabilisée pour l'année entière, au-delà du prorata jusqu'à la sortie : ` +
-        "supprimez son brouillon depuis le journal, puis enregistrez la sortie (la dotation sera recalculée au prorata)."
+      `La dotation ${disposalYear} est déjà comptabilisée pour un montant supérieur au cumul jusqu'à la sortie : ` +
+        postedLineRemedy(sorted.filter((line) => line.fiscalYear === disposalYear && isPosted(line)))
     );
   }
 

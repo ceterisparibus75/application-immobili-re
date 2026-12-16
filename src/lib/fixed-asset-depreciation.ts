@@ -134,8 +134,11 @@ type DisposalEntryClient = Pick<Prisma.TransactionClient, "fixedAsset" | "fixedA
  * Lève `DisposalEntryLockedError` si l'écriture est une écriture de sortie
  * (dotation jusqu'à la sortie, sortie de l'actif, produit de cession), ou — à
  * la suppression — une dotation d'une immobilisation sortie par l'application. À appeler sous le
- * verrou de l'écriture : l'annulation de la sortie prend ce même verrou avant
- * de délier les écritures.
+ * verrou de l'écriture (FOR UPDATE, après l'exercice FOR SHARE) : la sortie
+ * prend ce même verrou sur les écritures des dotations déjà passées avant de
+ * calculer (relecture A363), l'annulation de la sortie le prend avant de
+ * délier les écritures. La lecture ci-dessous, faite après l'obtention du
+ * verrou, voit donc une sortie validée entre-temps.
  */
 export async function assertNotDisposalEntry(
   client: DisposalEntryClient,

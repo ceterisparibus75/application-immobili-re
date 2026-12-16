@@ -5,8 +5,14 @@
  * décision du 16/12/2026 « Créer le parcours ».
  *
  * Ordre des verrous (règle de la comptabilité et du module) :
- * 1) exercice (FOR SHARE, `requireOpenFiscalYearIdForDate` / `lockDraftJournalEntries`),
- * 2) écritures existantes (FOR UPDATE, annulation seulement) puis leurs lignes,
+ * 1) exercices (FOR SHARE, triés par id) : à la sortie, celui de la date de
+ *    sortie ET ceux des écritures de dotation déjà passées ; à l'annulation,
+ *    ceux des écritures de la sortie (`lockDraftJournalEntries`),
+ * 2) écritures existantes (FOR UPDATE, une requête triée par id) : à la
+ *    sortie, les écritures des dotations déjà comptabilisées de
+ *    l'immobilisation (relecture A363 : une suppression simultanée de l'une
+ *    d'elles au journal, qui prend ce même verrou, attend ou est attendue) ;
+ *    à l'annulation, les écritures de la sortie, puis leurs lignes,
  * 3) dotations de l'immobilisation (FOR UPDATE, triées par id),
  * 4) immobilisation (FOR NO KEY UPDATE : ligne parente, les clés étrangères
  *    des dotations et écritures restent permises ; conflit avec la génération
@@ -21,9 +27,10 @@ import { getAccountingDateParts } from "@/lib/accounting-dates";
 import {
   ClosedFiscalYearError,
   JournalEntryNotEditableError,
+  findFiscalYearForDate,
   lockDraftJournalEntries,
+  lockFiscalYearForWrite,
   NoOpenFiscalYearError,
-  requireOpenFiscalYearIdForDate,
 } from "@/lib/accounting-period";
 import {
   buildDisposalExitLines,
@@ -47,7 +54,7 @@ import {
   type CancelFixedAssetDisposalInput,
   type DisposeFixedAssetInput,
 } from "@/validations/fixed-asset";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 
 const REVALIDATE_PATH = "/comptabilite/immobilisations";
 
@@ -71,23 +78,103 @@ function civilDay(date: Date): Date {
   return new Date(Date.UTC(year, month - 1, day));
 }
 
+/**
+ * Compte de sortie (675, 775, 462) résolu DANS la transaction (relecture
+ * A363) : compte actif existant du préfixe, sinon compte du plan comptable
+ * général créé par `INSERT … ON CONFLICT DO NOTHING` (`createMany` +
+ * `skipDuplicates`) — deux sorties simultanées ne se heurtent pas à la
+ * contrainte d'unicité, la seconde attend la première puis relit le compte.
+ * Un compte du code standard DÉSACTIVÉ n'est pas réactivé en silence : la
+ * sortie est refusée avec un message qui le dit.
+ */
 async function resolveDisposalAccount(
+  tx: Prisma.TransactionClient,
   societyId: string,
   spec: (typeof DISPOSAL_ACCOUNTS)[keyof typeof DISPOSAL_ACCOUNTS]
 ): Promise<string> {
-  const candidates = await prisma.accountingAccount.findMany({
+  const candidates = await tx.accountingAccount.findMany({
     where: { societyId, isActive: true, code: { startsWith: spec.prefix } },
     select: { id: true, code: true },
   });
   const existing = pickAccountByPrefix(candidates ?? [], spec.prefix);
   if (existing) return existing.id;
-  const created = await prisma.accountingAccount.upsert({
-    where: { societyId_code: { societyId, code: spec.code } },
-    update: { isActive: true },
-    create: { societyId, code: spec.code, label: spec.label, type: spec.type, isActive: true },
-    select: { id: true },
+  await tx.accountingAccount.createMany({
+    data: [{ societyId, code: spec.code, label: spec.label, type: spec.type, isActive: true }],
+    skipDuplicates: true,
   });
-  return created.id;
+  const account = await tx.accountingAccount.findUnique({
+    where: { societyId_code: { societyId, code: spec.code } },
+    select: { id: true, isActive: true },
+  });
+  if (!account) throw new FixedAssetDisposalError(`Le compte ${spec.code} n'a pas pu être créé : réessayez.`);
+  if (!account.isActive) {
+    throw new FixedAssetDisposalError(
+      `Le compte ${spec.code} (${spec.label}) est désactivé dans le plan comptable : ` +
+        `réactivez-le ou créez un compte ${spec.prefix}… actif (Comptabilité › Plan comptable), puis enregistrez la sortie.`
+    );
+  }
+  return account.id;
+}
+
+/**
+ * Étapes 1) et 2) de l'ordre des verrous, à la sortie : exercices (FOR SHARE,
+ * triés) — celui de la date de sortie, qui doit être ouvert, et ceux des
+ * écritures de dotation déjà passées — puis ces écritures (FOR UPDATE, une
+ * requête triée par id). Une suppression au journal de l'une d'elles
+ * (`deleteJournalEntry`, même verrou de l'écriture) est ainsi sérialisée avec
+ * la sortie : soit elle passe avant (la dotation redevient « à comptabiliser »
+ * et la sortie est refusée), soit elle attend et voit l'actif sorti.
+ */
+async function lockDisposalLedger(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  fixedAssetId: string,
+  disposalDate: Date
+): Promise<{ fiscalYearId: string; entries: Map<string, { validated: boolean }> }> {
+  const disposalFiscalYear = await findFiscalYearForDate(tx, societyId, disposalDate);
+  if (!disposalFiscalYear) throw new NoOpenFiscalYearError(disposalDate);
+  if (disposalFiscalYear.isClosed) throw new ClosedFiscalYearError();
+
+  const linked = (await tx.fixedAssetDepreciationLine.findMany({
+    where: { fixedAssetId, journalEntryId: { not: null } },
+    select: { journalEntryId: true },
+  })) ?? [];
+  const entryIds = [...new Set(linked.map((line) => line.journalEntryId).filter((id): id is string => Boolean(id)))].sort();
+  const entriesBefore = entryIds.length > 0
+    ? ((await tx.journalEntry.findMany({
+        where: { id: { in: entryIds }, societyId },
+        select: { fiscalYearId: true },
+      })) ?? [])
+    : [];
+  const fiscalYearIds = [
+    ...new Set([disposalFiscalYear.id, ...entriesBefore.map((e) => e.fiscalYearId).filter((id): id is string => Boolean(id))]),
+  ].sort();
+  const lockedFiscalYears = new Set<string>();
+  for (const fiscalYearId of fiscalYearIds) {
+    const closed = await lockFiscalYearForWrite(tx, fiscalYearId);
+    if (fiscalYearId === disposalFiscalYear.id && closed === true) throw new ClosedFiscalYearError();
+    lockedFiscalYears.add(fiscalYearId);
+  }
+
+  const entries = new Map<string, { validated: boolean }>();
+  if (entryIds.length > 0) {
+    await tx.$queryRaw`
+      SELECT "id" FROM "JournalEntry"
+      WHERE "id" IN (${Prisma.join(entryIds)}) AND "societyId" = ${societyId}
+      ORDER BY "id"
+      FOR UPDATE`;
+    const rows = (await tx.journalEntry.findMany({
+      where: { id: { in: entryIds }, societyId },
+      select: { id: true, status: true, isValidated: true, fiscalYearId: true },
+    })) ?? [];
+    for (const row of rows) {
+      if (row.fiscalYearId && !lockedFiscalYears.has(row.fiscalYearId)) {
+        throw new FixedAssetDisposalError("Une dotation a changé d'exercice entre-temps : rechargez la page.");
+      }
+      entries.set(row.id, { validated: row.status !== "BROUILLON" || Boolean(row.isValidated) });
+    }
+  }
+  return { fiscalYearId: disposalFiscalYear.id, entries };
 }
 
 async function lockAssetForDisposal(
@@ -141,9 +228,6 @@ export async function disposeFixedAsset(
         assetAccountId: true,
         depreciationAccountId: true,
         expenseAccountId: true,
-        depreciationLines: {
-          select: { id: true, fiscalYear: true, amount: true, status: true, journalEntryId: true },
-        },
       },
     });
     if (!asset) return { success: false, error: "Immobilisation introuvable" };
@@ -161,24 +245,15 @@ export async function disposeFixedAsset(
       disposalDate,
       salePrice,
     };
-    // Contrôle préalable (message immédiat) ; refait sous verrou plus bas.
-    const preview = buildFixedAssetDisposalPlan({ ...planInput, lines: asset.depreciationLines.map(lineState) });
-
-    // Comptes de sortie : compte existant du préfixe (675, 775, 462), créé à
-    // défaut avec le libellé du plan comptable général.
-    const netBookValueAccountId = preview.netBookValueCents > 0
-      ? await resolveDisposalAccount(societyId, DISPOSAL_ACCOUNTS.netBookValue)
-      : null;
-    const saleAccounts = preview.priceCents != null
-      ? {
-          receivable: await resolveDisposalAccount(societyId, DISPOSAL_ACCOUNTS.saleReceivable),
-          proceeds: await resolveDisposalAccount(societyId, DISPOSAL_ACCOUNTS.saleProceeds),
-        }
-      : null;
+    // Calcul fait sous verrou uniquement (relecture A363) : les dotations et
+    // l'état de leurs écritures (brouillon ou validée) sont lus après les
+    // verrous, le message d'erreur dépend de cet état.
 
     const result = await prisma.$transaction(async (tx) => {
-      // 1) Exercice de la date de sortie : ouvert, verrou partagé.
-      const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, disposalDate);
+      // 1) et 2) Exercices (FOR SHARE, triés) puis écritures des dotations
+      // déjà passées (FOR UPDATE, triées), avant tout calcul.
+      const ledger = await lockDisposalLedger(tx, societyId, asset.id, disposalDate);
+      const fiscalYearId = ledger.fiscalYearId;
 
       // 3) et 4) Dotations puis immobilisation, relues sous verrou : une
       // seconde sortie simultanée attend, puis voit l'actif sorti.
@@ -189,11 +264,31 @@ export async function disposeFixedAsset(
       const lines = ((await tx.fixedAssetDepreciationLine.findMany({
         where: { fixedAssetId: asset.id },
         select: { id: true, fiscalYear: true, amount: true, status: true, journalEntryId: true },
-      })) ?? []).map(lineState);
+      })) ?? []).map((line) => {
+        // Toute dotation comptabilisée doit porter une écriture verrouillée à
+        // l'étape 2 : une écriture apparue depuis (génération simultanée) fait
+        // recommencer.
+        if (line.journalEntryId && !ledger.entries.has(line.journalEntryId)) {
+          throw new FixedAssetDisposalError("Le plan d'amortissement a changé entre-temps : rechargez la page.");
+        }
+        return {
+          ...lineState(line),
+          entryValidated: line.journalEntryId ? ledger.entries.get(line.journalEntryId)?.validated : undefined,
+        };
+      });
       const plan = buildFixedAssetDisposalPlan({ ...planInput, lines });
-      if (plan.netBookValueCents > 0 && !netBookValueAccountId) {
-        throw new FixedAssetDisposalError("Le plan d'amortissement a changé entre-temps : rechargez la page.");
-      }
+
+      // Comptes de sortie (675, 775, 462) : compte existant du préfixe, créé
+      // à défaut, dans la transaction.
+      const netBookValueAccountId = plan.netBookValueCents > 0
+        ? await resolveDisposalAccount(tx, societyId, DISPOSAL_ACCOUNTS.netBookValue)
+        : null;
+      const saleAccounts = plan.priceCents != null
+        ? {
+            receivable: await resolveDisposalAccount(tx, societyId, DISPOSAL_ACCOUNTS.saleReceivable),
+            proceeds: await resolveDisposalAccount(tx, societyId, DISPOSAL_ACCOUNTS.saleProceeds),
+          }
+        : null;
 
       const createdIds: string[] = [];
       // Dotation jusqu'à la sortie (6811 / 28), rattachée à la dotation de

@@ -12,6 +12,7 @@ import {
   type DisposalLineState,
   type FixedAssetDisposalReasonKey,
 } from "@/lib/fixed-asset-disposal";
+import { toAccountingDateKey } from "@/lib/accounting-dates";
 import { checkNumberField, numberOrNull } from "@/lib/number-input";
 import { formatCurrency } from "@/lib/utils";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
@@ -60,7 +61,9 @@ export function FixedAssetDisposalForm({
   const router = useRouter();
   const confirm = useConfirm();
   const [isPending, startTransition] = useTransition();
-  const [disposalDate, setDisposalDate] = useState(new Date().toISOString().slice(0, 10));
+  // Jour civil de Paris (relecture A363) : en UTC, la date proposée entre
+  // minuit et 1 h (2 h l'été) était la veille.
+  const [disposalDate, setDisposalDate] = useState(() => toAccountingDateKey(new Date()));
   const [reason, setReason] = useState<FixedAssetDisposalReasonKey>("SALE");
   const [salePrice, setSalePrice] = useState("");
   const [comment, setComment] = useState("");
