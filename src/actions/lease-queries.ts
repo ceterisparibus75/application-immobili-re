@@ -271,6 +271,8 @@ export async function getLeaseById(societyId: string, leaseId: string) {
           declinedAt: true,
           voidedAt: true,
           sendError: true,
+          envelopeId: true,
+          statusCheckFailures: true,
           signedDocumentId: true,
           signedDocumentUrl: true,
           signedDocumentError: true,

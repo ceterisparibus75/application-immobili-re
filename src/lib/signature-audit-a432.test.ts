@@ -137,6 +137,8 @@ beforeEach(() => {
         statusEventAt: null,
         signedDocumentId: null,
         signedDocumentAttempts: 0,
+        statusCheckFailures: 0,
+        statusCheckNextAt: null,
       };
       store.rows.push(row);
       return row;

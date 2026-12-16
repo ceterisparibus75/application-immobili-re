@@ -28,6 +28,10 @@ type SignatureRequest = {
   declinedAt?: string | null;
   voidedAt?: string | null;
   sendError?: string | null;
+  /** Une enveloppe DocuSign est rattachée (A557 : « échec » doté d'une enveloppe = envoi incertain). */
+  envelopeAttached?: boolean;
+  /** Vérification automatique arrêtée après plusieurs lectures en échec (A558). */
+  statusCheckAbandoned?: boolean;
   signedDocumentId?: string | null;
   signedDocumentUrl?: string | null;
   signedDocumentError?: string | null;
@@ -64,9 +68,17 @@ export function LeaseSignaturePanel({
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
-  const hasActiveSignature = signatureRequests.some(
-    (sr) => sr.status === "CREATING" || sr.status === "SENT" || sr.status === "DELIVERED"
-  );
+  /**
+   * Demande en cours ou envoi incertain : « échec » auquel une enveloppe est
+   * pourtant rattachée (rattachement interrompu, A557) — elle bloque un
+   * nouvel envoi et se vérifie comme une demande en cours.
+   */
+  const isPending = (sr: SignatureRequest) =>
+    sr.status === "CREATING" ||
+    sr.status === "SENT" ||
+    sr.status === "DELIVERED" ||
+    (sr.status === "FAILED" && Boolean(sr.envelopeAttached));
+  const hasActiveSignature = signatureRequests.some(isPending);
 
   function handleRetrieve(signatureRequestId: string) {
     setRetrievingId(signatureRequestId);
@@ -167,7 +179,20 @@ export function LeaseSignaturePanel({
                       {label}
                     </StatusBadge>
                   </div>
-                  {sr.status === "FAILED" && sr.sendError && (
+                  {sr.status === "FAILED" && sr.envelopeAttached && (
+                    <p className="text-xs text-warning">
+                      Envoi incertain : une enveloppe DocuSign est rattachée à cette demande. Un nouvel envoi reste bloqué
+                      tant qu&apos;elle n&apos;est pas vérifiée (automatiquement chaque jour, ou par le bouton ci-dessous pour
+                      un gestionnaire).
+                    </p>
+                  )}
+                  {(sr.status === "SENT" || sr.status === "DELIVERED") && sr.statusCheckAbandoned && (
+                    <p className="text-xs text-warning">
+                      L&apos;état de cette demande n&apos;a pas pu être lu chez DocuSign après plusieurs essais : la
+                      vérification automatique est arrêtée. Utilisez « Vérifier auprès de DocuSign ».
+                    </p>
+                  )}
+                  {sr.status === "FAILED" && !sr.envelopeAttached && sr.sendError && (
                     <p className="text-xs text-danger">L&apos;envoi à DocuSign a échoué : renvoyez le document à la signature.</p>
                   )}
                   {sr.status === "CREATING" && sr.sendError && (
@@ -177,7 +202,7 @@ export function LeaseSignaturePanel({
                       ci-dessous pour un gestionnaire).
                     </p>
                   )}
-                  {canManage && (sr.status === "CREATING" || sr.status === "SENT" || sr.status === "DELIVERED") && (
+                  {canManage && isPending(sr) && (
                     <Button
                       type="button"
                       size="sm"

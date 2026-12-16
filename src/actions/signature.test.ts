@@ -67,6 +67,7 @@ describe("signature actions", () => {
     vi.clearAllMocks();
     checkSignatureFeature.mockResolvedValue({ allowed: true });
     vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from("pdf"), contentType: "application/pdf" });
+    prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 0 } as never);
   });
 
   const OWN_SIGNED_URL =
@@ -154,7 +155,7 @@ describe("signature actions", () => {
         select: { id: true },
       });
       expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
-        where: { id: "sig-1", envelopeId: null },
+        where: { id: "sig-1", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
         data: { envelopeId: "env-1", status: "SENT", sendError: null },
       });
       expect(getEmbeddedSigningUrl).toHaveBeenCalledWith(
@@ -286,7 +287,7 @@ describe("signature actions", () => {
         signerName: "Bob",
       });
 
-      expect(result).toEqual({ success: false, error: "Bail introuvable" });
+      expect(result).toEqual({ success: false, error: "Bail introuvable ou placé dans la corbeille" });
       expect(createEnvelope).not.toHaveBeenCalled();
     });
 
@@ -303,7 +304,7 @@ describe("signature actions", () => {
         signerName: "Bob",
       });
 
-      expect(result).toEqual({ success: false, error: "Document introuvable" });
+      expect(result).toEqual({ success: false, error: "Document introuvable ou placé dans la corbeille" });
       expect(createEnvelope).not.toHaveBeenCalled();
     });
   });
@@ -567,7 +568,7 @@ describe("signature actions", () => {
         signerEmail: "alice@example.com",
         signerName: "Alice",
       });
-      expect(result).toEqual({ success: false, error: "Document introuvable" });
+      expect(result).toEqual({ success: false, error: "Document introuvable ou placé dans la corbeille" });
       expect(createEnvelope).not.toHaveBeenCalled();
     });
 
@@ -781,7 +782,7 @@ describe("signature — enregistrement avant envoi et verrou par document", () =
       expect.objectContaining({ customFields: { mygestiaSignatureRequestId: "sig-a127" } })
     );
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: "sig-a127", envelopeId: null },
+      where: { id: "sig-a127", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
       data: { envelopeId: "env-a127", status: "SENT", sendError: null },
     });
   });

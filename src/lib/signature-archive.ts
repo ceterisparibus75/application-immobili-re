@@ -7,11 +7,14 @@ import { storageViewUrl, uploadSocietyStorageFile } from "@/lib/society-storage"
 import { buildStorageFileName } from "@/lib/storage-path";
 import {
   applySignatureStatusUpdate,
+  attachEnvelopeAsSent,
   mapDocuSignStatus,
   parseEventDate,
+  repairAttachedUnsentRequests,
   SIGNATURE_CORRELATION_FIELD,
+  SIGNATURE_STATUS_CHECK_MAX_FAILURES,
 } from "@/lib/signature-transitions";
-import type { SignatureDocumentType } from "@/generated/prisma/client";
+import type { SignatureDocumentType, SignatureStatus } from "@/generated/prisma/client";
 
 /**
  * Archivage du PDF signé d'une demande DocuSign terminée (audit Codex A129)
@@ -294,12 +297,8 @@ export async function reconcileUnattachedSignatureRequest(request: {
   const fromDate = new Date(request.createdAt.getTime() - 60 * 60 * 1000);
   const envelopeId = await findEnvelopeIdByCustomField(SIGNATURE_CORRELATION_FIELD, request.id, fromDate);
   if (!envelopeId) return null;
-  const attached = await prisma.signatureRequest.updateMany({
-    where: { id: request.id, envelopeId: null },
-    data: { envelopeId },
-  });
-  if (attached.count === 1) {
-    await applySignatureStatusUpdate(prisma, request.id, { next: "SENT" });
+  // A557 : enveloppe, SENT et effacement de l'erreur en une seule écriture.
+  if (await attachEnvelopeAsSent(prisma, request.id, envelopeId)) {
     const envelope = await getEnvelopeStatus(envelopeId);
     const next = mapDocuSignStatus(envelope.status);
     if (next && next !== "SENT") {
@@ -315,13 +314,77 @@ export async function reconcileUnattachedSignatureRequest(request: {
   return envelopeId;
 }
 
+export { SIGNATURE_STATUS_CHECK_MAX_FAILURES };
+
+/**
+ * Délai avant la prochaine vérification automatique après `failures` échecs
+ * consécutifs (A558) : 20 h, 40 h, 80 h, 160 h puis 320 h (recul exponentiel).
+ */
+export function signatureStatusCheckDelayMs(failures: number): number {
+  return SIGNATURE_STALE_SYNC_MS * 2 ** Math.max(0, failures - 1);
+}
+
+/** Remise à zéro du suivi des échecs de lecture (vérification réussie, A558). */
+export const SIGNATURE_STATUS_CHECK_RESET = { statusCheckFailures: 0, statusCheckNextAt: null } as const;
+
+/**
+ * A558 : enregistre un échec de lecture du statut chez DocuSign. Chaque
+ * tentative date la demande (`updatedAt`) : elle passe derrière les autres au
+ * passage suivant. La prochaine vérification est différée (recul
+ * exponentiel) ; au bout de SIGNATURE_STATUS_CHECK_MAX_FAILURES échecs, la
+ * vérification automatique s'arrête et les gestionnaires sont prévenus une
+ * fois (le bouton « Vérifier auprès de DocuSign » reste disponible et relance
+ * le suivi). Retourne true si la vérification vient d'être abandonnée.
+ */
+async function recordStatusCheckFailure(
+  request: { id: string; societyId: string; status: string; documentName: string; leaseId: string | null; statusCheckFailures: number },
+  now: Date
+): Promise<boolean> {
+  const failures = request.statusCheckFailures + 1;
+  const abandoned = failures >= SIGNATURE_STATUS_CHECK_MAX_FAILURES;
+  const written = await prisma.signatureRequest.updateMany({
+    where: { id: request.id, status: request.status as SignatureStatus, statusCheckFailures: request.statusCheckFailures },
+    data: {
+      updatedAt: now,
+      statusCheckFailures: failures,
+      statusCheckNextAt: abandoned ? null : new Date(now.getTime() + signatureStatusCheckDelayMs(failures)),
+    },
+  });
+  if (!abandoned || written.count !== 1) return false;
+  reportError("signature.verification.abandonnee", new Error("Vérification DocuSign interrompue"), {
+    signatureRequestId: request.id,
+    failures,
+  });
+  try {
+    const managers = await prisma.userSociety.findMany({
+      where: { societyId: request.societyId, role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
+      select: { userId: true },
+    });
+    await notifyRecipientsOnce({
+      societyId: request.societyId,
+      userIds: managers.map((m) => m.userId),
+      type: "DOCUMENT_SIGNED",
+      title: "Vérification DocuSign interrompue",
+      message: `L'état de « ${request.documentName} » n'a pas pu être lu chez DocuSign après ${failures} essais : la vérification automatique est arrêtée. Utilisez « Vérifier auprès de DocuSign ».`,
+      link: request.leaseId ? `/baux/${request.leaseId}` : "/documents",
+      since: new Date(0),
+    });
+  } catch (error) {
+    reportError("signature.verification.abandonnee.notification", error, { signatureRequestId: request.id });
+  }
+  return true;
+}
+
 /**
  * Reprise quotidienne (tâche lease-alerts) :
  * - PDF signés non archivés (moins de 5 essais) ;
+ * - demandes « envoi en cours » ou « échec » déjà dotées d'une enveloppe
+ *   (rattachement interrompu de l'ancien code) remises « envoyées » (A557) ;
  * - demandes restées « envoi en cours » plus de 15 minutes, ou en échec
  *   depuis moins de 30 jours, rattachées à leur enveloppe si DocuSign l'a
  *   créée malgré tout, sinon passées en échec ;
- * - demandes envoyées sans évolution depuis 20 h, relues chez DocuSign (A435).
+ * - demandes envoyées sans évolution depuis 20 h, relues chez DocuSign (A435),
+ *   avec recul exponentiel et abandon signalé des lectures en échec (A558).
  */
 export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
   const summary = {
@@ -332,6 +395,8 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     statusChecked: 0,
     statusUpdated: 0,
     statusErrors: 0,
+    statusAbandoned: 0,
+    repaired: 0,
   };
 
   const toArchive = await prisma.signatureRequest.findMany({
@@ -349,6 +414,14 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     const result = await archiveSignedDocument(id);
     if (result.status === "archived") summary.archived++;
     if (result.status === "error") summary.archiveErrors++;
+  }
+
+  // A557 : demandes incohérentes (enveloppe rattachée, statut resté CREATING
+  // ou FAILED) remises en cours avant toute recherche.
+  try {
+    summary.repaired = await repairAttachedUnsentRequests(prisma);
+  } catch (error) {
+    console.error("[retryPendingSignatureWork] demandes incohérentes", error);
   }
 
   const staleCreating = new Date(now.getTime() - CREATING_STALE_MS);
@@ -380,23 +453,49 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
   // A435 : notification finale perdue. Les demandes envoyées (SENT ou
   // DELIVERED) sans évolution depuis 20 h sont relues chez DocuSign, les plus
   // anciennement vérifiées d'abord ; transitions conditionnelles habituelles,
-  // archivage si la signature est terminée. Une demande inchangée est
-  // marquée vérifiée (`updatedAt`) pour laisser la place aux suivantes.
+  // archivage si la signature est terminée. Toute tentative, réussie ou non,
+  // date la demande (`updatedAt`) pour laisser la place aux suivantes.
+  // A558 : une lecture en échec diffère la prochaine vérification de cette
+  // demande (`statusCheckNextAt`, recul exponentiel) et l'abandonne au bout de
+  // SIGNATURE_STATUS_CHECK_MAX_FAILURES échecs : vingt enveloppes illisibles
+  // ne bloquent plus les suivantes.
   const staleSent = new Date(now.getTime() - SIGNATURE_STALE_SYNC_MS);
   const stalePending = await prisma.signatureRequest.findMany({
     where: {
       status: { in: ["SENT", "DELIVERED"] },
       envelopeId: { not: null },
       updatedAt: { lt: staleSent },
+      statusCheckFailures: { lt: SIGNATURE_STATUS_CHECK_MAX_FAILURES },
+      OR: [{ statusCheckNextAt: null }, { statusCheckNextAt: { lte: now } }],
     },
-    select: { id: true, status: true, envelopeId: true },
+    select: {
+      id: true,
+      societyId: true,
+      status: true,
+      envelopeId: true,
+      documentName: true,
+      leaseId: true,
+      statusCheckFailures: true,
+    },
     orderBy: { updatedAt: "asc" },
     take: limit,
   });
   for (const request of Array.isArray(stalePending) ? stalePending : []) {
     if (!request.envelopeId) continue;
+    let envelope: Awaited<ReturnType<typeof getEnvelopeStatus>>;
     try {
-      const envelope = await getEnvelopeStatus(request.envelopeId);
+      envelope = await getEnvelopeStatus(request.envelopeId);
+    } catch (error) {
+      summary.statusErrors++;
+      console.error("[retryPendingSignatureWork] lecture du statut", request.id, error);
+      try {
+        if (await recordStatusCheckFailure(request, now)) summary.statusAbandoned++;
+      } catch (recordError) {
+        console.error("[retryPendingSignatureWork] échec de lecture non enregistré", request.id, recordError);
+      }
+      continue;
+    }
+    try {
       summary.statusChecked++;
       const next = mapDocuSignStatus(envelope.status);
       const changed = next
@@ -410,6 +509,9 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
         : false;
       if (changed) {
         summary.statusUpdated++;
+        if (request.statusCheckFailures > 0) {
+          await prisma.signatureRequest.updateMany({ where: { id: request.id }, data: { ...SIGNATURE_STATUS_CHECK_RESET } });
+        }
         if (next === "COMPLETED") {
           const archived = await archiveSignedDocument(request.id);
           if (archived.status === "archived") summary.archived++;
@@ -418,12 +520,12 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
       } else {
         await prisma.signatureRequest.updateMany({
           where: { id: request.id, status: request.status },
-          data: { updatedAt: now },
+          data: { updatedAt: now, ...SIGNATURE_STATUS_CHECK_RESET },
         });
       }
     } catch (error) {
       summary.statusErrors++;
-      console.error("[retryPendingSignatureWork] lecture du statut", request.id, error);
+      console.error("[retryPendingSignatureWork] mise à jour du statut", request.id, error);
     }
   }
 

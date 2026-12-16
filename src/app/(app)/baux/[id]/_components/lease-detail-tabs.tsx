@@ -147,6 +147,8 @@ type SerializedSignatureRequest = {
   declinedAt?: string | null;
   voidedAt?: string | null;
   sendError?: string | null;
+  envelopeAttached?: boolean;
+  statusCheckAbandoned?: boolean;
   signedDocumentId?: string | null;
   signedDocumentUrl?: string | null;
   signedDocumentError?: string | null;
