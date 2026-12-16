@@ -22,6 +22,11 @@
  * - bail étudiant, mobilité, saisonnier, convention précaire, baux longs :
  *   pas de reconduction — le bail est échu.
  *
+ * Sortie du locataire (audit A542, 16/12/2026) : seule une sortie du jour ou
+ * passée termine le bail (`TERMINE`). Une sortie PROGRAMMÉE (`isScheduledExit`)
+ * ne remplace pas le terme en cours : le calcul ci-dessus s'applique, et la
+ * sortie prévue est exposée à part (`scheduledExit`, mention dans `detail`).
+ *
  * Fonctions pures ; `now` injectable pour les tests.
  *
  * Convention de la date de fin (A212) : `endDate` = début + durée en mois,
@@ -33,6 +38,7 @@
 import { addMonthsClamped } from "@/lib/date-months";
 import { unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
 import { IS_FURNISHED_MISSING_WARNING, leaseAsksFurnished } from "@/lib/lease-furnished";
+import { isScheduledExit } from "@/lib/lease-exit-date";
 
 export type LeaseTermRegime =
   | "EN_COURS" // terme contractuel non atteint
@@ -67,6 +73,8 @@ export type LeaseTermStatus = {
   shortLabel: string | null;
   /** Explication complète (infobulle, fiche du bail). */
   detail: string | null;
+  /** Sortie du locataire programmée (date future) ; null sinon. Le terme en cours reste `currentTermEnd`. */
+  scheduledExit: Date | null;
 };
 
 type RenewalRule = (durationMonths: number, naturalPersonLessor: boolean, isFurnished: boolean | null) => number;
@@ -127,6 +135,16 @@ function fmt(date: Date): string {
 }
 
 export function getLeaseTermStatus(lease: LeaseTermInput, now: Date = new Date()): LeaseTermStatus {
+  const exit = lease.exitDate ? toDate(lease.exitDate) : null;
+  // A542 : une sortie future ne termine pas le bail ; le terme en cours est conservé.
+  const scheduledExit = exit && lease.status !== "RESILIE" && isScheduledExit(exit, now) ? exit : null;
+  const status = computeTermStatus({ ...lease, exitDate: scheduledExit ? null : lease.exitDate }, now);
+  if (!scheduledExit) return { ...status, scheduledExit: null };
+  const note = `Sortie du locataire programmée le ${fmt(scheduledExit)}.`;
+  return { ...status, scheduledExit, detail: status.detail ? `${status.detail} ${note}` : note };
+}
+
+function computeTermStatus(lease: LeaseTermInput, now: Date): Omit<LeaseTermStatus, "scheduledExit"> {
   if (lease.status === "RESILIE" || lease.exitDate) {
     return {
       regime: "TERMINE",

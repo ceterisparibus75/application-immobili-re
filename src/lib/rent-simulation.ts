@@ -81,6 +81,11 @@ export interface RentSimulationInput {
    * date d'effet (échéance, au plus tôt aujourd'hui) l'atteint sont gelées.
    */
   freezeFrom?: Date | null;
+  /**
+   * Sortie du locataire enregistrée (A543, 16/12/2026) : aucune échéance projetée
+   * après ce jour (une échéance le jour même l'est encore).
+   */
+  exitDate?: Date | null;
   /** Valeur locative cible en cas de déplafonnement (lissage informatif) */
   uncappedTargetRentHT?: number | null;
   /** Clauses particulières du bail (mêmes règles que computeRevisionProposal) */
@@ -117,6 +122,8 @@ export interface RentSimulationResult {
   /** Lissage 10 %/an (baux commerciaux, déplafonnement) — informatif */
   smoothing: Array<{ year: number; rentHT: number }> | null;
   horizonEnd: Date;
+  /** Projection arrêtée à la sortie du locataire (A543) : date de sortie, sinon null. */
+  stoppedAtExit: Date | null;
 }
 
 export function clampSimulationYears(years: number): number {
@@ -133,6 +140,19 @@ export function averageAnnualIndexVariation(
   quarter: number | null,
   years = 3,
 ): number | null {
+  return annualIndexVariationStats(indices, quarter, years)?.pct ?? null;
+}
+
+/**
+ * Moyenne des variations annuelles consécutives de l'indice (au plus `years`) ET
+ * nombre de variations réellement utilisées (A544, 16/12/2026) : deux observations
+ * (2025, 2026) ne donnent qu'une variation ; le libellé l'annonce tel quel.
+ */
+export function annualIndexVariationStats(
+  indices: Array<{ quarter: number; year: number; value: number }>,
+  quarter: number | null,
+  years = 3,
+): { pct: number; count: number } | null {
   if (indices.length === 0) return null;
   const latest = [...indices].sort((a, b) => b.year * 4 + b.quarter - (a.year * 4 + a.quarter))[0];
   const q = quarter ?? latest.quarter;
@@ -148,7 +168,7 @@ export function averageAnnualIndexVariation(
   }
   if (variations.length === 0) return null;
   const mean = variations.reduce((s, v) => s + v, 0) / variations.length;
-  return Math.round(mean * 10000) / 100;
+  return { pct: Math.round(mean * 10000) / 100, count: variations.length };
 }
 
 /** Baux commerciaux : lissage du déplafonnement applicable (informatif). */
@@ -239,10 +259,17 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
   let l145: RentSimulationResult["l145_39"] = null;
   const schedule: RevisionScheduleInput = { ...input.schedule, frequencyMonths: freq };
   let k = Math.max(0, input.firstScheduleIndex);
+  // A543 : le bail s'arrête à la sortie du locataire ; rien n'est projeté au-delà.
+  const exitDay = input.exitDate ? startOfDay(input.exitDate) : null;
+  let stoppedAtExit: Date | null = null;
 
   for (let guard = 0; guard < 200; guard++, k++) {
     const date = getScheduleDate(schedule, k);
     if (date.getTime() > horizonEnd.getTime()) break;
+    if (exitDay && startOfDay(date).getTime() > exitDay.getTime()) {
+      stoppedAtExit = input.exitDate ?? null;
+      break;
+    }
     const isFirst = k === Math.max(0, input.firstScheduleIndex);
     const overdue = date.getTime() < today.getTime();
     // Échéance passée : seule la première, due et non préparée, est projetée (à sa date
@@ -320,5 +347,6 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
     l145_39: l145,
     smoothing,
     horizonEnd,
+    stoppedAtExit,
   };
 }

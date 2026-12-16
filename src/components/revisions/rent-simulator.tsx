@@ -50,6 +50,16 @@ function variationLabel(data: LeaseRentSimulation | null): string {
  * selon une hypothèse de variation annuelle de l'indice. Le calcul est fait
  * côté serveur (getLeaseRentSimulation → src/lib/rent-simulation.ts).
  */
+/**
+ * Libellé de l'hypothèse tirée de l'historique de l'indice (A544, 16/12/2026) :
+ * nombre réel de variations annuelles utilisées, jamais « 3 ans » d'office.
+ */
+function indexAverageLabel(indexType: string, count: number | null): string {
+  if (count === 1) return `dernière variation annuelle de l'${indexType} (une seule disponible)`;
+  if (count && count > 1) return `moyenne des ${count} dernières variations annuelles de l'${indexType}`;
+  return `variation annuelle de l'${indexType}`;
+}
+
 export function RentSimulator({
   societyId,
   leaseId,
@@ -109,7 +119,7 @@ export function RentSimulator({
     data?.defaultVariationSource === "FIXED_RATE"
       ? "taux fixe du bail"
       : data?.defaultVariationSource === "INDEX_AVERAGE"
-        ? `moyenne des 3 dernières années de l'${data.indexType}`
+        ? indexAverageLabel(data.indexType, data.defaultVariationCount)
         : "valeur par défaut (historique d'indice insuffisant)";
 
   return (
@@ -201,6 +211,16 @@ export function RentSimulator({
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <p>
                   Logement classé F ou G : loyer gelé, aucune hausse projetée (art. 17-1, III, loi du 6 juillet 1989).
+                </p>
+              </div>
+            )}
+
+            {data.exitDate && (
+              <div className="flex gap-2 rounded-md border border-info-border bg-info-soft p-3 text-xs text-info">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <p>
+                  Sortie du locataire enregistrée le {new Date(data.exitDate).toLocaleDateString("fr-FR", { timeZone: "UTC" })} :
+                  aucune échéance n&apos;est projetée après cette date.
                 </p>
               </div>
             )}

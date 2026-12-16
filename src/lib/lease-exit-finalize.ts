@@ -17,7 +17,6 @@
 
 import { prisma } from "@/lib/prisma";
 import { EXIT_EVENT_TITLE } from "@/lib/lease-exit";
-import { toParisDayKey } from "@/lib/paris-date";
 import { legalEventResolutionFields } from "@/lib/legal-event-status";
 import type { Prisma } from "@/generated/prisma/client";
 import { emitLeasesTerminated } from "@/lib/webhooks/business-events";
@@ -26,15 +25,10 @@ function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
 }
 
-/** Date de sortie (minuit UTC du jour saisi) comparable au jour Paris courant. */
-export function exitDayKey(exitDate: Date): string {
-  return exitDate.toISOString().slice(0, 10);
-}
-
-/** Une sortie est programmée si son jour est postérieur à aujourd'hui (Europe/Paris). */
-export function isScheduledExit(exitDate: Date, now: Date = new Date()): boolean {
-  return exitDayKey(exitDate) > toParisDayKey(now);
-}
+// Règle pure, partagée avec le terme du bail (`lease-term.ts`, audit A542).
+import { exitDayKey, isScheduledExit } from "@/lib/lease-exit-date";
+import { toParisDayKey } from "@/lib/paris-date";
+export { exitDayKey, isScheduledExit };
 
 /**
  * Passe le bail en « Résilié » et libère ses lots. Retourne `false` si le
