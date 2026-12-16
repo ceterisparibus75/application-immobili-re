@@ -11,11 +11,15 @@ import { z } from "zod";
  * - l'historique est réduit côté serveur : 20 derniers messages au plus,
  *   réponses de l'assistant tronquées, et les plus anciens retirés tant que
  *   le total dépasse 24 000 caractères. La conversation continue sans erreur.
+ * - une conversation de plus de 200 messages n'est plus refusée (audit A262 bis
+ *   du 16/12/2026 : au 101e échange, toute question était rejetée « Conversation
+ *   trop longue ») : seuls les 200 derniers éléments sont examinés, puis réduits
+ *   comme ci-dessus. Le message courant est toujours conservé.
  */
 export const AI_CHAT_MAX_MESSAGES = 20;
 export const AI_CHAT_MAX_MESSAGE_LENGTH = 4000;
 export const AI_CHAT_MAX_TOTAL_LENGTH = 24_000;
-/** Au-delà, la requête est refusée sans analyse (charge utile anormale). */
+/** Anti-abus : au-delà, seuls les derniers éléments du tableau sont examinés (jamais de refus). */
 const AI_CHAT_MAX_RAW_MESSAGES = 200;
 
 type RawMessage = { role?: unknown; content?: unknown };
@@ -43,8 +47,8 @@ function dropOversizedQuestions<T extends RawMessage>(messages: readonly T[]): T
 }
 
 function trimHistory(value: unknown): unknown {
-  if (!Array.isArray(value) || value.length > AI_CHAT_MAX_RAW_MESSAGES) return value;
-  const messages = dropOversizedQuestions(value as RawMessage[]).slice(-AI_CHAT_MAX_MESSAGES).map((message, index, list) => {
+  if (!Array.isArray(value)) return value;
+  const messages = dropOversizedQuestions((value as RawMessage[]).slice(-AI_CHAT_MAX_RAW_MESSAGES)).slice(-AI_CHAT_MAX_MESSAGES).map((message, index, list) => {
     const isLast = index === list.length - 1;
     if (!isLast && message?.role === "assistant" && typeof message.content === "string") {
       return { ...message, content: message.content.slice(0, AI_CHAT_MAX_MESSAGE_LENGTH) };
@@ -91,5 +95,18 @@ export type ClientChatMessage = { role: "user" | "assistant"; content: string; e
  * les messages d'erreur (`excluded`), sans ancienne question trop longue.
  */
 export function chatMessagesToSend(history: readonly ClientChatMessage[]): Array<{ role: "user" | "assistant"; content: string }> {
-  return dropOversizedQuestions(history.filter((m) => !m.excluded)).map(({ role, content }) => ({ role, content }));
+  const kept = dropOversizedQuestions(history.filter((m) => !m.excluded)).map(({ role, content }) => ({ role, content }));
+  // Même réduction que le serveur (A262 bis) : la requête reste petite.
+  return trimHistory(kept) as Array<{ role: "user" | "assistant"; content: string }>;
+}
+
+/**
+ * Vrai si, à la prochaine question, des échanges anciens ne seront plus
+ * transmis à l'assistant (A262 bis) : l'écran le signale.
+ */
+export function olderChatMessagesIgnored(history: readonly ClientChatMessage[]): boolean {
+  const kept = history.filter((m) => !m.excluded);
+  if (kept.length === 0) return false;
+  const next = dropOversizedQuestions([...kept, { role: "user" as const, content: "?" }]);
+  return chatMessagesToSend(next).length < next.length;
 }
