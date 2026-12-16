@@ -8,6 +8,9 @@ const envSchema = z.object({
   ENCRYPTION_KEY: z.string().min(32, "ENCRYPTION_KEY doit contenir au moins 32 caractères (base64 de 256 bits)"),
   RESEND_API_KEY: z.string().min(1),
   RESEND_WEBHOOK_SECRET: z.string().optional(),
+  // Secret Svix du webhook de réception (email.received) s'il est distinct de
+  // celui des événements de distribution ; à défaut, RESEND_WEBHOOK_SECRET.
+  RESEND_INBOUND_WEBHOOK_SECRET: z.string().optional(),
   EMAIL_FROM: z.string().email(),
   CRON_SECRET: z.string().min(1).optional(),
   ANTHROPIC_API_KEY: z.string().optional(),

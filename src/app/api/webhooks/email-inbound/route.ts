@@ -30,10 +30,21 @@ interface ResendEmailReceivedEvent {
   };
 }
 
+/**
+ * Secret du webhook de réception : Resend attribue un secret de signature par
+ * webhook. Celui de `email.received` peut donc différer de celui des événements
+ * de distribution (`/api/webhooks/resend`, RESEND_WEBHOOK_SECRET) : il se
+ * déclare dans RESEND_INBOUND_WEBHOOK_SECRET, et à défaut RESEND_WEBHOOK_SECRET
+ * sert aux deux (configuration antérieure à un webhook distinct).
+ */
+function inboundWebhookSecret(): string | undefined {
+  return env.RESEND_INBOUND_WEBHOOK_SECRET || env.RESEND_WEBHOOK_SECRET || undefined;
+}
+
 function verifyResendWebhook(rawBody: string, request: NextRequest): ResendEmailReceivedEvent | null {
-  const secret = env.RESEND_WEBHOOK_SECRET;
+  const secret = inboundWebhookSecret();
   if (!secret) {
-    console.error("[email-inbound] RESEND_WEBHOOK_SECRET non configuré");
+    console.error("[email-inbound] ni RESEND_INBOUND_WEBHOOK_SECRET ni RESEND_WEBHOOK_SECRET configuré");
     return null;
   }
 
@@ -72,7 +83,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const event = verifyResendWebhook(rawBody, request);
   if (!event) {
-    const status = env.RESEND_WEBHOOK_SECRET ? 401 : 500;
+    const status = inboundWebhookSecret() ? 401 : 500;
     return NextResponse.json({ error: "Webhook email non autorisé" }, { status });
   }
 
