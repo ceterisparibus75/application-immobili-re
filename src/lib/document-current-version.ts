@@ -112,3 +112,35 @@ export function currentDocumentAiReading(
     earlierReading,
   };
 }
+
+export type LatestDocumentAiReading = {
+  /** Ligne lue : le document d'origine ou l'une de ses versions. */
+  id: string;
+  versionNumber: number;
+  fileName: string;
+  aiSummary: string | null;
+  aiTags: string[];
+};
+
+/**
+ * Dernière version analysée (décision « Analyse automatique » du 16/12/2026) :
+ * la lecture IA de plus haut numéro de version, document d'origine compris. La
+ * recherche (liste de la GED, `/api/documents/search`) s'appuie sur elle ; la
+ * fiche affiche la lecture de la version « Actuel », ou à défaut celle-ci
+ * (`currentDocumentAiReading`). Null si aucune lecture.
+ */
+export function latestDocumentAiReading(
+  doc: VersionedFile & DocumentAiFields & { versions?: Array<VersionedFile & DocumentAiFields> | null },
+): LatestDocumentAiReading | null {
+  const latest = [doc, ...(doc.versions ?? [])]
+    .filter(hasReading)
+    .sort((x, y) => y.versionNumber - x.versionNumber)[0];
+  if (!latest) return null;
+  return {
+    id: latest.id,
+    versionNumber: latest.versionNumber,
+    fileName: latest.fileName,
+    aiSummary: latest.aiSummary ?? null,
+    aiTags: latest.aiTags ?? [],
+  };
+}

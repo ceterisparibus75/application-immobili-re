@@ -5,7 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
-import { validateDocumentUploadMetadata } from "@/lib/document-upload-security";
+import { isAiSupportedDocumentMimeType, validateDocumentUploadMetadata } from "@/lib/document-upload-security";
+import { scheduleDocumentAiReading } from "@/lib/document-ai-trigger";
 
 /** Le document parent a disparu (supprimé) entre la lecture et le verrou. */
 class ParentDocumentGoneError extends Error {}
@@ -15,6 +16,10 @@ class ParentDocumentGoneError extends Error {}
  * et la ligne créée dans une même transaction, après verrouillage de la ligne
  * du document parent (`SELECT … FOR UPDATE`) : deux dépôts simultanés sont
  * sérialisés et obtiennent V2 puis V3 (audit A67, 15/12/2026).
+ *
+ * Analyse automatique (décision du 16/12/2026) : la version d'un format lisible
+ * par l'IA est créée « pending » et sa lecture lancée en arrière-plan, par le
+ * même circuit que le premier dépôt (`scheduleDocumentAiReading`).
  */
 export async function POST(req: NextRequest) {
   try {
@@ -61,6 +66,7 @@ export async function POST(req: NextRequest) {
     const { data: signedData } = await supabase.storage.from(bucket).createSignedUrl(storagePath, 24 * 3600);
     const fileUrl = signedData?.signedUrl ?? storagePath;
 
+    const aiReading = isAiSupportedDocumentMimeType(meta.mimeType);
     let version: { id: string; versionNumber: number };
     try {
       version = await prisma.$transaction(async (tx) => {
@@ -93,6 +99,7 @@ export async function POST(req: NextRequest) {
             lotId: parent.lotId,
             leaseId: parent.leaseId,
             tenantId: parent.tenantId,
+            aiStatus: aiReading ? "pending" : null,
           },
           select: { id: true, versionNumber: true },
         });
@@ -123,7 +130,12 @@ export async function POST(req: NextRequest) {
       details: { type: "version", parentId: parentDocumentId, versionNumber: nextVersion, fileName: file.name },
     });
 
-    return NextResponse.json({ success: true, version: { id: version.id, versionNumber: nextVersion } });
+    if (aiReading) scheduleDocumentAiReading(version.id, "documents/upload-version.analyze");
+
+    return NextResponse.json({
+      success: true,
+      version: { id: version.id, versionNumber: nextVersion, aiStatus: aiReading ? "pending" : null },
+    });
   } catch (error) {
     if (error instanceof ForbiddenError) return NextResponse.json({ error: error.message }, { status: 403 });
     console.error("[documents/upload-version]", error);

@@ -24,9 +24,9 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { AiBadge } from "./ai-badge";
 import { AiReadingError } from "./ai-reading-error";
-import { isAiReadingStalled } from "@/lib/document-ai-retry";
+import { aiReadingErrorLabel, isAiReadingStalled } from "@/lib/document-ai-retry";
 import { DocumentChat } from "./document-chat";
-import { currentDocumentAiReading, currentDocumentFile, documentFileHref } from "@/lib/document-current-version";
+import { currentDocumentAiReading, currentDocumentFile, documentFileHref, latestDocumentAiReading } from "@/lib/document-current-version";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatFileSize } from "@/lib/file-size";
 
@@ -880,17 +880,36 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
     aiStatus: result ? "done" : reading.aiStatus,
   };
   const hasAnalysis = display.aiStatus === "done" && display.aiTags.length > 0;
-  // En erreur, la relance passe par « Relancer la lecture » (AiReadingError).
-  const readingFailed = !analyzing && display.aiStatus === "error";
+  // Document d'origine en erreur : la relance passe par « Relancer la lecture » (AiReadingError).
+  const readingFailed = !analyzing && display.aiStatus === "error" && isOriginalFile;
+  // Version en erreur (lecture automatique échouée, quota atteint…) : message, et le
+  // bouton « Analyser la version N » reste disponible (décision du 16/12/2026).
+  const versionReadingFailed = !analyzing && display.aiStatus === "error" && !isOriginalFile;
   // « pending » depuis plus de 30 minutes : lecture bloquée, bouton réactivé (audit A66).
   const readingStalled = !analyzing && isAiReadingStalled(display.aiStatus, analyzedCreatedAt);
-  const canAnalyze = !analyzing && (display.aiStatus !== "pending" || readingStalled) && !readingFailed;
+  const readingPending = display.aiStatus === "pending" && !readingStalled;
+  const canAnalyze = !analyzing && !readingPending && !readingFailed;
   const earlierReading = !hasAnalysis && !result ? reading.earlierReading : null;
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+
+  // Lecture automatique en cours : la fiche se relit toutes les 15 s (8 fois au
+  // plus) pour afficher le résultat ou l'échec sans recharger la page.
+  const pendingPolls = useRef(0);
+  useEffect(() => {
+    if (!readingPending || analyzing) return;
+    const timer = setInterval(() => {
+      if (pendingPolls.current >= 8) { clearInterval(timer); return; }
+      pendingPolls.current += 1;
+      void onRefresh();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [readingPending, analyzing, analyzedFile.id, onRefresh]);
 
   const triggerAnalysis = async () => {
     // Cible figée au clic : le fichier affiché à cet instant.
     const fileId = analyzedFile.id;
     setAnalyzing(true);
+    setAnalysisError(null);
     try {
       const res = await fetch(`/api/documents/${fileId}/analyze`, { method: "POST" });
       if (!mounted.current) return;
@@ -898,6 +917,11 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
         const data = await res.json() as { summary?: string; tags?: string[] };
         if (!mounted.current) return;
         setAnalysisResult({ fileId, summary: data.summary, tags: data.tags });
+      } else {
+        // Quota IA atteint (429), fichier illisible… : motif affiché, bouton conservé.
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        if (!mounted.current) return;
+        setAnalysisError(`L'analyse n'a pas abouti : ${body?.error ?? "erreur inconnue"}.`);
       }
       // Succès : la liste reprend la lecture enregistrée ; échec : le document est
       // passé en erreur, la fiche affiche l'encadré de relance.
@@ -987,16 +1011,28 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
                 onSettled={() => { void onRefresh(); }}
               />
             )}
-            {readingStalled ? (
+            {versionReadingFailed && (
+              <div role="alert" className="rounded border border-warning-border bg-warning-soft p-2 space-y-1 text-xs text-warning">
+                <p>La lecture de la version {analyzedFile.versionNumber} n&apos;a pas abouti : {aiReadingErrorLabel(reading.aiRetryCount)}.</p>
+                {reading.aiRetryCount === 0 && (
+                  <p>Cause probable : quota mensuel d&apos;analyses IA atteint ou stockage momentanément indisponible.</p>
+                )}
+                <p>Vous pouvez lancer la lecture ci-dessous.</p>
+              </div>
+            )}
+            {analysisError && <p role="alert" className="text-xs text-destructive bg-destructive/10 rounded px-2 py-1.5">{analysisError}</p>}
+            {readingStalled && (
               <p className="text-sm text-muted-foreground py-2">
                 La lecture n&apos;a pas abouti. Un nouvel essai automatique aura lieu dans l&apos;heure, ou relancez-la ci-dessous.
               </p>
-            ) : (display.aiStatus === "pending" || analyzing) ? (
+            )}
+            {(analyzing || readingPending) && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {analyzing ? "Analyse en cours…" : "Analyse planifiée…"}
+                {analyzing ? "Analyse en cours…" : isOriginalFile ? "Analyse planifiée…" : `Lecture automatique de la version ${analyzedFile.versionNumber} en cours…`}
               </div>
-            ) : hasAnalysis ? (
+            )}
+            {hasAnalysis && !analyzing && !readingPending && !readingStalled ? (
               <>
                 {display.aiSummary && (
                   <div className="space-y-1">
@@ -1021,20 +1057,21 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
                   </div>
                 )}
               </>
-            ) : readingFailed ? null : earlierReading ? (
+            ) : earlierReading && !analyzing ? (
+              // Dernière version analysée, présentée comme telle.
               <div className="rounded border border-warning-border bg-warning-soft p-2 space-y-1.5">
                 <p className="text-xs text-warning">
                   Aucune analyse pour la version affichée (v{analyzedFile.versionNumber}). L&apos;analyse ci-dessous porte sur la version {earlierReading.versionNumber} ({earlierReading.fileName}).
                 </p>
                 {earlierReading.aiSummary && <p className="text-sm leading-relaxed">{earlierReading.aiSummary}</p>}
               </div>
-            ) : (
+            ) : (!analyzing && !readingPending && !readingStalled && !readingFailed && !versionReadingFailed && !hasAnalysis) ? (
               <div className="py-4 text-center space-y-3">
                 <p className="text-sm text-muted-foreground">
                   {isOriginalFile ? "Aucune analyse IA pour ce document." : `Aucune analyse IA pour la version ${analyzedFile.versionNumber}.`}
                 </p>
               </div>
-            )}
+            ) : null}
             {canAnalyze && (
               <Button size="sm" variant="outline" onClick={triggerAnalysis} disabled={analyzing}
                 className="w-full gap-1.5 mt-2">
@@ -1046,7 +1083,8 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
         )}
         {tab === "chat" && (
           <div className="h-full">
-            <DocumentChat documentId={doc.id} />
+            {/* L'assistant lit le fichier affiché (version « Actuel »). */}
+            <DocumentChat key={currentDocumentFile(doc).id} documentId={currentDocumentFile(doc).id} />
           </div>
         )}
         {tab === "info" && (
@@ -1209,7 +1247,9 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
         const inDesc = d.description?.toLowerCase().includes(q) ?? false;
         const inTags = (d.userTags ?? []).some(t => t.includes(q));
         const inFull = d.fullText?.toLowerCase().includes(q) ?? false;
-        if (!inName && !inDesc && !inTags && !inFull) return false;
+        // Résumé IA de la dernière version analysée (jamais celui d'une version remplacée).
+        const inAi = latestDocumentAiReading(d)?.aiSummary?.toLowerCase().includes(q) ?? false;
+        if (!inName && !inDesc && !inTags && !inFull && !inAi) return false;
       }
       return true;
     });

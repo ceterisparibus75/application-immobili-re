@@ -14,6 +14,8 @@ import {
 import { isSocietyStoragePath, storageViewUrl } from "@/lib/society-storage-path";
 import { aiReadingResetData } from "@/lib/document-ai-retry";
 import { DOCUMENT_AI_READING_FAILED, runDocumentAiReading } from "@/lib/document-ai-reading";
+import { scheduleDocumentAiReading } from "@/lib/document-ai-trigger";
+import { isAiSupportedDocumentMimeType } from "@/lib/document-upload-security";
 
 const updateDocumentSchema = z.object({
   category: z.string().min(1, "Catégorie requise"),
@@ -187,9 +189,11 @@ export async function createDocumentVersion(
         lotId: parent.lotId,
         leaseId: parent.leaseId,
         tenantId: parent.tenantId,
-        aiStatus: input.mimeType === "application/pdf" ? "pending" : null,
+        aiStatus: isAiSupportedDocumentMimeType(input.mimeType) ? "pending" : null,
       },
     });
+    // Analyse automatique de chaque nouvelle version (décision du 16/12/2026).
+    if (version.aiStatus === "pending") scheduleDocumentAiReading(version.id, "createDocumentVersion.analyze");
 
     await createAuditLog({
       societyId,
