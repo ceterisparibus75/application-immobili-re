@@ -330,6 +330,7 @@ export default function DepannagePage() {
               <li>Cet abonnement couvre <strong>ses propres sociétés</strong>, et elles seules : 1 avec Starter, 3 avec Pro, sans limite avec Enterprise. La société qui porte l&apos;abonnement passe en premier, puis les autres de la plus ancienne à la plus récente.</li>
               <li>Une société appartenant à un autre propriétaire n&apos;est jamais couverte : elle a besoin de son propre abonnement.</li>
               <li>Pour couvrir plus de sociétés, changez de formule depuis la société qui porte l&apos;abonnement. Il est impossible d&apos;ouvrir un second abonnement pour le même propriétaire.</li>
+              <li>Vous pouvez souscrire une formule qui ne couvre pas toutes vos sociétés : avant le paiement, l&apos;écran indique celles qui resteront en lecture seule.</li>
               <li>Une société non couverte reste consultable en <strong>lecture seule</strong> : ses données sont conservées.</li>
             </ul>
           </div>
@@ -341,6 +342,7 @@ export default function DepannagePage() {
               <li>Si votre formule est complète, la création est refusée : passez à la formule supérieure depuis <strong>Compte &gt; Abonnement</strong>.</li>
               <li>Sans abonnement payant, vous pouvez créer une seule société, avec son essai gratuit de 14 jours.</li>
               <li>La société de démonstration ne compte pas.</li>
+              <li>Une société exemptée de facturation (groupe mandataire) est gratuite et ne compte pas, mais elle n&apos;ouvre aucun droit de création supplémentaire : vos autres sociétés suivent les mêmes règles que tout le monde.</li>
             </ul>
           </div>
 

@@ -152,6 +152,20 @@ export function computeOwnerCoverage(societies: CoverageSociety[], override?: Co
   };
 }
 
+/**
+ * Simulation d'une NOUVELLE souscription de `planId` sur `societyId` (sans contrat en
+ * cours) : la fiche de la société est remplacée par un abonnement en cours.
+ */
+export function computeCoverageWithNewSubscription(societies: CoverageSociety[], societyId: string, planId: PlanId): OwnerCoverage {
+  return computeOwnerCoverage(
+    societies.map((s) =>
+      s.id === societyId
+        ? { ...s, subscription: { planId, status: "ACTIVE", stripeSubscriptionId: "simulation", trialEnd: null } }
+        : s
+    )
+  );
+}
+
 /** Sociétés couvertes avant et plus après (simulation de rétrogradation ou de résiliation). */
 export function societiesLosingCoverage(before: OwnerCoverage, after: OwnerCoverage): SocietyCoverageLine[] {
   return before.societies.filter((s) => s.covered && !after.coveredIds.has(s.societyId));
@@ -180,27 +194,27 @@ export interface OwnerScope {
   ownerId: string | null;
   /** Sociétés prises en compte (hors démonstration, hors sociétés exemptées). */
   societies: CoverageSociety[];
-  /** Le propriétaire possède une société exemptée (groupe mandataire). */
-  hasExemptSociety: boolean;
+  /** Sociétés exemptées (groupe mandataire) du propriétaire : gratuites, hors quota. */
+  exemptSocietyCount: number;
   coverage: OwnerCoverage;
 }
 
 async function buildScope(ownerId: string | null, rows: SocietyRow[] | null | undefined): Promise<OwnerScope> {
   const superAdminCache = new Map<string, boolean>();
   const societies: CoverageSociety[] = [];
-  let hasExemptSociety = false;
+  let exemptSocietyCount = 0;
   for (const row of rows ?? []) {
     if (isMandataireSiret(row.proprietaire?.siret)) {
       const userId = row.proprietaire?.userId ?? "";
       if (!superAdminCache.has(userId)) superAdminCache.set(userId, await isUserSuperAdmin(userId || null));
       if (superAdminCache.get(userId)) {
-        hasExemptSociety = true;
+        exemptSocietyCount++;
         continue;
       }
     }
     societies.push({ id: row.id, name: row.name, createdAt: row.createdAt, subscription: row.subscription ?? null });
   }
-  return { ownerId, societies, hasExemptSociety, coverage: computeOwnerCoverage(societies) };
+  return { ownerId, societies, exemptSocietyCount, coverage: computeOwnerCoverage(societies) };
 }
 
 /** Périmètre de couverture d'une société : les sociétés de son propriétaire. null pour une démo ou une société inconnue. */

@@ -15,14 +15,21 @@ vi.mock("@/lib/stripe", () => ({
   },
   planIdFromPriceId: vi.fn(() => null),
 }));
+vi.mock("@/lib/proprietaire-access", () => ({
+  isMandataireSiret: vi.fn((siret: string | null | undefined) => siret === "MANDATAIRE"),
+  isUserSuperAdmin: vi.fn(async () => true),
+  normalizeSiret: vi.fn((siret: string | null | undefined) => siret ?? null),
+}));
 // Le vrai module (le setup global le simule).
 vi.mock("@/lib/plan-limits", async (importOriginal) => await importOriginal());
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { computeOwnerCoverage, type CoverageSociety } from "./subscription-coverage";
+import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
   checkSocietyLimit,
   checkSubscriptionActive,
+  computeNewSubscriptionImpact,
   computePlanChangeImpact,
   getEffectivePlan,
   getLotQuota,
@@ -110,7 +117,7 @@ describe("computeOwnerCoverage — simulation", () => {
 
 // ─── Décisions réelles sur une base simulée ────────────────────────────────
 
-type FakeSociety = { id: string; name: string; ownerId: string | null; createdAt: Date; isDemo?: boolean };
+type FakeSociety = { id: string; name: string; ownerId: string | null; createdAt: Date; isDemo?: boolean; siret?: string };
 type FakeSub = { id: string; societyId: string; planId: string; status: string; stripeSubscriptionId: string | null; trialEnd: Date | null; stripePriceId: string | null; currentPeriodEnd: Date | null; cancelAt: Date | null; trialUsed: boolean };
 
 let societies: FakeSociety[] = [];
@@ -139,7 +146,13 @@ beforeEach(() => {
       .filter((s) => (args.where.ownerId !== undefined ? s.ownerId === args.where.ownerId : s.id === args.where.id))
       .filter((s) => !(args.where.isDemo === false && s.isDemo))
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((s) => ({ id: s.id, name: s.name, createdAt: s.createdAt, proprietaire: null, subscription: subs.find((x) => x.societyId === s.id) ?? null }))) as never);
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        createdAt: s.createdAt,
+        proprietaire: s.siret ? { siret: s.siret, userId: s.ownerId } : null,
+        subscription: subs.find((x) => x.societyId === s.id) ?? null,
+      }))) as never);
   prismaMock.subscription.findUnique.mockImplementation((async (args: { where: { societyId: string } }) =>
     subs.find((x) => x.societyId === args.where.societyId) ?? null) as never);
   prismaMock.subscription.updateMany.mockImplementation((async (args: { where: { id: string }; data: Partial<FakeSub> }) => {
@@ -303,5 +316,51 @@ describe("rétrogradation et résiliation (computePlanChangeImpact)", () => {
   it("résiliation : liste les sociétés qui passeront en lecture seule, sans bloquer", async () => {
     const impact = await computePlanChangeImpact("A", null, "u1");
     expect(impact).toEqual({ blocked: false, messages: [], readOnlySocieties: ["SCI A", "SCI B"], otherReadOnlyCount: 1 });
+  });
+});
+
+describe("propriétaire mandataire : quota normal (décision du 16/12/2026)", () => {
+  beforeEach(() => {
+    vi.mocked(isMandataireSiret).mockClear();
+    vi.mocked(isUserSuperAdmin).mockClear();
+  });
+
+  it("la société exemptée est gratuite et ne compte pas ; sans abonnement, une seule autre société, à l'essai", async () => {
+    societies = [{ id: "MTG", name: "MTG Holding", ownerId: "u1", createdAt: day(1), siret: "MANDATAIRE" }];
+    // Aucune autre société : création d'une société à l'essai, plafond recompté = 1 + la société exemptée.
+    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: false, maxOwnedSocieties: 2 });
+    societies.push({ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(2) });
+    subs = [sub("A", "STARTER", "TRIALING", { trialEnd: new Date(Date.now() + 86_400_000) })];
+    const refused = await checkSocietyLimit("u1");
+    expect(refused.allowed).toBe(false);
+    expect(refused.message).toContain("une seule société");
+  });
+
+  it("avec un abonnement Pro : les autres sociétés suivent le quota de 3, la société exemptée en plus", async () => {
+    societies = [
+      { id: "MTG", name: "MTG Holding", ownerId: "u1", createdAt: day(1), siret: "MANDATAIRE" },
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(2) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(3) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 4 });
+    societies.push({ id: "C", name: "SCI C", ownerId: "u1", createdAt: day(4) });
+    expect((await checkSocietyLimit("u1")).allowed).toBe(false);
+  });
+});
+
+describe("nouvelle souscription d'une formule trop petite : autorisée, sociétés non couvertes annoncées (décision du 16/12/2026)", () => {
+  it("Starter souscrit depuis A avec 3 sociétés : non bloquant, B et C resteront en lecture seule", async () => {
+    societies = ["A", "B", "C"].map((id, i) => ({ id, name: `SCI ${id}`, ownerId: "u1", createdAt: day(i + 1) }));
+    subs = [sub("A", "STARTER", "CANCELED"), sub("B", "STARTER", "CANCELED"), sub("C", "STARTER", "CANCELED")];
+    memberships = [{ userId: "u1", societyId: "A" }, { userId: "u1", societyId: "B" }];
+    const impact = await computeNewSubscriptionImpact("A", "STARTER", "u1");
+    expect(impact).toEqual({ blocked: false, messages: [], readOnlySocieties: ["SCI B"], otherReadOnlyCount: 1 });
+  });
+
+  it("formule suffisante : aucune société en lecture seule", async () => {
+    societies = ["A", "B"].map((id, i) => ({ id, name: `SCI ${id}`, ownerId: "u1", createdAt: day(i + 1) }));
+    subs = [sub("A", "STARTER", "CANCELED")];
+    expect((await computeNewSubscriptionImpact("B", "PRO", "u1")).readOnlySocieties).toEqual([]);
   });
 });

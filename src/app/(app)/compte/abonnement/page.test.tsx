@@ -195,3 +195,41 @@ describe("divers", () => {
     expect(actions.forceSyncSubscription).not.toHaveBeenCalled();
   });
 });
+
+describe("nouvelle souscription d'une formule trop petite (décision du 16/12/2026)", () => {
+  it("avant le paiement, les sociétés qui resteront en lecture seule sont annoncées ; refus = aucun paiement", async () => {
+    actions.getSubscription.mockResolvedValue({ success: true, data: subscriptionData({ status: "CANCELED", trialEnd: null }) });
+    actions.previewPlanChange.mockResolvedValue({
+      success: true,
+      data: { blocked: false, messages: [], readOnlySocieties: ["SCI B"], otherReadOnlyCount: 1 },
+    });
+    confirmMock.mockResolvedValue(false);
+    render(<AbonnementPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Souscrire au plan Starter/ }));
+    await waitFor(() => expect(confirmMock).toHaveBeenCalled());
+    expect(actions.previewPlanChange).toHaveBeenCalledWith("society-1", "STARTER");
+    render(<>{confirmMock.mock.calls[0][0].description}</>);
+    expect(screen.getByText(/« SCI B »/)).toBeInTheDocument();
+    expect(screen.getByText(/1 autre société de votre compte dont vous n'êtes pas membre/)).toBeInTheDocument();
+    expect(actions.changeSubscriptionPlan).not.toHaveBeenCalled();
+  });
+
+  it("souscription confirmée malgré tout : le paiement s'ouvre (formule trop petite autorisée)", async () => {
+    actions.getSubscription.mockResolvedValue({ success: true, data: subscriptionData({ status: "CANCELED", trialEnd: null }) });
+    actions.previewPlanChange.mockResolvedValue({ success: true, data: { blocked: false, messages: [], readOnlySocieties: ["SCI B"], otherReadOnlyCount: 0 } });
+    actions.changeSubscriptionPlan.mockResolvedValue({ success: false, error: "test" });
+    render(<AbonnementPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Souscrire au plan Starter/ }));
+    await waitFor(() => expect(actions.changeSubscriptionPlan).toHaveBeenCalledWith("society-1", "STARTER", "monthly"));
+  });
+
+  it("toutes les sociétés couvertes : aucune demande de confirmation", async () => {
+    actions.getSubscription.mockResolvedValue({ success: true, data: subscriptionData() });
+    actions.previewPlanChange.mockResolvedValue({ success: true, data: { blocked: false, messages: [], readOnlySocieties: [], otherReadOnlyCount: 0 } });
+    actions.changeSubscriptionPlan.mockResolvedValue({ success: false, error: "test" });
+    render(<AbonnementPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Souscrire au plan Pro/ }));
+    await waitFor(() => expect(actions.changeSubscriptionPlan).toHaveBeenCalled());
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+});
