@@ -7,6 +7,7 @@ import {
   readWorkflowRunProgress,
   REPLAYABLE_STEP_TYPES,
   stepLabel,
+  stopReasonFrom,
   TO_VERIFY_PREFIX,
   type StepResult,
   type WorkflowRunProgress,
@@ -119,11 +120,14 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
 
       if (!progress) {
         const error = `${TO_VERIFY_PREFIX} : exécution interrompue (commencée le ${interruptedAt}) sans progression enregistrée ; ses effets éventuels ne sont pas rejoués.`;
-        await prisma.workflowRun.update({
-          where: { id: run.id, status: "RUNNING", startedAt: now },
-          data: { status: "FAILED", completedAt: now, error },
-        });
-        await prisma.workflow.update({ where: { id: run.workflowId }, data: { lastRunAt: now, runCount: { increment: 1 } } });
+        // A316 : clôture et compteurs enregistrés ensemble.
+        await prisma.$transaction([
+          prisma.workflowRun.update({
+            where: { id: run.id, status: "RUNNING", startedAt: now },
+            data: { status: "FAILED", completedAt: now, error },
+          }),
+          prisma.workflow.update({ where: { id: run.workflowId }, data: { lastRunAt: now, runCount: { increment: 1 } } }),
+        ]);
         summary.toVerify++;
         reportError("workflow-run-recovery.to-verify", new Error(error), { runId: run.id, workflowId: run.workflowId });
         continue;
@@ -154,7 +158,13 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
 
       const base: WorkflowRunProgress = { ...progress, results };
       const hasUncertain = results.some((r) => r.status === "uncertain");
-      const remaining = progress.plan.some((step) => !results.some((r) => r.stepId === step.id && r.status !== "running"));
+      // Après un arrêt (échec, condition fausse), les étapes suivantes seront seulement notées
+      // « ignorées », sans effet : il ne reste rien à exécuter. Cas d'une clôture non
+      // enregistrée (A316) : étapes terminées, la reprise clôture sans rien refaire, même
+      // workflow désactivé ou nombre de passages atteint.
+      const remaining =
+        !stopReasonFrom(results) &&
+        progress.plan.some((step) => !results.some((r) => r.stepId === step.id && r.status !== "running"));
 
       let closing: { results: StepResult[]; error?: string } | null = null;
       if (hasUncertain) {
