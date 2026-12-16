@@ -45,6 +45,7 @@ import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
+import { IS_FURNISHED_MISSING_WARNING, leaseAsksFurnished } from "@/lib/lease-furnished";
 import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { getLeaseExitSummary } from "@/actions/lease-exit";
@@ -222,6 +223,14 @@ export default async function BailDetailPage({
       {term.detail && (
         <div className="rounded-md border border-info-border bg-info-soft p-3 text-sm text-info">
           {term.detail}
+        </div>
+      )}
+
+      {/* Colocation / sous-location sans « Logement meublé » (décision du 16/12/2026). */}
+      {leaseAsksFurnished(lease.leaseType) && lease.isFurnished === null && term.regime !== "RECONDUCTION" && (
+        <div role="alert" className="rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+          {IS_FURNISHED_MISSING_WARNING}{" "}
+          <Link href={`/baux/${lease.id}/modifier`} className="underline">Modifier le bail</Link>
         </div>
       )}
 

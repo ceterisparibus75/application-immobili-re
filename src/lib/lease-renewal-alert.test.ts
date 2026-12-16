@@ -4,7 +4,7 @@ import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "./lease-renewal-a
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 function lease(leaseType: string, endDate: string, extra: Record<string, unknown> = {}) {
-  return { leaseType, status: "EN_COURS", startDate: d("2020-01-01"), endDate: d(endDate), durationMonths: 36, exitDate: null, naturalPersonLessor: true, ...extra };
+  return { leaseType, status: "EN_COURS", startDate: d("2020-01-01"), endDate: d(endDate), durationMonths: 36, exitDate: null, naturalPersonLessor: true, isFurnished: null, ...extra };
 }
 
 describe("getLeaseRenewalAlert", () => {

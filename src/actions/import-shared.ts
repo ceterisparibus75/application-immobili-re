@@ -70,6 +70,8 @@ export type ImportLeaseInput = {
   baseIndexQuarter?: string | null;
   fixedAnnualIndexationRate?: number | null;
   fixedRateMode?: "PAR_REVISION" | "PAR_AN";
+  /** Colocation, sous-location : logement meublé ; absent = inconnu (décision du 16/12/2026). */
+  isFurnished?: boolean | null;
   /** Régime d'indexation explicite (null = déduit du type de bail) */
   indexationRegime?: IndexationRegime | null;
   tenantIsSme?: boolean;

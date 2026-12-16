@@ -163,6 +163,7 @@ export async function validateRevision(
       renewalDates: renewalDatesOf(revision.lease.amendments),
       postalCode: revision.lease.lot?.building?.postalCode ?? null,
       naturalPersonLessor: revision.lease.society?.naturalPersonLessor ?? null,
+      isFurnished: revision.lease.isFurnished ?? null,
     };
     if (revision.newRentHT - revision.previousRentHT > 0.005 && isDpeFreezeApplicable(freezeInput, effectiveDate)) {
       return { success: false, error: DPE_FREEZE_REFUSAL_MESSAGE };

@@ -26,12 +26,14 @@ import {
 } from "@/lib/action-society";
 import { formatTenantName } from "@/actions/lease-shared";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
+import { normalizeIsFurnished } from "@/lib/lease-furnished";
 import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { legalEventResolutionFields } from "@/lib/legal-event-status";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
 const TRACKED_LEASE_FIELDS = [
+  "isFurnished",
   "baseRentHT",
   "currentRentHT",
   "indexType",
@@ -147,6 +149,7 @@ export async function createLease(
         revisionCustomDay: data.revisionCustomDay ?? null,
         fixedAnnualIndexationRate: data.fixedAnnualIndexationRate ?? null,
         fixedRateMode: data.fixedRateMode ?? "PAR_REVISION",
+        isFurnished: data.isFurnished ?? null,
         billingAnchorMonth: data.billingAnchorMonth ?? null,
         billingAnchorDay: data.billingAnchorDay ?? null,
         rentFreeMonths: data.rentFreeMonths,
@@ -193,6 +196,7 @@ const LEGAL_LEASE_FIELDS = [
   "paymentFrequency",
   "billingTerm",
   "vatApplicable",
+  "isFurnished",
 ] as const;
 
 export async function updateLease(
@@ -255,6 +259,7 @@ export async function updateLease(
         paymentFrequency: existing.paymentFrequency,
         billingTerm: existing.billingTerm,
         vatApplicable: existing.vatApplicable,
+        isFurnished: existing.isFurnished,
         ...landlord,
       });
       const after = getLeaseLegalIssues({
@@ -265,6 +270,7 @@ export async function updateLease(
         paymentFrequency: data.paymentFrequency ?? existing.paymentFrequency,
         billingTerm: data.billingTerm ?? existing.billingTerm,
         vatApplicable: data.vatApplicable ?? existing.vatApplicable,
+        isFurnished: data.isFurnished !== undefined ? data.isFurnished : existing.isFurnished,
         ...landlord,
       });
       // Comparaison par code : un montant modifié ne rend pas « nouvelle » une anomalie ancienne.
@@ -277,6 +283,13 @@ export async function updateLease(
     }
 
     const updateData: Record<string, unknown> = { ...data };
+    // « Logement meublé » : seulement pour une colocation ou une sous-location (null sinon).
+    if (data.isFurnished !== undefined || data.leaseType !== undefined) {
+      updateData.isFurnished = normalizeIsFurnished(
+        data.leaseType ?? existing.leaseType,
+        data.isFurnished !== undefined ? data.isFurnished : existing.isFurnished,
+      );
+    }
     if (entryDate !== undefined) updateData.entryDate = entryDate ? new Date(entryDate) : null;
     if (exitDate !== undefined) updateData.exitDate = exitDate ? new Date(exitDate) : null;
     if (startDate !== undefined && startDate) updateData.startDate = new Date(startDate);

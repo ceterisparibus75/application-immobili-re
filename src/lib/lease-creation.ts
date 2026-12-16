@@ -41,6 +41,7 @@ import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availabi
 import { createAuditLog } from "@/lib/audit";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { allocateLeaseNumber } from "@/lib/lease-numbering";
+import { normalizeIsFurnished } from "@/lib/lease-furnished";
 import type {
   BuildingType,
   LotType,
@@ -141,6 +142,8 @@ export type LeaseTermsInput = {
   fixedAnnualIndexationRate?: number | null;
   /** Mode d'application du taux fixe (A194) : par révision (défaut) ou par année écoulée. */
   fixedRateMode?: "PAR_REVISION" | "PAR_AN" | null;
+  /** Colocation, sous-location : logement meublé ; null = inconnu (décision du 16/12/2026). */
+  isFurnished?: boolean | null;
   billingAnchorMonth?: number | null;
   billingAnchorDay?: number | null;
   rentFreeMonths?: number | null;
@@ -239,6 +242,7 @@ export async function prepareLeaseCreation(
     vatApplicable: terms.vatApplicable,
     landlordLegalForm: society?.legalForm ?? null,
     landlordNaturalPerson: society?.naturalPersonLessor ?? null,
+    isFurnished: terms.isFurnished ?? null,
   });
   if (legal.errors.length > 0) throw new LeaseCreationError(legal.errors.join(" "));
 
@@ -459,6 +463,7 @@ export async function createLeaseInTransaction(
       revisionCustomDay: terms.revisionCustomDay ?? null,
       fixedAnnualIndexationRate: terms.fixedAnnualIndexationRate ?? null,
       fixedRateMode: terms.fixedRateMode ?? "PAR_REVISION",
+      isFurnished: normalizeIsFurnished(terms.leaseType, terms.isFurnished),
       billingAnchorMonth: terms.billingAnchorMonth ?? null,
       billingAnchorDay: terms.billingAnchorDay ?? null,
       rentFreeMonths: terms.rentFreeMonths ?? 0,

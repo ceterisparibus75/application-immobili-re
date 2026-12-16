@@ -45,6 +45,7 @@ const LEASE_SELECT = {
   endDate: true,
   durationMonths: true,
   exitDate: true,
+  isFurnished: true,
   currentRentHT: true,
   destination: true,
   tenant: { select: TENANT_SELECT },
@@ -123,6 +124,7 @@ type LeaseForLetter = {
   endDate: Date | null;
   durationMonths?: number | null;
   exitDate?: Date | null;
+  isFurnished?: boolean | null;
   currentRentHT: number;
   destination: string | null;
   lot: { building: { addressLine1: string | null; city: string | null; postalCode: string | null } };
@@ -143,6 +145,7 @@ function fillFromLease(data: AutoFillData, lease: LeaseForLetter) {
     durationMonths: lease.durationMonths ?? null,
     exitDate: lease.exitDate ?? null,
     naturalPersonLessor: naturalPersonLessorOf(lease),
+    isFurnished: lease.isFurnished ?? null,
   });
   const termEnd = term.currentTermEnd ?? lease.endDate;
   data.leaseEnd = termEnd ? formatDate(termEnd) : "";

@@ -7,6 +7,10 @@
 -- d'échéance, récapitulatif, révisions, gel DPE, création des baux) et
 -- échouerait sans elle.
 --
+-- Colonne "Lease"."isFurnished" (même décision) : colocation et sous-location,
+-- logement meublé (true) ou vide (false) ; NULL = inconnu, valeur de tous les
+-- baux existants (aucune devinette) — requête 4 ci-dessous.
+--
 -- Colonne : bailleur personne physique ou défini à l'article 13 de la loi
 -- n° 89-462 du 6 juillet 1989 (art. 10 : reconduction et durée minimale d'un
 -- bail vide de 3 ans, sinon 6 ans). Valeur initiale déduite de la forme
@@ -34,13 +38,34 @@ BEGIN
 END
 $$;
 
+-- Colocation et sous-location : case « Logement meublé » du bail (décision du
+-- 16/12/2026). NULL = inconnu (tous les baux existants) : règle la plus prudente
+-- et avertissement jusqu'à ce que la case soit complétée. Aucune valeur posée.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_attribute
+    WHERE attrelid = to_regclass('public."Lease"')
+      AND attname = 'isFurnished'
+      AND NOT attisdropped
+  ) THEN
+    EXECUTE 'ALTER TABLE "Lease" ADD COLUMN "isFurnished" BOOLEAN';
+  END IF;
+END
+$$;
+
 RESET lock_timeout;
 
 -- Vérifications (lecture seule).
--- 1. La colonne attendue : boolean, NOT NULL, défaut false.
-SELECT column_name, data_type, is_nullable, column_default
+-- 1. Les colonnes attendues : "Society"."naturalPersonLessor" boolean NOT NULL,
+--    défaut false ; "Lease"."isFurnished" boolean, NULL autorisé, sans défaut.
+SELECT table_name, column_name, data_type, is_nullable, column_default
 FROM information_schema.columns
-WHERE table_schema = 'public' AND table_name = 'Society' AND column_name = 'naturalPersonLessor';
+WHERE table_schema = 'public'
+  AND ((table_name = 'Society' AND column_name = 'naturalPersonLessor')
+    OR (table_name = 'Lease' AND column_name = 'isFurnished'))
+ORDER BY table_name;
 
 -- 2. Répartition par forme juridique : seules PERSONNE_PHYSIQUE et EI sont
 --    cochées après un premier passage.
@@ -59,7 +84,20 @@ WHERE s."legalForm" = 'SCI'
   AND s."naturalPersonLessor" = false
   AND l."deletedAt" IS NULL
   AND l."status" <> 'RESILIE'
-  AND l."leaseType" IN ('HABITATION', 'ANAH', 'MIXTE', 'GLISSANT')
+  AND (l."leaseType" IN ('HABITATION', 'ANAH', 'MIXTE', 'GLISSANT')
+    OR (l."leaseType" IN ('COLOCATION', 'SOUS_LOCATION') AND l."isFurnished" = false))
   AND l."durationMonths" < 72
 GROUP BY s.id, s.name
 ORDER BY s.name;
+
+-- 4. Colocations et sous-locations à compléter : case « Logement meublé » non
+--    renseignée (règle la plus prudente appliquée en attendant). À compléter sur
+--    la page de modification de chaque bail.
+SELECT s.name AS societe, l.id AS bail, l."leaseNumber", l."leaseType", l."startDate", l."durationMonths"
+FROM "Lease" l
+JOIN "Society" s ON s.id = l."societyId"
+WHERE l."leaseType" IN ('COLOCATION', 'SOUS_LOCATION')
+  AND l."isFurnished" IS NULL
+  AND l."deletedAt" IS NULL
+  AND l."status" <> 'RESILIE'
+ORDER BY s.name, l."startDate";

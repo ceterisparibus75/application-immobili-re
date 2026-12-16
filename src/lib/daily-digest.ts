@@ -46,6 +46,8 @@ type LeaseTermRow = {
   exitDate: Date | null;
   /** Bailleur personne physique ou défini à l'article 13 (durée de reconduction, art. 10). */
   naturalPersonLessor: boolean;
+  /** Colocation, sous-location : logement meublé ; null = inconnu. */
+  isFurnished: boolean | null;
 };
 
 /**
@@ -200,6 +202,7 @@ async function buildSocietyBlock(
       where: { societyId, status: "EN_COURS", deletedAt: null },
       select: {
         leaseType: true, status: true, startDate: true, endDate: true, durationMonths: true, exitDate: true,
+        isFurnished: true,
         society: { select: { naturalPersonLessor: true } },
       },
     }),

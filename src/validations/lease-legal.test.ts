@@ -40,7 +40,10 @@ describe("getLeaseLegalIssues — dépôt de garantie", () => {
   })
   it("colocation : avertit au-delà d'un mois, refuse au-delà de deux", () => {
     const coloc = { ...base, leaseType: "COLOCATION" as const, durationMonths: 36 }
-    expect(getLeaseLegalIssues({ ...coloc, depositAmount: 1200 }).warnings).toHaveLength(1)
+    // Case « Logement meublé » non renseignée : avertissement du dépôt + invitation à compléter (16/12/2026).
+    const warnings = getLeaseLegalIssues({ ...coloc, depositAmount: 1200 }).warnings
+    expect(warnings).toHaveLength(2)
+    expect(warnings[1]).toContain("Logement meublé")
     expect(getLeaseLegalIssues({ ...coloc, depositAmount: 2000 }).errors).toHaveLength(1)
   })
   it("pas de plafond légal pour un bail commercial", () => {

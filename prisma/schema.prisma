@@ -1207,6 +1207,11 @@ model Lease {
 
   // Type et durée
   leaseType      LeaseType
+  // Colocation, sous-location : logement meublé (true) ou vide (false) ; null =
+  // inconnu (baux antérieurs, imports) — décision du 16/12/2026. Règle de
+  // reconduction, durée minimale et gel DPE (src/lib/lease-furnished.ts).
+  // Migration 20261216340000_bailleur_personne_physique.
+  isFurnished    Boolean?
   destination    LeaseDestination? // Destination / usage des locaux
   status         LeaseStatus       @default(EN_COURS)
   startDate      DateTime
