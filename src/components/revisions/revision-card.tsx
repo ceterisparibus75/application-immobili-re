@@ -130,6 +130,7 @@ export function RevisionCard({
             isStale: revision.isStale,
             notifiedAt: revision.notifiedAt,
             notificationFileUrl: revision.notificationFileUrl,
+            notificationRecordPending: revision.notificationRecordPending,
             regime: revision.regime,
           }}
         />

@@ -43,10 +43,18 @@ import {
 } from "@/lib/rent-revision-loader";
 import {
   buildRevisionLetterDataWithLogo,
+  fileRevisionLetterDocument,
   loadRevisionLetterRecord,
-  removeRevisionLetter,
-  storeRevisionLetter,
+  removeRevisionLetterFile,
+  revisionLetterStoragePrefix,
+  uploadRevisionLetter,
+  type RevisionLetterRecord,
 } from "@/lib/revision-letter-server";
+import {
+  RECORD_CANDIDATE_STATUSES,
+  computeRevisionRecordGap,
+  type RevisionProofForRecord,
+} from "@/lib/revision-notification-record";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
@@ -612,242 +620,419 @@ export async function markRevisionNotified(
   }
 }
 
+/** Envoi accepté mais non entièrement enregistré : identifiants rendus au navigateur pour la reprise. */
+export type AcceptedRevisionSend = {
+  proofId: string | null;
+  providerMessageId: string | null;
+  sentAt: string;
+  storagePath: string | null;
+};
+
+type SendRevisionNotificationData = {
+  sent: true;
+  letterStored: boolean;
+  recordPending?: boolean;
+  warning?: string;
+  accepted?: AcceptedRevisionSend;
+};
+
+/** Espace de noms du verrou consultatif « un envoi à la fois par révision » (A538, relecture R13). */
+const REVISION_SEND_LOCK_NAMESPACE = 74535;
+
+const SEND_IN_PROGRESS_MESSAGE =
+  "Un envoi de cette notification est déjà en cours : attendez son résultat avant tout nouvel envoi.";
+
 /**
  * Notifie le locataire d'une révision de loyer par email avec le courrier
  * PDF joint (M8). Possible dès la proposition.
+ * - Un envoi à la fois (relecture R13) : verrou consultatif par révision
+ *   (`pg_try_advisory_xact_lock`), tenu pendant l'envoi ; un second clic simultané est
+ *   refusé sans rien envoyer.
  * - Valeur de demande (A535) : en habitation et dans les régimes sans forme imposée,
  *   le premier envoi fixe `notifiedAt` et la preuve d'envoi (`notificationProofId`) ;
  *   en révision triennale le courriel est informatif (`isEmailNotificationADemand`) :
- *   il ne fixe jamais la date de demande, saisie par « Marquer notifiée ».
+ *   il ne fixe jamais la date de demande, saisie par « Marquer notifiée ». Écriture
+ *   conditionnelle (`notifiedAt` encore vide) : une date saisie entre-temps n'est jamais écrasée.
  * - Cohérence (A536) : un premier envoi qui vaudrait demande APRÈS la date d'effet d'une
  *   révision validée est refusé avant tout envoi (`notificationAfterEffectError`).
- * - Archive propre à l'envoi (A537) : le courrier est déposé AVANT l'envoi sous un chemin
- *   unique, sans remplacement, et ce chemin est inscrit sur la preuve dès sa création ;
- *   un envoi refusé par la messagerie retire son dépôt. `notificationFileUrl` pointe sur
- *   le dernier courrier envoyé ; chaque preuve garde le sien.
+ * - Archive propre à l'envoi (A537) : PDF déposé AVANT l'envoi sous un chemin unique, sans
+ *   remplacement, inscrit sur la preuve dès sa création ; document GED créé seulement après
+ *   l'acceptation. Refus de la messagerie : PDF retiré et preuve détachée. Issue inconnue
+ *   (délai dépassé) : PDF conservé, preuve laissée « en cours d'envoi », envoi signalé incertain.
  * - Envoi accepté = envoyé (A538) : aucune étape postérieure ne transforme le résultat en
- *   échec. Si l'enregistrement sur la révision échoue, la réponse le signale
- *   (`recordPending`) et `resumeRevisionNotificationRecord` le reprend depuis les preuves,
- *   sans renvoyer de courriel.
+ *   échec. Un enregistrement incomplet est signalé (`recordPending`) et repris par
+ *   `resumeRevisionNotificationRecord`, sans renvoyer de courriel.
  */
 export async function sendRevisionNotification(
   societyId: string,
   revisionId: string
-): Promise<ActionResult<{ sent: true; letterStored: boolean; recordPending?: boolean; warning?: string }>> {
+): Promise<ActionResult<SendRevisionNotificationData>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-
-    const revision = await loadRevisionLetterRecord(societyId, revisionId);
-    if (!revision) return { success: false, error: "Révision introuvable" };
-    if (revision.status === "REJETEE" || revision.status === "RENONCEE") {
-      return { success: false, error: "Cette révision a été abandonnée : aucune notification à envoyer" };
-    }
-
-    const tenant = revision.lease.tenant;
-    const to = tenant.billingEmail || tenant.email;
-    if (!to) return { success: false, error: "Aucune adresse email pour ce locataire" };
-
-    const now = new Date();
-    const regime = resolveIndexationRegime(revision.lease);
-    const emailIsDemand = isEmailNotificationADemand(regime);
-    const setsDemand = emailIsDemand && !revision.notifiedAt;
-    if (setsDemand) {
-      const afterEffect = notificationAfterEffectError({
-        regime,
-        status: revision.status,
-        effectiveDate: revision.effectiveDate,
-        notifiedAt: now,
-      });
-      if (afterEffect) return { success: false, error: afterEffect };
-    }
-
-    const letter = await buildRevisionLetterDataWithLogo(revision, now);
-    const { renderRevisionLetterPdf, revisionLetterFileName } = await import("@/lib/revision-letter-pdf");
-    const pdfBuffer = await renderRevisionLetterPdf(letter);
-    const fileName = revisionLetterFileName(letter);
-    const society = revision.lease.society;
-
-    const emailQuotaError = await consumeEmailQuota(societyId);
-    if (emailQuotaError) return { success: false, error: emailQuotaError };
-
-    // A537 : archive propre à cet envoi, déposée avant l'envoi (non bloquant si absente).
-    const stored = await storeRevisionLetter({
-      societyId,
-      leaseId: revision.lease.id,
-      tenantId: revision.lease.tenantId,
-      fileName,
-      buffer: pdfBuffer,
-      description: `Courrier de révision de loyer (effet au ${letter.effectiveDate.toLocaleDateString("fr-FR")}) envoyé par email le ${now.toLocaleDateString("fr-FR")}`,
-    });
-    const storagePath = stored?.storagePath ?? null;
-
-    const { sendRevisionNotificationEmail } = await import("@/lib/email");
-    let result: Awaited<ReturnType<typeof sendRevisionNotificationEmail>>;
+    const holder: { job?: Promise<ActionResult<SendRevisionNotificationData>> } = {};
     try {
-      result = await sendRevisionNotificationEmail({
-        to,
-        tenantName: letter.tenant.name,
-        societyName: society?.name ?? "Bailleur",
-        lotLabel: letter.propertyLabel,
-        effectiveDate: letter.effectiveDate.toLocaleDateString("fr-FR"),
-        effectiveDateValue: letter.effectiveDate,
-        previousRentHT: revision.previousRentHT,
-        newRentHT: revision.newRentHT,
-        indexType: revision.indexType,
-        regime: letter.regime,
-        lastFixationRentHT: letter.lastFixationRentHT,
-        formula: revision.formula ?? `${revision.previousRentHT.toFixed(2)} → ${revision.newRentHT.toFixed(2)} HT`,
-        contactEmail: society?.email ?? undefined,
-        pdfAttachment: storagePath
-          ? { filename: fileName, content: pdfBuffer, storagePath }
-          : { filename: fileName, content: pdfBuffer },
-        now,
-        proofContext: {
-          societyId,
-          sentById: context.userId,
-          entityType: "RentRevision",
-          entityId: revision.id,
-          tenantId: revision.lease.tenantId,
-          leaseId: revision.lease.id,
-          recipientName: letter.tenant.name,
-          evidence: {
-            type: "REVISION_NOTIFICATION",
-            regime: letter.regime,
-            effectiveDate: letter.effectiveDate.toISOString(),
-            pdfFileName: fileName,
-            letterStoragePath: storagePath,
-            // A535 : ce courriel vaut-il demande de révision ?
-            isDemand: emailIsDemand,
-          },
+      await prisma.$transaction(
+        async (tx) => {
+          const rows = await tx.$queryRaw<{ locked: boolean }[]>`
+            SELECT pg_try_advisory_xact_lock(${REVISION_SEND_LOCK_NAMESPACE}::int, hashtext(${revisionId})) AS locked`;
+          if (rows?.[0]?.locked === false) throw new RevisionConflictError(SEND_IN_PROGRESS_MESSAGE);
+          holder.job = performRevisionNotification(context.userId, societyId, revisionId);
+          await holder.job;
         },
-      });
+        // Le verrou couvre l'envoi : délai large, l'issue de l'envoi prime toujours (ci-dessous).
+        { maxWait: 10_000, timeout: 300_000 },
+      );
     } catch (error) {
-      result = { success: false, error: error instanceof Error ? error.message : String(error) };
+      // Verrou non obtenu, ou transaction interrompue : si l'envoi a commencé, son issue fait foi.
+      if (!holder.job) throw error;
     }
-
-    if (!result.success) {
-      if (stored) {
-        await removeRevisionLetter(societyId, stored).catch((error) =>
-          console.error("[sendRevisionNotification] Retrait du courrier non envoyé impossible :", error),
-        );
-      }
-      return { success: false, error: `Envoi échoué : ${result.error ?? "erreur inconnue"}` };
-    }
-
-    // ── Envoi accepté : plus aucun échec présenté comme « à renvoyer » (A538). ──
-    const revisionUpdate: Prisma.RentRevisionUpdateInput = {};
-    // Première notification valant demande = date de la demande (les renvois ne la décalent pas).
-    if (setsDemand) {
-      revisionUpdate.notifiedAt = now;
-      revisionUpdate.notificationProofId = result.proofId ?? null;
-    }
-    if (storagePath) revisionUpdate.notificationFileUrl = storagePath;
-    let recordPending = false;
-    if (Object.keys(revisionUpdate).length > 0) {
-      try {
-        await prisma.rentRevision.update({ where: { id: revision.id }, data: revisionUpdate });
-      } catch (error) {
-        console.error("[sendRevisionNotification] Courriel envoyé, enregistrement sur la révision impossible :", error);
-        recordPending = true;
-      }
-    }
-
-    try {
-      await createAuditLog({
-        societyId,
-        userId: context.userId,
-        action: "SEND_EMAIL",
-        entity: "RentRevision",
-        entityId: revision.id,
-        details: {
-          to,
-          type: "REVISION_NOTIFICATION",
-          resendEmailId: result.emailId ?? null,
-          proofId: result.proofId ?? null,
-          status: revision.status,
-          regime: letter.regime,
-          effectiveDate: letter.effectiveDate.toISOString(),
-          letterStoragePath: storagePath,
-          resent: Boolean(revision.notifiedAt),
-          isDemand: emailIsDemand,
-          recordPending,
-        },
-      });
-    } catch (error) {
-      console.error("[sendRevisionNotification] Journal d'audit non écrit :", error);
-    }
-
-    revalidateRevisionPaths(societyId, revision.lease.id);
-    return {
-      success: true,
-      data: {
-        sent: true,
-        letterStored: Boolean(storagePath),
-        ...(recordPending
-          ? {
-              recordPending: true,
-              warning:
-                "Le courriel est bien parti : ne le renvoyez pas. Son enregistrement sur la révision (date de notification, courrier envoyé) n'a pas abouti : utilisez « Reprendre l'enregistrement ».",
-            }
-          : {}),
-      },
-    };
+    if (!holder.job) return { success: false, error: SEND_IN_PROGRESS_MESSAGE };
+    return await holder.job;
   } catch (error) {
     return handleActionError(error, "sendRevisionNotification", "Erreur lors de l'envoi de la notification");
   }
 }
 
+async function performRevisionNotification(
+  userId: string,
+  societyId: string,
+  revisionId: string,
+): Promise<ActionResult<SendRevisionNotificationData>> {
+  const revision = await loadRevisionLetterRecord(societyId, revisionId);
+  if (!revision) return { success: false, error: "Révision introuvable" };
+  if (revision.status === "REJETEE" || revision.status === "RENONCEE") {
+    return { success: false, error: "Cette révision a été abandonnée : aucune notification à envoyer" };
+  }
+
+  const tenant = revision.lease.tenant;
+  const to = tenant.billingEmail || tenant.email;
+  if (!to) return { success: false, error: "Aucune adresse email pour ce locataire" };
+
+  const now = new Date();
+  const regime = resolveIndexationRegime(revision.lease);
+  const emailIsDemand = isEmailNotificationADemand(regime);
+  const setsDemand = emailIsDemand && !revision.notifiedAt;
+  if (setsDemand) {
+    const afterEffect = notificationAfterEffectError({
+      regime,
+      status: revision.status,
+      effectiveDate: revision.effectiveDate,
+      notifiedAt: now,
+    });
+    if (afterEffect) return { success: false, error: afterEffect };
+  }
+
+  const letter = await buildRevisionLetterDataWithLogo(revision, now);
+  const { renderRevisionLetterPdf, revisionLetterFileName } = await import("@/lib/revision-letter-pdf");
+  const pdfBuffer = await renderRevisionLetterPdf(letter);
+  const fileName = revisionLetterFileName(letter);
+  const society = revision.lease.society;
+
+  const emailQuotaError = await consumeEmailQuota(societyId);
+  if (emailQuotaError) return { success: false, error: emailQuotaError };
+
+  // A537 : PDF propre à cet envoi, déposé avant l'envoi (non bloquant si absent).
+  const storagePath = await uploadRevisionLetter({ societyId, fileName, buffer: pdfBuffer });
+
+  const { sendRevisionNotificationEmail } = await import("@/lib/email");
+  let result: Awaited<ReturnType<typeof sendRevisionNotificationEmail>>;
+  try {
+    result = await sendRevisionNotificationEmail({
+      to,
+      tenantName: letter.tenant.name,
+      societyName: society?.name ?? "Bailleur",
+      lotLabel: letter.propertyLabel,
+      effectiveDate: letter.effectiveDate.toLocaleDateString("fr-FR"),
+      effectiveDateValue: letter.effectiveDate,
+      previousRentHT: revision.previousRentHT,
+      newRentHT: revision.newRentHT,
+      indexType: revision.indexType,
+      regime: letter.regime,
+      lastFixationRentHT: letter.lastFixationRentHT,
+      formula: revision.formula ?? `${revision.previousRentHT.toFixed(2)} → ${revision.newRentHT.toFixed(2)} HT`,
+      contactEmail: society?.email ?? undefined,
+      pdfAttachment: storagePath
+        ? { filename: fileName, content: pdfBuffer, storagePath }
+        : { filename: fileName, content: pdfBuffer },
+      now,
+      proofContext: {
+        societyId,
+        sentById: userId,
+        entityType: "RentRevision",
+        entityId: revision.id,
+        tenantId: revision.lease.tenantId,
+        leaseId: revision.lease.id,
+        recipientName: letter.tenant.name,
+        evidence: {
+          type: "REVISION_NOTIFICATION",
+          regime: letter.regime,
+          effectiveDate: letter.effectiveDate.toISOString(),
+          pdfFileName: fileName,
+          letterStoragePath: storagePath,
+          // A535 : ce courriel vaut-il demande de révision ? (relu par la reprise, R13)
+          isDemand: emailIsDemand,
+        },
+      },
+    });
+  } catch (error) {
+    // Exception sans réponse : l'issue est inconnue, le courriel a pu partir.
+    result = { success: false, error: error instanceof Error ? error.message : String(error), uncertain: true };
+  }
+
+  if (!result.success) {
+    return handleRefusedOrUncertainSend({ userId, societyId, revision, result, storagePath, to });
+  }
+
+  // ── Envoi accepté : plus aucun échec présenté comme « à renvoyer » (A538). ──
+  let recordPending = false;
+  // Date de demande : écriture conditionnelle, jamais d'écrasement d'une date saisie entre-temps.
+  if (setsDemand) {
+    try {
+      await prisma.rentRevision.updateMany({
+        where: { id: revision.id, notifiedAt: null },
+        data: { notifiedAt: now, notificationProofId: result.proofId ?? null },
+      });
+    } catch (error) {
+      console.error("[sendRevisionNotification] Courriel envoyé, date de notification non enregistrée :", error);
+      recordPending = true;
+    }
+  }
+  const warnings: string[] = [];
+  if (storagePath) {
+    try {
+      await prisma.rentRevision.update({ where: { id: revision.id }, data: { notificationFileUrl: storagePath } });
+    } catch (error) {
+      console.error("[sendRevisionNotification] Courriel envoyé, courrier envoyé non rattaché à la révision :", error);
+      recordPending = true;
+    }
+    try {
+      await fileRevisionLetterDocument({
+        societyId,
+        leaseId: revision.lease.id,
+        tenantId: revision.lease.tenantId,
+        fileName,
+        storagePath,
+        fileSize: pdfBuffer.length,
+        description: `Courrier de révision de loyer (effet au ${letter.effectiveDate.toLocaleDateString("fr-FR")}) envoyé par email le ${now.toLocaleDateString("fr-FR")}`,
+      });
+    } catch (error) {
+      console.error("[sendRevisionNotification] Courriel envoyé, courrier non classé dans les documents :", error);
+      warnings.push("Le courrier envoyé n'a pas pu être classé dans les documents ; il reste joint à la preuve d'envoi.");
+    }
+  }
+
+  try {
+    await createAuditLog({
+      societyId,
+      userId,
+      action: "SEND_EMAIL",
+      entity: "RentRevision",
+      entityId: revision.id,
+      details: {
+        to,
+        type: "REVISION_NOTIFICATION",
+        resendEmailId: result.emailId ?? null,
+        proofId: result.proofId ?? null,
+        status: revision.status,
+        regime: letter.regime,
+        effectiveDate: letter.effectiveDate.toISOString(),
+        letterStoragePath: storagePath,
+        resent: Boolean(revision.notifiedAt),
+        isDemand: emailIsDemand,
+        recordPending,
+      },
+    });
+  } catch (error) {
+    console.error("[sendRevisionNotification] Journal d'audit non écrit :", error);
+  }
+
+  revalidateRevisionPaths(societyId, revision.lease.id);
+  if (recordPending) {
+    warnings.unshift(
+      "Le courriel est bien parti : ne le renvoyez pas. Son enregistrement sur la révision (date de notification, courrier envoyé) n'a pas abouti : utilisez « Reprendre l'enregistrement ».",
+    );
+  }
+  return {
+    success: true,
+    data: {
+      sent: true,
+      letterStored: Boolean(storagePath),
+      ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+      ...(recordPending
+        ? {
+            recordPending: true,
+            accepted: {
+              proofId: result.proofId ?? null,
+              providerMessageId: result.emailId ?? null,
+              sentAt: now.toISOString(),
+              storagePath,
+            },
+          }
+        : {}),
+    },
+  };
+}
+
 /**
- * Reprend l'enregistrement d'un envoi déjà accepté (A538), SANS renvoyer de courriel :
- * relit les preuves d'envoi de la révision (courriels acceptés par la messagerie, ni en
- * échec ni en cours) et en déduit
- * - la date de demande, si elle manque et si le courriel vaut demande pour ce régime
- *   (première preuve ; contrôle A536 de cohérence avec la date d'effet) ;
- * - le dernier courrier envoyé (`notificationFileUrl`), chemin propre à sa preuve.
+ * Courriel non accepté. Refus explicite : le PDF déposé est retiré (réponse du stockage
+ * contrôlée) et la preuve en échec ne pointe plus vers lui. Issue inconnue : le PDF est
+ * conservé avec sa preuve « en cours d'envoi », et le message demande de vérifier avant
+ * tout renvoi (relecture R13).
+ */
+async function handleRefusedOrUncertainSend(input: {
+  userId: string;
+  societyId: string;
+  revision: RevisionLetterRecord;
+  result: { error?: string; proofId?: string; emailId?: string; uncertain?: boolean };
+  storagePath: string | null;
+  to: string;
+}): Promise<ActionResult<SendRevisionNotificationData>> {
+  const { societyId, revision, result, storagePath } = input;
+  if (result.uncertain) {
+    try {
+      await createAuditLog({
+        societyId,
+        userId: input.userId,
+        action: "SEND_EMAIL",
+        entity: "RentRevision",
+        entityId: revision.id,
+        details: {
+          to: input.to,
+          type: "REVISION_NOTIFICATION",
+          outcome: "uncertain",
+          proofId: result.proofId ?? null,
+          letterStoragePath: storagePath,
+          error: result.error ?? null,
+        },
+      });
+    } catch (error) {
+      console.error("[sendRevisionNotification] Journal d'audit non écrit :", error);
+    }
+    return {
+      success: false,
+      error:
+        "Issue de l'envoi incertaine : la messagerie n'a pas répondu à temps et le courriel a pu partir. Ne le renvoyez pas tout de suite : consultez sa preuve d'envoi (Documents › Preuves d'envoi). S'il est confirmé, « Reprendre l'enregistrement » apparaîtra sur la révision.",
+    };
+  }
+
+  if (storagePath) {
+    const removed = await removeRevisionLetterFile(storagePath);
+    if (result.proofId) {
+      try {
+        // Preuve en échec : elle ne doit plus désigner un fichier retiré.
+        await prisma.emailDeliveryProof.updateMany({
+          where: { id: result.proofId, societyId, attachmentStoragePath: storagePath },
+          data: { attachmentStoragePath: null },
+        });
+      } catch (error) {
+        console.error("[sendRevisionNotification] Preuve en échec non détachée du courrier retiré :", error);
+      }
+    }
+    if (!removed) console.error("[sendRevisionNotification] Courrier non envoyé resté dans le stockage :", storagePath);
+  }
+  return {
+    success: false,
+    error: `Courriel refusé par la messagerie, rien n'a été envoyé ni enregistré : ${result.error ?? "erreur inconnue"}. Corrigez la cause puis renvoyez.`,
+  };
+}
+
+/**
+ * Reprend l'enregistrement d'un envoi déjà accepté (A538), SANS renvoyer de courriel.
+ * Relit les preuves d'envoi de la révision et écrit ce qu'elles disent et que la révision
+ * ne reflète pas (`computeRevisionRecordGap`) :
+ * - preuves acceptées seulement (SENT, DELIVERY_DELAYED, DELIVERED, ou SENDING avec un
+ *   identifiant du prestataire) ; BOUNCED, COMPLAINED et FAILED écartées ;
+ * - la date de demande vient de la première preuve qui valait demande d'après la preuve
+ *   elle-même (`evidence.isDemand`), jamais du régime actuel du bail ; écriture
+ *   conditionnelle (`notifiedAt` encore vide) et contrôle A536 ;
+ * - le dernier courrier envoyé alimente `notificationFileUrl`.
+ * Preuve absente (création impossible) : l'identifiant du prestataire rendu par l'envoi
+ * (`accepted.providerMessageId`) suffit ; la valeur de demande suit alors le régime du bail
+ * et le chemin du courrier n'est retenu que sous le préfixe de la société.
  * Idempotente : sans écart, rien n'est écrit.
  */
 export async function resumeRevisionNotificationRecord(
   societyId: string,
-  revisionId: string
-): Promise<ActionResult<{ updated: boolean }>> {
+  revisionId: string,
+  accepted?: Partial<AcceptedRevisionSend> | null,
+): Promise<ActionResult<{ updated: boolean; warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const revision = await loadRevisionLetterRecord(societyId, revisionId);
     if (!revision) return { success: false, error: "Révision introuvable" };
+    const regime = resolveIndexationRegime(revision.lease);
 
-    const proofs = await prisma.emailDeliveryProof.findMany({
+    const stored = await prisma.emailDeliveryProof.findMany({
       where: {
         societyId,
         entityType: "RentRevision",
         entityId: revision.id,
-        status: { notIn: ["FAILED", "SENDING"] },
+        status: { in: [...RECORD_CANDIDATE_STATUSES] },
       },
       orderBy: { sentAt: "asc" },
-      select: { id: true, sentAt: true, status: true, attachmentStoragePath: true },
+      select: { id: true, sentAt: true, status: true, providerMessageId: true, attachmentStoragePath: true, evidence: true },
     });
-    if (proofs.length === 0) {
-      return { success: false, error: "Aucun envoi accepté n'est enregistré pour cette révision" };
+    const proofs: RevisionProofForRecord[] = stored.map((p) => ({ ...p }));
+
+    const hintProviderId = typeof accepted?.providerMessageId === "string" && accepted.providerMessageId ? accepted.providerMessageId : null;
+    if (hintProviderId) {
+      const matching = proofs.find((p) => (accepted?.proofId && p.id === accepted.proofId) || p.providerMessageId === hintProviderId);
+      if (matching) {
+        // Marquage SENT en panne : la preuve reste SENDING sans identifiant ; celui rendu par l'envoi l'atteste.
+        if (!matching.providerMessageId) matching.providerMessageId = hintProviderId;
+      } else {
+        const sentAt = accepted?.sentAt ? new Date(accepted.sentAt) : null;
+        const now = Date.now();
+        const validSentAt =
+          sentAt && !Number.isNaN(sentAt.getTime()) && sentAt.getTime() <= now && sentAt.getTime() > now - 7 * 86_400_000
+            ? sentAt
+            : null;
+        if (!validSentAt) return { success: false, error: "Date d'envoi invalide : enregistrez la notification avec « Marquer notifiée »" };
+        const path =
+          typeof accepted?.storagePath === "string" && accepted.storagePath.startsWith(revisionLetterStoragePrefix(societyId))
+            ? accepted.storagePath
+            : null;
+        proofs.push({
+          id: null,
+          sentAt: validSentAt,
+          status: "SENDING",
+          providerMessageId: hintProviderId,
+          attachmentStoragePath: path,
+          evidence: { isDemand: isEmailNotificationADemand(regime) },
+        });
+      }
     }
 
-    const regime = resolveIndexationRegime(revision.lease);
-    const data: Prisma.RentRevisionUpdateInput = {};
-    if (!revision.notifiedAt && isEmailNotificationADemand(regime)) {
-      const first = proofs[0];
-      const afterEffect = notificationAfterEffectError({
-        regime,
+    const gap = computeRevisionRecordGap(
+      {
         status: revision.status,
+        regime,
         effectiveDate: revision.effectiveDate,
-        notifiedAt: first.sentAt,
-      });
-      if (afterEffect) return { success: false, error: afterEffect };
-      data.notifiedAt = first.sentAt;
-      data.notificationProofId = first.id;
+        notifiedAt: revision.notifiedAt,
+        notificationFileUrl: revision.notificationFileUrl,
+      },
+      proofs,
+    );
+    if (!gap.demand && !gap.fileUrl) {
+      if (gap.demandConflict) return { success: false, error: gap.demandConflict };
+      if (!proofs.some((p) => p.status !== "SENDING" || p.providerMessageId)) {
+        return { success: false, error: "Aucun envoi accepté n'est enregistré pour cette révision" };
+      }
+      return { success: true, data: { updated: false } };
     }
-    const lastPath = [...proofs].reverse().find((p) => p.attachmentStoragePath)?.attachmentStoragePath ?? null;
-    if (lastPath && lastPath !== revision.notificationFileUrl) data.notificationFileUrl = lastPath;
 
-    if (Object.keys(data).length === 0) return { success: true, data: { updated: false } };
-    await prisma.rentRevision.update({ where: { id: revision.id }, data });
+    let updated = false;
+    if (gap.demand) {
+      const written = await prisma.rentRevision.updateMany({
+        where: { id: revision.id, notifiedAt: null },
+        data: { notifiedAt: gap.demand.notifiedAt, notificationProofId: gap.demand.proofId },
+      });
+      updated = (written?.count ?? 0) > 0;
+    }
+    if (gap.fileUrl) {
+      await prisma.rentRevision.update({ where: { id: revision.id }, data: { notificationFileUrl: gap.fileUrl } });
+      updated = true;
+    }
 
     await createAuditLog({
       societyId,
@@ -858,12 +1043,14 @@ export async function resumeRevisionNotificationRecord(
       details: {
         action: "resume_notification_record",
         leaseId: revision.lease.id,
-        notifiedAt: data.notifiedAt instanceof Date ? data.notifiedAt.toISOString() : null,
-        notificationFileUrl: typeof data.notificationFileUrl === "string" ? data.notificationFileUrl : null,
+        notifiedAt: gap.demand?.notifiedAt.toISOString() ?? null,
+        notificationProofId: gap.demand?.proofId ?? null,
+        notificationFileUrl: gap.fileUrl ?? null,
+        demandConflict: gap.demandConflict ?? null,
       },
     });
     revalidateRevisionPaths(societyId, revision.lease.id);
-    return { success: true, data: { updated: true } };
+    return { success: true, data: { updated, ...(gap.demandConflict ? { warning: gap.demandConflict } : {}) } };
   } catch (error) {
     return handleActionError(error, "resumeRevisionNotificationRecord", "Erreur lors de la reprise de l'enregistrement");
   }

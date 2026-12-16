@@ -4,6 +4,7 @@ const mockEmailsSend = vi.hoisted(() => vi.fn());
 const mockCreateEmailDeliveryProof = vi.hoisted(() => vi.fn().mockResolvedValue({ id: "proof-1" }));
 const mockMarkSent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const mockMarkFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockMarkUncertain = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 
 vi.mock("resend", () => {
   const send = mockEmailsSend;
@@ -17,6 +18,7 @@ vi.mock("@/lib/email-delivery-proof", () => ({
   createEmailDeliveryProof: mockCreateEmailDeliveryProof,
   markEmailDeliveryProofSent: mockMarkSent,
   markEmailDeliveryProofFailed: mockMarkFailed,
+  markEmailDeliveryProofUncertain: mockMarkUncertain,
   EMAIL_PROOF_TAG: "mygestia_proof",
 }));
 
@@ -133,6 +135,49 @@ describe("sendMail", () => {
     const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>");
     expect(result.success).toBe(false);
     expect(result.error).toContain("Network error");
+  });
+
+  it("exception sans réponse de la messagerie : issue signalée incertaine (relecture R13)", async () => {
+    mockEmailsSend.mockRejectedValue(new Error("délai dépassé"));
+    const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx);
+    expect(result).toMatchObject({ success: false, uncertain: true, proofId: "proof-1" });
+    // Sans option : comportement historique, preuve en échec.
+    expect(mockMarkFailed).toHaveBeenCalled();
+    expect(mockMarkUncertain).not.toHaveBeenCalled();
+  });
+
+  it("option keepProofPendingWhenUncertain : la preuve reste en cours d'envoi (pas d'échec terminal)", async () => {
+    mockEmailsSend.mockRejectedValue(new Error("délai dépassé"));
+    mockMarkFailed.mockClear();
+    const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx, undefined, {
+      keepProofPendingWhenUncertain: true,
+    });
+    expect(result.uncertain).toBe(true);
+    expect(mockMarkFailed).not.toHaveBeenCalled();
+    expect(mockMarkUncertain).toHaveBeenCalledWith("proof-1", expect.stringContaining("Issue incertaine"));
+  });
+
+  it("refus explicite de la messagerie : jamais incertain", async () => {
+    mockEmailsSend.mockResolvedValue({ data: null, error: { message: "Invalid API key" } });
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>");
+    expect(result.success).toBe(false);
+    expect(result.uncertain).toBeUndefined();
+  });
+
+  it("chemin d'archive d'une pièce jointe inscrit sur la preuve dès sa création (A537)", async () => {
+    mockEmailsSend.mockResolvedValue({ data: { id: "em-1" }, error: null });
+    await sendMail(
+      "to@example.com", "Sujet", "<p>Test</p>",
+      [{ filename: "c.pdf", content: Buffer.from("%PDF"), storagePath: "leases/soc-1/revisions/2026/x_c.pdf" }],
+      undefined, undefined, { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" },
+    );
+    expect(mockCreateEmailDeliveryProof).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [expect.objectContaining({ storagePath: "leases/soc-1/revisions/2026/x_c.pdf" })],
+      }),
+    );
   });
 
   it("inclut les pièces jointes si fournies", async () => {

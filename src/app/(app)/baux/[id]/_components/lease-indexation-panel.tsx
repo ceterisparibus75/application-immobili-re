@@ -308,6 +308,7 @@ export function LeaseIndexationPanel({
                       isStale: pending.isStale,
                       notifiedAt: pendingItem?.notifiedAt ?? null,
                       notificationFileUrl: pendingItem?.notificationFileUrl ?? null,
+                      notificationRecordPending: pendingItem?.notificationRecordPending ?? false,
                       regime: indexation.regime,
                     }}
                   />
