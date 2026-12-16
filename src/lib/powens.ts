@@ -275,26 +275,50 @@ export async function getPowensConnectionsStatus(
 
 // ─── Transactions ─────────────────────────────────────────────────────────────
 
+/** Taille d'une page Powens. */
+export const POWENS_TRANSACTIONS_PAGE_SIZE = 500;
+
+/**
+ * Plafond de sécurité contre une boucle sans fin (Powens qui renverrait
+ * toujours des pages pleines) : 1 000 pages de 500, soit 500 000 mouvements
+ * par passage — hors d'atteinte d'un compte réel dans les 300 s de la tâche.
+ * L'ancien plafond (40 pages, 20 000 mouvements) coupait en silence (A245).
+ */
+export const POWENS_TRANSACTIONS_MAX_PAGES = 1000;
+
+export type PowensTransactionsResult = {
+  transactions: PowensTransaction[];
+  /**
+   * Vrai si la liste est incomplète : plafond de pages atteint, ou page
+   * pleine qui ne rapporte aucun mouvement nouveau (pagination défaillante).
+   * L'appelant n'avance pas sa date de synchronisation et signale la
+   * troncature (A245).
+   */
+  truncated: boolean;
+};
+
 /**
  * Récupère TOUTES les transactions d'un compte depuis `dateFrom` en paginant
- * (limit=500, offset incrémenté). Filtre côté client les opérations à venir
- * (`coming: true`) et supprimées (`deleted` non nul) : Powens les renvoie mais
- * elles ne sont pas des mouvements comptables définitifs.
+ * (limit=500, offset incrémenté) jusqu'à la dernière page (page incomplète).
+ * Filtre côté client les opérations à venir (`coming: true`) et supprimées
+ * (`deleted` non nul) : Powens les renvoie mais elles ne sont pas des
+ * mouvements comptables définitifs.
  *
- * Garde-fou : s'arrête après `MAX_PAGES` pages pour éviter une boucle infinie
- * en cas de bug Powens.
+ * Audit Codex du 16/12/2026 (A245) : plus de coupure silencieuse à 20 000
+ * mouvements. Si le plafond de sécurité est atteint, `truncated` est vrai.
  */
 export async function getPowensTransactions(
   userId: number,
   accountId: number,
   userToken: string,
-  dateFrom?: string
-): Promise<PowensTransaction[]> {
-  const PAGE_SIZE = 500;
-  const MAX_PAGES = 40; // 20 000 transactions max par sync — large pour un compte
+  dateFrom?: string,
+  maxPages: number = POWENS_TRANSACTIONS_MAX_PAGES
+): Promise<PowensTransactionsResult> {
+  const PAGE_SIZE = POWENS_TRANSACTIONS_PAGE_SIZE;
   const all: PowensTransaction[] = [];
+  const seenIds = new Set<number>();
 
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const params = new URLSearchParams({
       limit: String(PAGE_SIZE),
       offset: String(page * PAGE_SIZE),
@@ -311,7 +335,11 @@ export async function getPowensTransactions(
     }
     const data = (await res.json()) as { transactions?: PowensTransaction[] };
     const batch = data.transactions ?? [];
+    let fresh = 0;
     for (const tx of batch) {
+      if (seenIds.has(tx.id)) continue;
+      seenIds.add(tx.id);
+      fresh++;
       // Ignore les opérations à venir (seront envoyées à nouveau quand elles
       // seront comptabilisées, avec un id définitif différent) et les
       // supprimées (déjà exclues côté banque).
@@ -319,8 +347,10 @@ export async function getPowensTransactions(
       if (tx.deleted) continue;
       all.push(tx);
     }
-    if (batch.length < PAGE_SIZE) break;
+    if (batch.length < PAGE_SIZE) return { transactions: all, truncated: false };
+    // Page pleine sans aucun mouvement nouveau : pagination défaillante.
+    if (fresh === 0) return { transactions: all, truncated: true };
   }
 
-  return all;
+  return { transactions: all, truncated: true };
 }

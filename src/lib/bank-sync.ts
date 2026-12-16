@@ -3,12 +3,141 @@
 // contrôle d'accès propre et ne doivent pas être exposées comme Server
 // Actions. Appelants : actions de bank-connection (après
 // requireSocietyActionContext) et le cron /api/cron/sync-bank (CRON_SECRET).
+//
+// Règle du solde (audit Codex du 16/12/2026, A243 et A244 ; même règle que
+// l'import de relevés, A30) :
+// - solde fourni par la banque (Powens `balance`, Qonto `balance_cents`) :
+//   repris tel quel, valeur absolue — rejouer une synchronisation interrompue
+//   donne le même solde ;
+// - solde indisponible : les opérations sont insérées par lots, et chaque lot
+//   met à jour le solde dans la MÊME `prisma.$transaction`, du montant des
+//   seules opérations réellement insérées (`createManyAndReturn` +
+//   `skipDuplicates`), calculé en centimes entiers. Une interruption annule le
+//   lot entier : la relance le réinsère avec son solde, rien n'est perdu ni
+//   compté deux fois ;
+// - première synchronisation : `initialBalance` = solde − somme de TOUTES les
+//   opérations du compte (idempotent, même après une première synchronisation
+//   interrompue).
 
 import { prisma } from "@/lib/prisma";
 import { getPowensTransactions, getPowensUserAccounts } from "@/lib/powens";
-import { getQontoTransactions } from "@/lib/qonto";
+import { getQontoOrganization, getQontoTransactions } from "@/lib/qonto";
 import { normalizeLabel } from "@/lib/normalize-label";
 import { applyAutoTag } from "@/lib/transaction-auto-tag";
+import { fromCents, sumCents, toCents } from "@/lib/money-cents";
+
+/** Taille d'un lot d'insertion : chaque lot et son solde sont écrits ensemble. */
+export const BANK_SYNC_BATCH_SIZE = 500;
+
+/** Durée maximale d'une transaction de lot (insertion + solde). */
+const BATCH_TRANSACTION_TIMEOUT_MS = 30_000;
+
+/**
+ * Synchronisation incomplète : la source a renvoyé plus de mouvements que le
+ * plafond de sécurité (A245). Les mouvements reçus sont enregistrés avec leur
+ * solde, mais la date de dernière synchronisation n'avance pas : le passage
+ * suivant reprend la même fenêtre.
+ */
+export class BankSyncTruncatedError extends Error {
+  constructor(public readonly imported: number) {
+    super(
+      `Synchronisation incomplète : ${imported} opération(s) importée(s), la banque en a renvoyé davantage que le plafond d'un passage. La suite sera reprise à la prochaine synchronisation.`
+    );
+    this.name = "BankSyncTruncatedError";
+  }
+}
+
+export type SyncTransactionRow = {
+  bankAccountId: string;
+  transactionDate: Date;
+  valueDate: Date | null;
+  amount: number;
+  label: string;
+  reference: string;
+  externalId: string;
+  category: string | null;
+  importBatch: string;
+};
+
+/**
+ * Insère les opérations par lots. Chaque lot est écrit dans une
+ * `prisma.$transaction` ; si `incrementBalance`, le solde du compte est mis à
+ * jour dans la même transaction du montant des seules opérations insérées
+ * (centimes entiers, ligne du compte verrouillée). Renvoie le nombre
+ * d'opérations insérées et leur somme en centimes.
+ */
+export async function insertSyncedTransactions(
+  bankAccountId: string,
+  rows: SyncTransactionRow[],
+  incrementBalance: boolean
+): Promise<{ imported: number; insertedCents: number }> {
+  let imported = 0;
+  let insertedCents = 0;
+  for (let i = 0; i < rows.length; i += BANK_SYNC_BATCH_SIZE) {
+    const lot = rows.slice(i, i + BANK_SYNC_BATCH_SIZE);
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const created = await tx.bankTransaction.createManyAndReturn({
+          data: lot,
+          skipDuplicates: true,
+          select: { amount: true },
+        });
+        const cents = sumCents(created.map((row) => row.amount));
+        if (incrementBalance && cents !== 0) {
+          await tx.$queryRaw`SELECT "id" FROM "BankAccount" WHERE "id" = ${bankAccountId} FOR UPDATE`;
+          const account = await tx.bankAccount.findUniqueOrThrow({
+            where: { id: bankAccountId },
+            select: { currentBalance: true },
+          });
+          await tx.bankAccount.update({
+            where: { id: bankAccountId },
+            data: { currentBalance: fromCents(toCents(account.currentBalance ?? 0) + cents) },
+          });
+        }
+        return { count: created.length, cents };
+      },
+      { timeout: BATCH_TRANSACTION_TIMEOUT_MS }
+    );
+    imported += result.count;
+    insertedCents += result.cents;
+  }
+  return { imported, insertedCents };
+}
+
+/**
+ * Écrit l'état final du compte après insertion, dans une transaction qui
+ * verrouille la ligne : solde de la banque s'il est connu, `initialBalance`
+ * recalculé à la première synchronisation (solde − somme de toutes les
+ * opérations du compte).
+ */
+async function finalizeSyncedAccount(
+  bankAccountId: string,
+  params: {
+    bankBalance: number | null;
+    isFirstSync: boolean;
+    extra: Record<string, unknown>;
+  }
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const data: Record<string, unknown> = { ...params.extra };
+    if (params.bankBalance !== null) {
+      data.currentBalance = fromCents(toCents(params.bankBalance));
+    }
+    if (params.isFirstSync) {
+      await tx.$queryRaw`SELECT "id" FROM "BankAccount" WHERE "id" = ${bankAccountId} FOR UPDATE`;
+      const [account, sum] = await Promise.all([
+        tx.bankAccount.findUniqueOrThrow({
+          where: { id: bankAccountId },
+          select: { currentBalance: true },
+        }),
+        tx.bankTransaction.aggregate({ where: { bankAccountId }, _sum: { amount: true } }),
+      ]);
+      const balance = params.bankBalance ?? account.currentBalance ?? 0;
+      data.initialBalance = fromCents(toCents(balance) - toCents(sum._sum.amount ?? 0));
+    }
+    await tx.bankAccount.update({ where: { id: bankAccountId }, data });
+  });
+}
 
 // syncAccountTransactionsInternal (partage avec le cron)
 export async function syncAccountTransactionsInternal(
@@ -37,8 +166,11 @@ export async function syncAccountTransactionsInternal(
   }
 
   let transactions;
+  let truncated = false;
   try {
-    transactions = await getPowensTransactions(userId, powensAccountId, userToken, dateFrom);
+    const fetched = await getPowensTransactions(userId, powensAccountId, userToken, dateFrom);
+    transactions = fetched.transactions;
+    truncated = fetched.truncated;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     // 401 / 403 : le token est mort ou le consentement a été révoqué côté banque.
@@ -58,8 +190,8 @@ export async function syncAccountTransactionsInternal(
   }
 
   // Récupère le solde autoritaire côté Powens (point 3) + détecte un compte
-  // clôturé côté banque (point 9). Si l'appel échoue on retombe sur le delta
-  // calculé — on ne veut pas bloquer l'import pour un simple souci de solde.
+  // clôturé côté banque (point 9). Si l'appel échoue, le solde est mis à jour
+  // du montant des opérations réellement insérées (A243).
   let powensBalance: number | null = null;
   let powensDeleted = false;
   try {
@@ -70,7 +202,7 @@ export async function syncAccountTransactionsInternal(
       powensDeleted = Boolean(match.deleted) || match.disabled === true;
     }
   } catch {
-    // ignore : le solde Powens sera estimé par delta
+    // ignore : solde mis à jour par les opérations insérées
   }
 
   // Pré-charge toutes les règles d'auto-tag de la société une seule fois (point 6)
@@ -83,17 +215,7 @@ export async function syncAccountTransactionsInternal(
   const autoTagHits = new Map<string, number>();
 
   const importBatch = "sync-" + String(Date.now());
-  const toCreate: Array<{
-    bankAccountId: string;
-    transactionDate: Date;
-    valueDate: Date | null;
-    amount: number;
-    label: string;
-    reference: string;
-    externalId: string;
-    category: string | null;
-    importBatch: string;
-  }> = [];
+  const toCreate: SyncTransactionRow[] = [];
 
   for (const tx of transactions) {
     const externalId = String(tx.id);
@@ -128,16 +250,11 @@ export async function syncAccountTransactionsInternal(
     });
   }
 
-  // Un seul createMany avec skipDuplicates (point 6) — l'index unique
-  // [bankAccountId, externalId] filtre les doublons sans Prisma count prealable.
-  let imported = 0;
-  if (toCreate.length > 0) {
-    const result = await prisma.bankTransaction.createMany({
-      data: toCreate,
-      skipDuplicates: true,
-    });
-    imported = result.count;
-  }
+  // Insertion par lots (index unique [bankAccountId, externalId] +
+  // skipDuplicates). Sans solde Powens, chaque lot incrémente le solde des
+  // seules opérations insérées, dans la même transaction (A243, A244).
+  const incrementBalance = powensBalance === null && !isFirstSync;
+  const { imported } = await insertSyncedTransactions(bankAccountId, toCreate, incrementBalance);
 
   // Incrémente les compteurs auto-tag (hitCount) sans bloquer la sync si la
   // table n'existe pas sur une DB ancienne.
@@ -152,40 +269,26 @@ export async function syncAccountTransactionsInternal(
     );
   }
 
-  // MAJ du compte (point 3) : on reprend le solde Powens tel quel si on l'a,
-  // sinon on retombe sur l'ancien calcul par delta pour la première sync.
-  const updateData: Record<string, unknown> = {
+  // MAJ du compte (point 3) : solde Powens tel quel si on l'a. La date de
+  // dernière synchronisation n'avance pas si la liste reçue est tronquée
+  // (A245) : le passage suivant reprend la même fenêtre.
+  const extra: Record<string, unknown> = {
     lastSyncAttemptAt: attemptAt,
     lastSyncError: null,
   };
-  if (powensDeleted) {
-    updateData.isActive = false;
+  if (powensDeleted) extra.isActive = false;
+  if (truncated) {
+    extra.lastSyncError = new BankSyncTruncatedError(imported).message.slice(0, 500);
+  } else if (powensBalance !== null || imported > 0) {
+    extra.lastSyncAt = attemptAt;
   }
-  if (powensBalance !== null) {
-    updateData.currentBalance = powensBalance;
-    if (isFirstSync) {
-      // initialBalance = solde Powens - sum(transactions importées sur 90j)
-      // pour que l'historique affiché reste cohérent.
-      const delta = toCreate.reduce((s, t) => s + t.amount, 0);
-      updateData.initialBalance = powensBalance - delta;
-    }
-    updateData.lastSyncAt = attemptAt;
-  } else if (imported > 0) {
-    // Fallback : pas de solde Powens disponible → ancien comportement.
-    const delta = toCreate.reduce((s, t) => s + t.amount, 0);
-    if (isFirstSync) {
-      const account = await prisma.bankAccount.findUnique({
-        where: { id: bankAccountId },
-        select: { currentBalance: true },
-      });
-      updateData.initialBalance = (account?.currentBalance ?? 0) - delta;
-    } else {
-      updateData.currentBalance = { increment: delta };
-    }
-    updateData.lastSyncAt = attemptAt;
-  }
-
-  await prisma.bankAccount.update({ where: { id: bankAccountId }, data: updateData });
+  await finalizeSyncedAccount(bankAccountId, {
+    bankBalance: powensBalance,
+    // Sans solde Powens ni opération insérée, l'ancien comportement ne
+    // touchait pas au solde initial : on garde cette règle.
+    isFirstSync: isFirstSync && (powensBalance !== null || imported > 0),
+    extra,
+  });
 
   await prisma.auditLog.create({ data: {
     societyId, action: "CREATE", entity: "BankTransaction", entityId: bankAccountId,
@@ -195,9 +298,28 @@ export async function syncAccountTransactionsInternal(
       isFirstSync,
       powensBalanceApplied: powensBalance !== null,
       accountDeactivated: powensDeleted,
+      truncated,
     },
   } });
+  if (truncated) throw new BankSyncTruncatedError(imported);
   return imported;
+}
+
+/** Solde Qonto du compte `bankAccountSlug` (centimes → euros), ou null. */
+async function getQontoAccountBalance(
+  slug: string,
+  secretKey: string,
+  bankAccountSlug: string
+): Promise<number | null> {
+  try {
+    const organization = await getQontoOrganization(slug, secretKey);
+    const account = organization.bank_accounts?.find((a) => a.slug === bankAccountSlug);
+    if (!account) return null;
+    if (typeof account.balance_cents === "number") return fromCents(account.balance_cents);
+    return typeof account.balance === "number" ? account.balance : null;
+  } catch {
+    return null; // solde mis à jour par les opérations insérées
+  }
 }
 
 // syncQontoTransactionsInternal (partagé avec le cron)
@@ -231,69 +353,55 @@ export async function syncQontoTransactionsInternal(
     throw error;
   }
 
-  let imported = 0;
-  let balanceDelta = 0;
+  // Solde fourni par Qonto (A244) : valeur absolue, idempotente.
+  const qontoBalance = await getQontoAccountBalance(slug, secretKey, qontoAccountSlug);
 
-  for (const tx of transactions) {
-    if (!tx.settled_at) continue; // Ignorer les transactions non réglées
+  // Ignorer les transactions non réglées ; écarter d'avance les références
+  // connues (une seule requête) pour ne consulter l'auto-tag que des nouvelles.
+  const settled = transactions.filter((tx) => Boolean(tx.settled_at));
+  const known = settled.length > 0
+    ? await prisma.bankTransaction.findMany({
+        where: { bankAccountId, externalId: { in: settled.map((tx) => tx.transaction_id) } },
+        select: { externalId: true },
+      })
+    : [];
+  const knownIds = new Set(known.map((t) => t.externalId));
 
+  const importBatch = "qonto-sync-" + String(Date.now());
+  const toCreate: SyncTransactionRow[] = [];
+  const seen = new Set<string>();
+  for (const tx of settled) {
     const externalId = tx.transaction_id;
-    const dup = await prisma.bankTransaction.findFirst({
-      where: { bankAccountId, externalId },
-    });
-    if (dup) continue;
-
+    if (knownIds.has(externalId) || seen.has(externalId)) continue;
+    seen.add(externalId);
     const amount = tx.side === "debit" ? -Math.abs(tx.amount) : Math.abs(tx.amount);
     const label = tx.label || "Transaction Qonto";
     // Auto-tag : catégoriser automatiquement si le libellé est connu
     const autoCategory = await applyAutoTag(societyId, label);
-
-    await prisma.bankTransaction.create({
-      data: {
-        bankAccountId,
-        transactionDate: new Date(tx.settled_at),
-        valueDate: tx.emitted_at ? new Date(tx.emitted_at) : null,
-        amount,
-        label,
-        reference: tx.reference || externalId,
-        category: tx.category || autoCategory,
-        externalId,
-        importBatch: "qonto-sync-" + String(Date.now()),
-      },
-    });
-    balanceDelta += amount;
-    imported++;
-  }
-
-  if (isFirstSync && imported > 0) {
-    // Première sync : ajuster le solde initial
-    const acct = await prisma.bankAccount.findUnique({
-      where: { id: bankAccountId },
-      select: { currentBalance: true },
-    });
-    const correctInitial = (acct?.currentBalance ?? 0) - balanceDelta;
-    await prisma.bankAccount.update({
-      where: { id: bankAccountId },
-      data: {
-        initialBalance: correctInitial,
-        lastSyncAt: attemptAt,
-        lastSyncAttemptAt: attemptAt,
-        lastSyncError: null,
-      },
-    });
-  } else {
-    // Qonto : on met à jour lastSyncAt même à 0 tx (comportement historique,
-    // la fenêtre de 14 j suffit pour rattraper les tx en retard).
-    await prisma.bankAccount.update({
-      where: { id: bankAccountId },
-      data: {
-        ...(balanceDelta !== 0 ? { currentBalance: { increment: balanceDelta } } : {}),
-        lastSyncAt: attemptAt,
-        lastSyncAttemptAt: attemptAt,
-        lastSyncError: null,
-      },
+    toCreate.push({
+      bankAccountId,
+      transactionDate: new Date(tx.settled_at as string),
+      valueDate: tx.emitted_at ? new Date(tx.emitted_at) : null,
+      amount,
+      label,
+      reference: tx.reference || externalId,
+      category: tx.category || autoCategory,
+      externalId,
+      importBatch,
     });
   }
+
+  // Insertion + solde dans la même transaction, par lot (A244).
+  const incrementBalance = qontoBalance === null && !isFirstSync;
+  const { imported } = await insertSyncedTransactions(bankAccountId, toCreate, incrementBalance);
+
+  // Qonto : on met à jour lastSyncAt même à 0 tx (comportement historique,
+  // la fenêtre de 14 j suffit pour rattraper les tx en retard).
+  await finalizeSyncedAccount(bankAccountId, {
+    bankBalance: qontoBalance,
+    isFirstSync: isFirstSync && (qontoBalance !== null || imported > 0),
+    extra: { lastSyncAt: attemptAt, lastSyncAttemptAt: attemptAt, lastSyncError: null },
+  });
 
   await prisma.auditLog.create({
     data: {
@@ -301,7 +409,7 @@ export async function syncQontoTransactionsInternal(
       action: "CREATE",
       entity: "BankTransaction",
       entityId: bankAccountId,
-      details: { imported, source: "qonto_sync", isFirstSync },
+      details: { imported, source: "qonto_sync", isFirstSync, qontoBalanceApplied: qontoBalance !== null },
     },
   });
 

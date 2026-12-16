@@ -93,4 +93,45 @@ describe("GET /api/cron/daily-maintenance", () => {
     expect(body).toMatchObject({ success: false, executed: 10, failed: 1 });
     expect(fetch).toHaveBeenCalledTimes(10);
   });
+
+  it("compte comme échouée une tâche qui répond 500 et comme partielle une tâche qui répond 207 (A248)", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: vi.fn().mockResolvedValue({ success: false, outcome: "failure" }),
+        text: vi.fn(),
+      } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 207,
+        json: vi.fn().mockResolvedValue({ success: false, outcome: "partial" }),
+        text: vi.fn(),
+      } as never);
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/daily-maintenance", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+    expect(response.status).toBe(207);
+    expect(body).toMatchObject({ success: false, outcome: "partial", failed: 1, partial: 1 });
+  });
+
+  it("toutes les tâches en échec → HTTP 500 (A248)", async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: vi.fn().mockResolvedValue({ outcome: "failure" }),
+      text: vi.fn(),
+    } as never);
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/daily-maintenance", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    expect(response.status).toBe(500);
+  });
 });

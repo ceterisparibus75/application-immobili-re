@@ -46,7 +46,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, sent: 0, failed: 0 });
+    expect(body).toEqual({ success: true, outcome: "success", sent: 0, failed: 0 });
     expect(sendInsuranceReminderEmail).not.toHaveBeenCalled();
   });
 
@@ -70,7 +70,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, sent: 1, failed: 0 });
+    expect(body).toEqual({ success: true, outcome: "success", sent: 1, failed: 0 });
     expect(sendInsuranceReminderEmail).toHaveBeenCalledWith({
       to: "tenant@test.com",
       tenantName: "Marie Dupont",
@@ -139,7 +139,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
 
-    expect(body).toEqual({ success: true, sent: 0, failed: 2 });
+    expect(body).toEqual({ success: false, outcome: "failure", sent: 0, failed: 2 });
     expect(sendInsuranceReminderEmail).toHaveBeenCalledOnce();
     expect(sendInsuranceExpiryEmail).toHaveBeenCalledOnce();
     expect(prismaMock.tenant.update).not.toHaveBeenCalled();
@@ -158,7 +158,7 @@ describe("GET /api/cron/insurance-reminder", () => {
       new Request("http://localhost/api/cron/insurance-reminder", { headers: { Authorization: "Bearer cron-secret" } }) as never
     )).json();
 
-    expect(body).toEqual({ success: true, sent: 1, failed: 0 });
+    expect(body).toMatchObject({ success: true, outcome: "success", sent: 1, failed: 0 });
     expect(sendInsuranceExpiryMissingEmail).toHaveBeenCalledWith({
       to: "c@test.fr", tenantName: "Cléa Noir", societyName: "SCI C", portalUrl: "https://app.test",
     });
@@ -182,7 +182,7 @@ describe("GET /api/cron/insurance-reminder", () => {
       new Request("http://localhost/api/cron/insurance-reminder", { headers: { Authorization: "Bearer cron-secret" } }) as never
     )).json();
 
-    expect(body).toEqual({ success: true, sent: 0, failed: 1 });
+    expect(body).toMatchObject({ success: false, outcome: "failure", sent: 0, failed: 1 });
     expect(prismaMock.tenant.update).not.toHaveBeenCalled();
   });
 });
