@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
-import { requireSocietyAccess } from "@/lib/permissions";
+import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -15,8 +15,16 @@ import { Shield, FileText, UserCheck, Plus, Download } from "lucide-react";
 import Link from "next/link";
 import { GdprRequestStatusBadge } from "@/components/ui/status-badge";
 import { GDPR_REQUEST_TYPE_LABELS } from "@/lib/labels/gdpr-request-status";
+import { GdprRequestActions } from "./gdpr-request-actions";
 
 export const metadata = { title: "RGPD" };
+
+/** Une prise en charge « En cours » plus ancienne est reprenable (même délai que la route). */
+const STALE_PROCESSING_MS = 15 * 60 * 1000;
+
+function staleProcessingCutoff(): number {
+  return Date.now() - STALE_PROCESSING_MS;
+}
 
 export default async function RgpdPage() {
   const h = await headers();
@@ -26,11 +34,17 @@ export default async function RgpdPage() {
   let requests: Awaited<ReturnType<typeof prisma.gdprRequest.findMany>> = [];
   let records: Awaited<ReturnType<typeof prisma.dataProcessingRecord.findMany>> = [];
   let consents = 0;
+  // Comptés sur TOUTES les demandes de la société, pas sur les 20 affichées (A255).
+  let pendingCount = 0;
+  let filesPendingCount = 0;
+  let canProcess = false;
 
   if (societyId && session?.user?.id) {
     try {
-      await requireSocietyAccess(session.user.id, societyId);
-      [requests, records, consents] = await Promise.all([
+      const access = await requireSocietyAccess(session.user.id, societyId);
+      // Même rôle que la route de traitement (/api/rgpd/requests/[id]/process).
+      canProcess = hasMinRole(access.role, "ADMIN_SOCIETE");
+      [requests, records, consents, pendingCount, filesPendingCount] = await Promise.all([
         prisma.gdprRequest.findMany({
           where: { societyId },
           orderBy: { createdAt: "desc" },
@@ -41,13 +55,17 @@ export default async function RgpdPage() {
           orderBy: { purpose: "asc" },
         }),
         prisma.consent.count({ where: { isGranted: true, revokedAt: null } }),
+        prisma.gdprRequest.count({ where: { societyId, status: "pending" } }),
+        prisma.gdprRequest.count({ where: { societyId, status: "files_pending" } }),
       ]);
     } catch {
       // permission denied
     }
   }
 
-  const pendingCount = requests.filter((r) => r.status === "pending").length;
+  const staleBefore = staleProcessingCutoff();
+  const isActionable = (r: (typeof requests)[number]) =>
+    r.status === "pending" || (r.status === "processing" && new Date(r.updatedAt).getTime() < staleBefore);
 
   return (
     <div className="space-y-6">
@@ -68,7 +86,17 @@ export default async function RgpdPage() {
 
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard label="Demandes en attente" value={pendingCount} icon={UserCheck} tone="warning" />
+        <StatCard
+          label="Demandes en attente"
+          value={pendingCount}
+          icon={UserCheck}
+          tone="warning"
+          detail={
+            filesPendingCount > 0
+              ? `${filesPendingCount} effacement(s) : fichiers en cours de suppression`
+              : undefined
+          }
+        />
         <StatCard label="Traitements actifs" value={records.length} icon={FileText} tone="info" />
         <StatCard label="Consentements actifs" value={consents} icon={Shield} tone="success" />
       </div>
@@ -118,6 +146,13 @@ export default async function RgpdPage() {
                         Exporter
                       </a>
                     )}
+                    {canProcess && isActionable(r) ? (
+                      <GdprRequestActions
+                        requestId={r.id}
+                        requestType={r.requestType}
+                        requesterName={r.requesterName}
+                      />
+                    ) : null}
                     <GdprRequestStatusBadge status={r.status} />
                     <span className="text-xs text-muted-foreground">
                       {new Date(r.createdAt).toLocaleDateString("fr-FR")}

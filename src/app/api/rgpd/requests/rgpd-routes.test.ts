@@ -55,10 +55,18 @@ describe("RGPD routes", () => {
     createAuditLog.mockResolvedValue(undefined);
     exportTenantData.mockReset();
     anonymizeTenant.mockReset();
-    anonymizeTenant.mockResolvedValue({ alreadyAnonymized: false, documentsDeleted: 0, filesDeleted: 0 });
+    anonymizeTenant.mockResolvedValue({
+      alreadyAnonymized: false,
+      documentsDeleted: 0,
+      filesDeleted: 0,
+      filesPending: 0,
+      contactsAnonymized: 1,
+      contactsKept: 0,
+    });
     eraseTenantRelatedPerson.mockReset();
     eraseTenantRelatedPerson.mockResolvedValue(0);
     requireActiveSocietyRouteContext.mockResolvedValue(SOCIETY_CONTEXT);
+    prismaMock.gdprRequest.updateMany.mockResolvedValue({ count: 1 } as never);
   });
 
   describe("GET /api/rgpd/requests", () => {
@@ -272,7 +280,7 @@ describe("RGPD routes", () => {
 
       const request = new Request("http://localhost/api/rgpd/requests/req-1/process", {
         method: "POST",
-        body: JSON.stringify({ action: "refuse" }),
+        body: JSON.stringify({ action: "refuse", reason: "Identité non vérifiée" }),
         headers: { "Content-Type": "application/json" },
       });
 
@@ -282,16 +290,16 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande refusée" });
-      expect(prismaMock.gdprRequest.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: "req-1" },
-          data: expect.objectContaining({
-            status: "refused",
-            processedBy: "user-1",
-          }),
-        })
-      );
+      expect(body).toEqual({ message: "Demande refusée", status: "refused" });
+      // A253 : refus écrit seulement si la demande est encore en attente.
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: "req-1", societyId: "society-1", status: "pending" },
+        data: expect.objectContaining({
+          status: "refused",
+          processedBy: "user-1",
+          notes: "Motif du refus : Identité non vérifiée",
+        }),
+      });
     });
 
     it("traite une demande d'accès, exporte les données et écrit les audits", async () => {
@@ -318,7 +326,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitée avec succès" });
+      expect(body).toEqual({ message: "Demande traitée avec succès", status: "completed" });
       expect(exportTenantData).toHaveBeenCalledWith("society-1", "alice@example.com");
       expect(createAuditLog).toHaveBeenNthCalledWith(1, {
         societyId: "society-1",
@@ -343,9 +351,9 @@ describe("RGPD routes", () => {
           email: "alice@example.com",
         },
       });
-      expect(prismaMock.gdprRequest.update).toHaveBeenCalledWith(
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: "req-1" },
+          where: { id: "req-1", status: "processing" },
           data: expect.objectContaining({
             status: "completed",
             processedBy: "user-1",
@@ -354,7 +362,7 @@ describe("RGPD routes", () => {
       );
     });
 
-    it("retourne 500 si une suppression échoue à cause d'un bail actif", async () => {
+    it("retourne 409 avec un message explicite et remet la demande en attente si un bail est actif", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
         id: "req-1",
         societyId: "society-1",
@@ -382,14 +390,19 @@ describe("RGPD routes", () => {
       });
       const body = await response.json();
 
-      expect(response.status).toBe(500);
-      expect(body).toEqual({ error: "Erreur lors du traitement" });
+      // Message explicite (409) et demande remise en attente.
+      expect(response.status).toBe(409);
+      expect(body).toEqual({ error: "Alice Durand a un bail en cours — effacement impossible" });
       expect(prismaMock.tenant.update).not.toHaveBeenCalled();
-      expect(prismaMock.gdprRequest.update).not.toHaveBeenCalledWith(
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: "completed" }),
         })
       );
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: { status: "pending", processedBy: null },
+      });
     });
 
     it("traite une suppression en anonymisant les locataires puis clôture la demande", async () => {
@@ -422,8 +435,8 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitée avec succès" });
-      expect(anonymizeTenant).toHaveBeenCalledWith("society-1", "tenant-1", ["alice@example.com"]);
+      expect(body).toEqual({ message: "Demande traitée avec succès", status: "completed" });
+      expect(anonymizeTenant).toHaveBeenCalledWith("society-1", "tenant-1", ["alice@example.com"], { gdprRequestId: "req-1" });
       expect(eraseTenantRelatedPerson).toHaveBeenCalledWith("society-1", "alice@example.com");
       expect(createAuditLog).toHaveBeenCalledWith({
         societyId: "society-1",
@@ -477,7 +490,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitée avec succès" });
+      expect(body).toEqual({ message: "Demande traitée avec succès", status: "completed" });
       expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { societyId: "society-1", email: { equals: "alice@example.com", mode: "insensitive" } },
@@ -489,8 +502,8 @@ describe("RGPD routes", () => {
       expect(prismaMock.lease.count).toHaveBeenNthCalledWith(2, {
         where: { tenantId: "tenant-2", status: "EN_COURS", deletedAt: null },
       });
-      expect(anonymizeTenant).toHaveBeenNthCalledWith(1, "society-1", "tenant-1", ["alice@example.com"]);
-      expect(anonymizeTenant).toHaveBeenNthCalledWith(2, "society-1", "tenant-2", ["alice@example.com"]);
+      expect(anonymizeTenant).toHaveBeenNthCalledWith(1, "society-1", "tenant-1", ["alice@example.com"], { gdprRequestId: "req-1" });
+      expect(anonymizeTenant).toHaveBeenNthCalledWith(2, "society-1", "tenant-2", ["alice@example.com"], { gdprRequestId: "req-1" });
     });
 
     it("recherche l'adresse sans tenir compte de la casse et n'anonymise rien si un bail est en cours", async () => {
@@ -514,7 +527,7 @@ describe("RGPD routes", () => {
       });
       const response = await processRequest(request as never, { params: Promise.resolve({ id: "req-1" }) });
 
-      expect(response.status).toBe(500);
+      expect(response.status).toBe(409);
       expect(prismaMock.tenant.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { societyId: "society-1", email: { equals: "Alice@Example.com", mode: "insensitive" } },
@@ -545,7 +558,7 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitée avec succès" });
+      expect(body).toEqual({ message: "Demande traitée avec succès", status: "completed" });
       expect(prismaMock.tenant.updateMany).toHaveBeenCalledWith({
         where: { societyId: "society-1", email: { equals: "alice@example.com", mode: "insensitive" } },
         data: { isActive: false },
@@ -585,14 +598,14 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitée avec succès" });
+      expect(body).toEqual({ message: "Demande traitée avec succès", status: "completed" });
       expect(prismaMock.tenant.updateMany).toHaveBeenCalledWith({
         where: { societyId: "society-1", email: { equals: "ghost@example.com", mode: "insensitive" } },
         data: { isActive: false },
       });
-      expect(prismaMock.gdprRequest.update).toHaveBeenCalledWith(
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: "req-1" },
+          where: { id: "req-1", status: "processing" },
           data: expect.objectContaining({
             status: "completed",
             processedBy: "user-1",
@@ -622,12 +635,12 @@ describe("RGPD routes", () => {
       const body = await response.json();
 
       expect(response.status).toBe(200);
-      expect(body).toEqual({ message: "Demande traitée avec succès" });
+      expect(body).toEqual({ message: "Demande traitée avec succès", status: "completed" });
       expect(exportTenantData).not.toHaveBeenCalled();
       expect(prismaMock.tenant.updateMany).not.toHaveBeenCalled();
-      expect(prismaMock.gdprRequest.update).toHaveBeenCalledWith(
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: "req-1" },
+          where: { id: "req-1", status: "processing" },
           data: expect.objectContaining({
             status: "completed",
             processedBy: "user-1",
@@ -644,6 +657,153 @@ describe("RGPD routes", () => {
           type: "rectification",
           email: "alice@example.com",
         },
+      });
+    });
+    function processCall(id: string, payload: Record<string, unknown>) {
+      return processRequest(
+        new Request(`http://localhost/api/rgpd/requests/${id}/process`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+          headers: { "Content-Type": "application/json" },
+        }) as never,
+        { params: Promise.resolve({ id }) }
+      );
+    }
+
+    const DELETION_REQUEST = {
+      id: "req-1",
+      societyId: "society-1",
+      requestType: "deletion",
+      requesterEmail: "alice@example.com",
+      status: "pending",
+      notes: null,
+      updatedAt: new Date(),
+    };
+
+    it("A253 — prend la demande en charge (pending → processing) AVANT toute anonymisation", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1", firstName: "Alice", lastName: "Durand" }] as never);
+      prismaMock.lease.count.mockResolvedValue(0);
+      const order: string[] = [];
+      prismaMock.gdprRequest.updateMany.mockImplementation((async (args: { data: { status: string } }) => {
+        order.push(`statut:${args.data.status}`);
+        return { count: 1 };
+      }) as never);
+      anonymizeTenant.mockImplementation(async () => {
+        order.push("anonymisation");
+        return { filesPending: 0, contactsKept: 0 };
+      });
+
+      const response = await processCall("req-1", { action: "approve" });
+
+      expect(response.status).toBe(200);
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenNthCalledWith(1, {
+        where: expect.objectContaining({
+          id: "req-1",
+          societyId: "society-1",
+          OR: expect.arrayContaining([{ status: "pending" }]),
+        }),
+        data: { status: "processing", processedBy: "user-1" },
+      });
+      expect(order).toEqual(["statut:processing", "anonymisation", "statut:completed"]);
+    });
+
+    it("A253 — un second traitement concurrent reçoit 409 et n'efface rien", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      // L'autre traitement a pris la demande entre la lecture et la prise en charge.
+      prismaMock.gdprRequest.updateMany.mockResolvedValue({ count: 0 } as never);
+
+      const response = await processCall("req-1", { action: "approve" });
+
+      expect(response.status).toBe(409);
+      expect(prismaMock.tenant.findMany).not.toHaveBeenCalled();
+      expect(anonymizeTenant).not.toHaveBeenCalled();
+      expect(eraseTenantRelatedPerson).not.toHaveBeenCalled();
+    });
+
+    it("A253 — un refus concurrent d'un effacement déjà pris en charge reçoit 409", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "processing" } as never);
+      prismaMock.gdprRequest.updateMany.mockResolvedValue({ count: 0 } as never);
+
+      const response = await processCall("req-1", { action: "refuse", reason: "Doublon" });
+
+      expect(response.status).toBe(409);
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("A253 — une demande déjà traitée n'est pas retraitée", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "completed" } as never);
+      const response = await processCall("req-1", { action: "approve" });
+      expect(response.status).toBe(409);
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("refus : le motif est obligatoire", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      const response = await processCall("req-1", { action: "refuse", reason: "  " });
+      expect(response.status).toBe(400);
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("A252 — effacement dont des fichiers restent à supprimer : statut « files_pending », pas « completed »", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1", firstName: "Alice", lastName: "Durand" }] as never);
+      prismaMock.lease.count.mockResolvedValue(0);
+      anonymizeTenant.mockResolvedValue({ filesPending: 2, contactsKept: 0 });
+
+      const response = await processCall("req-1", { action: "approve" });
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.status).toBe("files_pending");
+      expect(body.message).toContain("2 fichier(s)");
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: expect.objectContaining({ status: "files_pending" }),
+      });
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: "completed" }) })
+      );
+    });
+
+    it("A251 — une fiche contact conservée car utilisée ailleurs est signalée dans les notes", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1", firstName: "Alice", lastName: "Durand" }] as never);
+      prismaMock.lease.count.mockResolvedValue(0);
+      anonymizeTenant.mockResolvedValue({ filesPending: 0, contactsKept: 1 });
+
+      const response = await processCall("req-1", { action: "approve" });
+      const body = await response.json();
+
+      expect(body.message).toContain("1 fiche(s) contact conservée(s)");
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: expect.objectContaining({ status: "completed", notes: expect.stringContaining("à revoir dans Contacts") }),
+      });
+    });
+
+    it("A254 — une demande d'accès dont l'export est vide n'est pas clôturée sans confirmation", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, requestType: "access" } as never);
+      exportTenantData.mockResolvedValue({ tenants: [] });
+
+      const response = await processCall("req-1", { action: "approve" });
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.code).toBe("EXPORT_EMPTY");
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("A254 — clôture confirmée d'un export vide : notée dans la demande", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, requestType: "access" } as never);
+      exportTenantData.mockResolvedValue({ tenants: [] });
+
+      const response = await processCall("req-1", { action: "approve", confirmEmpty: true });
+
+      expect(response.status).toBe(200);
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: expect.objectContaining({ status: "completed", notes: expect.stringContaining("Aucune donnée trouvée") }),
       });
     });
   });

@@ -23,13 +23,18 @@ export interface TenantDataExport {
  * Les donnees bancaires chiffrees (IBAN/BIC) sont remplacees par "[CHIFFRE]".
  * Les identifiants internes Prisma sont conserves pour la tracabilite mais les
  * champs purement techniques (updatedAt, indexes) sont omis.
+ *
+ * L'adresse est comparée sans tenir compte de la casse ni des espaces de début
+ * et de fin, comme l'effacement (A254, 17/12/2026) : « Alice@Example.com » trouve
+ * le locataire « alice@example.com ».
  */
 export async function exportTenantData(
   societyId: string,
   email: string
 ): Promise<TenantDataExport> {
+  const emailMatch = { equals: email.trim(), mode: "insensitive" as const };
   const tenants = await prisma.tenant.findMany({
-    where: { societyId, email },
+    where: { societyId, email: emailMatch },
     include: {
       leases: {
         include: {
@@ -57,7 +62,7 @@ export async function exportTenantData(
 
   // Recuperer les consentements par email (pas lies a un tenant/society)
   const consents = await prisma.consent.findMany({
-    where: { email },
+    where: { email: emailMatch },
   });
 
   const tenantsData: TenantExportData[] = tenants.map((tenant) => ({
