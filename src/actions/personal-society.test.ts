@@ -131,6 +131,7 @@ describe("personal-society actions", () => {
       data: {
         name: "Jeanne Martin",
         legalForm: "PERSONNE_PHYSIQUE",
+        naturalPersonLessor: true,
         siret: "12345678901234",
         addressLine1: "12 avenue Victor Hugo",
         city: "Paris",

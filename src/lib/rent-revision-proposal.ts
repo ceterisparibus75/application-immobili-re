@@ -121,6 +121,12 @@ export interface DpeFreezeInput {
   renewalDates?: Date[] | null;
   /** Code postal de l'immeuble (département d'outre-mer ou non). */
   postalCode?: string | null;
+  /**
+   * Bailleur personne physique ou défini à l'article 13 (`Society.naturalPersonLessor`) :
+   * durée de la reconduction tacite d'un bail vide, 3 ou 6 ans (art. 10). Inconnu alors
+   * que la durée en dépend → reconduction non calculable (voir ci-dessous).
+   */
+  naturalPersonLessor?: boolean | null;
 }
 
 /** Guadeloupe (971), Martinique (972), Guyane (973), La Réunion (974), Mayotte (976). */
@@ -141,19 +147,29 @@ export function isDpeFreezeOverseas(postalCode: string | null | undefined): bool
  * - chaque renouvellement enregistré (`renewalDates`) ;
  * - chaque reconduction tacite : la première commence à `endDate` (fin de la
  *   période contractuelle, renouvellements compris), les suivantes tous les
- *   `tacitRenewalPeriodMonths(leaseType, durationMonths)` mois (convention de
- *   `lease-term.ts` : durée initiale, au moins 3 ans en habitation vide, 1 an
- *   en meublé ; aucune reconduction pour un bail étudiant ou mobilité). Exemple :
- *   bail vide de 3 ans du 01/01/2018 (fin 01/01/2021), reconduit le
- *   01/01/2021 puis le 01/01/2024 → gel à partir du 01/01/2024.
+ *   `tacitRenewalPeriodMonths(leaseType, durationMonths, naturalPersonLessor)`
+ *   mois — fonction unique de `lease-term.ts` (décision du 16/12/2026) :
+ *   habitation vide 3 ans (bailleur personne physique ou défini à l'article 13)
+ *   ou 6 ans (bailleur personne morale), quelle que soit la durée initiale
+ *   (art. 10) ; meublé 1 an ; aucune reconduction pour un bail étudiant ou
+ *   mobilité. Exemple : bail vide de 3 ans d'un bailleur personne physique du
+ *   01/01/2018 (fin 01/01/2021), reconduit le 01/01/2021 puis le 01/01/2024 →
+ *   gel à partir du 01/01/2024 ; même bail d'une SCI non familiale, reconduit
+ *   pour 6 ans le 01/01/2021 → prochaine reconduction le 01/01/2027.
+ *
+ * Limite connue (décision du 16/12/2026) : la date de conclusion retenue est
+ * la prise d'effet (`startDate`), aucune date de signature n'étant
+ * enregistrée. Un bail signé avant le 24/08/2022 qui prend effet après cette
+ * date est donc traité comme conclu après : il est gelé.
  * Ces débuts ne font que se succéder : le gel, une fois applicable, l'est pour
  * toutes les révisions suivantes. La date retenue est le premier début de
  * contrat au moins égal au seuil.
  *
  * Données manquantes (aucune devinette) : sans `endDate`, la reconduction ne
  * peut pas être calculée → seuil appliqué à la seule date de révision
- * (comportement antérieur, gel le plus large) ; sans code postal → seuil de
- * métropole (le plus tôt).
+ * (comportement antérieur, gel le plus large) ; de même quand la qualité du
+ * bailleur est inconnue alors que la durée de reconduction en dépend ; sans
+ * code postal → seuil de métropole (le plus tôt).
  */
 export function dpeFreezeStartDate(input: DpeFreezeInput): Date | null {
   if (input.regime !== "LOI_1989") return null;
@@ -162,7 +178,15 @@ export function dpeFreezeStartDate(input: DpeFreezeInput): Date | null {
   if (!input.endDate || !input.startDate) return threshold;
 
   const candidates: Date[] = [toParisDay(input.startDate), ...(input.renewalDates ?? []).map(toParisDay)];
-  const period = tacitRenewalPeriodMonths(String(input.leaseType), input.durationMonths);
+  const leaseType = String(input.leaseType);
+  let period: number | null;
+  if (input.naturalPersonLessor === true || input.naturalPersonLessor === false) {
+    period = tacitRenewalPeriodMonths(leaseType, input.durationMonths, input.naturalPersonLessor);
+  } else {
+    // Qualité du bailleur inconnue : seule une durée qui n'en dépend pas est retenue.
+    period = tacitRenewalPeriodMonths(leaseType, input.durationMonths, true);
+    if (period !== tacitRenewalPeriodMonths(leaseType, input.durationMonths, false)) return threshold;
+  }
   if (period !== null && period > 0) {
     let reconduction = input.endDate;
     for (let guard = 0; guard < 400 && toParisDay(reconduction).getTime() < threshold.getTime(); guard++) {
@@ -673,6 +697,8 @@ export interface RevisionProposalContext {
   postalCode?: string | null;
   /** Dates d'effet des renouvellements du bail (gel DPE : date du contrat en cours) */
   renewalDates?: Date[] | null;
+  /** Bailleur personne physique ou défini à l'article 13 (gel DPE : durée des reconductions, art. 10) */
+  naturalPersonLessor?: boolean | null;
   /** Loyer à la dernière fixation (L145-39) ; défaut : lease.baseRentHT */
   lastFixationRentHT?: number | null;
 }
@@ -835,6 +861,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     durationMonths: lease.durationMonths,
     renewalDates: ctx.renewalDates,
     postalCode: ctx.postalCode,
+    naturalPersonLessor: ctx.naturalPersonLessor,
   };
   if (ctx.dpeClass && isDpeFreezeApplicable(dpeFreezeInput, result.effectiveDate)) {
     if (ctx.dpeSource === "DIAGNOSTIC") {

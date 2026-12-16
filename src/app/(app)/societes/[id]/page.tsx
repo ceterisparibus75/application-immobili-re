@@ -152,6 +152,10 @@ export default async function SocieteDetailPage({
           <CardContent className="space-y-3">
             <InfoRow label="Raison sociale" value={society.name} />
             <InfoRow label="Forme juridique" value={LEGAL_FORM_LABELS[society.legalForm] ?? society.legalForm} />
+            <InfoRow
+              label="Bailleur (art. 10 de la loi du 6 juillet 1989)"
+              value={society.naturalPersonLessor ? "Personne physique ou assimilé : baux vides de 3 ans" : "Personne morale : baux vides de 6 ans"}
+            />
             {society.siret && <InfoRow label="SIRET" value={society.siret} />}
             <InfoRow
               label="TVA intracommunautaire"

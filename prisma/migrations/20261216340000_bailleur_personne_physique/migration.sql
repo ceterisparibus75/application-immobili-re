@@ -1,0 +1,44 @@
+-- ============================================================================
+-- Bailleur personne physique ou assimilé (décision du 16/12/2026, relecture
+-- adverse A440).
+--
+-- Colonne "Society"."naturalPersonLessor" : bailleur personne physique ou
+-- défini à l'article 13 de la loi n° 89-462 du 6 juillet 1989. Elle fixe la
+-- durée de la reconduction tacite d'un bail d'habitation vide et sa durée
+-- initiale minimale (art. 10 : 3 ans, sinon 6 ans pour un bailleur personne
+-- morale).
+--
+-- Valeur initiale déduite de la forme juridique : vraie pour PERSONNE_PHYSIQUE
+-- et EI, fausse sinon (SCI, SARL, SAS…). Modifiable ensuite sur la fiche de la
+-- société (SCI familiale à cocher à la main).
+--
+-- Équivalent pour le SQL Editor de Supabase, à exécuter AVANT le déploiement :
+-- scripts/20261216_bailleur_personne_physique.sql.
+--
+-- Idempotente : la colonne n'est ajoutée (et la valeur initiale posée) que si
+-- elle manque, après contrôle du catalogue — un « ADD COLUMN IF NOT EXISTS »
+-- prendrait un verrou ACCESS EXCLUSIVE sur "Society" même quand la colonne
+-- existe déjà. Sur une base qui a reçu le script, la migration est sans effet
+-- et ne réécrit aucune case modifiée depuis. lock_timeout de 5 s : un ordre
+-- qui attendrait un verrou échoue au lieu de bloquer l'application ; la
+-- migration est rejouable (FAILED_CANDIDATES de scripts/prisma-migrate-safe.sh).
+-- ============================================================================
+
+SET lock_timeout = '5s';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_attribute
+    WHERE attrelid = to_regclass('public."Society"')
+      AND attname = 'naturalPersonLessor'
+      AND NOT attisdropped
+  ) THEN
+    EXECUTE 'ALTER TABLE "Society" ADD COLUMN "naturalPersonLessor" BOOLEAN NOT NULL DEFAULT false';
+    EXECUTE 'UPDATE "Society" SET "naturalPersonLessor" = true WHERE "legalForm" IN (''PERSONNE_PHYSIQUE'', ''EI'')';
+  END IF;
+END
+$$;
+
+RESET lock_timeout;

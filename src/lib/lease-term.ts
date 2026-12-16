@@ -4,8 +4,10 @@
  * Un bail arrivé à sa date de fin contractuelle sans congé ni résiliation
  * continue de produire ses effets :
  * - habitation vide (art. 10 loi n° 89-462) : reconduit tacitement pour 3 ans
- *   (bailleur personne physique) ou 6 ans (personne morale) — on reprend la
- *   durée initiale du bail, au moins 3 ans ;
+ *   (bailleur personne physique ou défini à l'article 13) ou 6 ans (bailleur
+ *   personne morale), quelle que soit la durée initiale — case « Bailleur
+ *   personne physique ou assimilé » de la société (`lessor-type.ts`, décision
+ *   du 16/12/2026) ;
  * - meublé (art. 25-7) : reconduit pour un an ;
  * - bail professionnel (art. 57 A loi n° 86-1290) : reconduit pour sa durée ;
  * - bail commercial (art. L145-9 C. com.) : tacite prolongation pour une durée
@@ -25,6 +27,7 @@
  */
 
 import { addMonthsClamped } from "@/lib/date-months";
+import { unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
 
 export type LeaseTermRegime =
   | "EN_COURS" // terme contractuel non atteint
@@ -41,6 +44,8 @@ export type LeaseTermInput = {
   endDate: Date | string | null;
   durationMonths?: number | null;
   exitDate?: Date | string | null;
+  /** Bailleur personne physique ou défini à l'article 13 (`Society.naturalPersonLessor`). */
+  naturalPersonLessor: boolean;
 };
 
 export type LeaseTermStatus = {
@@ -57,11 +62,14 @@ export type LeaseTermStatus = {
   detail: string | null;
 };
 
-const RENEWAL_MONTHS_BY_TYPE: Record<string, (durationMonths: number) => number> = {
-  HABITATION: (d) => Math.max(36, d),
-  ANAH: (d) => Math.max(36, d),
-  MIXTE: (d) => Math.max(36, d),
-  GLISSANT: (d) => Math.max(36, d),
+const RENEWAL_MONTHS_BY_TYPE: Record<string, (durationMonths: number, naturalPersonLessor: boolean) => number> = {
+  // Habitation vide (art. 10) : 3 ou 6 ans selon le bailleur, quelle que soit la durée initiale.
+  HABITATION: (_d, natural) => unfurnishedLeaseTermMonths(natural),
+  ANAH: (_d, natural) => unfurnishedLeaseTermMonths(natural),
+  MIXTE: (_d, natural) => unfurnishedLeaseTermMonths(natural),
+  GLISSANT: (_d, natural) => unfurnishedLeaseTermMonths(natural),
+  // Colocation et sous-location : vide ou meublée selon le contrat, que
+  // l'application ne connaît pas — règle antérieure conservée.
   COLOCATION: (d) => Math.max(12, d),
   SOUS_LOCATION: (d) => Math.max(12, d),
   MEUBLE: () => 12,
@@ -70,15 +78,29 @@ const RENEWAL_MONTHS_BY_TYPE: Record<string, (durationMonths: number) => number>
 };
 
 /**
- * Durée, en mois, d'une période de reconduction tacite du bail (convention
- * ci-dessus : durée initiale, au moins 3 ans en habitation vide, 1 an en
- * meublé) ; null si le type de bail n'est pas reconduit tacitement. Règle
- * partagée par le terme du bail et par le gel DPE (date du contrat en cours,
- * `dpeFreezeStartDate`, `rent-revision-proposal.ts`).
+ * Durée, en mois, d'une période de reconduction tacite du bail : habitation
+ * vide 3 ans (bailleur personne physique ou défini à l'article 13) ou 6 ans
+ * (bailleur personne morale), quelle que soit la durée initiale ; meublé 1 an ;
+ * null si le type de bail n'est pas reconduit tacitement (étudiant, mobilité…).
+ * Fonction unique, partagée par le terme du bail et par le gel DPE (date du
+ * contrat en cours, `dpeFreezeStartDate`, `rent-revision-proposal.ts`) —
+ * décision du 16/12/2026.
  */
-export function tacitRenewalPeriodMonths(leaseType: string, durationMonths: number | null | undefined): number | null {
+export function tacitRenewalPeriodMonths(
+  leaseType: string,
+  durationMonths: number | null | undefined,
+  naturalPersonLessor: boolean,
+): number | null {
   const rule = RENEWAL_MONTHS_BY_TYPE[leaseType];
-  return rule ? rule(durationMonths ?? 0) : null;
+  return rule ? rule(durationMonths ?? 0, naturalPersonLessor) : null;
+}
+
+/**
+ * Qualité du bailleur d'un bail lu avec `society: { select: { naturalPersonLessor: true } }`.
+ * Société absente (lecture partielle) → valeur par défaut de la colonne : personne morale.
+ */
+export function naturalPersonLessorOf(lease: { society?: { naturalPersonLessor?: boolean | null } | null }): boolean {
+  return lease.society?.naturalPersonLessor ?? false;
 }
 
 function toDate(value: Date | string): Date {
@@ -105,7 +127,7 @@ export function getLeaseTermStatus(lease: LeaseTermInput, now: Date = new Date()
     return { regime: "EN_COURS", isRunning: true, currentTermEnd: endDate, renewals: 0, shortLabel: null, detail: null };
   }
 
-  const period = tacitRenewalPeriodMonths(lease.leaseType, lease.durationMonths);
+  const period = tacitRenewalPeriodMonths(lease.leaseType, lease.durationMonths, lease.naturalPersonLessor);
   if (period !== null) {
     let termEnd = endDate;
     let renewals = 0;

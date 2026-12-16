@@ -499,3 +499,40 @@ describe("updateSociety — changement de Proprietaire", () => {
     expect(prismaMock.proprietaire.findUnique).not.toHaveBeenCalled();
   });
 });
+
+describe("createSociety — bailleur personne physique ou assimilé (art. 10, décision du 16/12/2026)", () => {
+  function mockCreation() {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.society.create.mockResolvedValue(makeSociety() as never);
+    prismaMock.userSociety.create.mockResolvedValue({} as never);
+    prismaMock.subscription.create.mockResolvedValue({} as never);
+  }
+  const createdData = () => prismaMock.society.create.mock.calls.at(-1)?.[0]?.data as Record<string, unknown>;
+
+  it("valeur par défaut déduite de la forme juridique : SCI décochée, personne physique et EI cochées", async () => {
+    mockCreation();
+    await createSociety(validCreateInput);
+    expect(createdData().naturalPersonLessor).toBe(false);
+    await createSociety({ ...validCreateInput, legalForm: "EI" });
+    expect(createdData().naturalPersonLessor).toBe(true);
+    await createSociety({ ...validCreateInput, legalForm: "PERSONNE_PHYSIQUE" });
+    expect(createdData().naturalPersonLessor).toBe(true);
+  });
+
+  it("valeur transmise conservée (SCI familiale cochée)", async () => {
+    mockCreation();
+    await createSociety({ ...validCreateInput, naturalPersonLessor: true });
+    expect(createdData().naturalPersonLessor).toBe(true);
+  });
+
+  it("modifiable sur la fiche : la case est enregistrée par updateSociety", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.society.update.mockResolvedValue(makeSociety() as never);
+    const result = await updateSociety({ id: SOCIETY_ID, naturalPersonLessor: true });
+    expect(result.success).toBe(true);
+    expect(prismaMock.society.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ naturalPersonLessor: true }) }),
+    );
+  });
+});

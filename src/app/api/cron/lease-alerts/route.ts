@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
+import { naturalPersonLessorOf } from "@/lib/lease-term";
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 import { retryPendingSignatureWork } from "@/lib/signature-archive";
@@ -56,6 +57,8 @@ export async function GET(req: NextRequest) {
         endDate: true,
         durationMonths: true,
         exitDate: true,
+        // Durée de reconduction d'un bail vide : 3 ou 6 ans selon le bailleur (art. 10).
+        society: { select: { naturalPersonLessor: true } },
         tenant: {
           select: {
             entityType: true,
@@ -77,7 +80,7 @@ export async function GET(req: NextRequest) {
     let expiringLeases = 0;
 
     for (const lease of runningLeases) {
-      const alert = getLeaseRenewalAlert(lease, now);
+      const alert = getLeaseRenewalAlert({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) }, now);
       if (!alert) continue;
       expiringLeases++;
 

@@ -274,7 +274,8 @@ describe("validateRevision", () => {
     // Bail vide de 3 ans conclu le 01/01/2024 (après le 24/08/2022) : gel applicable.
     const habitation = (lot: unknown, contract: Record<string, unknown> = {}) => ({
       id: LEASE_CUID, status: "EN_COURS", currentRentHT: 1000, leaseType: "HABITATION", indexationRegime: null, lot,
-      startDate: d(2024, 1, 1), endDate: d(2027, 1, 1), durationMonths: 36, amendments: [], ...contract,
+      startDate: d(2024, 1, 1), endDate: d(2027, 1, 1), durationMonths: 36, amendments: [],
+      society: { naturalPersonLessor: false }, ...contract,
     })
     const frozenProposal = (overrides: Record<string, unknown> = {}) =>
       pendingRevision({

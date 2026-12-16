@@ -25,7 +25,7 @@ import { ListPagination } from "@/components/lists/list-pagination";
 import { BauxListToolbar } from "./_components/baux-list-toolbar";
 import type { ValidatedRevisionLike } from "@/lib/rent-period";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 
 export const metadata = { title: "Gestion des baux" };
 
@@ -154,7 +154,7 @@ function indexationStatusFor(lease: Lease, statuses: IndexationStatuses): LeaseI
 function toLeaseSummary(lease: Lease, statuses: IndexationStatuses, future: FutureRevisions): LeaseSummary {
   const idx = indexationStatusFor(lease, statuses);
   // B11 : bail échu sans congé → reconduit / prolongé tacitement, toujours en cours.
-  const term = getLeaseTermStatus(lease);
+  const term = getLeaseTermStatus({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) });
   const termEnd = term.currentTermEnd ?? lease.endDate;
   return {
     id: lease.id,

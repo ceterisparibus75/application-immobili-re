@@ -146,6 +146,7 @@ export async function getLeaseRentSimulation(
       durationMonths: lease.durationMonths,
       renewalDates: renewalDatesOf(lease.amendments),
       postalCode: lease.lot?.building?.postalCode ?? null,
+      naturalPersonLessor: lease.society?.naturalPersonLessor ?? null,
     };
     const freezeFrom = dpeFreezeStartDate(freezeInput);
     const pendingRevision = proposal.pendingRevision;

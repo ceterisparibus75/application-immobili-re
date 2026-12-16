@@ -225,7 +225,10 @@ export async function prepareLeaseCreation(
     throw new LeaseCreationError(subscription.message ?? "Abonnement inactif : création impossible.");
   }
 
-  const society = await prisma.society.findFirst({ where: { id: societyId }, select: { legalForm: true } });
+  const society = await prisma.society.findFirst({
+    where: { id: societyId },
+    select: { legalForm: true, naturalPersonLessor: true },
+  });
   const legal = getLeaseLegalIssues({
     leaseType: terms.leaseType,
     baseRentHT: terms.baseRentHT,
@@ -235,6 +238,7 @@ export async function prepareLeaseCreation(
     billingTerm: terms.billingTerm ?? "A_ECHOIR",
     vatApplicable: terms.vatApplicable,
     landlordLegalForm: society?.legalForm ?? null,
+    landlordNaturalPerson: society?.naturalPersonLessor ?? null,
   });
   if (legal.errors.length > 0) throw new LeaseCreationError(legal.errors.join(" "));
 

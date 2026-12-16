@@ -24,6 +24,8 @@ import { LEGAL_FORMS } from "@/lib/constants";
 import { checkNumberField, normalizeNumberInput } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { LeasePrefixCard } from "./_components/lease-prefix-card";
+import { NaturalPersonLessorField } from "@/components/societes/natural-person-lessor-field";
+import { defaultNaturalPersonLessor } from "@/lib/lessor-type";
 
 export default function ModifierSocietePage() {
   const router = useRouter();
@@ -37,10 +39,13 @@ export default function ModifierSocietePage() {
   const [errorField, setErrorField] = useState<string | null>(null);
   const errorRef = useScrollToError(error);
   const [form, setForm] = useState<Record<string, string> | null>(null);
+  // Bailleur personne physique ou défini à l'article 13 (décision du 16/12/2026).
+  const [naturalPersonLessor, setNaturalPersonLessor] = useState(false);
 
   useEffect(() => {
     getSocietyById(id).then((s) => {
       if (!s) return router.push("/societes");
+      setNaturalPersonLessor(s.naturalPersonLessor);
       setForm({
         name: s.name ?? "",
         legalForm: s.legalForm ?? "",
@@ -132,7 +137,7 @@ export default function ModifierSocietePage() {
       ...form,
       shareCapital: capital.trim() === "" ? capital : normalizeNumberInput(capital),
     };
-    const result = await updateSociety({ id, ...payload });
+    const result = await updateSociety({ id, ...payload, naturalPersonLessor });
     if (result.success) {
       router.push(`/societes/${id}`);
     } else {
@@ -192,9 +197,21 @@ export default function ModifierSocietePage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="legalForm">Forme juridique *</Label>
-                <NativeSelect id="legalForm" name="legalForm" options={[...LEGAL_FORMS]} value={form.legalForm} onChange={(e) => set("legalForm", e.target.value)} required />
+                <NativeSelect
+                  id="legalForm"
+                  name="legalForm"
+                  options={[...LEGAL_FORMS]}
+                  value={form.legalForm}
+                  onChange={(e) => {
+                    set("legalForm", e.target.value);
+                    // Nouvelle forme juridique : case remise à sa valeur par défaut, modifiable.
+                    setNaturalPersonLessor(defaultNaturalPersonLessor(e.target.value));
+                  }}
+                  required
+                />
               </div>
             </div>
+            <NaturalPersonLessorField checked={naturalPersonLessor} onCheckedChange={setNaturalPersonLessor} />
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="siret">

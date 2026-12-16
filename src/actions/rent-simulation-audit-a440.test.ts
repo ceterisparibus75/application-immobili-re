@@ -95,6 +95,7 @@ describe("A440 (relecture adverse) — gel DPE : hausse seulement, date de valid
   const habitationF = {
     indexationRegime: "LOI_1989", leaseType: "HABITATION", indexType: "POURCENTAGE_FIXE", fixedAnnualIndexationRate: 3,
     startDate: ymd(2024, 1, 1), endDate: ymd(2027, 1, 1), durationMonths: 36,
+    society: { naturalPersonLessor: false },
     lot: { dpeClass: "F", building: { postalCode: "69003", diagnostics: [] } },
   };
 

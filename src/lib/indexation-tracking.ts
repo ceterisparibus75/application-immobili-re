@@ -356,7 +356,7 @@ export interface CalendarLeaseInput {
   indices: IndexRow[];
   context?: Pick<
     RevisionProposalContext,
-    "dpeClass" | "dpeSource" | "territory" | "postalCode" | "renewalDates" | "lastFixationRentHT"
+    "dpeClass" | "dpeSource" | "territory" | "postalCode" | "renewalDates" | "naturalPersonLessor" | "lastFixationRentHT"
   >;
 }
 

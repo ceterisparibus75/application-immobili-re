@@ -577,6 +577,15 @@ model Society {
   vatRegime    VatRegime
   fiscalRegime FiscalRegime? // Regime fiscal specifique (personne physique)
 
+  // Bailleur personne physique ou défini à l'article 13 de la loi du 6 juillet
+  // 1989 (ex. SCI familiale) — décision du 16/12/2026. Fixe la durée de la
+  // reconduction tacite d'un bail d'habitation vide et sa durée initiale
+  // minimale (art. 10 : 3 ans, sinon 6 ans). Défaut déduit de la forme
+  // juridique (`defaultNaturalPersonLessor`, src/lib/lessor-type.ts), modifiable
+  // sur la fiche de la société. Migration 20261216340000_bailleur_personne_physique
+  // (scripts/20261216_bailleur_personne_physique.sql).
+  naturalPersonLessor Boolean @default(false)
+
   // Expert-comptable
   accountantName  String?
   accountantFirm  String?

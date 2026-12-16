@@ -44,7 +44,7 @@ import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { getLeaseExitSummary } from "@/actions/lease-exit";
@@ -142,7 +142,7 @@ export default async function BailDetailPage({
 
   const isActive = lease.status === "EN_COURS";
   // B11 : terme dépassé sans congé → reconduction / prolongation tacite.
-  const term = getLeaseTermStatus(lease);
+  const term = getLeaseTermStatus({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) });
   // eslint-disable-next-line react-hooks/purity
   const nowMs = Date.now();
 

@@ -106,6 +106,8 @@ export async function validateRevision(
               where: { amendmentType: "RENOUVELLEMENT" },
               select: { amendmentType: true, effectiveDate: true },
             },
+            // Durée des reconductions d'un bail vide : 3 ou 6 ans selon le bailleur (art. 10).
+            society: { select: { naturalPersonLessor: true } },
             lot: {
               select: {
                 dpeClass: true,
@@ -160,6 +162,7 @@ export async function validateRevision(
       durationMonths: revision.lease.durationMonths,
       renewalDates: renewalDatesOf(revision.lease.amendments),
       postalCode: revision.lease.lot?.building?.postalCode ?? null,
+      naturalPersonLessor: revision.lease.society?.naturalPersonLessor ?? null,
     };
     if (revision.newRentHT - revision.previousRentHT > 0.005 && isDpeFreezeApplicable(freezeInput, effectiveDate)) {
       return { success: false, error: DPE_FREEZE_REFUSAL_MESSAGE };

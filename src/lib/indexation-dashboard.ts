@@ -339,6 +339,7 @@ export async function loadIndexationDashboard(
         territory,
         postalCode: lease.lot.building.postalCode,
         renewalDates: renewalDatesOf(lease.amendments),
+        naturalPersonLessor: lease.society?.naturalPersonLessor ?? null,
         lastFixationRentHT: lease.baseRentHT,
       },
     });

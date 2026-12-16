@@ -37,6 +37,9 @@ FAILED_CANDIDATES=(
   # Rattrapage A293 (16/12/2026) : entièrement idempotente, un rejeu après
   # échec (ex. lock_timeout de 5 s dépassé) est sûr.
   "20261216120000_rattrapage_scripts_sql"
+  # Bailleur personne physique (16/12/2026) : colonne ajoutée après contrôle du
+  # catalogue, rejouable après échec (lock_timeout de 5 s dépassé).
+  "20261216340000_bailleur_personne_physique"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do
