@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { prismaMock } from "@/test/mocks/prisma";
-import { generateFec } from "./fec-export";
+import { computeFecRowsToFreeze, generateFec } from "./fec-export";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const FISCAL_YEAR_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -148,6 +148,11 @@ describe("A297 — le FEC d'un exercice clos ne change pas quand une fiche est r
     expect(result.anomalies).toContainEqual(
       expect.objectContaining({ severity: "error", message: expect.stringMatching(/ligne figee .* ne correspond plus/) })
     );
+    // Jamais reproposée au figement (le figement n'écrit que les lignes NULL :
+    // la reprise échouerait sur « Figement FEC incomplet »).
+    const toFreeze = await computeFecRowsToFreeze(prismaMock, SOCIETY_ID, FISCAL_YEAR_ID);
+    const alteredLineId = data.entries[0].lines[0].id;
+    expect(toFreeze.map((r) => r.lineId)).not.toContain(alteredLineId);
   });
 });
 
