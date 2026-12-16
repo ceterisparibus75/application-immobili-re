@@ -466,7 +466,7 @@ describe("A290 / A291 — progression par étape et déclenchement idempotent", 
 
     expect(order).toEqual(["running", "envoi", "success", "COMPLETED"]);
     expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: "run-1", status: "RUNNING" },
+      where: expect.objectContaining({ id: "run-1", status: "RUNNING", startedAt: expect.any(Date) }),
     }));
   });
 
@@ -475,7 +475,7 @@ describe("A290 / A291 — progression par étape et déclenchement idempotent", 
     vi.mocked(sendMail).mockClear();
     await expect(
       executeWorkflowSteps(mailWorkflow.steps, baseCtx, { onProgress: async () => { throw new Error("base indisponible"); } })
-    ).rejects.toThrow("base indisponible");
+    ).rejects.toThrow(/exécution interrompue/);
     expect(sendMail).not.toHaveBeenCalled();
   });
 
@@ -508,5 +508,20 @@ describe("A290 / A291 — progression par étape et déclenchement idempotent", 
     prismaMock.workflow.findMany.mockRejectedValue(new Error("DB down"));
     const result = await triggerEventWorkflows("invoice.overdue", { societyId: SOCIETY_ID }, { idempotencyKey: "audit-1" });
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("Revue de A290 — identifiants d'étape en double dans un workflow existant", () => {
+  it("A290 — deux étapes au même identifiant sont toutes deux exécutées et suivies séparément", async () => {
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "u1" }] as never);
+    prismaMock.notification.create.mockClear();
+    vi.mocked(sendMail).mockClear();
+    const results = await executeWorkflowSteps([
+      { id: "1", type: "send_notification", config: { title: "A" } },
+      { id: "1", type: "send_email", config: { to: "gestion@bailleur.fr" } },
+    ], baseCtx);
+    expect(results.map((r) => r.status)).toEqual(["success", "success"]);
+    expect(new Set(results.map((r) => r.stepId)).size).toBe(2);
+    expect(sendMail).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,7 +2,7 @@ import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { matchesSchedule } from "@/lib/workflow-schedule";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { reservedRunData, runReservedWorkflow } from "@/lib/workflow-engine";
+import { reservedRunData, runReservedWorkflow, WorkflowLeaseLostError } from "@/lib/workflow-engine";
 import { newWorkflowRunProgress, type WorkflowStep } from "@/lib/workflow-run-progress";
 import { recoverStaleWorkflowRuns, type WorkflowRunRecoverySummary } from "@/lib/workflow-run-recovery";
 import { verifyCronSecret } from "@/lib/cron-auth";
@@ -60,7 +60,10 @@ export async function GET(request: Request) {
         });
         if (!run) continue;
 
-        const outcome = await runReservedWorkflow({ id: run.id, workflowId: wf.id }, progress);
+        const outcome = await runReservedWorkflow(
+          { id: run.id, workflowId: wf.id, lease: new Date(progress.firstStartedAt) },
+          progress
+        );
         const hasFailed = outcome.status === "FAILED";
 
         if (hasFailed) {
@@ -70,6 +73,8 @@ export async function GET(request: Request) {
           executed++;
         }
       } catch (err) {
+        // Reprise par un autre passage : l'exécution continue ailleurs, pas un échec ici.
+        if (err instanceof WorkflowLeaseLostError) continue;
         failed++;
         if (errors.length < 10) {
           errors.push(`Workflow ${wf.name}: ${err instanceof Error ? err.message : "Erreur"}`);
@@ -82,7 +87,7 @@ export async function GET(request: Request) {
     try {
       recovery = await recoverStaleWorkflowRuns(now);
     } catch (err) {
-      recovery = { examined: 0, completed: 0, failed: 0, toVerify: 0, errors: [err instanceof Error ? err.message : "Erreur"] };
+      recovery = { examined: 0, completed: 0, failed: 0, toVerify: 0, demoClosed: 0, errors: [err instanceof Error ? err.message : "Erreur"] };
     }
     for (const message of recovery.errors) if (errors.length < 10) errors.push(message);
     // Une clôture en échec ou « à vérifier » compte comme un échec (signalé une seule fois :
@@ -98,7 +103,7 @@ export async function GET(request: Request) {
         failed,
         errors: errors.length > 0 ? errors : undefined,
         ...(recovery.examined > 0 || recovery.errors.length > 0
-          ? { recovery: { examined: recovery.examined, completed: recovery.completed, failed: recovery.failed, toVerify: recovery.toVerify } }
+          ? { recovery: { examined: recovery.examined, completed: recovery.completed, failed: recovery.failed, toVerify: recovery.toVerify, demoClosed: recovery.demoClosed } }
           : {}),
       },
       { succeeded: executed + recovery.completed, failed: failed + recoveryFailed }

@@ -13,7 +13,11 @@ import { prisma } from "@/lib/prisma";
  * TRANSACTION que le changement de statut (`details.etape = "transition"`). Le
  * déclenchement se fonde sur cet état persistant : une transition sans ligne
  * `details.etape = "traitement"` qui la référence est en attente et sera déclenchée au
- * passage suivant, tant que la facture reste EN_RETARD ou RELANCEE. La clé
+ * passage suivant de la tâche (le lundi suivant : elle est hebdomadaire), tant que la
+ * facture reste EN_RETARD ou RELANCEE. Une facture sans bail ou déjà couverte voit sa
+ * transition close « sans objet » dès le premier passage ; aucune transition n'est écrite
+ * pour la société de démonstration. Les lignes « traitement » portent l'entité technique
+ * INVOICE_OVERDUE_HANDLED_ENTITY. La clé
  * d'idempotence est l'identifiant de la ligne de transition : chaque workflow consommateur
  * réserve son exécution `event-<transition>-<workflow>` (clé primaire), donc un rejeu après
  * un traitement non enregistré ne crée aucun doublon. Aucun changement de schéma.
@@ -21,6 +25,12 @@ import { prisma } from "@/lib/prisma";
 
 export const INVOICE_OVERDUE_EVENT = "invoice.overdue";
 const AUDIT_ENTITY = "Invoice";
+/**
+ * Entité technique des lignes « traitement » (revue de A291) : masquée du journal d'audit
+ * des sociétés (TECHNICAL_AUDIT_ENTITIES, src/lib/audit.ts). La transition, elle, reste une
+ * ligne « Invoice » lisible : « Facture passée en retard ».
+ */
+export const INVOICE_OVERDUE_HANDLED_ENTITY = "InvoiceOverdueEventHandled";
 /** Taille des lots d'identifiants (clause IN). */
 const CHUNK = 500;
 
@@ -31,6 +41,8 @@ type HandledDetails = {
   transitionId: string;
   message: string;
   automatisations?: { concernees: number; lancees: number; dejaLancees: number };
+  /** Transition close sans déclenchement (facture sans bail ou déjà couverte). */
+  sansObjet?: true;
 };
 
 /** Lignes du journal d'audit à créer avec la transition (même transaction). */
@@ -71,11 +83,11 @@ export async function loadPendingInvoiceOverdueEvents(
       const rows = await prisma.auditLog.findMany({
         where: {
           societyId,
-          entity: AUDIT_ENTITY,
+          entity: { in: [AUDIT_ENTITY, INVOICE_OVERDUE_HANDLED_ENTITY] },
           entityId: { in: ids.slice(i, i + CHUNK) },
           details: { path: ["evenementInterne"], equals: INVOICE_OVERDUE_EVENT },
         },
-        select: { id: true, entityId: true, details: true, createdAt: true },
+        select: { id: true, entity: true, entityId: true, details: true, createdAt: true },
         orderBy: { createdAt: "asc" },
       });
       const handled = new Set(
@@ -86,7 +98,7 @@ export async function loadPendingInvoiceOverdueEvents(
       );
       for (const row of rows) {
         const details = row.details as Partial<TransitionDetails> | null;
-        if (details?.etape !== "transition" || handled.has(row.id)) continue;
+        if (row.entity !== AUDIT_ENTITY || details?.etape !== "transition" || handled.has(row.id)) continue;
         const list = pending.get(row.entityId) ?? [];
         list.push(row.id);
         pending.set(row.entityId, list);
@@ -96,29 +108,36 @@ export async function loadPendingInvoiceOverdueEvents(
   return pending;
 }
 
-/** Enregistre le traitement des transitions (une ligne par transition, la plus récente porte le déclenchement). */
+/**
+ * Enregistre le traitement des transitions (une ligne par transition ; la plus récente porte
+ * le déclenchement). `triggered = "sans-objet"` : facture sans bail ou déjà couverte au
+ * premier passage — la transition est close sans rien déclencher, pour ne pas être relue
+ * chaque semaine puis déclenchée des mois plus tard.
+ */
 export async function markInvoiceOverdueEventsHandled(
   invoice: { id: string; societyId: string },
   transitionIds: string[],
-  triggered: { matched: number; started: number; alreadyStarted: number }
+  triggered: { matched: number; started: number; alreadyStarted: number } | "sans-objet"
 ): Promise<void> {
   const latest = transitionIds[transitionIds.length - 1];
   await prisma.auditLog.createMany({
     data: transitionIds.map((transitionId) => ({
       societyId: invoice.societyId,
       action: "UPDATE" as const,
-      entity: AUDIT_ENTITY,
+      entity: INVOICE_OVERDUE_HANDLED_ENTITY,
       entityId: invoice.id,
       details: {
         evenementInterne: INVOICE_OVERDUE_EVENT,
         etape: "traitement",
         transitionId,
-        ...(transitionId === latest
-          ? {
-              message: `Automatisations « facture en retard » déclenchées (${triggered.matched} concernée(s))`,
-              automatisations: { concernees: triggered.matched, lancees: triggered.started, dejaLancees: triggered.alreadyStarted },
-            }
-          : { message: "Passage en retard antérieur, remplacé par le plus récent" }),
+        ...(triggered === "sans-objet"
+          ? { sansObjet: true as const, message: "Sans objet : facture sans bail ou déjà couverte, aucune automatisation déclenchée" }
+          : transitionId === latest
+            ? {
+                message: `Automatisations « facture en retard » déclenchées (${triggered.matched} concernée(s))`,
+                automatisations: { concernees: triggered.matched, lancees: triggered.started, dejaLancees: triggered.alreadyStarted },
+              }
+            : { message: "Passage en retard antérieur, remplacé par le plus récent" }),
       } satisfies HandledDetails,
     })),
   });

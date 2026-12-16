@@ -13,7 +13,10 @@
 -- ou rapprochée aurait pu être supprimée.
 --
 -- Contrôle a posteriori (lecture seule, 16/12/2026) : 0 écriture de quittance
--- restante, 0 rapprochement bancaire orphelin — aucune trace d'un effet indésirable.
+-- restante, 0 rapprochement bancaire orphelin. Le premier chiffre montre seulement que la
+-- suppression est allée au bout, PAS qu'aucune écriture d'exercice clos n'a été
+-- supprimée ; seule l'absence de rapprochement orphelin est un indice (aucune écriture
+-- liée à une transaction bancaire détachée). Preuve complète : sauvegarde antérieure.
 -- Requêtes : scripts/20261216_controle_quittances_lecture_seule.sql.
 --
 -- Toute nouvelle opération du même genre doit : exiger un exercice ouvert identifié

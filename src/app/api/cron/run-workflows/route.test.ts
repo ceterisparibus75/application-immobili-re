@@ -5,7 +5,10 @@ const { executeWorkflowSteps } = vi.hoisted(() => ({
   executeWorkflowSteps: vi.fn(),
 }));
 
-vi.mock("@/lib/workflow-steps", () => ({ executeWorkflowSteps }));
+vi.mock("@/lib/workflow-steps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflow-steps")>()),
+  executeWorkflowSteps,
+}));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
