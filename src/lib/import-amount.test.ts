@@ -41,4 +41,31 @@ describe("parseImportAmount — A203 (montant illisible ≠ zéro)", () => {
     expect(cents("  ")).toBe("empty");
     expect(cents(undefined)).toBe("empty");
   });
+
+  describe("A235 (contre-audit) — signes combinés et symbole monétaire au milieu", () => {
+    it.each(["(-125,00)", "(125,00-)", "(+125,00)", "-(125,00)", "(125,00)-", "-125,00-", "+-125", "-+125", "1€25", "1 €25", "12EUR50", "€€125", "125€€", "€125€"])(
+      "« %s » est illisible",
+      (raw) => {
+        expect(cents(raw)).toBe("invalid");
+      },
+    );
+
+    it.each([
+      ["-125,00", -12500],
+      ["(125,00)", -12500],
+      ["125,00-", -12500],
+      ["125,00 €", 12500],
+      ["€ 125,00", 12500],
+      ["€125,00", 12500],
+      ["1 234,56", 123456],
+      ["-125,00 €", -12500],
+      ["€ -125,00", -12500],
+      ["(125,00 €)", -12500],
+      ["(€ 125,00)", -12500],
+      ["125,00 EUR", 12500],
+      ["eur 125", 12500],
+    ])("« %s » reste lu → %s centimes", (raw, expected) => {
+      expect(cents(raw)).toBe(expected);
+    });
+  });
 });

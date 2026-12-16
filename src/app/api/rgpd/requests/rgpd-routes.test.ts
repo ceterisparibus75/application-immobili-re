@@ -766,6 +766,114 @@ describe("RGPD routes", () => {
       );
     });
 
+    it("A252 (contre-audit) — reprise après une erreur de nettoyage secondaire : un fichier encore en file garde la demande ouverte", async () => {
+      // 1er passage : anonymisation faite, 1 fichier non supprimé, puis le
+      // nettoyage secondaire (mandataire / contact) échoue.
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1", firstName: "Alice", lastName: "Durand" }] as never);
+      prismaMock.lease.count.mockResolvedValue(0);
+      anonymizeTenant.mockResolvedValue({ filesPending: 1, contactsKept: 0 });
+      eraseTenantRelatedPerson.mockRejectedValueOnce(new Error("panne"));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const first = await processCall("req-1", { action: "approve" });
+      expect(first.status).toBe(500);
+
+      // Reprise : le locataire est déjà anonymisé (plus retrouvé par son
+      // adresse), la file contient toujours le fichier de la demande.
+      prismaMock.gdprRequest.updateMany.mockClear();
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.tenant.findMany.mockResolvedValue([] as never);
+      prismaMock.rgpdStorageDeletion.count.mockResolvedValue(1);
+
+      const retry = await processCall("req-1", { action: "approve" });
+      const body = await retry.json();
+
+      expect(retry.status).toBe(200);
+      expect(body.status).toBe("files_pending");
+      expect(body.message).toContain("1 fichier(s)");
+      expect(prismaMock.rgpdStorageDeletion.count).toHaveBeenCalledWith({ where: { gdprRequestId: "req-1" } });
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: expect.objectContaining({ status: "files_pending" }),
+      });
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: "completed" }) })
+      );
+    });
+
+    it("A252 (contre-audit) — plus aucun fichier en file : la demande est clôturée", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      prismaMock.tenant.findMany.mockResolvedValue([] as never);
+      prismaMock.rgpdStorageDeletion.count.mockResolvedValue(0);
+
+      const response = await processCall("req-1", { action: "approve" });
+      const body = await response.json();
+
+      expect(body.status).toBe("completed");
+    });
+
+    it("A253 (contre-audit) — une erreur après l'anonymisation ne remet pas la demande en attente", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+      prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1", firstName: "Alice", lastName: "Durand" }] as never);
+      prismaMock.lease.count.mockResolvedValue(0);
+      eraseTenantRelatedPerson.mockRejectedValueOnce(new Error("panne"));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const response = await processCall("req-1", { action: "approve" });
+      const body = await response.json();
+
+      expect(response.status).toBe(500);
+      expect(body.error).toContain("ne peut plus être refusée");
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: expect.objectContaining({ status: "interrupted" }),
+      });
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: "pending" }) })
+      );
+    });
+
+    it("A253 (contre-audit) — une demande interrompue après l'anonymisation ne peut plus être refusée", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+
+      const response = await processCall("req-1", { action: "refuse", reason: "Identité non vérifiée" });
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.error).toContain("ne peut plus être refusée");
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("A253 (contre-audit) — le refus n'aboutit que sur une demande encore en attente (condition en base)", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
+
+      await processCall("req-1", { action: "refuse", reason: "Doublon" });
+
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "req-1", societyId: "society-1", status: "pending" } })
+      );
+    });
+
+    it("A253 (contre-audit) — une demande interrompue se reprend et reste non refusable si la reprise échoue avant l'effacement", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-2", firstName: "Bob", lastName: "Martin" }] as never);
+      prismaMock.lease.count.mockResolvedValue(1);
+
+      const response = await processCall("req-1", { action: "approve" });
+
+      expect(response.status).toBe(409);
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenNthCalledWith(1, {
+        where: expect.objectContaining({ OR: expect.arrayContaining([{ status: "interrupted" }]) }),
+        data: { status: "processing", processedBy: "user-1" },
+      });
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: expect.objectContaining({ status: "interrupted" }),
+      });
+    });
+
     it("A251 — une fiche contact conservée car utilisée ailleurs est signalée dans les notes", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
       prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1", firstName: "Alice", lastName: "Durand" }] as never);

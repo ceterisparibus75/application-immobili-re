@@ -89,4 +89,20 @@ describe("GdprRequestActions", () => {
     fireEvent.click(screen.getByRole("button", { name: /Approuver/ }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("bail en cours"));
   });
+
+  it("A253 (contre-audit) — traitement commencé : « Reprendre le traitement », pas de bouton Refuser", async () => {
+    confirm.mockResolvedValue(true);
+    fetchMock.mockResolvedValue(jsonResponse(200, { message: "Demande traitée avec succès", status: "completed" }));
+    render(<GdprRequestActions requestId="req-9" requestType="deletion" requesterName="Alice" canRefuse={false} />);
+
+    expect(screen.queryByRole("button", { name: /Refuser/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Reprendre le traitement/ }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: "Reprendre le traitement" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/rgpd/requests/req-9/process",
+      expect.objectContaining({ body: JSON.stringify({ action: "approve" }) })
+    );
+  });
 });

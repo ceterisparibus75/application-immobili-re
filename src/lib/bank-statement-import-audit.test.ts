@@ -60,6 +60,31 @@ describe("A235 — montants du relevé", () => {
   });
 });
 
+describe("A235 (contre-audit) — signes combinés et symbole au milieu du nombre", () => {
+  it.each(["(-125,00)", "(125,00-)", "(–125,00)", "1€25", "--125,00"])("« %s » est illisible", (raw) => {
+    expect(cents(raw)).toBe("invalid");
+  });
+
+  it("buildStatementRows : la ligne est signalée (montant illisible), jamais +125 € ni 125 €", () => {
+    const rows = buildStatementRows(
+      {
+        rows: [
+          { Date: "01/02/2026", Libellé: "A", Montant: "(-125,00)" },
+          { Date: "01/02/2026", Libellé: "B", Montant: "(125,00-)" },
+          { Date: "01/02/2026", Libellé: "C", Montant: "1€25" },
+          { Date: "01/02/2026", Libellé: "D", Montant: "(125,00)" },
+          { Date: "01/02/2026", Libellé: "E", Montant: "€ 125,00" },
+        ],
+      },
+      MAPPING,
+    );
+    expect(rows.map((r) => r.amount)).toEqual([null, null, null, -125, 125]);
+    expect(rows[0].amountError).toContain("(-125,00)");
+    expect(rows[1].amountError).toContain("(125,00-)");
+    expect(rows[2].amountError).toContain("1€25");
+  });
+});
+
 describe("A236 — dates du relevé", () => {
   it.each([
     ["05/02/2026", "2026-02-05"],
