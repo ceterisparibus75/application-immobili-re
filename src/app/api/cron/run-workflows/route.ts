@@ -2,7 +2,8 @@ import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { matchesSchedule } from "@/lib/workflow-schedule";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { reservedRunData, runReservedWorkflow, WorkflowLeaseLostError } from "@/lib/workflow-engine";
+import { reservedRunData, runReservedWorkflow, WorkflowInterruption, WorkflowLeaseLostError } from "@/lib/workflow-engine";
+import { reportError } from "@/lib/non-blocking-log";
 import { newWorkflowRunProgress, type WorkflowStep } from "@/lib/workflow-run-progress";
 import { recoverStaleWorkflowRuns, type WorkflowRunRecoverySummary } from "@/lib/workflow-run-recovery";
 import { verifyCronSecret } from "@/lib/cron-auth";
@@ -18,6 +19,7 @@ export async function GET(request: Request) {
   const now = new Date();
   let executed = 0;
   let failed = 0;
+  let interrupted = 0;
   const errors: string[] = [];
 
   try {
@@ -75,6 +77,14 @@ export async function GET(request: Request) {
       } catch (err) {
         // Reprise par un autre passage : l'exécution continue ailleurs, pas un échec ici.
         if (err instanceof WorkflowLeaseLostError) continue;
+        // Interruption (progression ou diffusion non enregistrée) : l'exécution reste RUNNING
+        // et sera reprise sans doublon après 15 min — comptée à part, pas en échec.
+        if (err instanceof WorkflowInterruption) {
+          interrupted++;
+          reportError("cron/run-workflows.interrupted", err, { workflowId: wf.id });
+          if (errors.length < 10) errors.push(`Workflow ${wf.name}: ${err.message} — reprise automatique dans 15 minutes`);
+          continue;
+        }
         failed++;
         if (errors.length < 10) {
           errors.push(`Workflow ${wf.name}: ${err instanceof Error ? err.message : "Erreur"}`);
@@ -101,6 +111,7 @@ export async function GET(request: Request) {
         scheduled: scheduled.length,
         executed,
         failed,
+        ...(interrupted > 0 ? { interrupted } : {}),
         errors: errors.length > 0 ? errors : undefined,
         ...(recovery.examined > 0 || recovery.errors.length > 0
           ? { recovery: { examined: recovery.examined, completed: recovery.completed, failed: recovery.failed, toVerify: recovery.toVerify, demoClosed: recovery.demoClosed } }

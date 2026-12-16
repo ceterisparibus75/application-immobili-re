@@ -33,3 +33,11 @@ describe("WorkflowActions — exécution manuelle (A303)", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Workflow exécuté"));
   });
 });
+
+describe("WorkflowActions — exécution en cours ou interrompue (A302)", () => {
+  it("A302 — bouton Exécuter désactivé et avertissement affiché", () => {
+    render(<WorkflowActions societyId="soc" workflowId="wf" workflowName="Relance" isActive runInProgress />);
+    expect(screen.getByRole("button", { name: /Exécuter/ })).toBeDisabled();
+    expect(screen.getByText(/reprise automatiquement.*Ne la relancez pas/)).toBeInTheDocument();
+  });
+});

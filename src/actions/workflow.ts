@@ -12,7 +12,9 @@ import {
   type CreateWorkflowInput,
   type UpdateWorkflowInput,
 } from "@/validations/workflow";
-import { reservedRunData, runReservedWorkflow } from "@/lib/workflow-engine";
+import { reservedRunData, runReservedWorkflow, WorkflowInterruption } from "@/lib/workflow-engine";
+import { reportError } from "@/lib/non-blocking-log";
+import { manualRunMessage, RUN_INTERRUPTED_MESSAGE, RUN_PENDING_MESSAGE } from "@/lib/workflow-run-progress";
 import { newWorkflowRunProgress, workflowRunPerformedActions, type WorkflowStep } from "@/lib/workflow-run-progress";
 import {
   requireSocietyActionContext,
@@ -153,6 +155,14 @@ export async function runWorkflow(
     });
     if (!workflow) return { success: false, error: "Workflow introuvable" };
 
+    // Revue A302 : une exécution en cours ou interrompue sera reprise par run-workflows ;
+    // la relancer servirait une seconde fois les destinataires déjà servis.
+    const pending = await prisma.workflowRun.findFirst({
+      where: { workflowId, status: "RUNNING" },
+      select: { id: true },
+    });
+    if (pending) return { success: false, error: RUN_PENDING_MESSAGE };
+
     // Réservation avec progression (A290) : une interruption est reprise ou clôturée
     // par la tâche run-workflows au lieu de laisser l'exécution « En cours ».
     const steps = (workflow.steps as WorkflowStep[]) ?? [];
@@ -175,22 +185,26 @@ export async function runWorkflow(
       return { success: false, error: outcome.error || "Échec du workflow" };
     }
     // A303 : une exécution sans erreur n'est un succès « avec actions » que si une action a
-    // réellement eu lieu (une exécution manuelle n'a ni montant ni priorité : une condition
-    // sur ces données est fausse et les actions suivantes sont ignorées).
+    // réellement eu lieu.
     const actionsPerformed = workflowRunPerformedActions(progress.plan, outcome.results);
+    const triggerType = (workflow.trigger as { type?: string } | null)?.type;
     return {
       success: true,
       data: {
         runId: run.id,
         actionsPerformed,
-        message: actionsPerformed
-          ? "Workflow exécuté"
-          : "Condition non remplie : aucune action effectuée. Une exécution manuelle ne fournit ni montant ni priorité.",
+        message: manualRunMessage(actionsPerformed, outcome.results, triggerType),
       },
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof WorkflowInterruption) {
+      // Exécution restée RUNNING : reprise sans doublon par run-workflows (A290/A302).
+      reportError("actions/workflow.run-interrupted", error, { societyId, workflowId });
+      revalidatePath("/workflows");
+      return { success: false, error: RUN_INTERRUPTED_MESSAGE };
+    }
     console.error("[runWorkflow]", error);
     return { success: false, error: "Erreur lors de l'exécution" };
   }

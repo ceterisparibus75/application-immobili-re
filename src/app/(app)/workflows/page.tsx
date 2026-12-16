@@ -78,6 +78,16 @@ export default async function WorkflowsPage() {
     orderBy: [{ isActive: "desc" }, { updatedAt: "desc" }],
   });
 
+  // Revue A302 : workflows ayant une exécution RUNNING (en cours ou interrompue, reprise
+  // automatiquement) — leur bouton Exécuter est désactivé.
+  const runningWorkflowIds = new Set(
+    (await prisma.workflowRun.findMany({
+      where: { status: "RUNNING", workflow: { societyId } },
+      select: { workflowId: true },
+      distinct: ["workflowId"],
+    })).map((run) => run.workflowId)
+  );
+
   const activeCount = workflows.filter((w) => w.isActive).length;
   const totalRuns = workflows.reduce((s, w) => s + w.runCount, 0);
 
@@ -202,6 +212,7 @@ export default async function WorkflowsPage() {
                     workflowId={wf.id}
                     workflowName={wf.name}
                     isActive={wf.isActive}
+                    runInProgress={runningWorkflowIds.has(wf.id)}
                   />
                 </CardContent>
               </Card>

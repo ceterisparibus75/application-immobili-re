@@ -70,7 +70,9 @@ async function handleSendNotification(
 
   // Anti-IDOR : un destinataire explicite doit être membre de la société du
   // workflow (sinon un workflow pourrait écrire dans la boîte d'un autre client).
-  if (targetUserId) {
+  // Déjà servi lors d'un passage précédent : rien à envoyer, pas de nouveau contrôle (un
+  // membre parti entre-temps ne doit pas faire échouer une diffusion déjà faite).
+  if (targetUserId && !delivered.has(targetUserId)) {
     await assertUserMemberOfSociety(ctx.societyId, targetUserId);
   }
 
@@ -178,7 +180,9 @@ export type ExecuteWorkflowStepsOptions = {
 };
 
 function interruption(error: unknown, message: string): WorkflowInterruption {
-  return error instanceof WorkflowInterruption ? error : new WorkflowInterruption(message, error);
+  if (error instanceof WorkflowInterruption) return error;
+  const cause = error instanceof Error ? error.message : String(error);
+  return new WorkflowInterruption(`${message} (cause : ${cause})`, error);
 }
 
 export async function executeWorkflowSteps(

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Play, Trash2 } from "lucide-react";
 import { deleteWorkflow, runWorkflow, toggleWorkflow } from "@/actions/workflow";
+import { RUN_PENDING_MESSAGE } from "@/lib/workflow-run-progress";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -24,6 +25,8 @@ type WorkflowActionsProps = {
   workflowId: string;
   workflowName: string;
   isActive: boolean;
+  /** Une exécution est RUNNING (en cours ou interrompue) : relance interdite (revue A302). */
+  runInProgress?: boolean;
 };
 
 export function WorkflowActions({
@@ -31,6 +34,7 @@ export function WorkflowActions({
   workflowId,
   workflowName,
   isActive,
+  runInProgress = false,
 }: WorkflowActionsProps) {
   const router = useRouter();
   const [active, setActive] = useState(isActive);
@@ -82,6 +86,10 @@ export function WorkflowActions({
   }
 
   return (
+    <>
+    {runInProgress && (
+      <p className="text-xs text-warning" role="status">{RUN_PENDING_MESSAGE}</p>
+    )}
     <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
       <div className="flex items-center gap-2">
         <Switch
@@ -96,7 +104,13 @@ export function WorkflowActions({
       </div>
 
       <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" onClick={handleRun} disabled={isRunning || isDeleting}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleRun}
+          disabled={isRunning || isDeleting || runInProgress}
+          title={runInProgress ? RUN_PENDING_MESSAGE : undefined}
+        >
           {isRunning ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
@@ -136,5 +150,6 @@ export function WorkflowActions({
         </AlertDialog>
       </div>
     </div>
+    </>
   );
 }

@@ -525,3 +525,42 @@ describe("Revue de A290 — identifiants d'étape en double dans un workflow exi
     expect(sendMail).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Revue de A302 — diffusion : cause, appartenance, délai de transaction", () => {
+  it("A302 — le message d'interruption reprend la cause", async () => {
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "A" }] as never);
+    await expect(executeWorkflowSteps([{ id: "d", type: "send_notification", config: {} }], baseCtx, {
+      onProgress: async () => undefined,
+      onDelivery: async () => { throw new Error("connexion perdue"); },
+    })).rejects.toThrow(/Diffusion interrompue.*connexion perdue/);
+  });
+
+  it("A302 — destinataire explicite déjà servi : appartenance non recontrôlée, rien n'est recréé", async () => {
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+    prismaMock.userSociety.findFirst.mockClear();
+    prismaMock.notification.create.mockClear();
+    const results = await executeWorkflowSteps(
+      [{ id: "d", type: "send_notification", config: { targetUserId: "ancien-membre" } }],
+      baseCtx,
+      { previous: [{ stepId: "d", status: "running", deliveries: { "ancien-membre": "done" } }], onProgress: async () => undefined, onDelivery: async () => undefined }
+    );
+    expect(results[0].status).toBe("success");
+    expect(prismaMock.userSociety.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.userSociety.findMany).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: expect.anything() }) }));
+    expect(prismaMock.notification.create).not.toHaveBeenCalled();
+  });
+
+  it("A302 — la transaction par destinataire a une attente de connexion explicite", async () => {
+    prismaMock.workflow.findMany.mockResolvedValue([
+      { id: "wf-n", isActive: true, trigger: { type: "event", config: { event: "ticket.created" } },
+        steps: [{ id: "d", type: "send_notification", config: {} }] },
+    ] as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "A" }] as never);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: "run-n" } as never);
+    prismaMock.workflowRun.update.mockResolvedValue({} as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+    prismaMock.notification.create.mockResolvedValue({} as never);
+    await triggerEventWorkflows("ticket.created", { societyId: SOCIETY_ID });
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ maxWait: 10_000 }));
+  });
+});
