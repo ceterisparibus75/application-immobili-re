@@ -82,18 +82,21 @@ describe("generateSuiviMensuel", () => {
       {
         issueDate: new Date("2026-01-15T00:00:00.000Z"),
         totalTTC: 1000,
+        invoiceType: "APPEL_LOYER",
         status: "PAYE",
         lease: { lot: { buildingId: "building-1" } },
       },
       {
         issueDate: new Date("2026-02-15T00:00:00.000Z"),
         totalTTC: 800,
+        invoiceType: "APPEL_LOYER",
         status: "EN_ATTENTE",
         lease: { lot: { buildingId: "building-1" } },
       },
       {
         issueDate: new Date("2026-03-15T00:00:00.000Z"),
         totalTTC: 400,
+        invoiceType: "APPEL_LOYER",
         status: "PAYE",
         lease: { lot: { buildingId: "other-building" } },
       },
@@ -142,7 +145,7 @@ describe("generateSuiviMensuel", () => {
       pdfCtx.reg,
       expect.any(Number),
       [
-        "Loyers facturés",
+        "Facturé net des avoirs",
         "1000.00 EUR",
         "800.00 EUR",
         "-",
@@ -248,6 +251,7 @@ describe("generateSuiviMensuel", () => {
       {
         issueDate: new Date("2026-04-15T00:00:00.000Z"),
         totalTTC: 700,
+        invoiceType: "APPEL_LOYER",
         status: "VALIDEE",
         buildingId: "building-1",
         lease: null,
@@ -274,7 +278,7 @@ describe("generateSuiviMensuel", () => {
       pdfCtx.reg,
       expect.any(Number),
       [
-        "Loyers facturés",
+        "Facturé net des avoirs",
         "-",
         "-",
         "-",
@@ -344,6 +348,7 @@ describe("generateSuiviMensuel", () => {
       {
         issueDate: new Date("2026-01-15T00:00:00.000Z"),
         totalTTC: 500,
+        invoiceType: "APPEL_LOYER",
         status: "EN_ATTENTE",
         lease: { lot: { buildingId: "building-1" } },
       },
@@ -408,12 +413,14 @@ describe("generateSuiviMensuel", () => {
       {
         issueDate: new Date("2026-01-10T00:00:00.000Z"),
         totalTTC: 4550,
+        invoiceType: "APPEL_LOYER",
         status: "PAYE",
         lease: { lot: { buildingId: "building-1" } },
       },
       {
         issueDate: new Date("2026-01-20T00:00:00.000Z"),
         totalTTC: 1000,
+        invoiceType: "APPEL_LOYER",
         status: "EN_ATTENTE",
         lease: { lot: { buildingId: "building-1" } },
       },
@@ -459,6 +466,7 @@ describe("generateSuiviMensuel", () => {
       {
         issueDate: new Date("2026-01-15T00:00:00.000Z"),
         totalTTC: 1000,
+        invoiceType: "APPEL_LOYER",
         status: "PAYE",
         lease: { lot: { buildingId: "building-1" } },
       },

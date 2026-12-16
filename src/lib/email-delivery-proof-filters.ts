@@ -16,7 +16,7 @@ const EMAIL_PROOF_STATUSES = new Set<EmailDeliveryProofStatus>([
  */
 export const DELIVERY_FAILURE_STATUSES = ["BOUNCED", "FAILED"] as const satisfies readonly EmailDeliveryProofStatus[];
 
-const EMAIL_PROOF_ENTITY_TYPES = new Set(["INVOICE", "RECEIPT", "CHARGE_STATEMENT", "LETTER"]);
+const EMAIL_PROOF_ENTITY_TYPES = new Set(["INVOICE", "RECEIPT", "CHARGE_STATEMENT", "LETTER", "REPORT_SCHEDULE"]);
 
 export type EmailDeliveryProofSearchParams = Record<string, string | string[] | undefined>;
 

@@ -24,6 +24,7 @@ const ENTITY_LABELS: Record<string, string> = {
   RECEIPT: "Quittance",
   CHARGE_STATEMENT: "Décompte de charges",
   LETTER: "Courrier",
+  REPORT_SCHEDULE: "Rapport programmé",
 };
 
 type EmailDeliveryProofsPageProps = {

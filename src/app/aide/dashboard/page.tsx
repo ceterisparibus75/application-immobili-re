@@ -144,7 +144,10 @@ export default function DashboardPage() {
           <li><strong>Rapport de valorisation</strong> : évolution de la valeur du patrimoine</li>
         </ul>
         <p>
-          Les rapports sont exportables en <strong>PDF</strong> ou <strong>Excel</strong>. Vous pouvez aussi planifier l'envoi automatique de rapports par email : l'envoi a lieu le 1er jour de chaque période (mois, trimestre, semestre ou année). Si une section n'a pas pu être générée, le courriel le signale ; si aucun destinataire n'a reçu le rapport, il est renvoyé au passage suivant.
+          Les rapports sont exportables en <strong>PDF</strong> ou <strong>Excel</strong>. Vous pouvez aussi planifier l'envoi automatique de rapports par email : l'envoi a lieu le 1er jour de chaque période (mois, trimestre, semestre ou année). Si une section n'a pas pu être générée, le courriel le signale ; si aucun destinataire n'a reçu le rapport, il est renvoyé au passage suivant. Chaque destinataire ne reçoit le rapport qu'une fois par période, même si l'envoi est repris après un incident ; chaque envoi figure dans les preuves d'envoi (type « Rapport programmé »).
+        </p>
+        <p>
+          Le <strong>suivi mensuel</strong> présente, par immeuble, le facturé net des avoirs (un mois peut être négatif quand un avoir est émis), les encaissements de l'exercice et un détail par locataire. Chaque facture reste au nom du locataire auquel elle a été émise, même après un changement de locataire sur le lot ; les refacturations sans bail ont une ligne par locataire. Un locataire qui a seulement réglé dans l'année une facture plus ancienne a aussi sa ligne : la somme des lignes est égale au total. Une facture passée en irrécouvrable reste facturée et ses encaissements restent comptés ; le reste non encaissé est indiqué comme perte sous le tableau. Exemple : appel de 1 000 €, avoir de 300 €, règlement de 700 € : facturé 700 €, encaissé 700 €, solde nul.
         </p>
         <p>
           <strong>Situation locative, vacance locative et rentabilité par lot</strong> appliquent les mêmes règles que le reste de l&apos;application, à la date du rapport (fin de l&apos;exercice pour un exercice passé) :

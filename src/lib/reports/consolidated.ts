@@ -4,6 +4,7 @@ import { isPdfCompatibleReportType } from "./format-support";
 import { reportError } from "@/lib/non-blocking-log";
 import type { ReportResult } from "./types";
 import { addMonthsClamped, startOfMonth } from "@/lib/date-months";
+import { getParisDateParts } from "@/lib/paris-date";
 
 /** Rapport consolidé : sections réellement incluses et sections en échec (A71, 17/12/2026). */
 export type ConsolidatedReportResult = ReportResult & {
@@ -128,6 +129,29 @@ export function computeNextRunAt(frequency: string, fromDate?: Date): Date {
   // Envoi à 8h00 (heure du serveur, UTC en production)
   next.setHours(8, 0, 0, 0);
   return next;
+}
+
+/** Type d'entité des preuves d'envoi des rapports programmés (suivi par destinataire, A362). */
+export const REPORT_SCHEDULE_PROOF_ENTITY = "REPORT_SCHEDULE";
+
+/**
+ * Clé stable de la période d'envoi d'une planification (A362, 16/12/2026) :
+ * mois, trimestre, semestre ou année civile de Paris de la date d'exécution.
+ * Une reprise dans la même période retrouve les destinataires déjà servis.
+ */
+export function reportSchedulePeriodKey(frequency: string, runDate: Date): string {
+  const { year, month } = getParisDateParts(runDate);
+  switch (frequency) {
+    case "TRIMESTRIEL":
+      return `T:${year}-T${Math.ceil(month / 3)}`;
+    case "SEMESTRIEL":
+      return `S:${year}-S${month <= 6 ? 1 : 2}`;
+    case "ANNUEL":
+      return `A:${year}`;
+    case "MENSUEL":
+    default:
+      return `M:${year}-${String(month).padStart(2, "0")}`;
+  }
 }
 
 /**
