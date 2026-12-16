@@ -8,6 +8,7 @@ import { NotificationsProvider } from "@/providers/notifications-provider";
 import { TopNav } from "@/components/layout/top-nav";
 import { Header } from "@/components/layout/header";
 import { Breadcrumb } from "@/components/layout/breadcrumb";
+import { DemoSocietyBanner } from "@/components/layout/demo-society-banner";
 import { SubscriptionBanner } from "@/components/layout/subscription-banner";
 import { IdleTimeoutProvider } from "@/providers/idle-timeout-provider";
 import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
@@ -114,6 +115,7 @@ export default async function AppLayout({
             <TopNav navigationFeatures={navigationFeatures} />
             <Header navigationFeatures={navigationFeatures} />
             <SubscriptionBanner />
+            <DemoSocietyBanner />
             <Breadcrumb />
             <main id="main-content" className="flex-1 overflow-y-auto px-6 py-6 lg:px-8" role="main">
               <PageTransition>{children}</PageTransition>

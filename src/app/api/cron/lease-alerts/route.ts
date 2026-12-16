@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -43,6 +44,7 @@ export async function GET(req: NextRequest) {
         deletedAt: null,
         exitDate: null,
         status: { not: "RESILIE" },
+        society: NOT_DEMO_SOCIETY,
       },
       select: {
         id: true,
@@ -115,6 +117,7 @@ export async function GET(req: NextRequest) {
     const expiringDiagnostics = await prisma.diagnostic.findMany({
       where: {
         expiresAt: { gte: now, lte: in30Days },
+        building: { society: NOT_DEMO_SOCIETY },
       },
       include: {
         building: {

@@ -93,7 +93,7 @@ export async function getOwnerSocieties(proprietaireId?: string): Promise<Action
 
   const where = proprietaireId
     ? { proprietaireId, proprietaire: { userId: context.userId } }
-    : { ownerId: context.userId };
+    : { ownerId: context.userId, isDemo: false }; // hors société de démonstration (A264)
 
   const societies = await prisma.society.findMany({
     where,
@@ -120,7 +120,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
   async (userId: string, proprietaireId: string | null): Promise<OwnerAnalytics> => {
     const where = proprietaireId
       ? { proprietaireId, proprietaire: { userId } }
-      : { ownerId: userId };
+      : { ownerId: userId, isDemo: false }; // hors société de démonstration (A264)
 
     const ownedSocieties = await prisma.society.findMany({
       where,
@@ -638,7 +638,7 @@ const FREQ_MULT: Record<string, number> = { MENSUEL: 12, TRIMESTRIEL: 4, SEMESTR
 async function getOwnerSocietyIds(userId: string, proprietaireId?: string): Promise<string[]> {
   const where = proprietaireId
     ? { proprietaireId, proprietaire: { userId } }
-    : { ownerId: userId };
+    : { ownerId: userId, isDemo: false }; // hors société de démonstration (A264)
   const societies = await prisma.society.findMany({
     where,
     select: { id: true },

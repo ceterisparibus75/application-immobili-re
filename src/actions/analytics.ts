@@ -564,7 +564,7 @@ export async function getConsolidatedAnalyticsData(proprietaireId?: string): Pro
 
   const where = proprietaireId
     ? { proprietaireId, proprietaire: { userId: context.userId } }
-    : { ownerId: context.userId };
+    : { ownerId: context.userId, isDemo: false }; // hors société de démonstration (A264)
 
   const societies = await prisma.society.findMany({
     where,

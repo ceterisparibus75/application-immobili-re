@@ -133,7 +133,7 @@ async function getManagedSocieties(userId: string) {
     where: {
       userId,
       role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] },
-      society: { isActive: true },
+      society: { isActive: true, isDemo: false }, // pas de résumé pour la société de démonstration (A264)
     },
     select: {
       society: { select: { id: true, name: true } },

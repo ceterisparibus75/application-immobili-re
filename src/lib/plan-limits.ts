@@ -3,6 +3,7 @@ import { PLANS, getStripe, planIdFromPriceId } from "@/lib/stripe";
 import type { PlanId } from "@/lib/stripe";
 import { env } from "@/lib/env";
 import { isMandataireSiret, isUserSuperAdmin, normalizeSiret } from "@/lib/proprietaire-access";
+import { DEMO_PLAN_NAME, DEMO_SOCIETY_MAX_LOTS, isDemoSociety } from "@/lib/demo-society";
 
 /**
  * Une société appartient-elle au groupe mandataire (MTG Holding), auquel cas
@@ -111,6 +112,17 @@ export type LotQuota =
  * `{ limited: false }`.
  */
 export async function getLotQuota(societyId: string): Promise<LotQuota> {
+  // Société de démonstration : plafond propre, hors offre (audit A264).
+  if (await isDemoSociety(societyId)) {
+    const used = await prisma.lot.count({ where: { building: { societyId } } });
+    return {
+      limited: true,
+      maxLots: DEMO_SOCIETY_MAX_LOTS,
+      planName: DEMO_PLAN_NAME,
+      used,
+      remaining: Math.max(0, DEMO_SOCIETY_MAX_LOTS - used),
+    };
+  }
   if (await isSocietyBillingExempt(societyId)) return { limited: false };
   const plan = await getEffectivePlan(societyId);
   const limits = PLANS[plan];
@@ -146,8 +158,9 @@ export async function checkLotLimit(societyId: string): Promise<{ allowed: boole
  * Verifie si un utilisateur a atteint la limite de societes de son plan.
  */
 export async function checkSocietyLimit(userId: string): Promise<{ allowed: boolean; message?: string }> {
+  // La société de démonstration ne compte pas dans le quota (audit A264).
   const userSocieties = await prisma.userSociety.findMany({
-    where: { userId },
+    where: { userId, society: { isDemo: false } },
     select: { societyId: true },
   });
 
@@ -174,6 +187,14 @@ export async function checkSocietyLimit(userId: string): Promise<{ allowed: bool
  * Verifie si une societe a atteint la limite d'utilisateurs de son plan.
  */
 export async function checkUserLimit(societyId: string): Promise<{ allowed: boolean; message?: string }> {
+  // Société de démonstration : son seul membre est l'utilisateur qui l'a créée
+  // (aucune invitation, donc aucun courriel vers un tiers).
+  if (await isDemoSociety(societyId)) {
+    return {
+      allowed: false,
+      message: "La société de démonstration n'accueille pas d'autres utilisateurs.",
+    };
+  }
   if (await isSocietyBillingExempt(societyId)) return { allowed: true };
   const plan = await getEffectivePlan(societyId);
   const limits = PLANS[plan];
@@ -206,6 +227,10 @@ export async function checkSubscriptionActive(societyId: string): Promise<{
   // Groupe mandataire (MTG Holding) : sort de la facturation du site.
   if (await isSocietyBillingExempt(societyId)) {
     return { active: true, status: "EXEMPT" };
+  }
+  // Société de démonstration : ni abonnement ni essai (audit A264).
+  if (await isDemoSociety(societyId)) {
+    return { active: true, status: "DEMO" };
   }
 
   let subscription = await prisma.subscription.findUnique({
@@ -410,8 +435,9 @@ export async function checkCoveredByOwnerSubscription(societyId: string): Promis
 
   // 4. Ordonner les sociétés par date de création (la plus ancienne en premier)
   //    La société sur laquelle l'abonnement est souscrit est toujours en tête.
+  // Une société de démonstration n'occupe aucune place du plan (audit A264).
   const societies = await prisma.society.findMany({
-    where: { id: { in: allSocietyIds } },
+    where: { id: { in: allSocietyIds }, isDemo: false },
     select: { id: true, createdAt: true },
     orderBy: { createdAt: "asc" },
   });
@@ -536,6 +562,8 @@ async function getSocietyPlan(societyId: string): Promise<PlanId> {
 export type SocietyUsageTier = { exempt: boolean; planId: PlanId; trial: boolean };
 
 export async function getSocietyUsageTier(societyId: string): Promise<SocietyUsageTier> {
+  // Démonstration : quotas d'un essai (jamais ceux d'une société exemptée).
+  if (await isDemoSociety(societyId)) return { exempt: false, planId: "STARTER", trial: true };
   if (await isSocietyBillingExempt(societyId)) return { exempt: true, planId: "ENTERPRISE", trial: false };
   const subscription = await prisma.subscription.findUnique({
     where: { societyId },

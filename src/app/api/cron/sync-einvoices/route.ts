@@ -35,6 +35,7 @@ export async function GET(request: Request) {
       ppfRegisteredAt: { not: null },
       siret: { not: null },
       isActive: true,
+      isDemo: false,
     },
     select: { id: true, name: true, siret: true },
   });
