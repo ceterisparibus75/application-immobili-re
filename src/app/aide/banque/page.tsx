@@ -152,6 +152,24 @@ export default function BanquePage() {
         </p>
       </HelpSection>
 
+      <HelpSection id="revision" title="Révision des comptes">
+        <p>
+          L'écran <strong>Comptabilité &gt; Révision</strong> suit la revue de chaque compte mouvementé de l'exercice : à justifier, en cours, justifié, revu ou point ouvert. La clôture de l'exercice exige que tous les comptes mouvementés soient revus et qu'aucun point ne reste ouvert.
+        </p>
+        <p>
+          Quand vous passez un compte à <strong>Revu</strong>, l'application mémorise ses mouvements à cet instant : totaux au débit et au crédit, solde, nombre de lignes et détail des lignes. Si une écriture du compte est ensuite ajoutée, modifiée, supprimée ou redatée, la révision n'est plus valable : la ligne affiche « Mouvements modifiés depuis la révision du JJ/MM/AAAA », le compte figure dans l'indicateur <strong>À revoir</strong> et la clôture est refusée tant que vous ne l'avez pas contrôlé puis revalidé (bouton <strong>Revalider</strong>). La validation d'un brouillon ou le lettrage ne modifient pas les mouvements et laissent la révision valable.
+        </p>
+        <p>
+          Enregistrer une observation (bouton <strong>Note</strong>) sur un compte déjà revu ne change ni le réviseur ni la date de révision : seule une validation ou une revalidation les met à jour. L&apos;enregistrement ne met à jour que la ligne du compte concerné : les observations que vous êtes en train de saisir sur d&apos;autres comptes sont conservées (pensez à les enregistrer avant d&apos;utiliser <strong>Actualiser</strong>).
+        </p>
+        <p>
+          Une fois l&apos;exercice clôturé, la révision reste consultable mais n&apos;est plus modifiable : statuts, notes et validations sont figés.
+        </p>
+        <InfoBox type="warning">
+          Si les mouvements d'un compte changent entre l'affichage du tableau et votre validation, la validation est refusée : actualisez le tableau et contrôlez les nouveaux mouvements avant de valider.
+        </InfoBox>
+      </HelpSection>
+
       <HelpSection id="cashflow" title="Module Cash-flow">
         <p>
           Le module <strong>Cash-flow</strong> (accessible via <strong>Cash-flow</strong> dans le menu) offre une vue complète et indépendante de vos flux de trésorerie, sans interférer avec la comptabilité.

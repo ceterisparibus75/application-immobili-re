@@ -11,164 +11,61 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import type { AccountReviewStatus } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import {
   detectAccountAnomalies,
   type AccountAnomaly,
 } from "@/lib/account-anomalies";
-import { fiscalYearDateRange } from "@/lib/accounting-dates";
+import {
+  ACCOUNT_REVIEW_LINE_SELECT,
+  accountReviewLinesWhere,
+  computeAccountMovementFingerprints,
+  emptyMovementFingerprint,
+  loadAccountMovementFingerprints,
+  reviewFreshness,
+  type AccountMovementFingerprint,
+} from "@/lib/account-review-fingerprint";
+import {
+  buildAccountReviewBoard,
+  getAccountReviewCycle,
+  type AccountReviewBoard,
+  type AccountReviewFreshness,
+  type AccountReviewRow,
+  type AccountReviewUpdate,
+} from "@/lib/account-review-utils";
 
-export type AccountReviewCycle =
-  | "Trésorerie"
-  | "Tiers"
-  | "TVA"
-  | "Immobilisations"
-  | "Produits"
-  | "Charges"
-  | "Autres";
-
-export type AccountReviewRow = {
-  accountId: string;
-  code: string;
-  label: string;
-  classe: string;
-  cycle: AccountReviewCycle;
-  totalDebit: number;
-  totalCredit: number;
-  balance: number;
-  status: AccountReviewStatus;
-  note: string | null;
-  reviewedAt: Date | null;
-  reviewedById: string | null;
-};
-
-export type AccountReviewBoard = {
-  fiscalYearId: string;
-  rows: AccountReviewRow[];
-  stats: {
-    total: number;
-    todo: number;
-    inProgress: number;
-    justified: number;
-    reviewed: number;
-    issue: number;
-    completionRate: number;
-  };
-  cycleStats: Array<{
-    cycle: AccountReviewCycle;
-    total: number;
-    todo: number;
-    inProgress: number;
-    justified: number;
-    reviewed: number;
-    issue: number;
-    completionRate: number;
-  }>;
-  cycleChecklist: Array<{
-    cycle: AccountReviewCycle;
-    status: AccountReviewStatus;
-    items: string[];
-  }>;
-};
+export type {
+  AccountReviewBoard,
+  AccountReviewCycle,
+  AccountReviewFreshness,
+  AccountReviewRow,
+  AccountReviewUpdate,
+} from "@/lib/account-review-utils";
 
 const updateReviewSchema = z.object({
   fiscalYearId: z.string().cuid(),
   accountId: z.string().cuid(),
-  status: z.enum(["TODO", "IN_PROGRESS", "JUSTIFIED", "REVIEWED", "ISSUE"]),
+  /** Absent = statut inchangé (enregistrement d'une note seule, A163). */
+  status: z.enum(["TODO", "IN_PROGRESS", "JUSTIFIED", "REVIEWED", "ISSUE"]).optional(),
+  /** Absent = note inchangée ; null ou vide = note effacée. */
   note: z.string().max(5000).optional().nullable(),
+  /** Revalidation explicite d'un compte déjà revu : nouveau réviseur, nouvelle date, nouvelle empreinte. */
+  revalidate: z.boolean().optional(),
+  /** Condensé des mouvements affichés à l'écran au moment de la validation (A161). */
+  movementsHash: z.string().max(128).optional(),
 });
+
+/** Message affiché quand les mouvements ont changé entre l'affichage et la validation. */
+const MOVEMENTS_CHANGED_BEFORE_VALIDATION =
+  "Les mouvements de ce compte ont changé depuis l'affichage : actualisez le tableau et contrôlez-les avant de valider.";
+
+/** Message de refus d'une modification sur un exercice clôturé (A162). */
+function closedFiscalYearMessage(year: number): string {
+  return `L'exercice ${year} est clôturé : la révision des comptes n'est plus modifiable.`;
+}
 
 function roundCents(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-function getAccountReviewCycle(code: string): AccountReviewCycle {
-  if (code.startsWith("512") || code.startsWith("53")) return "Trésorerie";
-  if (code.startsWith("445")) return "TVA";
-  if (code.startsWith("4")) return "Tiers";
-  if (code.startsWith("2")) return "Immobilisations";
-  if (code.startsWith("7")) return "Produits";
-  if (code.startsWith("6")) return "Charges";
-  return "Autres";
-}
-
-function buildStats(rows: AccountReviewRow[]): AccountReviewBoard["stats"] {
-  const total = rows.length;
-  const reviewed = rows.filter((row) => row.status === "REVIEWED").length;
-  const justified = rows.filter((row) => row.status === "JUSTIFIED").length;
-  const issue = rows.filter((row) => row.status === "ISSUE").length;
-  const inProgress = rows.filter((row) => row.status === "IN_PROGRESS").length;
-  const todo = rows.filter((row) => row.status === "TODO").length;
-
-  return {
-    total,
-    todo,
-    inProgress,
-    justified,
-    reviewed,
-    issue,
-    completionRate: total > 0 ? Math.round((reviewed / total) * 100) : 0,
-  };
-}
-
-function buildCycleStats(rows: AccountReviewRow[]): AccountReviewBoard["cycleStats"] {
-  const order: AccountReviewCycle[] = ["Trésorerie", "Tiers", "TVA", "Immobilisations", "Produits", "Charges", "Autres"];
-  return order
-    .map((cycle) => {
-      const cycleRows = rows.filter((row) => row.cycle === cycle);
-      return { cycle, ...buildStats(cycleRows) };
-    })
-    .filter((row) => row.total > 0);
-}
-
-const CYCLE_CHECKLIST_ITEMS: Record<AccountReviewCycle, string[]> = {
-  Trésorerie: [
-    "Rapprochements bancaires contrôlés",
-    "Soldes banque et caisse justifiés",
-  ],
-  Tiers: [
-    "Comptes tiers lettrés ou justifiés",
-    "Balances âgées et points ouverts revus",
-  ],
-  TVA: [
-    "TVA collectée et déductible cadrée",
-    "Déclarations TVA rapprochées de la comptabilité",
-  ],
-  Immobilisations: [
-    "Acquisitions et cessions justifiées",
-    "Amortissements et valeur nette contrôlés",
-  ],
-  Produits: [
-    "Loyers, refacturations et avoirs cadrés",
-    "Factures et quittances rapprochées",
-  ],
-  Charges: [
-    "Charges récupérables et non récupérables contrôlées",
-    "Justificatifs fournisseurs liés aux écritures",
-  ],
-  Autres: [
-    "Comptes résiduels analysés et justifiés",
-  ],
-};
-
-function getCycleStatus(rows: AccountReviewRow[]): AccountReviewStatus {
-  if (rows.some((row) => row.status === "ISSUE")) return "ISSUE";
-  if (rows.length > 0 && rows.every((row) => row.status === "REVIEWED")) return "REVIEWED";
-  if (rows.length > 0 && rows.every((row) => row.status === "JUSTIFIED" || row.status === "REVIEWED")) return "JUSTIFIED";
-  if (rows.some((row) => row.status === "IN_PROGRESS" || row.status === "JUSTIFIED" || row.status === "REVIEWED")) return "IN_PROGRESS";
-  return "TODO";
-}
-
-function buildCycleChecklist(rows: AccountReviewRow[]): AccountReviewBoard["cycleChecklist"] {
-  const cycles = [...new Set(rows.map((row) => row.cycle))];
-  return cycles.map((cycle) => {
-    const cycleRows = rows.filter((row) => row.cycle === cycle);
-    return {
-      cycle,
-      status: getCycleStatus(cycleRows),
-      items: CYCLE_CHECKLIST_ITEMS[cycle],
-    };
-  });
 }
 
 export async function getAccountReviewBoard(
@@ -180,7 +77,7 @@ export async function getAccountReviewBoard(
 
     const fiscalYear = await prisma.fiscalYear.findFirst({
       where: { id: fiscalYearId, societyId },
-      select: { id: true, startDate: true, endDate: true },
+      select: { id: true, startDate: true, endDate: true, isClosed: true },
     });
     if (!fiscalYear) return { success: false, error: "Exercice introuvable" };
 
@@ -191,17 +88,8 @@ export async function getAccountReviewBoard(
         orderBy: { code: "asc" },
       }),
       prisma.journalEntryLine.findMany({
-        where: {
-          account: { societyId },
-          journalEntry: {
-            entryDate: fiscalYearDateRange(fiscalYear),
-          },
-        },
-        select: {
-          debit: true,
-          credit: true,
-          accountId: true,
-        },
+        where: accountReviewLinesWhere(societyId, fiscalYear),
+        select: ACCOUNT_REVIEW_LINE_SELECT,
       }),
       prisma.accountReview.findMany({
         where: { societyId, fiscalYearId },
@@ -211,47 +99,39 @@ export async function getAccountReviewBoard(
           note: true,
           reviewedAt: true,
           reviewedById: true,
+          reviewedFingerprint: true,
         },
       }),
     ]);
 
-    const totals = new Map<string, { debit: number; credit: number }>();
-    for (const line of lines) {
-      const current = totals.get(line.accountId) ?? { debit: 0, credit: 0 };
-      current.debit = roundCents(current.debit + line.debit);
-      current.credit = roundCents(current.credit + line.credit);
-      totals.set(line.accountId, current);
-    }
-
+    const fingerprints = computeAccountMovementFingerprints(lines);
     const reviewByAccount = new Map(reviews.map((review) => [review.accountId, review]));
     const rows: AccountReviewRow[] = accounts.map((account) => {
-      const total = totals.get(account.id) ?? { debit: 0, credit: 0 };
+      const fingerprint = fingerprints.get(account.id) ?? emptyMovementFingerprint();
       const review = reviewByAccount.get(account.id);
+      const status = review?.status ?? "TODO";
       return {
         accountId: account.id,
         code: account.code,
         label: account.label,
         classe: account.type,
         cycle: getAccountReviewCycle(account.code),
-        totalDebit: roundCents(total.debit),
-        totalCredit: roundCents(total.credit),
-        balance: roundCents(total.debit - total.credit),
-        status: review?.status ?? "TODO",
+        totalDebit: roundCents(fingerprint.debitCents / 100),
+        totalCredit: roundCents(fingerprint.creditCents / 100),
+        balance: roundCents(fingerprint.balanceCents / 100),
+        lineCount: fingerprint.lineCount,
+        movementsHash: fingerprint.hash,
+        status,
         note: review?.note ?? null,
         reviewedAt: review?.reviewedAt ?? null,
         reviewedById: review?.reviewedById ?? null,
+        freshness: status === "REVIEWED" ? reviewFreshness(review?.reviewedFingerprint, fingerprint) : null,
       };
     });
 
     return {
       success: true,
-      data: {
-        fiscalYearId,
-        rows,
-        stats: buildStats(rows),
-        cycleStats: buildCycleStats(rows),
-        cycleChecklist: buildCycleChecklist(rows),
-      },
+      data: buildAccountReviewBoard(fiscalYearId, fiscalYear.isClosed, rows),
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -264,7 +144,7 @@ export async function getAccountReviewBoard(
 export async function updateAccountReview(
   societyId: string,
   input: z.infer<typeof updateReviewSchema>
-): Promise<ActionResult> {
+): Promise<ActionResult<AccountReviewUpdate>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -279,7 +159,7 @@ export async function updateAccountReview(
     const [fiscalYear, account] = await Promise.all([
       prisma.fiscalYear.findFirst({
         where: { id: parsed.data.fiscalYearId, societyId },
-        select: { id: true },
+        select: { id: true, startDate: true, endDate: true },
       }),
       prisma.accountingAccount.findFirst({
         where: { id: parsed.data.accountId, societyId, isActive: true },
@@ -289,34 +169,89 @@ export async function updateAccountReview(
     if (!fiscalYear) return { success: false, error: "Exercice introuvable" };
     if (!account) return { success: false, error: "Compte introuvable" };
 
-    const reviewedAt = parsed.data.status === "REVIEWED" ? new Date() : null;
-    const reviewedById = parsed.data.status === "REVIEWED" ? context.userId : null;
-    const note = parsed.data.note?.trim() ? parsed.data.note.trim() : null;
-
-    await prisma.accountReview.upsert({
-      where: {
-        societyId_fiscalYearId_accountId: {
-          societyId,
-          fiscalYearId: parsed.data.fiscalYearId,
-          accountId: parsed.data.accountId,
-        },
-      },
-      update: {
-        status: parsed.data.status,
-        note,
-        reviewedAt,
-        reviewedById,
-      },
-      create: {
+    const reviewKey = {
+      societyId_fiscalYearId_accountId: {
         societyId,
         fiscalYearId: parsed.data.fiscalYearId,
         accountId: parsed.data.accountId,
-        status: parsed.data.status,
-        note,
-        reviewedAt,
-        reviewedById,
       },
+    };
+
+    const outcome = await prisma.$transaction(async (tx) => {
+      // Verrou de l'exercice (A162) : une révision ne se modifie plus une fois l'exercice
+      // clôturé ; la clôture, qui met à jour la même ligne, attend la fin de cette transaction.
+      const locked = await tx.$queryRaw<Array<{ isClosed: boolean; year: number }>>`
+        SELECT "isClosed", "year" FROM "FiscalYear"
+        WHERE "id" = ${fiscalYear.id} AND "societyId" = ${societyId}
+        FOR UPDATE`;
+      const lockedYear = locked?.[0];
+      if (!lockedYear) return { error: "Exercice introuvable" } as const;
+      if (lockedYear.isClosed) return { error: closedFiscalYearMessage(lockedYear.year) } as const;
+
+      const existing = await tx.accountReview.findUnique({
+        where: reviewKey,
+        select: { status: true, note: true, reviewedAt: true, reviewedById: true, reviewedFingerprint: true },
+      });
+      const status = parsed.data.status ?? existing?.status ?? "TODO";
+      const note = parsed.data.note === undefined
+        ? existing?.note ?? null
+        : parsed.data.note?.trim() ? parsed.data.note.trim() : null;
+
+      // Réviseur, date et empreinte ne changent qu'à une (re)validation (A163) : passage à
+      // « Revu » depuis un autre statut, ou revalidation explicite. Une note sur un compte
+      // déjà revu ne les touche pas.
+      const stamp = status === "REVIEWED"
+        && (existing?.status !== "REVIEWED" || !existing.reviewedAt || parsed.data.revalidate === true);
+
+      let reviewedFingerprint: AccountMovementFingerprint | null = null;
+      let freshness: AccountReviewFreshness | null = null;
+      if (status === "REVIEWED") {
+        const fingerprints = await loadAccountMovementFingerprints(tx, societyId, fiscalYear, [account.id]);
+        const current = fingerprints.get(account.id) ?? emptyMovementFingerprint();
+        if (stamp) {
+          // Empreinte des mouvements validés (A161) : la révision redevient « à revoir » dès
+          // qu'ils changent. Refus si l'écran affichait d'autres mouvements que ceux en base.
+          if (parsed.data.movementsHash && parsed.data.movementsHash !== current.hash) {
+            return { error: MOVEMENTS_CHANGED_BEFORE_VALIDATION } as const;
+          }
+          reviewedFingerprint = current;
+          freshness = "CURRENT";
+        } else {
+          freshness = reviewFreshness(existing?.reviewedFingerprint, current);
+        }
+      }
+
+      const stampedAt = new Date();
+      const reviewFields = stamp
+        ? { reviewedAt: stampedAt, reviewedById: context.userId, reviewedFingerprint: reviewedFingerprint ?? Prisma.DbNull }
+        : status === "REVIEWED"
+          ? {}
+          : { reviewedAt: null, reviewedById: null, reviewedFingerprint: Prisma.DbNull };
+
+      await tx.accountReview.upsert({
+        where: reviewKey,
+        update: { status, note, ...reviewFields },
+        create: {
+          societyId,
+          fiscalYearId: parsed.data.fiscalYearId,
+          accountId: parsed.data.accountId,
+          status,
+          note,
+          ...reviewFields,
+        },
+      });
+      const review: AccountReviewUpdate = {
+        accountId: parsed.data.accountId,
+        status,
+        note,
+        reviewedAt: stamp ? stampedAt : status === "REVIEWED" ? existing?.reviewedAt ?? null : null,
+        reviewedById: stamp ? context.userId : status === "REVIEWED" ? existing?.reviewedById ?? null : null,
+        freshness,
+      };
+      return { status, reviewedFingerprint, noteOnly: parsed.data.status === undefined, review } as const;
     });
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const { reviewedFingerprint } = outcome;
 
     await createAuditLog({
       societyId,
@@ -326,12 +261,20 @@ export async function updateAccountReview(
       entityId: parsed.data.accountId,
       details: {
         fiscalYearId: parsed.data.fiscalYearId,
-        status: parsed.data.status,
+        status: outcome.status,
+        ...(outcome.noteOnly ? { event: "NOTE" } : {}),
+        ...(reviewedFingerprint
+          ? {
+              balanceCents: reviewedFingerprint.balanceCents,
+              lineCount: reviewedFingerprint.lineCount,
+            }
+          : {}),
       },
     });
 
     revalidatePath("/comptabilite/revision");
-    return { success: true };
+    // La page applique ces champs à la seule ligne concernée, sans recharger le tableau (A164).
+    return { success: true, data: outcome.review };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

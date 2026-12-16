@@ -19,7 +19,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useSociety } from "@/providers/society-provider";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { filterAccountReviewRows } from "@/lib/account-review-utils";
+import {
+  applyAccountReviewUpdate,
+  filterAccountReviewRows,
+  mergeSavedNote,
+} from "@/lib/account-review-utils";
 import { AnomalyCell } from "./_components/anomaly-cell";
 import { AccountReviewStatusBadge } from "@/components/ui/status-badge";
 import { ACCOUNT_REVIEW_STATUS_OPTIONS } from "@/lib/labels/accounting-status";
@@ -33,6 +37,16 @@ function selectClassName() {
 function parseStatus(value: string): AccountReviewRow["status"] | null {
   const option = STATUS_OPTIONS.find((item) => item.value === value);
   return option?.value ?? null;
+}
+
+/** Motif affiché sous une révision validée qui n'est plus valable (A161). */
+function reviewFreshnessMessage(row: AccountReviewRow): string {
+  if (row.freshness === "MOVEMENTS_CHANGED") {
+    return row.reviewedAt
+      ? `Mouvements modifiés depuis la révision du ${formatDate(row.reviewedAt)}`
+      : "Mouvements modifiés depuis la révision";
+  }
+  return "Révision antérieure au contrôle des mouvements : à revalider";
 }
 
 export default function AccountRevisionPage() {
@@ -103,24 +117,38 @@ export default function AccountRevisionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fiscalYearId]);
 
-  function updateRow(accountId: string, patch: Partial<Pick<AccountReviewRow, "status" | "note">>) {
+  /**
+   * Statut changé : statut + note en cours de la ligne. Note seule : la note, sans statut — le
+   * réviseur et la date d'un compte revu restent inchangés (A163). « Revalider » : nouvelle
+   * validation explicite.
+   */
+  function updateRow(
+    accountId: string,
+    patch: { status?: AccountReviewRow["status"]; note?: string; revalidate?: boolean },
+  ) {
     if (!activeSociety?.id || !fiscalYearId || !board) return;
     const row = board.rows.find((item) => item.accountId === accountId);
     if (!row) return;
 
-    const nextStatus = patch.status ?? row.status;
     const nextNote = patch.note ?? notes[accountId] ?? "";
 
     startTransition(async () => {
       const result = await updateAccountReview(activeSociety.id, {
         fiscalYearId,
         accountId,
-        status: nextStatus,
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.revalidate ? { revalidate: true } : {}),
         note: nextNote,
+        // Mouvements affichés : la validation est refusée s'ils ont changé entre-temps (A161).
+        movementsHash: row.movementsHash,
       });
-      if (result.success) {
+      if (result.success && result.data) {
+        const saved = result.data;
         toast.success("Révision mise à jour");
-        load(fiscalYearId);
+        // Seule la ligne enregistrée est mise à jour : pas de rechargement, les observations
+        // en cours des autres comptes sont conservées (A164).
+        setBoard((current) => (current ? applyAccountReviewUpdate(current, saved) : current));
+        setNotes((current) => mergeSavedNote(current, saved));
       } else {
         toast.error(result.error ?? "Erreur lors de la mise à jour");
       }
@@ -128,6 +156,8 @@ export default function AccountRevisionPage() {
   }
 
   const selectedFiscalYear = fiscalYears.find((year) => year.id === fiscalYearId);
+  // Exercice clôturé : révision en lecture seule (A162, refus aussi côté serveur).
+  const readOnly = board?.fiscalYearClosed ?? false;
   const visibleRows = board ? filterAccountReviewRows(board.rows, showEmptyAccounts, cycle) : [];
 
   return (
@@ -170,14 +200,21 @@ export default function AccountRevisionPage() {
         </Card>
       )}
 
+      {board && readOnly && (
+        <div className="rounded-md border border-info-border bg-info-soft p-3 text-sm text-info" role="status">
+          Exercice clôturé : la révision des comptes est consultable mais n&apos;est plus modifiable.
+        </div>
+      )}
+
       {board && (
         <>
-          <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
+          <div className="grid gap-4 md:grid-cols-4 xl:grid-cols-7">
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Comptes</p><p className="text-2xl font-bold">{board.stats.total}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">À justifier</p><p className="text-2xl font-bold">{board.stats.todo}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">En cours</p><p className="text-2xl font-bold">{board.stats.inProgress}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Justifiés</p><p className="text-2xl font-bold">{board.stats.justified}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Anomalies</p><p className="text-2xl font-bold">{board.stats.issue}</p></CardContent></Card>
+            <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">À revoir</p><p className={board.stats.toRevisit > 0 ? "text-2xl font-bold text-warning" : "text-2xl font-bold"}>{board.stats.toRevisit}</p></CardContent></Card>
             <Card><CardContent className="pt-6"><p className="text-xs text-muted-foreground">Avancement</p><p className="text-2xl font-bold">{board.stats.completionRate} %</p></CardContent></Card>
           </div>
 
@@ -288,6 +325,20 @@ export default function AccountRevisionPage() {
                         <TableCell>
                           <div className="space-y-2">
                             <AccountReviewStatusBadge status={row.status} />
+                            {row.status === "REVIEWED" && row.freshness !== "CURRENT" && (
+                              <div className="space-y-1 rounded-md border border-warning-border bg-warning-soft p-2 text-xs text-warning" role="status">
+                                <p>{reviewFreshnessMessage(row)}</p>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7"
+                                  onClick={() => updateRow(row.accountId, { status: "REVIEWED", revalidate: true })}
+                                  disabled={isPending || readOnly}
+                                >
+                                  Revalider
+                                </Button>
+                              </div>
+                            )}
                             <select
                               value={row.status}
                               onChange={(event) => {
@@ -295,7 +346,7 @@ export default function AccountRevisionPage() {
                                 if (status) updateRow(row.accountId, { status });
                               }}
                               className={selectClassName()}
-                              disabled={isPending}
+                              disabled={isPending || readOnly}
                             >
                               {STATUS_OPTIONS.map((option) => (
                                 <option key={option.value} value={option.value}>
@@ -311,6 +362,7 @@ export default function AccountRevisionPage() {
                             onChange={(event) => setNotes((current) => ({ ...current, [row.accountId]: event.target.value }))}
                             className="min-h-20 text-sm"
                             placeholder="Observation, pièce manquante, justification..."
+                            readOnly={readOnly}
                           />
                         </TableCell>
                         <TableCell className="text-right">
@@ -318,7 +370,7 @@ export default function AccountRevisionPage() {
                             variant="outline"
                             size="sm"
                             onClick={() => updateRow(row.accountId, { note: notes[row.accountId] ?? "" })}
-                            disabled={isPending}
+                            disabled={isPending || readOnly}
                           >
                             <Save className="h-4 w-4" />
                             Note
