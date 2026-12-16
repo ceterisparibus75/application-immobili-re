@@ -536,6 +536,12 @@ enum FixedAssetStatus {
   ARCHIVED
 }
 
+/// Motif de sortie d'une immobilisation (parcours de sortie, 16/12/2026)
+enum FixedAssetDisposalReason {
+  SALE
+  SCRAP
+}
+
 enum FixedAssetDepreciationLineStatus {
   PLANNED
   POSTED
@@ -2692,6 +2698,9 @@ model JournalEntry {
   bankTransaction             BankTransaction?             @relation("BankTransactionJournalEntry")
   document                    Document?                    @relation("JournalEntryDocument", fields: [documentId], references: [id], onDelete: SetNull)
   fixedAssetAcquisitions      FixedAsset[]                 @relation("FixedAssetAcquisitionEntry")
+  fixedAssetDisposalDepreciations FixedAsset[]             @relation("FixedAssetDisposalDepreciationEntry")
+  fixedAssetDisposals         FixedAsset[]                 @relation("FixedAssetDisposalEntry")
+  fixedAssetDisposalSales     FixedAsset[]                 @relation("FixedAssetDisposalSaleEntry")
   fixedAssetDepreciationLines FixedAssetDepreciationLine[] @relation("FixedAssetDepreciationEntry")
 
   @@index([societyId])
@@ -4897,10 +4906,24 @@ model FixedAsset {
   residualValue    Float    @default(0)
   durationMonths   Int
 
+  /// Sortie enregistrée par l'application (cession ou mise au rebut, 16/12/2026).
+  /// Nulles : actif en service, ou sortie antérieure au parcours (statut seul).
+  disposalDate                DateTime?
+  disposalReason              FixedAssetDisposalReason?
+  disposalPrice               Float?
+  disposalComment             String?                   @db.Text
+  /// Écritures générées par la sortie (brouillons tant que la sortie est annulable).
+  disposalDepreciationEntryId String?
+  disposalEntryId             String?
+  disposalSaleEntryId         String?
+
   society                 Society                      @relation(fields: [societyId], references: [id], onDelete: Cascade)
   building                Building                     @relation(fields: [buildingId], references: [id], onDelete: Restrict)
   supplierInvoice         SupplierInvoice?             @relation(fields: [supplierInvoiceId], references: [id], onDelete: SetNull)
   acquisitionJournalEntry JournalEntry?                @relation("FixedAssetAcquisitionEntry", fields: [acquisitionJournalEntryId], references: [id], onDelete: SetNull)
+  disposalDepreciationEntry JournalEntry?                @relation("FixedAssetDisposalDepreciationEntry", fields: [disposalDepreciationEntryId], references: [id], onDelete: SetNull)
+  disposalEntry             JournalEntry?                @relation("FixedAssetDisposalEntry", fields: [disposalEntryId], references: [id], onDelete: SetNull)
+  disposalSaleEntry         JournalEntry?                @relation("FixedAssetDisposalSaleEntry", fields: [disposalSaleEntryId], references: [id], onDelete: SetNull)
   assetAccount            AccountingAccount            @relation("FixedAssetAssetAccount", fields: [assetAccountId], references: [id], onDelete: Restrict)
   depreciationAccount     AccountingAccount            @relation("FixedAssetDepreciationAccount", fields: [depreciationAccountId], references: [id], onDelete: Restrict)
   expenseAccount          AccountingAccount            @relation("FixedAssetExpenseAccount", fields: [expenseAccountId], references: [id], onDelete: Restrict)
@@ -4910,6 +4933,9 @@ model FixedAsset {
   @@index([societyId, status])
   @@index([buildingId])
   @@index([supplierInvoiceId])
+  @@index([disposalDepreciationEntryId])
+  @@index([disposalEntryId])
+  @@index([disposalSaleEntryId])
 }
 
 /// Dotation d'amortissement prévisionnelle ou comptabilisée

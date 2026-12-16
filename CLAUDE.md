@@ -276,6 +276,7 @@ Les évolutions de structure des scripts ci-dessous jusqu'au 18/12/2026 figurent
 - `scripts/20261216_controle_rattrapage_migrations.sql` — « Git, scripts SQL, déploiement et supervision » (lecture seule : contrôle préalable de la migration `20261216120000_rattrapage_scripts_sql`, aucune ligne attendue à la requête 2)
 - `scripts/20261216_comptabilite_fec.sql` — « Comptabilité » (MIGRATION-GATED ; migration Prisma `20261216130000_comptabilite_fec_ligne_figee`)
 - `scripts/20261216_controle_immobilisations.sql` — « Comptabilité » (contrôle en lecture seule, audit A363 à A366)
+- `scripts/20261216_immobilisation_sortie.sql` — « Comptabilité › Immobilisations » (MIGRATION-GATED ; migration Prisma `20261216270000_immobilisation_sortie` : type `FixedAssetDisposalReason`, colonnes `disposal*` de `FixedAsset`, trois index et trois clés étrangères vers `JournalEntry`, ajouts seulement)
 - `scripts/20261216_document_ai_retry_count.sql` — « Documents (GED) et dataroom »
 - `scripts/20261216_quittances_sans_paiement.sql` — « Facturation, quittances, avoirs et relances » (exécuté, neutralisé le 16/12/2026 — audit A289 : lève une exception, original en commentaire)
 - `scripts/20261216_controle_quittances_lecture_seule.sql` — « Facturation, quittances, avoirs et relances » (lecture seule, contrôle a posteriori A288/A289 ; rejouable à tout moment)
