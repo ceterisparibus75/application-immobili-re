@@ -261,17 +261,26 @@ export async function updateJournalEntry(
     const linkedDocument = documentResolution.document;
 
     await prisma.$transaction(async (tx) => {
-      // Verrou de l'écriture (A294) : une validation simultanée attend la fin de
-      // la modification, ou la modification voit le brouillon déjà validé.
+      // Ordre unique des verrous (exercice, écriture, lignes ; relecture du
+      // chantier A294) : verrous partagés des exercices d'origine et cible
+      // (triés, relus — A2 : pas d'écriture modifiée dans un exercice en cours
+      // de clôture), puis verrou de l'écriture (A294 : une validation
+      // simultanée attend la fin de la modification, ou la modification voit
+      // le brouillon déjà validé).
+      const source = await tx.journalEntry.findFirst({
+        where: { id: entryId, societyId },
+        select: { fiscalYearId: true },
+      });
+      const fiscalYearIds = [...new Set([fiscalYear.id, source?.fiscalYearId].filter((id): id is string => Boolean(id)))].sort();
+      for (const id of fiscalYearIds) {
+        if ((await lockFiscalYearForWrite(tx, id)) === true) throw new ClosedFiscalYearError();
+      }
       const current = await tx.$queryRaw<Array<{ status: string }>>`
         SELECT "status" FROM "JournalEntry"
         WHERE "id" = ${entryId} AND "societyId" = ${societyId}
         FOR UPDATE`;
       if (current?.[0] && current[0].status !== "BROUILLON") throw new DraftNoLongerEditableError();
       await assertNotDepreciationEntry(tx, entryId);
-      // Verrou partagé de l'exercice cible, relu (A2) : pas d'écriture modifiée
-      // dans un exercice en cours de clôture.
-      if ((await lockFiscalYearForWrite(tx, fiscalYear.id)) === true) throw new ClosedFiscalYearError();
       // A136 (audit Codex du 15/12/2026) : une ligne lettrée garde son compte
       // et son montant ; elle est recréée avec son code de lettrage.
       await lockEntryLines(tx, [entryId]);
@@ -433,6 +442,12 @@ export async function deleteJournalEntry(
     // dotation supprimée remet sa dotation à comptabiliser, dans la même
     // transaction.
     const releasedDepreciationLines = await prisma.$transaction(async (tx) => {
+      // Transaction bancaire liée verrouillée d'abord (relecture finale) : la
+      // suppression remet son lien à NULL (onDelete SetNull) ; un rapprochement
+      // concurrent la verrouille avant l'écriture — même ordre, pas
+      // d'interblocage.
+      await tx.$queryRaw`
+        SELECT "id" FROM "BankTransaction" WHERE "journalEntryId" = ${entryId} ORDER BY "id" FOR UPDATE`;
       await lockDraftJournalEntries(tx, societyId, [entryId], "supprimer");
       await lockEntryLines(tx, [entryId]);
       await assertEntriesNotLettered(tx, [entryId]);

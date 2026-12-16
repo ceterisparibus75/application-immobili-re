@@ -609,7 +609,10 @@ async function buildFec(
         "", // Idevise
       ].join("\t");
       rows.push(row);
-      if (entry.fecEcritureNum) frozenRows.push({ lineId: line.id, row });
+      // Une ligne déjà figée (même altérée, signalée plus haut) n'est jamais
+      // proposée au figement : le figement n'écrit que les lignes NULL, et la
+      // reprise échouerait sur « Figement FEC incomplet ».
+      if (entry.fecEcritureNum && !frozen) frozenRows.push({ lineId: line.id, row });
     }
   }
 
