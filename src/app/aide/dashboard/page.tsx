@@ -129,6 +129,17 @@ export default function DashboardPage() {
         </ul>
       </HelpSection>
 
+      <HelpSection id="notifications" title="Notifications (cloche)">
+        <p>
+          La cloche de l&apos;en-tête et la page <strong>Notifications</strong> affichent la même liste, mise à jour en temps réel. Les plus récentes sont toujours en tête.
+        </p>
+        <ul className="list-disc pl-5 space-y-2">
+          <li><strong>Filtre « Urgent »</strong> : rejets de prélèvement SEPA et factures impayées, même s&apos;ils sont plus anciens que les 20 notifications affichées par la cloche. La cloche devient rouge tant qu&apos;une alerte urgente n&apos;est pas lue.</li>
+          <li><strong>Marquer comme lu</strong> : une notification ne passe en « lue » qu&apos;une fois l&apos;enregistrement confirmé. En cas d&apos;échec, elle reste non lue et un message propose de réessayer.</li>
+          <li><strong>Préférences</strong> (roue dentée de la cloche) : vous choisissez de recevoir ou non le résumé quotidien par email (même réglage que le digest des Paramètres). « Préférences enregistrées » ne s&apos;affiche qu&apos;après confirmation de l&apos;enregistrement. Le résumé hebdomadaire et le choix par type de notification ne sont pas encore disponibles.</li>
+        </ul>
+      </HelpSection>
+
       <HelpSection id="rapports" title="Rapports et exports">
         <p>
           Depuis le module <strong>Rapports</strong>, vous pouvez générer des rapports détaillés sur différents aspects de votre gestion :
