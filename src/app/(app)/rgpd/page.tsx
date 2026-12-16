@@ -65,7 +65,9 @@ export default async function RgpdPage() {
 
   const staleBefore = staleProcessingCutoff();
   const isActionable = (r: (typeof requests)[number]) =>
-    r.status === "pending" || (r.status === "processing" && new Date(r.updatedAt).getTime() < staleBefore);
+    r.status === "pending" ||
+    r.status === "interrupted" ||
+    (r.status === "processing" && new Date(r.updatedAt).getTime() < staleBefore);
 
   return (
     <div className="space-y-6">
@@ -151,6 +153,9 @@ export default async function RgpdPage() {
                         requestId={r.id}
                         requestType={r.requestType}
                         requesterName={r.requesterName}
+                        // Traitement commencé (interrompu ou prise en charge
+                        // périmée) : reprise seule, refus impossible (A253).
+                        canRefuse={r.status === "pending"}
                       />
                     ) : null}
                     <GdprRequestStatusBadge status={r.status} />

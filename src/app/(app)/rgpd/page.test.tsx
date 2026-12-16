@@ -22,8 +22,12 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => React.createElement("a", { href }, children),
 }));
 vi.mock("./gdpr-request-actions", () => ({
-  GdprRequestActions: ({ requestId }: { requestId: string }) =>
-    React.createElement("div", { "data-testid": `actions-${requestId}` }, "Approuver Refuser"),
+  GdprRequestActions: ({ requestId, canRefuse }: { requestId: string; canRefuse: boolean }) =>
+    React.createElement(
+      "div",
+      { "data-testid": `actions-${requestId}`, "data-can-refuse": String(canRefuse) },
+      canRefuse ? "Approuver Refuser" : "Reprendre le traitement"
+    ),
 }));
 
 import RgpdPage from "./page";
@@ -73,5 +77,18 @@ describe("Page RGPD", () => {
     requireSocietyAccess.mockResolvedValue({ userId: "user-1", societyId: "society-1", role: "GESTIONNAIRE" });
     render(await RgpdPage());
     expect(screen.queryByTestId("actions-r1")).toBeNull();
+  });
+
+  it("A253 (contre-audit) — demande interrompue : reprise proposée, refus masqué", async () => {
+    prismaMock.gdprRequest.findMany.mockResolvedValue([
+      request("r1", "pending"),
+      request("r3", "interrupted"),
+      request("r4", "processing", new Date(Date.now() - 60 * 60 * 1000)),
+    ] as never);
+    render(await RgpdPage());
+    expect(screen.getByTestId("actions-r1").getAttribute("data-can-refuse")).toBe("true");
+    expect(screen.getByTestId("actions-r3").getAttribute("data-can-refuse")).toBe("false");
+    expect(screen.getByTestId("actions-r4").getAttribute("data-can-refuse")).toBe("false");
+    expect(screen.getByText("Interrompue — à reprendre")).toBeTruthy();
   });
 });

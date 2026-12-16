@@ -22,6 +22,10 @@ import { Textarea } from "@/components/ui/textarea";
  * la page ne les affiche qu'à ce rôle). Approuver demande une confirmation
  * (effacement : action irréversible) ; Refuser exige un motif. Le résultat est
  * affiché sous les boutons et la liste est rechargée.
+ *
+ * `canRefuse={false}` (contre-audit A253) : traitement déjà commencé (demande
+ * interrompue ou prise en charge périmée) — seul « Reprendre le traitement »
+ * est proposé ; la route refuse de toute façon le refus.
  */
 
 const APPROVE_DESCRIPTIONS: Record<string, string> = {
@@ -39,10 +43,12 @@ export function GdprRequestActions({
   requestId,
   requestType,
   requesterName,
+  canRefuse = true,
 }: {
   requestId: string;
   requestType: string;
   requesterName: string;
+  canRefuse?: boolean;
 }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -67,17 +73,27 @@ export function GdprRequestActions({
       router.refresh();
     } else {
       setFeedback({ tone: "error", text: result.data.error ?? "Erreur lors du traitement" });
-      if (result.data.error?.includes("déjà été prise en charge")) router.refresh();
+      if (result.data.error?.includes("déjà été prise en charge") || result.data.error?.includes("ne peut plus être refusée")) router.refresh();
     }
   }
 
   async function approve() {
-    const ok = await confirm({
-      title: requestType === "deletion" ? `Effacer les données de ${requesterName} ?` : `Approuver la demande de ${requesterName} ?`,
-      description: APPROVE_DESCRIPTIONS[requestType],
-      confirmLabel: requestType === "deletion" ? "Effacer les données" : "Approuver",
-      destructive: requestType === "deletion",
-    });
+    const ok = await confirm(
+      canRefuse
+        ? {
+            title: requestType === "deletion" ? `Effacer les données de ${requesterName} ?` : `Approuver la demande de ${requesterName} ?`,
+            description: APPROVE_DESCRIPTIONS[requestType],
+            confirmLabel: requestType === "deletion" ? "Effacer les données" : "Approuver",
+            destructive: requestType === "deletion",
+          }
+        : {
+            title: `Reprendre le traitement de la demande de ${requesterName} ?`,
+            description:
+              "Le traitement a commencé puis s'est interrompu : des données ont peut-être déjà été modifiées. La demande ne peut plus être refusée ; la reprise termine le traitement.",
+            confirmLabel: "Reprendre le traitement",
+            destructive: requestType === "deletion",
+          }
+    );
     if (!ok) return;
     setBusy(true);
     setFeedback(null);
@@ -126,12 +142,14 @@ export function GdprRequestActions({
       <div className="flex items-center gap-2">
         <Button size="sm" onClick={approve} disabled={busy}>
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
-          Approuver
+          {canRefuse ? "Approuver" : "Reprendre le traitement"}
         </Button>
-        <Button size="sm" variant="outline" onClick={() => setRefuseOpen(true)} disabled={busy}>
-          <X className="h-3 w-3" />
-          Refuser
-        </Button>
+        {canRefuse ? (
+          <Button size="sm" variant="outline" onClick={() => setRefuseOpen(true)} disabled={busy}>
+            <X className="h-3 w-3" />
+            Refuser
+          </Button>
+        ) : null}
       </div>
       {feedback ? (
         <p

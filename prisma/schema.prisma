@@ -3104,7 +3104,7 @@ model GdprRequest {
   requesterEmail String
   requesterName  String
   requestType    String // access, rectification, deletion, portability
-  status         String    @default("pending") // pending, processing, files_pending (anonymisé, fichiers restant à supprimer), completed, refused
+  status         String    @default("pending") // pending, processing, interrupted (échec après le début de l'effacement : reprise seule, refus impossible), files_pending (anonymisé, fichiers restant à supprimer), completed, refused
   processedAt    DateTime?
   processedBy    String?
   notes          String?   @db.Text
