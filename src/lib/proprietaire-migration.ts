@@ -1,10 +1,12 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 
 /**
  * Fiche propriétaire par défaut (audit A286 du 16/12/2026).
  *
  * Crée la fiche `Proprietaire` d'un utilisateur qui n'en a pas (pré-remplie depuis
- * son profil) et y rattache ses sociétés sans propriétaire. Idempotent.
+ * son profil) et y rattache ses sociétés sans propriétaire. Idempotent, et sûr en
+ * cas d'accès simultanés (contre-audit A286 : verrou consultatif par utilisateur).
  *
  * Fonction interne SANS `revalidatePath` ni contrôle d'accès : appelable pendant le
  * rendu d'une page serveur (premier accès à `/proprietaire`), où Next.js 16 interdit
@@ -15,14 +17,35 @@ import { prisma } from "@/lib/prisma";
  * doit pas devenir appelable depuis le navigateur.
  */
 export async function ensureOwnerProprietaire(userId: string): Promise<{ proprietaireId: string; created: boolean }> {
-  let proprietaire = await prisma.proprietaire.findFirst({
+  // Chemin courant (fiche existante) : simple lecture, sans verrou ni transaction.
+  const existing = await prisma.proprietaire.findFirst({
     where: { userId },
     select: { id: true },
+    orderBy: { createdAt: "asc" },
   });
-  let created = false;
+  if (existing) {
+    await attachOwnedSocieties(prisma, userId, existing.id);
+    return { proprietaireId: existing.id, created: false };
+  }
 
-  if (!proprietaire) {
-    const user = await prisma.user.findUnique({
+  // Contre-audit A286 : deux rendus simultanés créaient chacun une fiche. Création
+  // sérialisée par utilisateur : verrou consultatif transactionnel (libéré à la fin de
+  // la transaction), puis présence de la fiche revérifiée sous le verrou. Pas d'index
+  // unique : un utilisateur peut avoir plusieurs fiches créées volontairement, et des
+  // doublons anciens peuvent exister.
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`proprietaire-default:${userId}`}::text))`;
+    const already = await tx.proprietaire.findFirst({
+      where: { userId },
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
+    });
+    if (already) {
+      await attachOwnedSocieties(tx, userId, already.id);
+      return { proprietaireId: already.id, created: false };
+    }
+
+    const user = await tx.user.findUnique({
       where: { id: userId },
       select: {
         firstName: true, lastName: true, phone: true,
@@ -31,7 +54,7 @@ export async function ensureOwnerProprietaire(userId: string): Promise<{ proprie
       },
     });
 
-    proprietaire = await prisma.proprietaire.create({
+    const proprietaire = await tx.proprietaire.create({
       data: {
         userId,
         label: user?.firstName && user?.lastName
@@ -48,15 +71,21 @@ export async function ensureOwnerProprietaire(userId: string): Promise<{ proprie
         profession: user?.profession ?? null,
         nationality: user?.nationality ?? null,
       },
+      select: { id: true },
     });
-    created = true;
-  }
-
-  // Sociétés rattachées par ownerId mais pas encore à un propriétaire.
-  await prisma.society.updateMany({
-    where: { ownerId: userId, proprietaireId: null },
-    data: { proprietaireId: proprietaire.id },
+    await attachOwnedSocieties(tx, userId, proprietaire.id);
+    return { proprietaireId: proprietaire.id, created: true };
   });
+}
 
-  return { proprietaireId: proprietaire.id, created };
+/** Sociétés rattachées par ownerId mais pas encore à un propriétaire. */
+async function attachOwnedSocieties(
+  client: Pick<Prisma.TransactionClient, "society">,
+  userId: string,
+  proprietaireId: string,
+): Promise<void> {
+  await client.society.updateMany({
+    where: { ownerId: userId, proprietaireId: null },
+    data: { proprietaireId },
+  });
 }

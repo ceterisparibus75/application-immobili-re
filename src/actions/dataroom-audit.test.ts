@@ -103,9 +103,12 @@ describe("A273 — sélecteur de documents paginé", () => {
   it("ne lit que l'identifiant, le nom et la catégorie, dans la société, sans supprimés ni pièces déjà présentes", async () => {
     prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID } as never);
     prismaMock.document.findMany.mockResolvedValue(
-      Array.from({ length: 21 }, (_, i) => ({ id: `d${i}`, fileName: `Doc ${i}.pdf`, category: null })) as never,
+      Array.from({ length: 21 }, (_, i) => ({ id: `d${i}`, fileName: `Doc ${i}.pdf`, category: null, createdAt: new Date(0) })) as never,
     );
-    const result = await actions.searchDocumentsForDataroom(SOCIETY_ID, DATAROOM_ID, { query: " bail ", page: 1 });
+    const result = await actions.searchDocumentsForDataroom(SOCIETY_ID, DATAROOM_ID, {
+      query: " bail ",
+      cursor: "1767225600000.d0",
+    });
 
     expect(result.items).toHaveLength(20);
     expect(result.hasMore).toBe(true);
@@ -116,10 +119,13 @@ describe("A273 — sélecteur de documents paginé", () => {
         versionOf: null,
         dataroomDocuments: { none: { dataroomId: DATAROOM_ID } },
         fileName: { contains: "bail", mode: "insensitive" },
+        OR: [
+          { createdAt: { lt: new Date(1767225600000) } },
+          { createdAt: new Date(1767225600000), id: { lt: "d0" } },
+        ],
       },
-      select: { id: true, fileName: true, category: true },
+      select: { id: true, fileName: true, category: true, createdAt: true },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: 20,
       take: 21,
     });
   });
@@ -127,7 +133,7 @@ describe("A273 — sélecteur de documents paginé", () => {
   it("dataroom d'une autre société : aucun document", async () => {
     prismaMock.dataroom.findFirst.mockResolvedValue(null as never);
     const result = await actions.searchDocumentsForDataroom(SOCIETY_ID, "autre", {});
-    expect(result).toEqual({ items: [], hasMore: false });
+    expect(result).toEqual({ items: [], hasMore: false, nextCursor: null });
     expect(prismaMock.document.findMany).not.toHaveBeenCalled();
   });
 });

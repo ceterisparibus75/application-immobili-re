@@ -12,6 +12,8 @@ type PickerItem = { id: string; fileName: string; category: string | null };
  * Sélecteur de document de la GED pour une dataroom (A273, audit du 16/12/2026).
  * Monté à l'ouverture du dialogue : recherche paginée côté serveur (20 par page), seuls
  * l'identifiant, le nom et la catégorie transitent. Une réponse dépassée est ignorée.
+ * Contre-audit A273 : « Afficher plus » transmet le curseur renvoyé par la page précédente
+ * (aucun numéro de page, aucun plafond) ; le bouton disparaît quand le serveur annonce la fin.
  */
 export function DataroomDocumentPicker({
   societyId,
@@ -26,22 +28,20 @@ export function DataroomDocumentPicker({
 }) {
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<PickerItem[]>([]);
-  const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const sequence = useRef(0);
 
-  const load = useCallback(async (search: string, nextPage: number) => {
+  const load = useCallback(async (search: string, cursor: string | null) => {
     const current = ++sequence.current;
     setLoading(true);
     setError(null);
     try {
-      const result = await searchDocumentsForDataroom(societyId, dataroomId, { query: search, page: nextPage });
+      const result = await searchDocumentsForDataroom(societyId, dataroomId, { query: search, cursor });
       if (current !== sequence.current) return;
-      setItems((previous) => (nextPage === 0 ? result.items : [...previous, ...result.items]));
-      setHasMore(result.hasMore);
-      setPage(nextPage);
+      setItems((previous) => (cursor === null ? result.items : [...previous, ...result.items]));
+      setNextCursor(result.hasMore ? result.nextCursor : null);
     } catch {
       if (current === sequence.current) setError("Impossible de charger les documents. Réessayez.");
     } finally {
@@ -50,7 +50,7 @@ export function DataroomDocumentPicker({
   }, [societyId, dataroomId]);
 
   useEffect(() => {
-    const timer = setTimeout(() => void load(query.trim(), 0), query ? 300 : 0);
+    const timer = setTimeout(() => void load(query.trim(), null), query ? 300 : 0);
     return () => clearTimeout(timer);
   }, [query, load]);
 
@@ -91,8 +91,8 @@ export function DataroomDocumentPicker({
         )}
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
-      {hasMore && !loading && (
-        <Button type="button" variant="outline" size="sm" onClick={() => void load(query.trim(), page + 1)}>
+      {nextCursor && !loading && (
+        <Button type="button" variant="outline" size="sm" onClick={() => void load(query.trim(), nextCursor)}>
           Afficher plus
         </Button>
       )}
