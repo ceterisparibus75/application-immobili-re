@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { workflowRunNeedsReview, workflowRunStepResults } from "@/lib/workflow-run-progress";
 import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -187,12 +188,10 @@ export default async function WorkflowsPage() {
                           )}
                           <span className="text-muted-foreground">{formatDate(run.createdAt)}</span>
                           <Badge variant={run.status === "COMPLETED" ? "success" : run.status === "FAILED" ? "destructive" : "outline"} className="text-xs">
-                            {run.status === "COMPLETED" ? "OK" : run.status === "FAILED" ? "Erreur" : "En cours"}
+                            {run.status === "COMPLETED" ? "OK" : run.status === "FAILED" ? (workflowRunNeedsReview(run) ? "À vérifier" : "Erreur") : "En cours"}
                           </Badge>
                           {run.error && <span className="text-danger break-all">{run.error}</span>}
-                          {Array.isArray(run.stepResults) && run.stepResults.some(step =>
-                            step && typeof step === "object" && "status" in step && step.status === "skipped"
-                          ) && <span>Étapes ignorées</span>}
+                          {workflowRunStepResults(run.stepResults).some((step) => step.status === "skipped") && <span>Étapes ignorées</span>}
                         </div>
                       ))}
                     </div>

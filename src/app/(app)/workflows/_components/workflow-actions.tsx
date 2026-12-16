@@ -57,7 +57,9 @@ export function WorkflowActions({
     startRun(async () => {
       const result = await runWorkflow(societyId, workflowId);
       if (result.success) {
-        toast.success("Workflow exécuté");
+        // A303 : « aucune action » n'est pas annoncé comme un succès.
+        if (result.data && !result.data.actionsPerformed) toast.warning(result.data.message);
+        else toast.success(result.data?.message ?? "Workflow exécuté");
         router.refresh();
       } else {
         toast.error(result.error ?? "Erreur lors de l'exécution");

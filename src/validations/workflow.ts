@@ -14,7 +14,7 @@ const triggerSchema = z.object({
 });
 
 const stepSchema = z.object({
-  id: z.string(),
+  id: z.string().min(1, "Identifiant d'étape requis"),
   type: z.enum([
     "send_email", "send_notification", "condition", "webhook", "send_reminder",
   ]),
@@ -23,11 +23,25 @@ const stepSchema = z.object({
   connections: z.array(z.string()).optional(),
 });
 
+/**
+ * Identifiants d'étape uniques (revue de A290) : la progression d'une exécution suit
+ * chaque étape par son identifiant ; deux étapes au même identifiant se confondraient.
+ */
+const stepsSchema = z.array(stepSchema).min(1, "Au moins une étape requise").superRefine((steps, ctx) => {
+  const seen = new Set<string>();
+  steps.forEach((step, index) => {
+    if (seen.has(step.id)) {
+      ctx.addIssue({ code: "custom", path: [index, "id"], message: "Chaque étape doit avoir un identifiant unique" });
+    }
+    seen.add(step.id);
+  });
+});
+
 export const createWorkflowSchema = z.object({
   name: z.string().min(1, "Nom requis").max(200),
   description: z.string().max(2000).optional(),
   trigger: triggerSchema,
-  steps: z.array(stepSchema).min(1, "Au moins une étape requise"),
+  steps: stepsSchema,
   isActive: z.boolean().default(false),
 });
 
