@@ -4,7 +4,21 @@
  * Modélise la quote-part de chaque propriétaire sur un lot et applique les
  * règles civiles/fiscales de ventilation des flux financiers entre usufruitier
  * et nu-propriétaire (Code civil art. 605, 606, 608 ; CGI art. 669).
+ *
+ * Audit Codex du 16/12/2026 :
+ * - A180 : usufruit éteint (terme échu) et nue-propriété restée seule → la
+ *   pleine propriété est réunie au nu-propriétaire (art. 617 du Code civil :
+ *   l'usufruit s'éteint notamment par l'expiration du temps pour lequel il a été
+ *   accordé, et par la consolidation). `snapshotOwnership` traite alors la
+ *   nue-propriété comme une pleine propriété (`consolidated`).
+ * - A181 : `ownershipCompleteness` (sur `validateOwnership`) dit si les droits
+ *   d'une date totalisent 100 % pour chaque droit ; la ventilation est suspendue
+ *   sinon, avec le message « Droits incomplets : 40 % renseignés ».
+ * - A182 : répartition au centime par la méthode des plus grands restes
+ *   (`distributeCents` de `charge-allocation.ts`).
  */
+
+import { distributeCents } from "@/lib/charge-allocation";
 
 export type OwnershipType = "PLEINE_PROPRIETE" | "USUFRUIT" | "NUE_PROPRIETE";
 
@@ -70,22 +84,47 @@ export function getOwnershipAt(ownerships: OwnershipShare[], date: Date): Owners
 }
 
 export interface OwnershipSnapshot {
-  full: OwnershipShare[]; // PLEINE_PROPRIETE
+  full: OwnershipShare[]; // PLEINE_PROPRIETE (y compris nue-propriété réunie après extinction de l'usufruit)
   usufruit: OwnershipShare[];
   nuePropriete: OwnershipShare[];
   isDismembered: boolean;
+  /**
+   * Usufruit éteint par l'échéance de son terme, sans usufruit encore en cours :
+   * la nue-propriété est réunie en pleine propriété (art. 617 C. civ., A180).
+   */
+  consolidated: boolean;
 }
 
 export function snapshotOwnership(ownerships: OwnershipShare[], date: Date): OwnershipSnapshot {
   const active = getOwnershipAt(ownerships, date);
-  const full = active.filter((o) => o.type === "PLEINE_PROPRIETE");
+  let full = active.filter((o) => o.type === "PLEINE_PROPRIETE");
   const usufruit = active.filter((o) => o.type === "USUFRUIT");
-  const nuePropriete = active.filter((o) => o.type === "NUE_PROPRIETE");
+  let nuePropriete = active.filter((o) => o.type === "NUE_PROPRIETE");
+  let consolidated = false;
+
+  if (usufruit.length === 0 && nuePropriete.length > 0) {
+    const t = date.getTime();
+    // Un usufruit a pris fin (endDate ≤ date) pendant la nue-propriété en cours.
+    const usufruitEteint = ownerships.some(
+      (o) =>
+        o.type === "USUFRUIT" &&
+        o.endDate !== null &&
+        o.endDate.getTime() <= t &&
+        nuePropriete.some((np) => o.endDate !== null && o.endDate.getTime() > np.startDate.getTime()),
+    );
+    if (usufruitEteint) {
+      full = [...full, ...nuePropriete.map((np) => ({ ...np, type: "PLEINE_PROPRIETE" as const }))];
+      nuePropriete = [];
+      consolidated = true;
+    }
+  }
+
   return {
     full,
     usufruit,
     nuePropriete,
     isDismembered: usufruit.length > 0 || nuePropriete.length > 0,
+    consolidated,
   };
 }
 
@@ -174,6 +213,52 @@ export function validateOwnership(ownerships: OwnershipShare[], date: Date): Own
   return issues;
 }
 
+// ─── Complétude des droits (A181) ────────────────────────────────────────────
+
+export interface OwnershipCompleteness {
+  complete: boolean;
+  /** Message affiché quand les droits sont incomplets ou incohérents (null sinon). */
+  message: string | null;
+  issues: OwnershipValidationIssue[];
+}
+
+function formatSharePercent(share: number): string {
+  const pct = Math.round(share * 10000) / 100;
+  return `${pct.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %`;
+}
+
+/**
+ * Les droits actifs à `date` permettent-ils de ventiler un flux ?
+ * Exige 100 % pour chaque droit (pleine propriété, ou usufruit ET nue-propriété),
+ * sans mélange ; aucun droit actif = incomplet. La saisie progressive reste
+ * permise : l'appelant suspend la ventilation et affiche `message`.
+ */
+export function ownershipCompleteness(ownerships: OwnershipShare[], date: Date): OwnershipCompleteness {
+  const snap = snapshotOwnership(ownerships, date);
+  const all = [...snap.full, ...snap.usufruit, ...snap.nuePropriete];
+  if (all.length === 0) {
+    return {
+      complete: false,
+      message: "Droits incomplets : aucun propriétaire renseigné à cette date",
+      issues: [],
+    };
+  }
+  const issues = validateOwnership(ownerships, date);
+  if (issues.length === 0) return { complete: true, message: null, issues };
+
+  let message: string;
+  if (issues.some((i) => i.code === "MIXED_PP_AND_DEMEMBREMENT")) {
+    message = "Droits incohérents : pleine propriété et démembrement sur la même période";
+  } else if (snap.isDismembered) {
+    message =
+      `Droits incomplets : usufruit ${formatSharePercent(sumShare(snap.usufruit))} renseigné, ` +
+      `nue-propriété ${formatSharePercent(sumShare(snap.nuePropriete))} renseignée`;
+  } else {
+    message = `Droits incomplets : ${formatSharePercent(sumShare(snap.full))} renseignés`;
+  }
+  return { complete: false, message, issues };
+}
+
 // ─── Ventilation des flux ────────────────────────────────────────────────────
 
 /**
@@ -255,11 +340,14 @@ function distributeAcross(amount: number, parts: OwnershipShare[], role: Benefic
   if (parts.length === 0) return [];
   const totalShare = sumShare(parts);
   if (totalShare === 0) return [];
-  return parts.map((p) => ({
+  const weights = parts.map((p) => p.share / totalShare);
+  // Au centime, plus grands restes : la somme des lignes égale le montant (A182).
+  const amounts = distributeCents(amount, weights);
+  return parts.map((p, i) => ({
     proprietaireId: p.proprietaireId,
     role,
-    amount: round2(amount * (p.share / totalShare)),
-    share: p.share / totalShare,
+    amount: amounts[i] ?? 0,
+    share: weights[i] ?? 0,
   }));
 }
 

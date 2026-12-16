@@ -39,6 +39,7 @@ import { monthlyRentFromPeriodRent } from "@/validations/lease-legal";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { legalEventResolutionFields } from "@/lib/legal-event-status";
 
 function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
@@ -591,15 +592,17 @@ async function reconcileDepositState(
         where: { id: exitEvent.id, societyId },
         data: {
           status: "RESOLU",
-          resolvedAt: settlement.settledAt,
-          resolvedNote: `Dépôt de garantie restitué le ${fmt(settlement.settledAt)}`,
+          ...legalEventResolutionFields("RESOLU", {
+            at: settlement.settledAt,
+            note: `Dépôt de garantie restitué le ${fmt(settlement.settledAt)}`,
+          }),
         },
       });
     }
   } else if (settlement.statement.remainingToRefund > 0 && exitEvent.status === "RESOLU") {
     await tx.legalEvent.updateMany({
       where: { id: exitEvent.id, societyId },
-      data: { status: "EN_COURS", resolvedAt: null, resolvedNote: null },
+      data: { status: "EN_COURS", ...legalEventResolutionFields("EN_COURS") },
     });
   }
 }

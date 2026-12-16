@@ -27,6 +27,7 @@ import { DeleteLotButton } from "./_components/delete-lot-button";
 import { LotOwnershipSection } from "./_components/lot-ownership-section";
 import { LotRevenueBreakdownCard } from "./_components/lot-revenue-breakdown-card";
 import { buildLotRevenueBreakdown } from "@/lib/lot-revenue-breakdown";
+import { calendarYearDateRange, getAccountingDateParts } from "@/lib/accounting-dates";
 import { LotFiscalSummaryCard } from "./_components/lot-fiscal-summary-card";
 import { buildLotFiscalSummary } from "@/lib/lot-fiscal-summary";
 import { requirePageSocietyAccess } from "@/lib/active-society";
@@ -71,7 +72,8 @@ export default async function LotDetailPage({
     notFound();
   }
 
-  const currentYear = new Date().getFullYear();
+  const currentYear = getAccountingDateParts(new Date()).year;
+  const yearRange = calendarYearDateRange(currentYear);
   const [ownerships, societyProprietaires, revenueBreakdown, fiscalSummary] = await Promise.all([
     getLotOwnerships(societyId, lotId),
     prisma.proprietaire.findMany({
@@ -79,12 +81,8 @@ export default async function LotDetailPage({
       select: { id: true, label: true },
       orderBy: { label: "asc" },
     }),
-    buildLotRevenueBreakdown(
-      societyId,
-      lotId,
-      new Date(currentYear, 0, 1),
-      new Date(currentYear, 11, 31, 23, 59, 59),
-    ),
+    // Année civile en jours de Paris : reste dû arrêté au 31/12 (A178).
+    buildLotRevenueBreakdown(societyId, lotId, yearRange.gte, new Date(yearRange.lt.getTime() - 1)),
     buildLotFiscalSummary(societyId, lotId, currentYear),
   ]);
 

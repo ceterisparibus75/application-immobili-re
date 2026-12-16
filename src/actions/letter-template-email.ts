@@ -11,8 +11,21 @@ import { BUILTIN_TEMPLATES, interpolateTemplate } from "@/lib/letter-templates";
 import { generateLetterPdf } from "@/lib/letter-pdf";
 import { sendLetterEmail } from "@/lib/email";
 import { getTenantDisplayName } from "@/lib/tenant-format";
-import { getAutoFillData } from "./letter-template";
-import type { AutoFillData } from "./letter-template";
+import { loadLetterRecipientData } from "@/lib/letter-recipient-data";
+import {
+  buildRecipientValues,
+  missingRecipientFieldsMessage,
+  type LetterVariableLike,
+} from "@/lib/letter-recipient-values";
+import {
+  dispatchLetter,
+  summarizeLetterDispatch,
+  type ArchiveOutcome,
+  type ArchivedLetter,
+  type LetterDispatchOutcome,
+  type LetterDispatchSummary,
+} from "@/lib/letter-dispatch";
+import { formatDateFr, toParisDayKey } from "@/lib/paris-date";
 import { createClient } from "@supabase/supabase-js";
 import {
   requireSocietyActionContext,
@@ -20,19 +33,22 @@ import {
 } from "@/lib/action-society";
 import { env } from "@/lib/env";
 
-const TENANT_AUTO_FILL_KEYS = [
-  "tenant_name",
-  "tenant_address",
-  "lot_address",
-  "lease_start",
-  "lease_end",
-  "rent_amount",
-  "charges_amount",
-  "destination_bien",
-];
+/**
+ * Envoi des courriers par courriel (audit Codex du 16/12/2026, A186 à A189).
+ *
+ * - A187 : pour chaque destinataire, les champs du destinataire (nom, adresse, adresse du bien,
+ *   dates du bail, loyer, charges) sont relus en base pour CE locataire et CE bail
+ *   (`loadLetterRecipientData` + `buildRecipientValues`) ; les valeurs transmises par le
+ *   formulaire pour ces champs sont ignorées. Champ requis absent → courrier non envoyé, signalé.
+ * - A186 / A189 : chaque envoi passe par `dispatchLetter` (archivage du PDF, puis `deliverEmail`) :
+ *   un refus de la messagerie est un échec avec son motif ; « envoyé » et « archivé » sont
+ *   comptés séparément.
+ * - A188 : envois groupés par bail (identifiants transmis par la sélection), un courrier par bail.
+ */
+
 const GROUP_EMAIL_CONCURRENCY = 4;
 
-type TemplateVariableForEmail = { key: string; autoFill?: string };
+type LetterTemplateForEmail = { subject: string; bodyHtml: string; variables: LetterVariableLike[] };
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -56,82 +72,176 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-function applyAutoFillValues(
-  values: Record<string, string>,
-  templateVariables: TemplateVariableForEmail[],
-  autoFillData: AutoFillData,
-  options: { preserveCommonValues: boolean }
-) {
-  for (const v of templateVariables) {
-    if (
-      options.preserveCommonValues &&
-      values[v.key] &&
-      !TENANT_AUTO_FILL_KEYS.includes(v.autoFill ?? "")
-    ) {
-      continue; // Garder les valeurs communes déjà saisies (bailleur, date, lieu…)
-    }
-    switch (v.autoFill) {
-      case "society_name": values[v.key] = autoFillData.societyName; break;
-      case "society_address": values[v.key] = autoFillData.societyAddress; break;
-      case "society_siret": values[v.key] = autoFillData.societySiret; break;
-      case "today": values[v.key] = new Date().toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }); break;
-      case "tenant_name": if (autoFillData.tenantName) values[v.key] = autoFillData.tenantName; break;
-      case "tenant_address": if (autoFillData.tenantAddress) values[v.key] = autoFillData.tenantAddress; break;
-      case "lot_address": if (autoFillData.lotAddress) values[v.key] = autoFillData.lotAddress; break;
-      case "lease_start": if (autoFillData.leaseStart) values[v.key] = autoFillData.leaseStart; break;
-      case "lease_end": if (autoFillData.leaseEnd) values[v.key] = autoFillData.leaseEnd; break;
-      case "rent_amount": if (autoFillData.rentAmount) values[v.key] = autoFillData.rentAmount; break;
-      case "charges_amount": if (autoFillData.chargesAmount) values[v.key] = autoFillData.chargesAmount; break;
-      case "destination_bien": values[v.key] = autoFillData.destinationBien ?? "logement"; break;
-    }
-  }
+async function loadTemplate(societyId: string, templateId: string): Promise<LetterTemplateForEmail | null> {
+  const builtin = BUILTIN_TEMPLATES.find((t) => t.id === templateId);
+  if (builtin) return { subject: builtin.subject, bodyHtml: builtin.bodyHtml, variables: builtin.variables };
+  const custom = await prisma.letterTemplate.findFirst({ where: { id: templateId, societyId } });
+  if (!custom) return null;
+  return {
+    subject: custom.subject,
+    bodyHtml: custom.bodyHtml,
+    variables: (custom.variables ?? []).map((key) => ({ key })),
+  };
 }
 
-// ── Upload PDF courrier dans Supabase + création Document ───────
+// ── Archivage du PDF dans Supabase + Document du locataire ─────
 
-async function saveLetterDocument(
+function storageClient() {
+  const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !supabaseKey) return null;
+  return { supabase: createClient(supabaseUrl, supabaseKey), bucket: env.SUPABASE_STORAGE_BUCKET ?? "documents" };
+}
+
+async function archiveLetterPdf(
   societyId: string,
   tenantId: string,
   filename: string,
   buffer: Buffer,
   subject: string,
-): Promise<string | null> {
-  const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !supabaseKey) return null; // Supabase non configuré, on skip
+): Promise<ArchiveOutcome> {
+  const storage = storageClient();
+  if (!storage) return { ok: true, archive: null }; // Stockage non configuré
 
-  const supabase = createClient(supabaseUrl, supabaseKey);
-  const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
+  const { supabase, bucket } = storage;
   const storagePath = `documents/${societyId}/courriers/${Date.now()}_${randomUUID()}_${filename}`;
-
   const { error: uploadError } = await supabase.storage
     .from(bucket)
     .upload(storagePath, buffer, { contentType: "application/pdf", upsert: false });
+  if (uploadError) return { ok: false, error: uploadError.message };
 
-  if (uploadError) {
-    console.error("[saveLetterDocument] Upload error:", uploadError.message);
-    return null;
+  try {
+    const { data: signedData } = await supabase.storage.from(bucket).createSignedUrl(storagePath, 24 * 3600);
+    const document = await prisma.document.create({
+      data: {
+        societyId,
+        tenantId,
+        fileName: filename,
+        fileUrl: signedData?.signedUrl ?? storagePath,
+        storagePath,
+        fileSize: buffer.length,
+        mimeType: "application/pdf",
+        category: "courrier",
+        description: `Courrier : ${subject}`,
+      },
+      select: { id: true },
+    });
+    return { ok: true, archive: { documentId: document.id, storagePath } };
+  } catch (error) {
+    // Pas de fichier orphelin : le PDF déposé est retiré si le document n'a pas été créé.
+    await Promise.resolve(supabase.storage.from(bucket).remove([storagePath])).catch(() => undefined);
+    throw error;
   }
+}
 
-  const { data: signedData } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(storagePath, 24 * 3600); // 24h
+async function unarchiveLetterPdf(societyId: string, archive: ArchivedLetter): Promise<void> {
+  await prisma.document.deleteMany({ where: { id: archive.documentId, societyId } });
+  const storage = storageClient();
+  if (!storage) return;
+  const { error } = await storage.supabase.storage.from(storage.bucket).remove([archive.storagePath]);
+  if (error) throw new Error(error.message);
+}
 
-  await prisma.document.create({
-    data: {
-      societyId,
-      tenantId,
-      fileName: filename,
-      fileUrl: signedData?.signedUrl ?? storagePath,
-      storagePath,
-      fileSize: buffer.length,
-      mimeType: "application/pdf",
-      category: "courrier",
-      description: `Courrier : ${subject}`,
-    },
+// ── Envoi d'un courrier à un destinataire (bail ou locataire) ──
+
+type LetterRecipient = {
+  tenant: {
+    id: string;
+    email: string | null;
+    entityType?: string | null;
+    companyName?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
+  };
+  leaseId: string | null;
+};
+
+async function sendLetterToRecipient(params: {
+  societyId: string;
+  society: { name: string; siret: string | null } | null;
+  template: LetterTemplateForEmail;
+  templateId: string;
+  baseValues: Record<string, string>;
+  recipient: LetterRecipient;
+  userId: string;
+  evidence: Record<string, unknown>;
+}): Promise<LetterDispatchOutcome> {
+  const { societyId, society, template, templateId, recipient } = params;
+  const tenantName = getTenantDisplayName(recipient.tenant, "");
+  const label = tenantName || "Locataire";
+  const fail = (reason: string): LetterDispatchOutcome => ({
+    recipient: label,
+    sent: false,
+    archived: false,
+    error: `${label} : non envoyé, ${reason}`,
   });
 
-  return storagePath;
+  try {
+    const email = recipient.tenant.email;
+    if (!email) return fail("aucune adresse e-mail");
+
+    const lookup = await loadLetterRecipientData(societyId, {
+      tenantId: recipient.tenant.id,
+      leaseId: recipient.leaseId,
+    });
+    if (!lookup.ok) return fail(lookup.error);
+
+    const now = new Date();
+    const built = buildRecipientValues(params.baseValues, template.variables, lookup.data, {
+      bodyHtml: template.bodyHtml,
+      today: formatDateFr(now),
+    });
+    if (built.missing.length > 0) return fail(missingRecipientFieldsMessage(built.missing));
+    const values = built.values;
+
+    const buffer = await generateLetterPdf({
+      senderName: values.BAILLEUR_NOM ?? society?.name ?? "",
+      senderAddress: values.BAILLEUR_ADRESSE ?? "",
+      recipientName: values.LOCATAIRE_NOM ?? "",
+      recipientAddress: values.LOCATAIRE_ADRESSE ?? "",
+      date: values.DATE ?? formatDateFr(now),
+      lieu: values.LIEU ?? "",
+      subject: template.subject,
+      bodyHtml: interpolateTemplate(template.bodyHtml, values),
+      societyName: society?.name,
+      societySiret: society?.siret ?? undefined,
+    });
+    const filename = `courrier-${templateId.replace(/_/g, "-")}-${toParisDayKey(now)}.pdf`;
+    const leaseId = lookup.leaseId ?? recipient.leaseId ?? undefined;
+
+    return await dispatchLetter({
+      recipient: label,
+      context: { societyId, tenantId: recipient.tenant.id, leaseId, templateId },
+      archive: () => archiveLetterPdf(societyId, recipient.tenant.id, filename, buffer, template.subject),
+      send: () =>
+        sendLetterEmail({
+          to: email,
+          tenantName,
+          subject: template.subject,
+          societyName: society?.name ?? "",
+          attachment: { filename, content: buffer },
+          proofContext: {
+            societyId,
+            sentById: params.userId,
+            entityType: "LETTER",
+            entityId: templateId,
+            tenantId: recipient.tenant.id,
+            leaseId,
+            recipientName: tenantName,
+            evidence: { ...params.evidence, templateId, subject: template.subject, filename },
+          },
+        }),
+      unarchive: (archive) => unarchiveLetterPdf(societyId, archive),
+      linkProof: async (proofId, archive) => {
+        await prisma.emailDeliveryProof.updateMany({
+          where: { id: proofId, societyId },
+          data: { attachmentStoragePath: archive.storagePath },
+        });
+      },
+    });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "erreur inconnue");
+  }
 }
 
 /**
@@ -140,8 +250,8 @@ async function saveLetterDocument(
  */
 export async function sendLetterByEmail(
   societyId: string,
-  input: { templateId: string; values: Record<string, string>; tenantId: string }
-): Promise<ActionResult<void>> {
+  input: { templateId: string; values: Record<string, string>; tenantId: string; leaseId?: string }
+): Promise<ActionResult<{ archived: boolean; warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -150,22 +260,8 @@ export async function sendLetterByEmail(
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
 
-    // Trouver le modèle
-    const builtin = BUILTIN_TEMPLATES.find((t) => t.id === parsed.data.templateId);
-    let subject: string;
-    let bodyHtml: string;
-
-    if (builtin) {
-      subject = builtin.subject;
-      bodyHtml = builtin.bodyHtml;
-    } else {
-      const custom = await prisma.letterTemplate.findFirst({
-        where: { id: parsed.data.templateId, societyId },
-      });
-      if (!custom) return { success: false, error: "Modèle introuvable" };
-      subject = custom.subject;
-      bodyHtml = custom.bodyHtml;
-    }
+    const template = await loadTemplate(societyId, parsed.data.templateId);
+    if (!template) return { success: false, error: "Modèle introuvable" };
 
     // Récupérer l'email du locataire
     const tenant = await prisma.tenant.findFirst({
@@ -178,95 +274,71 @@ export async function sendLetterByEmail(
         lastName: true,
         leases: {
           where: { status: "EN_COURS", deletedAt: null },
-          select: { isThirdPartyManaged: true },
+          select: { id: true, isThirdPartyManaged: true },
         },
       },
     });
     if (!tenant?.email) return { success: false, error: "Le locataire n'a pas d'adresse email" };
+    const leases = tenant.leases ?? [];
+    const chosenLease = parsed.data.leaseId ? leases.find((lease) => lease.id === parsed.data.leaseId) : undefined;
     if (
-      tenant.leases?.length > 0 &&
-      tenant.leases.every((lease) => lease.isThirdPartyManaged)
+      chosenLease?.isThirdPartyManaged ||
+      (!chosenLease && leases.length > 0 && leases.every((lease) => lease.isThirdPartyManaged))
     ) {
       return { success: false, error: "Ce locataire est géré par un tiers et ne peut pas recevoir de courrier depuis MyGestia" };
     }
 
-    // Récupérer les infos société
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: { name: true, siret: true },
     });
 
-    // Interpoler et générer le PDF
-    const interpolated = interpolateTemplate(bodyHtml, parsed.data.values);
-    const buffer = await generateLetterPdf({
-      senderName: parsed.data.values.BAILLEUR_NOM ?? society?.name ?? "",
-      senderAddress: parsed.data.values.BAILLEUR_ADRESSE ?? "",
-      recipientName: parsed.data.values.LOCATAIRE_NOM ?? "",
-      recipientAddress: parsed.data.values.LOCATAIRE_ADRESSE ?? "",
-      date: parsed.data.values.DATE ?? new Date().toLocaleDateString("fr-FR"),
-      lieu: parsed.data.values.LIEU ?? "",
-      subject,
-      bodyHtml: interpolated,
-      societyName: society?.name,
-      societySiret: society?.siret ?? undefined,
-    });
-
-    const ds = new Date().toISOString().slice(0, 10);
-    const slug = parsed.data.templateId.replace(/_/g, "-");
-    const filename = `courrier-${slug}-${ds}.pdf`;
-
     const emailQuotaError = await consumeEmailQuota(societyId);
     if (emailQuotaError) return { success: false, error: emailQuotaError };
 
-    // Envoyer l'email avec le template HTML professionnel
-    const tenantName = getTenantDisplayName(tenant, "");
-    const emailResult = await sendLetterEmail({
-      to: tenant.email,
-      tenantName,
-      subject,
-      societyName: society?.name ?? "",
-      attachment: { filename, content: buffer },
-      proofContext: {
-        societyId,
-        sentById: context.userId,
-        entityType: "LETTER",
-        entityId: parsed.data.templateId,
-        tenantId: input.tenantId,
-        recipientName: tenantName,
-        evidence: {
-          route: "sendLetterByEmail",
-          templateId: parsed.data.templateId,
-          subject,
-          filename,
-        },
-      },
+    const outcome = await sendLetterToRecipient({
+      societyId,
+      society,
+      template,
+      templateId: parsed.data.templateId,
+      baseValues: parsed.data.values,
+      recipient: { tenant: { ...tenant, id: input.tenantId }, leaseId: parsed.data.leaseId ?? null },
+      userId: context.userId,
+      evidence: { route: "sendLetterByEmail" },
     });
 
-    // Sauvegarder le PDF dans l'espace documents du locataire (portail)
-    const storagePath = await saveLetterDocument(societyId, input.tenantId, filename, buffer, subject);
-    if (emailResult?.proofId && storagePath) {
-      await prisma.emailDeliveryProof.updateMany({
-        where: { id: emailResult.proofId, societyId },
-        data: { attachmentStoragePath: storagePath },
-      });
-    }
-
-    // Audit log
     await createAuditLog({
       societyId,
       userId: context.userId,
       action: "CREATE",
       entity: "Letter",
       entityId: parsed.data.templateId,
-      details: { action: "email_sent", tenantEmail: tenant.email, subject },
+      details: {
+        action: outcome.sent ? "email_sent" : "email_failed",
+        tenantEmail: tenant.email,
+        subject: template.subject,
+        archived: outcome.archived,
+        ...(outcome.error ? { error: outcome.error } : {}),
+      },
     });
 
-    return { success: true };
+    if (!outcome.sent) return { success: false, error: outcome.error ?? "Erreur lors de l'envoi du courrier" };
+    return { success: true, data: { archived: outcome.archived, ...(outcome.warning ? { warning: outcome.warning } : {}) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     return { success: false, error: "Erreur lors de l'envoi du courrier" };
   }
+}
+
+/** Baux demandés par la sélection mais absents de la liste éligible : signalés, jamais remplacés. */
+function missingLeaseErrors(requested: string[] | undefined, found: Set<string>): string[] {
+  if (!requested) return [];
+  const missing = requested.filter((id) => !found.has(id)).length;
+  if (missing === 0) return [];
+  return [
+    `${missing} bail${missing > 1 ? "x" : ""} sélectionné${missing > 1 ? "s" : ""} n'${missing > 1 ? "sont" : "est"} plus éligible${missing > 1 ? "s" : ""} (résilié, supprimé, géré par un tiers ou locataire sans adresse e-mail) : aucun courrier envoyé`,
+  ];
 }
 
 // ── Envoi groupé par immeuble ──────────────────────────────────
@@ -277,31 +349,17 @@ export async function sendLetterToBuilding(
     templateId: string;
     buildingId: string;
     commonValues: Record<string, string>;
+    /** Baux présentés à la sélection (A188) ; absent = tous les baux en cours de l'immeuble. */
+    leaseIds?: string[];
   }
-): Promise<ActionResult<{ sent: number; errors: string[] }>> {
+): Promise<ActionResult<LetterDispatchSummary>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    // Trouver le modèle
-    const builtin = BUILTIN_TEMPLATES.find((t) => t.id === input.templateId);
-    let subject: string;
-    let bodyHtml: string;
-    let templateVariables: { key: string; autoFill?: string }[] = [];
+    const template = await loadTemplate(societyId, input.templateId);
+    if (!template) return { success: false, error: "Modèle introuvable" };
 
-    if (builtin) {
-      subject = builtin.subject;
-      bodyHtml = builtin.bodyHtml;
-      templateVariables = builtin.variables;
-    } else {
-      const custom = await prisma.letterTemplate.findFirst({
-        where: { id: input.templateId, societyId },
-      });
-      if (!custom) return { success: false, error: "Modèle introuvable" };
-      subject = custom.subject;
-      bodyHtml = custom.bodyHtml;
-    }
-
-    // Récupérer les locataires actifs de l'immeuble
+    // Baux en cours de l'immeuble : un courrier par bail (A188)
     const building = await prisma.building.findFirst({
       where: { id: input.buildingId, societyId },
       select: {
@@ -314,7 +372,7 @@ export async function sendLetterToBuilding(
                 id: true,
                 tenant: { select: { id: true, entityType: true, companyName: true, firstName: true, lastName: true, email: true } },
               },
-              take: 1,
+              orderBy: { startDate: "desc" },
             },
           },
         },
@@ -323,16 +381,17 @@ export async function sendLetterToBuilding(
 
     if (!building) return { success: false, error: "Immeuble introuvable" };
 
-    const tenantLeases = building.lots
-      .filter((l) => l.leases.length > 0 && l.leases[0].tenant.email)
-      .map((l) => ({ tenant: l.leases[0].tenant, leaseId: l.leases[0].id }));
+    const requested = input.leaseIds ? new Set(input.leaseIds) : null;
+    const recipients = building.lots
+      .flatMap((lot) => lot.leases)
+      .filter((lease) => (!requested || requested.has(lease.id)) && lease.tenant.email);
 
-    if (tenantLeases.length === 0) {
+    if (recipients.length === 0) {
       return { success: false, error: "Aucun locataire avec email dans cet immeuble" };
     }
 
     // Plafond quotidien d'envoi : l'envoi groupé est réservé en entier ou refusé.
-    const emailQuotaError = await consumeEmailQuota(societyId, tenantLeases.length);
+    const emailQuotaError = await consumeEmailQuota(societyId, recipients.length);
     if (emailQuotaError) return { success: false, error: emailQuotaError };
 
     const society = await prisma.society.findUnique({
@@ -340,82 +399,25 @@ export async function sendLetterToBuilding(
       select: { name: true, siret: true },
     });
 
-    let sent = 0;
-    const errors: string[] = [];
-
-    for (const { tenant, leaseId } of tenantLeases) {
-      try {
-        // Auto-remplir les variables spécifiques au locataire
-        const autoFillResult = await getAutoFillData(societyId, tenant.id, leaseId);
-        const autoFillData = autoFillResult.success ? autoFillResult.data : null;
-
-        const values: Record<string, string> = { ...input.commonValues };
-        if (autoFillData) {
-          applyAutoFillValues(values, templateVariables, autoFillData, { preserveCommonValues: true });
-        }
-
-        // Générer le PDF personnalisé
-        const interpolated = interpolateTemplate(bodyHtml, values);
-        const buffer = await generateLetterPdf({
-          senderName: values.BAILLEUR_NOM ?? society?.name ?? "",
-          senderAddress: values.BAILLEUR_ADRESSE ?? "",
-          recipientName: values.LOCATAIRE_NOM ?? "",
-          recipientAddress: values.LOCATAIRE_ADRESSE ?? "",
-          date: values.DATE ?? new Date().toLocaleDateString("fr-FR"),
-          lieu: values.LIEU ?? "",
-          subject,
-          bodyHtml: interpolated,
-          societyName: society?.name,
-          societySiret: society?.siret ?? undefined,
-        });
-
-        const ds = new Date().toISOString().slice(0, 10);
-        const slug = input.templateId.replace(/_/g, "-");
-        const filename = `courrier-${slug}-${ds}.pdf`;
-
-        const tenantName = getTenantDisplayName(tenant, "");
-        const emailResult = await sendLetterEmail({
-          to: tenant.email!,
-          tenantName,
-          subject,
-          societyName: society?.name ?? "",
-          attachment: { filename, content: buffer },
-          proofContext: {
-            societyId,
-            sentById: context.userId,
-            entityType: "LETTER",
-            entityId: input.templateId,
-            tenantId: tenant.id,
-            leaseId,
-            recipientName: tenantName,
-            evidence: {
-              route: "sendLetterToBuilding",
-              templateId: input.templateId,
-              buildingId: input.buildingId,
-              buildingName: building.name,
-              subject,
-              filename,
-            },
-          },
-        });
-
-        // Sauvegarder dans l'espace documents du locataire
-        const storagePath = await saveLetterDocument(societyId, tenant.id, filename, buffer, subject);
-        if (emailResult?.proofId && storagePath) {
-          await prisma.emailDeliveryProof.updateMany({
-            where: { id: emailResult.proofId, societyId },
-            data: { attachmentStoragePath: storagePath },
-          });
-        }
-
-        sent++;
-      } catch (e) {
-        const tenantName = getTenantDisplayName(tenant, "");
-        errors.push(`${tenantName}: ${e instanceof Error ? e.message : "Erreur inconnue"}`);
-      }
+    const outcomes: LetterDispatchOutcome[] = [];
+    for (const lease of recipients) {
+      outcomes.push(
+        await sendLetterToRecipient({
+          societyId,
+          society,
+          template,
+          templateId: input.templateId,
+          baseValues: input.commonValues,
+          recipient: { tenant: lease.tenant, leaseId: lease.id },
+          userId: context.userId,
+          evidence: { route: "sendLetterToBuilding", buildingId: input.buildingId, buildingName: building.name },
+        })
+      );
     }
 
-    // Audit log
+    const summary = summarizeLetterDispatch(outcomes);
+    summary.errors.push(...missingLeaseErrors(input.leaseIds, new Set(recipients.map((lease) => lease.id))));
+
     await createAuditLog({
       societyId,
       userId: context.userId,
@@ -426,12 +428,14 @@ export async function sendLetterToBuilding(
         action: "building_email_sent",
         buildingId: input.buildingId,
         buildingName: building.name,
-        sent,
-        errors: errors.length,
+        sent: summary.sent,
+        archived: summary.archived,
+        errors: summary.errors.length,
+        warnings: summary.warnings.length,
       },
     });
 
-    return { success: true, data: { sent, errors } };
+    return { success: true, data: summary };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -446,28 +450,15 @@ export async function sendLetterToOwnerTenants(
   input: {
     templateId: string;
     commonValues: Record<string, string>;
+    /** Baux présentés à la sélection (A188) ; absent = tous les baux éligibles. */
+    leaseIds?: string[];
   }
-): Promise<ActionResult<{ sent: number; errors: string[] }>> {
+): Promise<ActionResult<LetterDispatchSummary>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    const builtin = BUILTIN_TEMPLATES.find((t) => t.id === input.templateId);
-    let subject: string;
-    let bodyHtml: string;
-    let templateVariables: TemplateVariableForEmail[] = [];
-
-    if (builtin) {
-      subject = builtin.subject;
-      bodyHtml = builtin.bodyHtml;
-      templateVariables = builtin.variables;
-    } else {
-      const custom = await prisma.letterTemplate.findFirst({
-        where: { id: input.templateId, societyId },
-      });
-      if (!custom) return { success: false, error: "Modèle introuvable" };
-      subject = custom.subject;
-      bodyHtml = custom.bodyHtml;
-    }
+    const template = await loadTemplate(societyId, input.templateId);
+    if (!template) return { success: false, error: "Modèle introuvable" };
 
     const activeSociety = await prisma.society.findUnique({
       where: { id: societyId },
@@ -507,8 +498,11 @@ export async function sendLetterToOwnerTenants(
     }
 
     const societyById = new Map(societies.map((society) => [society.id, society]));
+    // A188 : un courrier par bail, sur les baux transmis par la sélection — plus de
+    // dédoublonnage par locataire (qui gardait le plus ancien bail au lieu de celui affiché).
     const leases = await prisma.lease.findMany({
       where: {
+        ...(input.leaseIds ? { id: { in: input.leaseIds } } : {}),
         societyId: { in: societyIds },
         status: "EN_COURS",
         deletedAt: null,
@@ -532,17 +526,13 @@ export async function sendLetterToOwnerTenants(
       orderBy: [{ societyId: "asc" }, { startDate: "desc" }],
     });
 
-    const tenantLeases = Array.from(
-      new Map(leases.map((lease) => [lease.tenant.id, lease])).values()
-    );
-
-    if (tenantLeases.length === 0) {
+    if (leases.length === 0) {
       return { success: false, error: "Aucun locataire avec email pour ce propriétaire" };
     }
 
     // Plafond quotidien d'envoi, société par société, avant tout envoi.
     const countBySociety = new Map<string, number>();
-    for (const lease of tenantLeases) {
+    for (const lease of leases) {
       countBySociety.set(lease.societyId, (countBySociety.get(lease.societyId) ?? 0) + 1);
     }
     for (const [quotaSocietyId, count] of countBySociety) {
@@ -553,86 +543,21 @@ export async function sendLetterToOwnerTenants(
       }
     }
 
-    const sendResults = await mapWithConcurrency(
-      tenantLeases,
-      GROUP_EMAIL_CONCURRENCY,
-      async (lease) => {
-        const { tenant } = lease;
-        const society = societyById.get(lease.societyId);
-
-        try {
-          const autoFillResult = await getAutoFillData(lease.societyId, tenant.id, lease.id);
-          const autoFillData = autoFillResult.success ? autoFillResult.data : null;
-
-          const values: Record<string, string> = { ...input.commonValues };
-          if (autoFillData) {
-            applyAutoFillValues(values, templateVariables, autoFillData, { preserveCommonValues: false });
-          }
-
-          const interpolated = interpolateTemplate(bodyHtml, values);
-          const buffer = await generateLetterPdf({
-            senderName: values.BAILLEUR_NOM ?? society?.name ?? "",
-            senderAddress: values.BAILLEUR_ADRESSE ?? "",
-            recipientName: values.LOCATAIRE_NOM ?? "",
-            recipientAddress: values.LOCATAIRE_ADRESSE ?? "",
-            date: values.DATE ?? new Date().toLocaleDateString("fr-FR"),
-            lieu: values.LIEU ?? "",
-            subject,
-            bodyHtml: interpolated,
-            societyName: society?.name,
-            societySiret: society?.siret ?? undefined,
-          });
-
-          const ds = new Date().toISOString().slice(0, 10);
-          const slug = input.templateId.replace(/_/g, "-");
-          const filename = `courrier-${slug}-${ds}.pdf`;
-
-          const tenantName = getTenantDisplayName(tenant, "");
-          const emailResult = await sendLetterEmail({
-            to: tenant.email!,
-            tenantName,
-            subject,
-            societyName: society?.name ?? "",
-            attachment: { filename, content: buffer },
-            proofContext: {
-              societyId: lease.societyId,
-              sentById: context.userId,
-              entityType: "LETTER",
-              entityId: input.templateId,
-              tenantId: tenant.id,
-              leaseId: lease.id,
-              recipientName: tenantName,
-              evidence: {
-                route: "sendLetterToOwnerTenants",
-                templateId: input.templateId,
-                ownerSocietyId: societyId,
-                subject,
-                filename,
-              },
-            },
-          });
-
-          const storagePath = await saveLetterDocument(lease.societyId, tenant.id, filename, buffer, subject);
-          if (emailResult?.proofId && storagePath) {
-            await prisma.emailDeliveryProof.updateMany({
-              where: { id: emailResult.proofId, societyId: lease.societyId },
-              data: { attachmentStoragePath: storagePath },
-            });
-          }
-
-          return { ok: true as const };
-        } catch (e) {
-          const tenantName = getTenantDisplayName(tenant, "");
-          return {
-            ok: false as const,
-            error: `${tenantName}: ${e instanceof Error ? e.message : "Erreur inconnue"}`,
-          };
-        }
-      }
+    const outcomes = await mapWithConcurrency(leases, GROUP_EMAIL_CONCURRENCY, (lease) =>
+      sendLetterToRecipient({
+        societyId: lease.societyId,
+        society: societyById.get(lease.societyId) ?? null,
+        template,
+        templateId: input.templateId,
+        baseValues: input.commonValues,
+        recipient: { tenant: lease.tenant, leaseId: lease.id },
+        userId: context.userId,
+        evidence: { route: "sendLetterToOwnerTenants", ownerSocietyId: societyId },
+      })
     );
 
-    const sent = sendResults.filter((result) => result.ok).length;
-    const errors = sendResults.flatMap((result) => result.ok ? [] : [result.error]);
+    const summary = summarizeLetterDispatch(outcomes);
+    summary.errors.push(...missingLeaseErrors(input.leaseIds, new Set(leases.map((lease) => lease.id))));
 
     await createAuditLog({
       societyId,
@@ -642,13 +567,15 @@ export async function sendLetterToOwnerTenants(
       entityId: input.templateId,
       details: {
         action: "owner_email_sent",
-        sent,
-        errors: errors.length,
+        sent: summary.sent,
+        archived: summary.archived,
+        errors: summary.errors.length,
+        warnings: summary.warnings.length,
         societyCount: societies.length,
       },
     });
 
-    return { success: true, data: { sent, errors } };
+    return { success: true, data: summary };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

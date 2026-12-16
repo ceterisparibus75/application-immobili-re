@@ -67,7 +67,7 @@ export default function DocumentsPage() {
           Chaque preuve conserve le destinataire, le sujet, la date d'envoi, l'identifiant Resend, le statut de livraison, l'empreinte du contenu HTML envoyé et, lorsqu'une pièce jointe existe, l'empreinte du PDF envoyé.
         </p>
         <HelpStep number={1} title="Suivre le statut">
-          <p>Les cartes de synthèse indiquent les emails envoyés, livrés, retardés, rejetés, en plainte ou échoués. Les filtres permettent d'isoler un statut, un module métier, un destinataire ou une période.</p>
+          <p>Les cartes de synthèse indiquent les emails envoyés, livrés, retardés, rejetés, en plainte ou échoués. Les filtres permettent d'isoler un statut (ou l'ensemble des échecs de livraison : rejetés ou en échec, comme dans le lien du digest quotidien), un module métier, un destinataire ou une période.</p>
         </HelpStep>
         <HelpStep number={2} title="Consulter une preuve">
           <p>La page détail affiche l'historique complet des événements Resend, les horodatages, les empreintes SHA-256, le contexte métier lié et les preuves associées au même document ou au même destinataire.</p>
@@ -94,6 +94,15 @@ export default function DocumentsPage() {
         <HelpStep number={3} title="Partagez le lien">
           <p>Copiez le lien et envoyez-le à votre interlocuteur par email ou messagerie. Vous pouvez révoquer l'accès à tout moment.</p>
         </HelpStep>
+        <p>
+          Sur la fiche d'une dataroom, <strong>Ajouter un document</strong> ouvre une recherche par nom dans la GED (20 documents à la fois, bouton <strong>Afficher plus</strong>). Un document placé dans la corbeille de la GED disparaît de la dataroom, côté gestion comme côté destinataire.
+        </p>
+        <p>
+          Les indicateurs (visiteurs identifiés, accès des 7 derniers jours) portent sur toute la vie de la dataroom ; l'historique affiche les 50 derniers accès. Les cases de la checklist de préparation s'enregistrent une par une : deux personnes peuvent cocher en même temps sans effacer le travail de l'autre.
+        </p>
+        <p>
+          <strong>Rapports programmés</strong> : cochez « Activer l'envoi automatique », choisissez la fréquence (quotidienne, hebdomadaire ou mensuelle) et les destinataires (10 au plus). Chaque matin, les destinataires dont le rapport est dû reçoivent par email les statistiques de consultation de la période, une seule fois par jour, par semaine ou par mois. Le bloc indique la date du dernier envoi ; si l'envoi échoue, il est retenté le lendemain.
+        </p>
         <InfoBox type="warning">
           Le destinataire de la salle de données n'a accès qu'aux documents que vous avez explicitement sélectionnés. Il ne peut pas naviguer dans l'application ni voir d'autres données.
         </InfoBox>
@@ -183,7 +192,7 @@ export default function DocumentsPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Que faire si la lecture IA d'un document a échoué ?</p>
-            <p>Une lecture en échec est relancée automatiquement toutes les heures, 3 essais au plus. Au-delà, l'onglet <strong>IA</strong> de la fiche du document affiche « Lecture impossible après 3 essais — relancez après avoir vérifié le fichier ». Vérifiez que le fichier s'ouvre et n'est pas protégé par un mot de passe (ou déposez-en une nouvelle version), puis cliquez sur <strong>Relancer la lecture</strong> : la lecture repart aussitôt et le compteur d'essais revient à zéro.</p>
+            <p>Une lecture en échec est relancée automatiquement toutes les heures, 3 essais au plus. Un essai interrompu avant d'atteindre l'analyse (coupure réseau, service momentanément indisponible) compte aussi, pour que les autres documents en attente passent à leur tour ; un quota d'analyses atteint, en revanche, ne consomme pas d'essai. Au-delà, l'onglet <strong>IA</strong> de la fiche du document affiche « Lecture impossible après 3 essais — relancez après avoir vérifié le fichier ». Vérifiez que le fichier s'ouvre et n'est pas protégé par un mot de passe (ou déposez-en une nouvelle version), puis cliquez sur <strong>Relancer la lecture</strong> : la lecture repart aussitôt et le compteur d'essais revient à zéro.</p>
           </div>
         </div>
       </HelpSection>

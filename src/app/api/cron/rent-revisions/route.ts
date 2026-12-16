@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { detectPendingRevisions } from "@/lib/rent-revision-detection";
 import { runRevisionIntegrityChecks } from "@/lib/rent-revision-integrity-runner";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -29,8 +30,9 @@ export async function GET(req: NextRequest) {
       console.error("[cron/rent-revisions] contrôle de cohérence", integrity.errors);
     }
 
-    return NextResponse.json({
-      success: true,
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    // Bail traité = proposition créée, échéance sans variation ou blocage noté.
+    return cronJsonResponse({
       ...results,
       integrity: {
         checked: integrity.checked,
@@ -38,6 +40,9 @@ export async function GET(req: NextRequest) {
         issues: integrity.issues,
         errors: integrity.errors.length,
       },
+    }, {
+      succeeded: (results.created ?? 0) + (results.autoValidated ?? 0) + (results.blocked ?? 0) + (integrity.checked ?? 0),
+      failed: (results.errors?.length ?? 0) + (integrity.errors?.length ?? 0),
     });
   } catch (error) {
     console.error("[cron/rent-revisions]", error);

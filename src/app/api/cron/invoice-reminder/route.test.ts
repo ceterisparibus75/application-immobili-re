@@ -55,6 +55,7 @@ describe("GET /api/cron/invoice-reminder", () => {
     expect(response.status).toBe(200);
     expect(body).toEqual({
       success: true,
+      outcome: "success",
       overdueMarked: 3,
       remindersCreated: 0,
       remindersFailed: 0,
@@ -112,6 +113,7 @@ describe("GET /api/cron/invoice-reminder", () => {
     expect(response.status).toBe(200);
     expect(body).toEqual({
       success: true,
+      outcome: "success",
       overdueMarked: 1,
       remindersCreated: 1,
       remindersFailed: 0,
@@ -271,8 +273,9 @@ describe("GET /api/cron/invoice-reminder", () => {
       vi.mocked(sendReminderEmail).mockResolvedValue({ success: false, error: "Resend indisponible" });
 
       const { status, body } = await run();
-      expect(status).toBe(200);
-      expect(body).toMatchObject({ remindersCreated: 0, remindersFailed: 1 });
+      // Seule relance du passage, en échec : échec total (A248).
+      expect(status).toBe(500);
+      expect(body).toMatchObject({ outcome: "failure", remindersCreated: 0, remindersFailed: 1 });
       expect(prismaMock.reminder.update).toHaveBeenCalledWith({
         where: { id: "rem-1" },
         data: { isSent: false, sentAt: null, emailStatus: "failed" },

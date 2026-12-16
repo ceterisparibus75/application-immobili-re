@@ -17,7 +17,14 @@
  *   pas de reconduction — le bail est échu.
  *
  * Fonctions pures ; `now` injectable pour les tests.
+ *
+ * Convention de la date de fin (A212) : `endDate` = début + durée en mois,
+ * bornée au dernier jour du mois (`computeLeaseEndDate`, `lease-creation.ts`) —
+ * bail de 3 ans du 01/01/2026 : endDate 01/01/2029 (échéance), bail d'un mois
+ * du 31/01/2026 : 28/02/2026. Les reconductions ajoutent leur période à cette date.
  */
+
+import { addMonthsClamped } from "@/lib/date-months";
 
 export type LeaseTermRegime =
   | "EN_COURS" // terme contractuel non atteint
@@ -66,16 +73,6 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? new Date(value.getTime()) : new Date(value);
 }
 
-function addMonths(date: Date, months: number): Date {
-  const result = new Date(date.getTime());
-  const day = result.getDate();
-  result.setDate(1);
-  result.setMonth(result.getMonth() + months);
-  const lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
-  result.setDate(Math.min(day, lastDay));
-  return result;
-}
-
 function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
 }
@@ -102,7 +99,7 @@ export function getLeaseTermStatus(lease: LeaseTermInput, now: Date = new Date()
     let termEnd = endDate;
     let renewals = 0;
     while (termEnd.getTime() < now.getTime() && renewals < 100) {
-      termEnd = addMonths(termEnd, period);
+      termEnd = addMonthsClamped(termEnd, period);
       renewals += 1;
     }
     const years = period % 12 === 0 ? `${period / 12} an${period > 12 ? "s" : ""}` : `${period} mois`;
@@ -130,7 +127,7 @@ export function getLeaseTermStatus(lease: LeaseTermInput, now: Date = new Date()
   }
 
   if (lease.leaseType === "DEROGATOIRE") {
-    const oneMonthAfter = addMonths(endDate, 1);
+    const oneMonthAfter = addMonthsClamped(endDate, 1);
     if (now.getTime() > oneMonthAfter.getTime()) {
       return {
         regime: "REQUALIFICATION",

@@ -31,7 +31,7 @@ function buildProfile(overrides: Partial<TenantPaymentProfile> = {}): TenantPaym
   return {
     tenantId: "tenant-1",
     tenantName: "Jean Locataire",
-    leaseId: "lease-1",
+    leaseIds: ["lease-1"],
     lotLabel: "Apt 1",
     monthlyRent: 800,
     paymentHistory: [],
@@ -358,6 +358,8 @@ describe("collectTenantPaymentData", () => {
             issueDate: dueDate,
             dueDate,
             totalTTC: 1000,
+            status: "PARTIELLEMENT_PAYE",
+            invoiceType: "APPEL_LOYER",
             payments: [{ amount: 600, paidAt: new Date("2024-02-10") }],
           },
         ],
@@ -382,7 +384,7 @@ describe("collectTenantPaymentData", () => {
         tenant: { id: "t-u", firstName: "Pierre", lastName: "Martin", companyName: null, entityType: "PERSONNE_PHYSIQUE" },
         lot: { id: "l-u", number: "U1", description: "" },
         invoices: [
-          { id: "inv-u", issueDate: dueDate, dueDate, totalTTC: 800, payments: [] },
+          { id: "inv-u", issueDate: dueDate, dueDate, totalTTC: 800, status: "EN_ATTENTE", invoiceType: "APPEL_LOYER", payments: [] },
         ],
       },
     ] as never)
@@ -575,7 +577,7 @@ describe("predictWithAI", () => {
     expect(mockCreate).not.toHaveBeenCalled()
   })
 
-  it("limits batch to 20 profiles", async () => {
+  it("limite l'IA à 20 profils et évalue les suivants par les règles (A259)", async () => {
     const profiles = Array.from({ length: 25 }, (_, i) =>
       buildProfile({ tenantId: `tenant-${i}` })
     )
@@ -592,8 +594,11 @@ describe("predictWithAI", () => {
 
     const results = await predictWithAI(profiles)
 
-    // Only first 20 are sent to AI
-    expect(results).toHaveLength(20)
+    // 20 profils envoyés à l'IA, les 5 autres évalués par les règles (A259) : aucun n'est perdu.
+    expect(mockCreate).toHaveBeenCalledTimes(1)
+    expect(results).toHaveLength(25)
+    expect(results.filter((r) => r.source === "ia")).toHaveLength(20)
+    expect(results.filter((r) => r.source === "regles")).toHaveLength(5)
   })
 
   it("uses rule-based fallback for individual profiles when AI result is missing", async () => {
@@ -681,5 +686,184 @@ describe("predictWithAI", () => {
     const results = await predictWithAI(profiles)
     expect(results).toHaveLength(1)
     expect(results[0].riskLevel).toBe("low")
+  })
+})
+
+/* ─── Audit A257-A260 (16/12/2026) ───────────────────────────────── */
+
+const DAY_MS = 86_400_000
+
+type InvoiceFixture = {
+  totalTTC: number
+  dueInDays: number
+  status?: string
+  invoiceType?: string
+  payments?: Array<{ amount: number; atDays: number }>
+  creditNotes?: Array<{ totalTTC: number; atDays: number; status?: string }>
+}
+
+function invoiceFixture(now: Date, f: InvoiceFixture, index = 0) {
+  const at = (days: number) => new Date(now.getTime() + days * DAY_MS)
+  return {
+    id: `inv-${index}`,
+    issueDate: at(f.dueInDays - 5),
+    dueDate: at(f.dueInDays),
+    totalTTC: f.totalTTC,
+    status: f.status ?? "EN_ATTENTE",
+    invoiceType: f.invoiceType ?? "APPEL_LOYER",
+    isThirdPartyManaged: false,
+    expectedNetAmount: null,
+    payments: (f.payments ?? []).map((p) => ({ amount: p.amount, paidAt: at(p.atDays) })),
+    creditNotes: (f.creditNotes ?? []).map((cn) => ({
+      totalTTC: cn.totalTTC,
+      status: cn.status ?? "VALIDEE",
+      invoiceType: "AVOIR",
+      issueDate: at(cn.atDays),
+    })),
+  }
+}
+
+function leaseFixture(now: Date, id: string, tenantId: string, invoices: InvoiceFixture[], lotNumber = "A1") {
+  return {
+    id,
+    societyId: "society-1",
+    status: "EN_COURS",
+    startDate: new Date("2023-01-01"),
+    currentRentHT: 900,
+    baseRentHT: 900,
+    paymentFrequency: "MENSUEL",
+    tenant: { id: tenantId, firstName: "Jean", lastName: "Dupont", companyName: null, entityType: "PERSONNE_PHYSIQUE" },
+    lot: { id: `lot-${id}`, number: lotNumber, description: "" },
+    invoices: invoices.map((f, i) => invoiceFixture(now, f, i)),
+  }
+}
+
+describe("collectTenantPaymentData — échéance, règlements partiels et avoirs (A257, A258)", () => {
+  const now = new Date()
+
+  it("A257 : une facture non réglée et non échue n'est ni impayée ni en retard", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFixture(now, "lease-1", "tenant-1", [{ totalTTC: 900, dueInDays: 10 }]),
+    ] as never)
+    const [profile] = await collectTenantPaymentData("society-1", now)
+    expect(profile.paymentHistory.some((p) => p.status === "unpaid" || p.daysLate >= 999)).toBe(false)
+    expect(profile.latePaymentCount).toBe(0)
+    expect(profile.currentDebt).toBe(0)
+  })
+
+  it("A257 : le retard d'une facture échue non réglée court de l'échéance à aujourd'hui", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFixture(now, "lease-1", "tenant-1", [{ totalTTC: 900, dueInDays: -12 }]),
+    ] as never)
+    const [profile] = await collectTenantPaymentData("society-1", now)
+    expect(profile.paymentHistory[0]).toMatchObject({ status: "unpaid", daysLate: 12, paidDate: null })
+    expect(profile.currentDebt).toBe(900)
+    expect(profile.avgDaysLate).toBe(12)
+  })
+
+  it("A258 : 10 € réglés avant l'échéance ne rendent pas « payée à temps » une facture échue de 900 €", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFixture(now, "lease-1", "tenant-1", [
+        { totalTTC: 900, dueInDays: -20, status: "PARTIELLEMENT_PAYE", payments: [{ amount: 10, atDays: -25 }] },
+      ]),
+    ] as never)
+    const [profile] = await collectTenantPaymentData("society-1", now)
+    expect(profile.paymentHistory[0]).toMatchObject({ status: "unpaid", daysLate: 20, paidDate: null })
+    expect(profile.currentDebt).toBe(890)
+    expect(profile.latePaymentCount).toBe(1)
+  })
+
+  it("A258 : une facture entièrement compensée par un avoir n'est pas une dette", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFixture(now, "lease-1", "tenant-1", [
+        { totalTTC: 900, dueInDays: -30, creditNotes: [{ totalTTC: -900, atDays: -32 }] },
+      ]),
+    ] as never)
+    const [profile] = await collectTenantPaymentData("society-1", now)
+    expect(profile.currentDebt).toBe(0)
+    expect(profile.paymentHistory[0]).toMatchObject({ status: "on_time", daysLate: 0 })
+    expect(profile.latePaymentCount).toBe(0)
+  })
+
+  it("A258 : un avoir brouillon ne compte pas", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFixture(now, "lease-1", "tenant-1", [
+        { totalTTC: 900, dueInDays: -30, creditNotes: [{ totalTTC: -900, atDays: -32, status: "BROUILLON" }] },
+      ]),
+    ] as never)
+    const [profile] = await collectTenantPaymentData("society-1", now)
+    expect(profile.currentDebt).toBe(900)
+  })
+
+  it("A258 : la date de règlement complet est celle où le cumul règlements + avoirs couvre le montant", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFixture(now, "lease-1", "tenant-1", [
+        {
+          totalTTC: 900,
+          dueInDays: -60,
+          status: "PAYE",
+          payments: [{ amount: 400, atDays: -61 }, { amount: 300, atDays: -50 }, { amount: 50, atDays: -10 }],
+          creditNotes: [{ totalTTC: -200, atDays: -45 }],
+        },
+      ]),
+    ] as never)
+    const [profile] = await collectTenantPaymentData("society-1", now)
+    // 400 + 300 + 200 (avoir) = 900 au jour -45 : 15 jours de retard (le règlement de 50 € est un trop-perçu).
+    expect(profile.paymentHistory[0]).toMatchObject({ status: "late", daysLate: 15 })
+    expect(profile.currentDebt).toBe(0)
+  })
+
+  it("A260 : un locataire à deux baux donne un seul profil", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      leaseFixture(now, "lease-1", "tenant-1", [{ totalTTC: 900, dueInDays: -12 }], "A1"),
+      leaseFixture(now, "lease-2", "tenant-1", [{ totalTTC: 100, dueInDays: -3 }], "P1"),
+      leaseFixture(now, "lease-3", "tenant-2", [], "B1"),
+    ] as never)
+    const profiles = await collectTenantPaymentData("society-1", now)
+    expect(profiles).toHaveLength(2)
+    const first = profiles.find((p) => p.tenantId === "tenant-1")!
+    expect(first.leaseIds).toEqual(["lease-1", "lease-2"])
+    expect(first.lotLabel).toBe("A1, P1")
+    expect(first.monthlyRent).toBe(1800)
+    expect(first.currentDebt).toBe(1000)
+    expect(first.paymentHistory).toHaveLength(2)
+  })
+
+  it("filtre les baux et locataires supprimés", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([] as never)
+    await collectTenantPaymentData("society-1", now)
+    const where = prismaMock.lease.findMany.mock.calls[0][0]?.where as Record<string, unknown>
+    expect(where).toMatchObject({ societyId: "society-1", status: "EN_COURS", deletedAt: null, tenant: { deletedAt: null } })
+  })
+})
+
+describe("predictWithAI — profils au-delà de la limite (A259)", () => {
+  beforeEach(() => {
+    mockCreate.mockReset()
+  })
+
+  const aiResult = { riskScore: 77, riskLevel: "critical", defaultProbability: 0.7, predictedDaysLate: 30, riskFactors: ["IA"], recommendations: ["IA"] }
+
+  it("envoie à l'IA les 20 profils les plus exposés et évalue les autres par les règles, avec leur origine", async () => {
+    const profiles = Array.from({ length: 25 }, (_, i) =>
+      buildProfile({ tenantId: `tenant-${i}`, tenantName: `Locataire ${i}`, currentDebt: i * 100 })
+    )
+    mockCreate.mockResolvedValue(makeAnthropicResponse(Array.from({ length: 20 }, () => aiResult)))
+
+    const results = await predictWithAI(profiles)
+
+    expect(results).toHaveLength(25)
+    const prompt = mockCreate.mock.calls[0][0].messages[0].content as string
+    expect(prompt).toContain("Locataire 24")
+    expect(prompt).not.toContain("Locataire 4 —")
+    const byTenant = new Map(results.map((r) => [r.tenantId, r]))
+    for (let i = 5; i < 25; i++) expect(byTenant.get(`tenant-${i}`)?.source).toBe("ia")
+    for (let i = 0; i < 5; i++) expect(byTenant.get(`tenant-${i}`)?.source).toBe("regles")
+  })
+
+  it("marque toutes les prédictions « règles » si l'IA échoue", async () => {
+    mockCreate.mockRejectedValue(new Error("panne"))
+    const results = await predictWithAI([buildProfile()])
+    expect(results[0].source).toBe("regles")
   })
 })

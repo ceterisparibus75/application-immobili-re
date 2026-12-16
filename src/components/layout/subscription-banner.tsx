@@ -32,7 +32,10 @@ export function SubscriptionBanner() {
     }
     syncedRef.current = true;
     syncAllAdminSubscriptions()
-      .then(() => sessionStorage.setItem(SESSION_SYNC_KEY, "1"))
+      .then((result) => {
+        // Une synchronisation en échec (Stripe indisponible) sera retentée au prochain affichage.
+        if (result?.success && !result.data?.failed) sessionStorage.setItem(SESSION_SYNC_KEY, "1");
+      })
       .catch(() => {/* silencieux */});
   }, []);
 

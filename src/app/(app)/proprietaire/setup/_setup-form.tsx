@@ -10,6 +10,7 @@ import { ArrowRight, User, Briefcase, LogOut } from "lucide-react";
 import { updateOwnerProfile } from "@/actions/owner";
 import { createProprietaire } from "@/actions/proprietaire";
 import { signOut } from "next-auth/react";
+import { clearAllSearchHistory } from "@/lib/search-history";
 import { toast } from "sonner";
 
 type OwnerType = null | "societe" | "physique";
@@ -105,7 +106,7 @@ export function ProprietaireSetupForm({
             variant="ghost"
             size="sm"
             className="text-muted-foreground hover:text-destructive"
-            onClick={() => signOut({ redirectTo: "/login" })}
+            onClick={() => { clearAllSearchHistory(window.localStorage); signOut({ redirectTo: "/login" }); }}
           >
             <LogOut className="h-3.5 w-3.5 mr-1.5" />
             Se déconnecter

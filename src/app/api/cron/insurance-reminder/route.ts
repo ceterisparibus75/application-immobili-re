@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { sendInsuranceReminderEmail, sendInsuranceExpiryEmail } from "@/lib/email";
+import { sendInsuranceReminderEmail, sendInsuranceExpiryEmail, sendInsuranceExpiryMissingEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { deliverEmail } from "@/lib/email-delivery";
 
 export async function GET(req: NextRequest) {
@@ -123,7 +124,56 @@ export async function GET(req: NextRequest) {
       sent++;
     }
 
-    return NextResponse.json({ success: true, sent, failed });
+    // --- Cas 3 : attestation déposée sans date d'échéance (17/12/2026) ---
+    // Dépôts antérieurs à l'échéance obligatoire : invitation à redéposer avec la
+    // date, au plus une relance tous les 30 jours (insuranceReminderSentAt, remis à
+    // zéro au dépôt et à la saisie de l'échéance par le gestionnaire).
+    const tenantsWithoutExpiry = await prisma.tenant.findMany({
+      where: {
+        isActive: true,
+        insuranceUploadedAt: { not: null },
+        insuranceExpiresAt: null,
+        portalAccess: { isActive: true },
+        OR: [
+          { insuranceReminderSentAt: null },
+          { insuranceReminderSentAt: { lt: thirtyDaysAgo } },
+        ],
+      },
+      include: { society: { select: { name: true } } },
+    });
+
+    for (const tenant of tenantsWithoutExpiry) {
+      const tenantName =
+        tenant.entityType === "PERSONNE_MORALE"
+          ? (tenant.companyName ?? "")
+          : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
+
+      const outcome = await deliverEmail(
+        "cron/insurance-reminder.expiry-missing",
+        () =>
+          sendInsuranceExpiryMissingEmail({
+            to: tenant.email,
+            tenantName,
+            societyName: tenant.society.name,
+            portalUrl,
+          }),
+        { tenantId: tenant.id }
+      );
+      if (!outcome.ok) {
+        failed++;
+        continue;
+      }
+
+      await prisma.tenant.update({
+        where: { id: tenant.id },
+        data: { insuranceReminderSentAt: now },
+      });
+
+      sent++;
+    }
+
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    return cronJsonResponse({ sent, failed }, { succeeded: sent, failed });
   } catch (error) {
     console.error("[cron/insurance-reminder]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

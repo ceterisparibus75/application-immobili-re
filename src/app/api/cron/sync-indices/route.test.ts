@@ -103,8 +103,10 @@ describe("GET /api/cron/sync-indices", () => {
 
     const response = await GET(cronRequest());
     const body = await response.json();
-    expect(response.status).toBe(200);
+    // Les quatre séries en échec : échec total (A248).
+    expect(response.status).toBe(500);
     expect(body.success).toBe(false);
+    expect(body.outcome).toBe("failure");
     expect(body.results.IRL.synced).toBe(0);
     expect(body.results.IRL.error).toBeTruthy();
     expect(body.errors).toHaveLength(4);

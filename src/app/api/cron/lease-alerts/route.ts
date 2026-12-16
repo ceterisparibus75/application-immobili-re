@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
@@ -161,14 +162,19 @@ export async function GET(req: NextRequest) {
       signatures = { error: "Reprise des signatures en échec" };
     }
 
-    return NextResponse.json({
-      success: true,
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    // Le passage des alertes lui-même a abouti (sinon exception → 500) : les
+    // sorties programmées ou la reprise des signatures en échec le rendent partiel.
+    return cronJsonResponse({
       scheduledExitsFinalized: scheduledExits.finalized,
       expiringLeases,
       expiringDiagnostics: expiringDiagnostics.length,
       notificationsCreated,
       tenantTransfersApplied: transfers.applied,
       signatures,
+    }, {
+      succeeded: 1 + scheduledExits.finalized,
+      failed: scheduledExits.errors.length + ("error" in signatures ? 1 : 0),
     });
   } catch (error) {
     console.error("[cron/lease-alerts]", error);

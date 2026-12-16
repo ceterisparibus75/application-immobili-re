@@ -16,6 +16,7 @@ import {
   type CreateLegalEventInput,
   type UpdateLegalEventInput,
 } from "@/validations/legal-event";
+import { legalEventResolutionFields } from "@/lib/legal-event-status";
 
 export async function createLegalEvent(
   societyId: string,
@@ -41,6 +42,9 @@ export async function createLegalEvent(
     const dueDate = parsed.data.dueDate ? new Date(parsed.data.dueDate) : null;
     if (dueDate && isNaN(dueDate.getTime())) return { success: false, error: "Date d'échéance invalide" };
 
+    // Règle unique (A167) : créé résolu ou classé → date de résolution = maintenant.
+    const status = parsed.data.status ?? "OUVERT";
+
     const event = await prisma.legalEvent.create({
       data: {
         societyId,
@@ -50,7 +54,8 @@ export async function createLegalEvent(
         description: parsed.data.description?.trim() || null,
         eventDate,
         dueDate,
-        status: parsed.data.status ?? "OUVERT",
+        status,
+        ...legalEventResolutionFields(status),
       },
     });
 
@@ -102,13 +107,17 @@ export async function updateLegalEvent(
     if (data.dueDate !== undefined) {
       updateData.dueDate = data.dueDate ? new Date(data.dueDate) : null;
     }
-    if (data.status !== undefined) {
-      updateData.status = data.status;
-      if (data.status === "RESOLU" || data.status === "CLASSE") {
-        updateData.resolvedAt = new Date();
-      }
+    if (data.status !== undefined) updateData.status = data.status;
+    // Règle unique de transition (A167) : résolu ou classé → date de résolution posée si absente
+    // (conservée si l'événement était déjà terminé) ; rouvert → date et commentaire effacés.
+    if (data.status !== undefined || data.resolvedNote !== undefined) {
+      const resolution = legalEventResolutionFields(data.status ?? existing.status, {
+        previous: existing,
+        note: data.resolvedNote,
+      });
+      updateData.resolvedAt = resolution.resolvedAt;
+      updateData.resolvedNote = resolution.resolvedNote;
     }
-    if (data.resolvedNote !== undefined) updateData.resolvedNote = data.resolvedNote?.trim() || null;
 
     await prisma.legalEvent.update({ where: { id }, data: updateData });
 

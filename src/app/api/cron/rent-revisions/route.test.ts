@@ -47,6 +47,7 @@ describe("GET /api/cron/rent-revisions", () => {
     expect(response.status).toBe(200);
     expect(body).toEqual({
       success: true,
+      outcome: "success",
       created: 5,
       errors: [],
       integrity: { checked: 0, withIssues: 0, issues: 0, errors: 0 },

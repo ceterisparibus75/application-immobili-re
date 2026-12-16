@@ -54,6 +54,16 @@ import {
 
 // ─── Synchroniser depuis Stripe si desync detectee ────────────────────────
 
+interface SyncedSubscriptionState {
+  planId: PlanId;
+  status: string;
+  currentPeriodEnd: Date | null;
+  trialEnd: Date | null;
+  cancelAt: Date | null;
+  /** false si Stripe n'a pas pu être lu : les valeurs sont alors celles de la base (A185). */
+  synced: boolean;
+}
+
 async function syncFromStripeIfNeeded(subscription: {
   id: string;
   societyId: string;
@@ -61,16 +71,24 @@ async function syncFromStripeIfNeeded(subscription: {
   planId: string;
   status: string;
   stripePriceId: string | null;
-}): Promise<{ planId: PlanId; status: string; currentPeriodEnd: Date | null; trialEnd: Date | null; cancelAt: Date | null }> {
+  currentPeriodEnd: Date | null;
+  trialEnd: Date | null;
+  cancelAt: Date | null;
+}): Promise<SyncedSubscriptionState> {
+  // Valeurs enregistrées en base : rendues telles quelles quand Stripe n'est pas lu
+  // (jamais de date de résiliation ou de fin de période mise à null faute de réponse).
+  const stored = (synced: boolean): SyncedSubscriptionState => ({
+    planId: (subscription.planId ?? "STARTER") as PlanId,
+    status: subscription.status,
+    currentPeriodEnd: subscription.currentPeriodEnd,
+    trialEnd: subscription.trialEnd,
+    cancelAt: subscription.cancelAt,
+    synced,
+  });
+
   // Pas de souscription Stripe → rien à sync
   if (!subscription.stripeSubscriptionId) {
-    return {
-      planId: (subscription.planId ?? "STARTER") as PlanId,
-      status: subscription.status,
-      currentPeriodEnd: null,
-      trialEnd: null,
-      cancelAt: null,
-    };
+    return stored(false);
   }
 
   try {
@@ -125,17 +143,12 @@ async function syncFromStripeIfNeeded(subscription: {
       currentPeriodEnd: periodEnd,
       trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : null,
       cancelAt: stripeSub.cancel_at ? new Date(stripeSub.cancel_at * 1000) : null,
+      synced: true,
     };
   } catch (error) {
     console.error("[syncFromStripeIfNeeded]", error);
-    // En cas d'erreur Stripe, retourner les données locales
-    return {
-      planId: (subscription.planId ?? "STARTER") as PlanId,
-      status: subscription.status,
-      currentPeriodEnd: null,
-      trialEnd: null,
-      cancelAt: null,
-    };
+    // En cas d'erreur Stripe, retourner les données enregistrées en base (A185)
+    return stored(false);
   }
 }
 
@@ -179,6 +192,9 @@ export async function getSubscription(
         planId: subscription.planId,
         status: subscription.status,
         stripePriceId: subscription.stripePriceId,
+        currentPeriodEnd: subscription.currentPeriodEnd,
+        trialEnd: subscription.trialEnd,
+        cancelAt: subscription.cancelAt,
       });
       planId = synced.planId;
       status = synced.status;
@@ -529,7 +545,7 @@ export async function openBillingPortal(
 
 // ─── Synchroniser tous les abonnements admin ──────────────────────────────
 
-export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced: number }>> {
+export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced: number; failed: number }>> {
   try {
     const context = await requireAuthenticatedActionContext();
 
@@ -543,29 +559,36 @@ export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced
     });
 
     const societyIds = memberships.map((m) => m.societyId);
-    if (societyIds.length === 0) return { success: true, data: { synced: 0 } };
+    if (societyIds.length === 0) return { success: true, data: { synced: 0, failed: 0 } };
 
     const allSubscriptions = await prisma.subscription.findMany({
       where: { societyId: { in: societyIds } },
     });
 
     let synced = 0;
+    // Abonnements que Stripe n'a pas permis de vérifier (A185) : jamais comptés comme synchronisés.
+    let failed = 0;
 
     // 1. Sync des abonnements déjà liés à Stripe
     for (const subscription of allSubscriptions) {
       if (!subscription.stripeSubscriptionId) continue;
       try {
-        await syncFromStripeIfNeeded({
+        const result = await syncFromStripeIfNeeded({
           id: subscription.id,
           societyId: subscription.societyId,
           stripeSubscriptionId: subscription.stripeSubscriptionId,
           planId: subscription.planId,
           status: subscription.status,
           stripePriceId: subscription.stripePriceId,
+          currentPeriodEnd: subscription.currentPeriodEnd,
+          trialEnd: subscription.trialEnd,
+          cancelAt: subscription.cancelAt,
         });
-        synced++;
+        if (result.synced) synced++;
+        else failed++;
       } catch {
         // Continuer même si une société échoue
+        failed++;
       }
     }
 
@@ -619,12 +642,14 @@ export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced
           },
         });
         synced++;
-      } catch {
-        // Stripe non configuré ou société sans abonnement Stripe → ignorer
+      } catch (error) {
+        // Stripe non configuré ou indisponible : la société n'est pas synchronisée
+        console.error("[syncAllAdminSubscriptions]", societyId, error);
+        failed++;
       }
     }
 
-    return { success: true, data: { synced } };
+    return { success: true, data: { synced, failed } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     console.error("[syncAllAdminSubscriptions]", error);

@@ -978,13 +978,13 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function DocumentsClient({ initialDocuments, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId: _initTenantId, initialDocumentId }: {
+export function DocumentsClient({ initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId: _initTenantId }: {
   initialDocuments: DocumentItem[];
+  /** Document à ouvrir à l'arrivée (lien de la recherche globale, A206, ou d'une notification, ex. dépôt d'un locataire — A217). */
+  initialDocumentId?: string;
   societyId: string;
   datarooms: { id: string; name: string }[];
   buildingId?: string; lotId?: string; leaseId?: string; tenantId?: string;
-  /** Document ouvert à l'arrivée (lien d'une notification, ex. dépôt d'un locataire — A217). */
-  initialDocumentId?: string;
 }) {
   const [documents, setDocuments] = useState(initialDocuments);
   const [search, setSearch] = useState("");

@@ -48,13 +48,14 @@ describe("GET /api/search", () => {
     expect(prismaMock.document.findMany).toHaveBeenCalledWith({
       where: {
         societyId: "society-1",
+        deletedAt: null,
         OR: [
           { fileName: { contains: "bail", mode: "insensitive" } },
           { description: { contains: "bail", mode: "insensitive" } },
           { category: { contains: "bail", mode: "insensitive" } },
         ],
       },
-      take: 3,
+      take: 20,
       select: { id: true, fileName: true, category: true, description: true },
     });
   });
@@ -93,7 +94,7 @@ describe("GET /api/search", () => {
           { bankName: { contains: "lcl", mode: "insensitive" } },
         ],
       },
-      take: 3,
+      take: 20,
       select: {
         id: true,
         accountName: true,
@@ -131,5 +132,28 @@ describe("GET /api/search", () => {
         meta: "OUVERT",
       },
     ]);
+  });
+
+  it("A206 — n'interroge jamais les baux, documents et locataires supprimés logiquement", async () => {
+    prismaMock.building.findMany.mockResolvedValue([] as never);
+    prismaMock.lot.findMany.mockResolvedValue([] as never);
+    prismaMock.tenant.findMany.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.lease.findMany.mockResolvedValue([] as never);
+    prismaMock.contact.findMany.mockResolvedValue([] as never);
+    prismaMock.document.findMany.mockResolvedValue([] as never);
+    prismaMock.bankAccount.findMany.mockResolvedValue([] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+    prismaMock.supplierInvoice.findMany.mockResolvedValue([] as never);
+    prismaMock.ticket.findMany.mockResolvedValue([] as never);
+    prismaMock.reportSchedule.findMany.mockResolvedValue([] as never);
+
+    await GET(new Request("http://localhost/api/search?q=dupont") as never);
+
+    for (const model of [prismaMock.tenant, prismaMock.lease, prismaMock.document]) {
+      expect(model.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ deletedAt: null }) }),
+      );
+    }
   });
 });

@@ -19,6 +19,20 @@ export interface ChatContext {
     tenants?: Array<{ name: string; unpaidAmount: number }>;
     leases?: Array<{ tenant: string; lot: string; rent: number; status: string }>;
     recentActivity?: string[];
+    /** Totaux de la société active (contexte construit par `buildChatContext`). */
+    totals?: {
+      asOf: string;
+      buildings: number;
+      lots: number;
+      tenants: number;
+      activeLeases: number;
+      /** Reste dû des factures échues (règle commune). */
+      overdueAmount: number;
+      overdueInvoices: number;
+      tenantsWithOverdue: number;
+      /** Vrai si le nombre de factures lues a atteint la borne (total minoré). */
+      overdueTruncated?: boolean;
+    };
   };
 }
 
@@ -48,11 +62,22 @@ function buildSystemPrompt(ctx: ChatContext): string {
 
   if (ctx.scope) {
     parts.push("", "--- Contexte de la société ---");
+    const totals = ctx.scope.totals;
+    if (totals) {
+      const amount = totals.overdueAmount.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
+      parts.push(
+        `Situation au ${totals.asOf} : ${totals.buildings} immeuble(s), ${totals.lots} lot(s), ${totals.tenants} locataire(s) actif(s), ${totals.activeLeases} bail(baux) en cours.`,
+        `Impayés échus (reste dû après règlements et avoirs) : ${amount} sur ${totals.overdueInvoices} facture(s), ${totals.tenantsWithOverdue} locataire(s) concerné(s)${totals.overdueTruncated ? " (au moins ; liste tronquée)" : ""}.`,
+      );
+      if (ctx.scope.buildings?.length && ctx.scope.buildings.length < totals.buildings) {
+        parts.push(`Seuls ${ctx.scope.buildings.length} immeubles sont détaillés ci-dessous.`);
+      }
+    }
     if (ctx.scope.buildings?.length) {
       parts.push(`Immeubles : ${ctx.scope.buildings.map((b) => `${b.name} (${b.address}, ${b.lotsCount} lots)`).join("; ")}`);
     }
     if (ctx.scope.tenants?.length) {
-      parts.push(`Locataires avec impayés : ${ctx.scope.tenants.map((t) => `${t.name}: ${t.unpaidAmount} €`).join("; ")}`);
+      parts.push(`Locataires avec impayés échus (les plus exposés) : ${ctx.scope.tenants.map((t) => `${t.name}: ${t.unpaidAmount} €`).join("; ")}`);
     }
     if (ctx.scope.leases?.length) {
       parts.push(`Baux actifs : ${ctx.scope.leases.map((l) => `${l.tenant} — ${l.lot} — ${l.rent} €/mois (${l.status})`).join("; ")}`);

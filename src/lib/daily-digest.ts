@@ -1,6 +1,11 @@
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
+import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
+import { getLeaseTermStatus } from "@/lib/lease-term";
+import { parisDaysBetween } from "@/lib/paris-date";
+import { digestNotSentTodayWhere } from "@/lib/daily-digest-reservation";
+import type { Prisma } from "@/generated/prisma/client";
 import {
   DIGEST_SNAPSHOT_ENTITY,
   DIGEST_SNAPSHOT_EVENT,
@@ -17,9 +22,10 @@ import {
  * Construit le digest quotidien d'un utilisateur : agrège les items
  * "à traiter" ce jour sur toutes ses sociétés (ADMIN_SOCIETE + GESTIONNAIRE).
  *
- * Design : lecture pure, aucune mutation. Le cron appelle ce builder puis
- * envoie l'email ; le flag `dailyDigestLastSentAt` et l'instantané du suivi
- * de l'indexation (recordDigestIndexationSnapshots) sont posés ensuite.
+ * Design : lecture pure, aucune mutation. Le cron appelle ce builder, réserve
+ * l'envoi du jour (`reserveDailyDigest`, A192) puis envoie l'email ;
+ * l'instantané du suivi de l'indexation (recordDigestIndexationSnapshots) est
+ * posé après un envoi réussi, la réservation rendue après un échec.
  *
  * Révisions bloquées / anomalies d'indexation : seuls les baux dont le motif
  * est nouveau ou a changé depuis le dernier digest sont signalés ; le lundi,
@@ -27,6 +33,50 @@ import {
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Horizon des « baux qui arrivent à échéance » du récapitulatif, en jours civils de Paris. */
+export const DIGEST_LEASE_END_DAYS = 30;
+
+type LeaseTermRow = {
+  leaseType: string;
+  status: string;
+  startDate: Date;
+  endDate: Date | null;
+  durationMonths: number | null;
+  exitDate: Date | null;
+};
+
+/**
+ * A190 (16/12/2026) : un bail arrive à échéance d'après le terme de la période EN COURS
+ * (`lease-term.ts`, après reconduction tacite — même règle que les alertes d'échéance), et non
+ * d'après la date de fin initiale. Terme compris entre aujourd'hui et J+30 (jours civils de Paris).
+ */
+export function countLeasesEndingSoon(leases: LeaseTermRow[], now: Date, days = DIGEST_LEASE_END_DAYS): number {
+  return leases.filter((lease) => {
+    const term = getLeaseTermStatus(lease, now);
+    if (!term.isRunning || !term.currentTermEnd) return false;
+    const remaining = parisDaysBetween(now, term.currentTermEnd);
+    return remaining >= 0 && remaining <= days;
+  }).length;
+}
+
+/**
+ * A191 (16/12/2026) : échecs de livraison sélectionnés sur la date de l'ÉCHEC — `bouncedAt` pour
+ * un rejet (à défaut le dernier événement), le dernier événement ou la date d'envoi pour un échec
+ * immédiat (`FAILED`, posé à l'envoi) — et non sur la date d'envoi : un rejet revenu le 16 pour un
+ * envoi du 14 est signalé. Statuts = ceux du lien du courriel (`DELIVERY_FAILURE_STATUSES`).
+ */
+export function emailDeliveryIssuesWhere(societyId: string, since: Date): Prisma.EmailDeliveryProofWhereInput {
+  const [bounced, failed] = DELIVERY_FAILURE_STATUSES;
+  return {
+    societyId,
+    OR: [
+      { status: bounced, bouncedAt: { gte: since } },
+      { status: bounced, bouncedAt: null, lastEventAt: { gte: since } },
+      { status: failed, OR: [{ lastEventAt: { gte: since } }, { sentAt: { gte: since } }] },
+    ],
+  };
+}
 
 export interface DigestSocietyBlock {
   societyId: string;
@@ -47,15 +97,17 @@ export interface DigestSocietyBlock {
   indexationSnapshot: IndexationCheckSnapshot;
   /** L'instantané diffère du dernier mémorisé */
   indexationSnapshotChanged: boolean;
-  leasesEndingSoon: number; // Baux dont l'endDate est dans les 30 prochains jours
+  leasesEndingSoon: number; // Baux dont le terme en cours (après reconduction) tombe dans les 30 prochains jours
   documentsExpiringSoon: number; // Documents avec dateExpiration ≤ 30j
-  emailDeliveryIssues: number; // Preuves d'envoi FAILED/BOUNCED récentes
+  emailDeliveryIssues: number; // Échecs de livraison (BOUNCED/FAILED) survenus dans les dernières 24 h
 }
 
 export interface DailyDigest {
   userId: string;
   userEmail: string;
   userName: string | null;
+  /** Date du dernier récapitulatif envoyé (remise en place si l'envoi du jour échoue, A192). */
+  previousSentAt: Date | null;
   societies: DigestSocietyBlock[];
   // Compteurs globaux pré-calculés pour éviter la duplication côté template
   totals: {
@@ -109,7 +161,7 @@ async function buildSocietyBlock(
   const yesterday = new Date(now.getTime() - 1 * DAY_MS);
 
   const indexedLeases = { societyId, status: "EN_COURS" as const, deletedAt: null, indexType: { not: null } };
-  const [drafts, overdue, revisions, leasesEnding, documentsExpiring, emailFailed, checkedLeases, previousSnapshot] = await Promise.all([
+  const [drafts, overdue, revisions, documentsExpiring, emailFailed, checkedLeases, previousSnapshot, runningLeases] = await Promise.all([
     prisma.invoice.count({
       where: { societyId, status: "BROUILLON" },
     }),
@@ -124,14 +176,6 @@ async function buildSocietyBlock(
         lease: { societyId, status: "EN_COURS" },
       },
     }),
-    prisma.lease.count({
-      where: {
-        societyId,
-        status: "EN_COURS",
-        deletedAt: null,
-        endDate: { gte: now, lte: in30Days },
-      },
-    }),
     prisma.document.count({
       where: {
         societyId,
@@ -139,13 +183,7 @@ async function buildSocietyBlock(
         expiresAt: { gte: now, lte: in30Days },
       },
     }),
-    prisma.emailDeliveryProof.count({
-      where: {
-        societyId,
-        status: { in: ["FAILED", "BOUNCED"] },
-        sentAt: { gte: yesterday },
-      },
-    }),
+    prisma.emailDeliveryProof.count({ where: emailDeliveryIssuesWhere(societyId, yesterday) }),
     // Motifs mémorisés par le cron rent-revisions (I16) et le contrôle de
     // cohérence (M6, ligne « INTEGRITY: ») ; classés par buildIndexationCheckSnapshot.
     prisma.lease.findMany({
@@ -153,7 +191,13 @@ async function buildSocietyBlock(
       select: { id: true, lastRevisionCheckError: true },
     }),
     loadPreviousIndexationSnapshot(societyId, userId),
+    // Baux en cours : le terme de la période en cours est recalculé (reconduction tacite, A190).
+    prisma.lease.findMany({
+      where: { societyId, status: "EN_COURS", deletedAt: null },
+      select: { leaseType: true, status: true, startDate: true, endDate: true, durationMonths: true, exitDate: true },
+    }),
   ]);
+  const leasesEnding = countLeasesEndingSoon(runningLeases, now);
 
   const indexationSnapshot = buildIndexationCheckSnapshot(checkedLeases);
   const reference = previousSnapshot ?? { blocked: {}, integrity: {} };
@@ -184,7 +228,16 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
   const [user, memberships] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true, firstName: true, lastName: true, name: true, isActive: true, dailyDigestEnabled: true },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        name: true,
+        isActive: true,
+        dailyDigestEnabled: true,
+        dailyDigestLastSentAt: true,
+      },
     }),
     getManagedSocieties(userId),
   ]);
@@ -240,6 +293,7 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
     userId: user.id,
     userEmail: user.email,
     userName: displayName,
+    previousSentAt: user.dailyDigestLastSentAt ?? null,
     societies: blocks,
     totals,
   };
@@ -274,11 +328,13 @@ export async function recordDigestIndexationSnapshots(digest: DailyDigest): Prom
 }
 
 /** Identifie tous les utilisateurs éligibles pour le digest quotidien. */
-export async function getEligibleUserIdsForDigest(): Promise<string[]> {
+export async function getEligibleUserIdsForDigest(now: Date = new Date()): Promise<string[]> {
   const users = await prisma.user.findMany({
     where: {
       isActive: true,
       dailyDigestEnabled: true,
+      // A192 : déjà servi aujourd'hui (jour civil de Paris) → hors sélection.
+      ...digestNotSentTodayWhere(now),
       userSocieties: {
         some: {
           role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] },

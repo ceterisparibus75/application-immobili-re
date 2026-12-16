@@ -14,7 +14,15 @@ import type { ActionResult } from "@/actions/society";
 import { hash } from "bcryptjs";
 import { randomBytes } from "crypto";
 import { sendNewUserEmail } from "@/lib/email";
+import { deliverEmail } from "@/lib/email-delivery";
 import { env } from "@/lib/env";
+import { Prisma } from "@/generated/prisma/client";
+import {
+  contactInvitationStatus,
+  invitationNeedsEmail,
+  invitationNotSentMessage,
+  type ContactInvitationStatus,
+} from "@/lib/contact-invitation";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
@@ -168,19 +176,23 @@ export async function inviteContactAsUser(
 
     const email = contact.email.toLowerCase();
 
-    // Vérifier si un utilisateur existe déjà avec cet email
-    const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing) {
-      // Vérifier s'il est déjà associé à cette société
+    const existing = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, lastLoginAt: true },
+    });
+
+    // Compte déjà actif (déjà connecté) : simple rattachement, sans identifiants à envoyer.
+    if (existing && !invitationNeedsEmail(existing)) {
       const membership = await prisma.userSociety.findUnique({
         where: { userId_societyId: { userId: existing.id, societyId } },
+        select: { id: true },
       });
       if (membership) {
         return { success: false, error: "Cet utilisateur est déjà membre de cette société" };
       }
-      // L'associer à la société
-      await prisma.userSociety.create({
-        data: { userId: existing.id, societyId, role: roleInvite },
+      await prisma.userSociety.createMany({
+        data: [{ userId: existing.id, societyId, role: roleInvite }],
+        skipDuplicates: true,
       });
       await createAuditLog({
         societyId,
@@ -191,53 +203,115 @@ export async function inviteContactAsUser(
         details: { email, role, source: "contact_invite" },
       });
       revalidatePath("/contacts");
+      revalidatePath(`/contacts/${contactId}`);
       revalidatePath("/administration/utilisateurs");
       return { success: true, data: { userId: existing.id } };
     }
 
-    // Créer un nouvel utilisateur avec un mot de passe temporaire
-    // Aléa cryptographique (Math.random est prévisible)
+    // Compte nouveau ou jamais connecté : (re)création des identifiants, rattachement et envoi.
+    // Création du compte et rattachement dans une même transaction (A166) : plus de compte sans
+    // société. Rattachement idempotent (upsert) : une reprise après panne retrouve le même état.
+    // Aléa cryptographique (Math.random est prévisible).
     const tempPassword = randomBytes(12).toString("base64url") + "A1!";
     const passwordHash = await hash(tempPassword, 12);
 
-    const user = await prisma.user.create({
-      data: {
-        email,
+    let userId: string;
+    try {
+      userId = await prisma.$transaction(async (tx) => {
+        const user = existing
+          ? await tx.user.update({ where: { id: existing.id }, data: { passwordHash }, select: { id: true } })
+          : await tx.user.create({ data: { email, name: contact.name, passwordHash }, select: { id: true } });
+        await tx.userSociety.upsert({
+          where: { userId_societyId: { userId: user.id, societyId } },
+          update: {},
+          create: { userId: user.id, societyId, role: roleInvite },
+        });
+        return user.id;
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return {
+          success: false,
+          error: "Une invitation est déjà en cours pour cette adresse : réessayez dans un instant.",
+        };
+      }
+      throw error;
+    }
+
+    // Envoi contrôlé (A165) : seul un courriel accepté par la messagerie compte comme envoyé.
+    const delivery = await deliverEmail(
+      "inviteContactAsUser",
+      () => sendNewUserEmail({
+        to: email,
         name: contact.name,
-        passwordHash,
-      },
-    });
+        email,
+        password: tempPassword,
+        appUrl: env.AUTH_URL,
+      }),
+      { societyId, userId, contactId },
+    );
 
-    // L'associer à la société
-    await prisma.userSociety.create({
-      data: { userId: user.id, societyId, role: roleInvite },
+    await prisma.userSociety.updateMany({
+      where: { userId, societyId },
+      data: delivery.ok
+        ? { invitationSentAt: new Date(), invitationError: null }
+        : { invitationError: delivery.error.slice(0, 500) },
     });
-
-    // Envoyer l'email d'invitation
-    await sendNewUserEmail({
-      to: email,
-      name: contact.name,
-      email,
-      password: tempPassword,
-      appUrl: env.AUTH_URL,
-    }).catch((err) => console.error("[inviteContactAsUser] email error", err));
 
     await createAuditLog({
       societyId,
       userId: context.userId,
-      action: "CREATE",
+      action: existing ? "UPDATE" : "CREATE",
       entity: "User",
-      entityId: user.id,
-      details: { email, role, source: "contact_invite", contactId },
+      entityId: userId,
+      details: {
+        email,
+        role,
+        source: "contact_invite",
+        contactId,
+        event: delivery.ok ? (existing ? "INVITATION_RESENT" : "INVITATION_SENT") : "INVITATION_NOT_SENT",
+      },
     });
 
     revalidatePath("/contacts");
+    revalidatePath(`/contacts/${contactId}`);
     revalidatePath("/administration/utilisateurs");
-    return { success: true, data: { userId: user.id } };
+
+    if (!delivery.ok) {
+      return { success: false, error: invitationNotSentMessage(contact.name, delivery.error) };
+    }
+    return { success: true, data: { userId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[inviteContactAsUser]", error);
     return { success: false, error: "Erreur lors de l'invitation" };
   }
+}
+
+/** État de l'invitation du contact dans la société (fiche contact). */
+export async function getContactInvitationStatus(
+  societyId: string,
+  contactId: string,
+): Promise<ContactInvitationStatus | null> {
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return null;
+
+  const contact = await prisma.contact.findFirst({
+    where: { id: contactId, societyId },
+    select: { email: true },
+  });
+  if (!contact?.email) return null;
+
+  const user = await prisma.user.findUnique({
+    where: { email: contact.email.toLowerCase() },
+    select: { id: true, lastLoginAt: true },
+  });
+  const membership = user
+    ? await prisma.userSociety.findUnique({
+        where: { userId_societyId: { userId: user.id, societyId } },
+        select: { invitationSentAt: true, invitationError: true },
+      })
+    : null;
+  return contactInvitationStatus(user, membership);
 }

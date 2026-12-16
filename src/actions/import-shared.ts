@@ -100,6 +100,8 @@ export type ImportInput = {
   tenant: ImportTenantInput;
   lease: ImportLeaseInput;
   secondaryLotIds?: string[];
+  /** Lots secondaires d'un autre immeuble que le lot principal : choix explicite (A213). */
+  allowMultiBuilding?: boolean;
 };
 
 export type ImportResult = {
@@ -107,4 +109,6 @@ export type ImportResult = {
   buildingId: string;
   lotId: string;
   tenantId: string;
+  /** Avertissements légaux (B10) : bail créé, points à vérifier. */
+  warnings?: string[];
 };

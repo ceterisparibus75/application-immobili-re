@@ -5,8 +5,10 @@ import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import type { EmailDeliveryProofContext } from "@/lib/email-delivery-proof";
 import { createEmailDeliveryProof } from "@/lib/email-delivery-proof";
+import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
+import { INSURANCE_EXPIRY_MISSING_MESSAGE } from "@/lib/tenant-insurance";
 
 function getResend() { return new Resend(env.RESEND_API_KEY ?? ""); }
 const _rawName = env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
@@ -988,6 +990,30 @@ export async function sendInsuranceReminderEmail(params: InsuranceReminderEmailP
   );
 }
 
+/**
+ * Attestation déposée sans date d'échéance (17/12/2026) : invitation à la redéposer
+ * avec sa date. Même texte que le portail (`INSURANCE_EXPIRY_MISSING_MESSAGE`).
+ */
+export async function sendInsuranceExpiryMissingEmail(params: InsuranceReminderEmailParams): Promise<EmailResult> {
+  const content = `
+    ${heading("Date d'échéance de votre attestation d'assurance")}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
+    ${para("Nous avons bien reçu votre attestation d'assurance, mais sa date d'échéance n'est pas connue.")}
+    ${para(esc(INSURANCE_EXPIRY_MISSING_MESSAGE))}
+    ${ctaButton("Déposer mon attestation", `${params.portalUrl}/portal/assurance`)}
+    ${signature(params.societyName)}
+  `;
+
+  return sendMail(
+    params.to,
+    `Rappel — Date d'échéance de votre attestation d'assurance`,
+    baseTemplate("Date d'échéance de votre attestation d'assurance", content, { societyName: params.societyName }),
+    undefined,
+    undefined,
+    params.bcc
+  );
+}
+
 // ============================================================
 // DATAROOM — DOCUMENT AJOUTÉ
 // ============================================================
@@ -1065,6 +1091,67 @@ export async function sendDataroomAccessEmail(params: DataroomAccessEmailParams)
     params.to,
     `[Dataroom] Accès à "${params.dataroomName}"`,
     baseTemplate("Accès à votre dataroom", content)
+  );
+}
+
+// ============================================================
+// DATAROOM — RAPPORT DE CONSULTATION PROGRAMMÉ (A267)
+// ============================================================
+
+export interface DataroomReportEmailParams {
+  to: string;
+  societyId: string;
+  societyName: string;
+  dataroomName: string;
+  frequencyLabel: string;
+  /** Ex. « 7 derniers jours ». */
+  periodLabel: string;
+  stats: {
+    totalAccesses: number;
+    uniqueVisitors: number;
+    accessesSince: number;
+    visitorsSince: number;
+  };
+  documentCount: number;
+  openQuestions: number;
+  lastAccessedAt: string | null;
+  recentAccesses: Array<{ date: string; visitor: string }>;
+  dataroomUrl: string;
+}
+
+export async function sendDataroomReportEmail(params: DataroomReportEmailParams): Promise<EmailResult> {
+  const recent = params.recentAccesses.length > 0
+    ? infoTable(params.recentAccesses.map((a) => ({ label: a.date, value: a.visitor })))
+    : para("Aucune consultation sur la période.");
+  const content = `
+    ${heading(`Rapport de consultation — ${params.frequencyLabel}`)}
+    ${para("Bonjour,")}
+    ${para(`Voici la consultation de la dataroom <strong>${esc(params.dataroomName)}</strong> (${esc(params.societyName)}) sur les ${esc(params.periodLabel)}.`)}
+    ${infoTable([
+      { label: "Consultations sur la période", value: String(params.stats.accessesSince), bold: true },
+      { label: "Visiteurs identifiés sur la période", value: String(params.stats.visitorsSince) },
+      { label: "Consultations depuis l'ouverture", value: String(params.stats.totalAccesses) },
+      { label: "Visiteurs identifiés depuis l'ouverture", value: String(params.stats.uniqueVisitors) },
+      { label: "Dernière consultation", value: params.lastAccessedAt ?? "Aucune" },
+      { label: "Documents partagés", value: String(params.documentCount) },
+      { label: "Questions ouvertes", value: String(params.openQuestions) },
+    ])}
+    ${para("Dernières consultations de la période :")}
+    ${recent}
+    ${infoBox("Rapport envoyé automatiquement. Vous pouvez modifier ou désactiver cet envoi depuis la fiche de la dataroom, bloc <strong>Rapports programmés</strong>.", "info")}
+    ${ctaButton("Voir la dataroom", params.dataroomUrl)}
+    ${signature(params.societyName)}
+  `;
+
+  return sendMail(
+    params.to,
+    `[${params.societyName}] ${params.dataroomName} — rapport de consultation`,
+    baseTemplate("Rapport de consultation", content, { societyName: params.societyName }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    params.societyId
   );
 }
 
@@ -1345,7 +1432,7 @@ export async function sendDailyDigestEmail(params: DailyDigestEmailParams): Prom
 
   const failureAlert = params.totals.emailDeliveryIssues > 0
     ? infoBox(
-        `<strong>${params.totals.emailDeliveryIssues}</strong> email${params.totals.emailDeliveryIssues > 1 ? "s" : ""} n'${params.totals.emailDeliveryIssues > 1 ? "ont" : "a"} pas pu être livré${params.totals.emailDeliveryIssues > 1 ? "s" : ""}. Vérifiez les adresses destinataires. <a href="${SITE_URL}/documents/preuves-envoi?status=BOUNCED" style="color:${BRAND.deep};">Voir les preuves en échec →</a>`,
+        `<strong>${params.totals.emailDeliveryIssues}</strong> email${params.totals.emailDeliveryIssues > 1 ? "s" : ""} n'${params.totals.emailDeliveryIssues > 1 ? "ont" : "a"} pas pu être livré${params.totals.emailDeliveryIssues > 1 ? "s" : ""}. Vérifiez les adresses destinataires. <a href="${SITE_URL}/documents/preuves-envoi?status=${DELIVERY_FAILURE_STATUSES.join(",")}" style="color:${BRAND.deep};">Voir les preuves en échec →</a>`,
         "warning"
       )
     : "";

@@ -2,7 +2,7 @@
 
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
-import { Calendar, Crown, Plus, Scissors, Users, X } from "lucide-react";
+import { AlertTriangle, Calendar, Crown, Info, Plus, Scissors, Users, X } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -11,6 +11,7 @@ import {
   splitLotToUsufruct,
 } from "@/actions/lot-ownership";
 import { Badge } from "@/components/ui/badge";
+import { ownershipCompleteness, snapshotOwnership, type OwnershipShare } from "@/lib/ownership";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -60,6 +61,21 @@ function isActive(row: LotOwnershipRow, at = new Date()): boolean {
   return true;
 }
 
+function toOwnershipShares(rows: LotOwnershipRow[]): OwnershipShare[] {
+  return rows.map((row) => ({
+    proprietaireId: row.proprietaire.id,
+    type: row.type,
+    share: row.share,
+    startDate: new Date(row.startDate),
+    endDate: row.endDate ? new Date(row.endDate) : null,
+  }));
+}
+
+/** Avertissement renvoyé par une action (droits incomplets, A181). */
+function toastWarning(warning: string | undefined) {
+  if (warning) toast.warning(warning);
+}
+
 function fmtPct(share: number): string {
   return `${(share * 100).toFixed(share === Math.round(share) ? 0 : 2)} %`;
 }
@@ -81,6 +97,11 @@ export function LotOwnershipSection({
   const today = new Date();
   const active = ownerships.filter((o) => isActive(o, today));
   const history = ownerships.filter((o) => !isActive(o, today));
+
+  // Droits à aujourd'hui : incomplets (A181) ou usufruit éteint réuni au nu-propriétaire (A180).
+  const shares = toOwnershipShares(ownerships);
+  const completeness = active.length > 0 ? ownershipCompleteness(shares, today) : null;
+  const consolidated = active.length > 0 && snapshotOwnership(shares, today).consolidated;
 
   const hasPP = active.some((o) => o.type === "PLEINE_PROPRIETE");
   const isDismembered = active.some(
@@ -104,6 +125,24 @@ export function LotOwnershipSection({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        {completeness && !completeness.complete && completeness.message && (
+          <div role="alert" className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              {completeness.message}. La ventilation des loyers est suspendue tant que chaque droit
+              n&apos;atteint pas 100 %.
+            </p>
+          </div>
+        )}
+        {consolidated && (
+          <div className="flex items-start gap-2 rounded-md border border-info-border bg-info-soft p-3 text-sm text-info">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              Usufruit éteint : la pleine propriété est réunie au nu-propriétaire (art. 617 du Code
+              civil), qui perçoit désormais les loyers.
+            </p>
+          </div>
+        )}
         {active.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Aucun régime de propriété défini pour ce lot.
@@ -190,6 +229,7 @@ function ActiveOwnershipRow({
       const result = await endOwnership(societyId, { id: row.id, endDate });
       if (result.success) {
         toast.success("Quote-part clôturée");
+        toastWarning(result.data?.warning);
         setShowEnd(false);
       } else {
         toast.error(result.error ?? "Erreur");
@@ -202,8 +242,10 @@ function ActiveOwnershipRow({
     if (!(await confirm({ title: "Supprimer définitivement cette quote-part ?", confirmLabel: "Supprimer", destructive: true }))) return;
     startTransition(async () => {
       const result = await deleteOwnership(societyId, row.id);
-      if (result.success) toast.success("Quote-part supprimée");
-      else toast.error(result.error ?? "Erreur");
+      if (result.success) {
+        toast.success("Quote-part supprimée");
+        toastWarning(result.data?.warning);
+      } else toast.error(result.error ?? "Erreur");
     });
   }
 
@@ -323,6 +365,7 @@ function SplitForm({
       });
       if (result.success) {
         toast.success("Démembrement enregistré");
+        toastWarning(result.data?.warning);
         onClose();
       } else {
         toast.error(result.error ?? "Erreur");

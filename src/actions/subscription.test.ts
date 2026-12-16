@@ -728,3 +728,50 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
     expect(update.mock.calls[0][1]).toHaveProperty("metadata", { societyId: "society-1", planId: "STARTER" })
   })
 })
+
+// ─── Audit Codex du 16/12/2026, A185 : Stripe indisponible pendant la synchronisation ───
+
+describe("synchronisation quand Stripe est indisponible (A185)", () => {
+  async function stripeEnPanne() {
+    const { getStripe } = await import("@/lib/stripe")
+    vi.mocked(getStripe).mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn().mockRejectedValue(new Error("Stripe indisponible")),
+        search: vi.fn().mockRejectedValue(new Error("Stripe indisponible")),
+      },
+    } as never)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  }
+
+  it("getSubscription renvoie les dates enregistrées (résiliation comprise) et non null", async () => {
+    await stripeEnPanne()
+    mockAuthSession(UserRole.LECTURE)
+    prismaMock.subscription.findUnique.mockResolvedValue(
+      buildSubscription({
+        cancelAt: new Date("2027-01-31T00:00:00.000Z"),
+        currentPeriodEnd: new Date("2027-01-31T00:00:00.000Z"),
+        trialEnd: new Date("2026-11-30T00:00:00.000Z"),
+      }) as never
+    )
+    const r = await getSubscription("society-1")
+    expect(r.success).toBe(true)
+    expect(r.data?.cancelAt).toBe("2027-01-31T00:00:00.000Z")
+    expect(r.data?.currentPeriodEnd).toBe("2027-01-31T00:00:00.000Z")
+    expect(r.data?.trialEnd).toBe("2026-11-30T00:00:00.000Z")
+    expect(prismaMock.subscription.update).not.toHaveBeenCalled()
+  })
+
+  it("syncAllAdminSubscriptions compte l'abonnement en échec, pas comme synchronisé", async () => {
+    await stripeEnPanne()
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: "society-1" }, { societyId: "society-2" }] as never)
+    prismaMock.subscription.findMany.mockResolvedValue([
+      buildSubscription(),
+      buildSubscription({ id: "sub-2", societyId: "society-2", stripeSubscriptionId: null }),
+    ] as never)
+    const r = await syncAllAdminSubscriptions()
+    expect(r.success).toBe(true)
+    expect(r.data?.synced).toBe(0)
+    expect(r.data?.failed).toBe(2)
+  })
+})

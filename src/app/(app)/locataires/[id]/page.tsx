@@ -41,6 +41,8 @@ import { LeaseStatusBadge } from "@/components/ui/status-badge";
 import { TenantPaymentChart, type PaymentMonthData } from "./_components/tenant-payment-chart";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { insuranceStatus } from "@/lib/tenant-insurance";
+import { TenantInsuranceCard } from "./_components/tenant-insurance-card";
 
 // ── Mappings ────────────────────────────────────────────────────────────────
 
@@ -366,6 +368,7 @@ export default async function LocataireDetailPage({
               adjustments={accountData.adjustments.map((adjustment) => ({
                 ...adjustment,
                 dueDate: adjustment.dueDate.toISOString(),
+                createdAt: adjustment.createdAt.toISOString(),
                 periodStart: adjustment.periodStart?.toISOString() ?? null,
                 periodEnd: adjustment.periodEnd?.toISOString() ?? null,
                 reconciledAt: adjustment.reconciledAt?.toISOString() ?? null,
@@ -502,6 +505,17 @@ export default async function LocataireDetailPage({
               )}
             </CardContent>
           </Card>
+
+          {/* Attestation d'assurance (déposée depuis le portail) */}
+          <TenantInsuranceCard
+            societyId={societyId}
+            tenantId={tenant.id}
+            status={insuranceStatus(tenant)}
+            uploadedAtLabel={tenant.insuranceUploadedAt ? tenant.insuranceUploadedAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : null}
+            expiresAtLabel={tenant.insuranceExpiresAt ? tenant.insuranceExpiresAt.toLocaleDateString("fr-FR", { timeZone: "UTC" }) : null}
+            expiresAtValue={tenant.insuranceExpiresAt ? tenant.insuranceExpiresAt.toISOString().slice(0, 10) : ""}
+            hasFile={!!tenant.insuranceStoragePath}
+          />
 
           {/* Documents */}
           <Card>

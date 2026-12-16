@@ -15,21 +15,31 @@
  *   positif est une anomalie (diagnostic de cohérence) et n'est jamais compté.
  *   Les avoirs ne sont pris en compte que si l'appelant les a chargés
  *   (`creditNotes`) : sans eux, le calcul reste celui des seuls paiements.
+ * - Date d'arrêté (`asOf`, audit Codex A178 du 16/12/2026) : le reste dû à une
+ *   date ne compte que les paiements (`paidAt`) et les avoirs (`issueDate`) datés
+ *   jusqu'à ce jour civil de Paris inclus (`startOfNextAccountingDay`, borne
+ *   exclusive). Une facture de 2026 réglée en 2027 reste due au 31/12/2026.
+ *   Les dates doivent avoir été chargées : sinon le calcul refuse (erreur).
  * - Jamais négatif : un surplus (trop-perçu, avoir supérieur au reste dû) est un
  *   crédit du locataire, suivi ailleurs (solde du compte locataire).
  */
+
+import { startOfNextAccountingDay } from "@/lib/accounting-dates";
 
 export type OutstandingCreditNote = {
   totalTTC: number;
   status?: string | null;
   invoiceType?: string | null;
+  /** Date d'émission de l'avoir : requise pour un reste dû à une date (`asOf`). */
+  issueDate?: Date | string | null;
 };
 
 export type OutstandingInvoice = {
   totalTTC: number;
   isThirdPartyManaged?: boolean | null;
   expectedNetAmount?: number | null;
-  payments?: Array<{ amount: number | null }> | null;
+  /** `paidAt` requis pour un reste dû à une date (`asOf`). */
+  payments?: Array<{ amount: number | null; paidAt?: Date | string | null }> | null;
   creditNotes?: OutstandingCreditNote[] | null;
 };
 
@@ -81,8 +91,39 @@ export function invoiceCreditedAmount(invoice: Pick<OutstandingInvoice, "creditN
   );
 }
 
-export function invoiceOutstanding(invoice: OutstandingInvoice, options: { basis?: OutstandingBasis } = {}): number {
-  const target = invoiceExpectedAmount(invoice, options.basis);
-  const remaining = round2(target - invoicePaidAmount(invoice) - invoiceCreditedAmount(invoice));
+export type OutstandingOptions = {
+  basis?: OutstandingBasis;
+  /** Date d'arrêté : seuls les paiements et avoirs datés jusqu'à ce jour (Paris) comptent. */
+  asOf?: Date;
+};
+
+function datedUpTo(value: Date | string | null | undefined, cutoff: Date, what: string): boolean {
+  if (value === undefined) {
+    throw new Error(`Reste dû à une date : la date ${what} doit être chargée.`);
+  }
+  if (value === null) return false;
+  return new Date(value).getTime() < cutoff.getTime();
+}
+
+/**
+ * Paiements et avoirs retenus à la date d'arrêté (tous sans `asOf`).
+ * Exporté pour les appelants qui affichent le détail à une date.
+ */
+export function invoiceAsOf<T extends OutstandingInvoice>(invoice: T, asOf: Date | undefined): T {
+  if (!asOf) return invoice;
+  const cutoff = startOfNextAccountingDay(asOf);
+  return {
+    ...invoice,
+    payments: (invoice.payments ?? []).filter((p) => datedUpTo(p.paidAt, cutoff, "de paiement (paidAt)")),
+    creditNotes: invoice.creditNotes
+      ? invoice.creditNotes.filter((cn) => datedUpTo(cn.issueDate, cutoff, "d'émission de l'avoir (issueDate)"))
+      : invoice.creditNotes,
+  };
+}
+
+export function invoiceOutstanding(invoice: OutstandingInvoice, options: OutstandingOptions = {}): number {
+  const scoped = invoiceAsOf(invoice, options.asOf);
+  const target = invoiceExpectedAmount(scoped, options.basis);
+  const remaining = round2(target - invoicePaidAmount(scoped) - invoiceCreditedAmount(scoped));
   return Math.max(0, remaining);
 }

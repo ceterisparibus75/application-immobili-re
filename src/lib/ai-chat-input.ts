@@ -5,6 +5,9 @@ import { z } from "zod";
  * chaque requête renvoie tout l'historique, son coût croît avec sa taille.
  *
  * - la question posée (dernier message) est limitée à 4 000 caractères (refus au-delà) ;
+ * - une ANCIENNE question trop longue (déjà refusée, renvoyée par un client) est
+ *   écartée avec la réponse qui la suit, au lieu de faire échouer toute la
+ *   conversation (audit A262 du 16/12/2026) ;
  * - l'historique est réduit côté serveur : 20 derniers messages au plus,
  *   réponses de l'assistant tronquées, et les plus anciens retirés tant que
  *   le total dépasse 24 000 caractères. La conversation continue sans erreur.
@@ -17,9 +20,31 @@ const AI_CHAT_MAX_RAW_MESSAGES = 200;
 
 type RawMessage = { role?: unknown; content?: unknown };
 
+function isOversizedQuestion(message: RawMessage | undefined): boolean {
+  return message?.role === "user" && typeof message.content === "string"
+    && message.content.trim().length > AI_CHAT_MAX_MESSAGE_LENGTH;
+}
+
+/**
+ * Écarte les anciennes questions trop longues (jamais la dernière, qui reste
+ * refusée par le schéma) et la réponse de l'assistant qui suit chacune.
+ */
+function dropOversizedQuestions<T extends RawMessage>(messages: readonly T[]): T[] {
+  const kept: T[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const isLast = i === messages.length - 1;
+    if (!isLast && isOversizedQuestion(messages[i])) {
+      if (messages[i + 1]?.role === "assistant" && i + 1 < messages.length - 1) i++;
+      continue;
+    }
+    kept.push(messages[i]);
+  }
+  return kept;
+}
+
 function trimHistory(value: unknown): unknown {
   if (!Array.isArray(value) || value.length > AI_CHAT_MAX_RAW_MESSAGES) return value;
-  const messages = (value as RawMessage[]).slice(-AI_CHAT_MAX_MESSAGES).map((message, index, list) => {
+  const messages = dropOversizedQuestions(value as RawMessage[]).slice(-AI_CHAT_MAX_MESSAGES).map((message, index, list) => {
     const isLast = index === list.length - 1;
     if (!isLast && message?.role === "assistant" && typeof message.content === "string") {
       return { ...message, content: message.content.slice(0, AI_CHAT_MAX_MESSAGE_LENGTH) };
@@ -57,3 +82,14 @@ export const aiChatRequestSchema = z.object({
 });
 
 export type AiChatRequest = z.infer<typeof aiChatRequestSchema>;
+
+/** Message tel que l'interface le garde : `excluded` = affiché mais jamais renvoyé. */
+export type ClientChatMessage = { role: "user" | "assistant"; content: string; excluded?: boolean };
+
+/**
+ * Historique à envoyer depuis l'interface (A262) : sans les questions refusées ni
+ * les messages d'erreur (`excluded`), sans ancienne question trop longue.
+ */
+export function chatMessagesToSend(history: readonly ClientChatMessage[]): Array<{ role: "user" | "assistant"; content: string }> {
+  return dropOversizedQuestions(history.filter((m) => !m.excluded)).map(({ role, content }) => ({ role, content }));
+}

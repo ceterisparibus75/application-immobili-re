@@ -1,0 +1,62 @@
+// @vitest-environment jsdom
+// A273 (audit du 16/12/2026) : la GED n'est plus chargée à l'ouverture de la dataroom ;
+// le sélecteur cherche les documents, par pages, quand il s'affiche.
+import React from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { searchDocumentsForDataroom } = vi.hoisted(() => ({ searchDocumentsForDataroom: vi.fn() }));
+vi.mock("@/actions/dataroom", () => ({ searchDocumentsForDataroom }));
+
+import { DataroomDocumentPicker } from "./dataroom-document-picker";
+
+const docs = (from: number, n: number) =>
+  Array.from({ length: n }, (_, i) => ({ id: `d${from + i}`, fileName: `Doc ${from + i}.pdf`, category: null }));
+
+describe("DataroomDocumentPicker", () => {
+  beforeEach(() => {
+    searchDocumentsForDataroom.mockReset();
+  });
+
+  it("charge la première page à l'affichage, puis la suivante sur demande", async () => {
+    searchDocumentsForDataroom
+      .mockResolvedValueOnce({ items: docs(0, 20), hasMore: true })
+      .mockResolvedValueOnce({ items: docs(20, 3), hasMore: false });
+    const onSelect = vi.fn();
+    render(<DataroomDocumentPicker societyId="s1" dataroomId="dr1" selectedId="" onSelect={onSelect} />);
+
+    expect(await screen.findByText("Doc 0.pdf")).toBeTruthy();
+    expect(searchDocumentsForDataroom).toHaveBeenCalledWith("s1", "dr1", { query: "", page: 0 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Afficher plus" }));
+    expect(await screen.findByText("Doc 22.pdf")).toBeTruthy();
+    expect(searchDocumentsForDataroom).toHaveBeenLastCalledWith("s1", "dr1", { query: "", page: 1 });
+    expect(screen.queryByRole("button", { name: "Afficher plus" })).toBeNull();
+
+    fireEvent.click(screen.getByText("Doc 3.pdf"));
+    expect(onSelect).toHaveBeenCalledWith("d3");
+  });
+
+  it("cherche par nom et ignore une réponse dépassée", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveFirst: (v: unknown) => void = () => {};
+      searchDocumentsForDataroom
+        .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+        .mockResolvedValueOnce({ items: [{ id: "b", fileName: "Bail.pdf", category: null }], hasMore: false });
+      render(<DataroomDocumentPicker societyId="s1" dataroomId="dr1" selectedId="" onSelect={vi.fn()} />);
+      await act(async () => { vi.advanceTimersByTime(0); });
+
+      fireEvent.change(screen.getByPlaceholderText("Rechercher un document…"), { target: { value: "bail" } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      await act(async () => { resolveFirst({ items: docs(0, 2), hasMore: false }); });
+
+      vi.useRealTimers();
+      await waitFor(() => expect(screen.getByText("Bail.pdf")).toBeTruthy());
+      expect(screen.queryByText("Doc 0.pdf")).toBeNull();
+      expect(searchDocumentsForDataroom).toHaveBeenLastCalledWith("s1", "dr1", { query: "bail", page: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

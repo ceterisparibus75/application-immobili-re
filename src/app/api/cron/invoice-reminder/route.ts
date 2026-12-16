@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { sendReminderEmail } from "@/lib/email";
@@ -271,13 +272,17 @@ export async function GET(req: NextRequest) {
       remindersCreated++;
     }
 
-    return NextResponse.json({
-      success: true,
-      overdueMarked: overdueResult.length,
-      remindersCreated,
-      remindersFailed,
-      remindersWithoutEmail,
-    });
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts). Une
+    // relance sans adresse n'est pas un échec d'envoi (signalée par reportError).
+    return cronJsonResponse(
+      {
+        overdueMarked: overdueResult.length,
+        remindersCreated,
+        remindersFailed,
+        remindersWithoutEmail,
+      },
+      { succeeded: remindersCreated, failed: remindersFailed }
+    );
   } catch (error) {
     console.error("[cron/invoice-reminder]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
