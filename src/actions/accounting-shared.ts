@@ -1,6 +1,7 @@
 // Types + helpers partagés — pas de "use server" (importé par les modules accounting-*).
 
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
 import {
@@ -149,21 +150,28 @@ export async function resolveJournalEntryDocument(
   return { document };
 }
 
+/**
+ * Liste de contrôle de clôture. `db` : client Prisma, ou client de transaction
+ * pour la recalculer sous le verrou de l'exercice au moment de clôturer
+ * (`closeFiscalYear`) — une révision modifiée entre l'affichage et la clôture
+ * est alors vue.
+ */
 export async function buildFiscalYearCloseChecklist(
   societyId: string,
-  fiscalYearId: string
+  fiscalYearId: string,
+  db: Prisma.TransactionClient = prisma
 ): Promise<FiscalYearCloseChecklist | null> {
-  const fy = await prisma.fiscalYear.findFirst({
+  const fy = await db.fiscalYear.findFirst({
     where: { id: fiscalYearId, societyId },
     select: { id: true, year: true, isClosed: true, startDate: true, endDate: true },
   });
   if (!fy) return null;
 
-  const drafts = await prisma.journalEntry.count({
+  const drafts = await db.journalEntry.count({
     where: { societyId, fiscalYearId, status: "BROUILLON" },
   }) ?? 0;
 
-  const lines = await prisma.journalEntryLine.findMany({
+  const lines = await db.journalEntryLine.findMany({
     where: { journalEntry: { societyId, fiscalYearId } },
     select: { debit: true, credit: true, accountId: true },
   }) ?? [];
@@ -180,7 +188,7 @@ export async function buildFiscalYearCloseChecklist(
   if (accountIds.length > 0) {
     // Une révision validée ne compte que si les mouvements du compte sont ceux validés (A161) :
     // empreinte mémorisée à la validation comparée aux mouvements actuels.
-    const validatedReviews = await prisma.accountReview.findMany({
+    const validatedReviews = await db.accountReview.findMany({
       where: {
         societyId,
         fiscalYearId,
@@ -190,7 +198,7 @@ export async function buildFiscalYearCloseChecklist(
       select: { accountId: true, reviewedFingerprint: true },
     }) ?? [];
     const currentFingerprints = await loadAccountMovementFingerprints(
-      prisma,
+      db,
       societyId,
       fy,
       validatedReviews.map((review) => review.accountId),
@@ -200,7 +208,7 @@ export async function buildFiscalYearCloseChecklist(
       if (reviewFreshness(review.reviewedFingerprint, current) === "CURRENT") reviewedCount += 1;
       else staleReviewCount += 1;
     }
-    issueCount = await prisma.accountReview.count({
+    issueCount = await db.accountReview.count({
       where: {
         societyId,
         fiscalYearId,
@@ -213,7 +221,7 @@ export async function buildFiscalYearCloseChecklist(
   const unreviewedCount = Math.max(accountIds.length - reviewedCount, 0);
 
   // Lettrage des comptes tiers (classe 4) — lignes mouvementées non lettrées
-  const unletteredTiersCount = await prisma.journalEntryLine.count({
+  const unletteredTiersCount = await db.journalEntryLine.count({
     where: {
       account: { societyId, code: { startsWith: "4" } },
       journalEntry: { societyId, fiscalYearId },
@@ -234,11 +242,12 @@ export async function buildFiscalYearCloseChecklist(
   // groupe peut couvrir plusieurs exercices : toutes ses lignes sont relues.
   const unbalancedLetteringGroups = await findUnbalancedLetteringGroupsForFiscalYear(
     societyId,
-    fiscalYearId
+    fiscalYearId,
+    db
   );
 
   // Amortissements planifiés sur l'exercice (modèle FixedAssetDepreciationLine)
-  const unpostedDepreciations = await prisma.fixedAssetDepreciationLine.count({
+  const unpostedDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "PLANNED",
       fixedAsset: { societyId },
@@ -249,7 +258,7 @@ export async function buildFiscalYearCloseChecklist(
   // Dotations « POSTED » dont l'écriture n'existe plus (A118 : écriture
   // supprimée avant le correctif). La charge manque dans les comptes : la
   // clôture est bloquée tant qu'elles ne sont pas régénérées.
-  const orphanDepreciations = await prisma.fixedAssetDepreciationLine.count({
+  const orphanDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "POSTED",
       journalEntryId: null,
@@ -353,9 +362,10 @@ function formatCentsGap(cents: number): string {
  */
 export async function findUnbalancedLetteringGroupsForFiscalYear(
   societyId: string,
-  fiscalYearId: string
+  fiscalYearId: string,
+  db: Prisma.TransactionClient = prisma
 ): Promise<UnbalancedLetteringGroup[]> {
-  const inYear = (await prisma.journalEntryLine.findMany({
+  const inYear = (await db.journalEntryLine.findMany({
     where: {
       journalEntry: { societyId, fiscalYearId },
       OR: [{ letteringCode: { not: null } }, { lettrage: { not: null } }],
@@ -372,7 +382,7 @@ export async function findUnbalancedLetteringGroupsForFiscalYear(
   }
   if (codes.size === 0) return [];
 
-  const groupLines = (await prisma.journalEntryLine.findMany({
+  const groupLines = (await db.journalEntryLine.findMany({
     where: {
       journalEntry: { societyId },
       OR: [{ letteringCode: { in: [...codes] } }, { lettrage: { in: [...codes] } }],

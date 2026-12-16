@@ -16,7 +16,12 @@ import {
   type ImportRow,
   type ImportBankStatementResult,
 } from "@/actions/bank";
-import { parseStatementDate } from "@/lib/bank-statement-import";
+import {
+  checkStatementRows,
+  mapStatementRows,
+  type StatementColumnMapping,
+  type StatementRowError,
+} from "@/lib/bank-statement-mapping";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -32,16 +37,7 @@ type ParsedFile = {
   filename: string;
 };
 
-type ColumnMapping = {
-  date: string;
-  amount: string;
-  label: string;
-  reference: string;
-  // Pour le cas où débit/crédit sont dans 2 colonnes séparées
-  debit: string;
-  credit: string;
-  amountMode: "single" | "split";
-};
+type ColumnMapping = StatementColumnMapping;
 
 // ── Composant principal ──────────────────────────────────────────────────────
 
@@ -60,6 +56,12 @@ export default function ImportStatement({
     debit: "", credit: "", amountMode: "single",
   });
   const [parsedRows, setParsedRows] = useState<ImportRow[]>([]);
+  // Lignes en erreur (montant illisible, date inexistante…) : jamais envoyées ; l'import
+  // reste bloqué tant que l'utilisateur n'a pas confirmé les écarter.
+  const [rowErrors, setRowErrors] = useState<StatementRowError[]>([]);
+  const [ignoredZero, setIgnoredZero] = useState(0);
+  const [confirmSkipErrors, setConfirmSkipErrors] = useState(false);
+  const [mappingErrors, setMappingErrors] = useState<StatementRowError[]>([]);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ImportBankStatementResult | null>(null);
   const [isPdf, setIsPdf] = useState(false);
@@ -93,7 +95,13 @@ export default function ImportStatement({
         }
 
         // Numéro d'opération dans l'ordre du relevé, pour les messages de rejet.
-        setParsedRows(data.rows.map((row, i) => ({ ...row, line: i + 1 })));
+        const numbered = data.rows.map((row, i) => ({ ...row, line: i + 1 }));
+        const errors = checkStatementRows(numbered);
+        const errorLines = new Set(errors.map((e) => e.line));
+        setParsedRows(numbered.filter((row) => !errorLines.has(row.line)));
+        setRowErrors(errors);
+        setIgnoredZero(0);
+        setConfirmSkipErrors(false);
         setFile({ headers: [], rows: [], filename: f.name });
         setStep("preview");
       } catch {
@@ -182,49 +190,31 @@ export default function ImportStatement({
       return;
     }
 
-    const rows: ImportRow[] = [];
-    for (const [index, row] of file.rows.entries()) {
-      const dateVal = row[mapping.date] ?? "";
-      const labelVal = row[mapping.label] ?? "";
-      const refVal = row[mapping.reference] ?? "";
-
-      let amount: number;
-      if (mapping.amountMode === "single") {
-        amount = parseAmount(row[mapping.amount] ?? "");
-      } else {
-        const debitVal = parseAmount(row[mapping.debit] ?? "");
-        const creditVal = parseAmount(row[mapping.credit] ?? "");
-        // Débit = sortie (négatif), Crédit = entrée (positif)
-        if (debitVal !== 0) {
-          amount = -Math.abs(debitVal);
-        } else {
-          amount = Math.abs(creditVal);
-        }
-      }
-
-      if (!dateVal || !labelVal || amount === 0) continue;
-
-      rows.push({
-        transactionDate: dateVal,
-        amount,
-        label: labelVal,
-        reference: refVal || undefined,
-        line: file.lineNumbers?.[index] ?? index + 2,
-      });
-    }
-
-    if (rows.length === 0) {
-      toast.error("Aucune ligne valide trouvée avec ce mapping");
+    // Lecture commune (montants par parseImportAmount, dates au calendrier) : une cellule
+    // illisible met la ligne en erreur, jamais zéro ni ligne ignorée sans message.
+    const mapped = mapStatementRows(file.rows, mapping, file.lineNumbers);
+    if (mapped.rows.length === 0) {
+      setMappingErrors(mapped.errors);
+      toast.error(
+        mapped.errors.length > 0
+          ? "Aucune ligne lisible avec ce choix de colonnes : voir les lignes en erreur"
+          : "Aucune ligne valide trouvée avec ce mapping",
+      );
       return;
     }
 
-    setParsedRows(rows);
+    setMappingErrors([]);
+    setParsedRows(mapped.rows);
+    setRowErrors(mapped.errors);
+    setIgnoredZero(mapped.ignoredZero);
+    setConfirmSkipErrors(false);
     setStep("preview");
   }
 
   // ── Étape 3 : Import ──────────────────────────────────────────────────
 
   async function handleImport() {
+    if ((rowErrors.length > 0 && !confirmSkipErrors) || parsedRows.length === 0) return;
     setImporting(true);
     const res = await importBankStatement(societyId, bankAccountId, parsedRows);
     if (res.success && res.data) {
@@ -245,6 +235,10 @@ export default function ImportStatement({
     setIsPdf(false);
     setMapping({ date: "", amount: "", label: "", reference: "", debit: "", credit: "", amountMode: "single" });
     setParsedRows([]);
+    setRowErrors([]);
+    setMappingErrors([]);
+    setIgnoredZero(0);
+    setConfirmSkipErrors(false);
     setResult(null);
     router.refresh();
   }
@@ -449,6 +443,8 @@ export default function ImportStatement({
             </div>
           </div>
 
+          {mappingErrors.length > 0 && <RowErrorList errors={mappingErrors} title={`${mappingErrors.length} ligne${mappingErrors.length > 1 ? "s" : ""} en erreur`} />}
+
           <Button onClick={handleMapping} className="w-full rounded-lg gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white">
             Vérifier et continuer
             <ArrowRight className="h-3.5 w-3.5" />
@@ -460,8 +456,7 @@ export default function ImportStatement({
 
   if (step === "preview") {
     const totalCredit = parsedRows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0);
-    // Dates inexistantes (31/02…) ou illisibles : signalées avant l'import, rejetées par le serveur.
-    const invalidDateRows = parsedRows.filter((r) => parseStatementDate(r.transactionDate) === null);
+    const blocked = rowErrors.length > 0 && !confirmSkipErrors;
     const totalDebit = parsedRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
 
     return (
@@ -512,18 +507,30 @@ export default function ImportStatement({
             </div>
           </div>
 
-          {invalidDateRows.length > 0 && (
-            <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft/50 p-3 text-xs text-foreground">
-              <p className="flex items-center gap-1.5 font-medium">
-                <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-                {invalidDateRows.length} ligne{invalidDateRows.length > 1 ? "s" : ""} avec une date invalide ne {invalidDateRows.length > 1 ? "seront" : "sera"} pas importée{invalidDateRows.length > 1 ? "s" : ""}
+          {rowErrors.length > 0 && (
+            <RowErrorList
+              errors={rowErrors}
+              title={`${rowErrors.length} ligne${rowErrors.length > 1 ? "s" : ""} en erreur ne ${rowErrors.length > 1 ? "seront" : "sera"} pas importée${rowErrors.length > 1 ? "s" : ""}`}
+            >
+              <label className="mt-2 flex items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={confirmSkipErrors}
+                  onChange={(e) => setConfirmSkipErrors(e.target.checked)}
+                />
+                Importer sans les {rowErrors.length} ligne{rowErrors.length > 1 ? "s" : ""} en erreur
+              </label>
+              <p className="mt-1 text-muted-foreground">
+                Sinon, corrigez le fichier (ou le choix des colonnes) puis relancez l&apos;import.
               </p>
-              <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
-                {invalidDateRows.slice(0, 10).map((r, i) => (
-                  <li key={i}>Ligne {r.line ?? "?"} : « {r.transactionDate} »</li>
-                ))}
-              </ul>
-            </div>
+            </RowErrorList>
+          )}
+
+          {ignoredZero > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {ignoredZero} ligne{ignoredZero > 1 ? "s" : ""} au montant nul ignorée{ignoredZero > 1 ? "s" : ""}.
+            </p>
           )}
 
           {/* Liste */}
@@ -563,7 +570,8 @@ export default function ImportStatement({
             </Button>
             <Button
               onClick={handleImport}
-              disabled={importing}
+              disabled={importing || blocked || parsedRows.length === 0}
+              title={blocked ? "Confirmez d'abord l'import sans les lignes en erreur" : undefined}
               className="flex-1 rounded-lg gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white"
             >
               {importing ? (
@@ -659,31 +667,32 @@ export default function ImportStatement({
   return null;
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ── Lignes en erreur ──────────────────────────────────────────────────────────
 
-/** Parse un montant français : "1 234,56" → 1234.56, "-1.234,56" → -1234.56 */
-function parseAmount(raw: string): number {
-  if (!raw?.trim()) return 0;
-  let s = raw.trim();
-  // Enlever les espaces (séparateur milliers FR)
-  s = s.replace(/\s/g, "");
-  // Détecter le format FR (virgule décimale, point séparateur milliers)
-  // vs format EN (point décimal, virgule séparateur milliers)
-  if (s.includes(",") && s.includes(".")) {
-    // "1.234,56" → FR ou "1,234.56" → EN
-    const lastComma = s.lastIndexOf(",");
-    const lastDot = s.lastIndexOf(".");
-    if (lastComma > lastDot) {
-      // FR : "1.234,56" → enlever les points, virgule → point
-      s = s.replace(/\./g, "").replace(",", ".");
-    } else {
-      // EN : "1,234.56" → enlever les virgules
-      s = s.replace(/,/g, "");
-    }
-  } else if (s.includes(",")) {
-    // Virgule seule → décimale FR
-    s = s.replace(",", ".");
-  }
-  const n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
+function RowErrorList({
+  errors,
+  title,
+  children,
+}: {
+  errors: StatementRowError[];
+  title: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div role="alert" className="rounded-lg border border-danger/40 bg-danger-soft/50 p-3 text-xs text-foreground">
+      <p className="flex items-center gap-1.5 font-medium">
+        <AlertTriangle className="h-3.5 w-3.5 text-danger" />
+        {title}
+      </p>
+      <ul className="mt-1.5 max-h-40 space-y-0.5 overflow-y-auto text-muted-foreground">
+        {errors.slice(0, 50).map((error) => (
+          <li key={error.line}>{error.reason}</li>
+        ))}
+      </ul>
+      {errors.length > 50 && (
+        <p className="mt-1 text-muted-foreground">… et {errors.length - 50} autre{errors.length - 50 > 1 ? "s" : ""}</p>
+      )}
+      {children}
+    </div>
+  );
 }

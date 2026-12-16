@@ -33,7 +33,25 @@ export function invitationNeedsEmail(user: { lastLoginAt: Date | null } | null):
   return !user || !user.lastLoginAt;
 }
 
-/** Message d'échec : le compte existe et reste rattaché, l'invitation est à renvoyer. */
-export function invitationNotSentMessage(name: string, reason: string): string {
-  return `Le compte de ${name} est rattaché à la société, mais le courriel d'invitation n'a pas été envoyé (${reason}). L'invitation reste à renvoyer : utilisez « Renvoyer l'invitation » sur la fiche du contact.`;
+/**
+ * Message d'échec : le compte existe et reste rattaché, l'invitation est à renvoyer.
+ * `retryPlace` : où trouver « Renvoyer l'invitation » (fiche du contact par défaut ;
+ * « dans Compte › Utilisateurs » pour l'administration des utilisateurs).
+ */
+export function invitationNotSentMessage(
+  name: string,
+  reason: string,
+  retryPlace = "sur la fiche du contact",
+): string {
+  return `Le compte de ${name} est rattaché à la société, mais le courriel d'invitation n'a pas été envoyé (${reason}). L'invitation reste à renvoyer : utilisez « Renvoyer l'invitation » ${retryPlace}.`;
+}
+
+/** Enregistrement du résultat d'un envoi d'invitation sur le rattachement (UserSociety). */
+export function invitationDeliveryData(
+  delivery: { ok: true } | { ok: false; error: string },
+  now: Date = new Date(),
+): { invitationSentAt: Date; invitationError: null } | { invitationError: string } {
+  return delivery.ok
+    ? { invitationSentAt: now, invitationError: null }
+    : { invitationError: delivery.error.slice(0, 500) };
 }

@@ -6,10 +6,20 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Le mot de passe est requis"),
 });
 
+// Création depuis l'administration (17/12/2026) : le compte est créé ET rattaché à la société
+// dans la même opération (plus de compte sans société), comme l'invitation d'un contact.
 export const createUserSchema = z.object({
   email: z.string().email("Adresse email invalide"),
   name: z.string().min(2, "Le nom doit contenir au moins 2 caractères"),
   firstName: z.string().optional().or(z.literal("")),
+  societyId: z.string().cuid("Société invalide"),
+  role: z.enum([
+    "SUPER_ADMIN",
+    "ADMIN_SOCIETE",
+    "GESTIONNAIRE",
+    "COMPTABLE",
+    "LECTURE",
+  ]),
 });
 
 export const updateUserSchema = z.object({

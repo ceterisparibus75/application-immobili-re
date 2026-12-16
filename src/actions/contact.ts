@@ -15,10 +15,12 @@ import { hash } from "bcryptjs";
 import { randomBytes } from "crypto";
 import { sendNewUserEmail } from "@/lib/email";
 import { deliverEmail } from "@/lib/email-delivery";
+import { newMemberRefusal } from "@/lib/society-seat";
 import { env } from "@/lib/env";
 import { Prisma } from "@/generated/prisma/client";
 import {
   contactInvitationStatus,
+  invitationDeliveryData,
   invitationNeedsEmail,
   invitationNotSentMessage,
   type ContactInvitationStatus,
@@ -190,6 +192,10 @@ export async function inviteContactAsUser(
       if (membership) {
         return { success: false, error: "Cet utilisateur est déjà membre de cette société" };
       }
+      // Nouvelle place dans la société : abonnement et limite d'utilisateurs de l'offre,
+      // même contrôle et même message que `assignUserToSociety`.
+      const refusal = await newMemberRefusal(societyId);
+      if (refusal) return { success: false, error: refusal };
       await prisma.userSociety.createMany({
         data: [{ userId: existing.id, societyId, role: roleInvite }],
         skipDuplicates: true,
@@ -209,6 +215,19 @@ export async function inviteContactAsUser(
     }
 
     // Compte nouveau ou jamais connecté : (re)création des identifiants, rattachement et envoi.
+    // Le renvoi à un membre déjà rattaché n'occupe pas de place supplémentaire : seule une
+    // nouvelle place est soumise à l'abonnement et à la limite d'utilisateurs de l'offre.
+    const alreadyMember = existing
+      ? await prisma.userSociety.findUnique({
+          where: { userId_societyId: { userId: existing.id, societyId } },
+          select: { id: true },
+        })
+      : null;
+    if (!alreadyMember) {
+      const refusal = await newMemberRefusal(societyId);
+      if (refusal) return { success: false, error: refusal };
+    }
+
     // Création du compte et rattachement dans une même transaction (A166) : plus de compte sans
     // société. Rattachement idempotent (upsert) : une reprise après panne retrouve le même état.
     // Aléa cryptographique (Math.random est prévisible).
@@ -253,9 +272,7 @@ export async function inviteContactAsUser(
 
     await prisma.userSociety.updateMany({
       where: { userId, societyId },
-      data: delivery.ok
-        ? { invitationSentAt: new Date(), invitationError: null }
-        : { invitationError: delivery.error.slice(0, 500) },
+      data: invitationDeliveryData(delivery),
     });
 
     await createAuditLog({

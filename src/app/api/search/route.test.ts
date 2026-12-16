@@ -156,4 +156,22 @@ describe("GET /api/search", () => {
       );
     }
   });
+
+  it("ne remonte ni les factures, ni les tickets, ni les baux d'un locataire supprimé", async () => {
+    for (const model of [
+      prismaMock.building, prismaMock.lot, prismaMock.tenant, prismaMock.invoice, prismaMock.lease,
+      prismaMock.contact, prismaMock.document, prismaMock.bankAccount, prismaMock.charge,
+      prismaMock.supplierInvoice, prismaMock.ticket, prismaMock.reportSchedule,
+    ]) {
+      (model.findMany as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue([]);
+    }
+
+    await GET(new Request("http://localhost/api/search?q=dupont") as never);
+
+    for (const model of [prismaMock.invoice, prismaMock.ticket, prismaMock.lease]) {
+      expect(model.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ tenant: { deletedAt: null } }) }),
+      );
+    }
+  });
 });

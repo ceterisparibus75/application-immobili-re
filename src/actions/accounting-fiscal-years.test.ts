@@ -58,6 +58,8 @@ describe("closeFiscalYear — A104 : clôture et verrouillage des écritures en 
     prismaMock.journalEntryLine.findMany.mockResolvedValue([]);
     prismaMock.journalEntryLine.count.mockResolvedValue(0);
     prismaMock.fixedAssetDepreciationLine.count.mockResolvedValue(0);
+    // Verrou de l'exercice (FOR UPDATE) lu dans la transaction de clôture.
+    prismaMock.$queryRaw.mockImplementation((async () => [{ isClosed: state.isClosed, year: 2025 }]) as never);
     // Ancien chemin (hors transaction) : écrit directement.
     prismaMock.fiscalYear.update.mockImplementation((async () => { state.isClosed = true; return {}; }) as never);
     prismaMock.fiscalYear.updateMany.mockImplementation((async ({ where }: { where: { isClosed?: boolean } }) => {

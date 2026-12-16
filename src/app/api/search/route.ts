@@ -26,7 +26,8 @@ export interface SearchResult {
 /**
  * Recherche globale. Les entités supprimées logiquement (`deletedAt` : Tenant,
  * Lease, Document — seules à porter ce champ) n'apparaissent jamais (A206,
- * audit Codex du 16/12/2026).
+ * audit Codex du 16/12/2026). Les factures, tickets et baux d'un locataire
+ * supprimé non plus : filtre par la relation `tenant: { deletedAt: null }`.
  */
 export async function GET(req: NextRequest) {
   const context = await requireActiveSocietyRouteContext();
@@ -120,6 +121,7 @@ export async function GET(req: NextRequest) {
     const invoices = await prisma.invoice.findMany({
       where: {
         societyId,
+        tenant: { deletedAt: null },
         OR: [
           { invoiceNumber: { contains: q, mode: "insensitive" } },
           { tenant: { firstName: { contains: q, mode: "insensitive" } } },
@@ -148,6 +150,7 @@ export async function GET(req: NextRequest) {
       where: {
         societyId,
         deletedAt: null,
+        tenant: { deletedAt: null },
         OR: [
           { leaseNumber: { contains: q, mode: "insensitive" } },
           { tenant: { firstName: { contains: q, mode: "insensitive" } } },
@@ -331,6 +334,7 @@ export async function GET(req: NextRequest) {
     const tickets = await prisma.ticket.findMany({
       where: {
         societyId,
+        tenant: { deletedAt: null },
         OR: [
           { ticketNumber: { contains: q, mode: "insensitive" } },
           { subject: { contains: q, mode: "insensitive" } },
