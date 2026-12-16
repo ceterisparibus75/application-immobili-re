@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { reportError } from "@/lib/non-blocking-log";
-import { finalizeWorkflowRun, runReservedWorkflow } from "@/lib/workflow-engine";
+import { finalizeWorkflowRun, runReservedWorkflow, writeWorkflowRunProgress } from "@/lib/workflow-engine";
 import {
   DELIVERY_STEP_TYPES,
   formatParisDateTime,
@@ -84,21 +84,24 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
   for (const run of stale) {
     summary.examined++;
     try {
-      const progress = readWorkflowRunProgress(run.stepResults);
       const interruptedAt = formatParisDateTime(run.startedAt);
-      // Prise de main : seule l'invocation qui change startedAt poursuit. Le nombre de passages
-      // est enregistré dès la prise de main (une reprise qui s'interrompt compte aussi).
+      // Prise de main : seule l'invocation qui change startedAt poursuit. Elle ne touche PAS à
+      // stepResults : une livraison validée par l'exécution d'origine juste avant (ancien bail
+      // encore valide) serait sinon écrasée par la valeur lue plus haut (revue A302).
       const claim = await prisma.workflowRun.updateMany({
         where: { id: run.id, status: "RUNNING", startedAt: run.startedAt },
-        data: {
-          startedAt: now,
-          ...(progress ? { stepResults: { ...progress, attempts: progress.attempts + 1 } as never } : {}),
-        },
+        data: { startedAt: now },
       });
       if (claim.count !== 1) {
         summary.examined--;
         continue;
       }
+      // Relecture après la prise de main : plus aucune autre écriture n'est possible (bail).
+      const fresh = await prisma.workflowRun.findUnique({ where: { id: run.id }, select: { stepResults: true } });
+      const readProgress = readWorkflowRunProgress(fresh?.stepResults ?? null);
+      // Le passage est compté dès la prise de main (une reprise qui s'interrompt compte aussi).
+      const progress = readProgress ? { ...readProgress, attempts: readProgress.attempts + 1 } : null;
+      if (progress) await writeWorkflowRunProgress(run.id, now, progress);
 
       // Société de démonstration (aucun envoi réel) : clôture sans rien rejouer ni alerter.
       if (run.workflow.society?.isDemo) {
@@ -156,10 +159,10 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
       let closing: { results: StepResult[]; error?: string } | null = null;
       if (hasUncertain) {
         closing = { results: closeRemaining(progress, results, "Non exécutée : l’effet de l’étape précédente est à vérifier") };
-      } else if (remaining && progress.attempts >= WORKFLOW_RUN_MAX_ATTEMPTS) {
+      } else if (remaining && progress.attempts > WORKFLOW_RUN_MAX_ATTEMPTS) {
         closing = {
           results: closeRemaining(progress, results, "Non exécutée : exécution interrompue à plusieurs reprises"),
-          error: `Exécution interrompue ${progress.attempts} fois : étapes restantes non exécutées.`,
+          error: `Exécution interrompue ${progress.attempts - 1} fois : étapes restantes non exécutées.`,
         };
       } else if (remaining && !run.workflow.isActive) {
         closing = {
@@ -169,7 +172,7 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
       }
 
       if (closing) {
-        const closed: WorkflowRunProgress = { ...base, attempts: progress.attempts + 1, results: closing.results };
+        const closed: WorkflowRunProgress = { ...base, results: closing.results };
         if (closing.error && !hasUncertain) {
           // Échec sans étape en échec : le motif est porté par la diffusion interrompue
           // (destinataires servis conservés) ou par la première étape non exécutée.
@@ -194,8 +197,7 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
       }
 
       // Reprise des seules étapes non terminées.
-      const resumed: WorkflowRunProgress = { ...base, attempts: progress.attempts + 1 };
-      // (attempts déjà enregistré par la prise de main ; la progression suivante le conserve.)
+      const resumed: WorkflowRunProgress = base; // attempts déjà incrémenté et enregistré
       const outcome = await runReservedWorkflow({ id: run.id, workflowId: run.workflowId, lease: now }, resumed);
       if (outcome.status === "COMPLETED") summary.completed++;
       else summary.failed++;

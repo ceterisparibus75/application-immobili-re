@@ -116,6 +116,29 @@ export function uniqueStepIds<T extends { id: string }>(steps: T[]): T[] {
   });
 }
 
+/** Relance manuelle refusée : une exécution du workflow est RUNNING (revue A302). */
+export const RUN_PENDING_MESSAGE =
+  "Une exécution est en cours ou interrompue : elle sera reprise automatiquement dans 15 minutes. Ne la relancez pas.";
+
+/** Exécution manuelle interrompue (progression ou diffusion non enregistrée). */
+export const RUN_INTERRUPTED_MESSAGE =
+  "L’exécution a été interrompue : elle sera reprise automatiquement dans 15 minutes, sans renvoyer ce qui est déjà parti. Ne la relancez pas.";
+
+/**
+ * Message d'une exécution manuelle terminée sans erreur (A303) : succès avec actions,
+ * condition évaluée fausse, ou aucune action effectuée. La mention des données absentes
+ * (montant, priorité) n'apparaît que pour une automatisation déclenchée par un événement.
+ */
+export function manualRunMessage(actionsPerformed: boolean, results: StepResult[], triggerType?: string): string {
+  if (actionsPerformed) return "Workflow exécuté";
+  if (results.some((r) => r.conditionMet === false)) {
+    return triggerType === "event"
+      ? "Condition non remplie : aucune action effectuée. Une exécution manuelle ne fournit ni montant ni priorité."
+      : "Condition non remplie : aucune action effectuée.";
+  }
+  return "Aucune action effectuée : le workflow ne comporte aucune action exécutable.";
+}
+
 /**
  * Au moins une action (autre qu'une condition) a réellement été effectuée (A303) : une
  * exécution « réussie » dont la condition est fausse n'a rien fait.
