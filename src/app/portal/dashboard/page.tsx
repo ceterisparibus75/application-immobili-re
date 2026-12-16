@@ -150,7 +150,7 @@ export default async function PortalDashboardPage() {
               Historique des paiements
             </Link>
             {amountDue > 0.005 && (
-              <Link href="/portal/documents" className="font-medium text-primary underline-offset-4 hover:underline">
+              <Link href="/portal/documents?onglet=factures" className="font-medium text-primary underline-offset-4 hover:underline">
                 Voir les factures
               </Link>
             )}

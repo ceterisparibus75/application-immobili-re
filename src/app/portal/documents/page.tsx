@@ -4,11 +4,25 @@ import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
-import DocumentsTabs from "./_components/documents-tabs";
+import DocumentsTabs, { type DocumentsTab } from "./_components/documents-tabs";
+import { portalUnpaidInvoiceWhere } from "@/lib/portal-amount-due";
+import {
+  buildPortalInvoiceRows,
+  PORTAL_INVOICE_HISTORY_LIMIT,
+  PORTAL_INVOICE_LIST_SELECT,
+  portalVisibleInvoiceWhere,
+} from "@/lib/portal-invoices";
 
 export const metadata = { title: "Mes documents" };
 
-export default async function PortalDocumentsPage() {
+const TABS: readonly DocumentsTab[] = ["baux", "documents", "factures", "quittances"];
+
+export default async function PortalDocumentsPage({
+  searchParams,
+}: { searchParams?: Promise<{ onglet?: string }> } = {}) {
+  const onglet = (await searchParams)?.onglet;
+  const initialTab = TABS.find((tab) => tab === onglet) ?? "baux";
+
   let session;
   try {
     session = await requirePortalAuth();
@@ -59,16 +73,30 @@ export default async function PortalDocumentsPage() {
     orderBy: { createdAt: "desc" },
   });
 
-  const invoices = await prisma.invoice.findMany({
-    where: { tenantId: { in: tenantIds }, societyId: portal.societyId, status: { not: "BROUILLON" } },
-    select: {
-      id: true, invoiceNumber: true, invoiceType: true, status: true,
-      totalHT: true, totalTTC: true, issueDate: true, dueDate: true, fileUrl: true,
-      payments: { select: { paidAt: true }, take: 1, orderBy: { paidAt: "desc" } },
-    },
-    orderBy: { issueDate: "desc" },
-    take: 100,
-  });
+  // Factures et avoirs (A219) : toutes les factures dues (même règle que le « Montant dû »
+  // du tableau de bord) + l'historique récent des autres documents, quittances à part.
+  const [unpaidInvoices, invoiceHistory, quittanceRows] = await Promise.all([
+    prisma.invoice.findMany({
+      where: portalUnpaidInvoiceWhere(portal.societyId, tenantIds),
+      select: PORTAL_INVOICE_LIST_SELECT,
+    }),
+    prisma.invoice.findMany({
+      where: { ...portalVisibleInvoiceWhere(portal.societyId, tenantIds), invoiceType: { not: "QUITTANCE" } },
+      select: PORTAL_INVOICE_LIST_SELECT,
+      orderBy: { issueDate: "desc" },
+      take: PORTAL_INVOICE_HISTORY_LIMIT,
+    }),
+    prisma.invoice.findMany({
+      where: { ...portalVisibleInvoiceWhere(portal.societyId, tenantIds), invoiceType: "QUITTANCE" },
+      select: {
+        id: true, invoiceNumber: true, invoiceType: true, status: true,
+        totalHT: true, totalTTC: true, issueDate: true, dueDate: true, fileUrl: true,
+      },
+      orderBy: { issueDate: "desc" },
+      take: 100,
+    }),
+  ]);
+  const invoiceRows = buildPortalInvoiceRows(unpaidInvoices, invoiceHistory);
 
   // Shape data — convert Date to ISO strings for Client Component serialisation
   const shapedLeases = leases.map((lease) => ({
@@ -97,22 +125,21 @@ export default async function PortalDocumentsPage() {
       createdAt: d.createdAt.toISOString(),
     }));
 
-  const toInvoiceRow = (inv: (typeof invoices)[number]) => ({
-    id: inv.id,
-    invoiceNumber: inv.invoiceNumber,
-    status: inv.status,
-    totalHT: inv.totalHT,
-    totalTTC: inv.totalTTC,
-    issueDate: inv.issueDate.toISOString(),
-    dueDate: inv.dueDate?.toISOString() ?? null,
-    fileUrl: inv.fileUrl,
-    // Quittance : pas de paiement propre (15/12/2026) — sa date d'échéance est la date de
-    // règlement constatée, posée à la génération.
-    paidAt: (inv.invoiceType === "QUITTANCE" ? inv.dueDate : inv.payments?.[0]?.paidAt)?.toISOString() ?? null,
-  });
-
-  const appelLoyer = invoices.filter((i) => i.invoiceType === "APPEL_LOYER").map(toInvoiceRow);
-  const quittances = invoices.filter((i) => i.invoiceType === "QUITTANCE").map(toInvoiceRow);
+  // Quittance : pas de paiement propre (15/12/2026) — sa date d'échéance est la date de
+  // règlement constatée, posée à la génération.
+  const quittances = quittanceRows
+    .filter((inv) => inv.invoiceType === "QUITTANCE")
+    .map((inv) => ({
+      id: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      status: inv.status,
+      totalHT: inv.totalHT,
+      totalTTC: inv.totalTTC,
+      issueDate: inv.issueDate.toISOString(),
+      dueDate: inv.dueDate?.toISOString() ?? null,
+      fileUrl: inv.fileUrl,
+      paidAt: inv.dueDate?.toISOString() ?? null,
+    }));
 
   // « Télécharger tout » (A28) : nombre et années de TOUTES les quittances avec fichier, mêmes
   // critères que /api/portal/quittances/archive (la liste ci-dessus est limitée à 100 pièces).
@@ -138,15 +165,16 @@ export default async function PortalDocumentsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Mes documents</h1>
         <p className="text-sm text-muted-foreground">
-          Consultez vos baux, factures et quittances
+          Consultez vos baux, factures, avoirs et quittances
         </p>
       </div>
 
       <DocumentsTabs
         leases={shapedLeases}
         standaloneGedDocs={standaloneGedDocs}
-        appelLoyer={appelLoyer}
+        invoices={invoiceRows}
         quittances={quittances}
+        initialTab={initialTab}
         quittanceArchive={quittanceArchive}
       />
     </div>

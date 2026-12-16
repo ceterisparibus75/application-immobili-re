@@ -1,3 +1,4 @@
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
@@ -50,6 +51,35 @@ describe("Portail — page Documents (cloisonnement)", () => {
     );
     expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ societyId: "society-1" }) })
+    );
+  });
+
+  it("A219 — une régularisation de 900 € due figure dans « Factures et avoirs », avec son type et le total dû", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
+    prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1" }] as never);
+    prismaMock.lease.findMany.mockResolvedValue([] as never);
+    prismaMock.document.findMany.mockResolvedValue([] as never);
+    const regul = {
+      id: "regul-1", invoiceNumber: "F-2026-0900", invoiceType: "REGULARISATION_CHARGES", status: "ENVOYEE",
+      totalHT: 900, totalTTC: 900, issueDate: new Date("2026-10-15"), dueDate: new Date("2026-11-15"),
+      fileUrl: "invoices/society-1/regul.pdf", isThirdPartyManaged: false, expectedNetAmount: null,
+      payments: [], creditNotes: [], creditNoteFor: null,
+    };
+    // Toutes les requêtes de factures (dues, historique, quittances) renvoient la régularisation ;
+    // la page doit la classer dans « Factures et avoirs » sans doublon.
+    prismaMock.invoice.findMany.mockResolvedValue([regul] as never);
+
+    render(await PortalDocumentsPage({ searchParams: Promise.resolve({ onglet: "factures" }) }));
+
+    // Onglet présent et ouvert à l'arrivée (seul le contenu de l'onglet actif est rendu).
+    expect(screen.getByRole("button", { name: /Factures et avoirs/ })).toBeInTheDocument();
+    expect(screen.getAllByText("Régularisation de charges")).toHaveLength(1);
+    expect(screen.getByText("F-2026-0900")).toBeInTheDocument();
+    const total = screen.getByTestId("portal-invoices-total-due");
+    expect(total.textContent?.replace(/[\u202f\u00a0]/g, " ")).toContain("900,00 €");
+    expect(screen.getByRole("link", { name: /Télécharger F-2026-0900/ })).toHaveAttribute(
+      "href",
+      "/api/portal/invoices/regul-1/pdf"
     );
   });
 });
