@@ -36,6 +36,29 @@ describe("releaseDepreciationLinesForEntries (A118)", () => {
   });
 });
 
+describe("releaseDepreciationLinesForEntries — verrou de l'immobilisation (relecture A363)", () => {
+  it("verrouille les immobilisations (triées, FOR UPDATE) après les dotations et avant de les repasser ACTIVE", async () => {
+    prismaMock.fixedAssetDepreciationLine.findMany.mockResolvedValue([
+      { id: "l2", fixedAssetId: "asset-b" },
+      { id: "l1", fixedAssetId: "asset-a" },
+    ] as never);
+    await releaseDepreciationLinesForEntries(prismaMock, ["entry-1"]);
+    const lockIndex = prismaMock.$queryRaw.mock.calls.findIndex((call) => {
+      const q = call[0] as unknown as { sql?: string; strings?: string[] } | string[];
+      const sql = Array.isArray(q) ? q.join("?") : q.sql ?? q.strings?.join("?") ?? "";
+      return sql.includes('FROM "FixedAsset"') && sql.includes("FOR UPDATE") && sql.includes('ORDER BY "id"');
+    });
+    expect(lockIndex).toBeGreaterThanOrEqual(0);
+    const lockOrder = prismaMock.$queryRaw.mock.invocationCallOrder[lockIndex];
+    expect(prismaMock.fixedAssetDepreciationLine.updateMany.mock.invocationCallOrder[0]).toBeLessThan(lockOrder);
+    expect(lockOrder).toBeLessThan(prismaMock.fixedAsset.updateMany.mock.invocationCallOrder[0]);
+    expect(prismaMock.fixedAsset.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["asset-a", "asset-b"] }, status: "FULLY_DEPRECIATED" },
+      data: { status: "ACTIVE" },
+    });
+  });
+});
+
 describe("depreciationEntryDiffers (A363)", () => {
   const line = { amount: 12000, expenseAccountId: "681", depreciationAccountId: "281" };
   it("accepte l'écriture conforme au plan", () => {

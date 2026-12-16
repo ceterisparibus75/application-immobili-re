@@ -6,7 +6,7 @@ import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
 import { depreciationLinesInFiscalYearWhere } from "@/lib/fixed-assets";
-import { depreciationEntryDiffers } from "@/lib/fixed-asset-depreciation";
+import { depreciationEntryDiffers, FIXED_ASSET_EXITED_STATUSES } from "@/lib/fixed-asset-depreciation";
 import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
   findUnbalancedLetteringGroups,
@@ -317,10 +317,14 @@ export async function buildFiscalYearCloseChecklist(
   // `fiscalYearCoversDateWhere`). Filtrer le début de période ignorait, pour
   // un exercice du 01/07 au 30/06, la dotation civile qui s'y rattache.
   const depreciationPeriodWhere = depreciationLinesInFiscalYearWhere(fy);
+  // Actifs sortis (cédés, mis au rebut, archivés) exclus des deux comptages
+  // (relecture A366) : leur génération est refusée, ils bloquaient la clôture
+  // sans issue. Ils font l'objet d'un avertissement séparé.
+  const activeAssetWhere = { societyId, status: { notIn: [...FIXED_ASSET_EXITED_STATUSES] } };
   const unpostedDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "PLANNED",
-      fixedAsset: { societyId },
+      fixedAsset: activeAssetWhere,
       ...depreciationPeriodWhere,
     },
   }) ?? 0;
@@ -332,7 +336,17 @@ export async function buildFiscalYearCloseChecklist(
     where: {
       status: "POSTED",
       journalEntryId: null,
-      fixedAsset: { societyId },
+      fixedAsset: activeAssetWhere,
+      ...depreciationPeriodWhere,
+    },
+  }) ?? 0;
+
+  // Dotations de l'exercice non passées sur un actif sorti : la génération est
+  // refusée, la régularisation se fait avec l'expert-comptable. Avertissement.
+  const exitedAssetDepreciations = await db.fixedAssetDepreciationLine.count({
+    where: {
+      fixedAsset: { societyId, status: { in: [...FIXED_ASSET_EXITED_STATUSES] } },
+      OR: [{ status: "PLANNED" }, { status: "POSTED", journalEntryId: null }],
       ...depreciationPeriodWhere,
     },
   }) ?? 0;
@@ -440,18 +454,25 @@ export async function buildFiscalYearCloseChecklist(
       label: "Amortissements postés",
       status: orphanDepreciations > 0
         ? "BLOCKING"
-        : unpostedDepreciations === 0 && mismatchedDepreciations.length === 0 ? "PASS" : "WARNING",
+        : unpostedDepreciations === 0 && mismatchedDepreciations.length === 0 && exitedAssetDepreciations === 0
+          ? "PASS"
+          : "WARNING",
       detail: (orphanDepreciations > 0
         ? `${orphanDepreciations} dotation(s) marquée(s) comptabilisée(s) sans écriture : régénérez-les via Immobilisations`
           + (unpostedDepreciations > 0 ? `, et ${unpostedDepreciations} amortissement(s) restent à poster` : "")
         : unpostedDepreciations === 0
-          ? "Toutes les dotations d'amortissement de l'exercice sont postées"
+          ? exitedAssetDepreciations > 0
+            ? "Toutes les dotations des immobilisations en service sont postées"
+            : "Toutes les dotations d'amortissement de l'exercice sont postées"
           : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`)
         + (mismatchedDepreciations.length > 0
           ? ` ; ${mismatchedDepreciations.length} écriture(s) de dotation ne correspondent plus au plan d'amortissement (${mismatchedDepreciations
               .slice(0, 10)
               .map((line) => `${line.journalEntry?.piece ?? "sans pièce"} — ${line.fixedAsset?.name ?? "immobilisation"}`)
               .join(", ")}${mismatchedDepreciations.length > 10 ? "…" : ""}) : supprimez le brouillon et régénérez la dotation, ou régularisez avec l'expert-comptable`
+          : "")
+        + (exitedAssetDepreciations > 0
+          ? ` ; ${exitedAssetDepreciations} dotation(s) d'un actif sorti : dotation à régulariser avec l'expert-comptable`
           : ""),
     },
   ];

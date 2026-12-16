@@ -11,10 +11,11 @@
  * avant la suppression.
  */
 
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { computeSupplierInvoiceAmounts } from "@/lib/supplier-invoice-accounting";
 
-type DepreciationClient = Pick<Prisma.TransactionClient, "fixedAssetDepreciationLine" | "fixedAsset">;
+type DepreciationClient = Pick<Prisma.TransactionClient, "fixedAssetDepreciationLine" | "fixedAsset"> &
+  Partial<Pick<Prisma.TransactionClient, "$queryRaw">>;
 
 /**
  * Dotation encore à comptabiliser : prévue, ou marquée comptabilisée alors que
@@ -48,8 +49,22 @@ export async function releaseDepreciationLinesForEntries(
     where: { id: { in: lines.map((line) => line.id) } },
     data: { status: "PLANNED", journalEntryId: null },
   });
+  const assetIds = [...new Set(lines.map((line) => line.fixedAssetId))].sort();
+  // Verrou des immobilisations (triées) APRÈS celui des dotations, ordre de la
+  // génération (relecture A363) : une génération en cours qui va passer
+  // l'actif « amorti » termine d'abord ; la mise à jour ci-dessous, nouvelle
+  // instruction, voit alors ce statut et le remet à « ACTIVE ». Sans ce
+  // verrou, `updateMany` lisait encore « ACTIVE », ne touchait rien, et l'actif
+  // restait « amorti » avec une dotation à comptabiliser.
+  if (typeof client.$queryRaw === "function") {
+    await client.$queryRaw`
+      SELECT "id" FROM "FixedAsset"
+      WHERE "id" IN (${Prisma.join(assetIds)})
+      ORDER BY "id"
+      FOR UPDATE`;
+  }
   await client.fixedAsset.updateMany({
-    where: { id: { in: [...new Set(lines.map((line) => line.fixedAssetId))] }, status: "FULLY_DEPRECIATED" },
+    where: { id: { in: assetIds }, status: "FULLY_DEPRECIATED" },
     data: { status: "ACTIVE" },
   });
   return lines.length;
@@ -182,17 +197,22 @@ export function supplierInvoiceAllocationError(input: {
   allocatedCents: number;
   allocatedCount: number;
   requestedCents: number;
+  /** Source immobilisée : facture fournisseur (défaut) ou écriture d'achat sans facture. */
+  source?: "facture" | "ecriture";
 }): string | null {
   const { immobilizedCents, allocatedCents, allocatedCount, requestedCents } = input;
+  const isEntry = input.source === "ecriture";
+  const subject = isEntry ? "Cette écriture d'achat" : "Cette facture fournisseur";
   if (immobilizedCents == null) {
-    return allocatedCount > 0
-      ? "Cette facture fournisseur alimente déjà un plan d'amortissement et son montant n'est pas renseigné : complétez les montants de la facture avant de la répartir entre plusieurs immobilisations."
-      : null;
+    if (allocatedCount === 0) return null;
+    return isEntry
+      ? "Cette écriture d'achat alimente déjà un plan d'amortissement et ne débite pas le compte d'immobilisation choisi : un seul plan est possible."
+      : "Cette facture fournisseur alimente déjà un plan d'amortissement et son montant n'est pas renseigné : complétez les montants de la facture avant de la répartir entre plusieurs immobilisations.";
   }
   if (allocatedCents + requestedCents <= immobilizedCents) return null;
   const remaining = Math.max(immobilizedCents - allocatedCents, 0);
   return (
-    `Cette facture fournisseur est déjà immobilisée à hauteur de ${eurosFromCents(allocatedCents)} sur ${eurosFromCents(immobilizedCents)} ` +
+    `${subject} est déjà immobilisée à hauteur de ${eurosFromCents(allocatedCents)} sur ${eurosFromCents(immobilizedCents)} ` +
     `(${allocatedCount} immobilisation${allocatedCount > 1 ? "s" : ""}) : il reste ${eurosFromCents(remaining)} à affecter, ` +
     `pour une base demandée de ${eurosFromCents(requestedCents)}. Réduisez la base amortissable ou consultez les immobilisations liées dans le registre.`
   );

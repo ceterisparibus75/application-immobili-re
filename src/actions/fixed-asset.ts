@@ -135,6 +135,18 @@ export async function createFixedAsset(
 
     if (!building) return { success: false, error: "Immeuble introuvable" };
     if (accountError) return { success: false, error: accountError };
+    if (data.supplierInvoiceId && !supplierInvoice) {
+      return { success: false, error: "Facture fournisseur introuvable" };
+    }
+    // Écriture d'achat fournie par le client : elle doit appartenir à la
+    // société (anti-IDOR, relecture A364).
+    if (data.acquisitionJournalEntryId) {
+      const acquisitionEntry = await prisma.journalEntry.findFirst({
+        where: { id: data.acquisitionJournalEntryId, societyId },
+        select: { id: true },
+      });
+      if (!acquisitionEntry) return { success: false, error: "Écriture d'achat introuvable" };
+    }
     if (supplierInvoice) {
       if (supplierInvoice.buildingId && supplierInvoice.buildingId !== data.buildingId) {
         return { success: false, error: "La facture fournisseur est rattachée à un autre immeuble" };
@@ -155,53 +167,86 @@ export async function createFixedAsset(
     }
 
     const requestedCents = Math.round(roundCents(data.depreciableBase) * 100);
-    // Création et contrôle d'affectation de la facture dans UNE transaction,
-    // sous le verrou de la facture (A364) : deux créations simultanées à partir
-    // de la même facture sont sérialisées, la seconde voit la première.
+    const acquisitionJournalEntryId = data.acquisitionJournalEntryId ?? supplierInvoice?.journalEntryId ?? null;
+    // Création et contrôle d'affectation dans UNE transaction (A364) : verrou
+    // de la facture (FOR UPDATE), puis verrou consultatif de l'écriture d'achat
+    // (une immobilisation créée sans facture mais sur la même écriture est
+    // aussi comptée). Deux créations simultanées sont sérialisées, la seconde
+    // voit la première. Le verrou consultatif ne gêne ni la clôture ni la
+    // suppression de l'écriture (aucun verrou de ligne sur JournalEntry).
     const asset = await prisma.$transaction(async (tx) => {
       if (supplierInvoice) {
         await tx.$queryRaw`
           SELECT "id" FROM "SupplierInvoice"
           WHERE "id" = ${supplierInvoice.id} AND "societyId" = ${societyId}
           FOR UPDATE`;
-        const invoice = await tx.supplierInvoice.findFirst({
-          where: { id: supplierInvoice.id, societyId },
-          select: {
-            amountHT: true,
-            amountVAT: true,
-            amountTTC: true,
-            journalEntryId: true,
-            accountingAccountId: true,
+      }
+      if (acquisitionJournalEntryId) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`fixed-asset-acquisition:${acquisitionJournalEntryId}`}))`;
+      }
+      if (supplierInvoice || acquisitionJournalEntryId) {
+        const linkedAssets = (await tx.fixedAsset.findMany({
+          where: {
+            societyId,
+            OR: [
+              ...(supplierInvoice ? [{ supplierInvoiceId: supplierInvoice.id }] : []),
+              ...(acquisitionJournalEntryId ? [{ acquisitionJournalEntryId }] : []),
+            ],
           },
-        });
-        const society = await tx.society.findUnique({ where: { id: societyId }, select: { vatRegime: true } });
-        const linkedAssets = await tx.fixedAsset.findMany({
-          where: { societyId, supplierInvoiceId: supplierInvoice.id },
           select: { depreciableBase: true },
-        });
-        if (!invoice) throw new SupplierInvoiceAllocationError("Facture fournisseur introuvable");
-        let purchaseDebit: number | null = null;
-        if (invoice.journalEntryId && invoice.accountingAccountId) {
-          const purchaseLines = (await tx.journalEntryLine.findMany({
-            where: { journalEntryId: invoice.journalEntryId, accountId: invoice.accountingAccountId },
-            select: { debit: true, credit: true },
-          })) ?? [];
-          if (purchaseLines.length > 0) {
-            purchaseDebit = purchaseLines.reduce((sum, line) => sum + line.debit - line.credit, 0);
+        })) ?? [];
+
+        let immobilizedCents: number | null;
+        if (supplierInvoice) {
+          const invoice = await tx.supplierInvoice.findFirst({
+            where: { id: supplierInvoice.id, societyId },
+            select: {
+              amountHT: true,
+              amountVAT: true,
+              amountTTC: true,
+              journalEntryId: true,
+              accountingAccountId: true,
+            },
+          });
+          if (!invoice) throw new SupplierInvoiceAllocationError("Facture fournisseur introuvable");
+          const society = await tx.society.findUnique({ where: { id: societyId }, select: { vatRegime: true } });
+          let purchaseDebit: number | null = null;
+          if (invoice.journalEntryId && invoice.accountingAccountId) {
+            const purchaseLines = (await tx.journalEntryLine.findMany({
+              where: { journalEntryId: invoice.journalEntryId, accountId: invoice.accountingAccountId },
+              select: { debit: true, credit: true },
+            })) ?? [];
+            if (purchaseLines.length > 0) {
+              purchaseDebit = purchaseLines.reduce((sum, line) => sum + line.debit - line.credit, 0);
+            }
           }
-        }
-        const allocated = linkedAssets ?? [];
-        const allocationError = supplierInvoiceAllocationError({
-          immobilizedCents: supplierInvoiceImmobilizedCents({
+          immobilizedCents = supplierInvoiceImmobilizedCents({
             purchaseDebit,
             amountHT: invoice.amountHT,
             amountVAT: invoice.amountVAT,
             amountTTC: invoice.amountTTC,
             vatFranchise: society?.vatRegime === "FRANCHISE",
-          }),
-          allocatedCents: allocated.reduce((sum, item) => sum + Math.round(item.depreciableBase * 100), 0),
-          allocatedCount: allocated.length,
+          });
+        } else {
+          // Écriture d'achat sans facture : montant immobilisé = débit net du
+          // compte d'immobilisation dans cette écriture ; inconnu = un seul plan.
+          const entryLines = (await tx.journalEntryLine.findMany({
+            where: { journalEntryId: acquisitionJournalEntryId!, accountId: data.assetAccountId },
+            select: { debit: true, credit: true },
+          })) ?? [];
+          const netCents = entryLines.reduce(
+            (sum, line) => sum + Math.round(line.debit * 100) - Math.round(line.credit * 100),
+            0
+          );
+          immobilizedCents = netCents > 0 ? netCents : null;
+        }
+
+        const allocationError = supplierInvoiceAllocationError({
+          immobilizedCents,
+          allocatedCents: linkedAssets.reduce((sum, item) => sum + Math.round(item.depreciableBase * 100), 0),
+          allocatedCount: linkedAssets.length,
           requestedCents,
+          source: supplierInvoice ? "facture" : "ecriture",
         });
         if (allocationError) throw new SupplierInvoiceAllocationError(allocationError);
       }
@@ -214,7 +259,7 @@ export async function createFixedAsset(
           category: data.category,
           buildingId: data.buildingId,
           supplierInvoiceId: data.supplierInvoiceId ?? null,
-          acquisitionJournalEntryId: data.acquisitionJournalEntryId ?? supplierInvoice?.journalEntryId ?? null,
+          acquisitionJournalEntryId,
           assetAccountId: data.assetAccountId,
           depreciationAccountId: data.depreciationAccountId,
           expenseAccountId: data.expenseAccountId,
@@ -259,6 +304,11 @@ export async function createFixedAsset(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof SupplierInvoiceAllocationError) return { success: false, error: error.message };
+    // Clé étrangère rompue (relecture A364) : l'écriture d'achat (ou la
+    // facture) a été supprimée entre la lecture et la création.
+    if ((error as { code?: unknown } | null)?.code === "P2003") {
+      return { success: false, error: "L'écriture d'achat vient d'être supprimée : rechargez la page" };
+    }
     console.error("[createFixedAsset]", error);
     return { success: false, error: "Erreur lors de la création de l'immobilisation" };
   }
@@ -376,6 +426,11 @@ export async function postFixedAssetDepreciation(
         createdIds.push(entry.id);
       }
 
+      // Recompte SOUS le verrou de l'immobilisation (pris plus haut) : une
+      // suppression concurrente d'une autre dotation de l'actif
+      // (`releaseDepreciationLinesForEntries`) prend ce même verrou avant de
+      // repasser l'actif « ACTIVE » ; si elle a fini avant, ce comptage, nouvelle
+      // instruction, voit la dotation redevenue « PLANNED ».
       const remaining = await tx.fixedAssetDepreciationLine.count({
         where: { fixedAssetId: asset.id, ...DEPRECIATION_LINE_TO_POST_WHERE },
       });
