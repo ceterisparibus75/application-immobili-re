@@ -553,7 +553,22 @@ export async function validateSupplierInvoice(
           orderBy: { code: "asc" },
         }),
       ]);
-      const isFixedAsset = compteDebit?.type === "2";
+
+      // 1 bis. Compte de charge ou compte fournisseur 401 absent : validation
+      // refusée, jamais de facture validée sans écriture d'achat (rattrapage
+      // du 17/12/2026 : 13 factures validées sans écriture, faute de compte
+      // 401). La transaction annule le passage à VALIDATED.
+      if (!compteDebit) {
+        throw new SupplierInvoiceAccountingError(
+          "Compte de charge introuvable pour cette facture : choisissez un compte comptable existant (ou créez-le dans Comptabilité › Plan comptable) avant de valider."
+        );
+      }
+      if (!compte401) {
+        throw new SupplierInvoiceAccountingError(
+          "Compte fournisseur 401 introuvable : créez-le dans le plan comptable (Comptabilité › Plan comptable) avant de valider cette facture."
+        );
+      }
+      const isFixedAsset = compteDebit.type === "2";
 
       // 2. Créer la Charge uniquement pour une dépense de classe 6.
       let charge: { id: string } | null = null;
@@ -575,46 +590,42 @@ export async function validateSupplierInvoice(
         });
       }
 
-      // 3. Créer l'écriture comptable AC si les comptes existent
-      let journalEntryId: string | null = null;
-
-      if (compteDebit && compte401) {
-        // Compte de TVA déductible : exigé si la société est assujettie et la
-        // facture porte de la TVA ; sinon (franchise) TVA incluse dans la charge.
-        let compteTva: { id: string } | null = null;
-        if (amounts.vat > 0 && !vatFranchise) {
-          const tvaPrefix = isFixedAsset ? "44562" : "44566";
-          compteTva = await tx.accountingAccount.findFirst({
-            where: { societyId, code: { startsWith: tvaPrefix }, isActive: true },
-          });
-        }
-        // Lève SupplierInvoiceAccountingError (compte de TVA absent) ou
-        // JournalBalanceError : la transaction annule alors la validation.
-        const lines = buildSupplierInvoicePurchaseLines({
-          amounts,
-          chargeAccountId: compteDebit.id,
-          supplierAccountId: compte401.id,
-          vatAccountId: compteTva?.id ?? null,
-          isFixedAsset,
-          vatFranchise,
-          chargeLabel: invoice.description ?? invoice.supplierName!,
-          supplierLabel: invoice.supplierName!,
+      // 3. Écriture comptable AC.
+      // Compte de TVA déductible : exigé si la société est assujettie et la
+      // facture porte de la TVA ; sinon (franchise) TVA incluse dans la charge.
+      let compteTva: { id: string } | null = null;
+      if (amounts.vat > 0 && !vatFranchise) {
+        const tvaPrefix = isFixedAsset ? "44562" : "44566";
+        compteTva = await tx.accountingAccount.findFirst({
+          where: { societyId, code: { startsWith: tvaPrefix }, isActive: true },
         });
-
-        const entry = await tx.journalEntry.create({
-          data: {
-            societyId,
-            fiscalYearId: invoiceFiscalYearId,
-            journalType: "AC",
-            entryDate: invoiceEntryDate,
-            piece: invoice.invoiceNumber ?? undefined,
-            label: `Facture fournisseur - ${invoice.supplierName}`,
-            status: "BROUILLON",
-            lines: { create: lines },
-          },
-        });
-        journalEntryId = entry.id;
       }
+      // Lève SupplierInvoiceAccountingError (compte de TVA absent) ou
+      // JournalBalanceError : la transaction annule alors la validation.
+      const lines = buildSupplierInvoicePurchaseLines({
+        amounts,
+        chargeAccountId: compteDebit.id,
+        supplierAccountId: compte401.id,
+        vatAccountId: compteTva?.id ?? null,
+        isFixedAsset,
+        vatFranchise,
+        chargeLabel: invoice.description ?? invoice.supplierName!,
+        supplierLabel: invoice.supplierName!,
+      });
+
+      const entry = await tx.journalEntry.create({
+        data: {
+          societyId,
+          fiscalYearId: invoiceFiscalYearId,
+          journalType: "AC",
+          entryDate: invoiceEntryDate,
+          piece: invoice.invoiceNumber ?? undefined,
+          label: `Facture fournisseur - ${invoice.supplierName}`,
+          status: "BROUILLON",
+          lines: { create: lines },
+        },
+      });
+      const journalEntryId = entry.id;
 
       // 4. Rattacher la charge et l'écriture (le statut est déjà posé en 0.)
       await tx.supplierInvoice.update({

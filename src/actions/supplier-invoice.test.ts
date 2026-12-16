@@ -1020,7 +1020,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     expect(result.data?.chargeId).toBe("chg-1");
   });
 
-  it("ne crée pas d'écriture si comptes comptables introuvables (B41 arm1)", async () => {
+  it("refuse la validation si les comptes comptables sont introuvables, au lieu d'une facture validée sans écriture (B41 arm1, rattrapage du 17/12/2026)", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice({
       status: "PENDING_REVIEW",
@@ -1041,8 +1041,8 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
       return fn(tx);
     });
     const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
-    expect(result.success).toBe(true);
-    expect(result.data?.journalEntryId).toBeNull();
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Compte de charge introuvable/);
   });
 
   it("A41 — refuse la validation si le compte 44566 est introuvable (jamais débit 1 000 / crédit 1 200)", async () => {

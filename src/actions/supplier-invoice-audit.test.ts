@@ -132,6 +132,39 @@ describe("A41 — écriture d'achat équilibrée", () => {
   });
 });
 
+describe("Rattrapage du 17/12/2026 — jamais de facture validée sans écriture d'achat", () => {
+  it("compte fournisseur 401 absent : validation refusée, ni charge ni écriture, statut annulé avec la transaction", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(invoice120({ categoryId: "cat-1" }) as never);
+    prismaMock.society.findUnique.mockResolvedValue({ vatRegime: "FRANCHISE" } as never);
+    const tx = makeTx();
+    tx.accountingAccount.findFirst = vi.fn().mockResolvedValue(null);
+
+    const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Compte fournisseur 401 introuvable/);
+    expect(tx.charge.create).not.toHaveBeenCalled();
+    expect(tx.journalEntry.create).not.toHaveBeenCalled();
+    expect(tx.supplierInvoice.update).not.toHaveBeenCalled();
+  });
+
+  it("compte de charge introuvable (catégorie sans compte) : validation refusée", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(
+      invoice120({ accountingAccountId: null, categoryId: "cat-1", category: { name: "Divers", nature: "NON_RECUPERABLE" } }) as never
+    );
+    const tx = makeTx();
+    tx.accountingAccount.findFirst = vi.fn().mockResolvedValue(null);
+
+    const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Compte de charge introuvable/);
+    expect(tx.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("A42 — validation concurrente", () => {
   it("passe le statut par mise à jour conditionnelle avant la charge et l'écriture", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
