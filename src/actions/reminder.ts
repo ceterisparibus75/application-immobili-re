@@ -113,12 +113,12 @@ export async function sendManualReminder(
     });
 
     // Générer / réutiliser un lien de paiement Stripe si la société est
-    // connectée. Une facture déjà payée en ligne n'a plus de lien affiché.
+    // connectée et qu'il reste un montant dû (A300 : un paiement en ligne
+    // antérieur ne bloque plus le lien quand un rejet a rouvert la facture).
     let paymentUrl: string | null = null;
     const canOfferOnlinePayment =
       invoice.lease.society?.stripeConnectId &&
       invoice.lease.society?.stripeConnectStatus === "active" &&
-      !invoice.stripePaymentPaidAt &&
       remaining > 0;
     if (canOfferOnlinePayment) {
       try {

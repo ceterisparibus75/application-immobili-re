@@ -78,23 +78,79 @@ export async function retrieveConnectAccount(stripeAccountId: string): Promise<S
   return getStripe().accounts.retrieve(stripeAccountId);
 }
 
-/** Contrôle le montant sur le compte connecté avant de rediffuser un lien. */
+/**
+ * Contrôle la session mémorisée sur le compte connecté avant de rediffuser un lien.
+ * Rend l'URL d'une session ouverte au bon montant, sinon `null` (session expirée,
+ * expirée ici faute du bon montant, ou payée ET déjà enregistrée par le webhook :
+ * un nouveau lien peut être créé pour le reste dû réel — A300, 16/12/2026).
+ * Une session payée que le webhook n'a pas encore enregistrée bloque : le reste
+ * dû affiché ne tient pas encore compte de ce paiement.
+ */
 export async function reuseInvoiceCheckout(
   account: string, sessionId: string, invoiceId: string, amountCents: number,
+  options: { recorded: boolean } = { recorded: false },
 ): Promise<string | null> {
   const sessions = getStripe().checkout.sessions;
-  const options = { stripeAccount: account };
-  const session = await sessions.retrieve(sessionId, {}, options);
-  if (session.metadata?.mygestia_invoice_id !== invoiceId || session.status === "complete") {
+  const stripeOptions = { stripeAccount: account };
+  const session = await sessions.retrieve(sessionId, {}, stripeOptions);
+  if (session.metadata?.mygestia_invoice_id !== invoiceId) {
     throw new Error("Session de paiement à vérifier avant de générer un nouveau lien.");
+  }
+  if (session.status === "complete") {
+    if (options.recorded) return null;
+    throw new Error(
+      "Un paiement en ligne de cette facture est en cours d'enregistrement : réessayez dans quelques minutes."
+    );
   }
   if (session.status === "expired") return null;
   if (session.status !== "open") throw new Error("État de session inconnu.");
   if (amountCents > 0 && session.amount_total === amountCents && session.currency === "eur" && session.url) {
     return session.url;
   }
-  await sessions.expire(sessionId, {}, options);
+  await sessions.expire(sessionId, {}, stripeOptions);
   return null;
+}
+
+/**
+ * Expire la session mémorisée d'une facture qui ne doit plus être payée (facture
+ * annulée). Une session déjà payée ou expirée est laissée telle quelle.
+ */
+export async function expireInvoiceCheckout(account: string, sessionId: string): Promise<void> {
+  const sessions = getStripe().checkout.sessions;
+  const stripeOptions = { stripeAccount: account };
+  const session = await sessions.retrieve(sessionId, {}, stripeOptions);
+  if (session.status === "open") await sessions.expire(sessionId, {}, stripeOptions);
+}
+
+/** Montant minimal d'un paiement par carte en euros accepté par Stripe. */
+export const STRIPE_MIN_CHARGE_CENTS = 50;
+
+/**
+ * Message français pour une erreur Stripe (création ou contrôle d'un lien) : les
+ * messages bruts de Stripe, en anglais et techniques, ne sont jamais affichés.
+ * Une erreur de l'application (déjà rédigée en français) est rendue telle quelle.
+ */
+export function stripeErrorMessage(error: unknown, fallback: string): string {
+  const stripeType = (error as { type?: unknown } | null)?.type;
+  if (typeof stripeType === "string" && stripeType.startsWith("Stripe")) {
+    const code = (error as { code?: unknown }).code;
+    switch (stripeType) {
+      case "StripeConnectionError":
+      case "StripeAPIError":
+        return "Stripe est momentanément indisponible : réessayez dans quelques minutes.";
+      case "StripeRateLimitError":
+        return "Trop de demandes envoyées à Stripe : réessayez dans une minute.";
+      case "StripeAuthenticationError":
+      case "StripePermissionError":
+        return "Le compte Stripe connecté n'autorise plus cette opération : reconnectez-le dans les paramètres de facturation.";
+      case "StripeInvalidRequestError":
+        if (code === "resource_missing") return "La session de paiement n'existe plus chez Stripe : générez un nouveau lien.";
+        return "Stripe a refusé la création du lien de paiement : vérifiez la configuration du compte Stripe connecté.";
+      default:
+        return fallback;
+    }
+  }
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 export async function createInvoiceCheckoutSession(params: {
