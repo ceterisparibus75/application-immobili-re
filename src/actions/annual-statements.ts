@@ -8,6 +8,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
+import { collectiveAccountClass } from "@/lib/accounting-collective";
 
 export type AnnualStatementLine = {
   accountId: string;
@@ -21,9 +22,11 @@ export type AnnualStatementLine = {
   depreciation?: number;
   /** Actif seulement : comptes correcteurs déduits sur cette ligne. */
   depreciationAccounts?: string[];
+  /** Compte auxiliaire : compte collectif qui lui donne sa classe (ex. 411000). */
+  collectiveAccountCode?: string;
 };
 
-/** Compte dont la classe n'a pu être déduite ni du code ni de la fiche (compte auxiliaire importé). */
+/** Compte auxiliaire sans compte collectif, ni classe déductible de sa fiche (repli A390). */
 export type AnnualStatementUnclassifiedAccount = {
   accountId: string;
   code: string;
@@ -52,7 +55,7 @@ export type AnnualStatements = {
     balanced: boolean;
     /** Actif − passif (0 si équilibré). */
     gap: number;
-    /** Comptes présentés au bilan selon le sens de leur solde faute de classe connue (A390). */
+    /** Comptes présentés au bilan selon le sens de leur solde faute de collectif ou de classe connue (A390). */
     unclassified: AnnualStatementUnclassifiedAccount[];
   };
   incomeStatement: {
@@ -82,6 +85,7 @@ type CentsLine = {
   gross?: number;
   depreciation?: number;
   depreciationAccounts?: string[];
+  collectiveAccountCode?: string;
 };
 
 function toLine(line: CentsLine): AnnualStatementLine {
@@ -93,18 +97,27 @@ function toLine(line: CentsLine): AnnualStatementLine {
     ...(line.gross !== undefined ? { gross: fromCents(line.gross) } : {}),
     ...(line.depreciation !== undefined ? { depreciation: fromCents(line.depreciation) } : {}),
     ...(line.depreciationAccounts?.length ? { depreciationAccounts: line.depreciationAccounts } : {}),
+    ...(line.collectiveAccountCode ? { collectiveAccountCode: line.collectiveAccountCode } : {}),
   };
 }
 
 /**
- * Classe comptable d'un compte : premier chiffre du code (PCG), à défaut la
- * classe saisie sur la fiche, à défaut la nature de la fiche (A390 : les comptes
- * alphanumériques créés par l'import du grand livre, type « AUX », étaient omis).
- * Rend null quand rien ne permet de rattacher le compte.
+ * Classe comptable d'un compte : premier chiffre du code (PCG) ; pour un compte
+ * auxiliaire (code non numérique, A390), classe de son compte collectif
+ * (décision du 16/12/2026), à défaut la classe saisie sur la fiche, à défaut sa
+ * nature. Rend null quand rien ne permet de le rattacher : repli selon le solde,
+ * avec avertissement.
  */
-function accountClass(account: { code: string; type: string; accountType?: string | null }): string | null {
+function accountClass(account: {
+  code: string;
+  type: string;
+  accountType?: string | null;
+  collectiveAccountCode?: string | null;
+}): string | null {
   const code = account.code.trim();
   if (/^[1-9]/.test(code)) return code[0];
+  const collectiveClass = collectiveAccountClass(account.collectiveAccountCode);
+  if (collectiveClass) return collectiveClass;
   if (/^[1-9]$/.test(account.type.trim())) return account.type.trim();
   switch (account.accountType) {
     case "CHARGE":
@@ -160,13 +173,23 @@ export async function getAnnualStatements(
       select: {
         debit: true,
         credit: true,
-        account: { select: { id: true, code: true, label: true, type: true, accountType: true } },
+        account: {
+          select: { id: true, code: true, label: true, type: true, accountType: true, collectiveAccountCode: true },
+        },
       },
     });
 
     const byAccount = new Map<
       string,
-      { accountId: string; code: string; label: string; type: string; accountType: string | null; balance: number }
+      {
+        accountId: string;
+        code: string;
+        label: string;
+        type: string;
+        accountType: string | null;
+        collectiveAccountCode: string | null;
+        balance: number;
+      }
     >();
     for (const line of lines) {
       const key = line.account.id;
@@ -176,6 +199,7 @@ export async function getAnnualStatements(
         label: line.account.label,
         type: line.account.type,
         accountType: line.account.accountType ?? null,
+        collectiveAccountCode: line.account.collectiveAccountCode ?? null,
         balance: 0,
       };
       current.balance += toCents(line.debit) - toCents(line.credit);
@@ -194,8 +218,17 @@ export async function getAnnualStatements(
       if (account.balance === 0) continue;
       const debitBalance = account.balance;
       const creditBalance = -account.balance;
-      const baseLine = { accountId: account.accountId, code: account.code, label: account.label };
       const classe = accountClass(account);
+      const collectiveCode =
+        !/^[1-9]/.test(account.code.trim()) && collectiveAccountClass(account.collectiveAccountCode)
+          ? account.collectiveAccountCode!.replace(/\s/g, "")
+          : undefined;
+      const baseLine = {
+        accountId: account.accountId,
+        code: account.code,
+        label: account.label,
+        ...(collectiveCode ? { collectiveAccountCode: collectiveCode } : {}),
+      };
 
       if (classe === "6") {
         charges.push({ ...baseLine, amount: debitBalance });
@@ -218,7 +251,13 @@ export async function getAnnualStatements(
         const side = debitBalance >= 0 ? "ACTIF" : "PASSIF";
         if (side === "ACTIF") assets.push({ ...baseLine, amount: debitBalance });
         else liabilities.push({ ...baseLine, amount: creditBalance });
-        unclassified.push({ ...baseLine, balance: fromCents(account.balance), side });
+        unclassified.push({
+          accountId: account.accountId,
+          code: account.code,
+          label: account.label,
+          balance: fromCents(account.balance),
+          side,
+        });
       }
     }
 

@@ -67,17 +67,23 @@ describe("getAnnualStatements — audit A389 à A392", () => {
     startDate: new Date("2026-01-01"),
     endDate: new Date("2026-12-31"),
   };
-  const account = (code: string, type = /^\d/.test(code) ? code[0] : "AUX", accountType: string | null = null) => ({
+  const account = (
+    code: string,
+    type = /^\d/.test(code) ? code[0] : "AUX",
+    accountType: string | null = null,
+    collectiveAccountCode: string | null = null
+  ) => ({
     id: code,
     code,
     label: `Compte ${code}`,
     type,
     accountType,
+    collectiveAccountCode,
   });
-  const line = (code: string, balance: number, type?: string, accountType?: string | null) => ({
+  const line = (code: string, balance: number, type?: string, accountType?: string | null, collective?: string | null) => ({
     debit: Math.max(balance, 0),
     credit: Math.max(-balance, 0),
-    account: account(code, type, accountType),
+    account: account(code, type, accountType, collective ?? null),
   });
 
   async function run(lines: ReturnType<typeof line>[]) {
@@ -145,6 +151,32 @@ describe("getAnnualStatements — audit A389 à A392", () => {
       expect.objectContaining({ code: "FOUR01", amount: 850 }),
       expect.objectContaining({ code: "120000", amount: 0 }),
     ]);
+  });
+
+  it("A390 (décision du 16/12/2026) : un auxiliaire prend la classe de son collectif, sans avertissement", async () => {
+    // LOC001 importé avec la classe devinée « 6 » : le collectif 411000 l'emporte.
+    const data = await run([
+      line("LOC001", 850, "6", null, "411000"),
+      line("FOU-EDF", -300, "AUX", null, "401000"),
+      line("706100", -550),
+    ]);
+
+    expect(data.balanceSheet.unclassified).toEqual([]);
+    expect(data.incomeStatement.charges).toEqual([]);
+    expect(data.balanceSheet.assets).toEqual([
+      expect.objectContaining({ code: "LOC001", amount: 850, collectiveAccountCode: "411000" }),
+    ]);
+    expect(data.balanceSheet.liabilities).toEqual([
+      expect.objectContaining({ code: "FOU-EDF", amount: 300, collectiveAccountCode: "401000" }),
+      expect.objectContaining({ code: "120000", amount: 550 }),
+    ]);
+    expect(data.balanceSheet.balanced).toBe(true);
+  });
+
+  it("A390 : collectif invalide ignoré, repli selon le solde avec avertissement", async () => {
+    const data = await run([line("LOC001", 850, "AUX", null, "706100"), line("706100", -850)]);
+
+    expect(data.balanceSheet.unclassified).toEqual([expect.objectContaining({ code: "LOC001", side: "ACTIF" })]);
   });
 
   it("A390 : total de la balance = total du bilan, résultat compris", async () => {

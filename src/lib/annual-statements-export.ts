@@ -70,7 +70,7 @@ export function annualStatementsToCsv(statements: AnnualStatements): string {
     rows.push([
       "Avertissement",
       account.code,
-      `${account.label} : compte non rattaché à une classe du plan comptable, présenté ${account.side === "ACTIF" ? "à l’actif" : "au passif"} selon son solde`,
+      `${account.label} : compte auxiliaire sans compte collectif, présenté ${account.side === "ACTIF" ? "à l’actif" : "au passif"} selon son solde`,
       formatCsvAmount(account.balance),
     ]);
   }
