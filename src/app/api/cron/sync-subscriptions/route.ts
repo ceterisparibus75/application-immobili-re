@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 
 /**
  * Cron job : vérifie les abonnements en essai dont le trial a expiré
@@ -36,6 +37,8 @@ export async function GET(req: NextRequest) {
     //    on les laisse car Stripe gère la transition via webhook.
     //    Mais si le webhook a raté, on corrige ici.
     let stripeUpdated = 0;
+    let stripeChecked = 0;
+    let stripeFailed = 0;
     if (env.STRIPE_SECRET_KEY) {
       const { getStripe } = await import("@/lib/stripe");
       const stripe = getStripe();
@@ -63,6 +66,7 @@ export async function GET(req: NextRequest) {
             paused: "CANCELED",
           };
           const newStatus = statusMap[stripeSub.status] ?? "INCOMPLETE";
+          stripeChecked++;
           if (newStatus !== "TRIALING") {
             await prisma.subscription.update({
               where: { id: sub.id },
@@ -71,16 +75,18 @@ export async function GET(req: NextRequest) {
             stripeUpdated++;
           }
         } catch (err) {
+          stripeFailed++;
           console.error(`[sync-subscriptions] Error syncing ${sub.stripeSubscriptionId}:`, err);
         }
       }
     }
 
-    return NextResponse.json({
-      success: true,
-      expiredTrials: expiredTrials.count,
-      stripeUpdated,
-    });
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    // L'expiration des essais (requête unique) compte comme une opération réussie.
+    return cronJsonResponse(
+      { expiredTrials: expiredTrials.count, stripeUpdated, stripeFailed },
+      { succeeded: 1 + stripeChecked, failed: stripeFailed }
+    );
   } catch (error) {
     console.error("[cron/sync-subscriptions]", error);
     return NextResponse.json(

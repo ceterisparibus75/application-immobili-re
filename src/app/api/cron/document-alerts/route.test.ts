@@ -82,7 +82,8 @@ describe("GET /api/cron/document-alerts", () => {
     );
     const body = await response.json();
 
-    expect(body).toEqual({ sent: 1, failed: 1, documentsFound: 1 });
+    expect(body).toEqual({ sent: 1, failed: 1, documentsFound: 1, success: false, outcome: "partial" });
+    expect(response.status).toBe(207);
     expect(reportError).toHaveBeenCalledWith(
       "cron/document-alerts.send-failed",
       expect.any(Error),

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { sendInsuranceReminderEmail, sendInsuranceExpiryEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { deliverEmail } from "@/lib/email-delivery";
 
 export async function GET(req: NextRequest) {
@@ -123,7 +124,8 @@ export async function GET(req: NextRequest) {
       sent++;
     }
 
-    return NextResponse.json({ success: true, sent, failed });
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    return cronJsonResponse({ sent, failed }, { succeeded: sent, failed });
   } catch (error) {
     console.error("[cron/insurance-reminder]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { isEInvoicingConfigured } from "@/lib/pa-client";
 import { syncReceivedInvoicesForSociety } from "@/lib/einvoicing-sync";
 import { reportCollectedInvoices } from "@/lib/einvoicing-payment-report";
@@ -66,9 +67,11 @@ export async function GET(request: Request) {
 
   // E-reporting des paiements : statut « Encaissée » des factures émises soldées.
   let payments = { reported: 0, refused: 0, failed: 0 };
+  let paymentsCrashed = false;
   try {
     payments = await reportCollectedInvoices();
   } catch (err) {
+    paymentsCrashed = true;
     console.error("[sync-einvoices] Statuts « Encaissée » :", err);
   }
 
@@ -85,5 +88,13 @@ export async function GET(request: Request) {
     });
   }
 
-  return NextResponse.json({ societies: societies.length, created: totalCreated, updated: totalUpdated, errors: errors.length, payments, summary });
+  // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+  // Une société en erreur ou un statut « Encaissée » en échec = une opération en échec.
+  return cronJsonResponse(
+    { societies: societies.length, created: totalCreated, updated: totalUpdated, errors: errors.length, payments, summary },
+    {
+      succeeded: summary.length - errors.length + payments.reported,
+      failed: errors.length + payments.failed + (paymentsCrashed ? 1 : 0),
+    }
+  );
 }

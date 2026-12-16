@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { sendMail } from "@/lib/email";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { deliverEmail } from "@/lib/email-delivery";
 
 export const maxDuration = 60;
@@ -99,5 +100,6 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ sent, failed, documentsFound: docs.length });
+  // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+  return cronJsonResponse({ sent, failed, documentsFound: docs.length }, { succeeded: sent, failed });
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { syncInseeIndexSeries } from "@/lib/insee-sync";
 
 /**
@@ -36,12 +37,19 @@ export async function GET(req: NextRequest) {
     console.error("[cron/sync-indices] anomalies INSEE non appliquées :", JSON.stringify(Object.values(sync.results).flatMap((r) => r.anomalies)));
   }
 
-  return NextResponse.json({
-    success: sync.errors.length === 0,
-    full,
-    anomalyCount: sync.anomalyCount,
-    anomalies: Object.values(sync.results).flatMap((r) => r.anomalies),
-    errors: sync.errors,
-    results,
-  });
+  // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts) ; un
+  // indice synchronisé sans erreur = une opération réussie.
+  return cronJsonResponse(
+    {
+      full,
+      anomalyCount: sync.anomalyCount,
+      anomalies: Object.values(sync.results).flatMap((r) => r.anomalies),
+      errors: sync.errors,
+      results,
+    },
+    {
+      succeeded: Object.values(sync.results).filter((r) => !r.error).length,
+      failed: sync.errors.length,
+    }
+  );
 }

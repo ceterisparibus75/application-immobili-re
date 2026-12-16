@@ -4,6 +4,7 @@ import { generateConsolidatedReport, computeNextRunAt, computeReportYear, getRep
 import { sendConsolidatedReportEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { deliverEmail } from "@/lib/email-delivery";
 import { reportError } from "@/lib/non-blocking-log";
 
@@ -101,14 +102,17 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({
-      success: true,
-      total: dueSchedules.length,
-      sent,
-      errors,
-      emailsSent,
-      emailsFailed,
-    });
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    return cronJsonResponse(
+      {
+        total: dueSchedules.length,
+        sent,
+        errors,
+        emailsSent,
+        emailsFailed,
+      },
+      { succeeded: sent, failed: errors }
+    );
   } catch (error) {
     console.error("[send-reports] Erreur globale:", error);
     return NextResponse.json(

@@ -9,6 +9,7 @@ import {
 import { getPowensConnectionsStatus, getPowensUserAccounts } from "@/lib/powens";
 import { assessPowensConnections } from "@/lib/powens-connection-state";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 
 // Vercel Pro : 300s de budget côté runtime. Permet d'absorber la pagination
 // Powens (pagination complète, A245) × plusieurs sociétés.
@@ -242,11 +243,15 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json({
-    success: true,
-    accountsSynced,
-    transactionsImported: totalImported,
-    connectionsExpiredByState,
-    errors: errors.length > 0 ? errors : undefined,
-  });
+  // A248 : toutes les opérations en échec → HTTP 500 ; une partie → HTTP 207
+  // (`outcome: "partial"`), lu par daily-maintenance (`readCronOutcome`).
+  return cronJsonResponse(
+    {
+      accountsSynced,
+      transactionsImported: totalImported,
+      connectionsExpiredByState,
+      errors: errors.length > 0 ? errors : undefined,
+    },
+    { succeeded: accountsSynced, failed: errors.length }
+  );
 }

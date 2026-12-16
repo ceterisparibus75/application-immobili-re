@@ -44,7 +44,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, sent: 0, failed: 0 });
+    expect(body).toEqual({ success: true, outcome: "success", sent: 0, failed: 0 });
     expect(sendInsuranceReminderEmail).not.toHaveBeenCalled();
   });
 
@@ -68,7 +68,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, sent: 1, failed: 0 });
+    expect(body).toEqual({ success: true, outcome: "success", sent: 1, failed: 0 });
     expect(sendInsuranceReminderEmail).toHaveBeenCalledWith({
       to: "tenant@test.com",
       tenantName: "Marie Dupont",
@@ -137,7 +137,7 @@ describe("GET /api/cron/insurance-reminder", () => {
     );
     const body = await response.json();
 
-    expect(body).toEqual({ success: true, sent: 0, failed: 2 });
+    expect(body).toEqual({ success: false, outcome: "failure", sent: 0, failed: 2 });
     expect(sendInsuranceReminderEmail).toHaveBeenCalledOnce();
     expect(sendInsuranceExpiryEmail).toHaveBeenCalledOnce();
     expect(prismaMock.tenant.update).not.toHaveBeenCalled();

@@ -9,7 +9,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import { aiRetryCandidatesQuery } from "@/lib/document-ai-retry";
+import { aiRetryCandidatesQuery, aiTransportFailureUpdate } from "@/lib/document-ai-retry";
+import { cronJsonResponse } from "@/lib/cron-result";
 
 export const maxDuration = 300; // 5 minutes max
 
@@ -44,6 +45,8 @@ export async function GET(req: NextRequest) {
     let failed = 0;
 
     for (const doc of failedDocs) {
+      const attemptStartedAt = new Date();
+      let reachedRoute = false;
       try {
         const res = await fetch(`${appUrl}/api/documents/${doc.id}/analyze`, {
           method: "POST",
@@ -53,6 +56,7 @@ export async function GET(req: NextRequest) {
         });
 
         if (res.ok) {
+          reachedRoute = true;
           retried++;
         } else {
           failed++;
@@ -63,16 +67,23 @@ export async function GET(req: NextRequest) {
         console.error(`[cron/ai-retry] Doc ${doc.id} exception:`, err);
       }
 
+      // A249 : si la route n'a enregistré aucune issue (transport, plateforme),
+      // l'essai est compté ici pour que la file avance ; sans effet si la route
+      // a daté un échec, un quota atteint (A66) ou un succès.
+      if (!reachedRoute) {
+        try {
+          await prisma.document.updateMany(aiTransportFailureUpdate(doc.id, attemptStartedAt));
+        } catch (err) {
+          console.error(`[cron/ai-retry] Doc ${doc.id} essai non compté:`, err);
+        }
+      }
+
       // Petite pause pour ne pas surcharger l'API IA
       await new Promise((r) => setTimeout(r, 1000));
     }
 
-    return NextResponse.json({
-      success: true,
-      total: failedDocs.length,
-      retried,
-      failed,
-    });
+    // A248 : tout en échec → HTTP 500, échec partiel → HTTP 207.
+    return cronJsonResponse({ total: failedDocs.length, retried, failed }, { succeeded: retried, failed });
   } catch (error) {
     console.error("[cron/ai-retry]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

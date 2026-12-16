@@ -95,7 +95,7 @@ describe("GET /api/cron/send-reports", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, total: 1, sent: 1, errors: 0, emailsSent: 1, emailsFailed: 0 });
+    expect(body).toEqual({ success: true, outcome: "success", total: 1, sent: 1, errors: 0, emailsSent: 1, emailsFailed: 0 });
     expect(computeReportYear).toHaveBeenCalledWith("MONTHLY", new Date("2026-04-26T08:00:00.000Z"));
     expect(generateConsolidatedReport).toHaveBeenCalledWith("soc-1", ["suivi-mensuel"], 2026);
     expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(
@@ -130,7 +130,7 @@ describe("GET /api/cron/send-reports", () => {
       }) as never
     );
     const body = await response.json();
-    expect(body).toEqual({ success: true, total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 0 });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 0 });
     expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
     expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-failed", expect.any(Error), expect.any(Object));
   });
@@ -157,7 +157,7 @@ describe("GET /api/cron/send-reports", () => {
 
     const body = await run();
 
-    expect(body).toEqual({ success: true, total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 2 });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 2 });
     expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
     expect(reportError).toHaveBeenCalledTimes(2);
   });
