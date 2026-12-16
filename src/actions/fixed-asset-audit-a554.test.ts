@@ -17,6 +17,8 @@ import { createFixedAsset, postFixedAssetDepreciation } from "./fixed-asset";
 import { FixedAssetForm } from "@/app/(app)/comptabilite/immobilisations/_components/fixed-asset-form";
 import { buildLinearDepreciationSchedule } from "@/lib/fixed-assets";
 import { buildFixedAssetDisposalPlan, FixedAssetDisposalError } from "@/lib/fixed-asset-disposal";
+import { isDepreciationGenerationRefused } from "@/lib/fixed-asset-depreciation";
+import { buildFiscalYearCloseChecklist } from "./accounting-shared";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const ASSET_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -120,6 +122,52 @@ describe("A554 — aucune dotation avant l'acquisition", () => {
     fireEvent.change(document.getElementById("acquisitionDate")!, { target: { value: "2027-01-01" } });
     fireEvent.change(document.getElementById("serviceStartDate")!, { target: { value: "2026-01-01" } });
     expect(screen.getByText(/ne peut pas précéder la date d'acquisition/)).toBeTruthy();
+  });
+});
+
+describe("relecture R13 — plan déjà enregistré à chronologie inversée", () => {
+  const fy2026 = { id: "fy26", year: 2026, isClosed: false, startDate: new Date("2026-01-01"), endDate: new Date("2026-12-31") };
+
+  it("clôture : ses dotations (prévue et « comptabilisée » sans écriture) ne bloquent plus, avertissement « à régulariser » qui explique quoi faire", async () => {
+    prismaMock.fiscalYear.findFirst.mockResolvedValue(fy2026 as never);
+    prismaMock.journalEntry.count.mockResolvedValue(0);
+    prismaMock.journalEntryLine.count.mockResolvedValue(0);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([]);
+    prismaMock.fixedAssetDepreciationLine.findMany.mockResolvedValue([]);
+    prismaMock.fixedAsset.count.mockResolvedValue(0);
+    prismaMock.fixedAsset.findMany.mockResolvedValue([
+      { id: ASSET_ID, name: "Rénovation toiture", acquisitionDate: input.acquisitionDate, serviceStartDate: input.serviceStartDate },
+    ] as never);
+    // Une dotation 2026 prévue et une dotation 2026 « POSTED » sans écriture
+    // (A118), toutes deux sur le plan inversé.
+    prismaMock.fixedAssetDepreciationLine.count.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
+      const assetWhere = (where.fixedAsset ?? {}) as { id?: { in?: string[]; notIn?: string[] }; status?: { in?: string[] } };
+      if (assetWhere.status?.in) return 0; // actifs sortis
+      if (assetWhere.id?.notIn?.includes(ASSET_ID)) return 0;
+      if (assetWhere.id?.in) return assetWhere.id.in.includes(ASSET_ID) ? 2 : 0;
+      if (where.status === "PLANNED") return 1;
+      if (where.status === "POSTED" && where.journalEntryId === null) return 1;
+      return 0;
+    }) as never);
+
+    const checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, fy2026.id, prismaMock as never);
+    const check = checklist?.checks.find((c) => c.key === "depreciation");
+
+    expect(check?.status).toBe("WARNING");
+    expect(checklist?.canClose).toBe(true);
+    expect(checklist?.unpostedDepreciations).toBe(0);
+    expect(check?.detail).toContain("2 dotation(s) non générée(s) pour Rénovation toiture");
+    expect(check?.detail).toContain("précède la date d'acquisition");
+    expect(check?.detail).toContain("à régulariser avec l'expert-comptable");
+    expect(check?.detail).not.toContain("à poster via Immobilisations");
+    expect(check?.detail).not.toContain("régénérez-les");
+  });
+
+  it("bouton de génération masqué quand la génération sera refusée (chronologie inversée ou actif sorti)", () => {
+    const dates = { acquisitionDate: input.acquisitionDate, serviceStartDate: input.serviceStartDate };
+    expect(isDepreciationGenerationRefused({ status: "ACTIVE", ...dates })).toBe(true);
+    expect(isDepreciationGenerationRefused({ status: "DISPOSED", acquisitionDate: dates.acquisitionDate, serviceStartDate: dates.acquisitionDate })).toBe(true);
+    expect(isDepreciationGenerationRefused({ status: "ACTIVE", acquisitionDate: dates.acquisitionDate, serviceStartDate: dates.acquisitionDate })).toBe(false);
   });
 });
 

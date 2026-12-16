@@ -99,8 +99,15 @@ ORDER BY a."societyId", a."name";
 
 -- 5) A554 — Mise en service antérieure à l'acquisition (jour civil UTC, comme
 --    l'application). Ces plans ne génèrent plus ni dotation ni sortie ; les
---    dotations déjà comptabilisées avant l'acquisition sont listées pour être
---    régularisées avec l'expert-comptable. Lecture seule, aucune reprise.
+--    dotations déjà comptabilisées dont la période commence avant le mois
+--    d'acquisition sont listées pour être régularisées avec l'expert-comptable.
+--    « Aucune dotation avant l'acquisition » s'entend au mois près (le mois de
+--    mise en service est amorti en entier) : la part antérieure d'une dotation
+--    = son montant × mois de sa période antérieurs au mois d'acquisition ÷ mois
+--    de sa période. Une année à cheval sur l'acquisition est donc comptée pour
+--    sa seule part antérieure (relecture R13 : le filtre sur la fin de période
+--    l'oubliait). Estimation au mois : écart possible de quelques centimes
+--    avec les arrondis du plan. Lecture seule, aucune reprise.
 SELECT
   a."societyId",
   a."id"                       AS fixed_asset_id,
@@ -108,10 +115,25 @@ SELECT
   a."acquisitionDate"::date    AS acquisition,
   a."serviceStartDate"::date   AS mise_en_service,
   a."status",
-  COUNT(l."id") FILTER (WHERE l."status" = 'POSTED' AND l."periodEnd"::date < a."acquisitionDate"::date) AS dotations_comptabilisees_avant_acquisition,
-  COALESCE(SUM(l."amount") FILTER (WHERE l."status" = 'POSTED' AND l."periodEnd"::date < a."acquisitionDate"::date), 0) AS montant_avant_acquisition
+  COUNT(l."id")                AS dotations_comptabilisees_avant_acquisition,
+  COALESCE(SUM(l."amount"), 0) AS montant_total_de_ces_dotations,
+  COALESCE(ROUND(SUM(l."amount" * l.mois_avant / l.mois_periode)::numeric, 2), 0) AS montant_avant_acquisition
 FROM "FixedAsset" a
-LEFT JOIN "FixedAssetDepreciationLine" l ON l."fixedAssetId" = a."id"
+LEFT JOIN LATERAL (
+  SELECT
+    d."id",
+    d."amount",
+    (EXTRACT(YEAR FROM d."periodEnd") * 12 + EXTRACT(MONTH FROM d."periodEnd"))
+      - (EXTRACT(YEAR FROM d."periodStart") * 12 + EXTRACT(MONTH FROM d."periodStart")) + 1 AS mois_periode,
+    LEAST(
+      EXTRACT(YEAR FROM a."acquisitionDate") * 12 + EXTRACT(MONTH FROM a."acquisitionDate"),
+      EXTRACT(YEAR FROM d."periodEnd") * 12 + EXTRACT(MONTH FROM d."periodEnd") + 1
+    ) - (EXTRACT(YEAR FROM d."periodStart") * 12 + EXTRACT(MONTH FROM d."periodStart")) AS mois_avant
+  FROM "FixedAssetDepreciationLine" d
+  WHERE d."fixedAssetId" = a."id"
+    AND d."status" = 'POSTED'
+    AND d."periodStart"::date < date_trunc('month', a."acquisitionDate")::date
+) l ON TRUE
 WHERE a."serviceStartDate"::date < a."acquisitionDate"::date
 GROUP BY a."societyId", a."id", a."name", a."acquisitionDate", a."serviceStartDate", a."status"
 ORDER BY a."societyId", a."name";

@@ -13,6 +13,7 @@
 
 import { Prisma } from "@/generated/prisma/client";
 import { computeSupplierInvoiceAmounts } from "@/lib/supplier-invoice-accounting";
+import { isServiceStartBeforeAcquisition } from "@/lib/fixed-assets";
 
 type DepreciationClient = Pick<Prisma.TransactionClient, "fixedAssetDepreciationLine" | "fixedAsset"> &
   Partial<Pick<Prisma.TransactionClient, "$queryRaw">>;
@@ -171,6 +172,21 @@ export const FIXED_ASSET_EXITED_STATUSES = ["DISPOSED", "ARCHIVED"] as const;
 
 export function isFixedAssetExited(status: string | null | undefined): boolean {
   return (FIXED_ASSET_EXITED_STATUSES as readonly string[]).includes(status ?? "");
+}
+
+/**
+ * Génération des dotations refusée par `postFixedAssetDepreciation` (relecture
+ * R13 de l'audit A554) : immobilisation sortie du patrimoine (A366), ou plan
+ * enregistré avec une mise en service antérieure à l'acquisition. Le registre
+ * et la fiche n'affichent alors pas le bouton de génération : ils annoncent la
+ * régularisation à faire.
+ */
+export function isDepreciationGenerationRefused(asset: {
+  status: string | null | undefined;
+  acquisitionDate: Date;
+  serviceStartDate: Date;
+}): boolean {
+  return isFixedAssetExited(asset.status) || isServiceStartBeforeAcquisition(asset);
 }
 
 /**

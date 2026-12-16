@@ -228,6 +228,20 @@ describe("relecture A363 — aucune dotation avant le jour de mise en service", 
     expect(plan.complementCents).toBe(0);
     expect(plan.accumulatedCents).toBe(0);
     expect(plan.disposalLine).toMatchObject({ amount: 0, skip: true });
+    // Relecture R13 : la ligne sautée garde sa fin de période d'origine (la
+    // fiche affichait « 20/03/2026 – 10/03/2026 »).
+    expect(plan.disposalLine?.periodEnd).toBeNull();
+  });
+
+  it("une dotation ramenée au prorata (non sautée) finit toujours le jour de sortie", () => {
+    const plan = buildFixedAssetDisposalPlan({
+      asset,
+      lines: [{ id: "l2026", fiscalYear: 2026, amount: 1000, status: "PLANNED", journalEntryId: null }],
+      disposalDate: utc("2026-05-10"),
+      salePrice: null,
+    });
+    expect(plan.disposalLine?.skip).toBe(false);
+    expect(plan.disposalLine?.periodEnd?.toISOString()).toBe("2026-05-10T23:59:59.999Z");
   });
 
   it("dotation de l'année validée au-delà du prorata : message sans « supprimez son brouillon »", () => {

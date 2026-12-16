@@ -4,8 +4,8 @@ import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
-import { isFixedAssetExited } from "@/lib/fixed-asset-depreciation";
+import { isServiceStartBeforeAcquisition, REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
+import { isDepreciationGenerationRefused, isFixedAssetExited } from "@/lib/fixed-asset-depreciation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,9 +49,10 @@ export default async function FixedAssetsPage() {
     0
   );
   // Une immobilisation sortie (cédée, mise au rebut, archivée) n'a plus de
-  // dotation à générer (A366).
+  // dotation à générer (A366), ni un plan dont la mise en service précède
+  // l'acquisition (relecture R13 de l'audit A554 : génération refusée).
   const nextPlannedCount = assets.reduce(
-    (sum, asset) => isFixedAssetExited(asset.status)
+    (sum, asset) => isDepreciationGenerationRefused(asset)
       ? sum
       : sum + asset.depreciationLines.filter((line) => line.status === "PLANNED").length,
     0
@@ -125,7 +126,9 @@ export default async function FixedAssetsPage() {
                   </TableRow>
                 ) : assets.map((asset) => {
                   const exited = isFixedAssetExited(asset.status);
-                  const nextLine = exited
+                  const invertedPlan = !exited && isServiceStartBeforeAcquisition(asset);
+                  // Pas de bouton de génération quand elle sera refusée.
+                  const nextLine = isDepreciationGenerationRefused(asset)
                     ? undefined
                     : asset.depreciationLines.find((line) => line.status === "PLANNED");
                   const preset = REAL_ESTATE_FIXED_ASSET_PRESETS[asset.category];
@@ -166,7 +169,9 @@ export default async function FixedAssetsPage() {
                           </div>
                         ) : (
                           <span className="text-sm text-muted-foreground">
-                            {exited
+                            {invertedPlan
+                              ? "À régulariser : mise en service antérieure à l'acquisition (voir la fiche)"
+                              : exited
                               ? asset.disposalDate
                                 ? `Sortie le ${formatDate(asset.disposalDate)}`
                                 : "Sortie du patrimoine : plus de dotation"

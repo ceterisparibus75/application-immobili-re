@@ -338,8 +338,9 @@ export async function disposeFixedAsset(
             netBookValue: plan.disposalLine.netBookValue,
             // Audit A556 : la dotation ramenée au prorata finit le jour de la
             // sortie (date de son écriture), plus au 31/12 ; l'annulation
-            // rétablit la fin d'origine (`restoredLinesAfterDisposal`).
-            periodEnd: plan.disposalLine.periodEnd,
+            // rétablit la fin d'origine (`restoredLinesAfterDisposal`). Une
+            // dotation sautée garde sa fin d'origine (relecture R13).
+            ...(plan.disposalLine.periodEnd ? { periodEnd: plan.disposalLine.periodEnd } : {}),
             status: plan.disposalLine.skip ? "SKIPPED" : "POSTED",
             journalEntryId: depreciationEntryId,
           },
