@@ -10,6 +10,11 @@
 //   est journalisée.
 // - A108 : pagination par le vrai curseur (`starting_after_id` = identifiant
 //   de la dernière facture lue), relecture idempotente (`ppfInvoiceId` unique).
+//   Contre-audit du 19/12/2026 : au-delà de SYNC_MAX_PAGES pages, le curseur
+//   atteint est mémorisé par société (registre du journal d'audit, entité
+//   `SYNC_CURSOR_ENTITY`, sans changement de schéma) et le passage suivant
+//   reprend à cet endroit ; une fois la fin de liste atteinte, le curseur est
+//   effacé et le passage d'après repart du début (mise à jour des statuts).
 // - A109 : une facture reçue déjà « Encaissée » (fr:212) est créée au statut
 //   payé, comme le fait la synchronisation d'une facture existante.
 // - A110 : statuts par table exacte (`pa-client.ts`), transitions monotones :
@@ -38,6 +43,45 @@ const STORAGE_BUCKET = "documents";
 export const SYNC_PAGE_SIZE = 100;
 /** Garde-fou : nombre maximal de pages lues par passage (10 000 factures). */
 export const SYNC_MAX_PAGES = 100;
+/**
+ * Registre du curseur de reprise : une ligne AuditLog par mémorisation
+ * (`entity` = cette constante, `entityId` = société), la plus récente fait foi
+ * — même procédé que l'instantané du résumé quotidien (`daily-digest.ts`).
+ */
+export const SYNC_CURSOR_ENTITY = "EInvoicingSyncCursor";
+
+type SyncResumePoint = { cursor: string | null; siret: string | null };
+
+/** Curseur de reprise mémorisé pour cette société et ce SIRET (null : début de liste). */
+async function loadResumeCursor(societyId: string, siret: string): Promise<SyncResumePoint> {
+  const last = await prisma.auditLog.findFirst({
+    where: { societyId, entity: SYNC_CURSOR_ENTITY, entityId: societyId },
+    orderBy: { createdAt: "desc" },
+    select: { details: true },
+  });
+  const details = (last?.details ?? null) as { cursor?: unknown; siret?: unknown } | null;
+  const cursor = typeof details?.cursor === "string" && details.cursor ? details.cursor : null;
+  const savedSiret = typeof details?.siret === "string" ? details.siret : null;
+  // SIRET changé : l'ancien curseur ne vaut plus, reprise du début.
+  return { cursor: savedSiret === siret ? cursor : null, siret: savedSiret };
+}
+
+async function saveResumeCursor(societyId: string, siret: string, cursor: string | null, pages: number): Promise<void> {
+  try {
+    await prisma.auditLog.create({
+      data: {
+        societyId,
+        action: "UPDATE",
+        entity: SYNC_CURSOR_ENTITY,
+        entityId: societyId,
+        details: { cursor, siret, pages },
+      },
+    });
+  } catch (error) {
+    // Échec de mémorisation : le passage suivant repartira du début (lecture idempotente).
+    console.error(`[einvoicing-sync] Société ${societyId} : curseur de reprise non mémorisé`, error);
+  }
+}
 
 function getSupabase() {
   const url = env.NEXT_PUBLIC_SUPABASE_URL;
@@ -208,7 +252,11 @@ export async function syncReceivedInvoicesForSociety(
     return "created";
   }
 
-  let cursor: string | undefined;
+  // Reprise là où le passage précédent s'est arrêté (plafond de pages atteint).
+  const resume = await loadResumeCursor(societyId, siret);
+  let cursor: string | undefined = resume.cursor ?? undefined;
+  let reachedEnd = false;
+  let pagesRead = 0;
   for (let pageIndex = 0; pageIndex < SYNC_MAX_PAGES; pageIndex++) {
     const result = await pa.searchFlows(
       { siret, direction: "in", startingAfterId: cursor, limit: SYNC_PAGE_SIZE },
@@ -229,11 +277,24 @@ export async function syncReceivedInvoicesForSociety(
       else if (outcome === "skipped") skipped++;
     }
 
-    if (!result.hasMore || !result.nextCursor || result.nextCursor === cursor) break;
+    pagesRead++;
+    if (!result.hasMore || !result.nextCursor || result.nextCursor === cursor) {
+      reachedEnd = true;
+      break;
+    }
     cursor = result.nextCursor;
     if (pageIndex === SYNC_MAX_PAGES - 1) {
       console.warn(`[einvoicing-sync] Société ${societyId} : ${SYNC_MAX_PAGES} pages lues, suite au prochain passage`);
     }
+  }
+
+  // Plafond atteint : le prochain passage reprend après la dernière facture
+  // lue. Fin de liste : curseur effacé (s'il y en avait un), le prochain
+  // passage repart du début.
+  if (!reachedEnd && cursor) {
+    await saveResumeCursor(societyId, siret, cursor, pagesRead);
+  } else if (reachedEnd && resume.cursor) {
+    await saveResumeCursor(societyId, siret, null, pagesRead);
   }
 
   if (created > 0 || updated > 0) {

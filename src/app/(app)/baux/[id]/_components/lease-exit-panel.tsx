@@ -446,6 +446,11 @@ export function LeaseExitPanel({
                             Loyer au prorata : <strong>{eur(prorataPreview.rentHT)} HT</strong>
                             {prorataPreview.chargesHT > 0 ? ` + provisions ${eur(prorataPreview.chargesHT)} HT` : ""}
                           </p>
+                          {prorataPreview.excluded && (
+                            <p>
+                              Cette période est marquée « facturée ailleurs » : aucune facture de sortie ne sera créée.
+                            </p>
+                          )}
                         </>
                       )}
                       <p>
