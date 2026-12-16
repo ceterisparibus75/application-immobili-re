@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { SupplierInvoicesFilters } from "./_components/supplier-invoices-filters";
 import { SupplierInvoicesEmptyState } from "./_components/supplier-invoices-empty-state";
+import { InboundRetryButton } from "./_components/inbound-retry-button";
+import { INBOUND_MAX_AUTO_ATTEMPTS } from "@/lib/supplier-inbound-import";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { SupplierInvoiceStatusBadge } from "@/components/ui/status-badge";
 import { SUPPLIER_PAYMENT_STATUS_LABELS } from "@/lib/labels/supplier-invoice-status";
@@ -64,7 +66,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  const [invoices, total, kpis, paymentDashboard] = await Promise.all([
+  const [invoices, total, kpis, paymentDashboard, pendingInbound] = await Promise.all([
     prisma.supplierInvoice.findMany({
       where,
       include: {
@@ -83,6 +85,22 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
       }),
     ]),
     getSupplierPaymentDashboard(societyId, now, { bankAccountIds: bankAccountIdsFilter }),
+    // Pièces reçues par courriel pas (encore) importées : en erreur, en attente ou en cours (A225).
+    prisma.supplierInboundAttachment.findMany({
+      where: { societyId, status: { in: ["ERROR", "RECEIVED", "PROCESSING"] } },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: {
+        id: true,
+        createdAt: true,
+        fileName: true,
+        senderEmail: true,
+        emailSubject: true,
+        status: true,
+        attempts: true,
+        lastError: true,
+      },
+    }),
   ]);
 
   const [totalCount, pendingCount, validatedThisMonth] = kpis;
@@ -182,6 +200,61 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
           </Button>
         </div>
       </div>
+
+      {pendingInbound.length > 0 && (
+        <Card className="border-warning-border">
+          <CardContent className="p-0">
+            <div className="flex items-start gap-2 border-b border-border/60 px-4 py-3">
+              <AlertCircle className="mt-0.5 h-4 w-4 text-warning" />
+              <div>
+                <p className="text-sm font-medium text-[var(--color-brand-deep)]">
+                  Pièces reçues par courriel non importées ({pendingInbound.length})
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border/60 bg-muted/40">
+                    <th className="text-left font-medium text-muted-foreground px-4 py-2">Reçue le</th>
+                    <th className="text-left font-medium text-muted-foreground px-4 py-2">Expéditeur</th>
+                    <th className="text-left font-medium text-muted-foreground px-4 py-2">Fichier</th>
+                    <th className="text-left font-medium text-muted-foreground px-4 py-2">État</th>
+                    <th className="text-left font-medium text-muted-foreground px-4 py-2">Motif</th>
+                    <th className="text-right font-medium text-muted-foreground px-4 py-2">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/40">
+                  {pendingInbound.map((piece) => (
+                    <tr key={piece.id}>
+                      <td className="px-4 py-2 text-muted-foreground">{formatDate(piece.createdAt)}</td>
+                      <td className="px-4 py-2">
+                        <span className="block">{piece.senderEmail ?? "—"}</span>
+                        {piece.emailSubject && <span className="block text-xs text-muted-foreground">{piece.emailSubject}</span>}
+                      </td>
+                      <td className="px-4 py-2 font-mono text-xs">{piece.fileName}</td>
+                      <td className="px-4 py-2">
+                        {piece.status === "ERROR"
+                          ? `En erreur (${piece.attempts} essai${piece.attempts > 1 ? "s" : ""})`
+                          : piece.status === "PROCESSING"
+                            ? "Import en cours"
+                            : "En attente d'import"}
+                      </td>
+                      <td className="px-4 py-2 text-xs text-muted-foreground">{piece.lastError ?? "—"}</td>
+                      <td className="px-4 py-2 text-right">
+                        {piece.status === "ERROR" && <InboundRetryButton societyId={societyId} attachmentId={piece.id} />}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Filtres */}
       <SupplierInvoicesFilters

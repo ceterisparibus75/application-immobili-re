@@ -89,6 +89,8 @@ export default function BanquePage() {
           <li><strong>Chaque pièce jointe compte</strong> : deux PDF portant le même nom (par exemple deux « facture.pdf ») dans un même courriel donnent deux factures distinctes, chacune avec son propre fichier.</li>
           <li><strong>Adresse reconnue partout</strong> : l'adresse de réception est reconnue en destinataire principal, en copie ou en copie cachée, même après d'autres adresses, ainsi que dans les en-têtes de remise d'un transfert (Delivered-To).</li>
           <li><strong>PDF sans nom</strong> : un PDF joint sans nom de fichier est importé sous le nom « piece-jointe-1.pdf », « piece-jointe-2.pdf »… selon sa place dans le courriel. Un PDF envoyé avec un type générique est reconnu par son contenu.</li>
+          <li><strong>Aucune pièce perdue</strong> : chaque pièce jointe reçue est enregistrée avant son import. Si le téléchargement ou l'enregistrement du fichier échoue, la pièce apparaît en haut de <strong>Banque &gt; Factures fournisseurs</strong>, dans « Pièces reçues par courriel non importées », avec le motif. Un nouvel essai automatique a lieu toutes les 15 minutes (5 essais au plus) ; le bouton <strong>Réessayer</strong> relance l'import à tout moment. Une même pièce n'est jamais importée deux fois.</li>
+          <li><strong>Pièces écartées</strong> : un fichier qui n'est pas un PDF (archive, document Word…) n'est pas importé.</li>
         </ul>
       </HelpSection>
 
