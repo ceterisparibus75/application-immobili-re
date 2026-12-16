@@ -331,7 +331,7 @@ describe("getBuildings", () => {
     const building = buildBuilding({
       acquisitionPrice: 100000,
       lots: [
-        { status: "OCCUPE", leases: [{ currentRentHT: 1000, paymentFrequency: "MENSUEL" }] },
+        { id: "lot-1", status: "OCCUPE", leases: [{ id: "bail-1", lotId: "lot-1", status: "EN_COURS", startDate: new Date(2020, 0, 1), currentRentHT: 1000, paymentFrequency: "MENSUEL" }] },
       ],
       additionalAcquisitions: [
         { acquisitionPrice: 10000, acquisitionFees: 500, acquisitionTaxes: 200, otherCosts: 100 },
@@ -365,7 +365,7 @@ describe("getBuildings", () => {
     const building = buildBuilding({
       acquisitionPrice: 120000,
       lots: [
-        { status: "OCCUPE", leases: [{ currentRentHT: 1000, paymentFrequency: "INCONNU" }] },
+        { id: "lot-1", status: "OCCUPE", leases: [{ id: "bail-1", lotId: "lot-1", status: "EN_COURS", startDate: new Date(2020, 0, 1), currentRentHT: 1000, paymentFrequency: "INCONNU" }] },
       ],
       additionalAcquisitions: [],
     })
@@ -553,7 +553,7 @@ describe("getBuildingList (liste paginée côté serveur)", () => {
         {
           id: `${id}-lot`,
           status: occupied ? "OCCUPE" : "VACANT",
-          leases: occupied ? [{ id: `${id}-bail`, currentRentHT: 1000, paymentFrequency: "MENSUEL", endDate: null, rentRevisions: [] }] : [],
+          leases: occupied ? [{ id: `${id}-bail`, lotId: `${id}-lot`, status: "EN_COURS", startDate: new Date(2020, 0, 1), currentRentHT: 1000, paymentFrequency: "MENSUEL", endDate: null, rentRevisions: [] }] : [],
         },
       ],
     })
@@ -566,5 +566,27 @@ describe("getBuildingList (liste paginée côté serveur)", () => {
     expect(r?.kpis).toMatchObject({ buildingCount: 3, totalLots: 3, occupiedLots: 2, totalAnnualRent: 24000, totalCost: 300000 })
     const args = prismaMock.building.findMany.mock.calls[0][0] as { where: { societyId: string } }
     expect(args.where.societyId).toBe("society-1")
+  })
+})
+
+describe("liste des immeubles — bail qui n'a pas commencé (A349)", () => {
+  it("un lot OCCUPE par un bail futur est vacant aujourd'hui et ne porte aucun loyer ; un lot sans bail déclaré OCCUPE reste occupé", async () => {
+    mockAuthSession()
+    const future = new Date(new Date().getFullYear() + 1, 0, 1)
+    prismaMock.building.findMany.mockResolvedValueOnce([{
+      id: "b-1", name: "Atlas", acquisitionPrice: 100000, acquisitionFees: null, acquisitionTaxes: null,
+      acquisitionOtherCosts: null, worksCost: null, additionalAcquisitions: [], propertyValuations: [],
+      lots: [
+        { id: "lot-1", status: "OCCUPE", leases: [{ id: "bail-futur", lotId: "lot-1", status: "EN_COURS", startDate: future, currentRentHT: 1000, paymentFrequency: "MENSUEL", endDate: null, rentRevisions: [] }], leaseLots: [], _count: { leases: 1, leaseLots: 1 } },
+        { id: "lot-2", status: "OCCUPE", leases: [], leaseLots: [], _count: { leases: 0, leaseLots: 0 } },
+      ],
+    }] as never)
+    const [b] = await getBuildings("society-1")
+    expect(b.occupiedLots).toBe(1)
+    expect(b.lots.map((l) => l.occupiedNow)).toEqual([false, true])
+    expect(b.lots[0].leases).toEqual([])
+    expect(b.annualRent).toBe(0)
+    const args = prismaMock.building.findMany.mock.calls.at(-1)![0] as { include: { lots: { select: { leases: { where: Record<string, unknown> } } } } }
+    expect(args.include.lots.select.leases.where).toMatchObject({ deletedAt: null, startDate: { lte: expect.any(Date) } })
   })
 })

@@ -322,7 +322,7 @@ describe("getConsolidatedBuildings", () => {
         acquisitionOtherCosts: 2000, worksCost: 3000,
         additionalAcquisitions: [],
         lots: [
-          { status: "OCCUPE", area: 50, leases: [{ currentRentHT: 700, paymentFrequency: "MENSUEL" }] },
+          { id: "lot-1", status: "OCCUPE", area: 50, leases: [{ id: "bail-1", lotId: "lot-1", status: "EN_COURS", startDate: new Date(2020, 0, 1), currentRentHT: 700, paymentFrequency: "MENSUEL" }] },
           { status: "VACANT", area: 50, leases: [] },
         ],
         propertyValuations: [{ estimatedValueMid: 250000 }],
@@ -537,8 +537,8 @@ describe("getOwnerAnalytics", () => {
     prismaMock.lease.findMany
       .mockResolvedValueOnce([] as never) // expiringLeasesRaw
       .mockResolvedValueOnce([
-        { societyId: "soc-1", currentRentHT: 3000, paymentFrequency: "TRIMESTRIEL", rentRevisions: [] },
-        { societyId: "soc-1", currentRentHT: 500, paymentFrequency: "MENSUEL", rentRevisions: [] },
+        { status: "EN_COURS", startDate: new Date(2020, 0, 1), societyId: "soc-1", currentRentHT: 3000, paymentFrequency: "TRIMESTRIEL", rentRevisions: [] },
+        { status: "EN_COURS", startDate: new Date(2020, 0, 1), societyId: "soc-1", currentRentHT: 500, paymentFrequency: "MENSUEL", rentRevisions: [] },
       ] as never); // rentLeases
     prismaMock.charge.findMany.mockResolvedValue([
       { amount: 500 },
@@ -595,6 +595,7 @@ describe("getOwnerAnalytics", () => {
       .mockResolvedValueOnce([
         // Loyer en vigueur 800 : la révision à 850 validée en avance n'a pas encore pris effet.
         {
+          status: "EN_COURS", startDate: new Date(2020, 0, 1),
           societyId: "soc-1",
           currentRentHT: 850,
           rentRevisions: [{ effectiveDate: new Date(Date.now() + 30 * 86400000), previousRentHT: 800, newRentHT: 850 }],
@@ -858,7 +859,7 @@ describe("getOwnerAnalytics — branches manquantes", () => {
           lot: { number: "3A", building: { name: "Les Lilas" } },
         },
       ] as never)
-      .mockResolvedValueOnce([{ societyId: "soc-1", currentRentHT: 800, rentRevisions: [] }] as never);
+      .mockResolvedValueOnce([{ status: "EN_COURS", startDate: new Date(2020, 0, 1), societyId: "soc-1", currentRentHT: 800, rentRevisions: [] }] as never);
     prismaMock.charge.findMany.mockResolvedValue([] as never);
 
     const r = await getOwnerAnalytics();
@@ -1199,7 +1200,7 @@ describe("getConsolidatedBuildings — branches null fields (lignes 643-646, 650
         acquisitionOtherCosts: 0, worksCost: 0,
         additionalAcquisitions: [],
         lots: [
-          { status: "OCCUPE", area: 60, leases: [{ currentRentHT: 500, paymentFrequency: "HEBDOMADAIRE" }] },
+          { id: "lot-1", status: "OCCUPE", area: 60, leases: [{ id: "bail-1", lotId: "lot-1", status: "EN_COURS", startDate: new Date(2020, 0, 1), currentRentHT: 500, paymentFrequency: "HEBDOMADAIRE" }] },
         ],
         propertyValuations: [],
         society: { id: "soc-1", name: "SCI" },
@@ -1346,5 +1347,97 @@ describe("getOwnerAnalytics — revenus du mois (périmètre revenu, audit du 17
     const where = prismaMock.invoice.findMany.mock.calls[0]![0]!.where as Record<string, unknown>;
     expect(where.status).toEqual({ notIn: ["BROUILLON", "ANNULEE"] });
     expect(JSON.stringify(where)).toContain('"lte"');
+  });
+});
+
+// ─── Audit du 15/12/2026 : A348 (périmètre du rendement) et A349 (bail à effet futur) ───
+
+describe("getOwnerAnalytics — périmètre du rendement et bail futur (A348, A349)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const now = new Date();
+  const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const future = new Date(now.getFullYear() + 1, 0, 1);
+  const building = (id: string, acquisitionPrice: number | null) => ({
+    id, societyId: "soc-1", acquisitionPrice, acquisitionFees: null, acquisitionTaxes: null,
+    acquisitionOtherCosts: null, worksCost: null, additionalAcquisitions: [],
+  });
+  const revenue = (buildingId: string, totalTTC: number) => ({
+    societyId: "soc-1", invoiceType: "APPEL_LOYER", status: "ENVOYEE", totalTTC, periodStart: thisMonth, issueDate: thisMonth,
+    creditNoteFor: null, buildingId: null, lease: { lot: { buildingId } },
+  });
+  const futureLease = {
+    id: "bail-futur", lotId: "lot-1", status: "EN_COURS", startDate: future, endDate: null, exitDate: null, deletedAt: null,
+    leaseLots: [{ lotId: "lot-1" }], amendments: [], societyId: "soc-1", currentRentHT: 1000, paymentFrequency: "MENSUEL", rentRevisions: [],
+  };
+
+  function setup(buildings: unknown[], revenues: unknown[], lots: unknown[] = [], rentLeases: unknown[] = []) {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1", name: "SCI", legalForm: "SCI", city: "Lyon", logoUrl: null }] as never);
+    prismaMock.building.findMany.mockResolvedValue(buildings as never);
+    prismaMock.lot.findMany.mockResolvedValue(lots as never);
+    (prismaMock.lease.groupBy as unknown as GroupByMock).mockResolvedValueOnce([] as never);
+    prismaMock.bankAccount.findMany.mockResolvedValue([] as never);
+    prismaMock.loan.findMany.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockResolvedValueOnce(revenues as never).mockResolvedValueOnce([] as never);
+    prismaMock.lease.findMany.mockResolvedValueOnce([] as never).mockResolvedValueOnce(rentLeases as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+  }
+
+  it("coût complet connu pour tous : revenus du mois × 12 / coût total", async () => {
+    setup([building("A", 200000), building("B", 200000)], [revenue("A", 1000), revenue("B", 1000)]);
+    const r = await getOwnerAnalytics();
+    expect(r.data?.grossYield).toBe(6); // 24 000 / 400 000
+    expect(r.data?.yieldCoverage).toEqual({ valuedBuildings: 2, totalBuildings: 2 });
+  });
+
+  it("coût du second immeuble inconnu : 6 % sur le seul immeuble connu, et non 12 %", async () => {
+    setup([building("A", 200000), building("B", null)], [revenue("A", 1000), revenue("B", 1000)]);
+    const r = await getOwnerAnalytics();
+    expect(r.data?.grossYield).toBe(6); // 12 000 / 200 000
+    expect(r.data?.yieldCoverage).toEqual({ valuedBuildings: 1, totalBuildings: 2 });
+  });
+
+  it("aucun coût connu : pas de rendement", async () => {
+    setup([building("A", null)], [revenue("A", 1000)]);
+    const r = await getOwnerAnalytics();
+    expect(r.data?.grossYield).toBeNull();
+  });
+
+  it("bail qui n'a pas commencé : lot non occupé, aucun loyer consolidé", async () => {
+    setup(
+      [building("A", 200000)],
+      [],
+      [{ id: "lot-1", status: "OCCUPE", building: { societyId: "soc-1" }, leases: [], leaseLots: [], _count: { leases: 1, leaseLots: 1 } }],
+      [futureLease],
+    );
+    const r = await getOwnerAnalytics();
+    expect(r.data?.totalOccupied).toBe(0);
+    expect(r.data?.occupancyRate).toBe(0);
+    expect(r.data?.totalMonthlyRentHT).toBe(0);
+  });
+});
+
+describe("getConsolidatedBuildings — bail qui n'a pas commencé (A349)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("un lot OCCUPE dont le bail commence plus tard n'est ni occupé ni loué aujourd'hui", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1" }] as never);
+    const future = new Date(new Date().getFullYear() + 1, 0, 1);
+    const lease = { id: "bail-futur", lotId: "lot-1", status: "EN_COURS", startDate: future, currentRentHT: 1000, paymentFrequency: "MENSUEL" };
+    prismaMock.building.findMany.mockResolvedValue([{
+      id: "b-1", name: "Atlas", city: "Lyon", buildingType: "COLLECTIF", totalArea: 100,
+      acquisitionPrice: 200000, acquisitionFees: null, acquisitionTaxes: null, acquisitionOtherCosts: null, worksCost: null,
+      additionalAcquisitions: [],
+      // La base ne renvoie que les baux qui occupent ; le mock en renvoie un futur pour vérifier le refiltrage.
+      lots: [{ id: "lot-1", status: "OCCUPE", area: 100, leases: [lease], leaseLots: [], _count: { leases: 1, leaseLots: 1 } }],
+      propertyValuations: [],
+      society: { id: "soc-1", name: "SCI" },
+    }] as never);
+    const r = await getConsolidatedBuildings();
+    expect(r.data![0].occupiedLots).toBe(0);
+    expect(r.data![0].annualRent).toBe(0);
+    expect(r.data![0].yieldRate).toBeNull();
   });
 });
