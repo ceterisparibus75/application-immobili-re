@@ -1,5 +1,6 @@
 "use server";
 
+import { cleanLotNumber, findLotWithSameNumber } from "@/lib/lot-number";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -114,16 +115,16 @@ export async function importFromPdf(
         lot = foundLot;
       } else {
         // Nouveau lot
-        const existingLot = await tx.lot.findFirst({
-          where: { buildingId, number: input.lot.number },
-        });
+        // Casse et espaces ignorés (A240).
+        const lotNumber = cleanLotNumber(input.lot.number);
+        const existingLot = await findLotWithSameNumber(buildingId, lotNumber, { db: tx });
         if (existingLot) {
-          throw new Error(`Le lot "${input.lot.number}" existe déjà dans cet immeuble`);
+          throw new Error(`Le lot "${lotNumber}" existe déjà dans cet immeuble`);
         }
         lot = await tx.lot.create({
           data: {
             buildingId,
-            number: input.lot.number,
+            number: lotNumber,
             lotType: input.lot.lotType,
             area: input.lot.area,
             floor: input.lot.floor ?? null,

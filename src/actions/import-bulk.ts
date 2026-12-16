@@ -10,7 +10,8 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
-import { parseImportFile } from "@/lib/import-parser";
+import { ImportFileError, parseImportFile } from "@/lib/import-parser";
+import { cleanLotNumber, findLotWithSameNumber, lotNumberKey } from "@/lib/lot-number";
 import {
   importTenantRowSchema,
   importBuildingRowSchema,
@@ -64,6 +65,8 @@ export async function parseImportFileAction(
     return { success: true, data: parsed };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    // Fichier refusé à la lecture (intitulés en double…) : message destiné à l'utilisateur.
+    if (error instanceof ImportFileError) return { success: false, error: error.message };
     console.error("[parseImportFileAction]", error);
     return { success: false, error: "Erreur lors de la lecture du fichier" };
   }
@@ -505,7 +508,10 @@ export async function importEntities(
           continue;
         }
 
-        const lotKey = `${building.id}::${parsed.data.reference.trim().toLowerCase()}`;
+        // Casse et espaces ignorés, dans le fichier comme en base (A240) : « a1 », « A1 » et
+        // « A 1 » sont le même lot.
+        const lotNumber = cleanLotNumber(parsed.data.reference);
+        const lotKey = `${building.id}::${lotNumberKey(lotNumber)}`;
         if (seenLots.has(lotKey)) {
           errors.push({
             row: i + 2,
@@ -515,14 +521,14 @@ export async function importEntities(
         }
         seenLots.add(lotKey);
 
-        const existingLot = await prisma.lot.findFirst({
-          where: { buildingId: building.id, number: parsed.data.reference },
-          select: { id: true },
-        });
+        const existingLot = await findLotWithSameNumber(building.id, lotNumber);
         if (existingLot) {
           errors.push({
             row: i + 2,
-            message: `Le lot "${parsed.data.reference}" existe déjà dans cet immeuble`,
+            message:
+              existingLot.number === lotNumber
+                ? `Le lot "${lotNumber}" existe déjà dans cet immeuble`
+                : `Le lot "${lotNumber}" existe déjà dans cet immeuble sous le numéro "${existingLot.number}" (casse et espaces ignorés)`,
           });
           continue;
         }
@@ -536,7 +542,7 @@ export async function importEntities(
         try {
           const outcome = await createLotUnderPlanLimit(societyId, quota.limited ? quota.maxLots : null, {
             buildingId: building.id,
-            number: parsed.data.reference,
+            number: lotNumber,
             lotType: parsed.data.type,
             area: parsed.data.surface,
             floor: parsed.data.etage || null,
