@@ -38,6 +38,9 @@ FAILED_CANDIDATES=(
   # échec (ex. lock_timeout de 5 s dépassé) est sûr.
   "20261216120000_rattrapage_scripts_sql"
   "20261216130000_comptabilite_fec_ligne_figee"
+  # Préférences de notification (décision du 16/12/2026) : colonnes de "User",
+  # blocs DO idempotents.
+  "20261216350000_preferences_notifications"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do

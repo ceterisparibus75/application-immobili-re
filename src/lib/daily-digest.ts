@@ -108,6 +108,8 @@ export interface DailyDigest {
   userName: string | null;
   /** Date du dernier récapitulatif envoyé (remise en place si l'envoi du jour échoue, A192). */
   previousSentAt: Date | null;
+  /** Résumé hebdomadaire : semaine du dernier envoi (remise en place si l'envoi échoue). */
+  previousWeek?: string | null;
   societies: DigestSocietyBlock[];
   // Compteurs globaux pré-calculés pour éviter la duplication côté template
   totals: {
@@ -226,7 +228,14 @@ async function buildSocietyBlock(
   };
 }
 
-export async function buildDailyDigestForUser(userId: string, now: Date = new Date()): Promise<DailyDigest | null> {
+export async function buildDailyDigestForUser(
+  userId: string,
+  now: Date = new Date(),
+  // Résumé hebdomadaire (décision du 16/12/2026) : même contenu, éligibilité sur
+  // `weeklyDigestEnabled`, dernier envoi = `weeklyDigestLastSentAt`.
+  options: { frequency?: "daily" | "weekly" } = {},
+): Promise<DailyDigest | null> {
+  const weekly = options.frequency === "weekly";
   const [user, memberships] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
@@ -239,12 +248,16 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
         isActive: true,
         dailyDigestEnabled: true,
         dailyDigestLastSentAt: true,
+        weeklyDigestEnabled: true,
+        weeklyDigestWeek: true,
+        weeklyDigestLastSentAt: true,
       },
     }),
     getManagedSocieties(userId),
   ]);
 
-  if (!user || !user.isActive || !user.dailyDigestEnabled) return null;
+  if (!user || !user.isActive) return null;
+  if (weekly ? !user.weeklyDigestEnabled : !user.dailyDigestEnabled) return null;
   if (memberships.length === 0) return null;
 
   const blocks = await Promise.all(
@@ -295,7 +308,8 @@ export async function buildDailyDigestForUser(userId: string, now: Date = new Da
     userId: user.id,
     userEmail: user.email,
     userName: displayName,
-    previousSentAt: user.dailyDigestLastSentAt ?? null,
+    previousSentAt: (weekly ? user.weeklyDigestLastSentAt : user.dailyDigestLastSentAt) ?? null,
+    previousWeek: weekly ? (user.weeklyDigestWeek ?? null) : null,
     societies: blocks,
     totals,
   };

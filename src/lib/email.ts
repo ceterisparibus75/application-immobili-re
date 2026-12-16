@@ -1372,6 +1372,10 @@ interface DailyDigestEmailParams {
     grandTotal: number;
   };
   date: Date;
+  /** Résumé hebdomadaire (décision du 16/12/2026) : titre, objet et mention adaptés. */
+  frequency?: "daily" | "weekly";
+  /** Preuve d'envoi (résumé hebdomadaire : une par utilisateur et par semaine). */
+  proofContext?: EmailDeliveryProofContext;
 }
 
 function digestKpiCell(label: string, value: string, href: string): string {
@@ -1500,24 +1504,30 @@ export async function sendDailyDigestEmail(params: DailyDigestEmailParams): Prom
       )
     : "";
 
+  const weekly = params.frequency === "weekly";
   const content = `
-    ${heading(`Votre récap du ${dateLabel}`)}
+    ${heading(weekly ? `Votre récap de la semaine du ${dateLabel}` : `Votre récap du ${dateLabel}`)}
     ${para(greeting)}
-    ${para(`<strong>${params.totals.grandTotal}</strong> action${params.totals.grandTotal > 1 ? "s" : ""} à traiter aujourd'hui sur ${params.societies.length} société${params.societies.length > 1 ? "s" : ""}.`)}
+    ${para(`<strong>${params.totals.grandTotal}</strong> action${params.totals.grandTotal > 1 ? "s" : ""} à traiter ${weekly ? "cette semaine" : "aujourd'hui"} sur ${params.societies.length} société${params.societies.length > 1 ? "s" : ""}.`)}
     ${kpisRow1}
     ${kpisRow2}
     ${failureAlert}
     ${societyBlocks}
-    ${para("Bonne journée !", { muted: true, small: true })}
+    ${para(weekly ? "Bonne semaine !" : "Bonne journée !", { muted: true, small: true })}
     <p style="margin:12px 0 0;font-size:11px;color:${BRAND.muted};line-height:1.5;">
-      Cet email est envoyé chaque matin en tant que récapitulatif consolidé. Vous pouvez le désactiver dans vos <a href="${SITE_URL}/parametres" style="color:${BRAND.muted};">paramètres</a>.
+      Cet email est envoyé ${weekly ? "chaque lundi" : "chaque matin"} en tant que récapitulatif consolidé. Vous pouvez en changer la fréquence ou le désactiver dans vos <a href="${SITE_URL}/notifications/preferences" style="color:${BRAND.muted};">préférences de notification</a>.
     </p>
   `;
 
+  const count = `${params.totals.grandTotal} action${params.totals.grandTotal > 1 ? "s" : ""}`;
   return sendMail(
     params.to,
-    `MyGestia — ${params.totals.grandTotal} action${params.totals.grandTotal > 1 ? "s" : ""} à traiter ce ${dateLabel.split(" ")[0]}`,
-    baseTemplate("Récap quotidien", content)
+    weekly ? `MyGestia — ${count} à traiter cette semaine` : `MyGestia — ${count} à traiter ce ${dateLabel.split(" ")[0]}`,
+    baseTemplate(weekly ? "Récap hebdomadaire" : "Récap quotidien", content),
+    undefined,
+    undefined,
+    undefined,
+    params.proofContext,
   );
 }
 

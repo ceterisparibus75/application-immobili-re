@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { sendBankConsentExpiryEmail } from "@/lib/email";
 import { alreadyNotifiedUserIds } from "@/lib/notifications-internal";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 import { deliverEmail } from "@/lib/email-delivery";
 import { cronJsonResponse } from "@/lib/cron-result";
 
@@ -123,7 +124,7 @@ export async function GET(req: NextRequest) {
 
     // Destinataires : tout utilisateur de la société avec droit >= COMPTABLE
     // (hiérarchie des rôles : SUPER_ADMIN > ADMIN_SOCIETE > GESTIONNAIRE > COMPTABLE > LECTURE).
-    const memberships = await prisma.userSociety.findMany({
+    const members = await prisma.userSociety.findMany({
       where: {
         societyId: connection.societyId,
         role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE", "GESTIONNAIRE", "COMPTABLE"] },
@@ -133,6 +134,13 @@ export async function GET(req: NextRequest) {
         user: { select: { email: true, firstName: true, name: true } },
       },
     });
+    // Règle unique des préférences (décision du 16/12/2026) : alerte obligatoire sur les deux
+    // canaux, aucun destinataire n'est écarté. La rendre désactivable imposerait de suivre
+    // chaque canal séparément dans le bilan « prévenu » ci-dessous (A250, A283).
+    const allowedMembers = new Set(
+      await filterRecipientsByPreference(members.map((m) => m.userId), "BANK_CONSENT_EXPIRING", "email"),
+    );
+    const memberships = members.filter((m) => allowedMembers.has(m.userId));
 
     if (memberships.length === 0) {
       results.push({

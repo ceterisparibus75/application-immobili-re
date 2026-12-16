@@ -125,7 +125,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       };
       setNotifications(json.data);
       setUnreadCount(json.meta.unreadCount);
-      setUrgentNotifications(json.urgent ?? json.data.filter((n) => notificationUrgency(n.type) === "urgent"));
+      setUrgentNotifications(json.urgent ?? json.data.filter((n) => !n.isRead && notificationUrgency(n.type) === "urgent"));
       if (json.meta.urgentUnreadCount !== undefined) setUrgentUnreadCount(json.meta.urgentUnreadCount);
       setLoadedLimit(limit);
     } catch {
