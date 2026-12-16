@@ -40,7 +40,16 @@ const PAGE_LIMIT = MAX_NOTIFICATIONS_LIMIT;
 export default function NotificationsPage() {
   // Même liste que la cloche (une seule lecture, un seul flux temps réel) : la page demande
   // simplement plus d'éléments, et ce qui est marqué lu ici l'est aussi dans la cloche.
-  const { notifications, unreadCount, loadedLimit, requestLimit, markRead, markAllRead } = useNotifications();
+  const {
+    notifications,
+    unreadCount,
+    loadedLimit,
+    requestLimit,
+    markRead,
+    markAllRead,
+    actionError,
+    dismissActionError,
+  } = useNotifications();
 
   useEffect(() => { requestLimit(PAGE_LIMIT); }, [requestLimit]);
 
@@ -65,6 +74,19 @@ export default function NotificationsPage() {
           </Button>
         )}
       </div>
+
+      {/* Lecture refusée par le serveur (A498) : rien n'est marqué lu, l'erreur est signalée. */}
+      {actionError && (
+        <div role="alert" className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          <span className="flex-1">{actionError.message}</span>
+          <Button variant="outline" size="sm" onClick={actionError.retry}>
+            Réessayer
+          </Button>
+          <Button variant="ghost" size="sm" onClick={dismissActionError}>
+            Fermer
+          </Button>
+        </div>
+      )}
 
       {loading ? (
         <div className="space-y-2">
