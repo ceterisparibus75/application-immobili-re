@@ -93,9 +93,17 @@ describe("generate-drafts — état du bail à la période facturée", () => {
       }),
     ] as never);
 
+    // Chaque part a son échéance (A519, 16/12/2026) : le 22/12, seule la part du
+    // cédant (exigible le 01/01) entre dans les 15 jours ; celle du cessionnaire
+    // (exigible le 16/01) est créée au passage du 01/01.
     const body = await runCron();
+    expect(body).toMatchObject({ created: 1 });
+    vi.setSystemTime(new Date(2027, 0, 1, 12));
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { id: "invoice-1", invoiceNumber: null, status: "BROUILLON", totalTTC: 483.87, leaseId: "lease-1", periodStart: d(2027, 1, 1), periodEnd: d(2027, 1, 15), creditNotes: [] },
+    ] as never);
+    expect(await runCron()).toMatchObject({ created: 1 });
 
-    expect(body).toMatchObject({ created: 2 });
     const [first, second] = prismaMock.invoice.create.mock.calls.map((c) => c[0].data);
     expect(first).toMatchObject({ tenantId: "cedant", totalHT: 483.87, periodStart: d(2027, 1, 1), periodEnd: d(2027, 1, 15) });
     expect(second).toMatchObject({ tenantId: "cessionnaire", totalHT: 516.13, periodStart: d(2027, 1, 16), periodEnd: d(2027, 1, 31) });

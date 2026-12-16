@@ -120,3 +120,19 @@ export function rentCallGuardWhere(
     periodEnd: { lte: range.to },
   };
 }
+
+/** Clé du verrou consultatif des appels de loyer d'un bail (A516). */
+export function rentCallLockKey(leaseId: string): string {
+  return `rent-call:${leaseId}`;
+}
+
+/**
+ * Verrou transactionnel des appels de loyer d'un bail (audit A516, 16/12/2026) :
+ * `pg_advisory_xact_lock`, libéré à la fin de la transaction. À prendre AVANT la
+ * lecture des appels existants (`rentCallGuardWhere`) et l'insertion, dans la
+ * même transaction : deux passages simultanés de la tâche quotidienne ne peuvent
+ * plus lire chacun « aucun appel » puis créer chacun leur brouillon.
+ */
+export async function lockLeaseRentCalls(tx: Pick<Prisma.TransactionClient, "$executeRaw">, leaseId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${rentCallLockKey(leaseId)}))`;
+}

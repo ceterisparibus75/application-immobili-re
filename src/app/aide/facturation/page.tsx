@@ -63,8 +63,17 @@ export default function FacturationPage() {
 
       <HelpSection id="generation-auto" title="Génération automatique des factures">
         <p>
-          Chaque mois, {APP_NAME} génère automatiquement des brouillons de factures pour tous les baux actifs. Ce processus planifié s'exécute quotidiennement à 7h du matin.
+          {APP_NAME} génère automatiquement les brouillons d&apos;appel de loyer des baux actifs. Ce traitement s&apos;exécute chaque jour à 7h du matin et crée le brouillon d&apos;une période dès que son échéance tombe dans les 15 jours à venir.
         </p>
+        <ul className="list-disc pl-5 space-y-1 text-sm">
+          <li><strong>Terme à échoir</strong> : l&apos;échéance est le premier jour de la période. Le loyer d&apos;avril, exigible le 1er avril, est créé à partir du 17 mars.</li>
+          <li><strong>Terme échu</strong> : l&apos;échéance est le lendemain de la fin de la période. Le loyer d&apos;avril, exigible le 1er mai, est créé à partir du 16 avril.</li>
+          <li><strong>Première période d&apos;un bail</strong> : si le bail commence en cours de période, la première période est facturée au prorata des jours occupés et, à terme à échoir, exigible le jour d&apos;entrée. Exemple : un bail trimestriel de 3 000 € HT qui commence le 1er février reçoit un brouillon pour février et mars (59 jours sur 90, soit 1 966,67 € HT) exigible le 1er février, créé à partir du 17 janvier.</li>
+          <li><strong>Échéance annuelle fixée au bail</strong> (par exemple au 1er juillet) : à terme à échoir, le brouillon du 1er juillet 2026 au 30 juin 2027 est créé à partir du 16 juin 2026 ; à terme échu, celui du 1er juillet 2025 au 30 juin 2026.</li>
+          <li><strong>Échéance déjà passée</strong> : le traitement ne crée jamais de brouillon pour une échéance passée, par exemple la première période d&apos;un bail saisi après sa date de début. Générez-la depuis <strong>Générer les appels</strong>.</li>
+          <li><strong>Un seul brouillon par période</strong>, même si deux traitements s&apos;exécutent en même temps. Un brouillon annulé est recréé au passage suivant tant que l&apos;échéance reste dans les 15 jours : marquez la période « facturée ailleurs » si elle ne doit pas l&apos;être.</li>
+          <li><strong>Courriel « Brouillons prêts »</strong> : envoyé aux gestionnaires qui ne reçoivent pas le digest quotidien. S&apos;il n&apos;a pas pu partir, il est renvoyé au passage suivant, pendant 7 jours au plus, tant que les brouillons ne sont ni validés ni annulés.</li>
+        </ul>
         <HelpStep number={1} title="Vérifiez les brouillons">
           <p>Les factures générées ont le statut <strong>Brouillon</strong>. Consultez-les dans l'onglet Brouillons pour vérifier les montants (loyer + charges + taxes).</p>
         </HelpStep>
@@ -80,7 +89,7 @@ export default function FacturationPage() {
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Le 1er avril à 7h, {APP_NAME} crée un brouillon &laquo; FAC-2026-0042 &raquo; pour le bail de Jean Dupont : loyer 950 &euro; + charges 80 &euro; = 1 030 &euro; TTC. Vous le vérifiez dans Brouillons, cliquez sur Valider, puis l'envoyez depuis <strong>À traiter</strong>. Jean reçoit un PDF professionnel avec votre logo, l'IBAN pour le virement et le QR code de paiement.
+            Le 17 mars à 7h, {APP_NAME} crée le brouillon d&apos;avril (terme à échoir) pour le bail de Jean Dupont : loyer 950 &euro; + charges 80 &euro; = 1 030 &euro; TTC. Vous le vérifiez dans Brouillons et cliquez sur Valider : il reçoit son numéro, par exemple &laquo; FAC-2026-0042 &raquo;. Vous l&apos;envoyez ensuite depuis <strong>À traiter</strong>. Jean reçoit un PDF professionnel avec votre logo, l'IBAN pour le virement et le QR code de paiement.
           </p>
         </div>
         <InfoBox type="tip">

@@ -170,6 +170,21 @@ describe("GET /api/cron/generate-drafts", () => {
     prismaMock.userSociety.findMany.mockResolvedValue([
       { user: { email: "gestionnaire@aj.fr", firstName: "Marie", lastName: "Martin" } },
     ] as never);
+    // A520 : le récapitulatif part des brouillons marqués « courriel à envoyer ».
+    prismaMock.invoice.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) =>
+      args?.where && "draftNotificationPendingAt" in args.where
+        ? [{
+            id: "invoice-1",
+            societyId: "society-1",
+            status: "BROUILLON",
+            invoiceNumber: null,
+            totalTTC: 1000,
+            dueDate: new Date("2026-05-01T00:00:00.000Z"),
+            draftNotificationPendingAt: new Date("2026-04-25T12:00:00.000Z"),
+            tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
+            lease: { lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } } },
+          }]
+        : []) as never);
 
     const response = await GET(
       new Request("http://localhost/api/cron/generate-drafts", {
@@ -179,6 +194,10 @@ describe("GET /api/cron/generate-drafts", () => {
     const body = await response.json();
 
     expect(body).toMatchObject({ success: true, created: 1, notified: 1 });
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["invoice-1"] } },
+      data: { draftNotificationPendingAt: null },
+    });
     expect(sendDraftsReadyEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "gestionnaire@aj.fr",
