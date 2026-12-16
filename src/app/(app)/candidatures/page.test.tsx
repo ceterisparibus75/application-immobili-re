@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { prismaMock } from "@/test/mocks/prisma";
+
+vi.mock("next/headers", () => ({
+  headers: async () => ({ get: (name: string) => (name === "x-society-id" ? "society-1" : null) }),
+  cookies: async () => ({ get: () => ({ value: "society-1" }) }),
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => { throw new Error(`REDIRECT ${url}`); },
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => React.createElement("a", { href }, children),
+}));
+vi.mock("@/lib/auth-session", () => ({ getFullSession: async () => ({ user: { id: "user-1" } }) }));
+vi.mock("@/lib/permissions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/permissions")>()),
+  requireSocietyAccess: async () => ({ role: "GESTIONNAIRE" }),
+}));
+vi.mock("@/lib/active-society", () => ({ requirePageSocietyAccess: async () => "society-1" }));
+
+import CandidaturesPage from "./page";
+import MiseEnLocationPage from "../location/mise-en-location/page";
+
+type Row = { id: string; societyId: string; status: string; score: number | null };
+
+// Base simulée : applique réellement les filtres de statut transmis à Prisma.
+function matches(row: Row, where: { societyId: string; status?: unknown }) {
+  if (row.societyId !== where.societyId) return false;
+  const status = where.status;
+  if (status === undefined) return true;
+  if (typeof status === "string") return row.status === status;
+  const filter = status as { in?: string[]; notIn?: string[] };
+  if (filter.in && !filter.in.includes(row.status)) return false;
+  if (filter.notIn && filter.notIn.includes(row.status)) return false;
+  return true;
+}
+
+function seed(rows: Row[]) {
+  const full = rows.map((r) => ({
+    firstName: "Jean", lastName: "Test", email: null, company: null, phone: null, source: null,
+    monthlyIncome: null, tags: [], documents: [], createdAt: new Date(), convertedAt: null, convertedTenantId: null, ...r,
+  }));
+  prismaMock.candidate.findMany.mockImplementation((async (q: { where: { societyId: string } }) =>
+    full.filter((r) => matches(r, q.where))) as never);
+  prismaMock.candidate.count.mockImplementation((async (q: { where: { societyId: string } }) =>
+    full.filter((r) => matches(r, q.where)).length) as never);
+  prismaMock.lot.count.mockResolvedValue(0 as never);
+  prismaMock.lease.count.mockResolvedValue(0 as never);
+}
+
+const row = (id: string, status: string, score: number | null): Row => ({ id, societyId: "society-1", status, score });
+
+afterEach(cleanup);
+
+describe("compteurs de candidatures actives (A567)", () => {
+  beforeEach(() => {
+    seed([
+      row("a", "ACCEPTED", 90),
+      row("b", "NEW", 60),
+      row("c", "REJECTED", 10),
+      row("d", "WITHDRAWN", null),
+    ]);
+  });
+
+  it("le tableau Candidatures et le parcours Mise en location affichent le même nombre", async () => {
+    const board = render(await CandidaturesPage());
+    expect(board.container.textContent).toContain("2 candidatures actives");
+    cleanup();
+
+    render(await MiseEnLocationPage());
+    expect(screen.getByText("Candidatures actives").previousElementSibling?.textContent).toBe("2");
+  });
+});
+
+describe("score moyen (A568)", () => {
+  it("une note absente n'est pas comptée comme zéro ; le nombre de dossiers notés est indiqué", async () => {
+    seed([row("a", "NEW", 90), row("b", "NEW", null)]);
+    const { container } = render(await CandidaturesPage());
+    expect(container.textContent).toContain("Score moyen : 90/100 (1 dossier noté sur 2)");
+    expect(container.textContent).not.toContain("45/100");
+  });
+
+  it("une vraie moyenne de 0 s'affiche", async () => {
+    seed([row("a", "NEW", 0)]);
+    const { container } = render(await CandidaturesPage());
+    expect(container.textContent).toContain("Score moyen : 0/100 (1 dossier noté sur 1)");
+  });
+
+  it("aucun dossier noté : la page le dit au lieu d'afficher une moyenne", async () => {
+    seed([row("a", "NEW", null), row("b", "CONTACTED", null)]);
+    const { container } = render(await CandidaturesPage());
+    expect(container.textContent).not.toContain("Score moyen :");
+    expect(container.textContent).toContain("Aucun dossier noté");
+  });
+
+  it("plusieurs dossiers notés : pluriel", async () => {
+    seed([row("a", "NEW", 70), row("b", "NEW", 75), row("c", "NEW", null)]);
+    const { container } = render(await CandidaturesPage());
+    expect(container.textContent).toContain("Score moyen : 73/100 (2 dossiers notés sur 3)");
+  });
+});

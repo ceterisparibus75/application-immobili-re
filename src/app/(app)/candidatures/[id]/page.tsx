@@ -30,6 +30,7 @@ import { CandidateStatusBadge } from "@/components/ui/status-badge";
 import { CandidateActions } from "./candidate-actions";
 import { candidateLeaseHref } from "./candidate-lease-href";
 import { ANONYMIZED_LABEL, isAnonymizedEmail } from "@/lib/rgpd-anonymize";
+import { isCandidateClosed } from "@/lib/candidate-status";
 
 export const metadata: Metadata = { title: "Candidature" };
 
@@ -57,7 +58,8 @@ export default async function CandidatureDetailPage({
   if (!societyId) redirect("/");
 
   const access = await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
-  // Restauration d'un locataire archivé : même niveau que l'action (GESTIONNAIRE).
+  // Restauration d'un locataire archivé et réouverture d'un dossier clos :
+  // même niveau que les actions (GESTIONNAIRE).
   const canEdit = Boolean(access?.role && hasMinRole(access.role, "GESTIONNAIRE"));
 
   const { id } = await params;
@@ -108,6 +110,11 @@ export default async function CandidatureDetailPage({
 
   // A370 : le bail complet est prérempli avec le lot visé et le locataire créé.
   const leaseHref = candidateLeaseHref({ lotId: lot?.id ?? null, tenantId: activeTenantId });
+
+  // A566 : dossier refusé ou désisté — conversion masquée, réouverture proposée.
+  const closedStatus = isCandidateClosed(candidate.status)
+    ? (candidate.status as "REJECTED" | "WITHDRAWN")
+    : null;
 
   const tags = jsonStringArray(candidate.tags);
   const documents = jsonStringArray(candidate.documents);
@@ -281,6 +288,7 @@ export default async function CandidatureDetailPage({
                 convertedTenantArchivedAt={convertedTenantArchivedAt ? formatDate(convertedTenantArchivedAt) : null}
                 restorableTenantId={restorableTenantId}
                 canEdit={canEdit}
+                closedStatus={closedStatus}
               />
               <Button asChild variant="outline" className="w-full">
                 <Link href={leaseHref}>Créer un bail complet</Link>

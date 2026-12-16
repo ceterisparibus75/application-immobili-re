@@ -3,8 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Loader2, UserPlus } from "lucide-react";
-import { convertCandidateToTenant } from "@/actions/candidate";
+import { ArrowRight, Loader2, RotateCcw, UserPlus } from "lucide-react";
+import { convertCandidateToTenant, reopenCandidate } from "@/actions/candidate";
+import { CANDIDATE_STATUS_LABELS } from "@/lib/labels/candidate-status";
 import { Button } from "@/components/ui/button";
 import { CandidateContactDialog, type CandidateContact } from "./candidate-contact-dialog";
 import { RestoreTenantButton } from "@/components/tenants/restore-tenant-button";
@@ -23,8 +24,15 @@ type CandidateActionsProps = {
   convertedTenantArchivedAt?: string | null;
   /** Locataire archivé restaurable (présent, non anonymisé). */
   restorableTenantId?: string | null;
-  /** GESTIONNAIRE minimum (rôle lu par la page) : bouton « Restaurer le locataire ». */
+  /** GESTIONNAIRE minimum (rôle lu par la page) : boutons « Restaurer le locataire » et « Rouvrir le dossier ». */
   canEdit?: boolean;
+  /** A566 : dossier clos (refusé ou désisté) — pas de conversion sans réouverture. */
+  closedStatus?: "REJECTED" | "WITHDRAWN" | null;
+};
+
+const CLOSED_EXPLANATION: Record<"REJECTED" | "WITHDRAWN", string> = {
+  REJECTED: "Cette candidature a été refusée",
+  WITHDRAWN: "Le candidat s'est désisté",
 };
 
 export function CandidateActions({
@@ -37,12 +45,25 @@ export function CandidateActions({
   convertedTenantArchivedAt = null,
   restorableTenantId = null,
   canEdit = false,
+  closedStatus = null,
 }: CandidateActionsProps) {
   const canRestore = Boolean(restorableTenantId) && canEdit;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [contactOpen, setContactOpen] = useState(false);
   const missingEmail = !contact.email;
+
+  function handleReopen() {
+    startTransition(async () => {
+      const result = await reopenCandidate(societyId, candidateId);
+      if (!result.success || !result.data) {
+        toast.error(result.error ?? "Réouverture impossible");
+        return;
+      }
+      toast.success(`Dossier rouvert à l'étape « ${CANDIDATE_STATUS_LABELS[result.data.status]} »`);
+      router.refresh();
+    });
+  }
 
   function handleConvert() {
     if (missingEmail) {
@@ -97,6 +118,20 @@ export function CandidateActions({
           Ouvrir le locataire créé
           <ArrowRight className="h-4 w-4" />
         </Button>
+      ) : closedStatus ? (
+        <div className="space-y-2">
+          <p role="status" className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
+            {CLOSED_EXPLANATION[closedStatus]} : le dossier est clos et sorti du suivi actif.
+            Rouvrez le dossier avant de créer le locataire.
+            {canEdit ? "" : " Seul un gestionnaire de la société peut le rouvrir."}
+          </p>
+          {canEdit && (
+            <Button type="button" variant="outline" onClick={handleReopen} disabled={isPending} className="w-full gap-2">
+              {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+              Rouvrir le dossier
+            </Button>
+          )}
+        </div>
       ) : (
         <Button
           type="button"
@@ -109,7 +144,7 @@ export function CandidateActions({
           {!isPending && <ArrowRight className="h-4 w-4" />}
         </Button>
       )}
-      {!convertedTenantId && !convertedTenantArchived && !convertedTenantMissing && missingEmail && (
+      {!convertedTenantId && !convertedTenantArchived && !convertedTenantMissing && !closedStatus && missingEmail && (
         <p className="text-xs text-muted-foreground">
           Le courriel du candidat manque : complétez-le avec « Modifier les coordonnées » avant de créer le locataire.
         </p>

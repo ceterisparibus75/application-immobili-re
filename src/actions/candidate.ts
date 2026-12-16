@@ -22,6 +22,13 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
+import {
+  convertibleCandidateStatusFilter,
+  isCandidateClosed,
+  reopenTargetStatus,
+} from "@/lib/candidate-status";
+import { CANDIDATE_STATUS_LABELS } from "@/lib/labels/candidate-status";
+import type { CandidateStatus } from "@/generated/prisma/client";
 
 function candidateRiskIndicator(score?: number | null): "VERT" | "ORANGE" | "ROUGE" {
   if (score === null || score === undefined) return "VERT";
@@ -73,6 +80,15 @@ function emptyToNull(value: string | null | undefined): string | null | undefine
   if (value === undefined) return undefined;
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
+}
+
+const STATUS_CHANGED_MESSAGE =
+  "Le statut de la candidature a été modifié entre-temps (conversion, rejet ou réouverture) : rechargez la fiche, puis recommencez si besoin.";
+
+/** A566 : dossier refusé ou désisté — la conversion exige une réouverture. */
+function closedCandidateMessage(status: string): string {
+  const label = CANDIDATE_STATUS_LABELS[status as CandidateStatus] ?? status;
+  return `Ce dossier est clos (${label}) : aucun locataire n'a été créé. Utilisez « Rouvrir le dossier » sur la fiche de la candidature avant de créer le locataire.`;
 }
 
 const MISSING_EMAIL_MESSAGE =
@@ -191,10 +207,18 @@ export async function updateCandidate(
     const refsError = await candidateReferencesError(societyId, data);
     if (refsError) return { success: false, error: refsError };
 
-    // Mise à jour et historique dans la même transaction.
-    await prisma.$transaction(async (tx) => {
-      await tx.candidate.update({ where: { id, societyId }, data: updateData });
-      if (data.status && current.status !== data.status) {
+    // Mise à jour et historique dans la même transaction. Changement de
+    // statut : écriture conditionnelle sur le statut lu (A566) — une
+    // conversion, un rejet ou une réouverture validés entre-temps font
+    // échouer cette mise à jour au lieu d'être écrasés.
+    const statusChanges = Boolean(data.status && current.status !== data.status);
+    const applied = await prisma.$transaction(async (tx) => {
+      if (statusChanges) {
+        const updated = await tx.candidate.updateMany({
+          where: { id, societyId, status: current.status },
+          data: updateData,
+        });
+        if (updated.count !== 1) return false;
         await tx.candidateActivity.create({
           data: {
             candidateId: id,
@@ -203,8 +227,12 @@ export async function updateCandidate(
             userId: context.userId,
           },
         });
+        return true;
       }
+      await tx.candidate.update({ where: { id, societyId }, data: updateData });
+      return true;
     });
+    if (!applied) return { success: false, error: STATUS_CHANGED_MESSAGE };
 
     await createAuditLog({
       societyId,
@@ -215,6 +243,8 @@ export async function updateCandidate(
     });
 
     revalidatePath("/candidatures");
+    revalidatePath(`/candidatures/${id}`);
+    if (statusChanges) revalidatePath("/location/mise-en-location");
     return { success: true, data: { id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -308,11 +338,14 @@ export async function convertCandidateToTenant(
     // transaction, après la prise de conversion (A367).
     const precheck = await prisma.candidate.findFirst({
       where: { id: candidateId, societyId },
-      select: { id: true, email: true, convertedAt: true, convertedTenantId: true },
+      select: { id: true, email: true, status: true, convertedAt: true, convertedTenantId: true },
     });
 
     if (!precheck) return { success: false, error: "Candidature introuvable" };
     if (precheck.convertedAt) return alreadyConverted(societyId, precheck.convertedTenantId);
+    // A566 : un dossier refusé ou désisté ne se convertit pas (lien direct,
+    // onglet ancien) ; il faut d'abord le rouvrir.
+    if (isCandidateClosed(precheck.status)) return { success: false, error: closedCandidateMessage(precheck.status) };
     if (!precheck.email?.trim()) return { success: false, error: MISSING_EMAIL_MESSAGE };
 
     let outcome: ConversionOutcome;
@@ -323,8 +356,11 @@ export async function convertCandidateToTenant(
         //    ligne puis ne trouve plus de ligne à modifier). La ligne reste
         //    verrouillée jusqu'à la fin de la transaction : une modification
         //    des coordonnées lancée après attend la fin de la conversion.
+        //    A566 : la prise exige aussi un dossier non clos — un rejet validé
+        //    après la lecture préalable fait échouer la prise (PostgreSQL
+        //    réévalue la condition sur la ligne à jour après le verrou).
         const claimed = await tx.candidate.updateMany({
-          where: { id: precheck.id, societyId, convertedAt: null },
+          where: { id: precheck.id, societyId, convertedAt: null, status: convertibleCandidateStatusFilter() },
           data: { convertedAt: new Date(), status: "ACCEPTED" },
         });
         if (claimed.count !== 1) return { kind: "already" };
@@ -422,8 +458,14 @@ export async function convertCandidateToTenant(
     if (outcome.kind === "already") {
       const winner = await prisma.candidate.findFirst({
         where: { id: precheck.id, societyId },
-        select: { convertedTenantId: true },
+        select: { status: true, convertedAt: true, convertedTenantId: true },
       });
+      // Prise refusée : soit une autre conversion a gagné, soit le dossier a
+      // été clos entre-temps (A566).
+      if (winner && !winner.convertedAt && isCandidateClosed(winner.status)) {
+        return { success: false, error: closedCandidateMessage(winner.status) };
+      }
+      if (winner && !winner.convertedAt) return { success: false, error: STATUS_CHANGED_MESSAGE };
       return alreadyConverted(societyId, winner?.convertedTenantId ?? null);
     }
     const tenant = { id: outcome.tenantId };
@@ -455,6 +497,79 @@ export async function convertCandidateToTenant(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[convertCandidateToTenant]", error);
     return { success: false, error: "Erreur lors de la conversion" };
+  }
+}
+
+/**
+ * « Rouvrir le dossier » (A566) : un dossier refusé ou désisté revient à
+ * l'étape active qui précédait sa clôture (historique), à défaut « Nouveau ».
+ * Écriture conditionnelle sur le statut lu ; réouverture tracée dans
+ * l'historique de la candidature et le journal d'audit. Préalable à toute
+ * conversion d'un dossier clos.
+ */
+export async function reopenCandidate(
+  societyId: string,
+  candidateId: string
+): Promise<ActionResult<{ status: CandidateStatus }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    const current = await prisma.candidate.findFirst({
+      where: { id: candidateId, societyId },
+      select: {
+        id: true,
+        status: true,
+        activities: {
+          where: { type: "STATUS_CHANGE" },
+          orderBy: { createdAt: "desc" },
+          take: 50,
+          select: { content: true },
+        },
+      },
+    });
+    if (!current) return { success: false, error: "Candidature introuvable" };
+    if (!isCandidateClosed(current.status)) {
+      return { success: false, error: "Ce dossier n'est pas clos : il n'y a rien à rouvrir." };
+    }
+
+    const target = reopenTargetStatus(current.status, current.activities.map((a) => a.content));
+
+    const reopened = await prisma.$transaction(async (tx) => {
+      const updated = await tx.candidate.updateMany({
+        where: { id: current.id, societyId, status: current.status },
+        data: { status: target },
+      });
+      if (updated.count !== 1) return false;
+      await tx.candidateActivity.create({
+        data: {
+          candidateId: current.id,
+          type: "STATUS_CHANGE",
+          content: `Dossier rouvert : ${current.status} → ${target}`,
+          userId: context.userId,
+        },
+      });
+      return true;
+    });
+    if (!reopened) return { success: false, error: STATUS_CHANGED_MESSAGE };
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "Candidate",
+      entityId: current.id,
+      details: { action: "REOPEN_CANDIDATE", from: current.status, to: target },
+    });
+
+    revalidatePath("/candidatures");
+    revalidatePath(`/candidatures/${current.id}`);
+    revalidatePath("/location/mise-en-location");
+    return { success: true, data: { status: target } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[reopenCandidate]", error);
+    return { success: false, error: "Erreur lors de la réouverture" };
   }
 }
 
