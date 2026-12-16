@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Download, FileSpreadsheet, Info, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 
 import { getAnnualStatements, type AnnualStatementLine, type AnnualStatements } from "@/actions/annual-statements";
@@ -53,7 +54,12 @@ function StatementTable({
             {lines.map((line) => (
               <TableRow key={`${line.accountId}-${line.code}`}>
                 <TableCell className="font-mono text-sm font-medium">{line.code}</TableCell>
-                <TableCell>{line.label}</TableCell>
+                <TableCell>
+                  {line.label}
+                  {line.collectiveAccountCode && (
+                    <span className="block text-xs text-muted-foreground">Collectif {line.collectiveAccountCode}</span>
+                  )}
+                </TableCell>
                 <TableCell className="text-right font-mono">{formatCurrency(line.amount)}</TableCell>
               </TableRow>
             ))}
@@ -106,6 +112,9 @@ function AssetTable({ data }: { data: AnnualStatements }) {
                     <span className="block text-xs text-muted-foreground">
                       Déduit : {line.depreciationAccounts.join(", ")}
                     </span>
+                  )}
+                  {line.collectiveAccountCode && (
+                    <span className="block text-xs text-muted-foreground">Collectif {line.collectiveAccountCode}</span>
                   )}
                 </TableCell>
                 <TableCell className="text-right font-mono">{formatCurrency(line.gross ?? line.amount)}</TableCell>
@@ -264,7 +273,11 @@ export default function AnnualStatementsPage() {
                       : `${data.balanceSheet.unclassified.length} comptes ne sont rattachés à aucune classe du plan comptable`}
                   </p>
                   <p className="text-muted-foreground">
-                    Leur classe ne se déduit pas du code (comptes auxiliaires importés du grand livre) : ils sont présentés à l’actif ou au passif selon le sens de leur solde. Leur rubrique exacte reste à vérifier.
+                    Comptes auxiliaires sans compte collectif : ils sont présentés à l’actif ou au passif selon le sens de leur solde. Rattachez-les à leur compte collectif dans le{" "}
+                    <Link href="/comptabilite/plan-comptable" className="underline">
+                      plan comptable
+                    </Link>{" "}
+                    (bouton « Compte collectif »).
                   </p>
                   <ul className="list-inside list-disc">
                     {data.balanceSheet.unclassified.map((account) => (

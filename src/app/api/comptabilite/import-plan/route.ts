@@ -53,6 +53,11 @@ function inferClass(code: string): string {
 
   if (first >= "1" && first <= "7") return first;
 
+  // Compte auxiliaire (code non numérique, ex. LOC001) : classe donnée par son
+  // compte collectif, choisi à l'import (décision du 16/12/2026, audit A390) ;
+  // « 6 » en faisait une charge.
+  if (!/^[0-9]/.test(first)) return "AUX";
+
   return "6";
 
 }

@@ -74,7 +74,7 @@ describe("annualStatementsToCsv", () => {
     expect(csv).toContain("Actif;213100;Immeuble;90000,00;100000,00;10000,00");
     expect(csv).toContain("Actif;TOTAL;Total actif;90850,00;100850,00;10000,00");
     expect(csv).not.toContain("Passif;281310");
-    expect(csv).toContain("Avertissement;LOC001;Client locataire : compte non rattaché à une classe du plan comptable, présenté à l’actif selon son solde;850,00");
+    expect(csv).toContain("Avertissement;LOC001;Client locataire : compte auxiliaire sans compte collectif, présenté à l’actif selon son solde;850,00");
     expect(csv).toContain("Contrôle;EQUILIBRE;Actif et passif égaux au centime;0,00");
   });
 });
