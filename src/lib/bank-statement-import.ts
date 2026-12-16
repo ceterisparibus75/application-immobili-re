@@ -1,4 +1,6 @@
 import { normalizeLabel } from "@/lib/normalize-label";
+import { IMPORT_DATE_FORMATS, isValidCalendarDate, parseImportDate } from "@/lib/date-parse";
+import { parseImportAmount, type ParsedImportAmount } from "@/lib/import-amount";
 
 /**
  * Logique pure de l'import des relevés bancaires (CSV, XLSX, PDF lu par l'IA) :
@@ -8,48 +10,39 @@ import { normalizeLabel } from "@/lib/normalize-label";
 
 // ─── Dates ────────────────────────────────────────────────────────────────────
 
-const MIN_YEAR = 1900;
-const MAX_YEAR = 2100;
-
-/** Vrai si (année, mois 1-12, jour) désigne un jour qui existe au calendrier. */
-export function isValidCalendarDate(year: number, month: number, day: number): boolean {
-  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
-  if (year < MIN_YEAR || year > MAX_YEAR || month < 1 || month > 12 || day < 1 || day > 31) return false;
-  // Recomposition : le 31/02 deviendrait le 03/03 — jour, mois et année doivent revenir identiques.
-  const d = new Date(Date.UTC(year, month - 1, day));
-  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
-}
+// Règle commune des dates importées (A236) : `src/lib/date-parse.ts`.
+export { isValidCalendarDate };
 
 /**
- * Lit une date de relevé : `AAAA-MM-JJ` (ISO, heure éventuelle) ou `JJ/MM/AAAA`,
- * `JJ-MM-AAAA`, `JJ.MM.AAAA`. Retourne `null` pour une date absente, illisible
- * ou inexistante (31/02, 29/02 d'une année non bissextile, mois 13…) : jamais
- * de report silencieux au mois suivant.
+ * Lit une date de relevé : `AAAA-MM-JJ` (ISO, heure éventuelle ignorée) ou
+ * `JJ/MM/AAAA`, `JJ-MM-AAAA`, `JJ.MM.AAAA` — règle unique `parseImportDate`.
+ * Retourne `null` pour une date absente, illisible, ambiguë ou inexistante
+ * (31/02, 29/02 d'une année non bissextile, mois 13…) : jamais de report
+ * silencieux au mois suivant. La date rendue est le jour à minuit UTC.
  */
 export function parseStatementDate(input: string | null | undefined): Date | null {
-  if (typeof input !== "string" || !input.trim()) return null;
-  const s = input.trim();
-
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) {
-    if (!isValidCalendarDate(Number(iso[1]), Number(iso[2]), Number(iso[3]))) return null;
-    const d = new Date(s);
-    return isNaN(d.getTime()) ? null : d;
-  }
-
-  const fr = s.match(/^(\d{2})[/\-.](\d{2})[/\-.](\d{4})/);
-  if (fr) {
-    const day = Number(fr[1]);
-    const month = Number(fr[2]);
-    const year = Number(fr[3]);
-    if (!isValidCalendarDate(year, month, day)) return null;
-    return new Date(year, month - 1, day);
-  }
-
-  return null;
+  if (typeof input !== "string") return null;
+  const parsed = parseImportDate(input);
+  if (parsed.status !== "ok") return null;
+  const [y, m, d] = parsed.value.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
 }
 
-/** Clé de jour `AAAA-MM-JJ` (heure locale, comme l'empreinte historique). */
+// ─── Montants ─────────────────────────────────────────────────────────────────
+
+/**
+ * Lit un montant de relevé (A235) — règle commune `parseImportAmount`
+ * (`src/lib/import-amount.ts`, centimes entiers) : signe moins final
+ * « 125,00- », parenthèses comptables « (125,00) », signe moins typographique
+ * (U+2212) ou tiret demi-cadratin (U+2013), espaces insécables, symbole €.
+ * Une valeur illisible (« 12x34 ») rend `invalid`, jamais zéro ni une lecture
+ * partielle.
+ */
+export function parseStatementAmount(raw: unknown): ParsedImportAmount {
+  return parseImportAmount(typeof raw === "string" ? raw.replace(/[\u2013\u2012\u2014]/g, "-") : raw);
+}
+
+/** Clé de jour `AAAA-MM-JJ` (heure locale, comme l'empreinte historique ; le serveur tourne en UTC). */
 export function toDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -62,12 +55,16 @@ function dayNumber(d: Date): number {
 // ─── Classement des lignes ────────────────────────────────────────────────────
 
 export type StatementImportRow = {
+  /** Jour « AAAA-MM-JJ » (ou texte d'origine si la date est illisible, pour le message). */
   transactionDate: string;
-  amount: number;
+  /** Montant en euros ; `null` si la cellule est vide ou illisible (la ligne est alors rejetée). */
+  amount: number | null;
   label: string;
   reference?: string;
   /** Numéro de la ligne dans le fichier d'origine (en-tête compris), pour les messages. */
   line?: number;
+  /** Motif de lecture du montant (« montant « 12x34 » illisible »), repris dans le rejet. */
+  amountError?: string;
 };
 
 export type ExistingStatementTransaction = {
@@ -81,6 +78,8 @@ export type ExistingStatementTransaction = {
 
 export type StatementRowDecision =
   | { kind: "invalid"; index: number; line: number; reason: string }
+  /** Ligne vide ou ligne de total/solde sans date : ignorée explicitement, avec son motif (A237). */
+  | { kind: "ignored"; index: number; line: number; reason: string }
   | { kind: "duplicate"; index: number; line: number }
   | {
       kind: "new";
@@ -112,10 +111,20 @@ function referencesConflict(a: string | null, b: string | null): boolean {
 type KnownOperation = { day: number; reference: string | null };
 
 /**
+ * Ligne de total ou de solde d'un export bancaire (« Total des opérations »,
+ * « Solde au 31/01/2026 », « Sous-total », « Report »…) : ignorée seulement
+ * quand elle n'a pas de date — une opération datée est toujours examinée.
+ */
+const TOTAL_LINE_RE = /^(?:total|totaux|sous[- ]?total|solde|ancien solde|nouveau solde|report|à reporter|a reporter)\b/i;
+
+/**
  * Classe les lignes d'un relevé.
  *
- * - **Invalide** : date absente ou inexistante, libellé vide, montant illisible —
- *   rejetée avec le numéro de ligne et la raison.
+ * - **Ignorée** (A237) : ligne vide, ou ligne de total / de solde sans date —
+ *   comptée et listée avec son motif.
+ * - **Invalide** : date absente, illisible, ambiguë ou inexistante, libellé
+ *   vide, montant absent, illisible ou nul — rejetée avec le numéro de ligne et
+ *   la raison.
  * - **Doublon** (écarté) : référence déjà connue du compte (`externalId`), ou
  *   même jour + même montant + même libellé normalisé, sauf si les deux
  *   opérations portent des références différentes.
@@ -157,21 +166,41 @@ export function classifyStatementRows(
   return rows.map((row, index): StatementRowDecision => {
     const line = typeof row.line === "number" && row.line > 0 ? row.line : index + 1;
     const rawDate = typeof row.transactionDate === "string" ? row.transactionDate.trim() : "";
+    const label = typeof row.label === "string" ? row.label.trim() : "";
+    const amountGiven = (row.amount !== null && row.amount !== undefined) || !!row.amountError;
 
+    // Chaque ligne a un sort explicite (A237) : rien n'est retiré avant ce classement.
+    if (!rawDate && !label && !amountGiven) {
+      return { kind: "ignored", index, line, reason: `Ligne ${line} : ligne vide.` };
+    }
+    if (!rawDate && TOTAL_LINE_RE.test(label)) {
+      return { kind: "ignored", index, line, reason: `Ligne ${line} : ligne de total ou de solde « ${label} » sans date.` };
+    }
     if (!rawDate) return { kind: "invalid", index, line, reason: `Ligne ${line} : date absente.` };
-    const date = parseStatementDate(rawDate);
-    if (!date) {
+    const parsedDate = parseImportDate(rawDate);
+    if (parsedDate.status !== "ok") {
+      const detail =
+        parsedDate.status === "invalid" ? parsedDate.reason : `date « ${rawDate} » invalide (attendu ${IMPORT_DATE_FORMATS})`;
+      return { kind: "invalid", index, line, reason: `Ligne ${line} : ${detail}.` };
+    }
+    const [year, month, day0] = parsedDate.value.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day0));
+    if (!label) return { kind: "invalid", index, line, reason: `Ligne ${line} : libellé absent.` };
+    if (row.amount === null || row.amount === undefined) {
       return {
         kind: "invalid",
         index,
         line,
-        reason: `Ligne ${line} : date « ${rawDate} » invalide (jour inexistant ou format non reconnu, attendu JJ/MM/AAAA ou AAAA-MM-JJ).`,
+        reason: `Ligne ${line} : ${row.amountError ?? "montant absent"}.`,
       };
     }
-    const label = typeof row.label === "string" ? row.label.trim() : "";
-    if (!label) return { kind: "invalid", index, line, reason: `Ligne ${line} : libellé absent.` };
     if (typeof row.amount !== "number" || !Number.isFinite(row.amount)) {
       return { kind: "invalid", index, line, reason: `Ligne ${line} : montant illisible.` };
+    }
+    // Montant arrondi au centime (lecture en centimes entiers) ; un montant nul n'est pas une opération.
+    const amount = Math.round(row.amount * 100) / 100;
+    if (amount === 0) {
+      return { kind: "invalid", index, line, reason: `Ligne ${line} : montant nul (0,00 €), opération non importée.` };
     }
 
     const reference = row.reference?.trim() || null;
@@ -179,7 +208,7 @@ export function classifyStatementRows(
     // 1. Référence bancaire déjà connue du compte (ou plus haut dans le fichier).
     if (reference && externalIds.has(reference)) return { kind: "duplicate", index, line };
 
-    const key = `${Math.round(row.amount * 100)}|${normalizeLabel(label)}`;
+    const key = `${Math.round(amount * 100)}|${normalizeLabel(label)}`;
     const day = dayNumber(date);
     const candidates = byAmountAndLabel.get(key) ?? [];
     const comparable = candidates.filter((c) => !referencesConflict(reference, c.reference));
@@ -193,6 +222,112 @@ export function classifyStatementRows(
     remember(key, { day, reference });
     if (reference) externalIds.add(reference);
 
-    return { kind: "new", index, line, date, label, reference, amount: row.amount, possibleDuplicate };
+    return { kind: "new", index, line, date, label, reference, amount, possibleDuplicate };
   });
+}
+
+// ─── Lignes d'un fichier CSV / XLSX ───────────────────────────────────────────
+
+/** Valeur d'une cellule telle que la rend `parseImportFile` (`cellValues`). */
+export type StatementCellValue = string | number | Date | null | undefined;
+
+export type StatementColumnMapping = {
+  date: string;
+  amount: string;
+  label: string;
+  reference: string;
+  debit: string;
+  credit: string;
+  amountMode: "single" | "split";
+};
+
+export type StatementSourceFile = {
+  rows: Record<string, string>[];
+  /** Valeurs typées (dates Excel, nombres) alignées sur `rows`, si le lecteur les fournit. */
+  cellValues?: Record<string, StatementCellValue>[];
+  /** Numéro de ligne d'origine de chaque enregistrement (en-tête = 1). */
+  lineNumbers?: number[];
+  /** Lignes entièrement vides entre l'en-tête et la dernière ligne remplie. */
+  emptyLines?: number[];
+};
+
+function centsToEuros(cents: number): number {
+  return cents / 100;
+}
+
+function amountFromCell(raw: StatementCellValue, column: string): { cents: number | null; error?: string; empty: boolean } {
+  if (raw instanceof Date) return { cents: null, error: `montant de la colonne « ${column} » illisible (date)`, empty: false };
+  const parsed = parseStatementAmount(raw);
+  if (parsed.status === "empty") return { cents: null, empty: true };
+  if (parsed.status === "invalid") {
+    return { cents: null, error: `montant « ${String(raw).trim()} » illisible (colonne « ${column} »)`, empty: false };
+  }
+  return { cents: parsed.cents, empty: false };
+}
+
+/**
+ * Transforme les enregistrements d'un fichier CSV / XLSX en lignes de relevé,
+ * SANS en retirer aucune (A237) : chaque enregistrement et chaque ligne vide
+ * intermédiaire donnent une ligne, que `classifyStatementRows` classe
+ * ensuite (importée, rejetée, ignorée, doublon). Les dates sont ramenées à
+ * « AAAA-MM-JJ » par `parseImportDate` (dates Excel comprises, A236) ; les
+ * montants sont lus par `parseStatementAmount` (A235) — un montant illisible
+ * donne `amount: null` et son motif, jamais zéro. Numéros de ligne d'origine
+ * conservés (A241).
+ *
+ * Débit / crédit séparés : débit = sortie (négatif), crédit = entrée
+ * (positif) ; les deux renseignés et non nuls = ligne rejetée (sens ambigu).
+ */
+export function buildStatementRows(file: StatementSourceFile, mapping: StatementColumnMapping): StatementImportRow[] {
+  const out: Array<StatementImportRow & { line: number }> = [];
+
+  file.rows.forEach((record, index) => {
+    const typed = file.cellValues?.[index];
+    const value = (column: string): StatementCellValue => {
+      if (!column) return undefined;
+      const v = typed?.[column];
+      return v === undefined ? record[column] : v;
+    };
+    const text = (column: string) => (column ? (record[column] ?? "").trim() : "");
+    const line = file.lineNumbers?.[index] ?? index + 2;
+
+    const date = parseImportDate(value(mapping.date));
+    const transactionDate = date.status === "ok" ? date.value : text(mapping.date);
+
+    let amount: number | null = null;
+    let amountError: string | undefined;
+    if (mapping.amountMode === "single") {
+      const a = amountFromCell(value(mapping.amount), mapping.amount);
+      amount = a.cents === null ? null : centsToEuros(a.cents);
+      amountError = a.error;
+    } else {
+      const d = amountFromCell(value(mapping.debit), mapping.debit);
+      const c = amountFromCell(value(mapping.credit), mapping.credit);
+      if (d.error || c.error) {
+        amountError = d.error ?? c.error;
+      } else if (d.cents && c.cents) {
+        amountError = "débit et crédit renseignés sur la même ligne (sens de l'opération ambigu)";
+      } else if (d.cents) {
+        amount = centsToEuros(-Math.abs(d.cents));
+      } else if (c.cents) {
+        amount = centsToEuros(Math.abs(c.cents));
+      } else if (!d.empty || !c.empty) {
+        amount = 0; // « 0,00 » renseigné : rejeté comme montant nul.
+      }
+    }
+
+    out.push({
+      transactionDate,
+      amount,
+      label: text(mapping.label),
+      reference: text(mapping.reference) || undefined,
+      line,
+      ...(amountError ? { amountError } : {}),
+    });
+  });
+
+  for (const line of file.emptyLines ?? []) {
+    out.push({ transactionDate: "", amount: null, label: "", line });
+  }
+  return out.sort((a, b) => a.line - b.line);
 }
