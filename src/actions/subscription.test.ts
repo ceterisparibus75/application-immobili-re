@@ -629,18 +629,58 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
       pending_update: null,
     })
     vi.mocked(getStripe).mockReturnValue({ subscriptions: { update, retrieve } } as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
 
     const r = await changeSubscriptionPlan("society-1", "PRO" as never, "monthly")
-    expect(r.success).toBe(true)
+    expect(r).toEqual({ success: true, data: { updated: true } })
     expect(update).toHaveBeenNthCalledWith(1, "sub_stripe_1", expect.objectContaining({
       payment_behavior: "pending_if_incomplete",
       items: [{ id: "si_1", price: "price_pro_m" }],
     }))
     expect(update.mock.calls[0][1]).not.toHaveProperty("metadata")
     expect(update).toHaveBeenNthCalledWith(2, "sub_stripe_1", { metadata: { societyId: "society-1", planId: "PRO" } })
-    expect(prismaMock.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+    // Réécriture conditionnelle après Stripe, hors de toute transaction (relecture R13).
+    expect(prismaMock.subscription.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { societyId: "society-1", stripeSubscriptionId: "sub_stripe_1" },
       data: expect.objectContaining({ planId: "PRO" }),
     }))
+    // Réservation « changement en cours » posée puis retirée.
+    expect(prismaMock.verificationToken.create).toHaveBeenCalledTimes(1)
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenLastCalledWith({ where: { token: expect.stringContaining("owner-billing-change:") } })
+  })
+
+  it("Stripe modifié mais base non mise à jour : message d'information, pas d'erreur sèche (relecture R13)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
+    const { getStripe } = await import("@/lib/stripe")
+    const { update, retrieve } = mockStripe({
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] },
+      latest_invoice: { id: "in_1", status: "paid", amount_due: 100, hosted_invoice_url: null, payment_intent: { status: "succeeded" } },
+      pending_update: null,
+    })
+    vi.mocked(getStripe).mockReturnValue({ subscriptions: { update, retrieve } } as never)
+    // Seule la réécriture finale (par société et abonnement Stripe) échoue.
+    prismaMock.subscription.updateMany.mockImplementation((async (args: { where: { societyId?: string } }) => {
+      if (args.where.societyId) throw new Error("base indisponible")
+      return { count: 1 }
+    }) as never)
+
+    const r = await changeSubscriptionPlan("society-1", "PRO" as never, "monthly")
+    expect(r).toEqual({ success: true, data: { updated: true, notice: "Votre formule a été modifiée chez Stripe ; l'affichage sera mis à jour sous peu." } })
+  })
+
+  it("changement d'abonnement déjà en cours pour le propriétaire : refus clair, aucun appel de modification Stripe", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
+    prismaMock.verificationToken.findUnique.mockResolvedValue({ identifier: "x", token: "t", expires: new Date(Date.now() + 60_000) } as never)
+    const { getStripe } = await import("@/lib/stripe")
+    const { update, retrieve } = mockStripe({ status: "active", items: { data: [] } })
+    vi.mocked(getStripe).mockReturnValue({ subscriptions: { update, retrieve } } as never)
+
+    const r = await changeSubscriptionPlan("society-1", "PRO" as never, "monthly")
+    expect(r).toEqual({ success: false, error: "Un changement d'abonnement est en cours, réessayez dans un instant." })
+    expect(update).not.toHaveBeenCalled()
   })
 
   it("upgrade dont le paiement reste en attente : offre inchangée, renvoi vers la facture", async () => {

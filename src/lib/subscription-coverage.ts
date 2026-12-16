@@ -11,7 +11,9 @@
  *    rattaché à une « société de facturation » (celle qui porte l'abonnement Stripe).
  * 2. L'abonnement couvre SES sociétés (même `ownerId`) et elles seules, jusqu'au quota
  *    de la formule : Starter 1, Pro 3, Enterprise illimité. Ordre : la société de
- *    facturation d'abord, puis les autres par date de création croissante. Une société
+ *    facturation d'abord, puis les autres par date de rattachement au propriétaire
+ *    (`ownerAttachedAt`, posée par claimSociety), sinon date de création, croissante —
+ *    une société rattachée passe donc toujours après les autres. Une société
  *    d'un autre propriétaire n'est jamais couverte. Une société sans propriétaire
  *    (`ownerId` vide, données anciennes) ne dépend que de son propre abonnement.
  * 3. Abonnement « en cours » = statut ACTIVE, ou période d'essai Stripe (TRIALING avec
@@ -48,7 +50,14 @@ export interface CoverageSociety {
   id: string;
   name: string;
   createdAt: Date;
+  /** Date de rattachement au propriétaire (claimSociety) ; absente = date de création. */
+  ownerAttachedAt?: Date | null;
   subscription: CoverageSubscription | null;
+}
+
+/** Rang dans l'ordre de couverture : date de rattachement, sinon date de création (décision « Toujours en dernier » du 16/12/2026). */
+function orderDate(society: CoverageSociety): number {
+  return (society.ownerAttachedAt ?? society.createdAt).getTime();
 }
 
 function asPlanId(planId: string | null | undefined): PlanId {
@@ -111,7 +120,7 @@ export interface CoverageOverride {
 
 /** Calcul pur de la couverture d'un propriétaire (voir les règles en tête du fichier). */
 export function computeOwnerCoverage(societies: CoverageSociety[], override?: CoverageOverride): OwnerCoverage {
-  const byCreation = [...societies].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+  const byCreation = [...societies].sort((a, b) => orderDate(a) - orderDate(b) || a.id.localeCompare(b.id));
 
   const payers: { society: CoverageSociety; planId: PlanId }[] = [];
   for (const society of byCreation) {
@@ -181,6 +190,7 @@ const SOCIETY_SELECT = {
   id: true,
   name: true,
   createdAt: true,
+  ownerAttachedAt: true,
   proprietaire: { select: { siret: true, userId: true } },
   subscription: { select: { planId: true, status: true, stripeSubscriptionId: true, trialEnd: true, cancelAt: true, currentPeriodEnd: true } },
 } as const;
@@ -189,6 +199,7 @@ type SocietyRow = {
   id: string;
   name: string;
   createdAt: Date;
+  ownerAttachedAt?: Date | null;
   proprietaire: { siret: string | null; userId: string | null } | null;
   subscription: CoverageSubscription | null;
 };
@@ -216,19 +227,22 @@ async function buildScope(ownerId: string | null, rows: SocietyRow[] | null | un
         continue;
       }
     }
-    societies.push({ id: row.id, name: row.name, createdAt: row.createdAt, subscription: row.subscription ?? null });
+    societies.push({ id: row.id, name: row.name, createdAt: row.createdAt, ownerAttachedAt: row.ownerAttachedAt ?? null, subscription: row.subscription ?? null });
   }
   return { ownerId, societies, exemptSocietyCount, coverage: computeOwnerCoverage(societies) };
 }
 
-/** Périmètre de couverture d'une société : les sociétés de son propriétaire. null pour une démo ou une société inconnue. */
-export async function loadOwnerScopeForSociety(societyId: string): Promise<OwnerScope | null> {
-  const society = await prisma.society.findUnique({
+/**
+ * Périmètre de couverture d'une société : les sociétés de son propriétaire. null pour une
+ * démo ou une société inconnue. `db` : transaction qui tient le verrou du propriétaire.
+ */
+export async function loadOwnerScopeForSociety(societyId: string, db: CoverageDb = prisma): Promise<OwnerScope | null> {
+  const society = await db.society.findUnique({
     where: { id: societyId },
     select: { id: true, ownerId: true, isDemo: true },
   });
   if (!society || society.isDemo) return null;
-  const rows = (await prisma.society.findMany({
+  const rows = (await db.society.findMany({
     where: society.ownerId ? { ownerId: society.ownerId, isDemo: false } : { id: society.id },
     select: SOCIETY_SELECT,
     orderBy: { createdAt: "asc" },

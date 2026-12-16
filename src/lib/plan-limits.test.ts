@@ -25,6 +25,9 @@ import {
   checkSignatureFeature,
   requiresTwoFactor,
 } from "./plan-limits";
+import { resetStripeRefreshThrottle as resetStripeRefreshThrottleForTests } from "./plan-limits";
+// Relectures Stripe limitées par intervalle (relecture R13) : remises à zéro entre les tests.
+beforeEach(() => resetStripeRefreshThrottleForTests());
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const USER_ID = "clh3x2z4k0001qh8g7z1y2v3u";

@@ -14,6 +14,9 @@ vi.mock("@/lib/plan-limits", async (importOriginal) => await importOriginal());
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { checkApiAccess } from "./plan-limits";
+import { resetStripeRefreshThrottle as resetStripeRefreshThrottleForTests } from "./plan-limits";
+// Relectures Stripe limitées par intervalle (relecture R13) : remises à zéro entre les tests.
+beforeEach(() => resetStripeRefreshThrottleForTests());
 
 const SOC = "soc-1";
 

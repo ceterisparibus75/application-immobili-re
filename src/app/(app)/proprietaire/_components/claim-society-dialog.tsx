@@ -48,7 +48,8 @@ export function ClaimSocietyDialog({ societies }: { societies: ClaimableSociety[
         setLoadingId(null);
         return;
       }
-      if (preview.data.message) {
+      const acceptReadOnly = Boolean(preview.data.message);
+      if (acceptReadOnly) {
         const ok = await confirm({
           title: "Rattacher en lecture seule ?",
           description: preview.data.message,
@@ -59,7 +60,7 @@ export function ClaimSocietyDialog({ societies }: { societies: ClaimableSociety[
           return;
         }
       }
-      const result = await claimSociety(societyId);
+      const result = await claimSociety(societyId, undefined, { acceptReadOnly });
       if (result.success) {
         setClaimedIds((prev) => new Set([...prev, societyId]));
         toast.success("Société rattachée à votre compte propriétaire");

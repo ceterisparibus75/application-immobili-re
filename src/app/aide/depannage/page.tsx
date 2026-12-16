@@ -333,7 +333,9 @@ export default function DepannagePage() {
               <li>Vous pouvez souscrire une formule qui ne couvre pas toutes vos sociétés : avant le paiement, l&apos;écran indique celles qui resteront en lecture seule.</li>
               <li>Une société non couverte reste consultable en <strong>lecture seule</strong> : ses données sont conservées.</li>
               <li>Chaque société couverte doit tenir dans les limites de la formule (lots, utilisateurs) : sinon la souscription, le réabonnement ou le changement de formule est refusé, et le message indique la société à réduire.</li>
-              <li>Rattacher une société existante : si votre formule est complète, elle est rattachée en lecture seule (l&apos;écran le dit avant de valider) ; si elle passait avant une société déjà couverte, le rattachement est refusé tant que vous ne passez pas à une formule supérieure.</li>
+              <li>Rattacher une société existante : elle passe toujours après vos autres sociétés, qui restent couvertes. Si votre formule est complète, elle est rattachée en lecture seule, après votre accord (l&apos;écran vous le demande avant de valider).</li>
+              <li>Le rattachement est refusé si la société porte encore son propre abonnement alors que votre compte en a déjà un (un seul abonnement par propriétaire), ou si vous n&apos;avez pas d&apos;abonnement payant et gérez déjà une société.</li>
+              <li>Pendant un changement d&apos;abonnement, la création ou le rattachement d&apos;une société attend quelques secondes : le message « Un changement d&apos;abonnement est en cours, réessayez dans un instant » s&apos;affiche alors.</li>
             </ul>
           </div>
 
@@ -344,14 +346,14 @@ export default function DepannagePage() {
               <li>Si votre formule est complète, la création est refusée : passez à la formule supérieure depuis <strong>Compte &gt; Abonnement</strong>.</li>
               <li>Sans abonnement payant, vous pouvez créer une seule société, avec son essai gratuit de 14 jours.</li>
               <li>La société de démonstration ne compte pas.</li>
-              <li>Une société exemptée de facturation (groupe mandataire) est gratuite et ne compte pas, mais elle n&apos;ouvre aucun droit de création supplémentaire : vos autres sociétés suivent les mêmes règles que tout le monde.</li>
+              <li>Une société exemptée de facturation (groupe mandataire) est gratuite et ne compte pas : elle peut être créée même si votre formule est complète. Elle n&apos;ouvre aucun droit de création supplémentaire : vos autres sociétés suivent les mêmes règles que tout le monde.</li>
             </ul>
           </div>
 
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-2">Je veux passer à une formule inférieure</p>
             <p className="text-sm">
-              La rétrogradation est refusée tant que vous dépassez les limites de la formule visée : nombre de sociétés, lots ou utilisateurs d&apos;une société. Le message indique lesquels réduire avant de réessayer. La règle s&apos;applique aussi quand un paiement est en retard. Changez de formule depuis l&apos;application : le portail de paiement Stripe ne le permet pas.
+              La rétrogradation est refusée tant que vous dépassez les limites de la formule visée : nombre de sociétés, lots ou utilisateurs d&apos;une société. Le message indique lesquels réduire avant de réessayer. La règle s&apos;applique aussi quand un paiement est en retard. Changez de formule depuis l&apos;application : le portail de paiement Stripe ne le permet pas s&apos;il est configuré ainsi.
             </p>
           </div>
 

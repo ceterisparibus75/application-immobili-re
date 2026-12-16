@@ -187,6 +187,7 @@ describe("owner actions", () => {
       where: { id: "society-5", ownerId: null },
       data: {
         ownerId: "user-1",
+        ownerAttachedAt: expect.any(Date),
         proprietaireId: "prop-9",
       },
     });
@@ -1376,6 +1377,32 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
       success: true,
       data: { allowed: true, covered: false, message: "rattachée en lecture seule" },
     });
+  });
+
+  it("lecture seule non acceptée : rien n'est rattaché ; acceptée : rattachement avec sa date (« Toujours en dernier »)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Nouvelle" } as never);
+    vi.mocked(computeClaimImpact).mockResolvedValue({ allowed: true, covered: false, message: "« SCI Nouvelle » sera rattachée en lecture seule" });
+
+    const refused = await claimSociety("society-new");
+    expect(refused.success).toBe(false);
+    expect(refused.error).toContain("Confirmez le rattachement en lecture seule");
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+
+    const accepted = await claimSociety("society-new", undefined, { acceptReadOnly: true });
+    expect(accepted).toEqual({ success: true });
+    expect(prismaMock.society.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ ownerId: "user-1", ownerAttachedAt: expect.any(Date) }),
+    }));
+  });
+
+  it("changement d'abonnement en cours : rattachement refusé avec un message clair", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Nouvelle" } as never);
+    prismaMock.verificationToken.findUnique.mockResolvedValue({ identifier: "x", token: "t", expires: new Date(Date.now() + 60_000) } as never);
+    expect(await claimSociety("society-new")).toEqual({ success: false, error: "Un changement d'abonnement est en cours, réessayez dans un instant." });
   });
 
   it("aperçu refusé à un non-administrateur", async () => {

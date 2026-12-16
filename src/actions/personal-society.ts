@@ -4,8 +4,8 @@ import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
-import { checkSocietyLimit } from "@/lib/plan-limits";
-import { newSocietySubscriptionData, reserveOwnedSocietySlot, SocietyQuotaReachedError } from "@/lib/society-subscription";
+import { checkSocietyLimit, willSocietyBeBillingExempt } from "@/lib/plan-limits";
+import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError } from "@/lib/society-subscription";
 import { checkProprietaireLinkable } from "@/lib/proprietaire-access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -49,14 +49,21 @@ export async function createPersonalSociety(
     }
     const data = parsed.data;
 
-    // Verifier la limite de societes du plan (comme createSociety)
-    const socLimit = await checkSocietyLimit(context.userId);
-    if (!socLimit.allowed) return { success: false, error: socLimit.message };
-
     // Rattachement uniquement a un Proprietaire de l'appelant (ou SUPER_ADMIN)
     if (data.proprietaireId) {
       const linkError = await checkProprietaireLinkable(context.userId, data.proprietaireId);
       if (linkError) return { success: false, error: linkError };
+    }
+
+    // Société qui sera exemptée de facturation (groupe mandataire) : décision « Laisser
+    // passer » du 16/12/2026 — elle ne compte pas dans le quota et se crée même formule
+    // complète. Sinon, quota de sociétés du propriétaire (modèle « un abonnement par
+    // propriétaire ») : couverte tout de suite s'il reste une place, refus sinon ; sans
+    // abonnement, une seule société à l'essai. Contrôle refait sous verrou dans la transaction.
+    const billingExempt = await willSocietyBeBillingExempt(data.proprietaireId);
+    if (!billingExempt) {
+      const socLimit = await checkSocietyLimit(context.userId);
+      if (!socLimit.allowed) return { success: false, error: socLimit.message };
     }
 
     // Recuperer le profil utilisateur
@@ -100,7 +107,9 @@ export async function createPersonalSociety(
     const trialEnd = new Date();
     trialEnd.setDate(trialEnd.getDate() + 14);
     const society = await prisma.$transaction(async (tx) => {
-      const slot = await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
+      const slot = billingExempt
+        ? await reserveExemptSocietySlot(tx, context.userId)
+        : await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
       const created = await tx.society.create({
         data: {
           name: ownerName,
@@ -155,7 +164,7 @@ export async function createPersonalSociety(
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifie" };
     }
-    if (error instanceof SocietyQuotaReachedError) {
+    if (error instanceof SocietyQuotaReachedError || error instanceof BillingChangeInProgressError) {
       return { success: false, error: error.message };
     }
     console.error("[createPersonalSociety]", error);
