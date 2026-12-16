@@ -6,7 +6,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 const revalidatePath = vi.hoisted(() => vi.fn());
 vi.mock("next/cache", () => ({ revalidatePath, revalidateTag: vi.fn() }));
 
-import { ensureOwnerProprietaire } from "./proprietaire-migration";
+import { DEFAULT_PROPRIETAIRE_TX_OPTIONS, ensureOwnerProprietaire } from "./proprietaire-migration";
 
 describe("ensureOwnerProprietaire (A286)", () => {
   beforeEach(() => {
@@ -36,6 +36,21 @@ describe("ensureOwnerProprietaire (A286)", () => {
     prismaMock.proprietaire.findFirst.mockResolvedValue({ id: "prop-9" } as never);
     expect(await ensureOwnerProprietaire("user-1")).toEqual({ proprietaireId: "prop-9", created: false });
     expect(prismaMock.proprietaire.create).not.toHaveBeenCalled();
+  });
+
+  it("revue adverse — la transaction sous verrou a un délai explicite adapté à l'attente du verrou", async () => {
+    prismaMock.proprietaire.findFirst.mockResolvedValue(null);
+    prismaMock.user.findUnique.mockResolvedValue({ firstName: "Anne", lastName: "Martin" } as never);
+    prismaMock.proprietaire.create.mockResolvedValue({ id: "prop-1" } as never);
+
+    await ensureOwnerProprietaire("user-1");
+
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), DEFAULT_PROPRIETAIRE_TX_OPTIONS);
+    // Au-delà des valeurs par défaut de Prisma (maxWait 2 s, timeout 5 s) : un second
+    // accès attend la fin de la transaction du premier sous le verrou.
+    expect(DEFAULT_PROPRIETAIRE_TX_OPTIONS.maxWait).toBeGreaterThan(2_000);
+    expect(DEFAULT_PROPRIETAIRE_TX_OPTIONS.timeout).toBeGreaterThan(5_000);
+    expect(DEFAULT_PROPRIETAIRE_TX_OPTIONS.timeout).toBeLessThanOrEqual(30_000);
   });
 
   it("la page propriétaire n'appelle plus d'action qui revalide pendant le rendu", () => {
