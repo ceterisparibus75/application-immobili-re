@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import { getTenantDisplayName, getTenantMailingAddress } from "@/lib/tenant-format";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { AutoFillData } from "@/lib/letter-recipient-values";
@@ -50,6 +50,7 @@ const LEASE_SELECT = {
   tenant: { select: TENANT_SELECT },
   lot: { select: { building: { select: { addressLine1: true, city: true, postalCode: true } } } },
   chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true } },
+  society: { select: { naturalPersonLessor: true } },
 } as const;
 
 export async function loadSocietyLetterData(societyId: string): Promise<AutoFillData | null> {
@@ -126,6 +127,7 @@ type LeaseForLetter = {
   destination: string | null;
   lot: { building: { addressLine1: string | null; city: string | null; postalCode: string | null } };
   chargeProvisions: { monthlyAmount: number }[];
+  society: { naturalPersonLessor: boolean };
 };
 
 function fillFromLease(data: AutoFillData, lease: LeaseForLetter) {
@@ -140,6 +142,7 @@ function fillFromLease(data: AutoFillData, lease: LeaseForLetter) {
     endDate: lease.endDate,
     durationMonths: lease.durationMonths ?? null,
     exitDate: lease.exitDate ?? null,
+    naturalPersonLessor: naturalPersonLessorOf(lease),
   });
   const termEnd = term.currentTermEnd ?? lease.endDate;
   data.leaseEnd = termEnd ? formatDate(termEnd) : "";

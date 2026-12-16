@@ -160,6 +160,8 @@ export async function getLeaseById(societyId: string, leaseId: string) {
   return prisma.lease.findFirst({
     where: { id: leaseId, societyId, deletedAt: null },
     include: {
+      // Durée de reconduction tacite d'un bail vide (art. 10, décision du 16/12/2026).
+      society: { select: { naturalPersonLessor: true } },
       lot: {
         include: {
           building: {

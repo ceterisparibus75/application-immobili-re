@@ -97,6 +97,8 @@ export async function createPersonalSociety(
       data: {
         name: ownerName,
         legalForm: "PERSONNE_PHYSIQUE",
+        // Bailleur personne physique (art. 10, décision du 16/12/2026).
+        naturalPersonLessor: true,
         siret,
         addressLine1: data.addressLine1?.trim() || user.address || "A completer",
         city: data.city?.trim() || user.ownerCity || "A completer",

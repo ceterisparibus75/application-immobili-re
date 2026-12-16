@@ -1,4 +1,5 @@
 import { getDefaultDepositMonths, type LeaseType } from "@/validations/lease";
+import { defaultNaturalPersonLessor, NATURAL_PERSON_LESSOR_LABEL, unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
 
 /**
  * Contrôles légaux d'un bail selon son type (B10).
@@ -26,6 +27,13 @@ export type LeaseLegalInput = {
   vatApplicable?: boolean | null;
   /** Forme juridique du bailleur (Society.legalForm). Inconnue → prudence. */
   landlordLegalForm?: string | null;
+  /**
+   * Case « Bailleur personne physique ou assimilé » de la société
+   * (`Society.naturalPersonLessor`, décision du 16/12/2026). Renseignée, elle
+   * décide seule de la durée minimale d'un bail vide (art. 10 : 3 ou 6 ans) ;
+   * absente (formulaires), la forme juridique sert d'indication.
+   */
+  landlordNaturalPerson?: boolean | null;
 };
 
 export type LeaseLegalIssues = {
@@ -46,9 +54,6 @@ const PERIOD_MONTHS: Record<string, number> = {
 const UNFURNISHED_RESIDENTIAL: ReadonlySet<LeaseType> = new Set<LeaseType>(["HABITATION", "ANAH", "MIXTE"]);
 /** Baux meublés (titre I bis) hors bail mobilité. */
 const FURNISHED_RESIDENTIAL: ReadonlySet<LeaseType> = new Set<LeaseType>(["MEUBLE", "ETUDIANT"]);
-
-/** Bailleurs personnes physiques au sens de l'art. 10 (durée minimale 3 ans). */
-const NATURAL_PERSON_FORMS: ReadonlySet<string> = new Set(["PERSONNE_PHYSIQUE", "EI"]);
 
 const EPSILON = 0.005;
 
@@ -140,10 +145,17 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
   // ── Durée minimale / maximale ────────────────────────────────────────────
   if (UNFURNISHED_RESIDENTIAL.has(type)) {
     const form = input.landlordLegalForm ?? null;
-    if (duration < 36) {
+    const naturalPerson = input.landlordNaturalPerson;
+    if (duration < unfurnishedLeaseTermMonths(true)) {
       fail("DURATION_MIN", "Bail d'habitation vide : durée minimale de 3 ans (art. 10 de la loi du 6 juillet 1989).");
-    } else if (duration < 72) {
-      if (form === "SCI") {
+    } else if (duration < unfurnishedLeaseTermMonths(false)) {
+      if (naturalPerson === true) {
+        // Bailleur personne physique ou défini à l'article 13 : 3 ans suffisent.
+      } else if (naturalPerson === false) {
+        fail("DURATION_MIN",
+          `Bailleur personne morale : durée minimale de 6 ans pour un bail d'habitation vide (art. 10 de la loi du 6 juillet 1989). Bailleur défini à l'article 13 (ex. SCI familiale) : cochez « ${NATURAL_PERSON_LESSOR_LABEL} » sur la fiche de la société.`,
+        );
+      } else if (form === "SCI") {
         warnings.push(
           "Bailleur SCI : la durée minimale est de 6 ans, sauf SCI familiale (associés parents ou alliés jusqu'au 4e degré) où 3 ans suffisent (art. 10 et 13).",
         );
@@ -151,7 +163,7 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
         warnings.push(
           "Bailleur personne morale : la durée minimale est de 6 ans (art. 10 de la loi du 6 juillet 1989). Vérifiez la forme juridique du bailleur.",
         );
-      } else if (!NATURAL_PERSON_FORMS.has(form)) {
+      } else if (!defaultNaturalPersonLessor(form)) {
         fail("DURATION_MIN", "Bailleur personne morale : durée minimale de 6 ans pour un bail d'habitation vide (art. 10 de la loi du 6 juillet 1989).");
       }
     }

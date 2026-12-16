@@ -73,12 +73,15 @@ function diffTrackedLeaseFields(
 }
 
 /** Forme juridique du bailleur (durée minimale des baux d'habitation, art. 10). */
-async function getLandlordLegalForm(societyId: string): Promise<string | null> {
+/** Forme juridique et qualité du bailleur (durée minimale d'un bail vide, art. 10). */
+async function getLandlordForLegalChecks(
+  societyId: string,
+): Promise<{ landlordLegalForm: string | null; landlordNaturalPerson: boolean | null }> {
   const society = await prisma.society.findFirst({
     where: { id: societyId },
-    select: { legalForm: true },
+    select: { legalForm: true, naturalPersonLessor: true },
   });
-  return society?.legalForm ?? null;
+  return { landlordLegalForm: society?.legalForm ?? null, landlordNaturalPerson: society?.naturalPersonLessor ?? null };
 }
 
 /**
@@ -243,7 +246,7 @@ export async function updateLease(
     // (bail ancien) n'est qu'un avertissement : elle ne bloque pas l'édition.
     let legalWarnings: string[] = [];
     if (LEGAL_LEASE_FIELDS.some((field) => data[field] !== undefined)) {
-      const landlordLegalForm = await getLandlordLegalForm(societyId);
+      const landlord = await getLandlordForLegalChecks(societyId);
       const before = getLeaseLegalIssues({
         leaseType: existing.leaseType,
         baseRentHT: existing.baseRentHT,
@@ -252,7 +255,7 @@ export async function updateLease(
         paymentFrequency: existing.paymentFrequency,
         billingTerm: existing.billingTerm,
         vatApplicable: existing.vatApplicable,
-        landlordLegalForm,
+        ...landlord,
       });
       const after = getLeaseLegalIssues({
         leaseType: data.leaseType ?? existing.leaseType,
@@ -262,7 +265,7 @@ export async function updateLease(
         paymentFrequency: data.paymentFrequency ?? existing.paymentFrequency,
         billingTerm: data.billingTerm ?? existing.billingTerm,
         vatApplicable: data.vatApplicable ?? existing.vatApplicable,
-        landlordLegalForm,
+        ...landlord,
       });
       // Comparaison par code : un montant modifié ne rend pas « nouvelle » une anomalie ancienne.
       const newErrors = after.errors.filter((_, i) => !before.errorCodes.includes(after.errorCodes[i]));

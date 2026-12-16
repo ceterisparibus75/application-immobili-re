@@ -43,6 +43,8 @@ export const LEASE_INCLUDE = {
     take: 1,
     select: { effectiveDate: true, scheduledDate: true, status: true },
   },
+  // Durée de reconduction tacite d'un bail vide (art. 10, décision du 16/12/2026).
+  society: { select: { naturalPersonLessor: true } },
 } as const;
 
 // Numéro de bail : attribué dans la transaction de création par

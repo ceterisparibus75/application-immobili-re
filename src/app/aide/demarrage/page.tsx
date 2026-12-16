@@ -52,6 +52,7 @@ export default function DemarragePage() {
         </HelpStep>
         <HelpStep number={2} title="Renseignez les informations obligatoires">
           <p>Remplissez le formulaire : nom de la société, forme juridique (SCI, SARL, SAS, EURL, personne physique...), numéro SIRET (14 chiffres), adresse du siège social. Les champs marqués d'un astérisque (*) sont obligatoires.</p>
+          <p>La case « Bailleur personne physique ou assimilé (art. 13, ex. SCI familiale) » est déduite de la forme juridique (cochée pour une personne physique ou une entreprise individuelle) et se modifie ensuite depuis Sociétés › Modifier : elle fixe la durée minimale et la reconduction tacite des baux d'habitation vides (3 ans, sinon 6 ans).</p>
         </HelpStep>
         <HelpStep number={3} title="Ajoutez votre logo (optionnel)">
           <p>Déposez le logo de votre société (formats acceptés : PNG, JPG, WEBP, max 20 Mo). Il apparaîtra automatiquement sur vos factures, quittances, courriers et rapports PDF.</p>

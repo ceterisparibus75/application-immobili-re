@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { dpeFreezeStartDate, isDpeFreezeApplicable, isDpeFreezeOverseas } from "./rent-revision-proposal";
 
 const d = (y: number, m: number, day: number) => new Date(y, m - 1, day);
-const base = { regime: "LOI_1989" as const, leaseType: "HABITATION", dpeClass: "F", postalCode: "75011" };
+const base = { regime: "LOI_1989" as const, leaseType: "HABITATION", dpeClass: "F", postalCode: "75011", naturalPersonLessor: true };
 
 describe("dpeFreezeStartDate", () => {
   it("bail conclu après le 24/08/2022 : gel dès sa conclusion", () => {

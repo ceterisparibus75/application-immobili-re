@@ -2,7 +2,7 @@ import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpa
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import { parisDaysBetween } from "@/lib/paris-date";
 import { digestNotSentTodayWhere } from "@/lib/daily-digest-reservation";
 import type { Prisma } from "@/generated/prisma/client";
@@ -44,6 +44,8 @@ type LeaseTermRow = {
   endDate: Date | null;
   durationMonths: number | null;
   exitDate: Date | null;
+  /** Bailleur personne physique ou défini à l'article 13 (durée de reconduction, art. 10). */
+  naturalPersonLessor: boolean;
 };
 
 /**
@@ -196,10 +198,16 @@ async function buildSocietyBlock(
     // Baux en cours : le terme de la période en cours est recalculé (reconduction tacite, A190).
     prisma.lease.findMany({
       where: { societyId, status: "EN_COURS", deletedAt: null },
-      select: { leaseType: true, status: true, startDate: true, endDate: true, durationMonths: true, exitDate: true },
+      select: {
+        leaseType: true, status: true, startDate: true, endDate: true, durationMonths: true, exitDate: true,
+        society: { select: { naturalPersonLessor: true } },
+      },
     }),
   ]);
-  const leasesEnding = countLeasesEndingSoon(runningLeases, now);
+  const leasesEnding = countLeasesEndingSoon(
+    runningLeases.map((lease) => ({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) })),
+    now,
+  );
 
   const indexationSnapshot = buildIndexationCheckSnapshot(checkedLeases);
   const reference = previousSnapshot ?? { blocked: {}, integrity: {} };

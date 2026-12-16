@@ -41,7 +41,7 @@ import {
 } from "@/lib/invoice-generation-exclusion";
 import { tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { toParisDayKey } from "@/lib/paris-date";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import { monthlyRentFromPeriodRent } from "@/validations/lease-legal";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { computeTenantBalances } from "@/lib/tenant-balances";
@@ -84,12 +84,13 @@ export async function recordLeaseNotice(
       select: {
         id: true, tenantId: true, leaseType: true, status: true, startDate: true,
         endDate: true, durationMonths: true, exitDate: true,
+        society: { select: { naturalPersonLessor: true } },
       },
     });
     if (!lease) return { success: false, error: "Bail introuvable" };
     if (lease.status === "RESILIE") return { success: false, error: "Ce bail est déjà résilié" };
 
-    const term = getLeaseTermStatus(lease);
+    const term = getLeaseTermStatus({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) });
     const notice = computeNotice({
       leaseType: lease.leaseType,
       givenBy: data.givenBy as NoticeGivenBy,
