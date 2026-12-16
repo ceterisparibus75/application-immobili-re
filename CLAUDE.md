@@ -304,7 +304,7 @@ Les évolutions de structure des scripts ci-dessous jusqu'au 18/12/2026 figurent
 
 ### Route Groups
 
-- `src/app/(auth)/` — pages publiques (login, forgot-password) ; la carte du formulaire suit le thème (`bg-card`, jamais de blanc fixe : en mode sombre le texte devenait illisible, corrigé le 15/12/2026) ; un échec réseau de connexion affiche « Rechargez la page puis réessayez ». Le service worker (`public/sw.js`, cache `mygestia-v3`) n'intercepte que les lectures `GET` de même origine, jamais `/api/auth/*` ni le tunnel Sentry `/monitoring` (public dans `public-routes.ts`) : il relayait le POST de connexion et le faisait échouer
+- `src/app/(auth)/` — pages publiques (login, forgot-password) ; la carte du formulaire suit le thème (`bg-card`, jamais de blanc fixe : en mode sombre le texte devenait illisible, corrigé le 15/12/2026) ; un échec réseau de connexion affiche « Rechargez la page puis réessayez ». Le service worker (`public/sw.js`, cache `mygestia-v3`) n'intercepte que les lectures `GET` de même origine, jamais `/api/auth/*` ni le tunnel Sentry `/monitoring` (public dans `public-routes.ts`) : il relayait le POST de connexion et le faisait échouer ; son enregistrement (`layout.tsx`, script `sw-register`) ignore un refus (`.catch`) : le robot d'inspection de Google refuse les service workers et l'erreur « Rejected » remontait dans Sentry (16/12/2026)
 - `src/app/(app)/` — pages protégées, nécessitent session active + société sélectionnée
 
 ### Middleware (`src/middleware.ts` → `src/proxy.ts`)
