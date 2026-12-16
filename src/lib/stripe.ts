@@ -190,6 +190,12 @@ export async function createCustomerPortalSession(params: {
   returnUrl: string;
 }): Promise<string> {
   const configuration = env.STRIPE_PORTAL_CONFIGURATION_ID?.trim();
+  // Sans configuration dédiée, Stripe ouvre le portail par défaut, où « Changer de
+  // formule » peut être actif et contourner le contrôle du quota (relecture R12,
+  // point 3). Signalé, jamais bloquant ; le webhook alerte en cas de dépassement.
+  if (!configuration && process.env.NODE_ENV === "production") {
+    console.warn("[stripe] STRIPE_PORTAL_CONFIGURATION_ID absent : portail Stripe par défaut ouvert. Vérifiez que « Changer de formule » y est désactivé.");
+  }
   const session = await getStripe().billingPortal.sessions.create({
     customer: params.customerId,
     return_url: params.returnUrl,

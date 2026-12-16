@@ -332,6 +332,8 @@ export default function DepannagePage() {
               <li>Pour couvrir plus de sociétés, changez de formule depuis la société qui porte l&apos;abonnement. Il est impossible d&apos;ouvrir un second abonnement pour le même propriétaire.</li>
               <li>Vous pouvez souscrire une formule qui ne couvre pas toutes vos sociétés : avant le paiement, l&apos;écran indique celles qui resteront en lecture seule.</li>
               <li>Une société non couverte reste consultable en <strong>lecture seule</strong> : ses données sont conservées.</li>
+              <li>Chaque société couverte doit tenir dans les limites de la formule (lots, utilisateurs) : sinon la souscription, le réabonnement ou le changement de formule est refusé, et le message indique la société à réduire.</li>
+              <li>Rattacher une société existante : si votre formule est complète, elle est rattachée en lecture seule (l&apos;écran le dit avant de valider) ; si elle passait avant une société déjà couverte, le rattachement est refusé tant que vous ne passez pas à une formule supérieure.</li>
             </ul>
           </div>
 
@@ -349,14 +351,14 @@ export default function DepannagePage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-2">Je veux passer à une formule inférieure</p>
             <p className="text-sm">
-              La rétrogradation est refusée tant que vous dépassez les limites de la formule visée : nombre de sociétés, lots ou utilisateurs d&apos;une société. Le message indique lesquels réduire avant de réessayer.
+              La rétrogradation est refusée tant que vous dépassez les limites de la formule visée : nombre de sociétés, lots ou utilisateurs d&apos;une société. Le message indique lesquels réduire avant de réessayer. La règle s&apos;applique aussi quand un paiement est en retard. Changez de formule depuis l&apos;application : le portail de paiement Stripe ne le permet pas.
             </p>
           </div>
 
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-2">Que se passe-t-il si j&apos;annule mon abonnement ?</p>
             <p className="text-sm">
-              Avant de valider, l&apos;écran liste les sociétés qui passeront en lecture seule. Vous gardez l&apos;accès complet jusqu&apos;à la fin de la période payée ; ensuite, vos sociétés passent en lecture seule et leurs données sont conservées.
+              Avant de valider, l&apos;écran liste les sociétés qui passeront en lecture seule, en tenant compte des autres résiliations déjà programmées sur votre compte. Vous gardez l&apos;accès complet jusqu&apos;à la fin de la période payée ; ensuite, vos sociétés passent en lecture seule et leurs données sont conservées.
             </p>
           </div>
 
@@ -375,7 +377,7 @@ export default function DepannagePage() {
               <li>En cas d&apos;échec persistant, contactez le support avec votre identifiant de société.</li>
             </ul>
             <p className="text-sm mt-2">
-              Dès le premier échec de paiement, l&apos;abonnement passe « En retard de paiement » et <strong>toutes les sociétés qu&apos;il couvre passent en lecture seule</strong> (données conservées). L&apos;accès complet revient dès que Stripe confirme le règlement.
+              Dès le premier échec de paiement, l&apos;abonnement passe « En retard de paiement » et <strong>toutes les sociétés qu&apos;il couvre passent en lecture seule</strong> (données conservées) tant que le paiement n&apos;est pas régularisé ; un bandeau le rappelle, y compris quand le premier paiement n&apos;a pas abouti. L&apos;accès complet revient dès que Stripe confirme le règlement.
             </p>
           </div>
 

@@ -6,6 +6,8 @@ import {
 } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
+import { computeClaimImpact, type ClaimImpact } from "@/lib/plan-limits";
+import { lockOwnerBilling } from "@/lib/society-subscription";
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { revalidatePath, unstable_cache } from "next/cache";
@@ -475,6 +477,24 @@ export async function getClaimableSocieties(): Promise<ActionResult<{ id: string
   return { success: true, data: memberships.map((m) => m.society) };
 }
 
+/**
+ * Conséquences du rattachement, affichées AVANT validation : société rattachée en
+ * lecture seule si le quota de la formule est plein, ou rattachement refusé s'il ferait
+ * perdre la couverture à une société déjà couverte (`computeClaimImpact`).
+ */
+export async function previewClaimSociety(societyId: string): Promise<ActionResult<ClaimImpact>> {
+  const context = await getOptionalAuthenticatedActionContext();
+  if (!context) return { success: false, error: "Non authentifie" };
+  const membership = await prisma.userSociety.findUnique({
+    where: { userId_societyId: { userId: context.userId, societyId } },
+    select: { role: true },
+  });
+  if (!membership || !["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(membership.role)) {
+    return { success: false, error: "Vous devez etre administrateur de cette societe pour la rattacher" };
+  }
+  return { success: true, data: await computeClaimImpact(context.userId, societyId) };
+}
+
 export async function claimSociety(societyId: string, proprietaireId?: string): Promise<ActionResult<void>> {
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return { success: false, error: "Non authentifie" };
@@ -504,13 +524,23 @@ export async function claimSociety(societyId: string, proprietaireId?: string): 
     if (!prop) return { success: false, error: "Propriétaire introuvable" };
   }
 
-  await prisma.society.update({
-    where: { id: societyId },
-    data: {
-      ownerId: context.userId,
-      ...(proprietaireId ? { proprietaireId } : {}),
-    },
+  // Verrou de facturation du propriétaire (commun avec la création de société et le
+  // changement de formule) et conséquences relues sous ce verrou (relecture R12, point 6).
+  const refusal = await prisma.$transaction(async (tx) => {
+    await lockOwnerBilling(tx, context.userId);
+    const impact = await computeClaimImpact(context.userId, societyId, tx);
+    if (!impact.allowed) return impact.message ?? "Rattachement impossible.";
+    const updated = await tx.society.updateMany({
+      where: { id: societyId, ownerId: null },
+      data: {
+        ownerId: context.userId,
+        ...(proprietaireId ? { proprietaireId } : {}),
+      },
+    });
+    if ((updated?.count ?? 1) === 0) return "Cette societe a deja un proprietaire";
+    return null;
   });
+  if (refusal) return { success: false, error: refusal };
 
   revalidatePath("/proprietaire");
   return { success: true };

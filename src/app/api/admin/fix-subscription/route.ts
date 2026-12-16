@@ -1,3 +1,4 @@
+import { mapStripeSubscriptionStatus } from "@/lib/stripe-subscription-state";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getStripe, planIdFromPriceId } from "@/lib/stripe";
@@ -80,11 +81,7 @@ async function syncSubscription(
     ?? (stripeSub.metadata?.planId as string | undefined)
     ?? null;
 
-  const statusMap: Record<string, string> = {
-    trialing: "TRIALING", active: "ACTIVE", past_due: "PAST_DUE",
-    canceled: "CANCELED", unpaid: "UNPAID", incomplete: "INCOMPLETE",
-  };
-  const mappedStatus = statusMap[stripeSub.status] ?? "INCOMPLETE";
+  const mappedStatus = mapStripeSubscriptionStatus(stripeSub.status);
 
   // Vérifier qu'une subscription existe en BDD pour cette société
   const existing = await prisma.subscription.findUnique({ where: { societyId } });

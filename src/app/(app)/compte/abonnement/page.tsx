@@ -296,6 +296,10 @@ export default function AbonnementPage() {
                 <span key={line} className="block">• {line}</span>
               ))}
             </span>
+          ) : (preview.data.stillCoveredCount ?? 0) > 0 ? (
+            <span className="block">
+              Aucune : vos sociétés restent couvertes par l&apos;autre abonnement en cours de votre compte.
+            </span>
           ) : (
             <span className="block">Aucune société n&apos;est couverte par cet abonnement.</span>
           )}

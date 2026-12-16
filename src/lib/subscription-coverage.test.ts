@@ -4,7 +4,7 @@
  * (accès en écriture, création de société, rétrogradation, résiliation) sur une base
  * simulée en mémoire. Aucun appel Stripe.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/stripe", () => ({
   getStripe: vi.fn(() => ({ subscriptions: { retrieve: vi.fn().mockRejectedValue(new Error("hors ligne")) } })),
@@ -29,11 +29,14 @@ import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
   checkSocietyLimit,
   checkSubscriptionActive,
+  computeClaimImpact,
   computeNewSubscriptionImpact,
   computePlanChangeImpact,
   getEffectivePlan,
   getLotQuota,
+  requiresTwoFactor,
 } from "./plan-limits";
+import { getStripe } from "@/lib/stripe";
 
 // ─── Calcul pur ─────────────────────────────────────────────────────────────
 
@@ -313,9 +316,26 @@ describe("rétrogradation et résiliation (computePlanChangeImpact)", () => {
     expect((await computePlanChangeImpact("A", "STARTER", "u1")).blocked).toBe(false);
   });
 
+  it.each(["PAST_DUE", "UNPAID", "INCOMPLETE"])("abonnement impayé (%s) : Pro avec 3 sociétés, passage à Starter refusé quand même", async (status) => {
+    subs = [sub("A", "PRO", status, { stripeSubscriptionId: "sub_A" })];
+    const impact = await computePlanChangeImpact("A", "STARTER", "u1");
+    expect(impact.blocked).toBe(true);
+    expect(impact.messages[0]).toContain("La formule Starter couvre 1 société");
+    expect(impact.messages[0]).toContain("« SCI B »");
+  });
+
+  it("abonnement impayé (PAST_DUE) : société de 25 lots, passage à Starter refusé", async () => {
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "PRO", "PAST_DUE", { stripeSubscriptionId: "sub_A" })];
+    lots = { A: 25 };
+    const impact = await computePlanChangeImpact("A", "STARTER", "u1");
+    expect(impact.blocked).toBe(true);
+    expect(impact.messages).toEqual(["« SCI A » : 25 lots (limite de la formule Starter : 20)."]);
+  });
+
   it("résiliation : liste les sociétés qui passeront en lecture seule, sans bloquer", async () => {
     const impact = await computePlanChangeImpact("A", null, "u1");
-    expect(impact).toEqual({ blocked: false, messages: [], readOnlySocieties: ["SCI A", "SCI B"], otherReadOnlyCount: 1 });
+    expect(impact).toEqual({ blocked: false, messages: [], readOnlySocieties: ["SCI A", "SCI B"], otherReadOnlyCount: 1, stillCoveredCount: 0 });
   });
 });
 
@@ -362,5 +382,142 @@ describe("nouvelle souscription d'une formule trop petite : autorisée, sociét�
     societies = ["A", "B"].map((id, i) => ({ id, name: `SCI ${id}`, ownerId: "u1", createdAt: day(i + 1) }));
     subs = [sub("A", "STARTER", "CANCELED")];
     expect((await computeNewSubscriptionImpact("B", "PRO", "u1")).readOnlySocieties).toEqual([]);
+  });
+});
+
+// ─── Relecture R12 (16/12/2026) ─────────────────────────────────────────────
+
+describe("relecture Stripe avant décision (relecture R12, points 8 et 9)", () => {
+  afterEach(() => {
+    vi.mocked(getStripe).mockImplementation(() => ({ subscriptions: { retrieve: vi.fn().mockRejectedValue(new Error("hors ligne")) } }) as never);
+  });
+  function stripeSpy(status = "active") {
+    const retrieve = vi.fn().mockResolvedValue({ id: "sub_A", status, items: { data: [] }, metadata: {} });
+    vi.mocked(getStripe).mockReturnValue({ subscriptions: { retrieve } } as never);
+    return retrieve;
+  }
+
+  it("fiche résiliée (CANCELED) liée à Stripe : aucune relecture", async () => {
+    const retrieve = stripeSpy();
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "PRO", "CANCELED", { stripeSubscriptionId: "sub_A" })];
+    expect((await checkSubscriptionActive("A")).active).toBe(false);
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it("société couverte d'un abonnement ACTIVE : décision sans appel Stripe", async () => {
+    const retrieve = stripeSpy();
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("B", "STARTER", "CANCELED")];
+    expect((await checkSubscriptionActive("B")).active).toBe(true);
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it("paiement régularisé sans webhook : c'est le contrat de la société de facturation qui est relu, et la société couverte redevient active", async () => {
+    const retrieve = stripeSpy("active");
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+    ];
+    subs = [sub("A", "PRO", "PAST_DUE", { stripeSubscriptionId: "sub_A" }), sub("B", "STARTER", "CANCELED")];
+    expect(await checkSubscriptionActive("B")).toMatchObject({ active: true, status: "ACTIVE" });
+    expect(retrieve).toHaveBeenCalledWith("sub_A");
+    expect(subs[0].status).toBe("ACTIVE");
+  });
+});
+
+describe("cas hérité : deux Enterprise dont un impayé (décision « Reste couverte » du 16/12/2026)", () => {
+  it("la société qui porte l'Enterprise impayé reste modifiable, couverte par l'autre", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+    ];
+    subs = [
+      sub("A", "ENTERPRISE", "ACTIVE", { stripeSubscriptionId: "sub_A" }),
+      sub("B", "ENTERPRISE", "PAST_DUE", { stripeSubscriptionId: "sub_B" }),
+    ];
+    expect(await checkSubscriptionActive("B")).toMatchObject({ active: true, status: "ACTIVE" });
+    expect(await getEffectivePlan("B")).toBe("ENTERPRISE");
+  });
+});
+
+describe("2FA obligatoire selon la formule effective (relecture R12, point 10)", () => {
+  function memberOf(ids: string[], role = "ADMIN_SOCIETE") {
+    prismaMock.userSociety.findMany.mockResolvedValueOnce(ids.map((id) => {
+      const s = societies.find((x) => x.id === id)!;
+      return { role, societyId: id, society: { ownerId: s.ownerId, isDemo: false, subscription: subs.find((x) => x.societyId === id) ?? null } };
+    }) as never);
+  }
+
+  it("société couverte par l'Enterprise de son propriétaire (fiche propre résiliée) : 2FA obligatoire", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+    ];
+    subs = [sub("A", "ENTERPRISE", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("B", "STARTER", "CANCELED")];
+    memberOf(["B"]);
+    expect(await requiresTwoFactor("u2")).toBe(true);
+  });
+
+  it("fiche propre Enterprise mais impayée et non couverte : pas d'obligation", async () => {
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "ENTERPRISE", "PAST_DUE", { stripeSubscriptionId: "sub_A" })];
+    memberOf(["A"]);
+    expect(await requiresTwoFactor("u1")).toBe(false);
+  });
+
+  it("rôle non administrateur : pas d'obligation, même couvert par un Enterprise", async () => {
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "ENTERPRISE", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    memberOf(["A"], "COMPTABLE");
+    expect(await requiresTwoFactor("u1")).toBe(false);
+  });
+});
+
+describe("rattachement d'une société (computeClaimImpact, relecture R12 point 6)", () => {
+  beforeEach(() => {
+    const base = prismaMock.society.findUnique.getMockImplementation();
+    prismaMock.society.findUnique.mockImplementation((async (args: { where: { id: string } }) => {
+      const s = societies.find((x) => x.id === args.where.id);
+      if (!s) return null;
+      const row = await (base as (a: unknown) => Promise<Record<string, unknown>>)(args);
+      return { ...row, name: s.name, createdAt: s.createdAt, subscription: subs.find((x) => x.societyId === s.id) ?? null };
+    }) as never);
+  });
+
+  it("quota plein, société plus récente : rattachée en lecture seule, message avant validation", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "N", name: "SCI N", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    const impact = await computeClaimImpact("u1", "N");
+    expect(impact).toMatchObject({ allowed: true, covered: false });
+    expect(impact.message).toContain("rattachée en lecture seule");
+  });
+
+  it("quota plein, société plus ancienne : refus (elle délogerait une société déjà couverte)", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(3) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(4) },
+      { id: "C", name: "SCI C", ownerId: "u1", createdAt: day(5) },
+      { id: "O", name: "SCI O", ownerId: null, createdAt: day(1) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    const impact = await computeClaimImpact("u1", "O");
+    expect(impact.allowed).toBe(false);
+    expect(impact.message).toContain("« SCI C »");
+  });
+
+  it("place libre : couverte", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(3) },
+      { id: "O", name: "SCI O", ownerId: null, createdAt: day(1) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    expect(await computeClaimImpact("u1", "O")).toEqual({ allowed: true, covered: true });
   });
 });
