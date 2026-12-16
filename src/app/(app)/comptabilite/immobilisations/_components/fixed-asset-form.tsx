@@ -6,7 +6,12 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ArrowLeft, Archive, Loader2 } from "lucide-react";
 import { createFixedAsset } from "@/actions/fixed-asset";
-import { REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
+import {
+  annualDepreciationEstimate,
+  isServiceStartBeforeAcquisition,
+  REAL_ESTATE_FIXED_ASSET_PRESETS,
+  SERVICE_START_BEFORE_ACQUISITION_MESSAGE,
+} from "@/lib/fixed-assets";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -134,11 +139,29 @@ export function FixedAssetForm({
   const [errorField, setErrorField] = useState<string | null>(null);
   const errorRef = useScrollToError(error);
 
-  const preview = useMemo(() => {
-    const base = numberOr(depreciableBase, 0);
-    const duration = Math.trunc(numberOr(durationMonths, 0));
-    return duration > 0 ? base / duration * 12 : 0;
-  }, [depreciableBase, durationMonths]);
+  // Dotation d'une année entière du plan réel (audit A555) : base diminuée de
+  // la valeur résiduelle, arrondis du plan.
+  const preview = useMemo(
+    () =>
+      annualDepreciationEstimate({
+        depreciableBase: numberOr(depreciableBase, 0),
+        residualValue: numberOr(residualValue, 0),
+        durationMonths: Math.trunc(numberOr(durationMonths, 0)),
+      }),
+    [depreciableBase, residualValue, durationMonths]
+  );
+
+  // Chronologie (audit A554) : mise en service au plus tôt le jour de l'acquisition.
+  const chronologyError = useMemo(() => {
+    const acquisition = new Date(acquisitionDate);
+    const serviceStart = new Date(serviceStartDate);
+    if (!acquisitionDate || !serviceStartDate || Number.isNaN(acquisition.getTime()) || Number.isNaN(serviceStart.getTime())) {
+      return null;
+    }
+    return isServiceStartBeforeAcquisition({ acquisitionDate: acquisition, serviceStartDate: serviceStart })
+      ? SERVICE_START_BEFORE_ACQUISITION_MESSAGE
+      : null;
+  }, [acquisitionDate, serviceStartDate]);
 
   function handleCategoryChange(nextCategory: FixedAssetCategoryKey) {
     const preset = REAL_ESTATE_FIXED_ASSET_PRESETS[nextCategory] ?? REAL_ESTATE_FIXED_ASSET_PRESETS.AUTRE;
@@ -162,6 +185,11 @@ export function FixedAssetForm({
     if (numberError) {
       setError(numberError.message);
       setErrorField(numberError.id);
+      return;
+    }
+    if (chronologyError) {
+      // Message déjà affiché sous le champ : on y ramène l'utilisateur.
+      document.getElementById("serviceStartDate")?.focus();
       return;
     }
     if (!name.trim()) { toast.error("Le nom est obligatoire"); return; }
@@ -268,7 +296,10 @@ export function FixedAssetForm({
           </div>
           <div>
             <Label htmlFor="serviceStartDate">Date de mise en service *</Label>
-            <Input id="serviceStartDate" type="date" value={serviceStartDate} onChange={(event) => setServiceStartDate(event.target.value)} />
+            <Input id="serviceStartDate" type="date" value={serviceStartDate} aria-invalid={chronologyError ? true : undefined} aria-describedby={chronologyError ? "fixed-asset-chronology" : undefined} onChange={(event) => setServiceStartDate(event.target.value)} />
+            {chronologyError && (
+              <p id="fixed-asset-chronology" role="alert" className="mt-1 text-sm text-destructive">{chronologyError}</p>
+            )}
           </div>
           <div>
             <Label htmlFor="depreciableBase">Base amortissable HT *</Label>

@@ -6,7 +6,7 @@ import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
+import { depreciationPeriodLabel, REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
 import { isFixedAssetExited } from "@/lib/fixed-asset-depreciation";
 import { FIXED_ASSET_DISPOSAL_REASON_LABELS } from "@/lib/fixed-asset-disposal";
 import { Badge } from "@/components/ui/badge";
@@ -129,7 +129,7 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
                   return (
                     <TableRow key={line.id}>
                       <TableCell>{line.fiscalYear}</TableCell>
-                      <TableCell className="text-sm">{formatDate(line.periodStart)} – {formatDate(line.periodEnd)}</TableCell>
+                      <TableCell className="text-sm">{depreciationPeriodLabel(line)}</TableCell>
                       <TableCell className="text-right font-mono">{formatCurrency(line.amount)}</TableCell>
                       <TableCell className="text-right font-mono">{formatCurrency(line.accumulatedAmount)}</TableCell>
                       <TableCell className="text-right font-mono">{formatCurrency(line.netBookValue)}</TableCell>

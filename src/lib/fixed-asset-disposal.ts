@@ -13,7 +13,13 @@
  * mois) : une sortie le 31/12 donne exactement le cumul du plan au 31/12.
  */
 
-import { buildLinearDepreciationSchedule, type DepreciationScheduleInput } from "@/lib/fixed-assets";
+import {
+  buildLinearDepreciationSchedule,
+  disposalPeriodEnd,
+  isServiceStartBeforeAcquisition,
+  SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE,
+  type DepreciationScheduleInput,
+} from "@/lib/fixed-assets";
 
 export const FIXED_ASSET_DISPOSAL_REASONS = ["SALE", "SCRAP"] as const;
 export type FixedAssetDisposalReasonKey = (typeof FIXED_ASSET_DISPOSAL_REASONS)[number];
@@ -116,7 +122,15 @@ export type FixedAssetDisposalPlan = {
   /** Prix de cession (centimes), null sans prix. */
   priceCents: number | null;
   /** Dotation de l'année de sortie ramenée au prorata (null : pas de dotation de cette année à modifier). */
-  disposalLine: { id: string; amount: number; accumulatedAmount: number; netBookValue: number; skip: boolean } | null;
+  disposalLine: {
+    id: string;
+    amount: number;
+    accumulatedAmount: number;
+    netBookValue: number;
+    /** Fin de la période ramenée au prorata : jour de sortie (audit A556). */
+    periodEnd: Date;
+    skip: boolean;
+  } | null;
   /** Dotations des années suivantes : abandonnées (statut SKIPPED). */
   skippedLineIds: string[];
 };
@@ -132,6 +146,8 @@ export class FixedAssetDisposalError extends Error {
  * Calcule la sortie. Lève `FixedAssetDisposalError` (message en français) si
  * le plan ne le permet pas :
  * - date de sortie antérieure à l'acquisition ;
+ * - mise en service antérieure à l'acquisition (audit A554 : le cumul
+ *   porterait sur une période où le bien n'était pas acquis) ;
  * - dotation d'une année antérieure non comptabilisée (à générer d'abord : elle
  *   appartient à son propre exercice) ;
  * - dotation d'une année postérieure déjà comptabilisée ;
@@ -153,6 +169,9 @@ export function buildFixedAssetDisposalPlan(input: {
   );
   if (disposalDate.getTime() < acquisitionDay) {
     throw new FixedAssetDisposalError("La date de sortie ne peut pas précéder la date d'acquisition.");
+  }
+  if (isServiceStartBeforeAcquisition(asset)) {
+    throw new FixedAssetDisposalError(SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE);
   }
   const disposalYear = disposalDate.getUTCFullYear();
   const isPosted = (line: DisposalLineState) => line.status === "POSTED" && line.journalEntryId !== null;
@@ -196,6 +215,7 @@ export function buildFixedAssetDisposalPlan(input: {
       amount: amountCents / 100,
       accumulatedAmount: accumulatedCents / 100,
       netBookValue: (grossCents - accumulatedCents) / 100,
+      periodEnd: disposalPeriodEnd(disposalDate),
       skip: amountCents === 0,
     };
   } else if (complementCents > 0) {
@@ -287,19 +307,21 @@ export function buildDisposalSaleLines(input: {
 /**
  * Annulation d'une sortie : valeurs du plan d'origine à restaurer pour la
  * dotation de l'année de sortie et les années suivantes (le plan est
- * déterministe : il se recalcule depuis les paramètres de l'immobilisation).
+ * déterministe : il se recalcule depuis les paramètres de l'immobilisation),
+ * fin de période comprise (audit A556 : la sortie la ramène au jour de sortie).
  */
 export function restoredLinesAfterDisposal(
   asset: DepreciationScheduleInput,
   disposalYear: number
-): Map<number, { amount: number; accumulatedAmount: number; netBookValue: number }> {
-  const restored = new Map<number, { amount: number; accumulatedAmount: number; netBookValue: number }>();
+): Map<number, { amount: number; accumulatedAmount: number; netBookValue: number; periodEnd: Date }> {
+  const restored = new Map<number, { amount: number; accumulatedAmount: number; netBookValue: number; periodEnd: Date }>();
   for (const line of buildLinearDepreciationSchedule(asset)) {
     if (line.fiscalYear >= disposalYear) {
       restored.set(line.fiscalYear, {
         amount: line.amount,
         accumulatedAmount: line.accumulatedAmount,
         netBookValue: line.netBookValue,
+        periodEnd: line.periodEnd,
       });
     }
   }

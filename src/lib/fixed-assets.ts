@@ -177,3 +177,72 @@ export function depreciationLinesInFiscalYearWhere(fiscalYear: { startDate: Date
     },
   };
 }
+
+/** Jour civil UTC d'une date (comme une date saisie « AAAA-MM-JJ »), en millisecondes. */
+function utcDayValue(date: Date): number {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+/**
+ * Chronologie acquisition / mise en service (audit A554, 16/12/2026) : une
+ * dotation ne porte que sur la période postérieure à l'acquisition. Le plan
+ * part de la mise en service (règle du prorata au mois inchangée) ; une mise
+ * en service ANTÉRIEURE à l'acquisition faisait amortir un bien pas encore
+ * acquis (acquisition au 01/01/2027, mise en service au 01/01/2026, 12 000 €
+ * sur 24 mois : brouillon de 6 000 € daté du 31/12/2026). Comparaison au JOUR
+ * civil, comme `depreciationCentsUntil`. La reprise d'un plan commencé avant
+ * l'achat n'est pas prise en charge (point à trancher).
+ */
+export function isServiceStartBeforeAcquisition(input: { acquisitionDate: Date; serviceStartDate: Date }): boolean {
+  return utcDayValue(input.serviceStartDate) < utcDayValue(input.acquisitionDate);
+}
+
+export const SERVICE_START_BEFORE_ACQUISITION_MESSAGE =
+  "La date de mise en service ne peut pas précéder la date d'acquisition : aucune dotation ne porte sur une période antérieure à l'acquisition.";
+
+/** Message des plans déjà enregistrés avec une mise en service antérieure à l'acquisition (A554). */
+export const SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE =
+  "La date de mise en service de cette immobilisation précède la date d'acquisition : son plan ferait porter des dotations sur une période antérieure à l'acquisition. Aucune dotation ni sortie n'est générée par l'application pour ce plan : régularisez-le avec l'expert-comptable.";
+
+/**
+ * Dotation annuelle indicative du formulaire (audit A555, 16/12/2026) :
+ * dotation d'une année entière du plan réel, calculée par
+ * `buildLinearDepreciationSchedule` (base diminuée de la valeur résiduelle,
+ * arrondis en centimes du plan). L'ancienne estimation (base / durée × 12)
+ * ignorait la valeur résiduelle : 1 200 € affichés pour 12 000 € − 3 000 €
+ * sur 120 mois, alors que le plan compte 900 € par an. Durée inférieure à un
+ * an : la totalité à amortir.
+ */
+export function annualDepreciationEstimate(input: Omit<DepreciationScheduleInput, "serviceStartDate">): number {
+  const [firstYear] = buildLinearDepreciationSchedule({
+    ...input,
+    serviceStartDate: new Date(Date.UTC(2000, 0, 1)),
+  });
+  return firstYear?.amount ?? 0;
+}
+
+/**
+ * Fin de la dotation ramenée au prorata d'une sortie (audit A556) : fin du
+ * jour civil de sortie, même convention que le plan (23:59:59.999 UTC), si
+ * bien que `depreciationEntryDate` redonne le jour de sortie, date de
+ * l'écriture.
+ */
+export function disposalPeriodEnd(disposalDate: Date): Date {
+  return new Date(utcDayValue(disposalDate) + 86_400_000 - 1);
+}
+
+const civilDayFormat = new Intl.DateTimeFormat("fr-FR", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/**
+ * Période d'une dotation affichée au JOUR CIVIL (audit A556) : la fin de
+ * période est stockée à 23:59:59.999 UTC, que le formatage au fuseau de Paris
+ * affichait au lendemain (31/12/2027 lu 01/01/2028).
+ */
+export function depreciationPeriodLabel(line: { periodStart: Date; periodEnd: Date }): string {
+  return `${civilDayFormat.format(new Date(utcDayValue(line.periodStart)))} – ${civilDayFormat.format(new Date(utcDayValue(line.periodEnd)))}`;
+}

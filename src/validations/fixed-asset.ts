@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isServiceStartBeforeAcquisition, SERVICE_START_BEFORE_ACQUISITION_MESSAGE } from "@/lib/fixed-assets";
 
 export const fixedAssetCategorySchema = z.enum([
   "STRUCTURE",
@@ -28,6 +29,10 @@ export const createFixedAssetSchema = z.object({
 }).refine((data) => data.residualValue < data.depreciableBase, {
   path: ["residualValue"],
   message: "La valeur résiduelle doit être inférieure à la base amortissable",
+}).refine((data) => !isServiceStartBeforeAcquisition(data), {
+  // Audit A554 : aucune dotation avant l'acquisition (jour civil).
+  path: ["serviceStartDate"],
+  message: SERVICE_START_BEFORE_ACQUISITION_MESSAGE,
 });
 
 export const postFixedAssetDepreciationSchema = z.object({

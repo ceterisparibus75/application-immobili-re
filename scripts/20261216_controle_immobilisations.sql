@@ -96,3 +96,22 @@ LEFT JOIN "FixedAssetDepreciationLine" l ON l."fixedAssetId" = a."id"
 WHERE a."status" IN ('DISPOSED', 'ARCHIVED')
 GROUP BY a."societyId", a."id", a."name", a."status", a."updatedAt"
 ORDER BY a."societyId", a."name";
+
+-- 5) A554 — Mise en service antérieure à l'acquisition (jour civil UTC, comme
+--    l'application). Ces plans ne génèrent plus ni dotation ni sortie ; les
+--    dotations déjà comptabilisées avant l'acquisition sont listées pour être
+--    régularisées avec l'expert-comptable. Lecture seule, aucune reprise.
+SELECT
+  a."societyId",
+  a."id"                       AS fixed_asset_id,
+  a."name"                     AS immobilisation,
+  a."acquisitionDate"::date    AS acquisition,
+  a."serviceStartDate"::date   AS mise_en_service,
+  a."status",
+  COUNT(l."id") FILTER (WHERE l."status" = 'POSTED' AND l."periodEnd"::date < a."acquisitionDate"::date) AS dotations_comptabilisees_avant_acquisition,
+  COALESCE(SUM(l."amount") FILTER (WHERE l."status" = 'POSTED' AND l."periodEnd"::date < a."acquisitionDate"::date), 0) AS montant_avant_acquisition
+FROM "FixedAsset" a
+LEFT JOIN "FixedAssetDepreciationLine" l ON l."fixedAssetId" = a."id"
+WHERE a."serviceStartDate"::date < a."acquisitionDate"::date
+GROUP BY a."societyId", a."id", a."name", a."acquisitionDate", a."serviceStartDate", a."status"
+ORDER BY a."societyId", a."name";

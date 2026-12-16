@@ -80,6 +80,7 @@ describe("buildFixedAssetDisposalPlan", () => {
       amount: 248.39,
       accumulatedAmount: 1448.39,
       netBookValue: 10551.61,
+      periodEnd: new Date("2027-03-15T23:59:59.999Z"),
       skip: false,
     });
     expect(plan.skippedLineIds).toHaveLength(8); // 2028 à 2035
@@ -189,7 +190,12 @@ describe("annulation et comptes", () => {
   it("restaure les dotations du plan d'origine à partir de l'année de sortie", () => {
     const restored = restoredLinesAfterDisposal(asset, 2027);
     expect(restored.has(2026)).toBe(false);
-    expect(restored.get(2027)).toEqual({ amount: 1200, accumulatedAmount: 2400, netBookValue: 9600 });
+    expect(restored.get(2027)).toEqual({
+      amount: 1200,
+      accumulatedAmount: 2400,
+      netBookValue: 9600,
+      periodEnd: new Date("2027-12-31T23:59:59.999Z"),
+    });
     expect(restored.size).toBe(9);
   });
 
