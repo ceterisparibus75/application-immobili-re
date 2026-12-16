@@ -5,9 +5,13 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useRef,
   useState,
 } from "react";
+import {
+  activeSocietyCookieString,
+  readActiveSocietyCookie,
+  resolveActiveSociety,
+} from "@/lib/active-society-cookie";
 
 interface Society {
   id: string;
@@ -45,33 +49,22 @@ export function SocietyProvider({
   const societies = initialSocieties;
   const [activeSociety, setActiveSocietyState] = useState<Society | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const initialized = useRef(false);
 
+  // Relu à chaque nouvelle liste de sociétés (premier affichage, puis
+  // rafraîchissement de la mise en page) : une société créée ou choisie côté
+  // serveur pose le cookie, et le fournisseur doit la suivre (audit A266 —
+  // il gardait l'ancienne société jusqu'au rechargement complet).
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
-
-    const cookieValue = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith("active-society-id="))
-      ?.split("=")[1];
-
-    const found = cookieValue
-      ? (societies.find((s) => s.id === cookieValue) ?? societies[0] ?? null)
-      : (societies[0] ?? null);
-
-    if (found) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setActiveSocietyState(found);
-      document.cookie = `active-society-id=${found.id};path=/;max-age=${60 * 60 * 24 * 365};SameSite=Lax;Secure`;
-    }
+    const found = resolveActiveSociety(societies, readActiveSocietyCookie(document.cookie));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setActiveSocietyState(found);
+    if (found) document.cookie = activeSocietyCookieString(found.id);
     setIsLoading(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [societies]);
 
   const setActiveSociety = useCallback((society: Society) => {
     setActiveSocietyState(society);
-    document.cookie = `active-society-id=${society.id};path=/;max-age=${60 * 60 * 24 * 365};SameSite=Lax;Secure`;
+    document.cookie = activeSocietyCookieString(society.id);
   }, []);
 
   return (
