@@ -11,6 +11,8 @@ import {
 import {
   buildLinearDepreciationSchedule,
   depreciationEntryDate,
+  isServiceStartBeforeAcquisition,
+  SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE,
 } from "@/lib/fixed-assets";
 import {
   DEPRECIATION_LINE_TO_POST_WHERE,
@@ -375,6 +377,12 @@ export async function postFixedAssetDepreciation(
     });
     if (!asset) return { success: false, error: "Immobilisation introuvable" };
     if (isFixedAssetExited(asset.status)) throw new FixedAssetExitedError();
+    // Audit A554 : plan enregistré avant le contrôle de chronologie, mise en
+    // service antérieure à l'acquisition. Ses dotations porteraient sur une
+    // période où le bien n'était pas acquis : aucune n'est générée.
+    if (isServiceStartBeforeAcquisition(asset)) {
+      return { success: false, error: SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE };
+    }
     if (asset.depreciationLines.length === 0) {
       return { success: false, error: "Aucune dotation à comptabiliser pour cet exercice" };
     }

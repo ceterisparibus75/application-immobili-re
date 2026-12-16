@@ -11,7 +11,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefi
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { cancelFixedAssetDisposal, disposeFixedAsset } from "@/actions/fixed-asset-disposal";
-import { buildLinearDepreciationSchedule } from "@/lib/fixed-assets";
+import { buildLinearDepreciationSchedule, depreciationEntryDate, depreciationPeriodLabel } from "@/lib/fixed-assets";
 import { buildFiscalYearCloseChecklist } from "@/actions/accounting-shared";
 import { deleteJournalEntry, updateJournalEntry } from "@/actions/accounting-journal-entries";
 
@@ -534,5 +534,33 @@ describe("relecture A363 — verrous des dotations déjà passées, comptes, mes
     expect(accounts[0].isActive).toBe(false);
     expect(db.accountingAccount.upsert).not.toHaveBeenCalled();
     expect(db.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("audit A556 — période de la dotation ramenée au prorata", () => {
+  function withPeriods() {
+    const schedule = buildLinearDepreciationSchedule(params);
+    lines.forEach((line, i) =>
+      Object.assign(line, { periodStart: schedule[i].periodStart, periodEnd: schedule[i].periodEnd })
+    );
+    return schedule;
+  }
+
+  it("sortie le 15/03/2027 : la dotation 2027 finit le 15/03/2027 (jour civil), affichée « 01/01/2027 – 15/03/2027 »", async () => {
+    withPeriods();
+    expect((await dispose()).success).toBe(true);
+    const line = lines.find((l) => l.fiscalYear === 2027) as Line & { periodStart: Date; periodEnd: Date };
+    expect(line.amount).toBe(248.39);
+    expect(depreciationEntryDate(line.periodEnd).toISOString().slice(0, 10)).toBe("2027-03-15");
+    expect(depreciationPeriodLabel(line)).toBe("01/01/2027 – 15/03/2027");
+  });
+
+  it("annulation : la fin de période d'origine (31/12/2027) est rétablie", async () => {
+    const schedule = withPeriods();
+    expect((await dispose()).success).toBe(true);
+    expect((await cancelFixedAssetDisposal(SOCIETY_ID, { fixedAssetId: ASSET_ID })).success).toBe(true);
+    const line = lines.find((l) => l.fiscalYear === 2027) as Line & { periodEnd: Date };
+    expect(line.periodEnd.toISOString()).toBe(schedule[1].periodEnd.toISOString());
+    expect(depreciationPeriodLabel(line as never)).toBe("01/01/2027 – 31/12/2027");
   });
 });
