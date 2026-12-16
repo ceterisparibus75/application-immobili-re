@@ -24,17 +24,26 @@ RESET lock_timeout;
 -- FROM information_schema.columns
 -- WHERE table_schema = current_schema() AND table_name = 'SignatureRequest' AND column_name = 'tenantId';
 
--- Contrôle (lecture seule) : demandes de bail terminées non archivées dont le
--- titulaire a vraiment changé après l'envoi (elles seront archivées sans
--- rattachement nominatif, description « locataire à rattacher »). Même règle
--- que hasTenantChangeSince (src/lib/signature-archive.ts) : seule compte une
--- ligne de transfert (transferType renseigné) ou un titulaire différent du
--- titulaire d'origine (première ligne par date de début), enregistrée ou
--- prenant effet après l'envoi. La ligne initiale écrite à la création du bail
--- (startDate = début du bail, parfois postérieur à l'envoi) ne compte jamais.
+-- Contrôle (lecture seule) : demandes de bail terminées non archivées envoyées
+-- AVANT le figement du titulaire ("tenantId" nul). Décision du 16/12/2026 : leur
+-- PDF signé sera TOUJOURS archivé sans locataire, « à classer » (motif « envoyé
+-- avant le figement du titulaire, à rattacher manuellement »), et signalé aux
+-- gestionnaires.
 -- SELECT sr.id, sr."leaseId", sr."createdAt"
 -- FROM "SignatureRequest" sr
--- WHERE sr.status = 'COMPLETED' AND sr."signedDocumentId" IS NULL AND sr."leaseId" IS NOT NULL
+-- WHERE sr.status IN ('SENT', 'DELIVERED', 'COMPLETED') AND sr."signedDocumentId" IS NULL
+--   AND sr."leaseId" IS NOT NULL AND sr."tenantId" IS NULL;
+
+-- Contrôle (lecture seule) : demandes au titulaire figé dont le bail a été
+-- vraiment transféré après l'envoi (seul cas de non-rattachement, « à classer »).
+-- Même règle que hasTenantChangeSince (src/lib/signature-archive.ts) : ligne de
+-- transfert (transferType renseigné) ou titulaire différent du titulaire
+-- d'origine (première ligne par date de début), enregistrée ou prenant effet
+-- après l'envoi ; la ligne initiale écrite à la création du bail ne compte jamais.
+-- SELECT sr.id, sr."leaseId", sr."createdAt"
+-- FROM "SignatureRequest" sr
+-- WHERE sr.status IN ('SENT', 'DELIVERED', 'COMPLETED') AND sr."signedDocumentId" IS NULL
+--   AND sr."leaseId" IS NOT NULL AND sr."tenantId" IS NOT NULL
 --   AND EXISTS (
 --     SELECT 1 FROM "LeaseTenantHistory" h
 --     WHERE h."leaseId" = sr."leaseId"
