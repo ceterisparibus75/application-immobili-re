@@ -28,6 +28,7 @@
  *  - toutes les dates sont des jours calendaires Europe/Paris (M3, paris-date).
  */
 
+import { FIXED_RATE_MODES, type FixedRateMode } from "@/lib/fixed-rate-mode";
 import { getEstimatedReleaseDayKey, isIndexReleasedAt } from "@/lib/insee-release";
 import { addParisDays, formatDateFr, getParisDateParts, toParisDay, toParisDayKey } from "@/lib/paris-date";
 import type {
@@ -212,8 +213,8 @@ export function isLeaseRevisable(status: LeaseStatus | string): boolean {
 
 // ── Taux fixe : règle d'application (A194) ────────────────────────────────
 
-export const FIXED_RATE_MODES = ["PAR_REVISION", "PAR_AN"] as const;
-export type FixedRateMode = (typeof FIXED_RATE_MODES)[number];
+// Constantes dans un module sans dépendance serveur (lu côté client).
+export { FIXED_RATE_MODES, type FixedRateMode };
 
 /**
  * Exposant d'une indexation à taux fixe sur `revisionCount` échéances de

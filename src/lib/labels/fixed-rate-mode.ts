@@ -1,6 +1,6 @@
 // Mode d'application du taux fixe d'un bail (A194, décision du 17/12/2026).
 // Règle de calcul : fixedRateFactor (src/lib/rent-revision-proposal.ts).
-import { FIXED_RATE_MODES, type FixedRateMode } from "@/lib/rent-revision-proposal";
+import { FIXED_RATE_MODES, type FixedRateMode } from "@/lib/fixed-rate-mode";
 
 export const FIXED_RATE_MODE_LABELS: Record<FixedRateMode, string> = {
   PAR_REVISION: "À chaque révision",
