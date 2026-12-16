@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { balancedLines } from "@/lib/journal-balance";
+import { assertBalancedEntry, balancedLines, JournalBalanceError } from "@/lib/journal-balance";
+import { isZeroAmount } from "@/lib/money-cents";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -9,12 +10,13 @@ import {
   type AccountingJournalType,
 } from "@/lib/accounting-journals";
 import { z } from "zod";
-import { AmbiguousFiscalYearError, findFiscalYearForDate } from "@/lib/accounting-period";
+import { AmbiguousFiscalYearError, findFiscalYearForDate, lockFiscalYearForWrite } from "@/lib/accounting-period";
 
 function validateDebitCreditLines(lines: Array<{ debit: number; credit: number }>): string | null {
   const invalidLine = lines.find((line) => {
-    const hasDebit = Math.abs(line.debit) > 0.01;
-    const hasCredit = Math.abs(line.credit) > 0.01;
+    // Centimes entiers, sans tolérance (A295) : une ligne de 0,01 € compte.
+    const hasDebit = !isZeroAmount(line.debit);
+    const hasCredit = !isZeroAmount(line.credit);
     return hasDebit === hasCredit;
   });
 
@@ -90,13 +92,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const totalDebit = parsed.data.lines.reduce((s, l) => s + l.debit, 0);
-  const totalCredit = parsed.data.lines.reduce((s, l) => s + l.credit, 0);
-  if (Math.abs(totalDebit - totalCredit) > 0.01) {
-    return NextResponse.json(
-      { error: "L'écriture n'est pas équilibrée" },
-      { status: 400 }
-    );
+  // Équilibre au centime (A295) : 10,00 € contre 10,01 € est refusé.
+  try {
+    assertBalancedEntry(parsed.data.lines);
+  } catch (error) {
+    if (error instanceof JournalBalanceError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
   }
 
   const accountIds = [...new Set(parsed.data.lines.map((line) => line.accountId))];
@@ -155,29 +158,41 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const entry = await prisma.journalEntry.create({
-    data: {
-      societyId: context.societyId,
-      journalType: journalType as never,
-      entryDate,
-      label: parsed.data.label,
-      piece: parsed.data.piece ?? null,
-      reference: parsed.data.reference ?? null,
-      // fiscalYear est garanti non-null par les guards ci-dessus.
-      fiscalYearId: fiscalYear.id,
-      documentId,
-      isValidated: false,
-      status: "BROUILLON",
-      lines: {
-        create: balancedLines(parsed.data.lines.map((l) => ({
-          accountId: l.accountId,
-          label: l.label ?? null,
-          debit: l.debit,
-          credit: l.credit,
-        }))),
+  // Exercice déterminé par la date (A3 : la date appartient toujours à
+  // l'exercice). Création sous le verrou partagé de l'exercice, relu (A2) : une
+  // clôture en cours est attendue puis l'écriture est refusée.
+  const openFiscalYearId = fiscalYear.id;
+  const entry = await prisma.$transaction(async (tx) => {
+    if ((await lockFiscalYearForWrite(tx, openFiscalYearId)) === true) return null;
+    return tx.journalEntry.create({
+      data: {
+        societyId: context.societyId,
+        journalType: journalType as never,
+        entryDate,
+        label: parsed.data.label,
+        piece: parsed.data.piece ?? null,
+        reference: parsed.data.reference ?? null,
+        fiscalYearId: openFiscalYearId,
+        documentId,
+        isValidated: false,
+        status: "BROUILLON",
+        lines: {
+          create: balancedLines(parsed.data.lines.map((l) => ({
+            accountId: l.accountId,
+            label: l.label ?? null,
+            debit: l.debit,
+            credit: l.credit,
+          }))),
+        },
       },
-    },
+    });
   });
+  if (!entry) {
+    return NextResponse.json(
+      { error: "Impossible de créer une écriture dans un exercice clôturé" },
+      { status: 400 }
+    );
+  }
 
   await createAuditLog({
     societyId: context.societyId,

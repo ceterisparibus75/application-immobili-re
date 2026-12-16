@@ -114,14 +114,19 @@ export function buildSupplierInvoicePurchaseLines(input: {
     );
   }
 
-  const lines: PurchaseEntryLine[] = [
-    {
+  // Ligne de charge omise si son montant arrondi au centime est nul (facture
+  // de TVA seule, HT 0) : la règle unique refuse une ligne sans montant
+  // (relecture R1).
+  const chargeAmount = deductVat ? amounts.ht : amounts.ttc;
+  const lines: PurchaseEntryLine[] = [];
+  if (Math.round(chargeAmount * 100) !== 0) {
+    lines.push({
       accountId: input.chargeAccountId,
-      debit: deductVat ? amounts.ht : amounts.ttc,
+      debit: chargeAmount,
       credit: 0,
       label: input.chargeLabel,
-    },
-  ];
+    });
+  }
   if (deductVat) {
     lines.push({
       accountId: input.vatAccountId!,

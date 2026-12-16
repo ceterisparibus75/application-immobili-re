@@ -6,6 +6,7 @@ import {
   getFiscalYears,
   createFiscalYear,
   closeFiscalYear,
+  resumeFiscalYearClose,
   generateOpeningEntries,
   getFiscalYearCloseChecklist,
 } from "@/actions/accounting";
@@ -18,10 +19,20 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
-import { Lock, Plus, CheckCircle2, AlertTriangle, Archive, FilePlus2, ListChecks } from "lucide-react";
+import { Lock, Plus, CheckCircle2, AlertTriangle, Archive, FilePlus2, ListChecks, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { checkNumberField, numberOr } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+
+/** Détail d'une clôture à reprendre (A296), en français. */
+function closeFinalizationDetail(status: NonNullable<FiscalYearRow["closeFinalization"]>): string {
+  const parts: string[] = [];
+  if (status.unvalidatedEntries > 0) parts.push(`${status.unvalidatedEntries} écriture(s) non validée(s), à faire valider avant la reprise`);
+  if (status.unlockedEntries > 0) parts.push(`${status.unlockedEntries} écriture(s) non verrouillée(s)`);
+  if (status.unnumberedEntries > 0) parts.push(`${status.unnumberedEntries} écriture(s) sans numéro FEC (FEC provisoire)`);
+  if (status.unfrozenLines > 0) parts.push(`${status.unfrozenLines} ligne(s) aux libellés non figés`);
+  return `Clôture incomplète : ${parts.join(", ")}. « Reprendre la clôture » termine l'opération sans modifier les montants ni renuméroter les écritures déjà numérotées.`;
+}
 
 export default function CloturePage() {
   const { activeSociety } = useSociety();
@@ -68,6 +79,21 @@ export default function CloturePage() {
         reload();
       } else {
         toast.error(res.error ?? "Erreur lors de la clôture");
+      }
+    });
+  }
+
+  // Reprise d'une clôture incomplète (A296) : numérotation FEC et libellés figés.
+  function handleResumeClose(fiscalYearId: string, year: number) {
+    if (!activeSociety?.id) return;
+    startTransition(async () => {
+      const res = await resumeFiscalYearClose(activeSociety.id, fiscalYearId);
+      if (res.success) {
+        toast.success(`Clôture de l'exercice ${year} terminée : FEC numéroté et libellés figés`);
+        reload();
+      } else {
+        toast.error(res.error ?? "Erreur lors de la reprise de la clôture");
+        reload();
       }
     });
   }
@@ -220,6 +246,11 @@ export default function CloturePage() {
                       ? <Badge variant="outline" className="gap-1"><Lock className="h-3 w-3" />Clôturé</Badge>
                       : <Badge variant="default" className="gap-1"><CheckCircle2 className="h-3 w-3" />En cours</Badge>
                     }
+                    {fy.closeFinalization?.pending && (
+                      <Badge variant="destructive" className="ml-1 gap-1" title={closeFinalizationDetail(fy.closeFinalization)}>
+                        <AlertTriangle className="h-3 w-3" />Clôture à reprendre
+                      </Badge>
+                    )}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {fy.closedBy ? `${fy.closedBy.firstName ?? ""} ${fy.closedBy.name ?? ""}`.trim() : "—"}
@@ -229,9 +260,17 @@ export default function CloturePage() {
                   </TableCell>
                   <TableCell className="text-right">
                     {fy.isClosed ? (
-                      <Button variant="outline" size="sm" disabled={isPending} onClick={() => handleGenerateOpeningEntries(fy.id)}>
-                        <FilePlus2 className="h-3 w-3 mr-1" />À-nouveaux
-                      </Button>
+                      <div className="flex justify-end gap-2">
+                        {fy.closeFinalization?.pending && (
+                          <Button variant="destructive" size="sm" disabled={isPending} onClick={() => handleResumeClose(fy.id, fy.year)}
+                            title={closeFinalizationDetail(fy.closeFinalization)}>
+                            <RotateCcw className="h-3 w-3 mr-1" />Reprendre la clôture
+                          </Button>
+                        )}
+                        <Button variant="outline" size="sm" disabled={isPending} onClick={() => handleGenerateOpeningEntries(fy.id)}>
+                          <FilePlus2 className="h-3 w-3 mr-1" />À-nouveaux
+                        </Button>
+                      </div>
                     ) : (
                       <div className="flex justify-end gap-2">
                         <Button variant="outline" size="sm" disabled={isPending} onClick={() => handleLoadChecklist(fy.id)}>
@@ -254,7 +293,8 @@ export default function CloturePage() {
                                 <ul className="list-disc pl-4 space-y-1">
                                   <li>Verrouiller toutes les écritures de l&apos;exercice {fy.year}</li>
                                   <li>Interdire toute nouvelle écriture sur cet exercice</li>
-                                  <li>Vérifier l&apos;équilibre global (débit = crédit)</li>
+                                  <li>Vérifier l&apos;équilibre global (débit = crédit) et celui de chaque écriture, au centime</li>
+                                  <li>Numéroter définitivement les écritures du FEC et figer leurs libellés</li>
                                   <li>Bloquer la clôture si des comptes mouvementés ne sont pas revus</li>
                                 </ul>
                                 <p className="font-medium text-destructive">Toutes les écritures doivent être validées avant la clôture.</p>
