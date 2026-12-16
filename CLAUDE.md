@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **Partie I — Règles transverses**
   - Documentation à jour — règle obligatoire (14/12/2026)
+  - Risques et revue critique — règle obligatoire (16/12/2026)
   - Environnement de développement
   - MCP Context7
   - Commandes
@@ -58,6 +59,22 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - les pages d'aide de l'application (`src/app/aide/…`) et les pages publiques quand le comportement visible change.
 
 Aucun commit n'est poussé si la documentation n'a pas suivi ; un sous-agent rend ses notes de documentation, qui sont intégrées avant le déploiement. Les documents datés figés (audits, comptes rendus) ne se réécrivent pas.
+
+## Risques et revue critique — règle obligatoire (16/12/2026)
+
+Décision de l'utilisateur après les audits externes A1–A287 (environ 300 constats, presque tous des cas limites jamais signalés pendant le développement).
+
+1. **Liste des risques avant de coder.** Avant toute nouvelle fonctionnalité ou modification d'un flux métier, présenter à l'utilisateur, en quelques lignes et en français, les risques du changement, avant d'écrire le code :
+   - **concurrence** : deux actions simultanées sur la même donnée (validation, sortie, création de fiche) → écriture conditionnelle (`updateMany` + contrôle du nombre), verrou ou transaction ;
+   - **panne et reprise** : traitement interrompu, courriel parti mais non enregistré, service externe indisponible → idempotence, reprise sans doublon, échec signalé ;
+   - **volume** : plafonds de pagination, listes de plus de 10 000 éléments, curseur mémorisé ;
+   - **arrondis et montants** : règle unique d'arrondi (`invoice-rounding.ts`), signes, formats ;
+   - **données mal formées** : montants, dates, fuseaux horaires, fichiers importés ;
+   - **interactions entre modules** : facturation automatique, sortie de bail, transfert de bail, comptabilité, RGPD, société de démonstration.
+   Chaque risque retenu est couvert par un test qui reproduit le scénario.
+2. **Revue critique avant chaque mise en ligne importante.** Avant de déployer un lot significatif (nouveau module, flux de facturation, banque, comptabilité, RGPD, API), faire relire le changement par un agent distinct de celui qui l'a écrit, avec pour consigne de chercher à le casser (scénarios adverses, concurrence, pannes, volumes), et non de le valider. Ses constats sont corrigés ou explicitement écartés avec l'accord de l'utilisateur avant le déploiement.
+
+Un audit externe périodique reste recommandé à chaque grande étape.
 
 ## Environnement de développement
 
