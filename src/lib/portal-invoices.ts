@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
-import { portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
+import { portalDisplayedInvoiceStatus, portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
 
 /**
  * Factures et avoirs vus par le locataire sur son portail (A219, 17/12/2026).
@@ -78,6 +78,11 @@ export type PortalInvoiceRow = {
   invoiceType: string;
   typeLabel: string;
   status: string;
+  /**
+   * Statut du badge (18/12/2026) : `EN_RETARD` dès l'échéance passée s'il reste dû
+   * (`portalDisplayedInvoiceStatus`), sinon `status`.
+   */
+  displayStatus: string;
   /** Montant TTC du document (négatif pour un avoir). */
   totalTTC: number;
   /** Reste dû compté dans le montant dû (0 pour un avoir, une facture soldée ou en litige). */
@@ -96,6 +101,7 @@ export type PortalInvoiceRow = {
 export function buildPortalInvoiceRows(
   unpaid: readonly PortalInvoiceSource[],
   history: readonly PortalInvoiceSource[],
+  now: Date = new Date(),
 ): PortalInvoiceRow[] {
   const byId = new Map<string, PortalInvoiceSource>();
   for (const invoice of [...unpaid, ...history]) {
@@ -104,19 +110,23 @@ export function buildPortalInvoiceRows(
   }
   return [...byId.values()]
     .sort((a, b) => new Date(b.issueDate).getTime() - new Date(a.issueDate).getTime())
-    .map((invoice) => ({
-      id: invoice.id,
-      invoiceNumber: invoice.invoiceNumber,
-      invoiceType: invoice.invoiceType,
-      typeLabel: PORTAL_INVOICE_TYPE_LABELS[invoice.invoiceType] ?? invoice.invoiceType,
-      status: invoice.status,
-      totalTTC: invoice.totalTTC,
-      remainingDue: portalInvoiceRemainingDue(invoice),
-      issueDate: new Date(invoice.issueDate).toISOString(),
-      dueDate: invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null,
-      hasFile: !!invoice.fileUrl,
-      creditNoteForNumber: invoice.creditNoteFor?.invoiceNumber ?? null,
-    }));
+    .map((invoice) => {
+      const remainingDue = portalInvoiceRemainingDue(invoice);
+      return {
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        invoiceType: invoice.invoiceType,
+        typeLabel: PORTAL_INVOICE_TYPE_LABELS[invoice.invoiceType] ?? invoice.invoiceType,
+        status: invoice.status,
+        displayStatus: portalDisplayedInvoiceStatus({ status: invoice.status, dueDate: invoice.dueDate, remainingDue }, now),
+        totalTTC: invoice.totalTTC,
+        remainingDue,
+        issueDate: new Date(invoice.issueDate).toISOString(),
+        dueDate: invoice.dueDate ? new Date(invoice.dueDate).toISOString() : null,
+        hasFile: !!invoice.fileUrl,
+        creditNoteForNumber: invoice.creditNoteFor?.invoiceNumber ?? null,
+      };
+    });
 }
 
 /** Somme des restes dus listés (arrondie au centime) : égale au montant dû du tableau de bord. */

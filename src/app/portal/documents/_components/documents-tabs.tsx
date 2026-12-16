@@ -64,7 +64,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
   };
   return (
     <Tabs defaultValue={initialTab}>
-      <TabsList className="flex h-auto flex-wrap gap-1 bg-transparent p-0 border-b rounded-none pb-0">
+      <TabsList aria-label="Catégories de documents" className="flex h-auto flex-wrap gap-1 bg-transparent p-0 border-b rounded-none pb-0">
         <TabsTrigger value="baux" className="rounded-t-md rounded-b-none border border-b-0 data-[state=active]:bg-background data-[state=active]:shadow-none">
           Baux <TabCount n={leases.length} />
         </TabsTrigger>
@@ -191,7 +191,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                         {inv.status === "ANNULEE" ? "Annulé" : "Avoir"}
                       </Badge>
                     ) : (
-                      <PortalPaymentStatusBadge status={inv.status} />
+                      <PortalPaymentStatusBadge status={inv.displayStatus} />
                     )}
                     {inv.hasFile && (
                       <a

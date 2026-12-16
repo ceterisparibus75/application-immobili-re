@@ -28,6 +28,7 @@ import { isAiReadingStalled } from "@/lib/document-ai-retry";
 import { DocumentChat } from "./document-chat";
 import { currentDocumentFile, documentFileHref } from "@/lib/document-current-version";
 import { Checkbox } from "@/components/ui/checkbox";
+import { formatFileSize } from "@/lib/file-size";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────────────────
 type DocumentVersion = {
@@ -107,11 +108,6 @@ function isExpiringSoon(d: Date | null): boolean {
   if (!d) return false;
   const diff = new Date(d).getTime() - Date.now();
   return diff > 0 && diff < 60 * 24 * 3600 * 1000;
-}
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} o`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
 }
 function FileTypeIcon({ mimeType, fileName, className }: { mimeType: string | null; fileName?: string; className?: string }) {
   const ext = fileName?.split(".").pop()?.toLowerCase();

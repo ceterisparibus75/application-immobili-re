@@ -15,7 +15,8 @@ import { hash } from "bcryptjs";
 import { randomBytes } from "crypto";
 import { sendNewUserEmail } from "@/lib/email";
 import { deliverEmail } from "@/lib/email-delivery";
-import { newMemberRefusal } from "@/lib/society-seat";
+import { newMemberRefusal, reserveSeatUnderLock, SeatLimitError } from "@/lib/society-seat";
+import { getUserSeatLimit, type UserSeatLimit } from "@/lib/plan-limits";
 import { env } from "@/lib/env";
 import { Prisma } from "@/generated/prisma/client";
 import {
@@ -196,10 +197,25 @@ export async function inviteContactAsUser(
       // même contrôle et même message que `assignUserToSociety`.
       const refusal = await newMemberRefusal(societyId);
       if (refusal) return { success: false, error: refusal };
-      await prisma.userSociety.createMany({
-        data: [{ userId: existing.id, societyId, role: roleInvite }],
-        skipDuplicates: true,
-      });
+      const activeSeatLimit = await getUserSeatLimit(societyId);
+      // Ajout sous le verrou `user-limit:<société>` avec plafond recompté (18/12/2026).
+      try {
+        const reservation = await prisma.$transaction(async (tx) => {
+          const seat = await reserveSeatUnderLock(tx, { societyId, userId: existing.id, seatLimit: activeSeatLimit });
+          if (seat.alreadyMember) return seat;
+          await tx.userSociety.createMany({
+            data: [{ userId: existing.id, societyId, role: roleInvite }],
+            skipDuplicates: true,
+          });
+          return seat;
+        });
+        if (reservation.alreadyMember) {
+          return { success: false, error: "Cet utilisateur est déjà membre de cette société" };
+        }
+      } catch (error) {
+        if (error instanceof SeatLimitError) return { success: false, error: error.message };
+        throw error;
+      }
       await createAuditLog({
         societyId,
         userId: context.userId,
@@ -223,9 +239,11 @@ export async function inviteContactAsUser(
           select: { id: true },
         })
       : null;
+    let seatLimit: UserSeatLimit = { limited: false };
     if (!alreadyMember) {
       const refusal = await newMemberRefusal(societyId);
       if (refusal) return { success: false, error: refusal };
+      seatLimit = await getUserSeatLimit(societyId);
     }
 
     // Création du compte et rattachement dans une même transaction (A166) : plus de compte sans
@@ -237,6 +255,8 @@ export async function inviteContactAsUser(
     let userId: string;
     try {
       userId = await prisma.$transaction(async (tx) => {
+        // Nouvelle place recomptée sous le verrou `user-limit:<société>` (18/12/2026).
+        await reserveSeatUnderLock(tx, { societyId, userId: existing?.id ?? null, seatLimit });
         const user = existing
           ? await tx.user.update({ where: { id: existing.id }, data: { passwordHash }, select: { id: true } })
           : await tx.user.create({ data: { email, name: contact.name, passwordHash }, select: { id: true } });
@@ -248,6 +268,7 @@ export async function inviteContactAsUser(
         return user.id;
       });
     } catch (error) {
+      if (error instanceof SeatLimitError) return { success: false, error: error.message };
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         return {
           success: false,

@@ -72,7 +72,7 @@ describe("Portail — page Documents (cloisonnement)", () => {
     render(await PortalDocumentsPage({ searchParams: Promise.resolve({ onglet: "factures" }) }));
 
     // Onglet présent et ouvert à l'arrivée (seul le contenu de l'onglet actif est rendu).
-    expect(screen.getByRole("button", { name: /Factures et avoirs/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Factures et avoirs/, selected: true })).toBeInTheDocument();
     expect(screen.getAllByText("Régularisation de charges")).toHaveLength(1);
     expect(screen.getByText("F-2026-0900")).toBeInTheDocument();
     const total = screen.getByTestId("portal-invoices-total-due");
