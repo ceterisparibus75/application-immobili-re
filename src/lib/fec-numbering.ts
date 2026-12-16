@@ -1,7 +1,6 @@
 /**
- * Helpers purs pour la numérotation FEC. Isolés du fichier server action
- * `accounting-fec-numbering.ts` parce que Next.js 16 interdit les exports
- * non-async dans un fichier `"use server"`.
+ * Helpers purs pour la numérotation FEC (attribuée à la clôture par
+ * `assignMissingFecNumbers`, `src/lib/fiscal-year-close-finalize.ts`).
  */
 
 import { isAccountingJournalType, normalizeAccountingJournalType } from "@/lib/accounting-journals";

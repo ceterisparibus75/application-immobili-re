@@ -274,9 +274,8 @@ async function buildFec(
   }
   // Ordre : fecEcritureNum ASC en premier (nulls en dernier) pour respecter
   // l'ordre persiste quand les numeros sont attribues. Pour les ecritures non
-  // numerotees, on retombe sur l'ordre naturel (entryDate puis createdAt), qui
-  // est aussi l'ordre utilise par assignFecNumbersToFiscalYear — garantie que
-  // l'ordre d'export reste coherent avec la future attribution de numeros.
+  // numerotees, l'ordre est ensuite celui de la future attribution de numeros
+  // a la cloture (compareFecNumberingKeys : a-nouveaux puis ordre de validation).
   const fetchedEntries = (await db.journalEntry.findMany({
     where,
     include: {
@@ -540,12 +539,22 @@ async function buildFec(
       totalCreditCents += creditCents;
 
       // Ligne figée à la clôture (A297) : reprise telle quelle si elle porte le
-      // numéro persisté de l'écriture (3e colonne). Sinon (ligne périmée par une
-      // renumérotation forcée), la ligne est recalculée.
+      // numéro persisté de l'écriture (3e colonne). Une ligne figée qui ne
+      // correspond plus (numéro absent ou différent) est une anomalie bloquante
+      // (relecture, point 7) : le FEC d'un exercice clos n'est jamais recalculé
+      // en silence.
       const frozen = readFrozenRow(line);
-      if (frozen && entry.fecEcritureNum && frozen.split("\t")[2] === entry.fecEcritureNum) {
-        rows.push(frozen);
-        continue;
+      if (frozen) {
+        if (entry.fecEcritureNum && frozen.split("\t")[2] === entry.fecEcritureNum) {
+          rows.push(frozen);
+          continue;
+        }
+        anomalies.push({
+          entryId: entry.id,
+          piece: entry.piece,
+          message: `Ecriture ${ecritureNum} : ligne figee a la cloture qui ne correspond plus au numero d'ecriture (FEC fige altere)`,
+          severity: "error",
+        });
       }
 
       const lineLabel = sanitize(line.label ?? entry.label);

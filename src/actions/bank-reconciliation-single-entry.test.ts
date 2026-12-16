@@ -158,6 +158,17 @@ function installJournalInMemory() {
     entries = entries.filter((e) => e.id !== args.where.id);
     return {};
   }) as never);
+  // Relecture sous verrou des brouillons (lockDraftJournalEntries) et
+  // suppression conditionnelle au brouillon (relecture R4).
+  prismaMock.journalEntry.findMany.mockImplementation((async (args: { where: { id?: { in?: string[] } } }) =>
+    entries
+      .filter((e) => args.where.id?.in?.includes(e.id))
+      .map((e) => ({ ...e, piece: null, fiscalYearId: "fy-default", fiscalYear: { isClosed: false } }))) as never);
+  prismaMock.journalEntry.deleteMany.mockImplementation((async (args: { where: { id: string; status?: string } }) => {
+    const before = entries.length;
+    entries = entries.filter((e) => !(e.id === args.where.id && (!args.where.status || e.status === args.where.status)));
+    return { count: before - entries.length };
+  }) as never);
   prismaMock.journalEntryLine.updateMany.mockImplementation((async (args: {
     where: { journalEntryId: string; account: { code: { startsWith: string } } };
     data: { accountId: string };

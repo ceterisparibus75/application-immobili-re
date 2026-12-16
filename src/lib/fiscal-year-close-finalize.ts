@@ -122,10 +122,26 @@ export async function assignMissingFecNumbers(
   return written;
 }
 
+/** Lignes des écritures numérotées de l'exercice encore non figées (SQL brut : colonne hors client local). */
+async function countUnfrozenLines(db: Db, societyId: string, fiscalYearId: string): Promise<number> {
+  const rows = await db.$queryRaw<Array<{ count: bigint | number }>>`
+    SELECT COUNT(*) AS count
+    FROM "JournalEntryLine" l
+    JOIN "JournalEntry" e ON e."id" = l."journalEntryId"
+    WHERE e."societyId" = ${societyId}
+      AND e."fiscalYearId" = ${fiscalYearId}
+      AND e."fecEcritureNum" IS NOT NULL
+      AND l."fecFrozenRow" IS NULL`;
+  return Number(rows?.[0]?.count ?? 0);
+}
+
 /**
  * Fige les lignes FEC des écritures numérotées de l'exercice (A297).
  * Renvoie le nombre de lignes figées. Idempotente : une ligne déjà figée
- * n'est jamais réécrite.
+ * n'est jamais réécrite. Contrôlée (relecture R6) : le nombre de lignes
+ * écrites doit égaler le nombre de lignes à figer, et plus aucune ligne
+ * numérotée ne doit rester non figée ; sinon erreur, la transaction de
+ * clôture est annulée.
  */
 export async function freezeFecRowsForFiscalYear(
   db: Db,
@@ -145,6 +161,13 @@ export async function freezeFecRowsForFiscalYear(
       FROM unnest(${ids}::text[], ${values}::text[]) AS v(id, row)
       WHERE l."id" = v.id AND l."fecFrozenRow" IS NULL`;
     written += Number(count ?? 0);
+  }
+  if (written !== rows.length) {
+    throw new Error(`Figement FEC incomplet : ${written} ligne(s) figée(s) sur ${rows.length}`);
+  }
+  const remaining = await countUnfrozenLines(db, societyId, fiscalYearId);
+  if (remaining > 0) {
+    throw new Error(`Figement FEC incomplet : ${remaining} ligne(s) d'écritures numérotées restent non figées`);
   }
   return written;
 }
@@ -201,21 +224,12 @@ export async function loadCloseFinalizationStatus(
   fiscalYear: { id: string }
 ): Promise<CloseFinalizationStatus> {
   const base = fiscalYearEntriesWhere(societyId, fiscalYear.id);
-  const [unlockedEntries, unnumberedEntries, unvalidatedEntries, unfrozen] = await Promise.all([
+  const [unlockedEntries, unnumberedEntries, unvalidatedEntries, unfrozenLines] = await Promise.all([
     db.journalEntry.count({ where: { ...base, status: { not: "CLOTUREE" } } }),
     db.journalEntry.count({ where: { ...base, fecEcritureNum: null } }),
     db.journalEntry.count({ where: { ...base, ...UNVALIDATED_ENTRY_WHERE } }),
-    // Colonne lue en SQL brut : le client Prisma local peut précéder le schéma.
-    db.$queryRaw<Array<{ count: bigint | number }>>`
-      SELECT COUNT(*) AS count
-      FROM "JournalEntryLine" l
-      JOIN "JournalEntry" e ON e."id" = l."journalEntryId"
-      WHERE e."societyId" = ${societyId}
-        AND e."fiscalYearId" = ${fiscalYear.id}
-        AND e."fecEcritureNum" IS NOT NULL
-        AND l."fecFrozenRow" IS NULL`,
+    countUnfrozenLines(db, societyId, fiscalYear.id),
   ]);
-  const unfrozenLines = Number(unfrozen?.[0]?.count ?? 0);
   const status = {
     unlockedEntries: unlockedEntries ?? 0,
     unnumberedEntries: unnumberedEntries ?? 0,

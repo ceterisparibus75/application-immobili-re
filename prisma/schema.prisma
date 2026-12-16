@@ -2674,10 +2674,13 @@ model JournalEntry {
   documentId    String? // Pièce justificative GED liée à l'écriture
 
   // Numéro d'écriture FEC (DGFiP A.47 A-1).
-  // Attribué au moment de la clôture de l'exercice (ou via
-  // assignFecNumbersToFiscalYear). Séquentiel par fiscalYearId, zero-paddé sur
-  // 8 chiffres, ordonné par (entryDate ASC, createdAt ASC). Immuable une fois
-  // posé — garantit l'inaltérabilité exigée par l'article 54 du CGI.
+  // Attribué dans la transaction de clôture de l'exercice (ou par sa reprise,
+  // assignMissingFecNumbers). Séquentiel par fiscalYearId, zero-paddé sur
+  // 8 chiffres, ordonné à-nouveaux d'abord puis par ordre chronologique de
+  // validation (LPF A47 A-1). Immuable une fois posé — inaltérabilité exigée
+  // par l'article 54 du CGI. Unicité par exercice : index unique partiel
+  // "JournalEntry_fiscalYearId_fecEcritureNum_key" (WHERE fecEcritureNum IS NOT
+  // NULL), créé en SQL par la migration 20261216130000 (non exprimable ici).
   fecEcritureNum String?
 
   society                     Society                      @relation(fields: [societyId], references: [id], onDelete: Cascade)

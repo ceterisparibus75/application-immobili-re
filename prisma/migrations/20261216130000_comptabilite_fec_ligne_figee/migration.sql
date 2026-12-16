@@ -3,6 +3,9 @@
 -- Colonne nullable sans valeur par défaut : ajout instantané (catalogue
 -- seulement), aucune réécriture de la table. Aucune donnée n'est modifiée :
 -- les exercices déjà clos sont figés par « Reprendre la clôture » (application).
+-- Index unique partiel ("fiscalYearId", "fecEcritureNum") WHERE numéro non nul
+-- (relecture du chantier) : un numéro FEC ne peut exister deux fois dans un
+-- exercice.
 SET lock_timeout = '5s';
 
 DO $$
@@ -15,6 +18,33 @@ BEGIN
       AND column_name = 'fecFrozenRow'
   ) THEN
     ALTER TABLE "JournalEntryLine" ADD COLUMN "fecFrozenRow" TEXT;
+  END IF;
+END $$;
+
+-- Unicité du numéro FEC dans un exercice (relecture du chantier, point 9) :
+-- index unique PARTIEL, les écritures non numérotées (NULL) n'y figurent pas.
+-- Production au 16/12/2026 : 0 doublon. Construction non CONCURRENTLY (la
+-- migration Prisma s'exécute en transaction) : écritures de la table bloquées
+-- le temps de la construction, quelques secondes. Un doublon existant fait
+-- échouer la création avec un message explicite (rien n'est modifié).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname = current_schema()
+      AND indexname = 'JournalEntry_fiscalYearId_fecEcritureNum_key'
+  ) THEN
+    IF EXISTS (
+      SELECT 1 FROM "JournalEntry"
+      WHERE "fecEcritureNum" IS NOT NULL
+      GROUP BY "fiscalYearId", "fecEcritureNum"
+      HAVING COUNT(*) > 1
+    ) THEN
+      RAISE EXCEPTION 'Numéros FEC en double dans un exercice : corrigez-les (requête 2.3 de scripts/20261216_comptabilite_fec.sql) avant de créer l''index unique.';
+    END IF;
+    CREATE UNIQUE INDEX "JournalEntry_fiscalYearId_fecEcritureNum_key"
+      ON "JournalEntry" ("fiscalYearId", "fecEcritureNum")
+      WHERE "fecEcritureNum" IS NOT NULL;
   END IF;
 END $$;
 

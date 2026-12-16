@@ -882,6 +882,16 @@ describe("updateJournalEntry", () => {
   });
 });
 
+/** Brouillon relu sous verrou par lockDraftJournalEntries (relecture R4). */
+function mockLockedDraft(id = ENTRY_ID) {
+  prismaMock.journalEntry.findMany.mockResolvedValue([
+    { id, piece: null, status: "BROUILLON", isValidated: false, fiscalYearId: FISCAL_YEAR_ID, fiscalYear: { isClosed: false } },
+  ] as never);
+  prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+  prismaMock.journalEntry.deleteMany.mockResolvedValue({ count: 1 } as never);
+  prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 1 } as never);
+}
+
 describe("deleteJournalEntry", () => {
   it("supprime une écriture brouillon", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
@@ -889,12 +899,14 @@ describe("deleteJournalEntry", () => {
       id: ENTRY_ID,
       status: "BROUILLON",
     } as never);
-    prismaMock.journalEntry.delete.mockResolvedValue({ id: ENTRY_ID } as never);
+    mockLockedDraft();
 
     const result = await deleteJournalEntry(SOCIETY_ID, ENTRY_ID);
 
     expect(result.success).toBe(true);
-    expect(prismaMock.journalEntry.delete).toHaveBeenCalledWith({ where: { id: ENTRY_ID } });
+    expect(prismaMock.journalEntry.deleteMany).toHaveBeenCalledWith({
+      where: { id: ENTRY_ID, societyId: SOCIETY_ID, status: "BROUILLON" },
+    });
   });
 
   it("refuse de supprimer une écriture validée", async () => {
@@ -917,7 +929,7 @@ describe("deleteJournalEntry", () => {
     prismaMock.fixedAssetDepreciationLine.findMany.mockResolvedValue([
       { id: "line-2026", fixedAssetId: "asset-1" },
     ] as never);
-    prismaMock.journalEntry.delete.mockResolvedValue({ id: ENTRY_ID } as never);
+    mockLockedDraft();
 
     const result = await deleteJournalEntry(SOCIETY_ID, ENTRY_ID);
 
@@ -936,7 +948,7 @@ describe("deleteJournalEntry", () => {
     });
     // La dotation est libérée AVANT la suppression (sinon SET NULL efface le lien).
     expect(prismaMock.fixedAssetDepreciationLine.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
-      prismaMock.journalEntry.delete.mock.invocationCallOrder[0]
+      prismaMock.journalEntry.deleteMany.mock.invocationCallOrder[0]
     );
   });
 });
@@ -1938,7 +1950,7 @@ describe("linkJournalEntryDocument", () => {
       id: DOCUMENT_ID,
       fileName: "facture-edf.pdf",
     } as never);
-    prismaMock.journalEntry.update.mockResolvedValue({ id: ENTRY_ID } as never);
+    mockLockedDraft();
 
     const result = await linkJournalEntryDocument(SOCIETY_ID, ENTRY_ID, DOCUMENT_ID);
 
@@ -1947,8 +1959,8 @@ describe("linkJournalEntryDocument", () => {
       where: { id: DOCUMENT_ID, societyId: SOCIETY_ID, deletedAt: null },
       select: { id: true, fileName: true },
     });
-    expect(prismaMock.journalEntry.update).toHaveBeenCalledWith({
-      where: { id: ENTRY_ID },
+    expect(prismaMock.journalEntry.updateMany).toHaveBeenCalledWith({
+      where: { id: ENTRY_ID, societyId: SOCIETY_ID, status: "BROUILLON" },
       data: { documentId: DOCUMENT_ID },
     });
   });
@@ -1959,14 +1971,14 @@ describe("linkJournalEntryDocument", () => {
       id: ENTRY_ID,
       documentId: DOCUMENT_ID,
     } as never);
-    prismaMock.journalEntry.update.mockResolvedValue({ id: ENTRY_ID } as never);
+    mockLockedDraft();
 
     const result = await linkJournalEntryDocument(SOCIETY_ID, ENTRY_ID, null);
 
     expect(result.success).toBe(true);
     expect(prismaMock.document.findFirst).not.toHaveBeenCalled();
-    expect(prismaMock.journalEntry.update).toHaveBeenCalledWith({
-      where: { id: ENTRY_ID },
+    expect(prismaMock.journalEntry.updateMany).toHaveBeenCalledWith({
+      where: { id: ENTRY_ID, societyId: SOCIETY_ID, status: "BROUILLON" },
       data: { documentId: null },
     });
   });

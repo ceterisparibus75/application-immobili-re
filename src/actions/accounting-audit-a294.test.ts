@@ -15,8 +15,10 @@ vi.mock("@/lib/account-review-fingerprint", () => ({
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
-import { createJournalEntry, validateJournalEntries, validateJournalEntry } from "./accounting-journal-entries";
-import { closeFiscalYear } from "./accounting-fiscal-years";
+import { createJournalEntry, deleteJournalEntry, validateJournalEntries, validateJournalEntry } from "./accounting-journal-entries";
+import { closeFiscalYear, generateOpeningEntries } from "./accounting-fiscal-years";
+import { generateJournalEntry } from "./bank-reconciliation-mutations";
+import { mockDraftEntryLocks } from "@/test/draft-entry-locks";
 import { bulkImportJournalEntries } from "./accounting-import";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
@@ -481,7 +483,11 @@ describe("Relecture A294 (A2) — import : exercice verrouillé dans la transact
     const tx = {
       fiscalYear: prismaMock.fiscalYear,
       $queryRaw: vi.fn().mockResolvedValue([{ isClosed }]),
-      journalEntry: { create: vi.fn().mockResolvedValue({ id: "imported-1" }) },
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      journalEntry: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: "imported-1" }),
+      },
     };
     prismaMock.$transaction.mockImplementation((async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) as never);
     return tx;
@@ -520,5 +526,141 @@ describe("Relecture A294 (A2) — import : exercice verrouillé dans la transact
     expect(result.data?.imported).toBe(0);
     expect(result.data?.skippedDetails[0]?.reason).toBe("Impossible de créer une écriture dans un exercice clôturé");
     expect(tx.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("Relecture du chantier (R3, R4/A313, R5, A314)", () => {
+  it("R3 generateOpeningEntries : exercice cible relu clôturé sous FOR UPDATE → refus, aucune écriture", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: "src", year: 2025, startDate: new Date("2025-01-01"), endDate: new Date("2025-12-31"), isClosed: true } as never);
+    prismaMock.fiscalYear.findUnique.mockResolvedValue({ id: "tgt", year: 2026, startDate: new Date("2026-01-01"), isClosed: false } as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([
+      { debit: 100, credit: 0, accountId: "a411", account: { code: "411000", label: "L", type: "4" } },
+      { debit: 0, credit: 100, accountId: "a512", account: { code: "512000", label: "B", type: "5" } },
+    ] as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ id: "tgt", isClosed: true }] as never);
+    const r = await generateOpeningEntries(SOCIETY_ID, "src");
+    expect(r).toEqual({ success: false, error: "L'exercice 2026 est clôturé : ses à-nouveaux ne peuvent plus être générés." });
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("R4 / A313 deleteJournalEntry : brouillon validé entre la lecture et la transaction → refus, rien n'est supprimé", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const entry = { id: "e", status: "BROUILLON", piece: "P", label: "L", lines: [], fiscalYear: { isClosed: false } };
+    prismaMock.journalEntry.findFirst.mockImplementation((async () => ({ ...entry })) as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    // La validation concurrente passe entre la lecture de l'écran et la transaction.
+    prismaMock.$transaction.mockImplementationOnce((async (fn: (tx: typeof prismaMock) => Promise<unknown>) => {
+      entry.status = "VALIDEE";
+      return fn(prismaMock);
+    }) as never);
+    mockDraftEntryLocks();
+    prismaMock.journalEntry.findMany.mockImplementation((async () => [
+      { id: "e", piece: "P", status: entry.status, isValidated: entry.status !== "BROUILLON", fiscalYearId: FISCAL_YEAR_ID, fiscalYear: { isClosed: false } },
+    ]) as never);
+
+    const r = await deleteJournalEntry(SOCIETY_ID, "e");
+
+    expect(r).toEqual({
+      success: false,
+      error: "Impossible de supprimer l'écriture P : elle est validée ou clôturée (seul un brouillon se supprime).",
+    });
+    expect(prismaMock.journalEntry.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.delete).not.toHaveBeenCalled();
+    // Ordre des verrous : exercice (FOR SHARE) puis écriture (FOR UPDATE).
+    const sqls = prismaMock.$queryRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join("?"));
+    expect(sqls.findIndex((q) => q.includes("FOR SHARE"))).toBeLessThan(sqls.findIndex((q) => q.includes('FROM "JournalEntry"')));
+  });
+
+  it("R4 deleteJournalEntry : exercice relu clôturé sous verrou → refus", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "e", status: "BROUILLON", piece: "P", label: "L" } as never);
+    mockDraftEntryLocks({}, { fiscalYearId: FISCAL_YEAR_ID });
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: true }] as never);
+    const r = await deleteJournalEntry(SOCIETY_ID, "e");
+    expect(r).toEqual({ success: false, error: "Impossible de supprimer l'écriture : son exercice est clôturé." });
+    expect(prismaMock.journalEntry.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("R5 generateJournalEntry : création et liaison dans une transaction, FOR SHARE pris par cette transaction", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ isClosed: false }]),
+      fiscalYear: prismaMock.fiscalYear,
+      accountingAccount: { upsert: vi.fn().mockImplementation(async (a: { create: { code: string } }) => ({ id: "acc-" + a.create.code })) },
+      bankTransaction: {
+        findFirst: vi.fn().mockResolvedValue({ id: "t", amount: -50, isReconciled: false, journalEntryId: null }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      journalEntry: { create: vi.fn().mockResolvedValue({ id: "je" }) },
+    };
+    prismaMock.$transaction.mockImplementation((async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValue({
+      id: "t", amount: -50, label: "Achat", category: null, reference: null, journalEntryId: null,
+      transactionDate: new Date("2026-06-01"), bankAccountId: "b", bankAccount: { id: "b", name: "Banque", iban: null },
+      reconciliations: [],
+    } as never);
+
+    const r = await generateJournalEntry(SOCIETY_ID, "t");
+
+    expect(r).toEqual({ success: true, data: { id: "je" } });
+    const sqls = tx.$queryRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join("?"));
+    expect(sqls.some((q) => q.includes("FOR SHARE"))).toBe(true);
+    expect(tx.journalEntry.create).toHaveBeenCalled();
+    expect(tx.bankTransaction.update).toHaveBeenCalledWith(expect.objectContaining({ data: { journalEntryId: "je" } }));
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("A314 deux imports simultanés de la même pièce : un seul brouillon (verrou consultatif après l'exercice, doublon relu dedans)", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([
+      { id: "clh3x2z4k0010qh8g7z1y2v3a", code: "411000" },
+      { id: "clh3x2z4k0011qh8g7z1y2v3b", code: "706000" },
+    ] as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID, isClosed: false } as never);
+    const rows: unknown[] = [];
+    const order: string[] = [];
+    // Verrou consultatif simulé : les transactions qui le prennent s'enchaînent.
+    let advisory: Promise<void> = Promise.resolve();
+    prismaMock.$transaction.mockImplementation((async (fn: (tx: unknown) => Promise<unknown>) => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let previous!: Promise<void>;
+      const tx = {
+        fiscalYear: prismaMock.fiscalYear,
+        $queryRaw: vi.fn().mockImplementation(async () => { order.push("exercice"); return [{ isClosed: false }]; }),
+        $executeRaw: vi.fn().mockImplementation(async (q: string[]) => {
+          expect(q.join("?")).toMatch(/pg_advisory_xact_lock/);
+          order.push("cle");
+          previous = advisory;
+          advisory = held;
+          await previous;
+          return 1;
+        }),
+        journalEntry: {
+          findFirst: vi.fn().mockImplementation(async () => rows[0] ?? null),
+          create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => { rows.push(data); return data; }),
+        },
+      };
+      try {
+        return await fn(tx);
+      } finally {
+        release();
+      }
+    }) as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    const input = { journalType: "OD", entryDate: "2025-03-15", label: "Import", piece: "IMP-1", lines: [
+      { accountCode: "411000", debit: 10, credit: 0 },
+      { accountCode: "706000", debit: 0, credit: 10 },
+    ] };
+
+    const res = await Promise.all([bulkImportJournalEntries(SOCIETY_ID, [input]), bulkImportJournalEntries(SOCIETY_ID, [input])]);
+
+    expect(res.map((r) => r.success && r.data?.imported).sort()).toEqual([0, 1]);
+    expect(rows).toHaveLength(1);
+    expect(res.some((r) => r.success && r.data?.skippedDetails[0]?.reason === "Écriture déjà présente")).toBe(true);
+    // Verrou d'exercice avant la clé d'import, dans chaque transaction.
+    expect(order.indexOf("exercice")).toBeLessThan(order.indexOf("cle"));
   });
 });

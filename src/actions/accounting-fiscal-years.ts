@@ -399,7 +399,11 @@ export async function generateOpeningEntries(
     // d'à-nouveaux identiques. La seconde attend la première et retrouve son
     // écriture.
     const generated = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "FiscalYear" WHERE "id" = ${target.id} FOR UPDATE`;
+      // isClosed relu sous ce verrou (relecture R3) : un exercice cible clôturé
+      // entre la lecture initiale et la transaction ne reçoit pas d'à-nouveaux.
+      const lockedTarget = await tx.$queryRaw<Array<{ isClosed: boolean }>>`
+        SELECT "isClosed" FROM "FiscalYear" WHERE "id" = ${target.id} FOR UPDATE`;
+      if (lockedTarget?.[0]?.isClosed === true) return { closed: true as const };
       const already = await tx.journalEntry.findFirst({
         where: { societyId, reference },
         select: { id: true },
@@ -421,6 +425,9 @@ export async function generateOpeningEntries(
       });
       return { id: created.id, alreadyExists: false };
     });
+    if ("closed" in generated) {
+      return { success: false, error: `L'exercice ${target.year} est clôturé : ses à-nouveaux ne peuvent plus être générés.` };
+    }
     if (generated.alreadyExists) return { success: true, data: generated };
     const entry = { id: generated.id };
 
