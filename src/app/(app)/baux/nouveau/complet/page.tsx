@@ -3,7 +3,8 @@
 import { useState, useEffect, useId, cloneElement, isValidElement, type ReactElement } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { importFromPdf, type ImportInput } from "@/actions/import";
+import { createFullLease, type ImportInput } from "@/actions/import";
+import { pruneSecondaryLots, prunedSecondaryLotsMessage, secondaryLotChoices } from "./_lib/secondary-lots";
 import { getBuildings } from "@/actions/building";
 import { getActiveTenants } from "@/actions/tenant-queries";
 import { getLots } from "@/actions/lot";
@@ -270,6 +271,9 @@ export default function BailCompletPage() {
   const [existingLotId, setExistingLotId] = useState("");
   const [lotForm, setLotForm] = useState<LotForm>(emptyLotForm());
   const [secondaryLotIds, setSecondaryLotIds] = useState<string[]>([]);
+  // A213 : lots secondaires d'un autre immeuble seulement sur choix explicite.
+  const [allowMultiBuilding, setAllowMultiBuilding] = useState(false);
+  const [secondaryNotice, setSecondaryNotice] = useState<string | null>(null);
 
   // Étape 2 — Locataire
   const [useExistingTenant, setUseExistingTenant] = useState(false);
@@ -320,7 +324,7 @@ export default function BailCompletPage() {
   const draftData = {
     step,
     useExistingBuilding, existingBuildingId, buildingForm,
-    useExistingLot, existingLotId, lotForm, secondaryLotIds,
+    useExistingLot, existingLotId, lotForm, secondaryLotIds, allowMultiBuilding,
     useExistingTenant, existingTenantId, tenantForm,
     leaseType, destination, startDate, durationMonths, frequency, billingTerm,
     vatApplicable, vatRate, baseRentHT, depositAmount,
@@ -343,6 +347,7 @@ export default function BailCompletPage() {
     setUseExistingLot(d.useExistingLot); setExistingLotId(d.existingLotId);
     setLotForm({ ...emptyLotForm(), ...d.lotForm });
     setSecondaryLotIds(d.secondaryLotIds ?? []);
+    setAllowMultiBuilding(d.allowMultiBuilding ?? false);
     setUseExistingTenant(d.useExistingTenant); setExistingTenantId(d.existingTenantId);
     setTenantForm({ ...emptyTenantForm(), ...d.tenantForm });
     setLeaseType(d.leaseType); setDestination(d.destination); setStartDate(d.startDate);
@@ -389,6 +394,17 @@ export default function BailCompletPage() {
       .catch(() => setAgencies([]));
   }, [isThirdPartyManaged]);
 
+  /**
+   * A213 : l'immeuble du lot principal devient `buildingId` (null = nouvel
+   * immeuble) — les lots secondaires d'un autre immeuble, devenus invisibles,
+   * sont retirés et l'écran le signale (sauf lots de plusieurs immeubles cochés).
+   */
+  function applyBuildingChange(buildingId: string | null, allowMulti: boolean = allowMultiBuilding): void {
+    const { kept, removed } = pruneSecondaryLots(secondaryLotIds, lots, buildingId, allowMulti);
+    if (removed.length > 0) setSecondaryLotIds(kept);
+    setSecondaryNotice(prunedSecondaryLotsMessage(removed));
+  }
+
   // Synchroniser lot ↔ immeuble (appelé dans le handler onChange du lot)
   function syncBuildingFromLot(lotId: string): void {
     if (!lotId) return;
@@ -396,6 +412,7 @@ export default function BailCompletPage() {
     if (selected && existingBuildingId !== selected.building.id) {
       setExistingBuildingId(selected.building.id);
       setUseExistingBuilding(true);
+      applyBuildingChange(selected.building.id);
     }
   }
 
@@ -412,7 +429,9 @@ export default function BailCompletPage() {
     ? lots.filter((l) => l.status === "VACANT" && l.building.id === existingBuildingId)
     : lots.filter((l) => l.status === "VACANT");
 
-  const availableSecondaryLots = existingLotsForBuilding.filter((l) => l.id !== existingLotId);
+  // Immeuble du lot principal : immeuble existant choisi, sinon nouvel immeuble (aucun lot).
+  const primaryBuildingId = useExistingBuilding && existingBuildingId ? existingBuildingId : null;
+  const availableSecondaryLots = secondaryLotChoices(lots, useExistingLot ? existingLotId : "", primaryBuildingId, allowMultiBuilding);
 
   // Contrôles légaux bloquants (B10), affichés en direct à l'étape 3 comme
   // dans le bail rapide ; les avertissements sont renvoyés par le serveur.
@@ -594,13 +613,16 @@ export default function BailCompletPage() {
         managementFeeVatRate: isThirdPartyManaged ? managementFeeVatRate : null,
       },
       secondaryLotIds,
+      allowMultiBuilding,
     };
 
-    const result = await importFromPdf(activeSociety.id, input);
+    const result = await createFullLease(activeSociety.id, input);
 
     if (result.success && result.data) {
       draft.markSaved();
       toast.success("Bail créé avec succès (immeuble, lot et locataire rattachés).");
+      // Avertissements légaux (B10) : bail créé, points à vérifier.
+      for (const warning of result.data.warnings ?? []) toast.warning(warning, { duration: 10000 });
       router.push(`/baux/${result.data.leaseId}`);
     } else {
       setIsLoading(false);
@@ -670,7 +692,7 @@ export default function BailCompletPage() {
               </CardTitle>
               {buildings.length > 0 && (
                 <label className="mt-1 flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={useExistingBuilding} onChange={() => { setUseExistingBuilding((c) => !c); setExistingBuildingId(""); }} className="h-4 w-4" />
+                  <input type="checkbox" checked={useExistingBuilding} onChange={() => { setUseExistingBuilding((c) => !c); setExistingBuildingId(""); applyBuildingChange(null); }} className="h-4 w-4" />
                   Utiliser un immeuble existant
                 </label>
               )}
@@ -680,7 +702,7 @@ export default function BailCompletPage() {
                 <FieldRow label="Immeuble *" fieldId="existing-building" invalid={errorField === "existing-building"}>
                   <NativeSelect
                     value={existingBuildingId}
-                    onChange={(e) => { setExistingBuildingId(e.target.value); setUseExistingBuilding(Boolean(e.target.value)); }}
+                    onChange={(e) => { setExistingBuildingId(e.target.value); setUseExistingBuilding(Boolean(e.target.value)); applyBuildingChange(e.target.value || null); }}
                     options={buildings.map((b) => ({ value: b.id, label: `${b.name} — ${b.city}` }))}
                     placeholder="— Sélectionner —"
                   />
@@ -767,23 +789,41 @@ export default function BailCompletPage() {
                 </>
               )}
 
-              {/* Lots secondaires */}
-              {availableSecondaryLots.length > 0 && (
-                <div className="mt-4 space-y-2 border-t pt-3">
-                  <Label id="secondary-lots-label" className="text-xs text-muted-foreground">Lots secondaires (optionnel)</Label>
+              {/* Lots secondaires (A213 : immeuble du lot principal, sauf choix explicite) */}
+              <div className="mt-4 space-y-2 border-t pt-3">
+                <Label id="secondary-lots-label" className="text-xs text-muted-foreground">Lots secondaires (optionnel)</Label>
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={allowMultiBuilding}
+                    onChange={(e) => { setAllowMultiBuilding(e.target.checked); if (!e.target.checked) applyBuildingChange(primaryBuildingId, false); else setSecondaryNotice(null); }}
+                    className="h-3.5 w-3.5"
+                  />
+                  Associer des lots de plusieurs immeubles
+                </label>
+                {secondaryNotice && (
+                  <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-2 py-1 text-xs text-warning">{secondaryNotice}</p>
+                )}
+                {availableSecondaryLots.length > 0 ? (
                   <div role="group" aria-labelledby="secondary-lots-label" className="max-h-32 space-y-1 overflow-y-auto rounded-md border border-input p-2">
                     {availableSecondaryLots.map((lot) => {
                       const checked = secondaryLotIds.includes(lot.id);
                       return (
                         <label key={lot.id} className={cn("flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs", checked ? "bg-primary/5 font-medium" : "hover:bg-muted/50")}>
                           <input type="checkbox" checked={checked} onChange={() => setSecondaryLotIds((c) => c.includes(lot.id) ? c.filter((id) => id !== lot.id) : [...c, lot.id])} className="h-3.5 w-3.5" />
-                          Lot {lot.number} — {lot.lotType} ({lot.area} m²)
+                          Lot {lot.number} — {lot.lotType} ({lot.area} m²){allowMultiBuilding && lot.building.id !== primaryBuildingId ? ` — ${lot.building.name}` : ""}
                         </label>
                       );
                     })}
                   </div>
-                </div>
-              )}
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {primaryBuildingId || allowMultiBuilding
+                      ? "Aucun autre lot vacant disponible."
+                      : "Un nouvel immeuble n'a pas encore d'autre lot : cochez la case ci-dessus pour associer des lots d'un autre immeuble."}
+                  </p>
+                )}
+              </div>
             </CardContent>
           </Card>
         </div>

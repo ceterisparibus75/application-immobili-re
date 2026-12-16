@@ -14,6 +14,21 @@ export function addMonthsClamped(date: Date, months: number): Date {
   return result;
 }
 
+/**
+ * Même ajout borné, calculé en UTC sur les composantes année/mois/jour (dates
+ * civiles stockées à minuit UTC : saisie « AAAA-MM-JJ », échéances d'emprunt,
+ * dates de bail). Résultat à minuit UTC. Toujours appliquer depuis la date
+ * d'origine (jamais en chaîne) pour éviter la dérive 31 → 28 → 28.
+ * Implémentation unique (anciennement dupliquée dans `actions/loan-shared.ts`).
+ */
+export function addUtcMonthsClamped(origin: Date, months: number): Date {
+  const y = origin.getUTCFullYear();
+  const m = origin.getUTCMonth() + months;
+  const day = origin.getUTCDate();
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(day, lastDay)));
+}
+
 /** Premier jour du mois de `date`, à minuit (heure locale). */
 export function startOfMonth(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), 1);

@@ -13,6 +13,7 @@ export type { ParsedFileResult, BulkImportResult } from "@/actions/import-bulk";
 
 export {
   importFromPdf,
+  createFullLease,
   analyzePdfAction,
 } from "@/actions/import-pdf";
 

@@ -1,10 +1,9 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
+import { createLeaseWithService, LeaseCreationError } from "@/lib/lease-creation";
 import { isTransferDue } from "@/lib/lease-tenant-transfer";
 import { ForbiddenError } from "@/lib/permissions";
-import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
 import { assertContactInSociety, assertLeaseTemplateInSociety } from "@/lib/society-ownership";
 import {
@@ -25,7 +24,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { formatTenantName, generateLeaseNumber } from "@/actions/lease-shared";
+import { formatTenantName } from "@/actions/lease-shared";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
@@ -80,22 +79,18 @@ async function getLandlordLegalForm(societyId: string): Promise<string | null> {
   return society?.legalForm ?? null;
 }
 
-/** Lot déjà loué par un autre bail actif, constaté sous verrou (A91). */
-class LotAlreadyLeasedError extends Error {
-  constructor(readonly lotIds: string[]) {
-    super("LOT_ALREADY_LEASED");
-  }
-}
-
+/**
+ * Bail rapide : lots existants (le premier est le lot principal), locataire
+ * existant. Les règles de création (abonnement, contrôles légaux, dates,
+ * verrou et disponibilité des lots, transaction, audit) sont celles du
+ * service commun `src/lib/lease-creation.ts` (A210 à A213).
+ */
 export async function createLease(
   societyId: string,
   input: CreateLeaseInput
 ): Promise<ActionResult<{ id: string; warnings: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-
-    const subCheck = await checkSubscriptionActive(societyId);
-    if (!subCheck.active) return { success: false, error: subCheck.message };
 
     const parsed = createLeaseSchema.safeParse(input);
     if (!parsed.success) {
@@ -107,88 +102,26 @@ export async function createLease(
 
     const data = parsed.data;
 
-    // B10 : contrôles légaux par type de bail (dépôt, durée, TVA).
-    const legal = getLeaseLegalIssues({
-      leaseType: data.leaseType,
-      baseRentHT: data.baseRentHT,
-      depositAmount: data.depositAmount,
-      durationMonths: data.durationMonths,
-      paymentFrequency: data.paymentFrequency,
-      billingTerm: data.billingTerm,
-      vatApplicable: data.vatApplicable,
-      landlordLegalForm: await getLandlordLegalForm(societyId),
-    });
-    if (legal.errors.length > 0) return { success: false, error: legal.errors.join(" ") };
-
-    // Le premier lot de la liste est le lot principal
-    const primaryLotId = data.lotIds[0];
-
-    // Vérifier que tous les lots appartiennent à la société
-    const lots = await prisma.lot.findMany({
-      where: { id: { in: data.lotIds }, building: { societyId } },
-      select: { id: true, buildingId: true },
-    });
-    if (lots.length !== data.lotIds.length) {
-      return { success: false, error: "Un ou plusieurs lots sont introuvables" };
-    }
-
-    // Vérifier que le locataire appartient à la société
-    const tenant = await prisma.tenant.findFirst({
-      where: { id: data.tenantId, societyId, isActive: true, deletedAt: null },
-    });
-    if (!tenant) return { success: false, error: "Locataire introuvable ou inactif" };
-
     // Anti-IDOR : contact gestionnaire et modèle de bail doivent appartenir à la société.
     await assertContactInSociety(societyId, data.managingContactId);
     await assertLeaseTemplateInSociety(societyId, data.leaseTemplateId);
 
-    // Vérifier qu'aucun lot n'a déjà un bail actif
-    const existingActiveLeases = await prisma.leaseLot.findMany({
-      where: {
-        lotId: { in: data.lotIds },
-        lease: { societyId, status: "EN_COURS", deletedAt: null },
-      },
-      include: { lot: { select: { number: true } } },
-    });
-    if (existingActiveLeases.length > 0) {
-      const lotNumbers = existingActiveLeases.map((ll) => ll.lot.number).join(", ");
-      return {
-        success: false,
-        error: `Le(s) lot(s) ${lotNumbers} ont déjà un bail actif. Résiliez-le avant d'en créer un nouveau.`,
-      };
-    }
-
-    const startDate = new Date(data.startDate);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + data.durationMonths);
-
-    // Generer le numero de bail incrementale
-    const leaseNumber = await generateLeaseNumber(societyId);
-
-    // A91 : verrou de ligne sur les lots, nouveau contrôle sous verrou, puis
-    // création du bail, de son historique de titulaire et du statut des lots
-    // dans la même transaction (deux créations concurrentes ne peuvent plus
-    // occuper le même lot).
-    const lease = await prisma.$transaction(async (tx) => {
-    await lockLotsForUpdate(tx, data.lotIds);
-    const occupied = await lotsOccupiedByOtherLeases(tx, data.lotIds, { from: startDate });
-    if (occupied.length > 0) throw new LotAlreadyLeasedError(occupied);
-
-    const created = await tx.lease.create({
-      data: {
-        societyId,
-        lotId: primaryLotId,
-        tenantId: data.tenantId,
-        leaseNumber,
-        leaseTemplateId: data.leaseTemplateId ?? null,
+    const [primaryLotId, ...secondaryLotIds] = data.lotIds;
+    const result = await createLeaseWithService({
+      societyId,
+      actorUserId: context.userId,
+      source: "BAIL_RAPIDE",
+      primaryLot: { existingId: primaryLotId },
+      secondaryLotIds,
+      allowMultiBuilding: data.allowMultiBuilding ?? false,
+      tenant: { existingId: data.tenantId },
+      terms: {
         leaseType: data.leaseType,
         destination: data.destination ?? null,
-        status: "EN_COURS",
-        startDate,
+        leaseTemplateId: data.leaseTemplateId ?? null,
+        startDate: data.startDate,
         durationMonths: data.durationMonths,
-        endDate,
         baseRentHT: data.baseRentHT,
-        currentRentHT: data.baseRentHT,
         depositAmount: data.depositAmount,
         paymentFrequency: data.paymentFrequency,
         billingTerm: data.billingTerm ?? "A_ECHOIR",
@@ -197,9 +130,6 @@ export async function createLease(
         indexType: data.indexType ?? null,
         baseIndexValue: data.baseIndexValue ?? null,
         baseIndexQuarter: data.baseIndexQuarter ?? null,
-        // Indice initial figé : baseIndexValue évolue à chaque révision.
-        initialIndexValue: data.indexType && data.indexType !== "POURCENTAGE_FIXE" ? (data.baseIndexValue ?? null) : null,
-        initialIndexQuarter: data.indexType && data.indexType !== "POURCENTAGE_FIXE" ? (data.baseIndexQuarter ?? null) : null,
         indexationRegime: data.indexationRegime ?? null,
         tenantIsSme: data.tenantIsSme ?? false,
         comparisonIndexMode: data.comparisonIndexMode ?? null,
@@ -222,61 +152,17 @@ export async function createLease(
         managementFeeValue: data.managementFeeValue ?? null,
         managementFeeBasis: data.managementFeeBasis ?? null,
         managementFeeVatRate: data.managementFeeVatRate ?? null,
-        // Créer les entrées LeaseLot
-        leaseLots: {
-          create: data.lotIds.map((lotId, index) => ({
-            lotId,
-            isPrimary: index === 0,
-          })),
-        },
-      },
-    });
-
-    await tx.leaseTenantHistory.create({
-      data: {
-        societyId,
-        leaseId: created.id,
-        tenantId: data.tenantId,
-        startDate,
-      },
-    });
-
-    // Mettre à jour le statut de tous les lots
-    await tx.lot.updateMany({
-      where: { id: { in: data.lotIds } },
-      data: { status: "OCCUPE" },
-    });
-    // Mettre à jour le loyer uniquement sur le lot principal
-    await tx.lot.update({
-      where: { id: primaryLotId },
-      data: { currentRent: data.baseRentHT },
-    });
-    return created;
-    });
-
-    await createAuditLog({
-      societyId,
-      userId: context.userId,
-      action: "CREATE",
-      entity: "Lease",
-      entityId: lease.id,
-      details: {
-        lotIds: data.lotIds,
-        tenantId: data.tenantId,
-        baseRentHT: data.baseRentHT,
-        startDate: data.startDate,
-        ...(legal.warnings.length > 0 ? { legalWarnings: legal.warnings } : {}),
       },
     });
 
     revalidatePath("/baux");
     revalidateSocietyAnalytics(societyId);
-    for (const lot of lots) {
-      revalidatePath(`/patrimoine/immeubles/${lot.buildingId}`);
+    for (const buildingId of result.buildingIds) {
+      revalidatePath(`/patrimoine/immeubles/${buildingId}`);
     }
     revalidatePath(`/locataires/${data.tenantId}`);
 
-    return { success: true, data: { id: lease.id, warnings: legal.warnings } };
+    return { success: true, data: { id: result.leaseId, warnings: result.warnings } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifié" };
@@ -284,11 +170,8 @@ export async function createLease(
     if (error instanceof ForbiddenError) {
       return { success: false, error: error.message };
     }
-    if (error instanceof LotAlreadyLeasedError) {
-      return {
-        success: false,
-        error: "Un ou plusieurs lots ont déjà un bail actif. Résiliez-le avant d'en créer un nouveau.",
-      };
+    if (error instanceof LeaseCreationError) {
+      return { success: false, error: error.message };
     }
     console.error("[createLease]", error);
     return { success: false, error: "Erreur lors de la création du bail" };
