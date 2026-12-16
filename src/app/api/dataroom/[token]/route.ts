@@ -12,6 +12,7 @@ import { getApiRatelimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 import { escapeHtml } from "@/lib/escape-html";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { DATAROOM_PUBLIC_DOCUMENT_WHERE } from "@/lib/dataroom-documents";
 
 export async function GET(
   req: NextRequest,
@@ -37,8 +38,9 @@ export async function GET(
     where: { shareToken: token },
     include: {
       documents: {
-        // Documents supprimés (corbeille) et masqués exclus d'office.
-        where: { accessLevel: { not: "HIDDEN" }, document: { deletedAt: null } },
+        // Documents supprimés (corbeille) et masqués exclus d'office — règle commune
+        // avec l'administration (A270, src/lib/dataroom-documents.ts).
+        where: DATAROOM_PUBLIC_DOCUMENT_WHERE,
         orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
         include: {
           document: {

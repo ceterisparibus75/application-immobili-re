@@ -29,6 +29,10 @@ vi.mock("@/lib/env", () => ({ env: process.env }));
 const { reportError } = vi.hoisted(() => ({ reportError: vi.fn() }));
 vi.mock("@/lib/non-blocking-log", () => ({ reportError, logNonBlocking: vi.fn() }));
 
+const DATAROOMS = { due: 0, sent: 0, skipped: 0, errors: 0, emailsSent: 0, emailsFailed: 0 };
+const { sendDueDataroomReports } = vi.hoisted(() => ({ sendDueDataroomReports: vi.fn() }));
+vi.mock("@/lib/dataroom-reports", () => ({ sendDueDataroomReports }));
+
 import { GET } from "./route";
 
 beforeEach(() => {
@@ -48,6 +52,7 @@ beforeEach(() => {
     failedTypes: [],
   });
   sendConsolidatedReportEmail.mockResolvedValue({ success: true });
+  sendDueDataroomReports.mockResolvedValue(DATAROOMS);
 });
 
 describe("GET /api/cron/send-reports", () => {
@@ -95,7 +100,7 @@ describe("GET /api/cron/send-reports", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, outcome: "success", total: 1, sent: 1, errors: 0, emailsSent: 1, emailsFailed: 0 });
+    expect(body).toEqual({ success: true, outcome: "success", total: 1, sent: 1, errors: 0, emailsSent: 1, emailsFailed: 0, datarooms: DATAROOMS });
     expect(computeReportYear).toHaveBeenCalledWith("MONTHLY", new Date("2026-04-26T08:00:00.000Z"));
     expect(generateConsolidatedReport).toHaveBeenCalledWith("soc-1", ["suivi-mensuel"], 2026);
     expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(
@@ -130,7 +135,7 @@ describe("GET /api/cron/send-reports", () => {
       }) as never
     );
     const body = await response.json();
-    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 0 });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 0, datarooms: DATAROOMS });
     expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
     expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-failed", expect.any(Error), expect.any(Object));
   });
@@ -157,7 +162,7 @@ describe("GET /api/cron/send-reports", () => {
 
     const body = await run();
 
-    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 2 });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, emailsSent: 0, emailsFailed: 2, datarooms: DATAROOMS });
     expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
     expect(reportError).toHaveBeenCalledTimes(2);
   });
@@ -206,5 +211,28 @@ describe("GET /api/cron/send-reports", () => {
       }) as never
     );
     expect(response.status).toBe(500);
+  });
+
+  it("A267 — envoie aussi les rapports de consultation des datarooms, même sans planification due", async () => {
+    sendDueDataroomReports.mockResolvedValue({ ...DATAROOMS, due: 1, sent: 1, emailsSent: 2 });
+    const response = await GET(
+      new Request("http://localhost/api/cron/send-reports", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+    expect(sendDueDataroomReports).toHaveBeenCalledWith(new Date("2026-04-26T08:00:00.000Z"));
+    expect(body.datarooms).toMatchObject({ sent: 1, emailsSent: 2 });
+  });
+
+  it("A267 — un échec des rapports de dataroom n'empêche pas les rapports consolidés", async () => {
+    sendDueDataroomReports.mockRejectedValue(new Error("db"));
+    const response = await GET(
+      new Request("http://localhost/api/cron/send-reports", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    expect(response.status).toBe(200);
+    expect(reportError).toHaveBeenCalledWith("cron/send-reports.datarooms-failed", expect.any(Error));
   });
 });
