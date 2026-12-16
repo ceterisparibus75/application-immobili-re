@@ -8,6 +8,7 @@
  *   « -1 200,50 », « +12 », « 1 200,50 € », « EUR 12 », espaces insécables
  *   (U+00A0, U+202F), signe moins typographique (U+2212), montant entre
  *   parenthèses « (1 200,50) » = négatif, signe moins final « 1200,50- ».
+ *   Un seul symbole monétaire (« € », « EUR »), au début ou à la fin.
  *
  * Une cellule vide rend `{ status: "empty" }`. Une cellule non vide qu'on ne
  * sait pas lire avec certitude rend `{ status: "invalid" }` — JAMAIS zéro :
@@ -15,7 +16,9 @@
  *   - séparateurs de milliers mal placés (« 1.20.0 ») ;
  *   - « 1.200 » ou « 1,200 » seuls (trois chiffres après l'unique séparateur :
  *     mille deux cents ou un virgule deux ? ambigu, donc refusé) ;
- *   - texte (« abc », « 12a »).
+ *   - texte (« abc », « 12a ») ;
+ *   - signes combinés (« (-125,00) », « (125,00-) », « -125- ») et symbole
+ *     monétaire au milieu ou répété (« 1€25 », « €125€ ») — contre-audit A235.
  */
 
 export type ParsedImportAmount =
@@ -51,20 +54,37 @@ export function parseImportAmount(raw: unknown): ParsedImportAmount {
 
   let s = raw.replace(SPACES, "").replace(/−/g, "-");
   if (!s) return { status: "empty" };
-  s = s.replace(/€/g, "").replace(/^EUR|EUR$/i, "");
+
+  // Symbole monétaire : UN SEUL, au début ou à la fin (hors parenthèses, ou
+  // dedans), jamais au milieu du nombre (« 1€25 » refusé, contre-audit A235).
+  let currencySeen = false;
+  const stripCurrency = (value: string): string => {
+    if (currencySeen) return value;
+    const match = /^(?:€|EUR)/i.exec(value) ?? /(?:€|EUR)$/i.exec(value);
+    if (!match) return value;
+    currencySeen = true;
+    return match.index === 0 ? value.slice(match[0].length) : value.slice(0, match.index);
+  };
+  s = stripCurrency(s);
   if (!s) return { status: "invalid" };
 
+  // Un seul marqueur de signe : parenthèses OU « - »/« + » en tête OU « - »
+  // final. Les combinaisons (« (-125,00) », « (125,00-) », « -125- ») sont
+  // illisibles (contre-audit A235).
   let negative = false;
   if (/^\(.*\)$/.test(s)) {
     negative = true;
-    s = s.slice(1, -1);
-  }
-  if (s.startsWith("-") || s.startsWith("+")) {
-    if (s.startsWith("-")) negative = !negative;
-    s = s.slice(1);
-  } else if (s.endsWith("-")) {
-    negative = !negative;
-    s = s.slice(0, -1);
+    s = stripCurrency(s.slice(1, -1));
+    if (/^[+-]|-$/.test(s)) return { status: "invalid" };
+  } else {
+    if (s.startsWith("-") || s.startsWith("+")) {
+      negative = s.startsWith("-");
+      s = s.slice(1);
+    } else if (s.endsWith("-")) {
+      negative = true;
+      s = s.slice(0, -1);
+    }
+    s = stripCurrency(s);
   }
   if (!/^\d[\d.,]*$/.test(s) && !/^[.,]\d{1,2}$/.test(s)) return { status: "invalid" };
 
