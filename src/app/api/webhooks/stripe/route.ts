@@ -4,6 +4,12 @@ import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
 import { env } from "@/lib/env";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
+import {
+  decideSubscriptionEvent,
+  invoiceSubscriptionId,
+  needsCurrentSubscriptionCheck,
+  StripeSubscriptionConflictError,
+} from "@/lib/stripe-subscription-events";
 
 export async function POST(request: NextRequest) {
   const rateLimitResponse = await enforceWebhookRateLimit(request, "stripe");
@@ -37,17 +43,19 @@ export async function POST(request: NextRequest) {
   try {
     switch (event.type) {
       case "checkout.session.completed":
-        await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+        await handleCheckoutCompleted(event, event.data.object as Stripe.Checkout.Session);
         break;
       case "customer.subscription.created":
       case "customer.subscription.updated":
-        await handleSubscriptionUpdate(event.data.object as Stripe.Subscription);
+        await handleSubscriptionUpdate(event, event.data.object as Stripe.Subscription);
         break;
       case "customer.subscription.deleted":
-        await handleSubscriptionDeleted(event.data.object as Stripe.Subscription);
+        await handleSubscriptionDeleted(event, event.data.object as Stripe.Subscription);
         break;
       case "invoice.payment_failed":
-        await handlePaymentFailed(event.data.object);
+      case "invoice.payment_succeeded":
+      case "invoice.paid":
+        await handleInvoiceEvent(event, event.data.object);
         break;
       default:
         break;
@@ -81,12 +89,40 @@ function getItemPeriod(subscription: Stripe.Subscription): {
   };
 }
 
-// ─── Handlers ──────────────────────────────────────────────────────────────
+// ─── Journal des événements ignorés ────────────────────────────────────────
 
-async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
+interface EventContext {
+  id?: string;
+  type: string;
+  created?: number;
+}
+
+function logIgnoredEvent(
+  event: EventContext,
+  details: { subscriptionId: string | null; currentSubscriptionId?: string | null; societyId?: string | null; reason: string }
+) {
+  console.warn(`[stripe-webhook] Événement ${event.type} ignoré : ${details.reason}`, {
+    eventId: event.id ?? null,
+    eventCreated: typeof event.created === "number" ? new Date(event.created * 1000).toISOString() : null,
+    subscriptionId: details.subscriptionId,
+    currentSubscriptionId: details.currentSubscriptionId ?? null,
+    societyId: details.societyId ?? null,
+  });
+}
+
+// ─── Handlers ──────────────────────────────────────────────────────────────
+//
+// Règle (audit Codex A183, 16/12/2026) : un événement ne modifie l'abonnement
+// d'une société que s'il porte sur l'abonnement courant enregistré
+// (`stripeSubscriptionId`) ou sur un abonnement plus récent et vivant
+// (`decideSubscriptionEvent`). L'état appliqué est toujours relu chez Stripe
+// (`subscriptions.retrieve`) : un événement arrivé en retard ou dans le désordre
+// n'impose jamais un état périmé. Un événement écarté est journalisé, réponse 200.
+
+async function handleCheckoutCompleted(event: EventContext, session: Stripe.Checkout.Session) {
   const societyId = session.metadata?.societyId;
-  const customerId = session.customer as string;
-  const subscriptionId = session.subscription as string;
+  const customerId = typeof session.customer === "string" ? session.customer : session.customer?.id;
+  const subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
 
   if (!societyId || !customerId || !subscriptionId) {
     console.error("[stripe-webhook] checkout.session.completed missing metadata");
@@ -94,139 +130,164 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   }
 
   const subscription = await getStripe().subscriptions.retrieve(subscriptionId);
-  const priceId = subscription.items.data[0]?.price?.id ?? null;
-  const planId = (priceId ? planIdFromPriceId(priceId) : null)
-    ?? (subscription.metadata?.planId as "STARTER" | "PRO" | "ENTERPRISE" | undefined)
-    ?? null;
-  const period = getItemPeriod(subscription);
-
-  const hasTrialFromStripe = subscription.trial_end !== null;
-
-  await prisma.subscription.upsert({
-    where: { societyId },
-    create: {
-      societyId,
-      stripeCustomerId: customerId,
-      stripeSubscriptionId: subscriptionId,
-      stripePriceId: priceId,
-      planId: planId ?? "STARTER",
-      status: mapStripeStatus(subscription.status),
-      trialUsed: hasTrialFromStripe,
-      trialStart: subscription.trial_start ? new Date(subscription.trial_start * 1000) : null,
-      trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
-      currentPeriodStart: period.currentPeriodStart,
-      currentPeriodEnd: period.currentPeriodEnd,
-    },
-    update: {
-      stripeCustomerId: customerId,
-      stripeSubscriptionId: subscriptionId,
-      stripePriceId: priceId,
-      planId: planId ?? "STARTER",
-      status: mapStripeStatus(subscription.status),
-      // trialUsed ne peut que passer à true, jamais revenir à false
-      ...(hasTrialFromStripe ? { trialUsed: true } : {}),
-      trialStart: subscription.trial_start ? new Date(subscription.trial_start * 1000) : null,
-      trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
-      currentPeriodStart: period.currentPeriodStart,
-      currentPeriodEnd: period.currentPeriodEnd,
-    },
-  });
+  await applyStripeSubscription(event, societyId, subscription, customerId);
 }
 
-async function handleSubscriptionUpdate(subscription: Stripe.Subscription) {
-  const societyId = subscription.metadata?.societyId;
+async function handleSubscriptionUpdate(event: EventContext, eventSubscription: Stripe.Subscription) {
+  let societyId = eventSubscription.metadata?.societyId ?? null;
   if (!societyId) {
     const existing = await prisma.subscription.findFirst({
-      where: { stripeSubscriptionId: subscription.id },
+      where: { stripeSubscriptionId: eventSubscription.id },
+      select: { societyId: true },
     });
     if (!existing) {
-      console.error("[stripe-webhook] subscription.updated: no societyId found");
+      logIgnoredEvent(event, {
+        subscriptionId: eventSubscription.id,
+        reason: "aucune société ne porte cet abonnement et l'abonnement n'indique pas de société",
+      });
       return;
     }
-    await updateSubscriptionFromStripe(existing.societyId, subscription);
-    return;
+    societyId = existing.societyId;
   }
-  await updateSubscriptionFromStripe(societyId, subscription);
+  // État actuel chez Stripe, et non l'instantané porté par l'événement.
+  const subscription = await getStripe().subscriptions.retrieve(eventSubscription.id);
+  await applyStripeSubscription(event, societyId, subscription);
 }
 
-async function handleSubscriptionDeleted(subscription: Stripe.Subscription) {
+async function handleSubscriptionDeleted(event: EventContext, subscription: Stripe.Subscription) {
   const existing = await prisma.subscription.findFirst({
     where: { stripeSubscriptionId: subscription.id },
+    select: { id: true, societyId: true },
   });
-  if (!existing) return;
+  if (!existing) {
+    logIgnoredEvent(event, {
+      subscriptionId: subscription.id,
+      reason: "abonnement résilié qui n'est l'abonnement courant d'aucune société",
+    });
+    return;
+  }
 
-  await prisma.subscription.update({
-    where: { id: existing.id },
+  // Écriture conditionnelle : l'abonnement courant n'a pas changé depuis la lecture.
+  const result = await prisma.subscription.updateMany({
+    where: { id: existing.id, stripeSubscriptionId: subscription.id },
     data: {
       status: "CANCELED",
-      canceledAt: new Date(),
+      canceledAt: subscription.canceled_at ? new Date(subscription.canceled_at * 1000) : new Date(),
     },
   });
+  if (result.count === 0) {
+    logIgnoredEvent(event, {
+      subscriptionId: subscription.id,
+      societyId: existing.societyId,
+      reason: "l'abonnement courant a changé pendant le traitement",
+    });
+  }
 }
 
-async function handlePaymentFailed(invoiceObj: unknown) {
-  // Stripe v22 : extraire subscription de maniere defensive
-  const invoice = invoiceObj as Record<string, unknown>;
-  const subscriptionId = typeof invoice.subscription === "string" ? invoice.subscription : null;
+async function handleInvoiceEvent(event: EventContext, invoiceObj: unknown) {
+  // Ancien format (invoice.subscription) et nouveau (invoice.parent.subscription_details.subscription).
+  const subscriptionId = invoiceSubscriptionId(invoiceObj);
   if (!subscriptionId) return;
 
   const existing = await prisma.subscription.findFirst({
     where: { stripeSubscriptionId: subscriptionId },
+    select: { societyId: true },
   });
-  if (!existing) return;
+  if (!existing) {
+    logIgnoredEvent(event, {
+      subscriptionId,
+      reason: "facture d'un abonnement qui n'est l'abonnement courant d'aucune société",
+    });
+    return;
+  }
 
-  await prisma.subscription.update({
-    where: { id: existing.id },
-    data: { status: "PAST_DUE" },
-  });
+  // Statut relu chez Stripe : past_due après un échec, active après un paiement,
+  // y compris si les événements arrivent dans le désordre.
+  const subscription = await getStripe().subscriptions.retrieve(subscriptionId);
+  await applyStripeSubscription(event, existing.societyId, subscription);
 }
 
 // ─── Utilities ─────────────────────────────────────────────────────────────
 
-async function updateSubscriptionFromStripe(
+async function retrieveCurrentForComparison(
+  subscriptionId: string
+): Promise<{ status: string; created: number } | null> {
+  try {
+    const current = await getStripe().subscriptions.retrieve(subscriptionId);
+    return { status: current.status, created: current.created };
+  } catch (err) {
+    if ((err as { code?: unknown })?.code === "resource_missing") return null;
+    throw err;
+  }
+}
+
+async function applyStripeSubscription(
+  event: EventContext,
   societyId: string,
-  subscription: Stripe.Subscription
+  subscription: Stripe.Subscription,
+  customerIdOverride?: string
 ) {
+  const local = await prisma.subscription.findUnique({
+    where: { societyId },
+    select: { stripeSubscriptionId: true, status: true },
+  });
+
+  const incoming = { id: subscription.id, status: subscription.status, created: subscription.created };
+  const current = needsCurrentSubscriptionCheck(local, incoming)
+    ? await retrieveCurrentForComparison(local.stripeSubscriptionId)
+    : undefined;
+  const decision = decideSubscriptionEvent({ local, incoming, current });
+  if (!decision.apply) {
+    logIgnoredEvent(event, {
+      subscriptionId: subscription.id,
+      currentSubscriptionId: local?.stripeSubscriptionId ?? null,
+      societyId,
+      reason: decision.reason,
+    });
+    return;
+  }
+
   const priceId = subscription.items.data[0]?.price?.id ?? null;
   const planId = (priceId ? planIdFromPriceId(priceId) : null)
     ?? (subscription.metadata?.planId as "STARTER" | "PRO" | "ENTERPRISE" | undefined)
     ?? null;
   const period = getItemPeriod(subscription);
+  const hasTrialFromStripe = subscription.trial_end !== null && subscription.trial_end !== undefined;
+  const customerId = customerIdOverride
+    ?? (typeof subscription.customer === "string" ? subscription.customer : subscription.customer?.id);
 
-  const hasTrialFromStripe = subscription.trial_end !== null;
+  const data = {
+    ...(customerId ? { stripeCustomerId: customerId } : {}),
+    stripeSubscriptionId: subscription.id,
+    stripePriceId: priceId,
+    planId: planId ?? "STARTER",
+    status: mapStripeStatus(subscription.status),
+    trialStart: subscription.trial_start ? new Date(subscription.trial_start * 1000) : null,
+    trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
+    currentPeriodStart: period.currentPeriodStart,
+    currentPeriodEnd: period.currentPeriodEnd,
+    cancelAt: subscription.cancel_at ? new Date(subscription.cancel_at * 1000) : null,
+    canceledAt: subscription.canceled_at ? new Date(subscription.canceled_at * 1000) : null,
+  } as const;
 
-  await prisma.subscription.upsert({
-    where: { societyId },
-    create: {
-      societyId,
-      stripeCustomerId: subscription.customer as string,
-      stripeSubscriptionId: subscription.id,
-      stripePriceId: priceId,
-      planId: planId ?? "STARTER",
-      status: mapStripeStatus(subscription.status),
-      trialUsed: hasTrialFromStripe,
-      trialStart: subscription.trial_start ? new Date(subscription.trial_start * 1000) : null,
-      trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
-      currentPeriodStart: period.currentPeriodStart,
-      currentPeriodEnd: period.currentPeriodEnd,
-      cancelAt: subscription.cancel_at ? new Date(subscription.cancel_at * 1000) : null,
-      canceledAt: subscription.canceled_at ? new Date(subscription.canceled_at * 1000) : null,
-    },
-    update: {
-      stripeSubscriptionId: subscription.id,
-      stripePriceId: priceId,
-      planId: planId ?? "STARTER",
-      status: mapStripeStatus(subscription.status),
+  if (!local) {
+    await prisma.subscription.create({
+      data: { societyId, ...data, trialUsed: hasTrialFromStripe },
+    });
+    return;
+  }
+
+  // Écriture conditionnelle : si un autre événement a changé l'abonnement courant
+  // entre la lecture et l'écriture, rien n'est écrit et Stripe renverra l'événement (500).
+  const result = await prisma.subscription.updateMany({
+    where: { societyId, stripeSubscriptionId: local.stripeSubscriptionId },
+    data: {
+      ...data,
       // trialUsed ne peut que passer à true, jamais revenir à false
       ...(hasTrialFromStripe ? { trialUsed: true } : {}),
-      trialStart: subscription.trial_start ? new Date(subscription.trial_start * 1000) : null,
-      trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
-      currentPeriodStart: period.currentPeriodStart,
-      currentPeriodEnd: period.currentPeriodEnd,
-      cancelAt: subscription.cancel_at ? new Date(subscription.cancel_at * 1000) : null,
-      canceledAt: subscription.canceled_at ? new Date(subscription.canceled_at * 1000) : null,
     },
   });
+  if (result.count !== 1) throw new StripeSubscriptionConflictError(societyId);
 }
 
 function mapStripeStatus(

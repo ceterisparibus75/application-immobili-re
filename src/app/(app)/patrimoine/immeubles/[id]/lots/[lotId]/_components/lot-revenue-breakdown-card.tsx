@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { BeneficiaryLine, LotRevenueBreakdown } from "@/lib/lot-revenue-breakdown";
-import { Coins } from "lucide-react";
+import { AlertTriangle, Coins } from "lucide-react";
 
 const ROLE_LABEL: Record<BeneficiaryLine["role"], string> = {
   PLEIN_PROPRIETAIRE: "Plein propriétaire",
@@ -35,7 +35,10 @@ export function LotRevenueBreakdownCard({
   year: number;
 }) {
   if (!breakdown.hasOwnershipData) return null;
-  if (breakdown.byBeneficiary.length === 0) return null;
+  const { suspended } = breakdown;
+  const hasSuspended = suspended.encaisse !== 0 || suspended.quittance !== 0 || suspended.outstanding !== 0;
+  // Droits incomplets : la carte reste affichée avec l'avertissement, jamais 0 € en silence (A180, A181).
+  if (breakdown.byBeneficiary.length === 0 && !hasSuspended && breakdown.ownershipWarnings.length === 0) return null;
 
   return (
     <Card>
@@ -53,6 +56,26 @@ export function LotRevenueBreakdownCard({
         </CardTitle>
       </CardHeader>
       <CardContent>
+        {breakdown.ownershipWarnings.length > 0 && (
+          <div role="alert" className="mb-4 rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+            <p className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Ventilation suspendue
+            </p>
+            <ul className="mt-1 list-disc pl-5">
+              {breakdown.ownershipWarnings.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+            {hasSuspended && (
+              <p className="mt-1">
+                Non attribués : {fmt(suspended.quittance)} quittancés, {fmt(suspended.encaisse)} encaissés
+                {suspended.outstanding > 0 ? `, ${fmt(suspended.outstanding)} restant dus` : ""}. Complétez le
+                régime de propriété pour atteindre 100 % de chaque droit.
+              </p>
+            )}
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -84,6 +107,17 @@ export function LotRevenueBreakdownCard({
                   </td>
                 </tr>
               ))}
+              {hasSuspended && (
+                <tr className="border-b">
+                  <td className="py-2 font-medium text-warning">Non ventilé</td>
+                  <td className="py-2 text-xs text-muted-foreground">Droits incomplets</td>
+                  <td className="py-2 text-right">{fmt(suspended.quittance)}</td>
+                  <td className="py-2 text-right">{fmt(suspended.encaisse)}</td>
+                  <td className="py-2 text-right">
+                    {suspended.outstanding > 0 ? fmt(suspended.outstanding) : "—"}
+                  </td>
+                </tr>
+              )}
               <tr className="font-semibold">
                 <td colSpan={2} className="pt-3">
                   Total
@@ -102,6 +136,8 @@ export function LotRevenueBreakdownCard({
         <p className="mt-3 text-xs text-muted-foreground">
           Allocation calculée à la date de chaque flux. En cas de démembrement,
           les loyers reviennent à l&apos;usufruitier (art. 578 du Code civil).
+          {breakdown.consolidatedUsufruct &&
+            " Usufruit éteint : la pleine propriété est réunie au nu-propriétaire, qui perçoit les loyers (art. 617 du Code civil)."}
         </p>
       </CardContent>
     </Card>
