@@ -9,6 +9,8 @@
  *   le compteur est < 3, les moins essayés d'abord, ainsi que les documents
  *   restés « pending » plus de 30 minutes (lecture jamais lancée ou interrompue,
  *   audit A66) ;
+ * - un appel de la tâche qui n'atteint pas la route d'analyse (transport) compte
+ *   aussi un essai, sauf si la route a enregistré une issue (A249) ;
  * - un quota IA atteint ou un stockage indisponible fait aussi passer le
  *   document en erreur (daté), sans compter d'essai : ce n'est pas le fichier
  *   qui est en cause, et la tâche le reprendra ;
@@ -83,6 +85,28 @@ export function aiReadingFailureData(now: Date = new Date()) {
     aiStatus: "error",
     aiRetryCount: { increment: 1 },
     aiLastErrorAt: now,
+  };
+}
+
+/**
+ * Échec de transport de la tâche horaire (audit Codex du 16/12/2026, A249) :
+ * l'appel à la route d'analyse n'a pas abouti (réseau, délai dépassé, réponse
+ * de la plateforme) et la route n'a enregistré aucune issue. Sans essai
+ * compté, les mêmes documents reprenaient la tête de la file des 20 « les
+ * moins essayés » à chaque passage. Arguments de `prisma.document.updateMany` :
+ * l'essai n'est compté que si le document est toujours en erreur ou
+ * « pending » ET qu'aucune issue n'a été datée depuis le début de l'appel —
+ * si la route a enregistré un échec (déjà compté), un quota atteint (A66 :
+ * jamais d'essai consommé) ou un succès, la requête ne modifie rien.
+ */
+export function aiTransportFailureUpdate(documentId: string, attemptStartedAt: Date, now: Date = new Date()) {
+  return {
+    where: {
+      id: documentId,
+      aiStatus: { in: ["error", "pending"] },
+      OR: [{ aiLastErrorAt: null }, { aiLastErrorAt: { lt: attemptStartedAt } }],
+    },
+    data: aiReadingFailureData(now),
   };
 }
 

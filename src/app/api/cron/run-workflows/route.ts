@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { executeWorkflowSteps } from "@/lib/workflow-engine";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
@@ -94,13 +95,17 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json({
-      ok: true,
-      scheduled: scheduled.length,
-      executed,
-      failed,
-      errors: errors.length > 0 ? errors : undefined,
-    });
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    return cronJsonResponse(
+      {
+        ok: failed === 0,
+        scheduled: scheduled.length,
+        executed,
+        failed,
+        errors: errors.length > 0 ? errors : undefined,
+      },
+      { succeeded: executed, failed }
+    );
   } catch (err) {
     console.error("[cron/run-workflows]", err);
     return NextResponse.json({ error: "Erreur interne" }, { status: 500 });

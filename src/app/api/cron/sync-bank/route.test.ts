@@ -97,6 +97,7 @@ describe("GET /api/cron/sync-bank", () => {
     expect(response.status).toBe(200);
     expect(body).toEqual({
       success: true,
+      outcome: "success",
       accountsSynced: 0,
       transactionsImported: 0,
       connectionsExpiredByState: 0,
@@ -117,6 +118,7 @@ describe("GET /api/cron/sync-bank", () => {
     const body = await response.json();
     expect(body).toEqual({
       success: true,
+      outcome: "success",
       accountsSynced: 1,
       transactionsImported: 12,
       connectionsExpiredByState: 0,
@@ -159,7 +161,9 @@ describe("GET /api/cron/sync-bank", () => {
       }) as never
     );
     const body = await response.json();
-    expect(response.status).toBe(200);
+    // Seule opération du passage, en échec : échec total (A248).
+    expect(response.status).toBe(500);
+    expect(body.outcome).toBe("failure");
     expect(body.accountsSynced).toBe(0);
     expect(body.errors).toHaveLength(1);
     expect(body.errors[0]).toContain("Powens");
@@ -239,6 +243,40 @@ describe("GET /api/cron/sync-bank", () => {
         where: { id: "conn-1" },
         data: { powensConnectionId: "1" },
       });
+    });
+  });
+
+  describe("issue du passage (A248)", () => {
+    const req = () =>
+      new Request("http://localhost/api/cron/sync-bank", { headers: { Authorization: "Bearer cron-secret" } }) as never;
+
+    it("toutes les synchronisations en échec → HTTP 500, success false, outcome failure", async () => {
+      prismaMock.bankAccount.findMany
+        .mockResolvedValueOnce([POWENS_ACCOUNT] as never)
+        .mockResolvedValueOnce([QONTO_ACCOUNT] as never);
+      syncAccountTransactionsInternal.mockRejectedValue(new Error("Powens timeout"));
+      syncQontoTransactionsInternal.mockRejectedValue(new Error("Qonto timeout"));
+
+      const response = await GET(req());
+      const body = await response.json();
+      expect(response.status).toBe(500);
+      expect(body.success).toBe(false);
+      expect(body.outcome).toBe("failure");
+    });
+
+    it("une synchronisation sur deux en échec → HTTP 207, outcome partial", async () => {
+      prismaMock.bankAccount.findMany
+        .mockResolvedValueOnce([POWENS_ACCOUNT] as never)
+        .mockResolvedValueOnce([QONTO_ACCOUNT] as never);
+      syncAccountTransactionsInternal.mockRejectedValue(new Error("Powens timeout"));
+      syncQontoTransactionsInternal.mockResolvedValue(4);
+
+      const response = await GET(req());
+      const body = await response.json();
+      expect(response.status).toBe(207);
+      expect(body.success).toBe(false);
+      expect(body.outcome).toBe("partial");
+      expect(body.transactionsImported).toBe(4);
     });
   });
 });
