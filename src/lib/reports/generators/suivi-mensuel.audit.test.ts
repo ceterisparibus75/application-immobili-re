@@ -56,6 +56,7 @@ function avoir(origin: Inv, totalTTC: number, extra: Partial<Inv> = {}): Inv {
   const credit = invoice(origin.tenant.lastName, 0, totalTTC, {
     invoiceType: "AVOIR",
     tenantId: origin.tenantId,
+    periodStart: origin.periodStart, // copiée par createCreditNote
     lease: origin.lease,
     creditNoteFor: { invoiceType: origin.invoiceType, status: origin.status, buildingId: origin.buildingId, lease: origin.lease },
     ...extra,
@@ -74,8 +75,10 @@ const inRange = (d: Date, r: Range) => d >= r.gte && d <= r.lte;
 
 async function run(invoices: Inv[], payments: Pay[]) {
   prismaMock.building.findMany.mockResolvedValue([{ id: "b", name: "Immeuble test" }] as never);
-  prismaMock.invoice.findMany.mockImplementation((async ({ where }: { where: { issueDate: Range } }) =>
-    invoices.filter((i) => isInvoiceInRevenueScope(i) && inRange(i.issueDate, where.issueDate))) as never);
+  // Filtre de la règle commune : période louée (`periodStart`, à défaut `issueDate`) dans l'exercice.
+  const exercice = { from: new Date(2026, 0, 1), to: new Date(2026, 11, 31, 23, 59, 59) };
+  prismaMock.invoice.findMany.mockImplementation((async () =>
+    invoices.filter((i) => isInvoiceInRevenueScope(i, exercice))) as never);
   prismaMock.payment.findMany.mockImplementation((async ({ where }: { where: { paidAt: Range } }) =>
     payments.filter((p) =>
       inRange(p.paidAt, where.paidAt) &&
@@ -133,8 +136,29 @@ describe("suivi mensuel — audit A356 à A361", () => {
     expect(eur(r.total!.solde)).toContain("0,00");
   });
 
+  it("décision du 16/12/2026 : un appel de janvier émis le 20/12 compte en janvier", async () => {
+    const jan = invoice("Locataire", 1, 1000, { issueDate: new Date(2025, 11, 20), periodStart: new Date(2026, 0, 1) });
+    const decAppel = invoice("Locataire", 1, 900, { issueDate: new Date(2026, 11, 20), periodStart: new Date(2027, 0, 1) });
+    const r = await run([jan, decAppel], []);
+    const facture = r.summary.find((cells) => cells[0] === "Facturé net des avoirs")!;
+    expect(eur(facture[1])).toContain("1 000,00");
+    expect(facture[12]).toBe("-");
+    expect(eur(facture[13])).toContain("1 000,00");
+  });
+
+  it("décision du 16/12/2026 : un avoir émis en mars sur une facture de février se déduit en février", async () => {
+    const feb = invoice("Locataire", 1, 1000, { issueDate: new Date(2026, 0, 25), periodStart: new Date(2026, 1, 1) });
+    const credit = avoir(feb, -200, { issueDate: new Date(2026, 2, 10) });
+    const r = await run([feb, credit], []);
+    const facture = r.summary.find((cells) => cells[0] === "Facturé net des avoirs")!;
+    expect(eur(facture[2])).toContain("800,00");
+    expect(facture[3]).toBe("-");
+    expect(eur(r.detail[0].months[1])).toContain("800,00");
+  });
+
   it("A357 : un avoir de 300 € est déduit ; un mois négatif reste affiché", async () => {
     const old = invoice("Ancien", 1, 1000);
+    // Facture d'origine sans période : l'avoir est rattaché à sa propre date d'émission.
     const credit = avoir(old, -300, { issueDate: new Date(2026, 3, 10) });
     const r = await run([old, credit], [pay(old, 700)]);
     expect(eur(r.total!.fact)).toContain("700,00");
