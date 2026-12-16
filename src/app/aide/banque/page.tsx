@@ -55,7 +55,13 @@ export default function BanquePage() {
 
       <HelpSection id="import-releve" title="Importer un relevé">
         <p>
-          Depuis la fiche d'un compte, <strong>Importer un relevé</strong> accepte un fichier CSV, Excel ou PDF. Les dates doivent exister au calendrier (JJ/MM/AAAA ou AAAA-MM-JJ) : une ligne datée du 31/02 est refusée et son numéro de ligne vous est indiqué, au lieu d'être enregistrée à une autre date.
+          Depuis la fiche d'un compte, <strong>Importer un relevé</strong> accepte un fichier CSV, Excel (.xlsx, quelle que soit la casse de l'extension ; pas l'ancien format .xls) ou PDF. Les dates sont lues jour avant mois : JJ/MM/AAAA, JJ-MM-AAAA, JJ.MM.AAAA ou AAAA-MM-JJ, ainsi que les cellules Excel au format date. Elles doivent exister au calendrier : une ligne datée du 31/02, ou dont l'année n'a que deux chiffres (ambiguë), est refusée et son numéro de ligne vous est indiqué, au lieu d'être enregistrée à une autre date.
+        </p>
+        <p>
+          Les montants peuvent porter le signe moins devant ou derrière (« 125,00- »), être entre parenthèses (« (125,00) » = sortie de 125 €), utiliser le signe moins typographique, des espaces insécables ou le symbole €. Un montant illisible (« 12x34 ») n'est jamais lu comme zéro ni à moitié : la ligne est rejetée avec son motif. Une ligne au montant nul est rejetée elle aussi.
+        </p>
+        <p>
+          Aucune ligne ne disparaît : avant l'import, l'écran annonce les lignes rejetées (date, libellé ou montant absent, illisible ou nul) et les lignes ignorées (lignes vides, lignes de total ou de solde sans date), chacune avec son numéro dans le fichier. Le compte rendu final donne quatre totaux — importées, rejetées, ignorées, doublons — dont la somme est égale au nombre de lignes du fichier.
         </p>
         <p>
           Une opération déjà présente (même référence bancaire, ou même date, même montant et même libellé) est écartée. Deux opérations aux références différentes sont toujours importées. Une opération de même montant et de même libellé qu'une autre à un jour près est importée et signalée « doublon possible » : vérifiez-la et supprimez-la si c'est bien un doublon. Le solde du compte est mis à jour en même temps que les opérations : un import interrompu puis relancé ne fausse pas le solde.

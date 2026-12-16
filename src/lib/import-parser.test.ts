@@ -24,6 +24,9 @@ vi.mock("exceljs", () => ({
 
 import { parseImportFile } from "./import-parser";
 
+/** Premiers octets d'un classeur .xlsx (archive ZIP) : le format se reconnaît à sa signature (A242). */
+const ZIP_BUFFER = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]);
+
 function makeRow(cells: string[]) {
   return {
     eachCell: (opts: unknown, fn: (cell: { text: string }, colNumber: number) => void) => {
@@ -44,8 +47,7 @@ describe("parseImportFile", () => {
         return makeRow([]);
       });
 
-      const buffer = Buffer.from("dummy");
-      const result = await parseImportFile(buffer, "import.xlsx");
+      const result = await parseImportFile(ZIP_BUFFER, "import.xlsx");
 
       expect(result.headers).toEqual(["nom", "prenom", "email"]);
       expect(result.rows).toHaveLength(2);
@@ -62,8 +64,7 @@ describe("parseImportFile", () => {
         return makeRow([]);
       });
 
-      const buffer = Buffer.from("dummy");
-      const result = await parseImportFile(buffer, "data.xlsx");
+      const result = await parseImportFile(ZIP_BUFFER, "data.xlsx");
 
       expect(result.rows).toHaveLength(1);
       expect(result.rows[0].nom).toBe("Martin");
@@ -72,8 +73,7 @@ describe("parseImportFile", () => {
     it("retourne headers et rows vides si feuille vide", async () => {
       excelMocks.worksheet.rowCount = 0;
 
-      const buffer = Buffer.from("dummy");
-      const result = await parseImportFile(buffer, "empty.xlsx");
+      const result = await parseImportFile(ZIP_BUFFER, "empty.xlsx");
 
       expect(result.headers).toEqual([]);
       expect(result.rows).toEqual([]);
@@ -87,22 +87,13 @@ describe("parseImportFile", () => {
         return makeRow([]);
       });
 
-      const buffer = Buffer.from("dummy");
-      const result = await parseImportFile(buffer, "file.xlsx");
+      const result = await parseImportFile(ZIP_BUFFER, "file.xlsx");
 
       expect(result.headers).toEqual(["nom", "prenom"]);
     });
 
-    it("accepte l'extension .xls", async () => {
-      excelMocks.worksheet.rowCount = 2;
-      excelMocks.worksheet.getRow.mockImplementation((n: number) => {
-        if (n === 1) return makeRow(["ref"]);
-        if (n === 2) return makeRow(["LOT-001"]);
-        return makeRow([]);
-      });
-
-      const result = await parseImportFile(Buffer.from("x"), "old.xls");
-      expect(result.headers).toEqual(["ref"]);
+    it("refuse l'ancien format .xls (Excel 97-2003) avec la marche à suivre (A242)", async () => {
+      await expect(parseImportFile(Buffer.from("x"), "old.xls")).rejects.toThrow(/Excel 97-2003/);
     });
 
     it("retourne headers et rows vides si toutes les colonnes d'en-tête sont vides (ligne 60)", async () => {
@@ -113,7 +104,7 @@ describe("parseImportFile", () => {
         return makeRow([]);
       });
 
-      const result = await parseImportFile(Buffer.from("dummy"), "empty-headers.xlsx");
+      const result = await parseImportFile(ZIP_BUFFER, "empty-headers.xlsx");
       expect(result.headers).toEqual([]);
       expect(result.rows).toEqual([]);
     });

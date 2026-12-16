@@ -21,6 +21,13 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { cleanLotNumber, findLotWithSameNumber } from "@/lib/lot-number";
+
+function lotNumberTakenMessage(number: string, existingNumber: string): string {
+  return existingNumber === number
+    ? `Le numéro de lot "${number}" existe déjà dans cet immeuble`
+    : `Le numéro de lot "${number}" existe déjà dans cet immeuble sous la forme "${existingNumber}" (casse et espaces ignorés)`;
+}
 
 export async function createLot(
   societyId: string,
@@ -53,21 +60,17 @@ export async function createLot(
       return { success: false, error: "Immeuble introuvable" };
     }
 
-    // Vérifier l'unicité du numéro de lot dans l'immeuble
-    const existing = await prisma.lot.findFirst({
-      where: { buildingId: data.buildingId, number: data.number },
-    });
+    // Unicité du numéro dans l'immeuble, casse et espaces ignorés (A240).
+    const number = cleanLotNumber(data.number);
+    const existing = await findLotWithSameNumber(data.buildingId, number);
     if (existing) {
-      return {
-        success: false,
-        error: `Le numéro de lot "${data.number}" existe déjà dans cet immeuble`,
-      };
+      return { success: false, error: lotNumberTakenMessage(number, existing.number) };
     }
 
     const lot = await prisma.lot.create({
       data: {
         buildingId: data.buildingId,
-        number: data.number,
+        number,
         lotType: data.lotType,
         area: data.area,
         commonShares: data.commonShares ?? 0,
@@ -139,6 +142,17 @@ export async function updateLot(
     const updateData: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data)) {
       updateData[key] = value === "" ? null : value;
+    }
+
+    // Numéro ou immeuble changé : unicité dans l'immeuble d'arrivée, casse et espaces ignorés (A240).
+    if (typeof data.number === "string" || data.buildingId) {
+      const number = typeof data.number === "string" ? cleanLotNumber(data.number) : lot.number;
+      if (typeof data.number === "string") updateData.number = number;
+      const targetBuildingId = data.buildingId || lot.buildingId;
+      const existing = await findLotWithSameNumber(targetBuildingId, number, { excludeLotId: lot.id });
+      if (existing) {
+        return { success: false, error: lotNumberTakenMessage(number, existing.number) };
+      }
     }
 
     await prisma.lot.update({ where: { id }, data: updateData });
