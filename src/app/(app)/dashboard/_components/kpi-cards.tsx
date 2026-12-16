@@ -9,6 +9,7 @@ import {
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
+import { valuationScopeLabel, type ValuationCoverage } from "@/lib/building-market-value";
 
 function fmt(n: number) {
   return new Intl.NumberFormat("fr-FR", {
@@ -105,6 +106,8 @@ type KpiData = {
   totalOverdueAmount: number;
   unpaidInvoiceCount: number;
   grossYield: number | null;
+  /** Périmètre de la valorisation (A348) : immeubles valorisés sur le total. */
+  valuationCoverage?: ValuationCoverage;
   availableCash: number;
   expiringLeaseCount: number;
 };
@@ -113,6 +116,7 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
   const hasOverdue = kpis.totalOverdueAmount > 0;
   const occupancyOk = kpis.occupancyRate >= 80;
   const totalLots = kpis.occupiedLots + kpis.vacantLots;
+  const yieldScope = kpis.grossYield !== null ? valuationScopeLabel(kpis.valuationCoverage) : null;
 
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -176,15 +180,22 @@ export function KpiCards({ kpis }: { kpis: KpiData }) {
         iconAccent="brand-blue"
         borderAccent={kpis.expiringLeaseCount > 0 ? "warning" : "brand-blue"}
         sub={
-          kpis.expiringLeaseCount > 0 ? (
-            <span className={`${PILL} bg-warning-soft text-warning`}>
-              <Calendar className="h-3 w-3" />
-              {kpis.expiringLeaseCount}{" "}
-              {kpis.expiringLeaseCount > 1 ? "baux expirent" : "bail expire"} bientôt
-            </span>
-          ) : (
-            <span className="text-xs text-muted-foreground">aucun bail expirant</span>
-          )
+          <>
+            {yieldScope && (
+              <span className="block text-xs text-muted-foreground" title="Revenus et valeurs des seuls immeubles valorisés">
+                {yieldScope}
+              </span>
+            )}
+            {kpis.expiringLeaseCount > 0 ? (
+              <span className={`${PILL} bg-warning-soft text-warning`}>
+                <Calendar className="h-3 w-3" />
+                {kpis.expiringLeaseCount}{" "}
+                {kpis.expiringLeaseCount > 1 ? "baux expirent" : "bail expire"} bientôt
+              </span>
+            ) : (
+              <span className="text-xs text-muted-foreground">aucun bail expirant</span>
+            )}
+          </>
         }
       />
     </div>

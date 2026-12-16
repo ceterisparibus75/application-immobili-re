@@ -130,6 +130,16 @@ export function RentSimulator({
               départ {formatCurrency(data.startRentHT)}
             </p>
 
+            {data.staleProposal && (
+              <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <p>
+                  Proposition de révision à recalculer : le loyer a changé depuis qu&apos;elle a été préparée. La simulation
+                  l&apos;ignore et part du loyer actuel ; rejetez-la puis recalculez la révision.
+                </p>
+              </div>
+            )}
+
             {data.frozen && (
               <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
