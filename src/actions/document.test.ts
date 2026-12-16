@@ -145,6 +145,22 @@ describe("deleteDocument", () => {
     );
   });
 
+  it("refuse la mise en corbeille tant qu'un envoi en signature attend DocuSign (relecture R13)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.signatureRequest.count.mockResolvedValue(1 as never);
+    const r = await deleteDocument(SOCIETY_ID, DOC_ID);
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/attente de confirmation par DocuSign/);
+    expect(prismaMock.document.update).not.toHaveBeenCalled();
+    expect(prismaMock.signatureRequest.count).toHaveBeenCalledWith({
+      where: { documentId: DOC_ID, OR: [{ status: "CREATING" }, { status: { in: ["CREATING", "FAILED"] }, envelopeId: { not: null } }] },
+    });
+    // Contrôle sous le verrou de ligne du document (même verrou que la réservation).
+    const sql = (prismaMock.$queryRaw.mock.calls[0]?.[0] as unknown as string[]).join("?");
+    expect(sql).toContain('FROM "Document"');
+    expect(sql).toContain("FOR NO KEY UPDATE");
+  });
+
   it("ne supprime pas le fichier physique lors de l'archivage", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);

@@ -33,6 +33,14 @@ export const PENDING_SIGNATURE_STATUSES: readonly SignatureStatus[] = ["CREATING
 /** Au-delà de ce nombre d'échecs de lecture consécutifs, la vérification automatique d'une demande s'arrête (A558). */
 export const SIGNATURE_STATUS_CHECK_MAX_FAILURES = 6;
 
+/**
+ * Remise à zéro du suivi des échecs de lecture (A558) : après toute lecture
+ * réussie chez DocuSign et à chaque transition appliquée (webhook compris,
+ * relecture R13) — une demande devenue DELIVERED ou COMPLETED ne reste pas
+ * exclue de la relecture quotidienne par un ancien compteur.
+ */
+export const SIGNATURE_STATUS_CHECK_RESET = { statusCheckFailures: 0, statusCheckNextAt: null } as const;
+
 /** Nom du champ personnalisé DocuSign qui porte l'identifiant de la demande locale. */
 export const SIGNATURE_CORRELATION_FIELD = "mygestiaSignatureRequestId";
 
@@ -99,7 +107,7 @@ export async function applySignatureStatusUpdate(
   const predecessors = signatureStatusPredecessors(next);
   if (predecessors.length === 0) return false;
 
-  const data: Prisma.SignatureRequestUpdateManyMutationInput = { status: next };
+  const data: Prisma.SignatureRequestUpdateManyMutationInput = { status: next, ...SIGNATURE_STATUS_CHECK_RESET };
   if (eventAt) data.statusEventAt = eventAt;
   if (next === "COMPLETED") data.signedAt = update.completedAt ?? eventAt ?? new Date();
   if (next === "DECLINED") {
@@ -146,28 +154,43 @@ export async function attachEnvelopeAsSent(
 ): Promise<boolean> {
   const result = await db.signatureRequest.updateMany({
     where: { id: signatureRequestId, envelopeId: null, status: { in: UNATTACHED_SIGNATURE_STATUSES } },
-    data: { envelopeId, status: "SENT", sendError: null },
+    data: { envelopeId, status: "SENT", sendError: null, ...SIGNATURE_STATUS_CHECK_RESET },
   });
   return result.count === 1;
 }
 
 /**
- * Remet au statut `SENT` les demandes `CREATING` ou `FAILED` déjà dotées d'une
- * enveloppe (audit A557) : lignes écrites en deux temps par l'ancien code de
- * rattachement et interrompues entre les deux. Une enveloppe rattachée a été
- * créée chez DocuSign (création toujours au statut « sent ») : la demande est
- * en cours et doit bloquer un renvoi ; la relecture chez DocuSign
- * (vérification, reprise quotidienne) la fait ensuite évoluer. Sans appel
- * réseau ; `scope` restreint la réparation (bail, document). Retourne le
- * nombre de lignes réparées.
+ * Demande « envoi incertain » (audit A557, décision du 16/12/2026) : statut
+ * `CREATING` ou `FAILED` alors qu'une enveloppe lui est rattachée (rattachement
+ * en deux temps de l'ancien code, interrompu). Elle n'est plus remise `SENT` à
+ * l'aveugle : l'enveloppe est lue chez DocuSign (renvoi, reprise quotidienne,
+ * bouton « Vérifier auprès de DocuSign ») et son vrai statut appliqué. Tant
+ * que la lecture échoue, la demande bloque tout renvoi.
  */
-export async function repairAttachedUnsentRequests(
+export const ATTACHED_UNSENT_WHERE: Prisma.SignatureRequestWhereInput = {
+  status: { in: UNATTACHED_SIGNATURE_STATUSES },
+  envelopeId: { not: null },
+};
+
+/**
+ * Relecture R13 : le bail ou le document a-t-il un envoi en signature non
+ * confirmé — demande `CREATING` (réponse de DocuSign attendue) ou envoi
+ * incertain (`FAILED` doté d'une enveloppe) ? Sa mise en corbeille est alors
+ * refusée : l'enveloppe existe peut-être et le PDF signé n'aurait plus de
+ * destination. À appeler sous le verrou de ligne du bail ou du document
+ * (FOR NO KEY UPDATE, même verrou que la réservation) : une réservation
+ * simultanée voit la corbeille, ou la corbeille voit la réservation.
+ */
+export async function hasUnconfirmedSignatureSend(
   db: SignatureDb,
-  scope: Prisma.SignatureRequestWhereInput = {}
-): Promise<number> {
-  const result = await db.signatureRequest.updateMany({
-    where: { ...scope, status: { in: UNATTACHED_SIGNATURE_STATUSES }, envelopeId: { not: null } },
-    data: { status: "SENT", sendError: null },
+  target: { leaseId: string } | { documentId: string }
+): Promise<boolean> {
+  const count = await db.signatureRequest.count({
+    where: { ...target, OR: [{ status: "CREATING" }, ATTACHED_UNSENT_WHERE] },
   });
-  return result.count;
+  return count > 0;
 }
+
+/** Message de refus de la mise en corbeille (relecture R13). */
+export const TRASH_BLOCKED_BY_SIGNATURE_MESSAGE =
+  "Un envoi en signature électronique est en attente de confirmation par DocuSign : la mise en corbeille est refusée. Utilisez « Vérifier auprès de DocuSign » sur le bail, ou réessayez dans un quart d'heure.";

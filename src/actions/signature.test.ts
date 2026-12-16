@@ -49,7 +49,12 @@ const { archiveSignedDocument, reconcileUnattachedSignatureRequest } = vi.hoiste
   archiveSignedDocument: vi.fn(),
   reconcileUnattachedSignatureRequest: vi.fn(),
 }));
-vi.mock("@/lib/signature-archive", () => ({ archiveSignedDocument, reconcileUnattachedSignatureRequest }));
+// Relecture réelle de l'enveloppe (checkSignatureEnvelope) sur le client DocuSign simulé.
+vi.mock("@/lib/signature-archive", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/signature-archive")>()),
+  archiveSignedDocument,
+  reconcileUnattachedSignatureRequest,
+}));
 
 import { downloadSocietyStorageFile } from "@/lib/society-storage";
 import {
@@ -156,7 +161,7 @@ describe("signature actions", () => {
       });
       expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
         where: { id: "sig-1", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
-        data: { envelopeId: "env-1", status: "SENT", sendError: null },
+        data: { envelopeId: "env-1", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null },
       });
       expect(getEmbeddedSigningUrl).toHaveBeenCalledWith(
         "env-1",
@@ -783,7 +788,7 @@ describe("signature — enregistrement avant envoi et verrou par document", () =
     );
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
       where: { id: "sig-a127", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
-      data: { envelopeId: "env-a127", status: "SENT", sendError: null },
+      data: { envelopeId: "env-a127", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null },
     });
   });
 

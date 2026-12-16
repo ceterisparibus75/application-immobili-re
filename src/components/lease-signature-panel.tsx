@@ -38,6 +38,12 @@ type SignatureRequest = {
 };
 
 /** Icône par statut ; libellé et couleur viennent de src/lib/labels/signature-status.ts. */
+/** Début du motif ENVELOPE_NOT_FOUND_ERROR (src/lib/signature-archive.ts, module serveur). */
+const ENVELOPE_NOT_FOUND_PREFIX = "Enveloppe introuvable chez DocuSign";
+
+/** Libellé d'un « échec » auquel une enveloppe est rattachée (A557). */
+const UNCERTAIN_SEND_LABEL = "Envoi incertain";
+
 const STATUS_ICONS: Record<string, React.ElementType> = {
   CREATING: Loader2,
   FAILED: AlertTriangle,
@@ -162,8 +168,14 @@ export function LeaseSignaturePanel({
         ) : (
           <div className="space-y-3">
             {signatureRequests.map((sr) => {
-              const { label, tone } = statusDisplay(SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES, sr.status);
-              const Icon = STATUS_ICONS[sr.status] ?? Send;
+              // Relecture R13 : un « échec » doté d'une enveloppe est un envoi
+              // incertain (en attente de lecture chez DocuSign), jamais un badge
+              // « Échec » à côté du message « Envoi incertain ».
+              const uncertain = sr.status === "FAILED" && Boolean(sr.envelopeAttached);
+              const display = statusDisplay(SIGNATURE_STATUS_LABELS, SIGNATURE_STATUS_TONES, sr.status);
+              const label = uncertain ? UNCERTAIN_SEND_LABEL : display.label;
+              const tone = uncertain ? "warning" : display.tone;
+              const Icon = uncertain ? Clock : (STATUS_ICONS[sr.status] ?? Send);
               return (
                 <div key={sr.id} className="space-y-2 rounded-lg border p-3">
                   <div className="flex items-center justify-between">
@@ -179,11 +191,12 @@ export function LeaseSignaturePanel({
                       {label}
                     </StatusBadge>
                   </div>
-                  {sr.status === "FAILED" && sr.envelopeAttached && (
+                  {uncertain && (
                     <p className="text-xs text-warning">
-                      Envoi incertain : une enveloppe DocuSign est rattachée à cette demande. Un nouvel envoi reste bloqué
-                      tant qu&apos;elle n&apos;est pas vérifiée (automatiquement chaque jour, ou par le bouton ci-dessous pour
-                      un gestionnaire).
+                      Envoi incertain : une enveloppe DocuSign est rattachée à cette demande, mais son état n&apos;a pas encore
+                      pu être lu chez DocuSign (service indisponible pour le moment). Un nouvel envoi reste bloqué jusqu&apos;à
+                      cette lecture, refaite automatiquement chaque jour ou par le bouton ci-dessous pour un gestionnaire ;
+                      la demande prendra alors son vrai statut (envoyée, ouverte, signée, refusée ou annulée).
                     </p>
                   )}
                   {(sr.status === "SENT" || sr.status === "DELIVERED") && sr.statusCheckAbandoned && (
@@ -193,7 +206,11 @@ export function LeaseSignaturePanel({
                     </p>
                   )}
                   {sr.status === "FAILED" && !sr.envelopeAttached && sr.sendError && (
-                    <p className="text-xs text-danger">L&apos;envoi à DocuSign a échoué : renvoyez le document à la signature.</p>
+                    <p className="text-xs text-danger">
+                      {sr.sendError.startsWith(ENVELOPE_NOT_FOUND_PREFIX)
+                        ? "L'enveloppe DocuSign de cette demande n'existe pas chez DocuSign : la demande a été débloquée, renvoyez le document à la signature."
+                        : "L'envoi à DocuSign a échoué : renvoyez le document à la signature."}
+                    </p>
                   )}
                   {sr.status === "CREATING" && sr.sendError && (
                     <p className="text-xs text-warning">

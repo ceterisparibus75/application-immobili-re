@@ -19,6 +19,7 @@ import {
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
 import { LEASE_STATUS_LABELS } from "@/lib/labels/lease-status";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
+import { SIGNATURE_STATUS_CHECK_MAX_FAILURES } from "@/lib/signature-transitions";
 
 
 export async function getLeases(societyId: string) {
@@ -157,7 +158,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return null;
 
-  return prisma.lease.findFirst({
+  const lease = await prisma.lease.findFirst({
     where: { id: leaseId, societyId, deletedAt: null },
     include: {
       lot: {
@@ -328,6 +329,18 @@ export async function getLeaseById(societyId: string, leaseId: string) {
       },
     },
   });
+  if (!lease) return null;
+  // Action serveur appelable depuis le navigateur : l'identifiant d'enveloppe
+  // DocuSign n'est jamais renvoyé (relecture R13), seulement sa présence
+  // (A557, « envoi incertain ») et l'arrêt de la vérification automatique (A558).
+  return {
+    ...lease,
+    signatureRequests: (lease.signatureRequests ?? []).map(({ envelopeId, statusCheckFailures, ...request }) => ({
+      ...request,
+      envelopeAttached: Boolean(envelopeId),
+      statusCheckAbandoned: (statusCheckFailures ?? 0) >= SIGNATURE_STATUS_CHECK_MAX_FAILURES,
+    })),
+  };
 }
 
 export async function getLeaseFinancialSummary(societyId: string, leaseId: string) {

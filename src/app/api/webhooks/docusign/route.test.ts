@@ -210,7 +210,7 @@ describe("POST /api/webhooks/docusign", () => {
     // A557 : enveloppe, SENT et effacement de l'erreur en une seule écriture.
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenNthCalledWith(1, {
       where: { id: "sig-local", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
-      data: { envelopeId: "env-orpheline", status: "SENT", sendError: null },
+      data: { envelopeId: "env-orpheline", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null },
     });
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
       where: expect.objectContaining({ id: "sig-local" }),

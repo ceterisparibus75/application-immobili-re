@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { hasUnconfirmedSignatureSend, TRASH_BLOCKED_BY_SIGNATURE_MESSAGE } from "@/lib/signature-transitions";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -117,10 +118,18 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
     const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null } });
     if (!doc) return { success: false, error: "Document introuvable" };
 
-    await prisma.document.update({
-      where: { id: documentId },
-      data: { deletedAt: new Date(), deletedBy: context.userId, archivedReason: "Suppression utilisateur" },
+    // Relecture R13 : refus si un envoi en signature attend la confirmation de
+    // DocuSign, contrôlé sous le verrou de ligne pris aussi par la réservation.
+    const blocked = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${documentId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if (await hasUnconfirmedSignatureSend(tx, { documentId })) return true;
+      await tx.document.update({
+        where: { id: documentId },
+        data: { deletedAt: new Date(), deletedBy: context.userId, archivedReason: "Suppression utilisateur" },
+      });
+      return false;
     });
+    if (blocked) return { success: false, error: TRASH_BLOCKED_BY_SIGNATURE_MESSAGE };
 
     await createAuditLog({
       societyId,

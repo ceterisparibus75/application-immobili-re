@@ -8,7 +8,6 @@ import {
   createEnvelope,
   getEmbeddedSigningUrl,
   voidEnvelope,
-  getEnvelopeStatus,
 } from "@/lib/docusign";
 import { createSignatureRequestSchema } from "@/validations/signature";
 import type { ActionResult } from "@/actions/society";
@@ -27,19 +26,17 @@ import {
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import {
   applySignatureStatusUpdate,
-  mapDocuSignStatus,
-  parseEventDate,
   attachEnvelopeAsSent,
+  ATTACHED_UNSENT_WHERE,
   PENDING_SIGNATURE_STATUSES,
-  repairAttachedUnsentRequests,
   SIGNATURE_CORRELATION_FIELD,
 } from "@/lib/signature-transitions";
 import {
   archiveSignedDocument,
+  checkSignatureEnvelope,
   CREATING_STALE_MS,
   failUnfoundCreatingRequest,
   reconcileUnattachedSignatureRequest,
-  SIGNATURE_STATUS_CHECK_RESET,
 } from "@/lib/signature-archive";
 import { isDefiniteEnvelopeRejection } from "@/lib/docusign-errors";
 import type { Prisma, SignatureDocumentType } from "@/generated/prisma/client";
@@ -112,6 +109,9 @@ function existingSignatureMessage(existing: {
   envelopeId: string | null;
 }): string {
   const date = existing.createdAt.toLocaleDateString("fr-FR");
+  if ((existing.status === "CREATING" || existing.status === "FAILED") && existing.envelopeId) {
+    return `L'envoi précédent de ce document (pour ${existing.signerName}, le ${date}) n'a pas pu être vérifié : DocuSign ne répond pas pour le moment. Aucune nouvelle enveloppe n'a été créée ; la vérification sera refaite automatiquement chaque jour (ou par « Vérifier auprès de DocuSign » sur le bail), puis le document pourra être renvoyé si nécessaire.`;
+  }
   if (existing.status === "CREATING" && !existing.envelopeId) {
     return `Un envoi de ce document à DocuSign (pour ${existing.signerName}, le ${date}) n'est pas encore confirmé : aucune nouvelle enveloppe n'a été créée. Utilisez « Vérifier auprès de DocuSign » sur le bail avant tout renvoi.`;
   }
@@ -145,10 +145,11 @@ function currentLeaseFilePath(
  * A434 : le titulaire du bail est figé dans la demande (`tenantId`), lu sous
  * le même verrou.
  *
- * A557 : une demande du même bail ou document restée `CREATING` / `FAILED`
- * alors qu'une enveloppe lui est rattachée (rattachement interrompu de
- * l'ancien code) est remise `SENT` sous le verrou, puis bloque l'envoi comme
- * toute demande en cours.
+ * A557, décision du 16/12/2026 : une demande du même bail ou document restée
+ * `CREATING` / `FAILED` alors qu'une enveloppe lui est rattachée (envoi
+ * incertain) bloque l'envoi comme une demande en cours. Elle n'est plus
+ * remise `SENT` à l'aveugle : `reconcilePriorFailedRequests` l'a lue chez
+ * DocuSign juste avant ; si DocuSign n'a pas répondu, elle reste bloquante.
  *
  * A559 : un bail ou document verrouillé placé dans la corbeille entre-temps
  * (`deletedAt` relu sous verrou) fait renoncer (`deleted`).
@@ -168,15 +169,13 @@ async function reserveSignatureRequest(
     }
 
     if (keys.length > 0) {
-      await repairAttachedUnsentRequests(tx, {
-        societyId: data.societyId,
-        OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
-      });
       const existing = await tx.signatureRequest.findFirst({
         where: {
           societyId: data.societyId,
-          OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
-          status: { in: [...PENDING_SIGNATURE_STATUSES] },
+          AND: [
+            { OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]) },
+            { OR: [{ status: { in: [...PENDING_SIGNATURE_STATUSES] } }, ATTACHED_UNSENT_WHERE] },
+          ],
         },
         orderBy: { createdAt: "desc" },
         select: { id: true, signerName: true, createdAt: true, status: true, envelopeId: true },
@@ -312,11 +311,27 @@ async function handleEnvelopeSendError(signatureRequestId: string, error: unknow
  */
 async function reconcilePriorFailedRequests(societyId: string, keys: string[]): Promise<void> {
   if (keys.length === 0) return;
-  // A557 : demandes dotées d'une enveloppe mais restées CREATING / FAILED.
-  await repairAttachedUnsentRequests(prisma, {
-    societyId,
-    OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
+  // A557, décision du 16/12/2026 (« Interroger DocuSign ») : demandes dotées
+  // d'une enveloppe mais restées CREATING / FAILED, lues chez DocuSign et
+  // portées à leur vrai statut. DocuSign indisponible : rien ne change, la
+  // réservation les voit et refuse le renvoi avec un message explicite ; le
+  // clic n'est pas compté dans le recul des relectures.
+  const attachedUnsent = await prisma.signatureRequest.findMany({
+    where: {
+      societyId,
+      ...ATTACHED_UNSENT_WHERE,
+      OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
+    },
+    select: { id: true, societyId: true, status: true, envelopeId: true, documentName: true, leaseId: true, statusCheckFailures: true },
+    take: 5,
   });
+  for (const request of Array.isArray(attachedUnsent) ? attachedUnsent : []) {
+    if (!request.envelopeId) continue;
+    const check = await checkSignatureEnvelope({ ...request, envelopeId: request.envelopeId }, new Date(), { countFailure: false });
+    if (check.kind === "read" && check.changed && check.next === "COMPLETED") {
+      await archiveSignedDocument(request.id);
+    }
+  }
   const failed = await prisma.signatureRequest.findMany({
     where: {
       societyId,
@@ -744,6 +759,12 @@ export async function cancelSignatureRequest(
 
 // ── Synchroniser le statut depuis DocuSign ────────────────────────
 
+const SYNC_UNAVAILABLE_MESSAGE =
+  "DocuSign ne répond pas pour le moment : rien n'a changé, la demande reste bloquante et sera vérifiée de nouveau automatiquement. Réessayez plus tard.";
+
+const SYNC_REFUSED_MESSAGE =
+  "DocuSign a refusé la lecture de cette enveloppe : rien n'a changé. Réessayez plus tard ; si le refus persiste, contactez le support.";
+
 export async function syncSignatureStatus(
   societyId: string,
   signatureRequestId: string
@@ -759,10 +780,6 @@ export async function syncSignatureStatus(
     if (!record) return { success: false, error: "Demande introuvable" };
 
     let envelopeId = record.envelopeId;
-    if (envelopeId && (record.status === "CREATING" || record.status === "FAILED")) {
-      // A557 : rattachement interrompu de l'ancien code, la demande est en cours.
-      await repairAttachedUnsentRequests(prisma, { id: record.id });
-    }
     if (!envelopeId) {
       // Envoi interrompu : l'enveloppe a peut-être été créée malgré tout.
       envelopeId = await reconcileUnattachedSignatureRequest(record);
@@ -779,24 +796,34 @@ export async function syncSignatureStatus(
       }
     }
 
-    const envelope = await getEnvelopeStatus(envelopeId);
-    // A558 : lecture réussie, le suivi automatique repart de zéro (relance une
-    // vérification abandonnée).
-    if (record.statusCheckFailures > 0 || record.statusCheckNextAt) {
-      await prisma.signatureRequest.updateMany({ where: { id: record.id }, data: { ...SIGNATURE_STATUS_CHECK_RESET } });
+    // Décisions du 16/12/2026 : lecture de l'enveloppe (un envoi incertain
+    // prend son vrai statut), enveloppe introuvable confirmée → demande
+    // débloquée. Une lecture réussie ou une transition remet le suivi
+    // automatique à zéro (relance une vérification abandonnée, A558).
+    const current = await prisma.signatureRequest.findUnique({
+      where: { id: record.id },
+      select: { status: true, statusCheckFailures: true },
+    });
+    const check = await checkSignatureEnvelope(
+      {
+        id: record.id,
+        societyId: record.societyId,
+        status: current?.status ?? record.status,
+        envelopeId,
+        documentName: record.documentName,
+        leaseId: record.leaseId,
+        statusCheckFailures: current?.statusCheckFailures ?? record.statusCheckFailures,
+      },
+      new Date(),
+      { countFailure: false }
+    );
+    if (check.kind === "unavailable") {
+      console.error("[syncSignatureStatus] DocuSign indisponible", check.error);
+      return { success: false, error: SYNC_UNAVAILABLE_MESSAGE };
     }
-    const next = mapDocuSignStatus(envelope.status);
-    if (!next) {
-      // Statut inconnu : rien ne change.
-      console.warn("[syncSignatureStatus] statut DocuSign inconnu", envelope.status);
-    } else {
-      await applySignatureStatusUpdate(prisma, record.id, {
-        next,
-        completedAt: parseEventDate(envelope.completedDateTime),
-        declinedAt: parseEventDate(envelope.declinedDateTime),
-        voidedAt: parseEventDate(envelope.voidedDateTime),
-        voidReason: envelope.voidedReason ?? null,
-      });
+    if (check.kind === "envelope_error") {
+      console.error("[syncSignatureStatus] lecture refusée", check.error);
+      return { success: false, error: SYNC_REFUSED_MESSAGE };
     }
 
     const updated = await prisma.signatureRequest.findUnique({

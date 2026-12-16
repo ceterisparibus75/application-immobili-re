@@ -401,6 +401,19 @@ describe("deleteLease", () => {
       }),
     })
   })
+  it("refuse la mise en corbeille tant qu'un envoi en signature attend DocuSign (relecture R13)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.lease.findFirst.mockResolvedValue({ id: VALID_CUID, status: "RESILIE", lotId: "lot-1", leaseLots: [{ lotId: "lot-1" }] } as never)
+    prismaMock.signatureRequest.count.mockResolvedValue(1 as never)
+    const r = await deleteLease("society-1", VALID_CUID)
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/attente de confirmation par DocuSign/)
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
+    expect(prismaMock.lot.update).not.toHaveBeenCalled()
+    const sql = (prismaMock.$queryRaw.mock.calls[0]?.[0] as unknown as string[]).join("?")
+    expect(sql).toContain('FROM "Lease"')
+    expect(sql).toContain("FOR NO KEY UPDATE")
+  })
   it("remet le lot en VACANT si plus de bail actif", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE)
     prismaMock.lease.findFirst.mockResolvedValue({ id: VALID_CUID, status: "RESILIE", lotId: "lot-1", leaseLots: [{ lotId: "lot-1" }] } as never)
@@ -464,6 +477,23 @@ describe("getLeaseById", () => {
     prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID } as never);
     const result = await getLeaseById(SOCIETY_ID, LEASE_ID);
     expect(result?.id).toBe(LEASE_ID);
+  });
+
+  it("ne renvoie jamais l'identifiant d'enveloppe DocuSign au navigateur (relecture R13)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValue({
+      id: LEASE_ID,
+      signatureRequests: [
+        { id: "sr-1", status: "FAILED", envelopeId: "env-secret", statusCheckFailures: 6 },
+        { id: "sr-2", status: "SENT", envelopeId: null, statusCheckFailures: 0 },
+      ],
+    } as never);
+    const result = await getLeaseById(SOCIETY_ID, LEASE_ID);
+    expect(JSON.stringify(result)).not.toContain("env-secret");
+    expect(result?.signatureRequests).toEqual([
+      { id: "sr-1", status: "FAILED", envelopeAttached: true, statusCheckAbandoned: true },
+      { id: "sr-2", status: "SENT", envelopeAttached: false, statusCheckAbandoned: false },
+    ]);
   });
 });
 
