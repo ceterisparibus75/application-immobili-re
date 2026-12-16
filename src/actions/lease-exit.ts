@@ -34,6 +34,11 @@ import { computeExitInvoice, type ExitInvoicePart } from "@/lib/lease-exit-invoi
 import { applyLeaseTermination, isScheduledExit } from "@/lib/lease-exit-finalize";
 import { RENT_CALL_GUARD_SELECT } from "@/lib/rent-call-guard";
 import { findBlockingRentCallForPart } from "@/actions/invoice-shared";
+import {
+  findPeriodExclusion,
+  INVOICE_GENERATION_EXCLUSION_SELECT,
+  invoiceGenerationExclusionWhere,
+} from "@/lib/invoice-generation-exclusion";
 import { tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { toParisDayKey } from "@/lib/paris-date";
 import { getLeaseTermStatus } from "@/lib/lease-term";
@@ -200,7 +205,28 @@ export type LeaseExitPreview = {
   rentHT: number;
   chargesHT: number;
   totalHT: number;
+  /** Dernière période (ou part de chaque titulaire) marquée « facturée ailleurs » (A92) : aucune facture de sortie. */
+  excluded: boolean;
 };
+
+/** Parts de la dernière échéance couvertes par une période « facturée ailleurs » (A92, règle du cron). */
+async function excludedExitParts(
+  societyId: string,
+  leaseId: string,
+  exit: { cyclePeriodStart: Date; periodEnd: Date; parts: ExitInvoicePart[] },
+): Promise<Set<ExitInvoicePart>> {
+  const exclusions = (await prisma.invoiceGenerationExclusion.findMany({
+    where: invoiceGenerationExclusionWhere(societyId, leaseId, { from: exit.cyclePeriodStart, to: exit.periodEnd }),
+    select: INVOICE_GENERATION_EXCLUSION_SELECT,
+  })) ?? [];
+  const excluded = new Set<ExitInvoicePart>();
+  for (const part of exit.parts) {
+    if (findPeriodExclusion(exclusions, { leaseId, periodStart: part.periodStart, periodEnd: part.periodEnd })) {
+      excluded.add(part);
+    }
+  }
+  return excluded;
+}
 
 /**
  * Aperçu de la dernière échéance pour la fenêtre de sortie : même calcul que
@@ -222,7 +248,9 @@ export async function previewLeaseExit(
     });
     if (!lease) return null;
     const exit = await computeExitInvoice(lease, exitDate);
+    const excluded = await excludedExitParts(societyId, lease.id, exit);
     return {
+      excluded: exit.parts.length > 0 && excluded.size === exit.parts.length,
       scheduled: isScheduledExit(exitDate),
       periodStart: exit.cyclePeriodStart.toISOString(),
       periodEnd: exit.periodEnd.toISOString(),
@@ -330,10 +358,18 @@ export async function recordLeaseExit(
     // existant à mettre à jour (de préférence celui du même titulaire), ou
     // facture à créer. Un brouillon ne sert qu'à une part : une relance ne
     // crée aucun doublon.
+    // Période « facturée ailleurs » (A92) : même prédicat que la tâche
+    // quotidienne et la génération manuelle, appliqué à chaque part avant tout
+    // calcul ou écriture. Une exclusion ne vaut que si elle couvre la période
+    // (ou la part du titulaire) en entier, comme dans le cron : aucune facture
+    // créée ni brouillon repris pour cette part ; un brouillon de cette
+    // période devient un doublon et est supprimé.
+    const excludedParts = await excludedExitParts(societyId, lease.id, exit);
     const claimed = new Set<string>();
     const plans = exit.parts.map((part) => {
       const emitted = findBlockingRentCallForPart(emittedCalls, cycle, part);
       if (emitted) return { part, emitted, draft: null as RentCallRow | null };
+      if (excludedParts.has(part)) return { part, emitted: null as RentCallRow | null, draft: null as RentCallRow | null };
       const candidates = drafts.filter((inv) => !claimed.has(inv.id) && inExitPeriod(inv) && overlapsPart(inv, part));
       const draft = candidates.find((inv) => inv.tenantId === part.tenantId) ?? candidates[0] ?? null;
       if (draft) claimed.add(draft.id);
@@ -361,6 +397,14 @@ export async function recordLeaseExit(
         } : aucune facture de sortie créée${exit.parts.length > 1 ? " pour ce titulaire" : ""}. Émettez un avoir d'environ ${eurHT(notOccupiedHT)} pour les jours postérieurs à la sortie.`,
       );
     }
+    for (const plan of plans) {
+      if (plan.emitted || !excludedParts.has(plan.part)) continue;
+      warnings.push(
+        `La période du ${fmt(plan.part.periodStart)} au ${fmt(plan.part.periodEnd)} est marquée « facturée ailleurs » : aucune facture de sortie créée${
+          exit.parts.length > 1 ? " pour ce titulaire" : ""
+        }.`,
+      );
+    }
     for (const inv of laterEmitted) {
       warnings.push(
         `La facture ${inv.invoiceNumber ?? "sans numéro"} porte sur une période postérieure à la sortie : émettez un avoir total.`,
@@ -374,7 +418,7 @@ export async function recordLeaseExit(
       data.createFinalInvoice && (!scheduled || exit.cyclePeriodStart.getTime() <= today.getTime());
     const finalInvoices: Array<Parameters<typeof prisma.invoice.create>[0]["data"]> = mayCreate
       ? plans
-          .filter((plan) => !plan.emitted && !plan.draft && plan.part.lines.length > 0)
+          .filter((plan) => !plan.emitted && !plan.draft && !excludedParts.has(plan.part) && plan.part.lines.length > 0)
           .map(({ part }) => ({
             societyId,
             tenantId: part.tenantId,
