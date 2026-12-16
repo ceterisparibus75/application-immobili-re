@@ -61,6 +61,11 @@ export default function ImportStatement({
     debit: "", credit: "", amountMode: "single",
   });
   const [parsedRows, setParsedRows] = useState<ImportRow[]>([]);
+  // Lignes en erreur (montant illisible, date inexistante…) : signalées avec leur motif à
+  // l'aperçu ; l'import reste bloqué tant que l'utilisateur n'a pas confirmé les écarter.
+  const [confirmSkipErrors, setConfirmSkipErrors] = useState(false);
+  // Aucune ligne importable avec ce choix de colonnes : erreurs affichées à l'écran du mapping.
+  const [mappingErrors, setMappingErrors] = useState<StatementRowError[]>([]);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ImportBankStatementResult | null>(null);
   const [isPdf, setIsPdf] = useState(false);
@@ -95,6 +100,7 @@ export default function ImportStatement({
 
         // Numéro d'opération dans l'ordre du relevé, pour les messages de rejet.
         setParsedRows(data.rows.map((row, i) => ({ ...row, line: i + 1 })));
+        setConfirmSkipErrors(false);
         setFile({ headers: [], rows: [], filename: f.name });
         setStep("preview");
       } catch {
@@ -203,13 +209,34 @@ export default function ImportStatement({
       return;
     }
 
+    // Aucune ligne importable : pas d'aperçu, les motifs restent affichés sous le choix des colonnes.
+    const decisions = classifyStatementRows(rows, []);
+    if (!decisions.some((d) => d.kind === "new" || d.kind === "duplicate")) {
+      const errors = decisions.flatMap((d) => (d.kind === "invalid" ? [{ line: d.line, reason: d.reason }] : []));
+      setMappingErrors(errors);
+      toast.error(
+        errors.length > 0
+          ? "Aucune ligne lisible avec ce choix de colonnes : voir les lignes en erreur"
+          : "Aucune ligne valide trouvée avec ce mapping",
+      );
+      return;
+    }
+
+    setMappingErrors([]);
     setParsedRows(rows);
+    setConfirmSkipErrors(false);
     setStep("preview");
   }
 
   // ── Étape 3 : Import ──────────────────────────────────────────────────
 
   async function handleImport() {
+    // Toutes les lignes partent au serveur, qui donne son sort à chacune (les lignes en erreur
+    // y sont rejetées avec leur motif) ; l'envoi attend la confirmation si l'aperçu en signale.
+    const local = classifyStatementRows(parsedRows, []);
+    const hasErrors = local.some((d) => d.kind === "invalid");
+    const hasCandidates = local.some((d) => d.kind === "new" || d.kind === "duplicate");
+    if ((hasErrors && !confirmSkipErrors) || !hasCandidates) return;
     setImporting(true);
     const res = await importBankStatement(societyId, bankAccountId, parsedRows);
     if (res.success && res.data) {
@@ -230,6 +257,8 @@ export default function ImportStatement({
     setIsPdf(false);
     setMapping({ date: "", amount: "", label: "", reference: "", debit: "", credit: "", amountMode: "single" });
     setParsedRows([]);
+    setConfirmSkipErrors(false);
+    setMappingErrors([]);
     setResult(null);
     router.refresh();
   }
@@ -434,6 +463,13 @@ export default function ImportStatement({
             </div>
           </div>
 
+          {mappingErrors.length > 0 && (
+            <RowErrorList
+              errors={mappingErrors}
+              title={`${mappingErrors.length} ligne${mappingErrors.length > 1 ? "s" : ""} en erreur`}
+            />
+          )}
+
           <Button onClick={handleMapping} className="w-full rounded-lg gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white">
             Vérifier et continuer
             <ArrowRight className="h-3.5 w-3.5" />
@@ -453,6 +489,8 @@ export default function ImportStatement({
     const candidateRows = candidates.map((d) => parsedRows[d.index]);
     const totalCredit = candidateRows.reduce((s, r) => s + (r.amount !== null && r.amount > 0 ? r.amount : 0), 0);
     const totalDebit = candidateRows.reduce((s, r) => s + (r.amount !== null && r.amount < 0 ? r.amount : 0), 0);
+    const blocked = invalidRows.length > 0 && !confirmSkipErrors;
+    const invalidErrors: StatementRowError[] = invalidRows.map((d) => ({ line: d.line, reason: d.kind === "invalid" ? d.reason : "" }));
 
     return (
       <Card className="border-0 shadow-brand bg-card rounded-xl">
@@ -503,20 +541,23 @@ export default function ImportStatement({
           </div>
 
           {invalidRows.length > 0 && (
-            <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft/50 p-3 text-xs text-foreground">
-              <p className="flex items-center gap-1.5 font-medium">
-                <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-                {invalidRows.length} ligne{invalidRows.length > 1 ? "s" : ""} rejetée{invalidRows.length > 1 ? "s" : ""} : {invalidRows.length > 1 ? "elles ne seront" : "elle ne sera"} pas importée{invalidRows.length > 1 ? "s" : ""}
+            <RowErrorList
+              errors={invalidErrors}
+              title={`${invalidRows.length} ligne${invalidRows.length > 1 ? "s" : ""} en erreur ne ${invalidRows.length > 1 ? "seront" : "sera"} pas importée${invalidRows.length > 1 ? "s" : ""}`}
+            >
+              <label className="mt-2 flex items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={confirmSkipErrors}
+                  onChange={(e) => setConfirmSkipErrors(e.target.checked)}
+                />
+                Importer sans les {invalidRows.length} ligne{invalidRows.length > 1 ? "s" : ""} en erreur
+              </label>
+              <p className="mt-1 text-muted-foreground">
+                Sinon, corrigez le fichier (ou le choix des colonnes) puis relancez l&apos;import.
               </p>
-              <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
-                {invalidRows.slice(0, 10).map((d) => (
-                  <li key={d.index}>{d.kind === "invalid" ? d.reason : ""}</li>
-                ))}
-              </ul>
-              {invalidRows.length > 10 && (
-                <p className="mt-1 text-muted-foreground">… et {invalidRows.length - 10} autre{invalidRows.length - 10 > 1 ? "s" : ""}</p>
-              )}
-            </div>
+            </RowErrorList>
           )}
 
           {ignoredRows.length > 0 && (
@@ -570,7 +611,8 @@ export default function ImportStatement({
             </Button>
             <Button
               onClick={handleImport}
-              disabled={importing || candidateRows.length === 0}
+              disabled={importing || blocked || candidateRows.length === 0}
+              title={blocked ? "Confirmez d'abord l'import sans les lignes en erreur" : undefined}
               className="flex-1 rounded-lg gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white"
             >
               {importing ? (
@@ -682,4 +724,36 @@ export default function ImportStatement({
   }
 
   return null;
+}
+
+// ── Lignes en erreur ──────────────────────────────────────────────────────────
+
+type StatementRowError = { line: number; reason: string };
+
+function RowErrorList({
+  errors,
+  title,
+  children,
+}: {
+  errors: StatementRowError[];
+  title: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div role="alert" className="rounded-lg border border-danger/40 bg-danger-soft/50 p-3 text-xs text-foreground">
+      <p className="flex items-center gap-1.5 font-medium">
+        <AlertTriangle className="h-3.5 w-3.5 text-danger" />
+        {title}
+      </p>
+      <ul className="mt-1.5 max-h-40 space-y-0.5 overflow-y-auto text-muted-foreground">
+        {errors.slice(0, 50).map((error) => (
+          <li key={error.line}>{error.reason}</li>
+        ))}
+      </ul>
+      {errors.length > 50 && (
+        <p className="mt-1 text-muted-foreground">… et {errors.length - 50} autre{errors.length - 50 > 1 ? "s" : ""}</p>
+      )}
+      {children}
+    </div>
+  );
 }

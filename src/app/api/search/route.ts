@@ -38,7 +38,8 @@ function personName(t: { companyName: string | null; firstName: string | null; l
 /**
  * Recherche globale. Les entités supprimées logiquement (`deletedAt` : Tenant,
  * Lease, Document — seules à porter ce champ) n'apparaissent jamais (A206,
- * audit Codex du 16/12/2026).
+ * audit Codex du 16/12/2026). Les factures, tickets et baux d'un locataire
+ * supprimé non plus : filtre par la relation `tenant: { deletedAt: null }`.
  *
  * Pertinence (A271) : chaque catégorie lit jusqu'à `CANDIDATES` résultats « contient » ;
  * les catégories à identifiant (lots, factures, baux, factures fournisseurs, tickets) et les
@@ -141,7 +142,7 @@ export async function GET(req: NextRequest) {
     } as const;
     const [prefix, broad] = await Promise.all([
       prisma.invoice.findMany({
-        where: { societyId, invoiceNumber: startsWith },
+        where: { societyId, tenant: { deletedAt: null }, invoiceNumber: startsWith },
         orderBy: { invoiceNumber: "asc" },
         take: 3,
         select,
@@ -149,6 +150,7 @@ export async function GET(req: NextRequest) {
       prisma.invoice.findMany({
         where: {
           societyId,
+          tenant: { deletedAt: null },
           OR: [
             { invoiceNumber: contains },
             { tenant: { firstName: contains } },
@@ -180,7 +182,7 @@ export async function GET(req: NextRequest) {
     } as const;
     const [prefix, broad] = await Promise.all([
       prisma.lease.findMany({
-        where: { societyId, deletedAt: null, OR: [{ leaseNumber: startsWith }, { lot: { number: startsWith } }] },
+        where: { societyId, deletedAt: null, tenant: { deletedAt: null }, OR: [{ leaseNumber: startsWith }, { lot: { number: startsWith } }] },
         orderBy: { leaseNumber: "asc" },
         take: 3,
         select,
@@ -189,6 +191,7 @@ export async function GET(req: NextRequest) {
         where: {
           societyId,
           deletedAt: null,
+          tenant: { deletedAt: null },
           OR: [
             { leaseNumber: contains },
             { tenant: { firstName: contains } },
@@ -373,7 +376,7 @@ export async function GET(req: NextRequest) {
     } as const;
     const [prefix, broad] = await Promise.all([
       prisma.ticket.findMany({
-        where: { societyId, ticketNumber: startsWith },
+        where: { societyId, tenant: { deletedAt: null }, ticketNumber: startsWith },
         orderBy: { ticketNumber: "asc" },
         take: 3,
         select,
@@ -381,6 +384,7 @@ export async function GET(req: NextRequest) {
       prisma.ticket.findMany({
         where: {
           societyId,
+          tenant: { deletedAt: null },
           OR: [
             { ticketNumber: contains },
             { subject: contains },

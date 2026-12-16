@@ -41,6 +41,7 @@ describe("createUserSchema", () => {
 
   it("exige la société et le rôle de rattachement (A232)", () => {
     expect(createUserSchema.safeParse({ email: "bob@example.com", name: "Bob Martin" }).success).toBe(false);
+    expect(createUserSchema.safeParse({ email: "bob@example.com", name: "Bob Martin", societyId: VALID_CUID, role: "INCONNU" }).success).toBe(false);
   });
 
   it("rejette un nom trop court (< 2 chars)", () => {

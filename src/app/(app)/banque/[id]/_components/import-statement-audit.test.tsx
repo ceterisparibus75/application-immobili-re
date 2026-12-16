@@ -36,6 +36,9 @@ async function envoyerFichier(contenu: string, nom = "releve.csv") {
   const file = new File([contenu], nom, { type: "text/csv" });
   fireEvent.change(input, { target: { files: [file] } });
   fireEvent.click(await screen.findByText("Vérifier et continuer"));
+  // Le fichier contient des lignes en erreur : l'import attend la confirmation (dernier lot).
+  const confirmation = screen.queryByRole("checkbox", { name: /Importer sans les/ });
+  if (confirmation) fireEvent.click(confirmation);
   fireEvent.click(await screen.findByRole("button", { name: /^Importer/ }));
   await waitFor(() => expect(importBankStatement).toHaveBeenCalledTimes(1));
   return importBankStatement.mock.calls[0][2] as Array<{

@@ -22,7 +22,7 @@ vi.mock("@/lib/plan-limits", () => ({
   getUserSeatLimit,
 }));
 vi.mock("@/lib/email", () => ({
-  sendNewUserInviteEmail: vi.fn().mockResolvedValue({ success: true }),
+  sendNewUserInviteEmail: vi.fn().mockResolvedValue({ success: true, emailId: "email-test" }),
 }));
 vi.mock("@/lib/non-blocking-log", () => ({ reportError: vi.fn() }));
 vi.mock("@/lib/env", () => ({
@@ -697,6 +697,9 @@ describe("resendInvitation", () => {
 
 // ── createUser ────────────────────────────────────────────────────
 
+/** Société et rôle de rattachement, désormais fournis à la création (17/12/2026). */
+const RATTACHEMENT = { societyId: SOCIETY_ID, role: "GESTIONNAIRE" as const };
+
 describe("createUser", () => {
   const base = { name: "Alice", email: "alice@example.com", societyId: SOCIETY_ID, role: "GESTIONNAIRE" as const };
 
@@ -704,8 +707,9 @@ describe("createUser", () => {
     vi.clearAllMocks();
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
     checkSubscriptionActive.mockResolvedValue({ active: true });
+    checkUserLimit.mockResolvedValue({ allowed: true });
     getUserSeatLimit.mockResolvedValue({ limited: false });
-    vi.mocked(sendNewUserInviteEmail).mockResolvedValue({ success: true } as never);
+    vi.mocked(sendNewUserInviteEmail).mockResolvedValue({ success: true, emailId: "email-test" } as never);
     mockBcryptHash.mockResolvedValue("hashed-pwd");
     mockRandomBytes.mockReturnValue({ toString: () => "random-token" });
     prismaMock.society.findUnique.mockResolvedValue({ name: "SCI Soleil" } as never);
@@ -730,6 +734,59 @@ describe("createUser", () => {
     expect((await createUser({ ...base, societyId: "" })).success).toBe(false);
   });
 
+  it("retourne une erreur de validation sans société de rattachement", async () => {
+    const r = await createUser({ name: "Alice", email: "alice@example.com" } as never);
+    expect(r.success).toBe(false);
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+  });
+
+  it("un administrateur de société ne crée pas de super-administrateur", async () => {
+    prismaMock.userSociety.findFirst.mockResolvedValue(null as never);
+    const r = await createUser({ name: "Alice", email: "alice@example.com", societyId: SOCIETY_ID, role: "SUPER_ADMIN" });
+    expect(r.success).toBe(false);
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+  });
+
+  it("renvoie l'invitation (nouveau lien) si l'email existe mais sans lastLoginAt", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, lastLoginAt: null } as never);
+    prismaMock.user.update.mockResolvedValue({ id: USER_ID } as never);
+
+    const r = await createUser({ name: "Alice", firstName: "Marie", email: "alice@example.com", ...RATTACHEMENT });
+
+    expect(r).toEqual({ success: true, data: { id: USER_ID } });
+    expect(prismaMock.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: USER_ID }, data: expect.objectContaining({ resetToken: "random-token" }) })
+    );
+    expect(vi.mocked(sendNewUserInviteEmail)).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "alice@example.com", name: "Alice Marie", resetUrl: "https://app.test/reset-password?token=random-token" })
+    );
+  });
+
+  it("retourne l'utilisateur existant si l'email est déjà actif", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, lastLoginAt: new Date() } as never);
+
+    const r = await createUser({ name: "Alice", email: "alice@example.com", ...RATTACHEMENT });
+
+    expect(r).toEqual({ success: true, data: { id: USER_ID, alreadyActive: true } });
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(vi.mocked(sendNewUserInviteEmail)).not.toHaveBeenCalled();
+  });
+
+  it("compte déjà actif non membre : sans courriel, rattachement laissé à assignUserToSociety (cloisonnement)", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, lastLoginAt: new Date() } as never);
+    prismaMock.userSociety.findUnique.mockImplementation((async (args: { where: { userId_societyId: { userId: string } } }) =>
+      args.where.userId_societyId.userId === USER_ID ? null : { role: "ADMIN_SOCIETE", societyId: SOCIETY_ID, userId: "user-1" }) as never);
+
+    const r = await createUser(base);
+
+    expect(r).toEqual({ success: true, data: { id: USER_ID, alreadyActive: true } });
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+    expect(sendNewUserInviteEmail).not.toHaveBeenCalled();
+  });
+
   it("crée un nouvel utilisateur, le rattache et envoie l'invitation", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null as never);
     prismaMock.user.create.mockResolvedValue({ id: USER_ID } as never);
@@ -752,17 +809,28 @@ describe("createUser", () => {
     );
   });
 
-  it("compte déjà actif : rattaché sans courriel", async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, lastLoginAt: new Date() } as never);
-    prismaMock.userSociety.findUnique.mockImplementation((async (args: { where: { userId_societyId: { userId: string } } }) =>
-      args.where.userId_societyId.userId === USER_ID ? null : { role: "ADMIN_SOCIETE", societyId: SOCIETY_ID, userId: "user-1" }) as never);
+  it("crée un nouvel utilisateur, le rattache à la société et envoie l'invitation", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null as never);
+    prismaMock.user.create.mockResolvedValue({ id: USER_ID } as never);
 
-    const r = await createUser(base);
+    const r = await createUser({ name: "Alice", email: "Alice@Example.com", ...RATTACHEMENT });
 
-    expect(r).toEqual({ success: true, data: { id: USER_ID, alreadyActive: true } });
-    expect(prismaMock.user.create).not.toHaveBeenCalled();
-    expect(prismaMock.user.update).not.toHaveBeenCalled();
-    expect(sendNewUserInviteEmail).not.toHaveBeenCalled();
+    expect(r).toEqual({ success: true, data: { id: USER_ID } });
+    expect(prismaMock.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ email: "alice@example.com", name: "Alice", passwordHash: "hashed-pwd" }),
+      })
+    );
+    expect(prismaMock.userSociety.upsert).toHaveBeenCalledWith({
+      where: { userId_societyId: { userId: USER_ID, societyId: SOCIETY_ID } },
+      update: {},
+      create: { userId: USER_ID, societyId: SOCIETY_ID, role: "GESTIONNAIRE" },
+    });
+    expect(checkUserLimit).toHaveBeenCalledWith(SOCIETY_ID);
+    expect(prismaMock.userSociety.updateMany).toHaveBeenCalledWith({
+      where: { userId: USER_ID, societyId: SOCIETY_ID },
+      data: expect.objectContaining({ invitationSentAt: expect.any(Date), invitationError: null }),
+    });
   });
 
   it("plafond d'utilisateurs atteint : rien n'est créé", async () => {
@@ -774,15 +842,21 @@ describe("createUser", () => {
     expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
-  it("exception de la messagerie : erreur, invitation à renvoyer", async () => {
+  // Même cas des deux branches fusionnées (A233 et dernier lot) : la trace d'échec porte sur
+  // le rattachement de la société de création (`societyId` simple).
+  it("exception de la messagerie : erreur avec le motif, invitation à renvoyer", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null as never);
     prismaMock.user.create.mockResolvedValue({ id: USER_ID } as never);
     vi.mocked(sendNewUserInviteEmail).mockRejectedValueOnce(new Error("SMTP KO"));
+
     const r = await createUser(base);
+
     expect(r.success).toBe(false);
     expect(r.error).toContain("SMTP KO");
+    expect(r.error).toContain("reste à renvoyer");
+    expect(r.data).toEqual({ id: USER_ID });
     expect(prismaMock.userSociety.updateMany).toHaveBeenCalledWith({
-      where: { userId: USER_ID, societyId: { in: [SOCIETY_ID] } },
+      where: { userId: USER_ID, societyId: SOCIETY_ID },
       data: { invitationError: "SMTP KO" },
     });
   });
@@ -1042,6 +1116,58 @@ describe("getModulePermissions — permissions personnalisées (B40 arm0)", () =
     expect(r.success).toBe(true);
     expect(r.data?.isCustom).toBe(true);
     expect(r.data?.modulePermissions).toEqual(customPerms);
+  });
+});
+
+describe("resendInvitation — branches restantes", () => {
+  it("utilise firstName dans le nom si défini (B16 arm0)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.userSociety.findFirst.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    mockAdminVisibility(); // renvoi limité aux comptes visibles de l'administrateur (A233)
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: USER_ID, email: "u@example.com", name: "Alice", firstName: "Marie", lastLoginAt: null,
+    } as never);
+    prismaMock.user.update.mockResolvedValue({ id: USER_ID } as never);
+    const r = await resendInvitation(USER_ID);
+    expect(r).toEqual({ success: true });
+  });
+
+  it("tombe sur email si name=null et firstName=null (B14 arm1, B15 arm1)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.userSociety.findFirst.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    mockAdminVisibility(); // renvoi limité aux comptes visibles de l'administrateur (A233)
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: USER_ID, email: "u@example.com", name: null, firstName: null, lastLoginAt: null,
+    } as never);
+    prismaMock.user.update.mockResolvedValue({ id: USER_ID } as never);
+    const r = await resendInvitation(USER_ID);
+    expect(r).toEqual({ success: true }); // email utilisé comme name de fallback
+  });
+});
+
+describe("resendInvitation — AUTH_URL absent → localhost", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    (env as Record<string, unknown>).AUTH_URL = undefined;
+  });
+
+  afterEach(() => {
+    (env as Record<string, unknown>).AUTH_URL = "https://app.test";
+  });
+
+  it("utilise localhost:3000 si AUTH_URL absent — resendInvitation", async () => {
+    prismaMock.userSociety.findFirst.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    mockAdminVisibility(); // renvoi limité aux comptes visibles de l'administrateur (A233)
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: USER_ID, email: "u@example.com", name: "U", firstName: null, lastLoginAt: null,
+    } as never);
+    prismaMock.user.update.mockResolvedValue({ id: USER_ID } as never);
+    const r = await resendInvitation(USER_ID);
+    expect(r).toEqual({ success: true });
+    expect(vi.mocked(sendNewUserInviteEmail)).toHaveBeenCalledWith(
+      expect.objectContaining({ appUrl: "http://localhost:3000" })
+    );
   });
 });
 

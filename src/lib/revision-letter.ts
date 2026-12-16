@@ -50,8 +50,12 @@ export interface RevisionLetterData {
   regime: IndexationRegime;
   leaseStartDate: Date;
   indexType: string;
-  /** Taux annuel (bail à taux fixe) */
+  /** Taux du bail à taux fixe, appliqué à chaque échéance de révision */
   fixedRatePct: number | null;
+  /** Fréquence de révision effective du bail, en mois (null si inconnue) */
+  revisionFrequencyMonths?: number | null;
+  /** Mode du taux fixe du bail (A194) : « à chaque révision » (défaut) ou « par année écoulée ». */
+  fixedRateMode?: "PAR_REVISION" | "PAR_AN" | null;
   base: { value: number; quarter: string | null } | null;
   reference: { value: number; quarter: string | null } | null;
   previousRentHT: number;
@@ -95,10 +99,30 @@ export function quarterLabel(quarter: number | null | undefined, year: number | 
   return quarter && year ? formatIndexQuarter(quarter, year) : null;
 }
 
-/** Libellé de l'indice ("IRL", "taux fixe de 2 %"). */
-export function indexLabel(indexType: string, fixedRatePct: number | null): string {
+/**
+ * Libellé de l'indice ("IRL", "taux fixe de 2 % à chaque révision").
+ *
+ * Taux fixe : le moteur applique le taux une fois par échéance de révision
+ * (`indexation-tracking.ts`), quelle que soit la fréquence — d'où « à chaque
+ * révision », jamais « par an » d'office (faux pour une révision triennale).
+ * La fréquence effective est indiquée quand elle est connue. Mode `PAR_AN` du
+ * bail (`Lease.fixedRateMode`, A194) : « par année écoulée », taux capitalisé
+ * sur la durée entre deux révisions (`fixedRateFactor`).
+ */
+export function indexLabel(
+  indexType: string,
+  fixedRatePct: number | null,
+  revisionFrequencyMonths?: number | null,
+  fixedRateMode?: "PAR_REVISION" | "PAR_AN" | null,
+): string {
   if (indexType === "POURCENTAGE_FIXE") {
-    return fixedRatePct != null ? `Taux fixe contractuel de ${String(fixedRatePct).replace(".", ",")} % par an` : "Taux fixe contractuel";
+    if (fixedRatePct == null) return "Taux fixe contractuel";
+    const mode = fixedRateMode === "PAR_AN" ? "par année écoulée (capitalisé)" : "à chaque révision";
+    const rate = `Taux fixe contractuel de ${String(fixedRatePct).replace(".", ",")} % ${mode}`;
+    if (!revisionFrequencyMonths || revisionFrequencyMonths <= 0) return rate;
+    return revisionFrequencyMonths === 12
+      ? `${rate} (révision annuelle)`
+      : `${rate} (révision tous les ${revisionFrequencyMonths} mois)`;
   }
   const names: Record<string, string> = {
     IRL: "Indice de référence des loyers (IRL)",
@@ -203,7 +227,7 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
       ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous vous informons de la révision annuelle du loyer du logement situé ${data.propertyLabel}.`
       : `Conformément à la clause d'indexation de votre bail, nous vous informons de la révision du loyer du local situé ${data.propertyLabel}.`;
 
-  const rows: RevisionLetterContent["rows"] = [{ label: "Mode d'indexation", value: indexLabel(data.indexType, data.fixedRatePct) }];
+  const rows: RevisionLetterContent["rows"] = [{ label: "Mode d'indexation", value: indexLabel(data.indexType, data.fixedRatePct, data.revisionFrequencyMonths, data.fixedRateMode) }];
   if (!isFixed) {
     if (data.base) {
       rows.push({

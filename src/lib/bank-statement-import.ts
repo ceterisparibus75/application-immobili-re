@@ -255,12 +255,16 @@ function centsToEuros(cents: number): number {
   return cents / 100;
 }
 
-function amountFromCell(raw: StatementCellValue, column: string): { cents: number | null; error?: string; empty: boolean } {
-  if (raw instanceof Date) return { cents: null, error: `montant de la colonne « ${column} » illisible (date)`, empty: false };
+/**
+ * `what` : nom de la valeur dans le message (« montant », « débit », « crédit ») —
+ * « Ligne 3 : montant « 12a » illisible. », « Ligne 2 : débit « 45,1O » illisible. ».
+ */
+function amountFromCell(raw: StatementCellValue, what: string): { cents: number | null; error?: string; empty: boolean } {
+  if (raw instanceof Date) return { cents: null, error: `${what} illisible (cellule au format date)`, empty: false };
   const parsed = parseStatementAmount(raw);
   if (parsed.status === "empty") return { cents: null, empty: true };
   if (parsed.status === "invalid") {
-    return { cents: null, error: `montant « ${String(raw).trim()} » illisible (colonne « ${column} »)`, empty: false };
+    return { cents: null, error: `${what} « ${String(raw).trim()} » illisible`, empty: false };
   }
   return { cents: parsed.cents, empty: false };
 }
@@ -297,22 +301,24 @@ export function buildStatementRows(file: StatementSourceFile, mapping: Statement
     let amount: number | null = null;
     let amountError: string | undefined;
     if (mapping.amountMode === "single") {
-      const a = amountFromCell(value(mapping.amount), mapping.amount);
+      const a = amountFromCell(value(mapping.amount), "montant");
       amount = a.cents === null ? null : centsToEuros(a.cents);
       amountError = a.error;
     } else {
-      const d = amountFromCell(value(mapping.debit), mapping.debit);
-      const c = amountFromCell(value(mapping.credit), mapping.credit);
+      const d = amountFromCell(value(mapping.debit), "débit");
+      const c = amountFromCell(value(mapping.credit), "crédit");
       if (d.error || c.error) {
-        amountError = d.error ?? c.error;
+        amountError = [d.error, c.error].filter(Boolean).join(" ; ");
       } else if (d.cents && c.cents) {
-        amountError = "débit et crédit renseignés sur la même ligne (sens de l'opération ambigu)";
+        amountError = "débit et crédit renseignés tous les deux, montant ambigu";
       } else if (d.cents) {
         amount = centsToEuros(-Math.abs(d.cents));
       } else if (c.cents) {
         amount = centsToEuros(Math.abs(c.cents));
       } else if (!d.empty || !c.empty) {
         amount = 0; // « 0,00 » renseigné : rejeté comme montant nul.
+      } else if (text(mapping.date) || text(mapping.label)) {
+        amountError = "montant absent (ni débit ni crédit)"; // ligne entièrement vide : ignorée
       }
     }
 
