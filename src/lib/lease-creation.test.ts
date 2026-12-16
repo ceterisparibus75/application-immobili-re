@@ -293,6 +293,7 @@ describe("cohérence — un seul service de création de bail", () => {
   const paths: Record<string, string> = {
     "bail rapide": "actions/lease-mutations.ts",
     "bail complet et import PDF": "actions/import-pdf.ts",
+    démonstration: "lib/onboarding-demo.ts",
   };
 
   for (const [label, file] of Object.entries(paths)) {
@@ -303,7 +304,8 @@ describe("cohérence — un seul service de création de bail", () => {
     });
   }
 
-  it("le bail complet appelle createFullLease, l'import appelle importFromPdf", () => {
+  it("le bail complet appelle createFullLease, l'import appelle importFromPdf, la démonstration createDemoData", () => {
+    expect(readFileSync(join(ROOT, "app/api/onboarding/demo/route.ts"), "utf8")).toContain("createDemoData(");
     expect(readFileSync(join(ROOT, "app/(app)/baux/nouveau/complet/page.tsx"), "utf8")).toContain("createFullLease(");
     expect(readFileSync(join(ROOT, "app/(app)/import/page.tsx"), "utf8")).toContain("importFromPdf(");
   });
@@ -311,8 +313,6 @@ describe("cohérence — un seul service de création de bail", () => {
   it("aucun autre fichier ne crée de bail, de LeaseLot ni d'historique initial directement", () => {
     const offenders = sourceFiles(ROOT)
       .filter((path) => !path.endsWith(join("lib", "lease-creation.ts")))
-      // Démonstration : reprise dans le commit suivant (A214, A215).
-      .filter((path) => !path.endsWith(join("onboarding", "demo", "route.ts")))
       .filter((path) => /\b(?:prisma|tx)\.lease\.create\(/.test(readFileSync(path, "utf8")))
       .map((path) => relative(ROOT, path));
     expect(offenders).toEqual([]);
