@@ -1263,6 +1263,10 @@ model Lease {
   // sur le calendrier civil (1er janvier — 31 décembre).
   billingAnchorMonth Int? // 1-12
   billingAnchorDay   Int? // 1-31
+  // Signalements « à générer à la main » de la tâche generate-drafts déjà envoyés
+  // (relecture R13, décision du 16/12/2026) : au plus un courriel par bail tant
+  // que la clé (périodes signalées) ne change pas ; NULL = rien à signaler.
+  rentCallNoticeKey  String?
 
   // Clauses particulières
   rentFreeMonths     Float?  @default(0) // Franchise de loyer (mois, peut être décimal)
@@ -2324,8 +2328,8 @@ model Invoice {
   // Brouillon créé par la tâche generate-drafts dont le courriel « Brouillons prêts »
   // n'a pas encore été accepté (audit A520) : repris à chaque passage, remis à NULL
   // après envoi réussi, validation ou annulation du brouillon, ou abandon après 7 jours.
-  // Index partiel hors schéma Prisma : "Invoice_draftNotificationPendingAt_idx"
-  // (WHERE "draftNotificationPendingAt" IS NOT NULL, migration 20261216380000).
+  // Index partiel hors schéma Prisma et hors migrations : "Invoice_draftNotificationPendingAt_idx"
+  // (WHERE "draftNotificationPendingAt" IS NOT NULL), créé par scripts/20261216_brouillons_notification_a_reprendre.sql.
   draftNotificationPendingAt DateTime?
 
   // Facturation électronique (Factur-X / ZUGFeRD)

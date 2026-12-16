@@ -42,6 +42,7 @@ import {
   sendWelcomeTrialEmail,
   sendChargeStatementEmail,
   sendNewTicketEmail,
+  sendDraftsReadyEmail,
 } from "./email";
 
 beforeEach(() => {
@@ -297,6 +298,35 @@ describe("sendReminderEmail", () => {
 });
 
 // ── sendInvoiceEmail ───────────────────────────────────────────
+
+describe("sendDraftsReadyEmail — périodes à générer à la main (relecture R13, 16/12/2026)", () => {
+  const gaps = [
+    { tenantName: "Locataire A", lotLabel: "Essai - Lot 1", from: new Date(2025, 0, 1), to: new Date(2026, 0, 31), kind: "sans-appel" as const },
+    { tenantName: "Locataire B", lotLabel: "Essai - Lot 2", from: new Date(2026, 11, 1), to: new Date(2026, 11, 31), kind: "partiel" as const },
+  ];
+
+  it("sans brouillon : alerte seule, objet et titre dédiés, aucun tableau ni texte de reprise", async () => {
+    await sendDraftsReadyEmail({ to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [], gaps, resend: true });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { subject: string; html: string };
+    expect(sent.subject).toBe("Appels de loyer à générer à la main — SCI Essai");
+    expect(sent.html).toContain("Sans appel de loyer depuis plus de 3 mois");
+    expect(sent.html).toContain("Partiellement facturées");
+    expect(sent.html).not.toContain("<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\" style=\"border:1px solid");
+    expect(sent.html).not.toContain("courriel précédent");
+    expect(sent.html).not.toContain("0 brouillon");
+  });
+
+  it("avec brouillons : les deux rubriques accompagnent le tableau", async () => {
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", gaps: [gaps[1]!],
+      drafts: [{ invoiceNumber: null, tenantName: "Locataire C", lotLabel: "Essai - Lot 3", dueDate: new Date(2027, 0, 1), totalTTC: 1200 }],
+    });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { subject: string; html: string };
+    expect(sent.subject).toBe("1 brouillon à valider — SCI Essai");
+    expect(sent.html).toContain("Partiellement facturées");
+    expect(sent.html).not.toContain("Sans appel de loyer depuis plus de 3 mois");
+  });
+});
 
 describe("sendInvoiceEmail", () => {
   it("envoie la facture avec succès", async () => {

@@ -526,7 +526,6 @@ export function findBlockingRentCallForPart<T extends RentCallGuardRow>(
   existing: readonly T[],
   cycle: { leaseId?: string | null; periodStart: Date; periodEnd: Date },
   part: Pick<RentCallPart, "periodStart" | "periodEnd">,
-  options: { anyStatus?: boolean } = {},
 ): T | null {
   const from = part.periodStart.getTime();
   const to = part.periodEnd.getTime();
@@ -534,7 +533,7 @@ export function findBlockingRentCallForPart<T extends RentCallGuardRow>(
     if (!inv.periodStart || !inv.periodEnd) return false;
     return new Date(inv.periodStart).getTime() <= to && new Date(inv.periodEnd).getTime() >= from;
   });
-  return findBlockingRentCall(overlapping, cycle, "contained", options);
+  return findBlockingRentCall(overlapping, cycle, "contained");
 }
 
 /** Sélections Prisma communes aux chargements de bail pour la facturation (titulaires, provisions datées). */

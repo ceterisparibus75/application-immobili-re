@@ -1,9 +1,12 @@
 -- Appels de loyer automatiques : courriel « Brouillons prêts » à reprendre (audit A520, 16/12/2026).
 -- Équivalent idempotent de scripts/20261216_brouillons_notification_a_reprendre.sql.
--- Colonne nullable sans défaut : ajout instantané (catalogue seulement, aucune
--- réécriture de "Invoice"). Aucune donnée modifiée : NULL = rien à reprendre.
--- Index partiel "Invoice_draftNotificationPendingAt_idx" (lignes marquées seulement),
--- non CONCURRENTLY : écritures de "Invoice" bloquées pendant sa construction.
+-- Colonnes nullables sans défaut : "Invoice"."draftNotificationPendingAt" (A520) et
+-- "Lease"."rentCallNoticeKey" (relecture R13). Ajout de catalogue seulement, sans
+-- réécriture ; à la première exécution, ADD COLUMN prend un verrou ACCESS EXCLUSIVE
+-- qui bloque aussi les LECTURES de la table pendant un court instant (lock_timeout 5s).
+-- Aucune donnée modifiée : NULL = rien à reprendre, rien de signalé.
+-- L'index partiel "Invoice_draftNotificationPendingAt_idx" reste HORS migration (règle
+-- des index partiels, non décrits par le schéma Prisma) : script SQL seulement.
 -- Migration listée dans FAILED_CANDIDATES de scripts/prisma-migrate-safe.sh.
 SET lock_timeout = '5s';
 
@@ -16,11 +19,11 @@ BEGIN
     ALTER TABLE "Invoice" ADD COLUMN "draftNotificationPendingAt" TIMESTAMP(3);
   END IF;
 
-  -- Index partiel de la reprise du courriel (revue R12) : seules les lignes
-  -- marquées y figurent. Construction non CONCURRENTLY (interdit dans un bloc
-  -- DO) : écritures de "Invoice" bloquées le temps de la construction.
-  IF to_regclass('"Invoice_draftNotificationPendingAt_idx"') IS NULL THEN
-    EXECUTE 'CREATE INDEX "Invoice_draftNotificationPendingAt_idx" ON "Invoice" ("draftNotificationPendingAt") WHERE "draftNotificationPendingAt" IS NOT NULL';
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'Lease' AND column_name = 'rentCallNoticeKey'
+  ) THEN
+    ALTER TABLE "Lease" ADD COLUMN "rentCallNoticeKey" TEXT;
   END IF;
 END $$;
 

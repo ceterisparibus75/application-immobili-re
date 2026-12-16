@@ -24,6 +24,8 @@ const key = (x: Date | null | undefined) =>
 type Row = Record<string, unknown> & { id: string };
 let invoices: Row[] = [];
 let leases: Row[] = [];
+/** Périodes « facturées ailleurs » (InvoiceGenerationExclusion). */
+let exclusions: Row[] = [];
 let seq = 0;
 
 /** Égalité d'une valeur de colonne (dates comparées à l'instant près, NULL = absent). */
@@ -70,7 +72,23 @@ let barrier: null | { count: number; release: () => void; gate: Promise<void> } 
 
 function installFakeDb() {
   prismaMock.lease.findMany.mockImplementation((async () => leases) as never);
-  prismaMock.invoiceGenerationExclusion.findMany.mockResolvedValue([] as never);
+  // Marque de signalement (Lease.rentCallNoticeKey, relecture R13) : mise à jour conditionnelle.
+  prismaMock.lease.updateMany.mockImplementation((async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+    const targets = leases.filter((l) => matches({ rentCallNoticeKey: null, ...l }, args.where));
+    targets.forEach((l) => Object.assign(l, args.data));
+    return { count: targets.length };
+  }) as never);
+  prismaMock.invoiceGenerationExclusion.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) =>
+    exclusions.filter((x) => matches(x, args?.where))) as never);
+  (prismaMock.invoiceGenerationExclusion.groupBy as unknown as Mock).mockImplementation((async (args: { where: Record<string, unknown> }) => {
+    const out = new Map<string, Date>();
+    for (const r of exclusions.filter((x) => matches(x, args.where))) {
+      const end = r.periodEnd as Date;
+      const k = r.leaseId as string;
+      if (!out.has(k) || end > out.get(k)!) out.set(k, end);
+    }
+    return [...out].map(([leaseId, periodEnd]) => ({ leaseId, _max: { periodEnd } }));
+  }) as never);
   prismaMock.invoice.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) => {
     const rows = invoices.filter((r) => matches(r, args?.where)).map((r) => {
       const owner = leases.find((l) => l.id === r.leaseId);
@@ -199,6 +217,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     process.env.CRON_SECRET = "cron-secret";
     invoices = [];
     leases = [];
+    exclusions = [];
     seq = 0;
     barrier = null;
     locks.clear();
@@ -378,8 +397,8 @@ describe("generate-drafts — audit A516 à A520", () => {
     await run(2026, 4, 20);
     // Plancher : 20/01/2026 → échéances du 01/02, 01/03, 01/04 (rétroactives) et du 01/05.
     expect(summary().map((i) => i.periodStart)).toEqual(["2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01"]);
-    const params = sendDraftsReadyEmail.mock.calls[0]![0] as { gaps: Array<{ from: Date; to: Date }> };
-    expect(params.gaps.map((g) => [key(g.from), key(g.to)])).toEqual([["2025-01-01", "2026-01-31"]]);
+    const params = sendDraftsReadyEmail.mock.calls[0]![0] as { gaps: Array<{ from: Date; to: Date; kind: string }> };
+    expect(params.gaps.map((g) => [g.kind, key(g.from), key(g.to)])).toEqual([["sans-appel", "2025-01-01", "2026-01-31"]]);
   });
 
   it("Décision du 16/12/2026 — bail avec pièces : la période qui suit la dernière pièce est créée même ancienne, sans plafond", async () => {
@@ -394,9 +413,9 @@ describe("generate-drafts — audit A516 à A520", () => {
 
   it("Décision du 16/12/2026 — une période « facturée ailleurs » n'est pas rattrapée", async () => {
     leases = [lease({ startDate: d(2026, 2, 1) })];
-    prismaMock.invoiceGenerationExclusion.findMany.mockResolvedValue([
-      { id: "ex-1", leaseId: "lease-1", periodStart: d(2026, 2, 1), periodEnd: d(2026, 2, 28), reason: "Autre logiciel" },
-    ] as never);
+    exclusions = [
+      { id: "ex-1", societyId: "society-1", leaseId: "lease-1", periodStart: d(2026, 2, 1), periodEnd: d(2026, 2, 28), reason: "Autre logiciel" },
+    ];
     await run(2026, 3, 10);
     expect(summary().map((i) => i.periodStart)).toEqual(["2026-03-01"]);
     expect((sendDraftsReadyEmail.mock.calls[0]![0] as { gaps: unknown[] }).gaps).toEqual([]);
@@ -424,6 +443,92 @@ describe("generate-drafts — audit A516 à A520", () => {
     leases = [lease({ startDate: d(2026, 2, 1), paymentFrequency: "TRIMESTRIEL", currentRentHT: 3000 })];
     await run(2026, 1, 25);
     expect(summary()).toHaveLength(1);
+  });
+
+
+  // ── Relecture R13 (16/12/2026) ─────────────────────────────────────────────
+
+  const gapsSent = (call = 0) =>
+    ((sendDraftsReadyEmail.mock.calls[call]?.[0] ?? { gaps: [] }) as { gaps: Array<{ from: Date; to: Date; kind: string }> }).gaps
+      .map((g) => [g.kind, key(g.from), key(g.to)]);
+
+  it("R13 (I1) — annuel ancré au 1er juillet, dernière pièce manuelle du 01/01 au 31/12/2026 : rien recréé, janvier-juin 2027 signalé « partiel »", async () => {
+    leases = [lease({ paymentFrequency: "ANNUEL", billingAnchorMonth: 7, billingAnchorDay: 1 })];
+    issued(d(2026, 1, 1), d(2026, 12, 31));
+    const body = await run(2026, 12, 17);
+    expect(summary()).toEqual([]);
+    expect(body.created).toBe(0);
+    // Alerte sans brouillon : même courriel, rubrique « à générer à la main ».
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect((sendDraftsReadyEmail.mock.calls[0]![0] as { drafts: unknown[] }).drafts).toEqual([]);
+    expect(gapsSent()).toEqual([["partiel", "2027-01-01", "2027-06-30"]]);
+  });
+
+  it("R13 (I1) — passage du mensuel au trimestriel, pièces d'octobre et novembre : le 4e trimestre n'est pas recréé, décembre signalé « partiel »", async () => {
+    leases = [lease({ paymentFrequency: "TRIMESTRIEL", currentRentHT: 3000 })];
+    issued(d(2026, 10, 1), d(2026, 10, 31));
+    issued(d(2026, 11, 1), d(2026, 11, 30));
+    await run(2026, 12, 16);
+    // Le 1er trimestre 2027 (exigible le 01/01) entre dans l'horizon le 17/12.
+    expect(summary()).toEqual([]);
+    expect(gapsSent()).toEqual([["partiel", "2026-12-01", "2026-12-31"]]);
+    await run(2026, 12, 17);
+    expect(summary().map((i) => i.periodStart)).toEqual(["2027-01-01"]);
+  });
+
+  it("R13 (I2) — pièce future annulée (mars 2027, erreur de mois) : janvier 2027 est créé à son tour", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    issued(d(2027, 3, 1), d(2027, 3, 31), { status: "ANNULEE" });
+    for (let day = 17; day <= 31; day++) await run(2026, 12, day);
+    expect(summary().map((i) => i.periodStart)).toEqual(["2027-01-01"]);
+  });
+
+  it("R13 (I5) — semestriel sans pièce entré en 2025, aucun brouillon ce jour : alerte envoyée une fois, pas le lendemain", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    const first = await run(2026, 11, 10);
+    expect(first.created).toBe(0);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect(gapsSent()).toEqual([["sans-appel", "2025-01-01", "2026-12-31"]]);
+    expect(leases[0]!.rentCallNoticeKey).toEqual(expect.any(String));
+    await run(2026, 11, 11);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("R13 (I5) — alerte refusée par le transport : marque remise, reprise le lendemain", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus simulé" });
+    await run(2026, 11, 10);
+    expect(leases[0]!.rentCallNoticeKey ?? null).toBeNull();
+    await run(2026, 11, 11);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(2);
+    expect(leases[0]!.rentCallNoticeKey).toEqual(expect.any(String));
+  });
+
+  it("R13 (I5) — annuel sans pièce entré en 2025 : l'année 2025 non facturée est signalée dès le premier passage", async () => {
+    leases = [lease({ paymentFrequency: "ANNUEL", startDate: d(2025, 1, 1) })];
+    await run(2026, 2, 1);
+    expect(sendDraftsReadyEmail).toHaveBeenCalled();
+    expect(gapsSent()).toEqual([["sans-appel", "2025-01-01", "2025-12-31"]]);
+  });
+
+  it("R13 (M3) — 40 périodes « facturées ailleurs » consécutives : la tâche repart après la dernière et progresse", async () => {
+    leases = [lease({ startDate: d(2020, 1, 1) })];
+    issued(d(2022, 1, 1), d(2022, 1, 31));
+    for (let n = 0; n < 40; n++) {
+      exclusions.push({ id: `ex${n}`, societyId: "society-1", leaseId: "lease-1", periodStart: new Date(2022, 1 + n, 1), periodEnd: new Date(2022, 2 + n, 0), reason: "Autre logiciel" });
+    }
+    const body = await run(2026, 12, 16);
+    // Dernière exclusion : mai 2025 → de juin 2025 à décembre 2026.
+    expect(body.created).toBe(19);
+    expect(summary()[0]!.periodStart).toBe("2025-06-01");
+  });
+
+  it("R13 (M4) — premier passage le 31/12 pour un bail sans pièce : plancher au 30/09 (mois plus court ramené au dernier jour)", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    await run(2026, 12, 31);
+    expect(summary().map((i) => i.periodStart)).toEqual(["2026-10-01", "2026-11-01", "2026-12-01", "2027-01-01"]);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
   });
 
   it("Garde du filtre simulé : `not` sous ses différentes formes", () => {

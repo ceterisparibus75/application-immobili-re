@@ -1274,8 +1274,12 @@ interface DraftsReadyEmailParams {
     /** Brouillon rétroactif : échéance déjà passée à sa création (décision du 16/12/2026). */
     retroactive?: boolean;
   }>;
-  /** Périodes sans appel que la tâche n'a pas générées (au-delà de 3 mois) : à générer à la main. */
-  gaps?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date }>;
+  /**
+   * Périodes à générer à la main (décision du 16/12/2026) : « sans-appel » = période
+   * sans appel de plus de 3 mois d'un bail sans pièce ; « partiel » = période dont
+   * une partie seulement est couverte par une pièce existante.
+   */
+  gaps?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date; kind?: "sans-appel" | "partiel" }>;
   /** Reprise d'un courriel précédemment refusé : pas de « vient de générer ». */
   resend?: boolean;
 }
@@ -1299,14 +1303,47 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
   const url = `${SITE_URL}/facturation?tab=brouillons`;
   const retroactiveCount = params.drafts.filter((d) => d.retroactive).length;
   const gaps = params.gaps ?? [];
+  const gapLine = (g: (typeof gaps)[number]) =>
+    `${esc(g.tenantName)} (${esc(g.lotLabel)}) du ${g.from.toLocaleDateString("fr-FR")} au ${g.to.toLocaleDateString("fr-FR")}`;
+  const gapsSansAppel = gaps.filter((g) => g.kind !== "partiel");
+  const gapsPartiels = gaps.filter((g) => g.kind === "partiel");
   const gapsBlock = gaps.length > 0
     ? infoBox(
-        `Périodes sans appel de loyer non générées automatiquement (plus de 3 mois) : ${gaps
-          .map((g) => `${esc(g.tenantName)} (${esc(g.lotLabel)}) du ${g.from.toLocaleDateString("fr-FR")} au ${g.to.toLocaleDateString("fr-FR")}`)
-          .join(" ; ")}. Si elles doivent être facturées, utilisez « Générer les appels » ; sinon, marquez-les « facturée ailleurs ».`,
+        `<strong>Périodes à générer à la main.</strong>${
+          gapsSansAppel.length > 0
+            ? ` Sans appel de loyer depuis plus de 3 mois : ${gapsSansAppel.map(gapLine).join(" ; ")}.`
+            : ""
+        }${
+          gapsPartiels.length > 0
+            ? ` Partiellement facturées (une pièce existante ne couvre qu'une partie de la période) : ${gapsPartiels.map(gapLine).join(" ; ")}.`
+            : ""
+        } Si elles doivent être facturées, utilisez « Générer les appels » ; sinon, marquez-les « facturée ailleurs ».`,
         "warning",
       )
     : "";
+
+  // Alerte seule (aucun brouillon) : un bail a des périodes à générer à la main.
+  if (count === 0) {
+    const alertContent = `
+    ${heading("Appels de loyer à générer à la main")}
+    ${para(greeting)}
+    ${para(`Des périodes de loyer de la société <strong>${esc(params.societyName)}</strong> n'ont pas été générées automatiquement et doivent être vérifiées.`)}
+    ${gapsBlock}
+    ${ctaButton("Ouvrir la facturation", `${SITE_URL}/facturation`)}
+    ${infoBox("Ce signalement n'est envoyé qu'une fois par bail tant que la situation ne change pas.", "info")}
+    ${signature(params.societyName)}
+  `;
+    return sendMail(
+      params.to,
+      `Appels de loyer à générer à la main — ${params.societyName}`,
+      baseTemplate("Appels de loyer à générer à la main", alertContent, { societyName: params.societyName }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      params.societyId ?? null
+    );
+  }
 
   const content = `
     ${heading(`${count} brouillon${count > 1 ? "s" : ""} de facture prêt${count > 1 ? "s" : ""} à valider`)}

@@ -51,13 +51,28 @@ async function runCron() {
   return response.json();
 }
 
+
+/**
+ * Pièces déjà émises vues par la garde de chevauchement (relecture R13) : la tâche
+ * relit, sous verrou, les appels qui chevauchent chaque période candidate.
+ */
+function existingPieces(pieces: Array<{ periodStart: Date; periodEnd: Date }>): (args: { where?: Record<string, unknown> }) => Promise<unknown[]> {
+  return (async (args: { where?: Record<string, unknown> }) => {
+    const where = (args?.where ?? {}) as { periodStart?: { lte?: Date }; periodEnd?: { gte?: Date } };
+    const lte = where.periodStart?.lte;
+    const gte = where.periodEnd?.gte;
+    if (!lte || !gte) return [];
+    return pieces.filter((p) => p.periodStart <= lte && p.periodEnd >= gte);
+  });
+}
+
 describe("generate-drafts — état du bail à la période facturée", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     // 22/12/2026 : le brouillon de janvier 2027 entre dans l'horizon de 15 jours.
     vi.setSystemTime(new Date(2026, 11, 22, 12));
     process.env.CRON_SECRET = "cron-secret";
-    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockImplementation(existingPieces([{ periodStart: d(2026, 12, 1), periodEnd: d(2026, 12, 31) }]) as never);
     // Bail facturé jusqu'en décembre 2026 (décision du 16/12/2026 : départ après la dernière pièce).
     (prismaMock.invoice.groupBy as unknown as Mock).mockResolvedValue([{ leaseId: "lease-1", _max: { periodEnd: d(2026, 12, 31) } }] as never);
     prismaMock.invoiceGenerationExclusion.findMany.mockResolvedValue([] as never);

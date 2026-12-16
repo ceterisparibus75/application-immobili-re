@@ -18,6 +18,21 @@ vi.mock("@/lib/email", () => ({
 
 import { GET } from "./route";
 
+
+/**
+ * Pièces déjà émises vues par la garde de chevauchement (relecture R13) : la tâche
+ * relit, sous verrou, les appels qui chevauchent chaque période candidate.
+ */
+function existingPieces(pieces: Array<{ periodStart: Date; periodEnd: Date }>): (args: { where?: Record<string, unknown> }) => Promise<unknown[]> {
+  return (async (args: { where?: Record<string, unknown> }) => {
+    const where = (args?.where ?? {}) as { periodStart?: { lte?: Date }; periodEnd?: { gte?: Date } };
+    const lte = where.periodStart?.lte;
+    const gte = where.periodEnd?.gte;
+    if (!lte || !gte) return [];
+    return pieces.filter((p) => p.periodStart <= lte && p.periodEnd >= gte);
+  });
+}
+
 describe("GET /api/cron/generate-drafts", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -26,7 +41,7 @@ describe("GET /api/cron/generate-drafts", () => {
     process.env.CRON_SECRET = "cron-secret";
     getNextInvoiceNumber.mockResolvedValue("AJHOLD-2026-0007");
     prismaMock.invoice.findFirst.mockResolvedValue(null);
-    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockImplementation(existingPieces([{ periodStart: new Date(2026, 3, 1), periodEnd: new Date(2026, 3, 30) }]) as never);
     // Bail facturé jusqu'en avril (décision du 16/12/2026 : la tâche part de la dernière pièce).
     (prismaMock.invoice.groupBy as unknown as Mock).mockResolvedValue([{ leaseId: "lease-1", _max: { periodEnd: new Date(2026, 3, 30) } }] as never);
     prismaMock.rentRevision.findFirst.mockResolvedValue(null);
@@ -190,7 +205,7 @@ describe("GET /api/cron/generate-drafts", () => {
             tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
             lease: { startDate: new Date(2024, 0, 1), entryDate: null, lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } } },
           }]
-        : []) as never);
+        : existingPieces([{ periodStart: new Date(2026, 3, 1), periodEnd: new Date(2026, 3, 30) }])(args)) as never);
 
     const response = await GET(
       new Request("http://localhost/api/cron/generate-drafts", {
