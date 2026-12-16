@@ -17,6 +17,15 @@ import {
 } from "@/lib/action-society";
 import { env } from "@/lib/env";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { DATAROOM_ACTIVE_DOCUMENT_WHERE } from "@/lib/dataroom-documents";
+import { getDataroomAccessStats } from "@/lib/dataroom-stats";
+import { getDataroomTemplate, type DataroomChecklistItem } from "@/lib/dataroom-templates";
+import {
+  DATAROOM_REPORT_FREQUENCIES,
+  MAX_DATAROOM_REPORT_RECIPIENTS,
+  parseReportRecipients,
+  type DataroomReportFrequency,
+} from "@/lib/dataroom-reports";
 
 // ─── Requêtes ─────────────────────────────────────────────────────────────────
 
@@ -28,7 +37,7 @@ export async function getDatarooms(societyId: string) {
     where: { societyId },
     include: {
       creator: { select: { name: true, email: true } },
-      _count: { select: { documents: true, accesses: true } },
+      _count: { select: { documents: { where: DATAROOM_ACTIVE_DOCUMENT_WHERE }, accesses: true } },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -38,10 +47,12 @@ export async function getDataroom(societyId: string, dataroomId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return null;
 
-  return prisma.dataroom.findFirst({
+  const dataroom = await prisma.dataroom.findFirst({
     where: { id: dataroomId, societyId },
     include: {
+      // A270 : même règle que la consultation externe (documents supprimés de la GED exclus).
       documents: {
+        where: DATAROOM_ACTIVE_DOCUMENT_WHERE,
         orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
         include: {
           document: {
@@ -61,13 +72,61 @@ export async function getDataroom(societyId: string, dataroomId: string) {
         },
       },
       creator: { select: { name: true, email: true } },
+      // Liste affichée limitée aux 50 derniers accès ; les statistiques portent sur tout.
       accesses: {
         orderBy: { createdAt: "desc" },
         take: 50,
       },
-      _count: { select: { documents: true, accesses: true } },
+      _count: { select: { documents: { where: DATAROOM_ACTIVE_DOCUMENT_WHERE }, accesses: true } },
     },
   });
+  if (!dataroom) return null;
+
+  // A268 : agrégats sur toute la période (count / groupBy), pas sur les 50 accès chargés.
+  const stats = await getDataroomAccessStats(prisma, dataroom.id, new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+  return {
+    ...dataroom,
+    accessStats: {
+      totalAccesses: stats.totalAccesses,
+      uniqueVisitors: stats.uniqueVisitors,
+      accessesLast7Days: stats.accessesSince,
+    },
+  };
+}
+
+/**
+ * Sélecteur « Ajouter un document » (A273) : recherche paginée chargée à l'ouverture du
+ * dialogue. Société de la dataroom seulement, sans documents supprimés ni sous-versions ni
+ * pièces déjà présentes ; seuls l'identifiant, le nom et la catégorie sont lus.
+ */
+export async function searchDocumentsForDataroom(
+  societyId: string,
+  dataroomId: string,
+  input: { query?: string; page?: number },
+): Promise<{ items: Array<{ id: string; fileName: string; category: string | null }>; hasMore: boolean }> {
+  const empty = { items: [], hasMore: false };
+  const context = await getOptionalSocietyActionContext(societyId);
+  if (!context) return empty;
+  const room = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId }, select: { id: true } });
+  if (!room) return empty;
+
+  const pageSize = 20;
+  const query = (input.query ?? "").trim().slice(0, 100);
+  const page = Number.isInteger(input.page) && (input.page ?? 0) > 0 ? Math.min(input.page!, 500) : 0;
+  const rows = await prisma.document.findMany({
+    where: {
+      societyId,
+      deletedAt: null,
+      versionOf: null,
+      dataroomDocuments: { none: { dataroomId } },
+      ...(query ? { fileName: { contains: query, mode: "insensitive" as const } } : {}),
+    },
+    select: { id: true, fileName: true, category: true },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: page * pageSize,
+    take: pageSize + 1,
+  });
+  return { items: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
 }
 
 // ─── Mutations ────────────────────────────────────────────────────────────────
@@ -195,6 +254,15 @@ export async function updateDataroom(
     if (parsed.data.qna !== undefined) {
       return { success: false, error: "Utilisez les actions dédiées aux questions et réponses." };
     }
+    // A269 : la checklist se met à jour élément par élément (setDataroomChecklistItem).
+    if (parsed.data.checklist !== undefined) {
+      return { success: false, error: "Utilisez l’action dédiée à la checklist." };
+    }
+    // A267 : les réglages de rapport passent par updateDataroomReportSettings (fusion JSON
+    // qui préserve la date du dernier envoi).
+    if (parsed.data.reportSettings !== undefined) {
+      return { success: false, error: "Utilisez l’action dédiée aux rapports programmés." };
+    }
     const expiry = parsed.data.expiresAt === undefined ? dr.expiresAt
       : parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
     if (parsed.data.status === "ACTIF" && expiry && expiry <= new Date()) {
@@ -230,10 +298,8 @@ export async function updateDataroom(
         ...(parsed.data.watermarkEnabled !== undefined && { watermarkEnabled: parsed.data.watermarkEnabled }),
         ...(parsed.data.ndaRequired !== undefined && { ndaRequired: parsed.data.ndaRequired }),
         ...(parsed.data.groups !== undefined && { groups: parsed.data.groups as Prisma.InputJsonValue }),
-        ...(parsed.data.checklist !== undefined && { checklist: parsed.data.checklist as Prisma.InputJsonValue }),
         ...(parsed.data.qnaEnabled !== undefined && { qnaEnabled: parsed.data.qnaEnabled }),
         ...(parsed.data.branding !== undefined && { branding: parsed.data.branding as Prisma.InputJsonValue }),
-        ...(parsed.data.reportSettings !== undefined && { reportSettings: parsed.data.reportSettings as Prisma.InputJsonValue }),
         ...(passwordHashUpdate !== undefined && passwordHashUpdate),
         expiresAt:
           parsed.data.expiresAt !== undefined
@@ -347,7 +413,7 @@ export async function addDocumentsToDataroom(
       });
       const byId = new Map(docs.map((d) => [d.id, d.fileName]));
       const names = inserted.sort((a, b) => a.sortOrder - b.sortOrder).map(d => byId.get(d.documentId)!);
-      const count = await tx.dataroomDocument.count({ where: { dataroomId } });
+      const count = await tx.dataroomDocument.count({ where: { dataroomId, ...DATAROOM_ACTIVE_DOCUMENT_WHERE } });
       return { room, names, count };
     });
     if (!result.room) return { success: false, error: result.error };
@@ -583,6 +649,110 @@ export async function answerDataroomQuestion(
   }
 }
 
+
+/**
+ * A269 : coche ou décoche UN élément de la checklist, sous verrou de la ligne Dataroom.
+ * La valeur est explicite (pas une bascule) : deux utilisateurs qui cochent des éléments
+ * différents, ou le même, ne s'écrasent plus. Renvoie la checklist à jour.
+ */
+export async function setDataroomChecklistItem(
+  societyId: string,
+  dataroomId: string,
+  itemId: string,
+  done: boolean,
+): Promise<ActionResult<{ checklist: DataroomChecklistItem[] }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    if (typeof itemId !== "string" || !itemId || typeof done !== "boolean") {
+      return { success: false, error: "Élément invalide" };
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const dr = await lockRoom(tx, societyId, dataroomId);
+      if (!dr) return { error: "Dataroom introuvable" };
+      const current: DataroomChecklistItem[] = Array.isArray(dr.checklist)
+        ? dr.checklist as DataroomChecklistItem[]
+        : getDataroomTemplate(dr.templateKey).checklist;
+      if (!current.some((item) => item.id === itemId)) {
+        return { error: "Élément introuvable : la checklist a été modifiée, rechargez la page." };
+      }
+      const next = current.map((item) => item.id === itemId ? { ...item, done } : item);
+      await tx.dataroom.update({
+        where: { id: dataroomId },
+        data: { checklist: next as Prisma.InputJsonValue },
+      });
+      return { checklist: next };
+    });
+    if (!result.checklist) return { success: false, error: result.error };
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "Dataroom",
+      entityId: dataroomId,
+      details: { checklistItem: itemId, done },
+    });
+    revalidatePath(`/dataroom/${dataroomId}`);
+    return { success: true, data: { checklist: result.checklist } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError || error instanceof ForbiddenError)
+      return { success: false, error: error.message };
+    console.error("[setDataroomChecklistItem]", error);
+    return { success: false, error: "Erreur lors de la mise à jour de la checklist" };
+  }
+}
+
+/**
+ * A267 : réglages des rapports de consultation programmés. Fusion JSON atomique (`||`) :
+ * `lastSentAt` / `lastSentPeriod`, posés par la tâche d'envoi, sont conservés.
+ */
+export async function updateDataroomReportSettings(
+  societyId: string,
+  dataroomId: string,
+  input: { enabled: boolean; frequency: DataroomReportFrequency; recipients: string },
+): Promise<ActionResult> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    if (typeof input?.enabled !== "boolean" || !DATAROOM_REPORT_FREQUENCIES.includes(input.frequency)) {
+      return { success: false, error: "Réglages invalides" };
+    }
+    const { emails, invalid } = parseReportRecipients(typeof input.recipients === "string" ? input.recipients : "");
+    if (invalid.length) return { success: false, error: `Adresse invalide : ${invalid.slice(0, 3).join(", ")}` };
+    if (emails.length > MAX_DATAROOM_REPORT_RECIPIENTS) {
+      return { success: false, error: `${MAX_DATAROOM_REPORT_RECIPIENTS} destinataires au plus` };
+    }
+    if (input.enabled && emails.length === 0) {
+      return { success: false, error: "Indiquez au moins un destinataire pour activer l’envoi." };
+    }
+
+    const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId }, select: { id: true } });
+    if (!dr) return { success: false, error: "Dataroom introuvable" };
+
+    const recipients = emails.join(", ");
+    await prisma.$executeRaw`UPDATE "Dataroom"
+      SET "reportSettings" = COALESCE("reportSettings", '{}'::jsonb)
+        || jsonb_build_object('enabled', ${input.enabled}::boolean, 'frequency', ${input.frequency}::text, 'recipients', ${recipients}::text),
+        "updatedAt" = NOW()
+      WHERE id = ${dataroomId} AND "societyId" = ${societyId}`;
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "Dataroom",
+      entityId: dataroomId,
+      details: { reportSettings: { enabled: input.enabled, frequency: input.frequency, recipients: emails.length } },
+    });
+    revalidatePath(`/dataroom/${dataroomId}`);
+    return { success: true };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError || error instanceof ForbiddenError)
+      return { success: false, error: error.message };
+    console.error("[updateDataroomReportSettings]", error);
+    return { success: false, error: "Erreur lors de l’enregistrement des rapports" };
+  }
+}
 
 // --- Fonctions complementaires ---
 

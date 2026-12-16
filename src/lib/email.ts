@@ -1095,6 +1095,67 @@ export async function sendDataroomAccessEmail(params: DataroomAccessEmailParams)
 }
 
 // ============================================================
+// DATAROOM — RAPPORT DE CONSULTATION PROGRAMMÉ (A267)
+// ============================================================
+
+export interface DataroomReportEmailParams {
+  to: string;
+  societyId: string;
+  societyName: string;
+  dataroomName: string;
+  frequencyLabel: string;
+  /** Ex. « 7 derniers jours ». */
+  periodLabel: string;
+  stats: {
+    totalAccesses: number;
+    uniqueVisitors: number;
+    accessesSince: number;
+    visitorsSince: number;
+  };
+  documentCount: number;
+  openQuestions: number;
+  lastAccessedAt: string | null;
+  recentAccesses: Array<{ date: string; visitor: string }>;
+  dataroomUrl: string;
+}
+
+export async function sendDataroomReportEmail(params: DataroomReportEmailParams): Promise<EmailResult> {
+  const recent = params.recentAccesses.length > 0
+    ? infoTable(params.recentAccesses.map((a) => ({ label: a.date, value: a.visitor })))
+    : para("Aucune consultation sur la période.");
+  const content = `
+    ${heading(`Rapport de consultation — ${params.frequencyLabel}`)}
+    ${para("Bonjour,")}
+    ${para(`Voici la consultation de la dataroom <strong>${esc(params.dataroomName)}</strong> (${esc(params.societyName)}) sur les ${esc(params.periodLabel)}.`)}
+    ${infoTable([
+      { label: "Consultations sur la période", value: String(params.stats.accessesSince), bold: true },
+      { label: "Visiteurs identifiés sur la période", value: String(params.stats.visitorsSince) },
+      { label: "Consultations depuis l'ouverture", value: String(params.stats.totalAccesses) },
+      { label: "Visiteurs identifiés depuis l'ouverture", value: String(params.stats.uniqueVisitors) },
+      { label: "Dernière consultation", value: params.lastAccessedAt ?? "Aucune" },
+      { label: "Documents partagés", value: String(params.documentCount) },
+      { label: "Questions ouvertes", value: String(params.openQuestions) },
+    ])}
+    ${para("Dernières consultations de la période :")}
+    ${recent}
+    ${infoBox("Rapport envoyé automatiquement. Vous pouvez modifier ou désactiver cet envoi depuis la fiche de la dataroom, bloc <strong>Rapports programmés</strong>.", "info")}
+    ${ctaButton("Voir la dataroom", params.dataroomUrl)}
+    ${signature(params.societyName)}
+  `;
+
+  return sendMail(
+    params.to,
+    `[${params.societyName}] ${params.dataroomName} — rapport de consultation`,
+    baseTemplate("Rapport de consultation", content, { societyName: params.societyName }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    params.societyId
+  );
+}
+
+// ============================================================
 // RELANCE FACTURE IMPAYÉE (CRON)
 // ============================================================
 

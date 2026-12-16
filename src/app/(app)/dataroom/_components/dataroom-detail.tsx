@@ -28,7 +28,9 @@ import {
   updateDataroom, deleteDataroom, activateDataroom, archiveDataroom,
   addDocumentToDataroom, removeDocumentFromDataroom, reorderDocument,
   updateDataroomDocumentSettings, addDataroomQuestion, answerDataroomQuestion,
+  setDataroomChecklistItem, updateDataroomReportSettings,
 } from "@/actions/dataroom";
+import { DataroomDocumentPicker } from "./dataroom-document-picker";
 
 const PURPOSE_OPTIONS = [
   { value: "VENTE", label: "Vente" },
@@ -99,6 +101,8 @@ type DataroomFull = {
     ipAddress: string | null;
   }[];
   _count: { documents: number; accesses: number };
+  /** A268 : agrégats serveur sur toute la période. */
+  accessStats: { totalAccesses: number; uniqueVisitors: number; accessesLast7Days: number };
 };
 
 type DataroomQuestion = {
@@ -124,17 +128,7 @@ type ReportSettings = {
   enabled?: boolean;
   frequency?: "DAILY" | "WEEKLY" | "MONTHLY";
   recipients?: string;
-};
-
-type AllDoc = {
-  id: string;
-  fileName: string;
-  fileUrl: string;
-  fileSize: number | null;
-  mimeType: string | null;
-  category: string | null;
-  createdAt: Date;
-  [key: string]: unknown;
+  lastSentAt?: string;
 };
 
 
@@ -166,7 +160,7 @@ function formatFileSize(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1) + " Mo";
 }
 
-export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyId: string; dataroom: DataroomFull; allDocuments: AllDoc[] }) {
+export function DataroomDetail({ societyId, dataroom }: { societyId: string; dataroom: DataroomFull }) {
   const router = useRouter();
 
   const [pending, startTransition] = useTransition();
@@ -208,10 +202,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
   const [reportEnabled, setReportEnabled] = useState(initialReportSettings.enabled === true);
   const [reportFrequency, setReportFrequency] = useState<"DAILY" | "WEEKLY" | "MONTHLY">(initialReportSettings.frequency ?? "WEEKLY");
   const [reportRecipients, setReportRecipients] = useState(initialReportSettings.recipients ?? "");
-  const [analyticsReferenceTime] = useState(() => Date.now());
-
-  const existingDocIds = new Set(dataroom.documents.map((d) => d.document.id));
-  const availableDocs = allDocuments.filter((d) => !existingDocIds.has(d.id));
+  const lastReportSentAt = initialReportSettings.lastSentAt ? new Date(initialReportSettings.lastSentAt) : null;
 
   const expired = dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date();
   const shareUrl = !expired && dataroom.status === "ACTIF" && dataroom.shareToken ? (typeof window !== "undefined" ? window.location.origin : "") + "/dataroom/share/" + dataroom.shareToken : null;
@@ -219,9 +210,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
   const template = getDataroomTemplate(dataroom.templateKey);
   const checklistScore = getChecklistScore(detailChecklist);
   const qna = readQna(dataroom.qna);
-  const uniqueVisitorKeys = new Set(dataroom.accesses.map((access) => access.viewerEmail || access.ipAddress).filter(Boolean));
-  const sevenDaysAgo = analyticsReferenceTime - 7 * 24 * 60 * 60 * 1000;
-  const accessesLast7Days = dataroom.accesses.filter((access) => new Date(access.createdAt).getTime() >= sevenDaysAgo).length;
+  const { uniqueVisitors, accessesLast7Days, totalAccesses } = dataroom.accessStats;
   const restrictedDocuments = dataroom.documents.filter((doc) => doc.accessLevel === "HIDDEN" || doc.allowDownload === false || doc.watermarkEnabled === true).length;
 
   function copyLink() {
@@ -258,12 +247,19 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
     });
   }
 
-  function handleChecklistToggle(itemId: string) {
-    const next = detailChecklist.map((item) => item.id === itemId ? { ...item, done: !item.done } : item);
-    setDetailChecklist(next);
+  // A269 : mise à jour d'un seul élément ; la réponse du serveur (checklist à jour, avec les
+  // coches des autres utilisateurs) remplace l'état local.
+  function handleChecklistToggle(itemId: string, done: boolean) {
+    const previous = detailChecklist;
+    setDetailChecklist(previous.map((item) => item.id === itemId ? { ...item, done } : item));
     startTransition(async () => {
-      const result = await updateDataroom(societyId, dataroom.id, { checklist: next });
-      if (!result.success) toast.error(result.error ?? "Erreur");
+      const result = await setDataroomChecklistItem(societyId, dataroom.id, itemId, done);
+      if (result.success && result.data) {
+        setDetailChecklist(result.data.checklist);
+      } else {
+        setDetailChecklist(previous);
+        toast.error(result.error ?? "Erreur");
+      }
     });
   }
 
@@ -410,12 +406,10 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
 
   function handleSaveReportSettings() {
     startTransition(async () => {
-      const result = await updateDataroom(societyId, dataroom.id, {
-        reportSettings: {
-          enabled: reportEnabled,
-          frequency: reportFrequency,
-          recipients: reportRecipients.trim(),
-        },
+      const result = await updateDataroomReportSettings(societyId, dataroom.id, {
+        enabled: reportEnabled,
+        frequency: reportFrequency,
+        recipients: reportRecipients.trim(),
       });
       if (result.success) toast.success("Rapports programmés mis à jour");
       else toast.error(result.error ?? "Erreur");
@@ -631,7 +625,7 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
               ) : (
                 detailChecklist.slice(0, 6).map((item) => (
                   <label key={item.id} className="flex items-start gap-2 text-sm">
-                    <Checkbox checked={item.done === true} onCheckedChange={() => handleChecklistToggle(item.id)} disabled={pending} />
+                    <Checkbox checked={item.done === true} onCheckedChange={(checked) => handleChecklistToggle(item.id, checked === true)} disabled={pending} />
                     <span className={item.done ? "text-muted-foreground line-through" : ""}>
                       {item.label}
                       <span className="ml-1 text-xs text-muted-foreground">· {item.section}</span>
@@ -702,12 +696,12 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
           </CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 text-sm">
             <div className="rounded-md border p-3">
-              <p className="text-2xl font-semibold">{uniqueVisitorKeys.size}</p>
+              <p className="text-2xl font-semibold">{uniqueVisitors}</p>
               <p className="text-xs text-muted-foreground">Visiteurs identifiés</p>
             </div>
             <div className="rounded-md border p-3">
               <p className="text-2xl font-semibold">{accessesLast7Days}</p>
-              <p className="text-xs text-muted-foreground">Accès 7 jours</p>
+              <p className="text-xs text-muted-foreground">Accès 7 jours (sur {totalAccesses} au total)</p>
             </div>
             <div className="rounded-md border p-3">
               <p className="text-2xl font-semibold">{restrictedDocuments}</p>
@@ -759,6 +753,10 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
               </SelectContent>
             </Select>
             <Input value={reportRecipients} onChange={(e) => setReportRecipients(e.target.value)} placeholder="emails séparés par des virgules" />
+            <p className="text-xs text-muted-foreground">
+              Statistiques de consultation envoyées par email chaque matin, une fois par jour, par semaine ou par mois.
+              {lastReportSentAt ? ` Dernier envoi : ${formatDate(lastReportSentAt)}.` : " Aucun envoi pour l'instant."}
+            </p>
             <Button size="sm" onClick={handleSaveReportSettings} disabled={pending}>Enregistrer les rapports</Button>
           </CardContent>
         </Card>
@@ -798,17 +796,12 @@ export function DataroomDetail({ societyId, dataroom, allDocuments }: { societyI
               </DialogHeader>
               <div>
                 <Label>Document</Label>
-                <Select value={selectedDocId} onValueChange={setSelectedDocId}>
-                  <SelectTrigger><SelectValue placeholder="Choisir un document..." /></SelectTrigger>
-                  <SelectContent>
-                    {availableDocs.map((d) => (
-                      <SelectItem key={d.id} value={d.id}>{d.fileName}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {availableDocs.length === 0 && (
-                  <p className="text-xs text-muted-foreground mt-2">Tous les documents sont déjà dans cette dataroom.</p>
-                )}
+                <DataroomDocumentPicker
+                  societyId={societyId}
+                  dataroomId={dataroom.id}
+                  selectedId={selectedDocId}
+                  onSelect={setSelectedDocId}
+                />
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setAddDocOpen(false)}>Annuler</Button>
