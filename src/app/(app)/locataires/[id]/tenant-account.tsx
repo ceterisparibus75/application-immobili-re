@@ -40,11 +40,27 @@ import {
   Loader2,
   Plus,
   Receipt,
+  Trash2,
+  TriangleAlert,
   Upload,
   Wallet,
 } from "lucide-react";
 import { useState, useTransition } from "react";
-import { createTenantBalanceAdjustment, importTenantLedgerStatement } from "@/actions/tenant-mutations";
+import {
+  cancelTenantLedgerImport,
+  createTenantBalanceAdjustment,
+  importTenantLedgerStatement,
+  previewTenantLedgerImport,
+} from "@/actions/tenant-mutations";
+import {
+  formatIsoDayFr,
+  openingBalanceLabel,
+  parseLedgerRows,
+  type LedgerRowError,
+  type ParsedLedgerLine,
+} from "@/lib/tenant-ledger-import";
+import { applyRunningBalance, countBalanceGaps } from "@/lib/tenant-statement-movements";
+import type { TenantLedgerImportAnalysis } from "@/lib/tenant-ledger-import-server";
 import { duplicateInvoiceAsDraft, validateInvoice } from "@/actions/invoice";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -87,6 +103,8 @@ interface BalanceAdjustment {
   periodEnd: string | null;
   balanceAfter: number | null;
   source: string;
+  importBatchId?: string | null;
+  createdAt?: string;
   isReconciled?: boolean;
   reconciledAt?: string | null;
   reconciledBankTransactionId?: string | null;
@@ -97,18 +115,6 @@ interface BalanceAdjustment {
     label: string;
     reference: string | null;
   } | null;
-}
-
-interface LedgerImportLine {
-  date: string;
-  label: string;
-  debit: number;
-  credit: number;
-  balanceAfter?: number;
-  reference?: string;
-  periodLabel?: string;
-  periodStart?: string;
-  periodEnd?: string;
 }
 
 interface BankOverpayment {
@@ -229,69 +235,6 @@ function matchesInvoiceSearch(invoice: AccountInvoice, search: string): boolean 
     formatCurrency(getInvoiceAmount(invoice)),
   ].join(" ").toLowerCase();
   return haystack.includes(query);
-}
-
-function normalizeHeader(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-}
-
-function findCell(row: Record<string, unknown>, aliases: string[]): string {
-  const normalizedAliases = aliases.map(normalizeHeader);
-  for (const [key, value] of Object.entries(row)) {
-    if (normalizedAliases.includes(normalizeHeader(key))) {
-      return String(value ?? "").trim();
-    }
-  }
-  return "";
-}
-
-function parseMoney(value: string): number | null {
-  const cleaned = value
-    .replace(/\u00a0/g, " ")
-    .replace(/\s/g, "")
-    .replace(/[€$]/g, "")
-    .replace(",", ".")
-    .trim();
-  if (!cleaned) return null;
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function parseDateValue(value: string): string | null {
-  const raw = value.trim();
-  if (!raw) return null;
-  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-  const french = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
-  if (french) {
-    const year = french[3].length === 2 ? `20${french[3]}` : french[3];
-    return `${year}-${french[2].padStart(2, "0")}-${french[1].padStart(2, "0")}`;
-  }
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toISOString().slice(0, 10);
-}
-
-function parsePeriod(value: string): { periodLabel?: string; periodStart?: string; periodEnd?: string } {
-  const periodLabel = value.trim() || undefined;
-  if (!periodLabel) return {};
-  const monthYear = periodLabel.match(/^(\d{1,2})[/-](\d{4})$/);
-  if (monthYear) {
-    const year = Number(monthYear[2]);
-    const month = Number(monthYear[1]);
-    const start = new Date(Date.UTC(year, month - 1, 1));
-    const end = new Date(Date.UTC(year, month, 0));
-    return {
-      periodLabel,
-      periodStart: start.toISOString().slice(0, 10),
-      periodEnd: end.toISOString().slice(0, 10),
-    };
-  }
-  return { periodLabel };
 }
 
 /**
@@ -422,18 +365,38 @@ function buildMovements(
   // Trier par date croissante
   movements.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-  // Calculer le solde courant
-  let runningBalance = 0;
-  return movements.map((m) => {
-    if (typeof m.balanceAfter === "number") {
-      runningBalance = m.balanceAfter;
-    } else if (m.type === "debit") {
-      runningBalance += m.amount;
-    } else {
-      runningBalance -= m.amount;
-    }
-    return { ...m, balance: Math.round(runningBalance * 100) / 100 };
-  });
+  // Solde courant : le cumul calculé fait foi (règle unique A201, partagée
+  // avec le décompte PDF). Le solde du fichier importé n'est qu'un contrôle.
+  return applyRunningBalance(movements);
+}
+
+/** Lots d'import de relevés (une entrée par importBatchId). */
+function groupLedgerImports(adjustments: BalanceAdjustment[]) {
+  const batches = new Map<string, { batchId: string; importedAt: string; lines: number; totalCents: number; reconciled: number; firstDate: string; lastDate: string }>();
+  for (const a of adjustments) {
+    if (a.source !== "LEDGER_IMPORT" || !a.importBatchId) continue;
+    const batch = batches.get(a.importBatchId) ?? {
+      batchId: a.importBatchId,
+      importedAt: a.createdAt ?? a.dueDate,
+      lines: 0,
+      totalCents: 0,
+      reconciled: 0,
+      firstDate: a.dueDate,
+      lastDate: a.dueDate,
+    };
+    batch.lines += 1;
+    batch.totalCents += Math.round(a.amount * 100);
+    if (a.isReconciled) batch.reconciled += 1;
+    if (a.createdAt && a.createdAt < batch.importedAt) batch.importedAt = a.createdAt;
+    if (a.dueDate < batch.firstDate) batch.firstDate = a.dueDate;
+    if (a.dueDate > batch.lastDate) batch.lastDate = a.dueDate;
+    batches.set(a.importBatchId, batch);
+  }
+  return [...batches.values()].sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+}
+
+function batchAnchor(batchId: string): string {
+  return `import-${batchId.slice(0, 24)}`;
 }
 
 export function TenantAccount({
@@ -493,8 +456,25 @@ export function TenantAccount({
   });
   const [showLedgerImportDialog, setShowLedgerImportDialog] = useState(false);
   const [ledgerFileName, setLedgerFileName] = useState("");
-  const [ledgerImportLines, setLedgerImportLines] = useState<LedgerImportLine[]>([]);
-  const [ledgerImportErrors, setLedgerImportErrors] = useState<string[]>([]);
+  const [ledgerImportLines, setLedgerImportLines] = useState<ParsedLedgerLine[]>([]);
+  const [ledgerImportErrors, setLedgerImportErrors] = useState<LedgerRowError[]>([]);
+  const [ledgerAnalysis, setLedgerAnalysis] = useState<TenantLedgerImportAnalysis | null>(null);
+  const [ledgerAnalysisError, setLedgerAnalysisError] = useState<string | null>(null);
+  const [confirmedAmbiguous, setConfirmedAmbiguous] = useState<Set<number>>(new Set());
+  const [acceptDuplicates, setAcceptDuplicates] = useState(false);
+  const [includeOpeningBalance, setIncludeOpeningBalance] = useState(true);
+  const [cancelBatchId, setCancelBatchId] = useState<string | null>(null);
+  const ledgerImports = groupLedgerImports(adjustments);
+  const balanceGapCount = countBalanceGaps(movements);
+  const ambiguousLines = ledgerImportLines.filter((line) => line.ambiguous);
+  const unconfirmedAmbiguous = ambiguousLines.filter((line) => !confirmedAmbiguous.has(line.rowNumber)).length;
+  const ledgerImportBlocked =
+    ledgerImportLines.length === 0
+    || ledgerImportErrors.length > 0
+    || unconfirmedAmbiguous > 0
+    || !ledgerAnalysis
+    || Boolean(ledgerAnalysis.existingBatch)
+    || (ledgerAnalysis.duplicates.length > 0 && !acceptDuplicates);
 
   async function handleCreateDebit() {
     if (!debitForm.label || !debitForm.amount) return;
@@ -517,10 +497,35 @@ export function TenantAccount({
     });
   }
 
-  async function handleLedgerFile(file: File) {
-    setLedgerFileName(file.name);
+  function resetLedgerImport() {
+    setLedgerFileName("");
     setLedgerImportLines([]);
     setLedgerImportErrors([]);
+    setLedgerAnalysis(null);
+    setLedgerAnalysisError(null);
+    setConfirmedAmbiguous(new Set());
+    setAcceptDuplicates(false);
+    setIncludeOpeningBalance(true);
+  }
+
+  function toServerLines(lines: ParsedLedgerLine[], confirmed: Set<number>) {
+    return lines.map((line) => ({
+      date: line.date,
+      label: line.label,
+      debit: line.debit,
+      credit: line.credit,
+      balanceAfter: line.balanceAfter,
+      reference: line.reference,
+      periodLabel: line.periodLabel,
+      periodStart: line.periodStart,
+      periodEnd: line.periodEnd,
+      confirmAmbiguous: line.ambiguous ? confirmed.has(line.rowNumber) : undefined,
+    }));
+  }
+
+  async function handleLedgerFile(file: File) {
+    resetLedgerImport();
+    setLedgerFileName(file.name);
 
     const text = await file.text();
     const Papa = await import("papaparse");
@@ -530,64 +535,55 @@ export function TenantAccount({
       transformHeader: (header) => header.trim(),
     });
 
-    const errors: string[] = parsed.errors.map((error) => `Ligne ${error.row ?? "?"} : ${error.message}`);
-    const lines: LedgerImportLine[] = [];
-
-    parsed.data.forEach((row, index) => {
-      const rowNumber = index + 2;
-      const date = parseDateValue(findCell(row, ["date", "date mouvement", "date opération", "date operation", "echeance", "échéance"]));
-      const label = findCell(row, ["libellé", "libelle", "label", "description", "opération", "operation", "intitulé", "intitule"]);
-      const debit = parseMoney(findCell(row, ["débit", "debit", "doit", "montant débit", "montant debit"])) ?? 0;
-      const credit = parseMoney(findCell(row, ["crédit", "credit", "avoir", "paiement", "montant crédit", "montant credit"])) ?? 0;
-      const balanceAfter = parseMoney(findCell(row, ["solde", "solde après", "solde apres", "balance", "balance after"])) ?? undefined;
-      const reference = findCell(row, ["référence", "reference", "ref", "pièce", "piece"]);
-      const period = parsePeriod(findCell(row, ["période", "periode", "period", "mois", "terme"]));
-      const periodStart = parseDateValue(findCell(row, ["début période", "debut periode", "period start", "date début", "date debut"])) ?? period.periodStart;
-      const periodEnd = parseDateValue(findCell(row, ["fin période", "fin periode", "period end", "date fin"])) ?? period.periodEnd;
-
-      if (!date) {
-        errors.push(`Ligne ${rowNumber} : date absente ou invalide`);
-        return;
-      }
-      if (!label) {
-        errors.push(`Ligne ${rowNumber} : libellé absent`);
-        return;
-      }
-      if (debit === 0 && credit === 0) {
-        errors.push(`Ligne ${rowNumber} : débit ou crédit requis`);
-        return;
-      }
-
-      lines.push({
-        date,
-        label,
-        debit: Math.abs(debit),
-        credit: Math.abs(credit),
-        balanceAfter,
-        reference: reference || undefined,
-        periodLabel: period.periodLabel,
-        periodStart,
-        periodEnd,
-      });
-    });
-
+    const { lines, errors } = parseLedgerRows(parsed.data);
+    const parseErrors: LedgerRowError[] = parsed.errors.map((error) => ({
+      rowNumber: typeof error.row === "number" ? error.row + 2 : 0,
+      message: `Ligne ${typeof error.row === "number" ? error.row + 2 : "?"} : ${error.message}`,
+    }));
     setLedgerImportLines(lines);
-    setLedgerImportErrors(errors.slice(0, 20));
+    setLedgerImportErrors([...parseErrors, ...errors]);
+    if (lines.length === 0) return;
+
+    // Contrôles serveur avant validation : fichier déjà importé, doublons,
+    // écarts de solde, solde d'ouverture.
+    const preview = await previewTenantLedgerImport(societyId, {
+      tenantId,
+      lines: toServerLines(lines, new Set(lines.map((line) => line.rowNumber))),
+    });
+    if (preview.success && preview.data) setLedgerAnalysis(preview.data);
+    else setLedgerAnalysisError(preview.error ?? "Analyse du relevé impossible");
   }
 
   async function handleImportLedgerStatement() {
-    if (ledgerImportLines.length === 0) return;
+    if (ledgerImportBlocked) return;
     startTransition(async () => {
       const result = await importTenantLedgerStatement(societyId, {
         tenantId,
-        lines: ledgerImportLines,
+        lines: toServerLines(ledgerImportLines, confirmedAmbiguous),
+        acceptDuplicates,
+        includeOpeningBalance,
       });
       if (result.success) {
-        toast.success(`${result.data?.imported ?? ledgerImportLines.length} ligne(s) importée(s)`);
+        const gaps = result.data?.balanceGaps ?? 0;
+        toast.success(
+          `${result.data?.imported ?? ledgerImportLines.length} ligne(s) importée(s)`
+          + (gaps > 0 ? ` — ${gaps} écart(s) entre le solde du fichier et le solde calculé` : ""),
+        );
         setShowLedgerImportDialog(false);
-        setLedgerFileName("");
-        setLedgerImportLines([]);
-        setLedgerImportErrors([]);
+        resetLedgerImport();
+        router.refresh();
+      } else {
+        toast.error(result.error ?? "Erreur");
+      }
+    });
+  }
+
+  function handleCancelLedgerImport(batchId: string) {
+    startTransition(async () => {
+      const result = await cancelTenantLedgerImport(societyId, { tenantId, batchId });
+      if (result.success) {
+        toast.success(`Import annulé : ${result.data?.deleted ?? 0} ligne(s) supprimée(s)`);
+        setCancelBatchId(null);
         router.refresh();
       } else {
         toast.error(result.error ?? "Erreur");
@@ -845,7 +841,13 @@ export function TenantAccount({
                       Décompte PDF
                     </a>
                   </Button>
-                  <Dialog open={showLedgerImportDialog} onOpenChange={setShowLedgerImportDialog}>
+                  <Dialog
+                    open={showLedgerImportDialog}
+                    onOpenChange={(open) => {
+                      setShowLedgerImportDialog(open);
+                      if (!open) resetLedgerImport();
+                    }}
+                  >
                     <DialogTrigger asChild>
                       <Button variant="outline" size="sm">
                         <Upload className="h-4 w-4" />
@@ -878,9 +880,100 @@ export function TenantAccount({
                           </div>
                         )}
                         {ledgerImportErrors.length > 0 && (
+                          <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive max-h-[140px] overflow-auto">
+                            <p className="font-semibold mb-1">
+                              {ledgerImportErrors.length} ligne(s) en erreur : corrigez le fichier avant l&apos;import (aucune ligne illisible n&apos;est lue comme zéro).
+                            </p>
+                            {ledgerImportErrors.map((error, index) => (
+                              <p key={`${error.rowNumber}-${index}`}>{error.message}</p>
+                            ))}
+                          </div>
+                        )}
+                        {ledgerAnalysisError && (
                           <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-                            {ledgerImportErrors.map((error) => (
-                              <p key={error}>{error}</p>
+                            {ledgerAnalysisError}
+                          </div>
+                        )}
+                        {ledgerAnalysis?.existingBatch && (
+                          <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+                            Ce fichier a déjà été importé pour ce locataire le {formatDate(ledgerAnalysis.existingBatch.importedAt)} ({ledgerAnalysis.existingBatch.lines} ligne(s)).{" "}
+                            <a
+                              href={`#${batchAnchor(ledgerAnalysis.existingBatch.batchId)}`}
+                              className="underline font-medium"
+                              onClick={() => setShowLedgerImportDialog(false)}
+                            >
+                              Voir le lot existant
+                            </a>
+                            {" "}— annulez-le d&apos;abord pour réimporter le fichier.
+                          </div>
+                        )}
+                        {ledgerAnalysis && ledgerAnalysis.duplicates.length > 0 && !ledgerAnalysis.existingBatch && (
+                          <div className="rounded-md border border-warning-border bg-warning-soft p-3 text-xs text-warning space-y-1">
+                            <p className="font-semibold">
+                              {ledgerAnalysis.duplicates.length} mouvement(s) en double (même date, même montant, même libellé) :
+                            </p>
+                            {ledgerAnalysis.duplicates.slice(0, 10).map((d) => (
+                              <p key={`${d.line}-${d.source}`}>
+                                Ligne {d.line} — {formatIsoDayFr(d.date)} — {d.label} — {formatCurrency(d.amountCents / 100)} €
+                                {d.source === "COMPTE" ? " (déjà dans le compte)" : " (répété dans le fichier)"}
+                              </p>
+                            ))}
+                            <label className="flex items-center gap-2 pt-1">
+                              <input
+                                type="checkbox"
+                                checked={acceptDuplicates}
+                                onChange={(e) => setAcceptDuplicates(e.target.checked)}
+                              />
+                              Importer quand même ces mouvements
+                            </label>
+                          </div>
+                        )}
+                        {ambiguousLines.length > 0 && (
+                          <div className="rounded-md border border-warning-border bg-warning-soft p-3 text-xs text-warning space-y-1">
+                            <p className="font-semibold">
+                              {ambiguousLines.length} ligne(s) portent un débit ET un crédit : montant retenu = débit − crédit. Confirmez chaque ligne.
+                            </p>
+                            {ambiguousLines.map((line) => (
+                              <label key={line.rowNumber} className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={confirmedAmbiguous.has(line.rowNumber)}
+                                  onChange={(e) => {
+                                    const next = new Set(confirmedAmbiguous);
+                                    if (e.target.checked) next.add(line.rowNumber);
+                                    else next.delete(line.rowNumber);
+                                    setConfirmedAmbiguous(next);
+                                  }}
+                                />
+                                Ligne {line.rowNumber} — {line.label} : débit {formatCurrency(line.debit)} €, crédit {formatCurrency(line.credit)} € → {formatCurrency(line.netCents / 100)} €
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                        {ledgerImportLines.some((line) => line.counterEntry) && (
+                          <p className="text-xs text-muted-foreground">
+                            Montants négatifs : un débit négatif est une contre-passation qui diminue la dette, un crédit négatif l&apos;augmente.
+                          </p>
+                        )}
+                        {ledgerAnalysis?.openingBalance && (
+                          <label className="flex items-center gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={includeOpeningBalance}
+                              onChange={(e) => setIncludeOpeningBalance(e.target.checked)}
+                            />
+                            Créer la ligne « {openingBalanceLabel(ledgerAnalysis.openingBalance.date)} » de {formatCurrency(ledgerAnalysis.openingBalance.amount)} € (solde d&apos;ouverture du fichier)
+                          </label>
+                        )}
+                        {ledgerAnalysis && ledgerAnalysis.balanceGaps.length > 0 && (
+                          <div className="rounded-md border border-warning-border bg-warning-soft p-3 text-xs text-warning space-y-1">
+                            <p className="font-semibold">
+                              {ledgerAnalysis.balanceGaps.length} écart(s) entre le solde du fichier et le solde calculé — le solde calculé fait foi :
+                            </p>
+                            {ledgerAnalysis.balanceGaps.slice(0, 5).map((gap) => (
+                              <p key={gap.line}>
+                                Ligne {gap.line} ({formatIsoDayFr(gap.date)}) : fichier {formatCurrency(gap.fileBalanceCents / 100)} €, calculé {formatCurrency(gap.computedBalanceCents / 100)} €
+                              </p>
                             ))}
                           </div>
                         )}
@@ -893,14 +986,19 @@ export function TenantAccount({
                                   <TableHead>Libellé</TableHead>
                                   <TableHead className="text-right">Débit</TableHead>
                                   <TableHead className="text-right">Crédit</TableHead>
-                                  <TableHead className="text-right">Solde</TableHead>
+                                  <TableHead className="text-right">Solde du fichier</TableHead>
                                 </TableRow>
                               </TableHeader>
                               <TableBody>
-                                {ledgerImportLines.slice(0, 8).map((line, index) => (
-                                  <TableRow key={`${line.date}-${index}`}>
-                                    <TableCell className="text-xs">{formatDate(line.date)}</TableCell>
-                                    <TableCell className="text-xs">{line.label}</TableCell>
+                                {ledgerImportLines.slice(0, 8).map((line) => (
+                                  <TableRow key={line.rowNumber}>
+                                    <TableCell className="text-xs">{formatIsoDayFr(line.date)}</TableCell>
+                                    <TableCell className="text-xs">
+                                      {line.label}
+                                      {line.counterEntry && (
+                                        <Badge variant="outline" className="ml-2 text-xs">Contre-passation</Badge>
+                                      )}
+                                    </TableCell>
                                     <TableCell className="text-right text-xs tabular-nums text-destructive">
                                       {line.debit ? `${formatCurrency(line.debit)} €` : ""}
                                     </TableCell>
@@ -926,7 +1024,7 @@ export function TenantAccount({
                         <Button variant="outline" onClick={() => setShowLedgerImportDialog(false)}>
                           Annuler
                         </Button>
-                        <Button onClick={handleImportLedgerStatement} disabled={isPending || ledgerImportLines.length === 0}>
+                        <Button onClick={handleImportLedgerStatement} disabled={isPending || ledgerImportBlocked}>
                           {isPending ? "Import..." : `Importer ${ledgerImportLines.length} ligne(s)`}
                         </Button>
                       </DialogFooter>
@@ -995,6 +1093,59 @@ export function TenantAccount({
                   </Dialog>
                 </div>
               </div>
+        {balanceGapCount > 0 && (
+          <div className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft p-3 text-xs text-warning">
+            <TriangleAlert className="h-4 w-4 shrink-0" />
+            <p>
+              {balanceGapCount} ligne(s) importée(s) indiquent un solde différent du solde calculé (détail sous le libellé). Le solde calculé fait foi sur la fiche, le relevé et le décompte PDF.
+            </p>
+          </div>
+        )}
+
+        {ledgerImports.length > 0 && (
+          <div className="rounded-md border">
+            <div className="border-b px-3 py-2 text-xs font-semibold">Imports de relevés ({ledgerImports.length})</div>
+            <div className="divide-y">
+              {ledgerImports.map((batch) => (
+                <div
+                  key={batch.batchId}
+                  id={batchAnchor(batch.batchId)}
+                  className="flex flex-col gap-2 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between scroll-mt-24 target:bg-warning-soft"
+                >
+                  <span>
+                    Importé le {formatDate(batch.importedAt)} — {batch.lines} ligne(s) du {formatDate(batch.firstDate)} au {formatDate(batch.lastDate)} — net {formatCurrency(batch.totalCents / 100)} €
+                    {batch.reconciled > 0 ? ` — ${batch.reconciled} ligne(s) rapprochée(s)` : ""}
+                  </span>
+                  <Dialog open={cancelBatchId === batch.batchId} onOpenChange={(open) => setCancelBatchId(open ? batch.batchId : null)}>
+                    <DialogTrigger asChild>
+                      <Button variant="outline" size="sm" disabled={isPending}>
+                        <Trash2 className="h-4 w-4" />
+                        Annuler cet import
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent>
+                      <DialogHeader>
+                        <DialogTitle>Annuler cet import de relevé ?</DialogTitle>
+                        <DialogDescription>
+                          Les {batch.lines} ligne(s) de ce lot (net {formatCurrency(batch.totalCents / 100)} €) seront supprimées du compte locataire. L&apos;annulation est journalisée.
+                        </DialogDescription>
+                      </DialogHeader>
+                      <DialogFooter>
+                        <Button variant="outline" onClick={() => setCancelBatchId(null)}>
+                          Conserver
+                        </Button>
+                        <Button variant="destructive" onClick={() => handleCancelLedgerImport(batch.batchId)} disabled={isPending}>
+                          {isPending ? "Annulation..." : "Annuler l'import"}
+                        </Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* KPIs */}
         <div className="grid gap-4 sm:grid-cols-4">
           <div className="rounded-lg border p-3 text-center">
@@ -1070,7 +1221,14 @@ export function TenantAccount({
                             Surplus
                           </Badge>
                         )}
-                        <span className="text-xs">{m.label}</span>
+                        <span className="text-xs">
+                          {m.label}
+                          {typeof m.balanceGap === "number" && typeof m.fileBalance === "number" && (
+                            <span className="block text-xs text-warning">
+                              Solde indiqué par le relevé repris : {formatCurrency(m.fileBalance)} € (écart {formatCurrency(m.balanceGap)} €)
+                            </span>
+                          )}
+                        </span>
                         {m.invoiceNumber && (
                           <a
                             href={`/facturation/${m.invoiceId}`}

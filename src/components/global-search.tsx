@@ -12,6 +12,14 @@ import {
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import type { SearchResult } from "@/app/api/search/route";
+import {
+  addSearchHistory,
+  clearSearchHistory,
+  readSearchHistory,
+  removeLegacySearchHistory,
+  searchHistoryKey,
+  type SearchHistoryEntry,
+} from "@/lib/search-history";
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
@@ -45,8 +53,6 @@ const TYPE_COLORS: Record<string, string> = {
   reportSchedule: "bg-info/10 text-info",
 };
 
-const HISTORY_KEY = "mygestia-search-history";
-const MAX_HISTORY = 8;
 const INITIAL_QUICK_ACTION_LIMIT = 14;
 
 const QUICK_ACTIONS = [
@@ -210,38 +216,7 @@ const QUICK_ACTIONS = [
 /*  History helpers                                                     */
 /* ------------------------------------------------------------------ */
 
-interface HistoryEntry {
-  id: string;
-  type: string;
-  title: string;
-  href: string;
-  timestamp: number;
-}
-
-function getHistory(): HistoryEntry[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function addToHistory(result: SearchResult): void {
-  const history = getHistory().filter((h) => h.id !== result.id);
-  history.unshift({
-    id: result.id,
-    type: result.type,
-    title: result.title,
-    href: result.href,
-    timestamp: Date.now(),
-  });
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
-}
-
-function clearHistory(): void {
-  localStorage.removeItem(HISTORY_KEY);
-}
+type HistoryEntry = SearchHistoryEntry;
 
 function normalizeSearchText(value: string): string {
   return value
@@ -257,9 +232,13 @@ function normalizeSearchText(value: string): string {
 interface GlobalSearchProps {
   initiallyOpen?: boolean;
   onClose?: () => void;
+  /** Historique propre à cet utilisateur et à cette société (A205). Sans eux : pas d'historique. */
+  userId?: string | null;
+  societyId?: string | null;
 }
 
-export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchProps) {
+export function GlobalSearch({ initiallyOpen = false, onClose, userId, societyId }: GlobalSearchProps) {
+  const historyKey = searchHistoryKey(userId, societyId);
   const [open, setOpen] = useState(initiallyOpen);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -270,6 +249,20 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const debounceRef = useRef<NodeJS.Timeout | null>(null);
+  // Recherche en cours (A207) : la précédente est annulée, et toute réponse
+  // dont le numéro n'est plus le dernier est ignorée.
+  const abortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+
+  // Ancienne clé globale partagée entre utilisateurs et sociétés : supprimée.
+  useEffect(() => {
+    removeLegacySearchHistory(window.localStorage);
+  }, []);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+  }, []);
 
   const closeSearch = useCallback(() => {
     setOpen(false);
@@ -280,10 +273,10 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
   useEffect(() => {
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setHistory(getHistory());
+      setHistory(readSearchHistory(window.localStorage, historyKey));
       setTimeout(() => inputRef.current?.focus(), 50);
     }
-  }, [open]);
+  }, [open, historyKey]);
 
   // Raccourci Ctrl+K
   useEffect(() => {
@@ -300,35 +293,54 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
   }, [closeSearch, open]);
 
   const search = useCallback(async (q: string, type: string | null) => {
-    if (q.length < 2) { setResults([]); return; }
+    const seq = ++searchSeqRef.current;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (q.length < 2) { setResults([]); setLoading(false); return; }
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     try {
       const params = new URLSearchParams({ q });
       if (type) params.set("type", type);
-      const res = await fetch(`/api/search?${params}`);
-      if (!res.ok) return;
+      const res = await fetch(`/api/search?${params}`, { signal: controller.signal });
+      if (seq !== searchSeqRef.current || !res.ok) return;
       const json = await res.json() as { data: SearchResult[] };
+      if (seq !== searchSeqRef.current) return;
       setResults(json.data);
       setSelected(0);
-    } finally { setLoading(false); }
+    } catch (error) {
+      if ((error as { name?: string })?.name !== "AbortError") throw error;
+    } finally {
+      if (seq === searchSeqRef.current) setLoading(false);
+    }
   }, []);
 
   const handleInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setQuery(val);
+    // La saisie a changé : toute réponse encore attendue ne la concerne plus.
+    searchSeqRef.current += 1;
+    abortRef.current?.abort();
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => search(val, filterType), 250);
   };
 
   const handleFilterChange = (type: string | null) => {
     setFilterType(type);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
     if (query.length >= 2) {
       search(query, type);
     }
   };
 
   const navigate = (result: SearchResult) => {
-    addToHistory(result);
+    addSearchHistory(window.localStorage, historyKey, {
+      id: result.id,
+      type: result.type,
+      title: result.title,
+      href: result.href,
+    });
     router.push(result.href);
     closeSearch(); setQuery(""); setResults([]); setFilterType(null);
   };
@@ -461,7 +473,7 @@ export function GlobalSearch({ initiallyOpen = false, onClose }: GlobalSearchPro
                 Recherches récentes
               </p>
               <button
-                onClick={() => { clearHistory(); setHistory([]); }}
+                onClick={() => { clearSearchHistory(window.localStorage, historyKey); setHistory([]); }}
                 className="text-xs text-muted-foreground/40 hover:text-foreground transition-colors"
               >
                 Effacer

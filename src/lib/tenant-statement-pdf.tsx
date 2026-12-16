@@ -171,7 +171,14 @@ export function TenantStatementPdf({ data }: { data: TenantStatementPdfData }) {
             data.movements.map((m, i) => (
               <View key={i} style={s.tableRow} wrap={false}>
                 <Text style={[s.colDate, s.tdText]}>{fmtDate(m.date)}</Text>
-                <Text style={[s.colLabel, s.tdText]}>{m.label}</Text>
+                <View style={s.colLabel}>
+                  <Text style={s.tdText}>{m.label}</Text>
+                  {typeof m.balanceGap === "number" && typeof m.fileBalance === "number" && (
+                    <Text style={{ fontSize: 7, color: GRAY }}>
+                      Solde indiqué par le relevé repris : {fmt(m.fileBalance)} (écart {fmt(m.balanceGap)})
+                    </Text>
+                  )}
+                </View>
                 <Text style={[s.colDebit, s.tdText, { color: DEBIT_COLOR }]}>
                   {m.type === "debit" ? fmt(m.amount) : ""}
                 </Text>

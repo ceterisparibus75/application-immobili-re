@@ -810,7 +810,7 @@ describe("importTenantLedgerStatement", () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error).toContain("Aucune ligne");
+    expect(result.error).toBe("Ligne 1 : débit ou crédit requis");
     expect(prismaMock.tenantBalanceAdjustment.createMany).not.toHaveBeenCalled();
   });
 });

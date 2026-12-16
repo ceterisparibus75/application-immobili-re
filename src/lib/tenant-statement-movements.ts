@@ -59,6 +59,43 @@ export interface StatementMovement {
   invoiceNumber?: string;
   status?: string;
   kind: "adjustment" | "invoice" | "payment";
+  /** Solde après mouvement indiqué par le fichier importé (donnée de contrôle). */
+  fileBalance?: number;
+  /** Écart solde calculé − solde du fichier, quand il n'est pas nul. */
+  balanceGap?: number;
+}
+
+/**
+ * Règle unique du solde courant (audit Codex du 16/12/2026, A201) : le cumul
+ * calculé des mouvements fait foi, partout (fiche, relevé CSV, décompte PDF,
+ * `computeTenantBalances`). Le « solde après » d'une ligne importée
+ * (`balanceAfter`) n'est JAMAIS substitué au cumul : il est rendu en
+ * `fileBalance`, et l'écart éventuel en `balanceGap`, pour être signalé.
+ */
+export function applyRunningBalance<T extends { type: "debit" | "credit"; amount: number; balanceAfter?: number | null }>(
+  sorted: ReadonlyArray<T>,
+): Array<Omit<T, "balanceAfter"> & { balance: number; fileBalance?: number; balanceGap?: number }> {
+  let runningCents = 0;
+  return sorted.map((m) => {
+    const cents = Math.round(m.amount * 100);
+    runningCents += m.type === "debit" ? cents : -cents;
+    const { balanceAfter, ...rest } = m;
+    const out: Omit<T, "balanceAfter"> & { balance: number; fileBalance?: number; balanceGap?: number } = {
+      ...rest,
+      balance: runningCents / 100,
+    };
+    if (typeof balanceAfter === "number") {
+      const fileCents = Math.round(balanceAfter * 100);
+      out.fileBalance = fileCents / 100;
+      if (fileCents !== runningCents) out.balanceGap = (runningCents - fileCents) / 100;
+    }
+    return out;
+  });
+}
+
+/** Nombre de lignes dont le solde du fichier importé diffère du cumul calculé. */
+export function countBalanceGaps(movements: ReadonlyArray<{ balanceGap?: number }>): number {
+  return movements.filter((m) => typeof m.balanceGap === "number").length;
 }
 
 const INVOICE_TYPE_LABELS: Record<string, string> = {
@@ -170,19 +207,7 @@ export function buildStatementMovements(
 
   movements.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-  let runningBalance = 0;
-  return movements.map((m) => {
-    if (typeof m.balanceAfter === "number") {
-      runningBalance = m.balanceAfter;
-    } else if (m.type === "debit") {
-      runningBalance += m.amount;
-    } else {
-      runningBalance -= m.amount;
-    }
-    const { balanceAfter: _balanceAfter, ...rest } = m;
-    void _balanceAfter;
-    return { ...rest, balance: Math.round(runningBalance * 100) / 100 };
-  });
+  return applyRunningBalance(movements);
 }
 
 export function summarizeStatement(movements: StatementMovement[]): {
