@@ -184,6 +184,16 @@ export default function LocatifPage() {
         <HelpStep number={2} title="Validez ou rejetez">
           <p>Pour chaque révision, vous pouvez <strong>Valider</strong> (le loyer est mis à jour automatiquement) ou <strong>Rejeter</strong> (le loyer reste inchangé). Un historique complet est conservé.</p>
         </HelpStep>
+        <div className="rounded-lg border p-4">
+          <p className="font-semibold text-foreground mb-1">Notifier la révision au locataire</p>
+          <ul className="list-disc pl-5 space-y-1 text-sm">
+            <li><strong>Notifier</strong> envoie un email avec le courrier PDF et conserve une preuve d&apos;envoi. Chaque envoi garde son propre PDF : un renvoi ne remplace jamais le courrier d&apos;un envoi précédent.</li>
+            <li><strong>Habitation</strong> : le premier email vaut demande ; la révision ne prend pas effet avant sa date.</li>
+            <li><strong>Révision triennale</strong> : l&apos;email est seulement informatif. La demande se fait par lettre recommandée avec AR ou par acte de commissaire de justice ; enregistrez-la ensuite avec <strong>Marquer notifiée</strong>. Exemple : email le 10 septembre, lettre recommandée présentée le 25 : la date retenue est celle du 25, jamais celle de l&apos;email.</li>
+            <li><strong>Révision déjà validée</strong> (habitation ou triennale) : une notification datée après sa date d&apos;effet est refusée, car l&apos;effet ne peut pas précéder la demande. La révision doit d&apos;abord être régularisée.</li>
+            <li>Si l&apos;email est parti mais que son enregistrement n&apos;a pas abouti, un message vous le dit : <strong>ne renvoyez pas</strong> le courrier, cliquez sur <strong>Reprendre l&apos;enregistrement</strong>.</li>
+          </ul>
+        </div>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret — Calcul d'une révision IRL :</p>
           <p className="text-sm">
