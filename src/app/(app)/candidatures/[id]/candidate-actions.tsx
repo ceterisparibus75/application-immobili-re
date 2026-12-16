@@ -12,8 +12,12 @@ type CandidateActionsProps = {
   societyId: string;
   candidateId: string;
   contact: CandidateContact;
-  /** Locataire déjà créé depuis cette candidature. */
+  /** Locataire créé depuis cette candidature, s'il est toujours accessible. */
   convertedTenantId: string | null;
+  /** Locataire créé puis archivé (A369) : fiche inaccessible, aucune recréation. */
+  convertedTenantArchived?: boolean;
+  /** Date d'archivage déjà formatée, si connue. */
+  convertedTenantArchivedAt?: string | null;
 };
 
 export function CandidateActions({
@@ -21,6 +25,8 @@ export function CandidateActions({
   candidateId,
   contact,
   convertedTenantId,
+  convertedTenantArchived = false,
+  convertedTenantArchivedAt = null,
 }: CandidateActionsProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -53,7 +59,13 @@ export function CandidateActions({
 
   return (
     <div className="space-y-2">
-      {convertedTenantId ? (
+      {convertedTenantArchived ? (
+        <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
+          Le locataire créé depuis cette candidature a été archivé
+          {convertedTenantArchivedAt ? ` le ${convertedTenantArchivedAt}` : ""} : sa fiche n&apos;est plus accessible.
+          Aucun nouveau locataire ne sera créé depuis cette candidature.
+        </p>
+      ) : convertedTenantId ? (
         <Button
           type="button"
           onClick={() => router.push(`/locataires/${convertedTenantId}`)}
@@ -75,7 +87,7 @@ export function CandidateActions({
           {!isPending && <ArrowRight className="h-4 w-4" />}
         </Button>
       )}
-      {!convertedTenantId && missingEmail && (
+      {!convertedTenantId && !convertedTenantArchived && missingEmail && (
         <p className="text-xs text-muted-foreground">
           Le courriel du candidat manque : complétez-le avec « Modifier les coordonnées » avant de créer le locataire.
         </p>

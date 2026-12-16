@@ -77,7 +77,11 @@ export default function CandidaturesPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment créer le locataire depuis une candidature ?</p>
-            <p>Sur la fiche du candidat, cliquez sur <strong>Créer le locataire</strong> : le locataire et sa fiche contact sont créés avec les coordonnées du candidat, puis vous préparez le bail depuis le module Baux. Une candidature ne se convertit qu&apos;une fois : un second clic ouvre le locataire déjà créé. Si un locataire de la société a déjà le même courriel, la conversion est refusée.</p>
+            <p>Sur la fiche du candidat, cliquez sur <strong>Créer le locataire</strong> : le locataire et sa fiche contact sont créés avec les coordonnées du candidat, puis vous préparez le bail depuis le module Baux. Une candidature ne se convertit qu&apos;une fois : un second clic ouvre le locataire déjà créé. Le locataire est créé avec les coordonnées enregistrées au moment de la conversion, corrections comprises. Si un locataire de la société a déjà le même courriel (majuscules et minuscules confondues), la conversion est refusée, y compris quand deux candidatures de la même personne sont converties en même temps. Si le locataire créé a été archivé depuis, la fiche du candidat l&apos;indique : sa fiche n&apos;est plus accessible et aucun nouveau locataire n&apos;est créé.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Comment préparer le bail d&apos;un candidat ?</p>
+            <p>Sur la fiche du candidat, <strong>Préparer un bail</strong> et <strong>Créer un bail complet</strong> ouvrent le bail complet avec le lot visé et le locataire créé déjà sélectionnés, s&apos;ils sont disponibles (lot vacant, locataire actif). Vous pouvez choisir un autre lot ou un autre locataire. Si l&apos;un d&apos;eux n&apos;est plus disponible, un message l&apos;indique et vous le choisissez dans la liste.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Le courriel du candidat manque : que faire ?</p>

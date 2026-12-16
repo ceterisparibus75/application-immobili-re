@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createFullLease, type ImportInput } from "@/actions/import";
 import { pruneSecondaryLots, prunedSecondaryLotsMessage, secondaryLotChoices } from "./_lib/secondary-lots";
+import { resolveLeaseUrlPrefill } from "./_lib/url-prefill";
 import { getBuildings } from "@/actions/building";
 import { getActiveTenants } from "@/actions/tenant-queries";
 import { getLots } from "@/actions/lot";
@@ -275,6 +276,8 @@ export default function BailCompletPage() {
   // A213 : lots secondaires d'un autre immeuble seulement sur choix explicite.
   const [allowMultiBuilding, setAllowMultiBuilding] = useState(false);
   const [secondaryNotice, setSecondaryNotice] = useState<string | null>(null);
+  // A370 : lot et locataire transmis par l'adresse (fiche d'une candidature).
+  const [prefillNotice, setPrefillNotice] = useState<string | null>(null);
 
   // Étape 2 — Locataire
   const [useExistingTenant, setUseExistingTenant] = useState(false);
@@ -379,12 +382,28 @@ export default function BailCompletPage() {
       const [buildingList, tenantList, lotList] = await Promise.all([
         getBuildings(sid), getActiveTenants(sid), getLots(sid),
       ]);
-      setBuildings(buildingList.map((b) => ({ id: b.id, name: b.name, city: b.city })));
-      setTenants(tenantList);
-      setLots(lotList.map((l) => ({
+      const lotOptions: LotOption[] = lotList.map((l) => ({
         id: l.id, number: l.number, lotType: l.lotType, area: l.area, status: l.status,
         building: { id: l.building.id, name: l.building.name, city: l.building.city },
-      })));
+      }));
+      setBuildings(buildingList.map((b) => ({ id: b.id, name: b.name, city: b.city })));
+      setTenants(tenantList);
+      setLots(lotOptions);
+
+      // A370 : présélection du lot visé et du locataire créé (vérifiés dans
+      // les listes de la société active), modifiables ensuite.
+      const prefill = resolveLeaseUrlPrefill(window.location.search, lotOptions, tenantList);
+      if (prefill.lot) {
+        setUseExistingBuilding(true);
+        setExistingBuildingId(prefill.lot.buildingId);
+        setUseExistingLot(true);
+        setExistingLotId(prefill.lot.lotId);
+      }
+      if (prefill.tenantId) {
+        setUseExistingTenant(true);
+        setExistingTenantId(prefill.tenantId);
+      }
+      setPrefillNotice(prefill.notice);
     }
     void fetchOptions();
   }, [activeSociety]);
@@ -680,6 +699,10 @@ export default function BailCompletPage() {
           </button>
         ))}
       </div>
+
+      {prefillNotice && (
+        <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">{prefillNotice}</p>
+      )}
 
       {error && (
         <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive outline-none">{error}</div>
