@@ -9,6 +9,13 @@ import {
 } from "@/lib/action-society";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
 import { collectiveAccountClass, statementAccountClass } from "@/lib/accounting-collective";
+import {
+  buildOpeningPlan,
+  compareOpeningBalances,
+  expectedOpeningBalances,
+  type OpeningAccountBalance,
+  type OpeningDiscrepancy,
+} from "@/lib/accounting-opening";
 
 export type AnnualStatementLine = {
   accountId: string;
@@ -49,6 +56,18 @@ export type AnnualStatementAbnormalContraAccount = {
   debitBalance: number;
 };
 
+/**
+ * Contrôle de reprise compte par compte (audit A560) : soldes de clôture de
+ * l'exercice précédent comparés, au centime, aux lignes du journal
+ * d'à-nouveaux (AN) de l'exercice. NON_CONTROLE : pas d'à-nouveaux dans
+ * l'exercice ou pas d'exercice précédent.
+ */
+export type AnnualStatementOpeningCheck = {
+  status: "NON_CONTROLE" | "CONFORME" | "ECARTS";
+  previousYear: number | null;
+  discrepancies: OpeningDiscrepancy[];
+};
+
 export type AnnualStatements = {
   fiscalYear: {
     id: string;
@@ -72,6 +91,8 @@ export type AnnualStatements = {
     unclassified: AnnualStatementUnclassifiedAccount[];
     /** Correcteurs d'actif au solde débiteur (m3). */
     abnormalContraAccounts: AnnualStatementAbnormalContraAccount[];
+    /** Reprise des soldes de l'exercice précédent, compte par compte (A560). */
+    openingCheck: AnnualStatementOpeningCheck;
   };
   incomeStatement: {
     charges: AnnualStatementLine[];
@@ -158,6 +179,75 @@ function splitByGross(amount: number, grossValues: number[]): number[] | null {
   return shares.map((value) => sign * value);
 }
 
+type StatementSourceLine = {
+  debit: number | { toString(): string };
+  credit: number | { toString(): string };
+  journalEntry?: { journalType: string } | null;
+  account: { id: string; code: string; label: string; type: string; accountType?: string | null; collectiveAccountCode?: string | null };
+};
+
+/**
+ * Rapprochement compte par compte des à-nouveaux (A560) : solde de clôture N−1
+ * de chaque compte de bilan (et résultat sur 120000 / 129000, même règle que
+ * la génération, `src/lib/accounting-opening.ts`) = solde des lignes du journal
+ * AN de l'exercice. Les comptes sans règle de report sont attendus à leur
+ * solde (le bilan les présente) : les omettre, comme les doubler (A562), est
+ * un écart. Une seule lecture supplémentaire, seulement s'il y a des AN.
+ */
+async function checkOpeningBalances(
+  societyId: string,
+  fiscalYear: { year: number },
+  lines: ReadonlyArray<StatementSourceLine>
+): Promise<AnnualStatementOpeningCheck> {
+  const openingLines = lines.filter((line) => line.journalEntry?.journalType === "AN");
+  if (openingLines.length === 0) return { status: "NON_CONTROLE", previousYear: null, discrepancies: [] };
+  const previous = await prisma.fiscalYear.findUnique({
+    where: { societyId_year: { societyId, year: fiscalYear.year - 1 } },
+    select: { year: true, startDate: true, endDate: true },
+  });
+  if (!previous?.startDate || !previous.endDate) {
+    return { status: "NON_CONTROLE", previousYear: null, discrepancies: [] };
+  }
+  const previousLines: StatementSourceLine[] =
+    (await prisma.journalEntryLine.findMany({
+      where: { account: { societyId }, journalEntry: { entryDate: fiscalYearDateRange(previous) } },
+      select: {
+        debit: true,
+        credit: true,
+        account: {
+          select: { id: true, code: true, label: true, type: true, accountType: true, collectiveAccountCode: true },
+        },
+      },
+    })) ?? [];
+  const balances = new Map<string, OpeningAccountBalance>();
+  for (const line of previousLines) {
+    const current = balances.get(line.account.id) ?? {
+      accountId: line.account.id,
+      code: line.account.code,
+      label: line.account.label,
+      type: line.account.type,
+      accountType: line.account.accountType ?? null,
+      collectiveAccountCode: line.account.collectiveAccountCode ?? null,
+      balanceCents: 0,
+    };
+    current.balanceCents += toCents(line.debit) - toCents(line.credit);
+    balances.set(line.account.id, current);
+  }
+  const plan = buildOpeningPlan(balances.values());
+  const expected = expectedOpeningBalances({ ...plan, carried: [...plan.carried, ...plan.withoutRule] });
+  const actual = new Map<string, { label: string; cents: number }>();
+  for (const line of openingLines) {
+    const code = line.account.code.trim();
+    const current = actual.get(code);
+    actual.set(code, {
+      label: current?.label ?? line.account.label,
+      cents: (current?.cents ?? 0) + toCents(line.debit) - toCents(line.credit),
+    });
+  }
+  const discrepancies = compareOpeningBalances(expected, actual);
+  return { status: discrepancies.length > 0 ? "ECARTS" : "CONFORME", previousYear: previous.year, discrepancies };
+}
+
 export async function getAnnualStatements(
   societyId: string,
   fiscalYearId: string
@@ -182,6 +272,7 @@ export async function getAnnualStatements(
       select: {
         debit: true,
         credit: true,
+        journalEntry: { select: { journalType: true } },
         account: {
           select: { id: true, code: true, label: true, type: true, accountType: true, collectiveAccountCode: true },
         },
@@ -327,6 +418,8 @@ export async function getAnnualStatements(
       });
     }
 
+    const openingCheck = await checkOpeningBalances(societyId, fiscalYear, lines);
+
     const totalGrossAssets = sum(assets, (line) => line.gross ?? line.amount);
     const totalDepreciation = sum(assets, (line) => line.depreciation ?? 0);
     const totalAssets = sum(assets, (line) => line.amount);
@@ -348,6 +441,7 @@ export async function getAnnualStatements(
           gap: fromCents(totalAssets - totalLiabilities),
           unclassified,
           abnormalContraAccounts,
+          openingCheck,
         },
         incomeStatement: {
           charges: charges.map(toLine),

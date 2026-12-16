@@ -4,7 +4,7 @@ import {
   checkCollectiveAccountCode,
   checkTiersCollectiveAccountCode,
   crossesResultBoundary,
-  isClosingResultType,
+  storedAccountType,
   statementAccountClass,
   collectiveAccountClass,
   collectiveAccountOptions,
@@ -70,21 +70,24 @@ describe("frontière résultat / bilan (relecture A389)", () => {
     expect(statementAccountClass(aux("AUX"))).toBeNull();
   });
 
-  it("isClosingResultType : « 6 » et « 7 » exactement", () => {
-    expect(isClosingResultType("6")).toBe(true);
-    expect(isClosingResultType("7")).toBe(true);
-    expect(isClosingResultType("61")).toBe(false);
-    expect(isClosingResultType("AUX")).toBe(false);
-  });
-
-  it("franchit la frontière si l'une OU l'autre définition change de côté", () => {
-    // Bilan seul : AUX/CHARGE (6 au bilan, hors résultat à la clôture) → 411000.
+  it("crossesResultBoundary : un seul critère, celui du bilan de gestion et des à-nouveaux (A561)", () => {
+    // AUX/CHARGE (classe 6) → 411000 : passe du résultat au bilan.
     expect(crossesResultBoundary(aux("AUX", "CHARGE"), aux("4", "CHARGE", "411000"))).toBe(true);
-    // Clôture seule : type 6 avec collectif 411000 (4 au bilan) → retrait : AUX/ACTIF.
-    expect(crossesResultBoundary(aux("6", "ACTIF", "411000"), aux("AUX", "ACTIF"))).toBe(true);
+    // Type « 6 » sans collectif (classe 6) → 411000 : passe au bilan.
+    expect(crossesResultBoundary(aux("6", "ACTIF"), aux("4", "ACTIF", "411000"))).toBe(true);
+    // Collectif 411000 retiré, nature ACTIF : reste au bilan (la classe stockée « 6 » n'est plus lue seule).
+    expect(crossesResultBoundary(aux("6", "ACTIF", "411000"), aux("AUX", "ACTIF"))).toBe(false);
     // Aucune : « 61 » / ACTIF → 411000.
     expect(crossesResultBoundary(aux("61", "ACTIF"), aux("4", "ACTIF", "411000"))).toBe(false);
     expect(crossesResultBoundary(aux("AUX"), aux("4", null, "401000"))).toBe(false);
+  });
+
+  it("storedAccountType : la classe d'un compte numérique découle du numéro (A561)", () => {
+    expect(storedAccountType("706100", "4")).toEqual({ type: "7", corrected: true });
+    expect(storedAccountType("706100", "7")).toEqual({ type: "7", corrected: false });
+    expect(storedAccountType("512000", "")).toEqual({ type: "5", corrected: false });
+    expect(storedAccountType("LOC001", "6")).toEqual({ type: "AUX", corrected: false });
+    expect(storedAccountType("LOC001", "6", "411000")).toEqual({ type: "4", corrected: false });
   });
 
   it("checkTiersCollectiveAccountCode : classe 4 exigée à la saisie, la lecture reste en classes 1 à 5", () => {

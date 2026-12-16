@@ -139,31 +139,36 @@ export function statementAccountClass(account: AccountClassInput): string | null
 }
 
 /**
- * Compte du résultat pour la CLÔTURE (à-nouveaux, `generateOpeningEntries`) :
- * la classe stockée `type` vaut exactement « 6 » (charges) ou « 7 »
- * (produits) ; « 1 » à « 5 » sont reportés au bilan, toute autre valeur
- * (« AUX », « 61 »…) n'est ni l'un ni l'autre.
+ * Classe STOCKÉE (`type`) d'un compte créé ou importé (audit A561) : premier
+ * chiffre d'un code numérique, quelle que soit la classe fournie par le
+ * fichier ; pour un compte auxiliaire, classe de son collectif, sinon « AUX ».
+ * `corrected` signale une classe fournie contredite par le numéro (« 4 » pour
+ * 706100), remplacée et à signaler à l'utilisateur.
  */
-export function isClosingResultType(type: string): boolean {
-  return type === "6" || type === "7";
+export function storedAccountType(
+  code: string,
+  providedType: string | null | undefined,
+  collectiveAccountCode?: string | null
+): { type: string; corrected: boolean } {
+  const trimmed = code.trim();
+  if (isAuxiliaryAccountCode(trimmed)) {
+    return { type: collectiveAccountClass(collectiveAccountCode) ?? "AUX", corrected: false };
+  }
+  const provided = (providedType ?? "").trim().charAt(0);
+  return { type: trimmed[0], corrected: provided !== "" && provided !== trimmed[0] };
 }
 
 /**
- * Deux définitions de la frontière résultat / bilan coexistent (relecture
- * A389) : celle du bilan de gestion (`statementAccountClass`, qui lit le code,
- * le collectif, la classe saisie puis la nature) et celle de la clôture
- * (`isClosingResultType`, sur `type` seul). Règle prudente : un changement de
- * fiche franchit la frontière si L'UNE OU L'AUTRE change de côté. Un compte
- * auxiliaire LOC009 de type « AUX » et de nature CHARGE est au résultat pour
- * le bilan (classe 6) : le rattacher à 411000 le fait passer au bilan.
+ * Frontière résultat / bilan d'un changement de fiche (relecture A389) : un
+ * SEUL critère depuis l'audit A561, `statementAccountClass`, qui sert aussi aux
+ * à-nouveaux (`src/lib/accounting-opening.ts`). Un compte auxiliaire LOC009 de
+ * type « AUX » et de nature CHARGE est au résultat (classe 6) : le rattacher à
+ * 411000 le fait passer au bilan.
  */
 export function crossesResultBoundary(before: AccountClassInput, after: AccountClassInput): boolean {
-  const inStatementsResult = (account: AccountClassInput) => {
+  const inResult = (account: AccountClassInput) => {
     const classe = statementAccountClass(account);
     return classe === "6" || classe === "7";
   };
-  return (
-    inStatementsResult(before) !== inStatementsResult(after) ||
-    isClosingResultType(before.type) !== isClosingResultType(after.type)
-  );
+  return inResult(before) !== inResult(after);
 }

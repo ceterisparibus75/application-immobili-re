@@ -83,6 +83,16 @@ export function annualStatementsToCsv(statements: AnnualStatements): string {
       formatCsvAmount(account.debitBalance),
     ]);
   }
+  // Reprise compte par compte des à-nouveaux (A560) : chaque écart est listé.
+  const openingCheck = statements.balanceSheet.openingCheck;
+  for (const discrepancy of openingCheck?.discrepancies ?? []) {
+    rows.push([
+      "Avertissement",
+      discrepancy.code,
+      `${discrepancy.label} : à-nouveau ${formatCsvAmount(discrepancy.actual)} pour un solde de clôture ${openingCheck.previousYear ?? ""} de ${formatCsvAmount(discrepancy.expected)} (débit − crédit)`,
+      formatCsvAmount(discrepancy.actual - discrepancy.expected),
+    ]);
+  }
   rows.push(
     statements.balanceSheet.balanced
       ? ["Contrôle", "EQUILIBRE", "Actif et passif égaux au centime", formatCsvAmount(0)]

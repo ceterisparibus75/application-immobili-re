@@ -14,7 +14,6 @@ import { createFiscalYearSchema } from "@/validations/accounting";
 import {
   buildFiscalYearCloseChecklist,
   ensureAccountingAccount,
-  roundCents,
   type FiscalYearCloseChecklist,
   type FiscalYearRow,
   type OpeningEntryLine,
@@ -26,8 +25,15 @@ import {
   loadCloseFinalizationStatus,
   type FiscalYearFinalization,
 } from "@/lib/fiscal-year-close-finalize";
-import { fiscalYearDateRange } from "@/lib/accounting-dates";
-import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
+import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
+import { fromCents, linesBalanceInCents, toCents } from "@/lib/money-cents";
+import {
+  buildOpeningPlan,
+  formatAccountsWithoutOpeningRule,
+  OPENING_LOSS_ACCOUNT,
+  OPENING_PROFIT_ACCOUNT,
+  type OpeningAccountBalance,
+} from "@/lib/accounting-opening";
 import {
   findFiscalYearOverlapError,
   lockSocietyFiscalYears,
@@ -308,7 +314,7 @@ export async function generateOpeningEntries(
 
     const target = await prisma.fiscalYear.findUnique({
       where: { societyId_year: { societyId, year: source.year + 1 } },
-      select: { id: true, year: true, startDate: true, isClosed: true },
+      select: { id: true, year: true, startDate: true, endDate: true, isClosed: true },
     });
     if (!target) {
       return { success: false, error: `Créez d'abord l'exercice ${source.year + 1} pour générer les à-nouveaux` };
@@ -337,61 +343,49 @@ export async function generateOpeningEntries(
         debit: true,
         credit: true,
         accountId: true,
-        account: { select: { code: true, label: true, type: true } },
+        account: { select: { code: true, label: true, type: true, accountType: true, collectiveAccountCode: true } },
       },
     });
 
-    const totals = new Map<string, { accountId: string; code: string; label: string; type: string; debit: number; credit: number }>();
+    const totals = new Map<string, OpeningAccountBalance>();
     for (const line of lines) {
       const current = totals.get(line.accountId) ?? {
         accountId: line.accountId,
         code: line.account.code,
         label: line.account.label,
         type: line.account.type,
-        debit: 0,
-        credit: 0,
+        accountType: line.account.accountType ?? null,
+        collectiveAccountCode: line.account.collectiveAccountCode ?? null,
+        balanceCents: 0,
       };
-      current.debit = roundCents(current.debit + line.debit);
-      current.credit = roundCents(current.credit + line.credit);
+      current.balanceCents += toCents(line.debit) - toCents(line.credit);
       totals.set(line.accountId, current);
     }
 
-    const openingLines: OpeningEntryLine[] = [];
-    let products = 0;
-    let charges = 0;
-    for (const account of [...totals.values()].sort((a, b) => a.code.localeCompare(b.code))) {
-      // Frontière résultat / bilan de la CLÔTURE : `type` exactement « 6 » ou
-      // « 7 » (`isClosingResultType`, src/lib/accounting-collective.ts) ; le
-      // bilan de gestion en a une autre (`statementAccountClass`), les deux
-      // sont contrôlées au changement de collectif (relecture A389).
-      if (account.type === "6") {
-        charges = roundCents(charges + account.debit - account.credit);
-        continue;
-      }
-      if (account.type === "7") {
-        products = roundCents(products + account.credit - account.debit);
-        continue;
-      }
-      if (!["1", "2", "3", "4", "5"].includes(account.type)) continue;
-
-      const balance = roundCents(account.debit - account.credit);
-      // Centimes entiers, sans tolérance (A106) : un solde de 0,01 € est reporté.
-      if (isZeroAmount(balance)) continue;
-      openingLines.push({
-        accountId: account.accountId,
-        debit: balance > 0 ? balance : 0,
-        credit: balance < 0 ? Math.abs(balance) : 0,
-        label: `A-nouveau ${account.code} - ${account.label}`,
-      });
+    // Critère unique de classe, celui du bilan de gestion (`openingRule`,
+    // src/lib/accounting-opening.ts, audit A561) : 706100 de classe stockée
+    // « 4 » est un produit, porté au résultat, jamais reporté.
+    const plan = buildOpeningPlan(totals.values());
+    // Comptes non soldés sans règle de report (A560 : LOC001 / FOU001 sans
+    // collectif disparaissaient en silence, le bilan restant équilibré) :
+    // génération refusée avec la liste des comptes à rattacher.
+    if (plan.withoutRule.length > 0) {
+      return { success: false, error: formatAccountsWithoutOpeningRule(plan.withoutRule, source.year) };
     }
 
-    const result = roundCents(products - charges);
-    if (result > 0) {
-      const resultAccount = await ensureAccountingAccount(societyId, "120000", "Résultat de l'exercice (bénéfice)", "1");
-      openingLines.push({ accountId: resultAccount.id, debit: 0, credit: result, label: "Résultat bénéficiaire reporté" });
-    } else if (result < 0) {
-      const resultAccount = await ensureAccountingAccount(societyId, "129000", "Résultat de l'exercice (perte)", "1");
-      openingLines.push({ accountId: resultAccount.id, debit: Math.abs(result), credit: 0, label: "Résultat déficitaire reporté" });
+    const openingLines: OpeningEntryLine[] = plan.carried.map((account) => ({
+      accountId: account.accountId,
+      debit: account.balanceCents > 0 ? fromCents(account.balanceCents) : 0,
+      credit: account.balanceCents < 0 ? fromCents(-account.balanceCents) : 0,
+      label: `A-nouveau ${account.code} - ${account.label}`,
+    }));
+
+    if (plan.resultCents > 0) {
+      const resultAccount = await ensureAccountingAccount(societyId, OPENING_PROFIT_ACCOUNT.code, OPENING_PROFIT_ACCOUNT.label, "1");
+      openingLines.push({ accountId: resultAccount.id, debit: 0, credit: fromCents(plan.resultCents), label: "Résultat bénéficiaire reporté" });
+    } else if (plan.resultCents < 0) {
+      const resultAccount = await ensureAccountingAccount(societyId, OPENING_LOSS_ACCOUNT.code, OPENING_LOSS_ACCOUNT.label, "1");
+      openingLines.push({ accountId: resultAccount.id, debit: fromCents(-plan.resultCents), credit: 0, label: "Résultat déficitaire reporté" });
     }
 
     if (openingLines.length < 2 || !linesBalanceInCents(openingLines)) {
@@ -413,6 +407,25 @@ export async function generateOpeningEntries(
         select: { id: true },
       });
       if (already) return { id: already.id, alreadyExists: true };
+      // Toute autre écriture déjà présente dans le journal d'à-nouveaux de
+      // l'exercice cible, quelle que soit son origine (A562 : une pièce AN
+      // importée sans référence interne était doublée, 7 500 € devenant
+      // 15 000 €). Rattachée à l'exercice, ou datée dans ses bornes (écriture
+      // sans exercice rattaché). L'import d'écritures prend l'exercice FOR
+      // SHARE : il attend ce verrou FOR UPDATE, la recherche ne manque donc
+      // pas une pièce en cours d'import.
+      const foreign =
+        (await tx.journalEntry.findFirst({
+          where: { societyId, journalType: "AN", fiscalYearId: target.id },
+          select: { piece: true, label: true, entryDate: true },
+          orderBy: { entryDate: "asc" },
+        })) ??
+        (await tx.journalEntry.findFirst({
+          where: { societyId, journalType: "AN", entryDate: fiscalYearDateRange(target) },
+          select: { piece: true, label: true, entryDate: true },
+          orderBy: { entryDate: "asc" },
+        }));
+      if (foreign) return { foreign };
       const created = await tx.journalEntry.create({
         data: {
           societyId,
@@ -431,6 +444,18 @@ export async function generateOpeningEntries(
     });
     if ("closed" in generated) {
       return { success: false, error: `L'exercice ${target.year} est clôturé : ses à-nouveaux ne peuvent plus être générés.` };
+    }
+    if ("foreign" in generated && generated.foreign) {
+      const foreign = generated.foreign;
+      const piece = foreign.piece ?? foreign.label;
+      return {
+        success: false,
+        error:
+          `Le journal des à-nouveaux de l'exercice ${target.year} contient déjà l'écriture « ${piece} » du ` +
+          `${formatAccountingDate(foreign.entryDate)} (importée ou saisie) : ` +
+          `les à-nouveaux ne sont pas générés, pour ne pas doubler les soldes d'ouverture. Vérifiez-la dans le journal AN ; ` +
+          `supprimez-la si elle est incomplète, puis relancez la génération.`,
+      };
     }
     if (generated.alreadyExists) return { success: true, data: generated };
     const entry = { id: generated.id };

@@ -25,6 +25,7 @@ const statements: AnnualStatements = {
     gap: 834.49,
     unclassified: [],
     abnormalContraAccounts: [],
+    openingCheck: { status: "NON_CONTROLE" as const, previousYear: null, discrepancies: [] },
   },
   incomeStatement: {
     charges: [{ accountId: "c1", code: "606000", label: "Charges", amount: 250 }],
@@ -73,10 +74,17 @@ describe("annualStatementsToCsv", () => {
           { accountId: "y", code: "FOU-EDF", label: "EDF", balance: -120.5, side: "PASSIF" },
         ],
         abnormalContraAccounts: [{ accountId: "z", code: "281320", label: "Amortissements commerciaux", debitBalance: 40 }],
+        openingCheck: {
+          status: "ECARTS",
+          previousYear: 2025,
+          discrepancies: [{ code: "LOC001", label: "Client locataire", expected: 850, actual: 0 }],
+        },
       },
     });
 
     expect(csv).toContain("Actif;213100;Immeuble;90000,00;100000,00;10000,00");
+    // A560 : écart de reprise compte par compte reporté dans le fichier.
+    expect(csv).toContain("Avertissement;LOC001;Client locataire : à-nouveau 0,00 pour un solde de clôture 2025 de 850,00 (débit − crédit);-850,00");
     expect(csv).toContain("Actif;TOTAL;Total actif;90850,00;100850,00;10000,00");
     expect(csv).not.toContain("Passif;281310");
     expect(csv).toContain("Avertissement;LOC001;Client locataire : compte auxiliaire sans compte collectif, solde débiteur présenté à l’actif;850,00");
