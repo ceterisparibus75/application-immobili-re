@@ -47,7 +47,7 @@ describe("GET /api/cron/sync-subscriptions", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, expiredTrials: 2, stripeUpdated: 0 });
+    expect(body).toEqual({ success: true, outcome: "success", expiredTrials: 2, stripeUpdated: 0, stripeFailed: 0 });
     expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ status: "TRIALING", stripeCustomerId: null }),

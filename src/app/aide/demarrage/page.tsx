@@ -31,6 +31,15 @@ export default function DemarragePage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="donnees-demo" title="Explorer avec des données de démonstration">
+        <p>
+          Dans les étapes de démarrage, <strong>Explorer une démo</strong> (ou <strong>Charger les données démo</strong>) crée, dans une société encore vide, un immeuble de démonstration avec deux lots, une locataire, un bail d'habitation de 6 ans <strong>sans TVA</strong> (loyer 850 € hors charges, dépôt d'un mois), l'appel de loyer du mois réglé (850 €, calculé comme une vraie facture), sa quittance, un compte bancaire et le virement rapproché avec cet appel.
+        </p>
+        <p>
+          Tout est créé en une seule fois : si la création est interrompue, rien n'est enregistré et vous pouvez relancer le chargement. Si la société contient déjà un immeuble, aucune donnée de démonstration n'est ajoutée.
+        </p>
+      </HelpSection>
+
       <HelpSection id="creer-societe" title="Créer votre première société">
         <p>
           La société est l'entité centrale de {APP_NAME}. Tous vos immeubles, locataires, factures et documents sont rattachés à une société. Vous pouvez gérer plusieurs sociétés (SCI, SARL, personne physique, etc.) selon votre plan.
@@ -149,7 +158,7 @@ export default function DemarragePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Recherche globale (Ctrl+K)</p>
-            <p>Tapez <strong>Ctrl+K</strong> (ou Cmd+K sur Mac) pour ouvrir la recherche globale. Trouvez instantanément un locataire, un immeuble, un bail ou un document par son nom.</p>
+            <p>Tapez <strong>Ctrl+K</strong> (ou Cmd+K sur Mac) pour ouvrir la recherche globale. Trouvez instantanément un locataire, un immeuble, un bail ou un document par son nom. Les résultats commencent par la correspondance exacte (le lot « 201 » avant « 201A »), puis ceux qui commencent par votre saisie. Un document trouvé s'ouvre directement ; les éléments supprimés n'apparaissent pas. Vos recherches récentes sont propres à votre compte et à la société active, et sont effacées à la déconnexion.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Sélecteur de société</p>

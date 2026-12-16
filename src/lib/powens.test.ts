@@ -8,7 +8,7 @@ vi.mock("@/lib/env", () => ({
   },
 }));
 
-import { buildPowensWebviewUrl } from "./powens";
+import { buildPowensWebviewUrl, getPowensTransactions } from "./powens";
 
 describe("buildPowensWebviewUrl", () => {
   it("construit l'URL de base avec les paramètres obligatoires", () => {
@@ -71,5 +71,53 @@ describe("buildPowensWebviewUrl", () => {
     expect(url).toContain("https://webview.powens.com/fr/reconnect");
     expect(url).toContain("connection_id=4242");
     expect(url).not.toContain("connector_ids");
+  });
+});
+
+describe("getPowensTransactions — pagination complète (A245)", () => {
+  /** Powens simulé : `total` mouvements, pages de 500 (limit/offset). */
+  function stubPowens(total: number) {
+    const fetchMock = vi.fn(async (url: string) => {
+      const params = new URL(url).searchParams;
+      const offset = Number(params.get("offset"));
+      const limit = Number(params.get("limit"));
+      const count = Math.max(0, Math.min(limit, total - offset));
+      const transactions = Array.from({ length: count }, (_, i) => ({
+        id: offset + i + 1,
+        id_account: 42,
+        date: "2026-12-01",
+        value: 1,
+      }));
+      return { ok: true, status: 200, json: async () => ({ transactions }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("récupère les 20 250 mouvements d'un compte (l'ancien plafond s'arrêtait à 20 000)", async () => {
+    const fetchMock = stubPowens(20_250);
+    const result = await getPowensTransactions(7, 42, "token", "2026-09-01");
+    const list = Array.isArray(result) ? result : result.transactions;
+    expect(list).toHaveLength(20_250);
+    expect(result.truncated).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(41);
+    vi.unstubAllGlobals();
+  });
+
+  it("signale la troncature quand le plafond de sécurité est atteint", async () => {
+    stubPowens(1_500);
+    const result = await getPowensTransactions(7, 42, "token", "2026-09-01", 2);
+    expect(result.transactions).toHaveLength(1_000);
+    expect(result.truncated).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("signale la troncature si Powens renvoie toujours la même page pleine", async () => {
+    const page = Array.from({ length: 500 }, (_, i) => ({ id: i + 1, id_account: 42, date: "2026-12-01", value: 1 }));
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ transactions: page }) })));
+    const result = await getPowensTransactions(7, 42, "token");
+    expect(result.transactions).toHaveLength(500);
+    expect(result.truncated).toBe(true);
+    vi.unstubAllGlobals();
   });
 });

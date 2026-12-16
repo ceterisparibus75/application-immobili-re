@@ -41,13 +41,13 @@ export default function CourriersRelancesPage() {
           <p>Allez dans <strong>Courriers</strong>, parcourez les modèles par catégorie ou utilisez la barre de recherche. Cliquez sur le modèle souhaité.</p>
         </HelpStep>
         <HelpStep number={2} title="Sélectionnez les destinataires">
-          <p>Choisissez un ou plusieurs destinataires (locataires, copropriétaires). Les variables dynamiques sont remplacées automatiquement.</p>
+          <p>Choisissez un locataire, un immeuble ou tous les locataires du propriétaire. Les champs du destinataire (nom, adresse, adresse du bien, dates du bail, loyer, charges) sont repris de sa fiche et de son bail, et recalculés à chaque changement de destinataire : un champ absent de la fiche reste vide et est signalé (« absent de la fiche »), jamais rempli avec les données du locataire choisi juste avant. Complétez la fiche du locataire avant l'envoi. La date de fin du bail est celle de la période en cours, après reconduction tacite.</p>
         </HelpStep>
         <HelpStep number={3} title="Personnalisez si nécessaire">
-          <p>Le texte est pré-rempli avec les variables : <code>{"{nom_locataire}"}</code>, <code>{"{adresse_lot}"}</code>, <code>{"{montant_loyer}"}</code>, <code>{"{date_echeance}"}</code>. Vous pouvez modifier le texte avant envoi.</p>
+          <p>Le texte est pré-rempli avec les variables : <code>{"{nom_locataire}"}</code>, <code>{"{adresse_lot}"}</code>, <code>{"{montant_loyer}"}</code>, <code>{"{date_echeance}"}</code>. Vous pouvez modifier les champs communs (bailleur, lieu, date, objet…) avant envoi ; les champs du destinataire se corrigent dans sa fiche.</p>
         </HelpStep>
         <HelpStep number={4} title="Envoyez ou générez le PDF">
-          <p>Envoyez par email directement ou téléchargez le PDF pour envoi postal. Le courrier est automatiquement archivé dans l'historique du locataire.</p>
+          <p>Envoyez par email directement ou téléchargez le PDF pour envoi postal. Le PDF est d'abord archivé dans l'espace du locataire, puis envoyé. Le bilan distingue les courriers <strong>envoyés</strong>, <strong>archivés</strong> et <strong>non envoyés</strong> (avec le motif, par exemple une adresse refusée par la messagerie) : seuls ces derniers sont à renvoyer. Une ligne « envoyé mais non archivé » signale un courrier déjà parti dont l'archivage est à reprendre : ne le renvoyez pas.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
@@ -133,11 +133,11 @@ export default function CourriersRelancesPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je envoyer un courrier à tous les locataires d'un immeuble ?</p>
-            <p>Oui, choisissez le mode &laquo; Envoi par immeuble &raquo; lors de la sélection des destinataires. Chaque locataire reçoit un courrier personnalisé avec ses propres données.</p>
+            <p>Oui, choisissez le mode &laquo; Par immeuble &raquo; (ou &laquo; Tout le propriétaire &raquo;). La liste affichée compte un courrier par bail en cours : un locataire titulaire de deux baux reçoit deux courriers, chacun avec les données de son bail. Chaque courrier est construit uniquement à partir des données de son destinataire ; un locataire dont la fiche est incomplète n'est pas servi et figure dans le bilan avec les champs à compléter.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Les courriers envoyés sont-ils archivés ?</p>
-            <p>Oui, chaque courrier est automatiquement enregistré dans l'historique du locataire et dans le module Documents. Vous pouvez le retrouver et le renvoyer à tout moment.</p>
+            <p>Oui, chaque courrier envoyé est enregistré dans l'historique du locataire et dans le module Documents, et rattaché à sa preuve d'envoi. Si l'archivage échoue, le courrier n'est pas envoyé et vous pouvez relancer l'envoi sans risque de doublon ; si la messagerie refuse le courriel, le PDF archivé pour cet envoi est retiré.</p>
           </div>
         </div>
       </HelpSection>

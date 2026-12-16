@@ -131,7 +131,7 @@ describe("GET /api/cron/run-workflows", () => {
       }) as never
     );
     const body = await response.json();
-    expect(body).toMatchObject({ ok: true, scheduled: 1, executed: 0, failed: 1 });
+    expect(body).toMatchObject({ ok: false, outcome: "failure", scheduled: 1, executed: 0, failed: 1 });
     expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) })
     );

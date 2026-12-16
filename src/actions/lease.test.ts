@@ -53,9 +53,12 @@ describe("createLease", () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.lot.findMany.mockResolvedValue([{ id: VALID_CUID, buildingId: "b1" }] as never)
     prismaMock.tenant.findFirst.mockResolvedValue(buildTenantPhysique({ id: VALID_CUID2 }) as never)
-    prismaMock.leaseLot.findMany.mockResolvedValue([{ id: "ll-1", lotId: VALID_CUID, lot: { number: "101" } }] as never)
+    prismaMock.lot.findMany.mockResolvedValue([{ id: VALID_CUID, buildingId: "b1", number: "101" }] as never)
+    // A211 : contrôle sous verrou (lotsOccupiedByOtherLeases) dans la transaction du service commun.
+    prismaMock.lease.findMany.mockResolvedValue([{ id: "lease-other", lotId: VALID_CUID, status: "EN_COURS", startDate: new Date("2025-01-01"), entryDate: null, endDate: null, exitDate: null, leaseLots: [] }] as never)
     const r = await createLease("society-1", validLeaseInput)
-    expect(r.success).toBe(false); expect(r.error).toContain("bail actif")
+    expect(r.success).toBe(false); expect(r.error).toBe("Le(s) lot(s) 101 ont déjà un bail actif. Résiliez-le avant d'en créer un nouveau.")
+    expect(prismaMock.lease.create).not.toHaveBeenCalled()
   })
   it("cree un bail avec succes", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)

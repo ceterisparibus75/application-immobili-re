@@ -55,6 +55,14 @@ export default function LocatifPage() {
           Le changement de locataire en cours de bail se traite depuis l'onglet <strong>Vie du bail</strong>. Il conserve le même bail, enregistre le nouveau titulaire et garde l'historique de l'ancien locataire.
         </InfoBox>
 
+        <InfoBox type="info">
+          <strong>Lots secondaires et immeubles :</strong> au bail complet, les lots secondaires proposés sont ceux de l'immeuble du lot principal. Si vous changez d'immeuble, les lots secondaires de l'ancien immeuble sont retirés et un message l'indique. Pour rattacher volontairement des lots de plusieurs immeubles au même bail, cochez <strong>Associer des lots de plusieurs immeubles</strong> (au bail rapide, la case apparaît dès que les lots cochés sont dans plusieurs immeubles) ; sans cette case, la création est refusée. Un lot déjà loué par un autre bail actif est refusé, même si deux créations ont lieu en même temps.
+        </InfoBox>
+
+        <InfoBox type="info">
+          <strong>Date de fin :</strong> elle est égale à la date de début plus la durée, ramenée au dernier jour du mois si ce jour n'existe pas (bail d'un mois commençant le 31 janvier : fin le 28 février ; bail de 3 ans commençant le 1er janvier 2026 : échéance au 1er janvier 2029).
+        </InfoBox>
+
         <InfoBox type="tip">
           Brouillon automatique : pendant la saisie d'un <strong>bail complet</strong>, votre saisie est conservée sur cet appareil. Si vous quittez la page avant d'avoir créé le bail, un bandeau vous propose de <strong>Reprendre le brouillon</strong> ou de l'<strong>Ignorer</strong> à votre retour. Le brouillon est propre à votre compte et à la société active, supprimé dès la création du bail, à la déconnexion, ou au bout de 30 jours.
         </InfoBox>
@@ -118,6 +126,9 @@ export default function LocatifPage() {
             La société Alpha cède son fonds de commerce à la société Beta le 01/05/2026. Vous ouvrez le bail commercial, onglet Vie du bail, cliquez sur Changer le locataire, choisissez Beta et renseignez la date d'effet. Le bail reste le même, mais l'historique indique Alpha jusqu'au 01/05/2026 puis Beta comme titulaire actuel.
           </p>
         </div>
+        <p>
+          Un événement juridique résolu ou classé porte toujours sa date de résolution : posée au moment où il passe à ce statut (ou dès sa création s&apos;il est créé résolu), elle est conservée si vous corrigez ensuite son commentaire. Un événement rouvert (ouvert ou en cours) perd sa date et son commentaire de résolution. L&apos;événement « Sortie du locataire » suit la même règle : il est résolu à la date où le dépôt de garantie est entièrement restitué et rouvert si un reste à restituer réapparaît.
+        </p>
         <InfoBox type="warning">
           Les factures déjà émises restent attachées à l'ancien locataire. Chaque appel de loyer est adressé au titulaire de la période facturée : un changement enregistré le 22/12/2026 avec effet au 01/03/2027 laisse janvier et février 2027 à l'ancien locataire. Une période qui contient la date d'effet donne deux appels, chacun au prorata des jours de son titulaire. La régularisation des charges d'une année revient aux titulaires de cette année, au prorata de leurs jours ; le décompte indique « Titulaire de la période ».
         </InfoBox>
@@ -152,7 +163,7 @@ export default function LocatifPage() {
         </HelpStep>
         <HelpStep number={2} title="Documents du locataire">
           <p>Joignez les pièces justificatives : pièce d'identité, justificatif de domicile, attestation d'assurance, fiches de paie, etc. L'assurance est suivie avec alerte d'expiration automatique.</p>
-          <p className="mt-2">Le locataire dépose lui-même son attestation d'assurance depuis le portail, en indiquant obligatoirement sa date d'échéance : c'est cette date qui déclenche les relances avant expiration. Une nouvelle attestation remplace la précédente, avec sa propre échéance, et l'ancien fichier est supprimé. Une attestation déposée avant cette règle, sans date, apparaît « Échéance à renseigner » dans la colonne Assurance de la liste des locataires : demandez au locataire de la déposer à nouveau avec sa date. Le locataire consulte son attestation depuis le portail à tout moment (le lien ne périme plus).</p>
+          <p className="mt-2">Le locataire dépose lui-même son attestation d'assurance depuis le portail, en indiquant obligatoirement sa date d'échéance : c'est cette date qui déclenche les relances avant expiration. Une nouvelle attestation remplace la précédente, avec sa propre échéance, et l'ancien fichier est supprimé. Une attestation déposée avant cette règle, sans date, apparaît « Échéance à renseigner » dans la colonne Assurance de la liste des locataires : saisissez vous-même la date depuis la carte « Attestation d'assurance » de la fiche du locataire (bouton « Ouvrir l'attestation » pour la lire), ou laissez faire la relance : le locataire reçoit un courriel l'invitant à la redéposer avec sa date, au plus une fois par mois. La même carte permet de corriger une échéance mal saisie (mêmes contrôles qu'au portail : date ni passée, ni à plus de 3 ans). Le locataire consulte son attestation depuis le portail à tout moment (le lien ne périme plus).</p>
           <p className="mt-2">Tout autre document que le locataire envoie depuis le portail (justificatif, courrier, RIB…) arrive dans la GED avec la catégorie <strong>Transmis par le locataire</strong>, rattaché à sa fiche et à son bail en cours. Les administrateurs et gestionnaires de la société reçoivent une notification qui ouvre directement le document. Si l'envoi échoue, le locataire voit un message d'erreur et le document n'est pas considéré comme transmis.</p>
           <p className="mt-2">Le contrat de bail et les documents que vous rattachez au locataire ou à son bail sont consultables depuis son portail à tout moment : le fichier est relu à chaque ouverture, le lien ne périme plus (seule la dernière version d'un document est proposée ; un document mis à la corbeille n'est plus accessible).</p>
         </HelpStep>
@@ -177,6 +188,15 @@ export default function LocatifPage() {
         <InfoBox type="tip">
           Les indices sont mis à jour automatiquement le 1er de chaque mois via l'API INSEE. Consultez-les dans <strong>Révisions</strong>, onglet <strong>Indices INSEE</strong>. Si une révision a été oubliée, la prochaine révision proposée couvre la dernière échéance passée et absorbe les précédentes.
         </InfoBox>
+        <div className="rounded-lg border p-4">
+          <p className="font-semibold text-foreground mb-1">Simulateur d&apos;indexation (fiche du bail)</p>
+          <p>Le simulateur projette le loyer sur 1 à 9 ans avec les mêmes règles que la révision réelle :</p>
+          <ul className="list-disc pl-6 space-y-1 mt-1">
+            <li><strong>Dates contractuelles</strong> : chaque hausse tombe à l&apos;échéance du bail, calculée depuis sa date d&apos;origine. Une échéance proche (moins de 30 jours) reste à sa date : au 16 décembre 2026, une révision prévue au 1er janvier 2027 apparaît au 1er janvier 2027, puis au 1er janvier 2028 et 2029 (3 hausses sur 3 ans). Un bail signé un 29 février est révisé le 28 février les années ordinaires et le 29 février les années bissextiles. Une échéance passée non encore préparée apparaît à sa date, avec la mention « échéance non traitée ».</li>
+            <li><strong>Taux fixe</strong> : le taux est appliqué une fois à chaque révision, quelle que soit la fréquence (3 % tous les 24 mois : 1 000 € deviennent 1 030 €), exactement comme la révision proposée puis facturée.</li>
+            <li><strong>Bail qui n&apos;est plus en cours</strong> (résilié, renouvelé, en contentieux…) : aucune révision n&apos;est possible, la fiche affiche « Simulation d&apos;indexation indisponible : le bail n&apos;est plus en cours » à la place du simulateur.</li>
+          </ul>
+        </div>
       </HelpSection>
 
       <HelpSection id="charges" title="Charges et provisions">

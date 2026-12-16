@@ -304,3 +304,66 @@ describe("lot-ownership actions", () => {
     });
   });
 });
+
+// ─── Audit Codex du 16/12/2026, A181 : saisie progressive avec avertissement ───
+
+describe("lot-ownership — droits incomplets (A181)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("createOwnership accepte 40 % mais renvoie l'avertissement « Droits incomplets : 40 % renseignés »", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockLotBelongsToSociety();
+    mockProprietaireBelongsToSociety();
+    prismaMock.lotOwnership.create.mockResolvedValue({ id: OWNERSHIP_ID } as never);
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      { proprietaireId: PROPRIETAIRE_USUFRUITIER, type: "PLEINE_PROPRIETE", share: 0.4, startDate: new Date("2026-01-01"), endDate: null },
+    ] as never);
+
+    const result = await createOwnership(SOCIETY_ID, {
+      lotId: LOT_ID,
+      proprietaireId: PROPRIETAIRE_USUFRUITIER,
+      type: "PLEINE_PROPRIETE",
+      share: 0.4,
+      startDate: "2026-01-01",
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.warning).toContain("Droits incomplets : 40 % renseignés");
+  });
+
+  it("createOwnership sans avertissement quand les droits totalisent 100 %", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockLotBelongsToSociety();
+    mockProprietaireBelongsToSociety();
+    prismaMock.lotOwnership.create.mockResolvedValue({ id: OWNERSHIP_ID } as never);
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      { proprietaireId: PROPRIETAIRE_USUFRUITIER, type: "PLEINE_PROPRIETE", share: 0.4, startDate: new Date("2026-01-01"), endDate: null },
+      { proprietaireId: PROPRIETAIRE_NU, type: "PLEINE_PROPRIETE", share: 0.6, startDate: new Date("2026-01-01"), endDate: null },
+    ] as never);
+
+    const result = await createOwnership(SOCIETY_ID, {
+      lotId: LOT_ID,
+      proprietaireId: PROPRIETAIRE_NU,
+      type: "PLEINE_PROPRIETE",
+      share: 0.6,
+      startDate: "2026-01-01",
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.warning).toBeUndefined();
+  });
+
+  it("updateOwnership renvoie l'avertissement quand la modification rend les droits incomplets", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lotOwnership.findFirst.mockResolvedValue({ id: OWNERSHIP_ID, lotId: LOT_ID, lot: { buildingId: "building-1" } } as never);
+    prismaMock.lotOwnership.update.mockResolvedValue({} as never);
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      { proprietaireId: PROPRIETAIRE_USUFRUITIER, type: "PLEINE_PROPRIETE", share: 0.4, startDate: new Date("2020-01-01"), endDate: null },
+    ] as never);
+
+    const result = await updateOwnership(SOCIETY_ID, { id: OWNERSHIP_ID, share: 0.4 });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.warning).toContain("Droits incomplets : 40 % renseignés");
+  });
+});

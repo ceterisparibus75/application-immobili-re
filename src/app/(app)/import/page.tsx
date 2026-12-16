@@ -22,7 +22,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { useSociety } from "@/providers/society-provider";
-import { importFromPdf, type ImportInput, type ImportResult } from "@/actions/import";
+import { importFromPdf, type ImportResult } from "@/actions/import";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import { getBuildings } from "@/actions/building";
 import { getActiveTenants } from "@/actions/tenant-queries";
@@ -39,7 +39,14 @@ import {
   type BailForm,
   FREQ_PERIOD_LABELS,
 } from "./_components/import-types";
-import { emptyReview, aiToForm, tenantLabel } from "./_components/import-helpers";
+import { emptyReview, aiToForm, tenantLabel, buildImportInput } from "./_components/import-helpers";
+import { archiveImportedLeasePdf } from "./_components/import-archive";
+
+type ArchiveState =
+  | { status: "none" }
+  | { status: "pending" }
+  | { status: "ok" }
+  | { status: "failed"; error: string };
 import {
   SectionImmeuble,
   SectionLot,
@@ -47,7 +54,7 @@ import {
   SectionBail,
   type AgencyOption,
 } from "./_components/import-sections";
-import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
+import { checkNumberFields, numberOr } from "@/lib/number-input";
 
 export default function ImportPage() {
   const router = useRouter();
@@ -78,6 +85,23 @@ export default function ImportPage() {
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
 
   const [result, setResult] = useState<ImportResult | null>(null);
+  // A209 : état de l'archivage du PDF, distinct de la création du bail.
+  const [archive, setArchive] = useState<ArchiveState>({ status: "none" });
+  const [isRetryingArchive, setIsRetryingArchive] = useState(false);
+  const retryFileRef = useRef<HTMLInputElement>(null);
+
+  /** Dépose à nouveau le seul PDF sur le bail déjà créé (aucun nouvel import). */
+  async function retryArchive(selected: File | null) {
+    if (!selected || !result) return;
+    if (selected.type !== "application/pdf") {
+      setArchive({ status: "failed", error: "Seuls les fichiers PDF sont acceptés." });
+      return;
+    }
+    setIsRetryingArchive(true);
+    const outcome = await archiveImportedLeasePdf(selected, { leaseId: result.leaseId, lotId: result.lotId });
+    setArchive(outcome.ok ? { status: "ok" } : { status: "failed", error: outcome.error });
+    setIsRetryingArchive(false);
+  }
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Load buildings, tenants & lots
@@ -261,88 +285,20 @@ export default function ImportPage() {
     if (!societyId) return;
     setImportError("");
 
-    const input: ImportInput = {
-      building: {
-        existingId: useExistingBuilding ? existingBuildingId : undefined,
-        name: form.immeuble.name,
-        addressLine1: form.immeuble.addressLine1,
-        city: form.immeuble.city,
-        postalCode: form.immeuble.postalCode,
-        buildingType: form.immeuble.buildingType as ImportInput["building"]["buildingType"],
-      },
-      lot: {
-        existingId: useExistingLot ? existingLotId : undefined,
-        number: form.lot.number,
-        lotType: form.lot.lotType as ImportInput["lot"]["lotType"],
-        area: numberOr(form.lot.area, Number.NaN),
-        floor: form.lot.floor || null,
-        position: form.lot.position || null,
-      },
-      tenant: {
-        existingId: useExistingTenant ? existingTenantId : undefined,
-        entityType: form.locataire.entityType,
-        companyName: form.locataire.companyName || null,
-        companyLegalForm: form.locataire.companyLegalForm || null,
-        siret: form.locataire.siret || null,
-        legalRepName: form.locataire.legalRepName || null,
-        legalRepTitle: form.locataire.legalRepTitle || null,
-        legalRepEmail: form.locataire.legalRepEmail || null,
-        legalRepPhone: form.locataire.legalRepPhone || null,
-        firstName: form.locataire.firstName || null,
-        lastName: form.locataire.lastName || null,
-        email: form.locataire.email,
-        phone: form.locataire.phone || null,
-        mobile: form.locataire.mobile || null,
-      },
-      lease: {
-        leaseType: form.bail.leaseType as ImportInput["lease"]["leaseType"],
-        destination: (form.bail.destination || null) as ImportInput["lease"]["destination"],
-        startDate: form.bail.startDate,
-        durationMonths: numberOr(form.bail.durationMonths, 108) || 108,
-        baseRentHT: numberOr(form.bail.baseRentHT, Number.NaN),
-        depositAmount: numberOr(form.bail.depositAmount, 0),
-        paymentFrequency: form.bail.paymentFrequency as ImportInput["lease"]["paymentFrequency"],
-        billingTerm: form.bail.billingTerm as ImportInput["lease"]["billingTerm"],
-        vatApplicable: form.bail.vatApplicable,
-        vatRate: numberOr(form.bail.vatRate, 20) || 20,
-        indexType: (form.bail.indexType || null) as ImportInput["lease"]["indexType"],
-        baseIndexValue: numberOrNull(form.bail.baseIndexValue),
-        baseIndexQuarter: form.bail.baseIndexQuarter || null,
-        fixedAnnualIndexationRate: numberOrNull(form.bail.fixedAnnualIndexationRate),
-        billingAnchorMonth: numberOrNull(form.bail.billingAnchorMonth),
-        billingAnchorDay: numberOrNull(form.bail.billingAnchorDay),
-        revisionFrequency: numberOr(form.bail.revisionFrequency, 12) || 12,
-        revisionDateBasis: (form.bail.revisionDateBasis || "DATE_SIGNATURE") as ImportInput["lease"]["revisionDateBasis"],
-        revisionCustomMonth: numberOrNull(form.bail.revisionCustomMonth),
-        revisionCustomDay: numberOrNull(form.bail.revisionCustomDay),
-        rentFreeMonths: numberOr(form.bail.rentFreeMonths, 0),
-        entryFee: numberOr(form.bail.entryFee, 0),
-        tenantWorksClauses: form.bail.tenantWorksClauses || null,
-        isThirdPartyManaged: form.bail.isThirdPartyManaged,
-        managingContactId: form.bail.managingContactId || null,
-        managementFeeType: form.bail.isThirdPartyManaged ? (form.bail.managementFeeType || null) as ImportInput["lease"]["managementFeeType"] : null,
-        managementFeeValue: form.bail.isThirdPartyManaged ? (numberOrNull(form.bail.managementFeeValue) || null) : null,
-        managementFeeBasis: form.bail.isThirdPartyManaged ? (form.bail.managementFeeBasis || null) as ImportInput["lease"]["managementFeeBasis"] : null,
-        managementFeeVatRate: form.bail.isThirdPartyManaged ? (numberOr(form.bail.managementFeeVatRate, 20) || 20) : null,
-      },
-    };
+    const input = buildImportInput(form, {
+      existingBuildingId: useExistingBuilding ? existingBuildingId : undefined,
+      existingLotId: useExistingLot ? existingLotId : undefined,
+      existingTenantId: useExistingTenant ? existingTenantId : undefined,
+    });
 
     startTransition(async () => {
       const res = await importFromPdf(societyId, input);
       if (res.success && res.data) {
-        // Auto-attach the PDF to the documents module
+        // A209 : bail créé ; l'archivage du PDF est un second résultat, affiché à part.
+        setArchive(file ? { status: "pending" } : { status: "none" });
         if (file) {
-          try {
-            const docFd = new FormData();
-            docFd.append("file", file);
-            docFd.append("category", "bail");
-            docFd.append("leaseId", res.data.leaseId);
-            docFd.append("lotId", res.data.lotId);
-            docFd.append("description", `Bail importé par IA — ${file.name}`);
-            await fetch("/api/documents/upload", { method: "POST", body: docFd });
-          } catch {
-            // Document upload is best-effort, don't block the import
-          }
+          const outcome = await archiveImportedLeasePdf(file, { leaseId: res.data.leaseId, lotId: res.data.lotId });
+          setArchive(outcome.ok ? { status: "ok" } : { status: "failed", error: outcome.error });
         }
         setResult(res.data);
         setStep("success");
@@ -625,11 +581,40 @@ export default function ImportPage() {
             <div className="flex flex-col items-center gap-4 text-center">
               <CheckCircle2 className="h-16 w-16 text-success" />
               <div>
-                <h2 className="text-xl font-bold">Import réalisé avec succès</h2>
+                <h2 className="text-xl font-bold">Bail créé</h2>
                 <p className="text-muted-foreground mt-1">
                   L&apos;immeuble, le lot, le locataire et le bail ont été créés
                 </p>
+                {archive.status === "ok" && (
+                  <p className="mt-1 text-sm text-success">Le PDF du bail est archivé dans les documents du bail.</p>
+                )}
               </div>
+              {archive.status === "failed" && (
+                <div role="alert" className="w-full max-w-xl rounded-md border border-warning-border bg-warning-soft px-4 py-3 text-left text-sm text-warning">
+                  <p className="font-medium">Le bail est créé, mais le PDF n&apos;a pas été archivé.</p>
+                  <p className="mt-1">{archive.error} Déposez à nouveau le PDF : il sera rattaché au bail déjà créé, sans nouvel import.</p>
+                  <input
+                    ref={retryFileRef}
+                    type="file"
+                    accept=".pdf"
+                    className="hidden"
+                    aria-label="PDF du bail à déposer à nouveau"
+                    onChange={(e) => { void retryArchive(e.target.files?.[0] ?? null); e.target.value = ""; }}
+                  />
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {file && (
+                      <Button size="sm" variant="outline" disabled={isRetryingArchive} onClick={() => void retryArchive(file)}>
+                        {isRetryingArchive ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        Déposer à nouveau le même PDF
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline" disabled={isRetryingArchive} onClick={() => retryFileRef.current?.click()}>
+                      <FileText className="h-4 w-4" />
+                      Choisir un autre PDF
+                    </Button>
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap gap-3 mt-2">
                 <Button asChild variant="outline" size="sm">
                   <Link href={`/patrimoine/immeubles/${result.buildingId}`}>
@@ -661,6 +646,7 @@ export default function ImportPage() {
                   setFile(null);
                   setForm(emptyReview());
                   setResult(null);
+                  setArchive({ status: "none" });
                   setUseExistingBuilding(false);
                   setUseExistingTenant(false);
                   setExistingBuildingId("");

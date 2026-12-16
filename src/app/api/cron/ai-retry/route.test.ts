@@ -68,8 +68,8 @@ describe("GET /api/cron/ai-retry", () => {
       }) as never
     );
     const body = await response.json();
-    expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, total: 2, retried: 1, failed: 1 });
+    expect(response.status).toBe(207);
+    expect(body).toEqual({ success: false, outcome: "partial", total: 2, retried: 1, failed: 1 });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -103,8 +103,8 @@ describe("GET /api/cron/ai-retry", () => {
       }) as never
     );
     const body = await response.json();
-    expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, total: 1, retried: 0, failed: 1 });
+    expect(response.status).toBe(500);
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, retried: 0, failed: 1 });
   });
 
   it("retourne 500 si la BDD échoue", async () => {
@@ -115,5 +115,47 @@ describe("GET /api/cron/ai-retry", () => {
       }) as never
     );
     expect(response.status).toBe(500);
+  });
+
+  describe("issue du passage (A248) et échecs de transport (A249)", () => {
+    const req = () =>
+      new Request("http://localhost/api/cron/ai-retry", { headers: { Authorization: "Bearer cron-secret" } }) as never;
+
+    it("toutes les relances en échec → HTTP 500, success false, outcome failure", async () => {
+      prismaMock.document.findMany.mockResolvedValue([{ id: "doc-1" }, { id: "doc-2" }] as never);
+      vi.mocked(fetch).mockResolvedValue({ ok: false, status: 500 } as never);
+
+      const response = await GET(req());
+      const body = await response.json();
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ success: false, outcome: "failure", total: 2, retried: 0, failed: 2 });
+    });
+
+    it("compte un essai quand l'appel n'atteint pas la route d'analyse (transport), sauf si la route a déjà enregistré l'issue", async () => {
+      prismaMock.document.findMany.mockResolvedValue([{ id: "doc-1" }] as never);
+      vi.mocked(fetch).mockRejectedValueOnce(new Error("fetch failed"));
+
+      await GET(req());
+
+      expect(prismaMock.document.updateMany).toHaveBeenCalledTimes(1);
+      const args = prismaMock.document.updateMany.mock.calls[0][0] as {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+      };
+      expect(args.where).toMatchObject({ id: "doc-1", aiStatus: { in: ["error", "pending"] } });
+      // Condition : aucune issue datée depuis le début de l'appel (quota → pas d'essai, A66).
+      expect(JSON.stringify(args.where.OR)).toContain("aiLastErrorAt");
+      expect(args.data).toMatchObject({ aiStatus: "error", aiRetryCount: { increment: 1 } });
+    });
+
+    it("la file avance : 20 documents en échec de transport consomment chacun un essai", async () => {
+      const docs = Array.from({ length: 20 }, (_, i) => ({ id: `doc-${i + 1}` }));
+      prismaMock.document.findMany.mockResolvedValue(docs as never);
+      vi.mocked(fetch).mockRejectedValue(new Error("ECONNRESET"));
+
+      await GET(req());
+
+      expect(prismaMock.document.updateMany).toHaveBeenCalledTimes(20);
+    });
   });
 });

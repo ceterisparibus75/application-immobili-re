@@ -10,7 +10,7 @@ import {
   drawKpiRow,
 } from "../pdf-helpers";
 import { drawPieChart, drawBarChart } from "../pdf-charts";
-import { getActiveLeaseWhere } from "../lease-scope";
+import { getOccupyingLeaseWhere, lotOccupancyAt, occupancyLeaseSelect } from "../lease-scope";
 
 export async function generateVacanceLocative(opts: ReportOptions): Promise<ReportResult> {
   const { societyId, buildingId } = opts;
@@ -18,19 +18,18 @@ export async function generateVacanceLocative(opts: ReportOptions): Promise<Repo
 
   const buildings = await prisma.building.findMany({
     where: { societyId, ...(buildingId ? { id: buildingId } : {}) },
-    include: {
-      lots: {
-        include: {
-          leases: {
-            where: getActiveLeaseWhere(asOf),
-            orderBy: { startDate: "desc" },
-            take: 1,
-          },
-        },
-      },
-    },
+    include: { lots: true },
     orderBy: { name: "asc" },
   });
+  // Occupation à la date du rapport, règle commune (A197, A198) : lots principaux et
+  // secondaires des baux qui occupent (`isLeaseOccupyingAt`, contentieux compris),
+  // composition reconstituée par les avenants de lot.
+  const leases = await prisma.lease.findMany({
+    where: { societyId, ...getOccupyingLeaseWhere(asOf) },
+    select: occupancyLeaseSelect,
+  });
+  const occupancy = lotOccupancyAt(leases, asOf);
+  const isOccupied = (lot: { id: string }) => occupancy.has(lot.id);
 
   const ctx = await initPdf("Vacance locative", "Taux d'occupation et de vacance", opts.society);
 
@@ -45,10 +44,10 @@ export async function generateVacanceLocative(opts: ReportOptions): Promise<Repo
   const buildingStats: { name: string; lots: number; occ: number; vac: number; vacRate: number; surface: number; vacSurface: number }[] = [];
 
   for (const b of buildings) {
-    const occ = b.lots.filter((l) => l.leases.length > 0).length;
+    const occ = b.lots.filter(isOccupied).length;
     const vac = b.lots.length - occ;
     const bSurface = b.lots.reduce((s, l) => s + (l.area ?? 0), 0);
-    const bVacSurface = b.lots.filter((l) => l.leases.length === 0).reduce((s, l) => s + (l.area ?? 0), 0);
+    const bVacSurface = b.lots.filter((l) => !isOccupied(l)).reduce((s, l) => s + (l.area ?? 0), 0);
     totalLots += b.lots.length;
     totalOcc += occ;
     totalVac += vac;

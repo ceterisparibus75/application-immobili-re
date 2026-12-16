@@ -4,6 +4,7 @@ import {
   AI_CHAT_MAX_MESSAGE_LENGTH,
   AI_CHAT_MAX_TOTAL_LENGTH,
   aiChatRequestSchema,
+  chatMessagesToSend,
 } from "./ai-chat-input";
 
 const user = (content: string) => ({ role: "user" as const, content });
@@ -44,5 +45,46 @@ describe("aiChatRequestSchema", () => {
     expect(aiChatRequestSchema.safeParse({ messages: [{ role: "system", content: "x" }] }).success).toBe(false);
     expect(aiChatRequestSchema.safeParse({ messages: [user("a"), assistant("b")] }).success).toBe(false);
     expect(aiChatRequestSchema.safeParse({ messages: [] }).success).toBe(false);
+  });
+
+  it("A262 : une ancienne question trop longue (et la réponse qui la suit) est écartée, la conversation continue", () => {
+    const parsed = aiChatRequestSchema.safeParse({
+      messages: [
+        user("x".repeat(AI_CHAT_MAX_MESSAGE_LENGTH + 1)),
+        assistant("Message trop long (4000 caractères au maximum)"),
+        user("Bonjour"),
+      ],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.messages).toEqual([user("Bonjour")]);
+  });
+
+  it("A262 : la question posée reste refusée si elle dépasse la limite", () => {
+    const parsed = aiChatRequestSchema.safeParse({
+      messages: [user("Bonjour"), assistant("Bonjour !"), user("x".repeat(AI_CHAT_MAX_MESSAGE_LENGTH + 1))],
+    });
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("chatMessagesToSend (A262, côté client)", () => {
+  it("n'envoie ni les messages refusés ni les messages d'erreur", () => {
+    const sent = chatMessagesToSend([
+      { role: "user", content: "trop long", excluded: true },
+      { role: "assistant", content: "Message trop long", excluded: true },
+      { role: "user", content: "Bonjour" },
+      { role: "assistant", content: "Bonjour !" },
+      { role: "user", content: "Et ensuite ?" },
+    ]);
+    expect(sent).toEqual([user("Bonjour"), assistant("Bonjour !"), user("Et ensuite ?")]);
+  });
+
+  it("écarte une ancienne question trop longue et la réponse qui la suit", () => {
+    const sent = chatMessagesToSend([
+      { role: "user", content: "x".repeat(AI_CHAT_MAX_MESSAGE_LENGTH + 1) },
+      { role: "assistant", content: "réponse" },
+      { role: "user", content: "Bonjour" },
+    ]);
+    expect(sent).toEqual([user("Bonjour")]);
   });
 });

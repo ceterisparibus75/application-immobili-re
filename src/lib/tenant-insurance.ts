@@ -18,6 +18,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Échéance la plus lointaine acceptée (contrats pluriannuels compris). */
 export const INSURANCE_MAX_YEARS_AHEAD = 3;
 
+/**
+ * Texte unique « échéance à renseigner », affiché dans le portail et repris dans la
+ * relance par courriel (`sendInsuranceExpiryMissingEmail`).
+ */
+export const INSURANCE_EXPIRY_MISSING_MESSAGE =
+  "Échéance à renseigner : déposez à nouveau votre attestation en indiquant sa date d'échéance.";
+
 /** Préfixe de stockage des attestations d'un locataire (`insurance/<tenantId>/`). */
 export function insuranceStoragePrefix(tenantId: string): string {
   return `${INSURANCE_ROOT}/${tenantId}/`;

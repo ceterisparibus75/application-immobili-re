@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
+import { leasesFromLots } from "@/test/report-leases";
+
+/** Lots (baux imbriqués, pour les revenus) → mocks `lot.findMany` et `lease.findMany` (occupation). */
+function mockLots(lots: Array<Record<string, unknown>>) {
+  lots.forEach((lot, i) => { if (!lot.id) lot.id = `lot-auto-${i + 1}`; });
+  prismaMock.lot.findMany.mockResolvedValue(lots as never);
+  prismaMock.lease.findMany.mockResolvedValue(leasesFromLots(lots as never) as never);
+}
+
 const excelMocks = vi.hoisted(() => {
   const cell = () => ({ value: undefined, font: undefined, alignment: undefined, fill: undefined, numFmt: undefined, border: undefined });
 
@@ -55,7 +64,7 @@ describe("generateRentabiliteLot", () => {
   });
 
   it("génère un xlsx vide avec une ligne TOTAL à zéro", async () => {
-    prismaMock.lot.findMany.mockResolvedValue([] as never);
+    mockLots([] as never);
 
     const result = await generateRentabiliteLot({
       societyId: "society-1",
@@ -74,7 +83,7 @@ describe("generateRentabiliteLot", () => {
   });
 
   it("agrège les revenus annuels par lot et applique le filtre buildingId", async () => {
-    prismaMock.lot.findMany.mockResolvedValue([
+    mockLots([
       {
         building: { name: "Immeuble A" },
         number: "A1",
@@ -156,7 +165,7 @@ describe("generateRentabiliteLot", () => {
   });
 
   it("utilise l'année courante si year absent (ligne 7) et gère marketRentValue null (ligne 63)", async () => {
-    prismaMock.lot.findMany.mockResolvedValue([
+    mockLots([
       {
         building: { name: "Immeuble A" },
         number: "A1",
@@ -187,7 +196,7 @@ describe("generateRentabiliteLot", () => {
   });
 
   it("additionne les revenus de tous les baux successifs du lot sur l'exercice", async () => {
-    prismaMock.lot.findMany.mockResolvedValue([
+    mockLots([
       {
         building: { name: "Immeuble A" },
         number: "A1",

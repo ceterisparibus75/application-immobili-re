@@ -1,13 +1,41 @@
-import type { Prisma } from "@/generated/prisma/client";
+// Périmètre des baux dans les rapports (audit Codex du 16/12/2026, A197 à A199).
+//
+// Règle unique d'occupation : `isLeaseOccupyingAt` (et son équivalent en
+// requête `getOccupyingLeaseWhere`, qui ne fait que présélectionner : le
+// résultat est toujours refiltré par `isLeaseOccupyingAt`). Un bail en
+// contentieux sans sortie effective occupe le lot (A198).
+//
+// Lots d'un bail à une date : lot principal ET lots secondaires (`LeaseLot`),
+// composition reconstituée à la date du rapport par les avenants de lot
+// (`lotIdsAt` / `primaryLotIdAt`, `src/lib/lease-state-at.ts`, A197). Le loyer
+// du bail reste rattaché à son lot principal à cette date : un lot secondaire
+// est occupé mais ne porte aucun loyer (jamais compté deux fois).
 
-const REPORT_ACTIVE_LEASE_STATUSES = ["EN_COURS", "RENOUVELE"] as const;
+import type { Prisma } from "@/generated/prisma/client";
+import { lotAmendmentsSelect, lotIdsAt, primaryLotIdAt } from "@/lib/lease-state-at";
+import { rentAmendmentsInForceSelect } from "@/lib/rent-in-force";
+
+const OCCUPYING_OPEN_STATUSES = ["EN_COURS", "RENOUVELE", "CONTENTIEUX"] as const;
 const REPORT_FINANCIAL_LEASE_STATUSES = ["EN_COURS", "RENOUVELE", "RESILIE", "CONTENTIEUX"] as const;
 
-export function getActiveLeaseWhere(asOf = new Date()): Prisma.LeaseWhereInput {
+/**
+ * Équivalent en requête de `isLeaseOccupyingAt` : baux susceptibles d'occuper
+ * un lot à `asOf`. Toujours refiltrer le résultat par `isLeaseOccupyingAt`.
+ */
+export function getOccupyingLeaseWhere(asOf = new Date()): Prisma.LeaseWhereInput {
   return {
     deletedAt: null,
-    status: { in: [...REPORT_ACTIVE_LEASE_STATUSES] },
     startDate: { lte: asOf },
+    AND: [
+      { OR: [{ exitDate: null }, { exitDate: { gte: asOf } }] },
+      {
+        OR: [
+          { status: { in: [...OCCUPYING_OPEN_STATUSES] } },
+          { status: "RESILIE", exitDate: { gte: asOf } },
+          { status: "RESILIE", exitDate: null, endDate: { gte: asOf } },
+        ],
+      },
+    ],
   };
 }
 
@@ -16,16 +44,18 @@ export function getLeaseOverlapWhere(from: Date, to: Date): Prisma.LeaseWhereInp
     deletedAt: null,
     status: { in: [...REPORT_FINANCIAL_LEASE_STATUSES] },
     startDate: { lte: to },
-    // Inclut les baux en tacite reconduction (EN_COURS/RENOUVELE dont endDate est passée)
-    // en les ajoutant comme branches OR indépendantes avec exitDate null/valide.
+    // Inclut les baux en tacite reconduction (en cours, renouvelés ou en contentieux
+    // dont endDate est passée) en les ajoutant comme branches OR indépendantes avec
+    // exitDate null/valide.
     OR: [
       { endDate: { gte: from }, exitDate: null },
       { endDate: { gte: from }, exitDate: { gte: from } },
-      { status: { in: ["EN_COURS", "RENOUVELE"] }, exitDate: null },
-      { status: { in: ["EN_COURS", "RENOUVELE"] }, exitDate: { gte: from } },
+      { status: { in: [...OCCUPYING_OPEN_STATUSES] }, exitDate: null },
+      { status: { in: [...OCCUPYING_OPEN_STATUSES] }, exitDate: { gte: from } },
     ],
   };
 }
+
 export type LeaseOccupancyFields = {
   status: string;
   startDate: Date | string;
@@ -52,5 +82,102 @@ export function isLeaseOccupyingAt(lease: LeaseOccupancyFields, asOf: Date): boo
     const end = lease.exitDate ?? lease.endDate;
     return end != null && new Date(end).getTime() >= t;
   }
-  return lease.status === "EN_COURS" || lease.status === "RENOUVELE" || lease.status === "CONTENTIEUX";
+  return (OCCUPYING_OPEN_STATUSES as readonly string[]).includes(lease.status);
+}
+
+// ─── Occupation des lots à une date ──────────────────────────────────────────
+
+/**
+ * Avenants d'un bail pour les rapports : une relation Prisma ne se charge
+ * qu'une fois, la sélection réunit donc celle des avenants de loyer
+ * (`rentAmendmentsInForceSelect`, lus par `rentHistory` qui écarte les avenants
+ * sans loyer) et celle des avenants de lot (`lotAmendmentsSelect`).
+ */
+export const reportLeaseAmendmentsSelect = {
+  orderBy: { effectiveDate: "asc" as const },
+  select: {
+    ...rentAmendmentsInForceSelect.select,
+    ...lotAmendmentsSelect.select,
+    amendmentType: true,
+    createdAt: true,
+  },
+};
+
+/** Champs d'un bail nécessaires au calcul d'occupation (`occupancyLeaseSelect`). */
+export const occupancyLeaseSelect = {
+  id: true,
+  lotId: true,
+  status: true,
+  startDate: true,
+  endDate: true,
+  exitDate: true,
+  deletedAt: true,
+  leaseLots: { select: { lotId: true } },
+  amendments: reportLeaseAmendmentsSelect,
+} as const;
+
+export type ReportAmendment = {
+  effectiveDate: Date;
+  previousRentHT?: number | null;
+  newRentHT?: number | null;
+  amendmentType?: string | null;
+  otherChanges?: unknown;
+  createdAt?: Date | null;
+};
+
+export type OccupancyLease = LeaseOccupancyFields & {
+  id: string;
+  lotId: string;
+  leaseLots?: Array<{ lotId: string }> | null;
+  amendments?: ReportAmendment[] | null;
+};
+
+export type LotOccupancy<L extends OccupancyLease> = {
+  lease: L;
+  /** Le lot porte-t-il le loyer du bail (lot principal à la date) ? */
+  isPrimary: boolean;
+  /** Lot principal du bail à la date (porte le loyer). */
+  primaryLotId: string;
+};
+
+function lotAmendmentsOf(lease: OccupancyLease) {
+  return (lease.amendments ?? [])
+    .filter((a) => a.amendmentType == null || a.amendmentType === "AVENANT_LOT")
+    .map((a) => ({ effectiveDate: new Date(a.effectiveDate), otherChanges: a.otherChanges, createdAt: a.createdAt ?? null }));
+}
+
+/** Lot principal et lots du bail à `asOf` (avenants de lot défaits après cette date). */
+export function leaseLotsAt(lease: OccupancyLease, asOf: Date): { primaryLotId: string; lotIds: string[] } {
+  const lotAmendments = lotAmendmentsOf(lease);
+  const primaryLotId = primaryLotIdAt(lease.lotId, lotAmendments, asOf);
+  const lotIds = new Set(lotIdsAt({ lotId: lease.lotId, leaseLots: lease.leaseLots, lotAmendments }, asOf));
+  lotIds.add(primaryLotId);
+  return { primaryLotId, lotIds: [...lotIds] };
+}
+
+/**
+ * Occupation de chaque lot à `asOf` : bail qui l'occupe (`isLeaseOccupyingAt`)
+ * et rôle du lot (principal = porte le loyer, secondaire = occupé sans loyer).
+ * Si deux baux revendiquent un lot (données incohérentes), le lot principal
+ * l'emporte, puis le bail le plus récent.
+ */
+export function lotOccupancyAt<L extends OccupancyLease>(leases: readonly L[], asOf: Date): Map<string, LotOccupancy<L>> {
+  const out = new Map<string, LotOccupancy<L>>();
+  for (const lease of leases) {
+    if (!isLeaseOccupyingAt(lease, asOf)) continue;
+    const { primaryLotId, lotIds } = leaseLotsAt(lease, asOf);
+    for (const lotId of lotIds) {
+      const candidate: LotOccupancy<L> = { lease, isPrimary: lotId === primaryLotId, primaryLotId };
+      const current = out.get(lotId);
+      if (
+        !current ||
+        (candidate.isPrimary && !current.isPrimary) ||
+        (candidate.isPrimary === current.isPrimary &&
+          new Date(lease.startDate).getTime() > new Date(current.lease.startDate).getTime())
+      ) {
+        out.set(lotId, candidate);
+      }
+    }
+  }
+  return out;
 }

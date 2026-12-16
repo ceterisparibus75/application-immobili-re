@@ -6,6 +6,7 @@ import {
   computeArticle669Values,
   defaultBeneficiaryFor,
   getOwnershipAt,
+  ownershipCompleteness,
   snapshotOwnership,
   validateOwnership,
   type OwnershipShare,
@@ -258,5 +259,59 @@ describe("ageAt", () => {
     expect(ageAt(D("1960-06-15"), D("2025-06-14"))).toBe(64);
     expect(ageAt(D("1960-06-15"), D("2025-06-15"))).toBe(65);
     expect(ageAt(D("1960-06-15"), D("2025-12-31"))).toBe(65);
+  });
+});
+
+// ─── Audit Codex du 16/12/2026 : A180, A181, A182 ───
+
+describe("droits de propriété (A180 à A182)", () => {
+  const d = (s: string) => new Date(s);
+  const part = (proprietaireId: string, type: "PLEINE_PROPRIETE" | "USUFRUIT" | "NUE_PROPRIETE", share: number, start = "2016-01-01", end: string | null = null) => ({
+    proprietaireId,
+    type,
+    share,
+    startDate: d(start),
+    endDate: end ? d(end) : null,
+  });
+
+  it("A180 : usufruit temporaire échu → nue-propriété réunie en pleine propriété", () => {
+    const parts = [part("usu", "USUFRUIT", 1, "2016-01-01", "2026-01-01"), part("nu", "NUE_PROPRIETE", 1)];
+    const snap = snapshotOwnership(parts, d("2026-06-01"));
+    expect(snap.consolidated).toBe(true);
+    expect(snap.isDismembered).toBe(false);
+    expect(snap.full.map((p) => p.proprietaireId)).toEqual(["nu"]);
+    expect(allocateAmount(1000, "REVENU", parts, d("2026-06-01"))).toEqual([
+      { proprietaireId: "nu", role: "PLEIN_PROPRIETAIRE", amount: 1000, share: 1 },
+    ]);
+    expect(ownershipCompleteness(parts, d("2026-06-01")).complete).toBe(true);
+    // Avant l'échéance : l'usufruitier perçoit les loyers.
+    expect(snapshotOwnership(parts, d("2025-06-01")).consolidated).toBe(false);
+    expect(allocateAmount(1000, "REVENU", parts, d("2025-06-01"))[0]?.proprietaireId).toBe("usu");
+  });
+
+  it("A180 : nue-propriété seule sans usufruit éteint → incomplète, jamais réunie d'office", () => {
+    const parts = [part("nu", "NUE_PROPRIETE", 1)];
+    expect(snapshotOwnership(parts, d("2026-06-01")).consolidated).toBe(false);
+    expect(ownershipCompleteness(parts, d("2026-06-01")).complete).toBe(false);
+  });
+
+  it("A181 : messages des droits incomplets", () => {
+    expect(ownershipCompleteness([part("a", "PLEINE_PROPRIETE", 0.4)], d("2026-06-01")).message).toBe(
+      "Droits incomplets : 40 % renseignés",
+    );
+    expect(
+      ownershipCompleteness([part("u", "USUFRUIT", 1), part("n", "NUE_PROPRIETE", 0.5)], d("2026-06-01")).message,
+    ).toBe("Droits incomplets : usufruit 100 % renseigné, nue-propriété 50 % renseignée");
+    expect(ownershipCompleteness([], d("2026-06-01")).complete).toBe(false);
+    expect(
+      ownershipCompleteness([part("a", "PLEINE_PROPRIETE", 1 / 3), part("b", "PLEINE_PROPRIETE", 1 / 3), part("c", "PLEINE_PROPRIETE", 1 / 3)], d("2026-06-01")).complete,
+    ).toBe(true);
+  });
+
+  it("A182 : répartition au centime par les plus grands restes", () => {
+    const parts = [part("a", "PLEINE_PROPRIETE", 1 / 3), part("b", "PLEINE_PROPRIETE", 1 / 3), part("c", "PLEINE_PROPRIETE", 1 / 3)];
+    const lines = allocateAmount(1000, "REVENU", parts, d("2026-06-01"));
+    expect(lines.map((l) => l.amount)).toEqual([333.34, 333.33, 333.33]);
+    expect(lines.reduce((s, l) => s + Math.round(l.amount * 100), 0)).toBe(100000);
   });
 });

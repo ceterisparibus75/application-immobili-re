@@ -145,11 +145,12 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
         </Card>
       </div>
       <DocumentsClient
+        key={params.documentId ?? "documents"}
         societyId={societyId}
+        initialDocumentId={params.documentId}
         initialDocuments={documents}
         datarooms={datarooms}
         tenantId={tenantId}
-        initialDocumentId={params.documentId}
       />
     </div>
   );

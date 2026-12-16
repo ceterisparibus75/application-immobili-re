@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { ownerBornAmount, type ChargeNature } from "@/lib/charge-allocation";
 import { loanOutstandingAt } from "@/lib/loan-outstanding";
 import type { ValuationInput, RentValuationInput } from "./types";
@@ -26,6 +26,7 @@ export async function collectBuildingData(
             include: {
               // Loyer en vigueur (A56) : une révision validée à effet futur ne compte pas encore
               rentRevisions: rentRevisionsInForceSelect,
+              amendments: rentAmendmentsInForceSelect, // avenants de loyer (A199)
               tenant: {
                 select: {
                   firstName: true,
@@ -296,6 +297,7 @@ export async function collectLeaseData(
         },
       },
       rentRevisions: rentRevisionsInForceSelect,
+      amendments: rentAmendmentsInForceSelect, // avenants de loyer (A199)
       tenant: {
         select: {
           entityType: true,

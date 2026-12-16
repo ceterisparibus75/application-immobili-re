@@ -28,6 +28,7 @@ import {
   sendPortalActivationEmail,
   sendPortalLoginCodeEmail,
   sendInsuranceReminderEmail,
+  sendInsuranceExpiryMissingEmail,
   sendDataroomDocumentAddedEmail,
   sendDataroomAccessEmail,
   sendInvoiceReminderEmail,
@@ -536,6 +537,22 @@ describe("sendInsuranceReminderEmail", () => {
         subject: expect.stringContaining("assurance"),
       })
     );
+  });
+});
+
+describe("sendInsuranceExpiryMissingEmail", () => {
+  it("invite à redéposer l'attestation avec sa date, avec le texte du portail", async () => {
+    const result = await sendInsuranceExpiryMissingEmail({
+      to: "tenant@example.com",
+      tenantName: "Sophie Martin",
+      societyName: "SCI Test",
+      portalUrl: "https://portal.example.com",
+    });
+    expect(result.success).toBe(true);
+    const sent = mockEmailsSend.mock.calls.at(-1)?.[0] as { subject: string; html: string };
+    expect(sent.subject).toContain("échéance");
+    expect(sent.html).toContain("Échéance à renseigner : déposez à nouveau votre attestation en indiquant sa date d&#39;échéance.");
+    expect(sent.html).toContain("https://portal.example.com/portal/assurance");
   });
 });
 

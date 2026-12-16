@@ -1,6 +1,7 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { buildRentCallLines, findBlockingRentCallForPart, rentCallHistorySelect, rentCallParts } from "@/actions/invoice-shared";
 import {
@@ -19,7 +20,11 @@ export async function GET(req: NextRequest) {
 
   try {
     const results = await generateDraftInvoices();
-    return NextResponse.json({ success: true, ...results });
+    // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
+    return cronJsonResponse(
+      { ...results },
+      { succeeded: results.created + results.skipped + results.notified, failed: results.errors.length }
+    );
   } catch (error) {
     console.error("[cron/generate-drafts]", error);
     return NextResponse.json(

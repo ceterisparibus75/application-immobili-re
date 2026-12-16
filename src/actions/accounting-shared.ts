@@ -7,6 +7,11 @@ import {
   findUnbalancedLetteringGroups,
   type UnbalancedLetteringGroup,
 } from "@/lib/lettering-balance";
+import {
+  emptyMovementFingerprint,
+  loadAccountMovementFingerprints,
+  reviewFreshness,
+} from "@/lib/account-review-fingerprint";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -83,6 +88,8 @@ export type FiscalYearCloseChecklist = {
   draftCount: number;
   movedAccountCount: number;
   reviewedAccountCount: number;
+  /** Comptes validés dont les mouvements ont changé depuis la validation (A161). */
+  staleReviewCount: number;
   issueCount: number;
   unletteredTiersCount: number;
   /** Groupes de lettrage dont les débits ≠ les crédits (centimes entiers). */
@@ -168,16 +175,31 @@ export async function buildFiscalYearCloseChecklist(
 
   const accountIds = [...new Set(lines.map((line) => line.accountId))];
   let reviewedCount = 0;
+  let staleReviewCount = 0;
   let issueCount = 0;
   if (accountIds.length > 0) {
-    reviewedCount = await prisma.accountReview.count({
+    // Une révision validée ne compte que si les mouvements du compte sont ceux validés (A161) :
+    // empreinte mémorisée à la validation comparée aux mouvements actuels.
+    const validatedReviews = await prisma.accountReview.findMany({
       where: {
         societyId,
         fiscalYearId,
         accountId: { in: accountIds },
         status: "REVIEWED",
       },
-    }) ?? 0;
+      select: { accountId: true, reviewedFingerprint: true },
+    }) ?? [];
+    const currentFingerprints = await loadAccountMovementFingerprints(
+      prisma,
+      societyId,
+      fy,
+      validatedReviews.map((review) => review.accountId),
+    );
+    for (const review of validatedReviews) {
+      const current = currentFingerprints.get(review.accountId) ?? emptyMovementFingerprint();
+      if (reviewFreshness(review.reviewedFingerprint, current) === "CURRENT") reviewedCount += 1;
+      else staleReviewCount += 1;
+    }
     issueCount = await prisma.accountReview.count({
       where: {
         societyId,
@@ -259,6 +281,8 @@ export async function buildFiscalYearCloseChecklist(
       status: issueCount === 0 && unreviewedCount === 0 ? "PASS" : "BLOCKING",
       detail: issueCount > 0
         ? `${issueCount} compte(s) ont encore un point de révision ouvert`
+        : staleReviewCount > 0
+          ? `${staleReviewCount} compte(s) révisé(s) dont les mouvements ont changé depuis la révision : à revoir avant la clôture`
         : unreviewedCount > 0
           ? `${unreviewedCount} compte(s) mouvementé(s) restent à réviser avant la clôture`
           : accountIds.length === 0
@@ -309,6 +333,7 @@ export async function buildFiscalYearCloseChecklist(
     draftCount: drafts,
     movedAccountCount: accountIds.length,
     reviewedAccountCount: reviewedCount,
+    staleReviewCount,
     issueCount,
     unletteredTiersCount,
     unbalancedLetteringGroups,
