@@ -225,13 +225,78 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
   });
 
   it("A299 — reconnaît le paiement Stripe (payment_intent) noté sur un paiement existant", async () => {
-    mockInvoice({ payments: [{ amount: 1200, reference: "cs_autre", notes: "Paiement en ligne Stripe — session cs_autre, paiement pi_123" }] });
+    mockInvoice({ payments: [{ amount: 1200, method: "carte", reference: "cs_autre", notes: "Paiement en ligne Stripe — session cs_autre, paiement pi_123" }] });
     constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { id: "cs_nouvelle", payment_intent: "pi_123" }));
 
     await POST(webhookRequest());
 
     expect(prismaMock.payment.create).not.toHaveBeenCalled();
     expect(prismaMock.tenantBalanceAdjustment.create).not.toHaveBeenCalled();
+  });
+
+  it("revue A299 — une note manuelle citant la session ne bloque pas l'enregistrement", async () => {
+    mockInvoice({ payments: [{ amount: 10, method: "virement", reference: "VIR", notes: "relance envoyée, lien cs_1 ouvert" }] });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 50000 }));
+    await POST(webhookRequest());
+    expect(prismaMock.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ amount: 500, reference: "cs_1" }) })
+    );
+  });
+
+  it("revue A299 — journalise chaque livraison ignorée car déjà enregistrée, avec la session", async () => {
+    mockInvoice({ payments: [{ amount: 500, method: "carte", reference: "cs_1" }] });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 50000 }));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await POST(webhookRequest());
+    expect(errors.mock.calls.flat().join(" ")).toMatch(/déjà enregistrée.*cs_1/);
+    errors.mockRestore();
+  });
+
+  it("revue A299 — cherche les reprises de la session dans toute la société", async () => {
+    mockInvoice({ tenantId: "ten-1" });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur"));
+    await POST(webhookRequest());
+    const where = prismaMock.tenantBalanceAdjustment.findMany.mock.calls[0][0]?.where as Record<string, unknown>;
+    expect(where.societyId).toBe("soc-1");
+    expect(where).not.toHaveProperty("tenantId");
+  });
+
+  it.each(["BROUILLON", "ANNULEE", "IRRECOUVRABLE"])(
+    "revue A299 — facture %s payée par un ancien lien : statut inchangé, tout au crédit avec notification",
+    async (status) => {
+      mockInvoice({ status, tenantId: "ten-1", invoiceType: "APPEL_LOYER" });
+      prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "u1" }] as never);
+      constructEvent.mockReturnValue(checkoutEvent("acct_bailleur"));
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await POST(webhookRequest());
+      expect(prismaMock.payment.create).not.toHaveBeenCalled();
+      expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+      expect(prismaMock.tenantBalanceAdjustment.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ amount: -1200, source: "STRIPE_TROP_PERCU" }) })
+      );
+      expect(prismaMock.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ message: expect.stringContaining("la facture est inchangée") }) })
+      );
+      errors.mockRestore();
+    }
+  );
+
+  it("revue A299 — facture en litige payée en partie : reste LITIGIEUX", async () => {
+    mockInvoice({ status: "LITIGIEUX" });
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur", { amount_total: 40000 }));
+    await POST(webhookRequest());
+    expect(prismaMock.invoice.update.mock.calls[0][0].data.status).toBe("LITIGIEUX");
+  });
+
+  it("revue A299 — une panne d'envoi des webhooks sortants n'empêche pas la réponse 200", async () => {
+    const events = await import("@/lib/webhooks/business-events");
+    const spy = vi.spyOn(events, "emitPaymentOutcome").mockRejectedValueOnce(new Error("panne"));
+    mockInvoice();
+    constructEvent.mockReturnValue(checkoutEvent("acct_bailleur"));
+    const res = await POST(webhookRequest());
+    expect(res.status).toBe(200);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it("accepte une seconde session partielle d'une facture déjà payée en partie en ligne", async () => {
@@ -260,5 +325,23 @@ describe("POST /api/webhooks/stripe-connect — checkout.session.completed", () 
     await POST(webhookRequest());
 
     expect(prismaMock.payment.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/webhooks/stripe-connect — account.application.deauthorized", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_test";
+  });
+
+  it("revue A299 — oublie les sessions mémorisées des factures de la société", async () => {
+    prismaMock.society.findFirst.mockResolvedValue({ id: "soc-1" } as never);
+    constructEvent.mockReturnValue({ type: "account.application.deauthorized", account: "acct_bailleur", data: { object: {} } });
+    const res = await POST(webhookRequest());
+    expect(res.status).toBe(200);
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      where: { societyId: "soc-1", stripeCheckoutSessionId: { not: null } },
+      data: { stripeCheckoutSessionId: null, stripePaymentUrl: null },
+    });
   });
 });

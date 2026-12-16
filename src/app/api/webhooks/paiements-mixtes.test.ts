@@ -15,8 +15,16 @@ import { prismaMock } from "@/test/mocks/prisma";
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@/lib/webhook-rate-limit", () => ({ enforceWebhookRateLimit: vi.fn().mockResolvedValue(null) }));
-const { constructEvent } = vi.hoisted(() => ({ constructEvent: vi.fn() }));
-vi.mock("@/lib/stripe", () => ({ getStripe: vi.fn(() => ({ webhooks: { constructEvent } })) }));
+const { constructEvent, sessions } = vi.hoisted(() => ({
+  constructEvent: vi.fn(),
+  sessions: { create: vi.fn(), retrieve: vi.fn(), expire: vi.fn() },
+}));
+vi.mock("@/lib/stripe", () => ({ getStripe: vi.fn(() => ({ webhooks: { constructEvent }, checkout: { sessions } })) }));
+vi.mock("@/lib/action-society", () => ({
+  requireSocietyActionContext: async () => ({ userId: "gestionnaire" }), UnauthenticatedActionError: class extends Error {},
+}));
+vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/gocardless-sepa", async (original) => ({
   ...await original<typeof import("@/lib/gocardless-sepa")>(),
   getPayment: vi.fn(),
@@ -34,11 +42,14 @@ import { getPayment } from "@/lib/gocardless-sepa";
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { POST as stripePOST } from "./stripe-connect/route";
 import { POST as gocardlessPOST } from "./gocardless/route";
+import { createInvoicePaymentLink } from "@/actions/tenant-payment";
+import { emitPaymentOutcome } from "@/lib/webhooks/business-events";
+import { createInternalNotification } from "@/lib/notifications-internal";
 
 // ─── Base en mémoire ────────────────────────────────────────────────────────
 
 type Row = Record<string, unknown>;
-type Store = { invoice: Row; creditNotes: Row[]; payments: Row[]; adjustments: Row[] };
+type Store = { invoice: Row; creditNotes: Row[]; payments: Row[]; adjustments: Row[]; notifications: Row[] };
 let db: Store;
 let seq = 0;
 
@@ -100,8 +111,12 @@ function installFakePrisma() {
     return row;
   }) as never);
   prismaMock.sepaMandate.findFirst.mockResolvedValue({ id: "mandat" } as never);
-  prismaMock.society.findUnique.mockResolvedValue(null as never);
-  prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+  prismaMock.society.findUnique.mockResolvedValue({ stripeConnectId: "acct_bailleur", stripeConnectStatus: "active", name: "SCI", userSocieties: [] } as never);
+  prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "gestionnaire" }] as never);
+  prismaMock.notification.create.mockImplementation((async ({ data }: { data: Row }) => {
+    db.notifications.push(data);
+    return data;
+  }) as never);
   prismaMock.bankReconciliation.findMany.mockResolvedValue([] as never);
 }
 
@@ -117,6 +132,7 @@ function seed(opts: { creditNotes?: Row[] } = {}) {
     creditNotes: opts.creditNotes ?? [],
     payments: [],
     adjustments: [],
+    notifications: [],
   };
 }
 
@@ -308,5 +324,120 @@ describe("Trop-perçu d'un centime — A301", () => {
     expect(db.payments.filter((p) => p.method === "carte").map((p) => p.amount)).toEqual([0.01]);
     expect(db.invoice.status).toBe("PAYE");
     expect(await tenantBalance()).toBe(0);
+  });
+});
+
+// ─── Revue adverse A299 (16/12/2026) ────────────────────────────────────────
+
+describe("Revue A299 — crédit carte après rejet du SEPA", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_test";
+    process.env.GOCARDLESS_PAYMENTS_WEBHOOK_SECRET = GC_SECRET;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seed();
+    installFakePrisma();
+  });
+
+  const creditNotices = () => db.notifications.filter((n) => n.title === "Crédit carte à imputer");
+
+  it("scénario complet : facture rouverte, crédit équivalent — avertissement unique, aucun lien de paiement", async () => {
+    await gocardless("confirmed");
+    await stripe({ id: "cs_ancien", amountCents: 100000 });
+    expect(creditNotices()).toHaveLength(0);
+    await gocardless("failed");
+    await gocardless("failed"); // rejeu du rejet : pas de second avertissement
+
+    expect(db.invoice.status).not.toBe("PAYE");
+    expect(await tenantBalance()).toBe(0);
+    expect(creditNotices()).toHaveLength(1);
+    expect(creditNotices()[0].message).toContain("1000.00 €");
+    const res = await createInvoicePaymentLink("soc-1", "inv-1");
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/Imputez ce crédit/);
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("cas partiel 400/1 000 : reste dû 400 € couvert par le crédit de 400 € — avertissement, aucun lien", async () => {
+    await gocardless("confirmed", 40000);
+    await stripe({ id: "cs_1", amountCents: 100000 });
+    await gocardless("failed");
+
+    expect(db.invoice.status).toBe("PARTIELLEMENT_PAYE");
+    expect(await tenantBalance()).toBe(0);
+    expect(creditNotices()).toHaveLength(1);
+    expect(creditNotices()[0].message).toContain("400.00 €");
+    const res = await createInvoicePaymentLink("soc-1", "inv-1");
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/Imputez ce crédit/);
+  });
+
+  it("rejet sans crédit carte : aucun avertissement, un lien reste possible", async () => {
+    sessions.create.mockResolvedValue({ id: "cs_nouveau", url: "https://example.org/payer" });
+    await gocardless("confirmed");
+    await gocardless("failed");
+    expect(creditNotices()).toHaveLength(0);
+    const res = await createInvoicePaymentLink("soc-1", "inv-1");
+    expect(res.success).toBe(true);
+    expect(sessions.create.mock.calls[0][0].line_items[0].price_data.unit_amount).toBe(100000);
+  });
+});
+
+describe("Revue A299 — sondes adverses reprises", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_test";
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    seed();
+    installFakePrisma();
+    db.invoice.sepaPaymentId = null;
+  });
+
+  it.each(["ANNULEE", "BROUILLON", "IRRECOUVRABLE"])("facture %s payée par un ancien lien : statut inchangé, tout au crédit", async (status) => {
+    db.invoice.status = status;
+    await stripe({ id: "cs_x", amountCents: 100000 });
+    expect(db.invoice.status).toBe(status);
+    expect(db.payments).toHaveLength(0);
+    expect(db.adjustments.map((a) => a.amount)).toEqual([-1000]);
+    expect(vi.mocked(createInternalNotification)).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Trop-perçu sur un paiement en ligne", message: expect.stringContaining("la facture est inchangée") }),
+    );
+  });
+
+  it("facture LITIGIEUX payée en partie : reste en litige", async () => {
+    db.invoice.status = "LITIGIEUX";
+    await stripe({ id: "cs_x", amountCents: 40000 });
+    expect(db.invoice.status).toBe("LITIGIEUX");
+  });
+
+  it("note d'un paiement manuel citant la session : le paiement Stripe est enregistré", async () => {
+    db.payments.push({ id: "man", invoiceId: "inv-1", amount: 10, method: "virement", reference: "VIR", notes: "relance envoyée, lien cs_live_abc ouvert" });
+    await stripe({ id: "cs_live_abc", amountCents: 100000 });
+    expect(db.payments.filter((p) => p.method === "carte").map((p) => p.amount)).toEqual([990]);
+    expect(db.adjustments.map((a) => a.amount)).toEqual([-10]);
+  });
+
+  it("panne d'envoi des webhooks sortants : réponse 200, paiement enregistré une fois", async () => {
+    vi.mocked(emitPaymentOutcome).mockRejectedValueOnce(new Error("panne"));
+    await stripe({ id: "cs_e", amountCents: 100000 });
+    await stripe({ id: "cs_e", amountCents: 100000 });
+    expect(db.payments).toHaveLength(1);
+    expect(vi.mocked(emitPaymentOutcome)).toHaveBeenCalledTimes(1);
+  });
+
+  it("excédent seul sur facture soldée : aucun événement de paiement sortant", async () => {
+    db.invoice.status = "PAYE";
+    db.payments.push({ id: "vir", invoiceId: "inv-1", amount: 1000, method: "virement", reference: "VIR-1" });
+    await stripe({ id: "cs_s6", amountCents: 50000 });
+    expect(vi.mocked(emitPaymentOutcome)).not.toHaveBeenCalled();
+    expect(db.adjustments.map((a) => a.amount)).toEqual([-500]);
+  });
+
+  it("total à fraction de centime : tout le montant encaissé est représenté", async () => {
+    db.invoice.totalTTC = 929.025;
+    await stripe({ id: "cs_s7", amountCents: 92903 });
+    expect(db.invoice.status).toBe("PAYE");
+    const represented = sum(db.payments) - sum(db.adjustments);
+    expect(Math.round(represented * 100)).toBe(92903);
   });
 });

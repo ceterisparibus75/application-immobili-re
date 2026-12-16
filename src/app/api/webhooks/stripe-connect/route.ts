@@ -9,6 +9,8 @@ import { env } from "@/lib/env";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
+import { reportError } from "@/lib/non-blocking-log";
+import { STRIPE_EXCESS_SOURCE, stripeExcessInvoiceMarker, stripeExcessLabel } from "@/lib/stripe-excess";
 
 /**
  * Webhook Stripe Connect — événements relatifs aux comptes connectés
@@ -133,12 +135,13 @@ async function handleCheckoutCompleted(
         tenantId: true,
         leaseId: true,
         invoiceNumber: true,
+        invoiceType: true,
         totalTTC: true,
         isThirdPartyManaged: true,
         expectedNetAmount: true,
         creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
         status: true,
-        payments: { select: { amount: true, reference: true, notes: true } },
+        payments: { select: { amount: true, reference: true, notes: true, method: true } },
         society: { select: { stripeConnectId: true } },
       },
     });
@@ -154,19 +157,32 @@ async function handleCheckoutCompleted(
     }
 
     // Session déjà enregistrée — en paiement OU en trop-perçu (A299) : rien à faire,
-    // même si la facture a été rouverte depuis (rejet d'un prélèvement).
-    if (invoice.payments.some((payment) => matchesStripeKeys(payment, keys))) return;
+    // même si la facture a été rouverte depuis (rejet d'un prélèvement). Les notes
+    // ne sont lues que sur les lignes écrites par ce webhook (paiement carte,
+    // reprise STRIPE_TROP_PERCU) : une note manuelle citant la session ne suffit pas.
+    // Reprises cherchées dans toute la société (le locataire a pu changer).
+    if (invoice.payments.some((payment) => matchesStripeKeys(payment, keys, payment.method === "carte"))) {
+      console.error(`[stripe-connect webhook] Session déjà enregistrée en paiement (${trace}, facture ${invoice.id}) — livraison ignorée`);
+      return;
+    }
     const adjustments = await tx.tenantBalanceAdjustment.findMany({
       where: {
         societyId: invoice.societyId,
-        tenantId: invoice.tenantId,
         OR: [{ reference: { in: keys } }, { source: STRIPE_EXCESS_SOURCE }],
       },
-      select: { reference: true, notes: true },
+      select: { reference: true, notes: true, source: true },
     });
-    if (adjustments.some((adjustment) => matchesStripeKeys(adjustment, keys))) return;
+    if (adjustments.some((adjustment) => matchesStripeKeys(adjustment, keys, adjustment.source === STRIPE_EXCESS_SOURCE))) {
+      console.error(`[stripe-connect webhook] Session déjà enregistrée en trop-perçu (${trace}, facture ${invoice.id}) — livraison ignorée`);
+      return;
+    }
 
-    const remaining = invoiceOutstanding(invoice, { basis: "locataire" });
+    // Facture qui ne se règle pas (brouillon, annulée, irrécouvrable, avoir,
+    // quittance) : son statut n'est jamais modifié, tout l'encaissement va au
+    // crédit du locataire (même garde que le webhook GoCardless).
+    const notPayable =
+      NOT_PAYABLE_STATUSES.includes(invoice.status) || invoice.invoiceType === "AVOIR" || invoice.invoiceType === "QUITTANCE";
+    const remaining = notPayable ? 0 : invoiceOutstanding(invoice, { basis: "locataire" });
     const remainingCents = Math.round(roundCents(remaining) * 100);
 
     // Anomalie A06 (17/12/2026) : l'argent encaissé par Stripe est toujours
@@ -184,6 +200,8 @@ async function handleCheckoutCompleted(
 
     if (appliedCents > 0) {
       const isFullyPaid = appliedCents >= remainingCents;
+      // Facture en litige : elle le reste tant qu'un reste dû subsiste (comme GoCardless).
+      const nextStatus = isFullyPaid ? "PAYE" : invoice.status === "LITIGIEUX" ? "LITIGIEUX" : "PARTIELLEMENT_PAYE";
       const payment = await tx.payment.create({
         data: {
           invoiceId: invoice.id,
@@ -199,13 +217,13 @@ async function handleCheckoutCompleted(
         where: { id: invoice.id },
         data: {
           stripePaymentPaidAt: new Date(),
-          status: isFullyPaid ? "PAYE" : "PARTIELLEMENT_PAYE",
+          status: nextStatus,
         },
       });
       outcome = {
         societyId: invoice.societyId,
         paymentIds: [payment.id],
-        paidInvoiceIds: becamePaid(invoice.status, isFullyPaid ? "PAYE" : "PARTIELLEMENT_PAYE") ? [invoice.id] : [],
+        paidInvoiceIds: becamePaid(invoice.status, nextStatus) ? [invoice.id] : [],
       };
     }
 
@@ -215,27 +233,44 @@ async function handleCheckoutCompleted(
           societyId: invoice.societyId,
           tenantId: invoice.tenantId,
           leaseId: invoice.leaseId ?? null,
-          label: `Trop-perçu paiement en ligne — facture ${invoice.invoiceNumber ?? invoice.id}`,
+          label: stripeExcessLabel(invoice.invoiceNumber, invoice.id),
           amount: -excess,
           dueDate: new Date(),
           reference: session.id,
-          notes: `Stripe a encaissé ${amount.toFixed(2)} € pour un reste dû de ${(remainingCents / 100).toFixed(2)} € : excédent de ${excess.toFixed(2)} € porté au crédit du locataire (à rembourser ou à imputer). ${trace}.`,
+          notes: `${notPayable ? `Facture ${statusLabel(invoice.status, invoice.invoiceType)} : rien n'est imputé. ` : ""}Stripe a encaissé ${amount.toFixed(2)} € pour un reste dû de ${(remainingCents / 100).toFixed(2)} € : excédent de ${excess.toFixed(2)} € porté au crédit du locataire (à rembourser ou à imputer). ${trace}. ${stripeExcessInvoiceMarker(invoice.id)}`,
           source: STRIPE_EXCESS_SOURCE,
         },
       });
       console.error(
         `[stripe-connect webhook] Trop-perçu de ${excess.toFixed(2)} € sur la facture ${invoice.id} (${trace}) — porté au crédit du locataire`
       );
-      excessAlert = { societyId: invoice.societyId, invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, excess };
+      excessAlert = {
+        societyId: invoice.societyId, invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, excess,
+        notPayableLabel: notPayable ? statusLabel(invoice.status, invoice.invoiceType) : null,
+      };
     }
   });
 
+  // Après la transaction validée : une panne d'envoi ne doit pas faire répondre
+  // 500 (le rejeu de Stripe serait ignoré et l'événement définitivement perdu).
   const emitted = outcome as { societyId: string; paymentIds: string[]; paidInvoiceIds: string[] } | null;
-  if (emitted) await emitPaymentOutcome(emitted.societyId, emitted);
+  if (emitted) {
+    try {
+      await emitPaymentOutcome(emitted.societyId, emitted);
+    } catch (error) {
+      reportError("stripe-connect.emit-payment-outcome", error, { invoiceId, sessionId: session.id });
+    }
+  }
   if (excessAlert) await notifyStripeExcess(excessAlert);
 }
 
-const STRIPE_EXCESS_SOURCE = "STRIPE_TROP_PERCU";
+const NOT_PAYABLE_STATUSES: string[] = ["BROUILLON", "ANNULEE", "IRRECOUVRABLE"];
+
+function statusLabel(status: string, invoiceType: string): string {
+  if (invoiceType === "AVOIR") return "de type avoir";
+  if (invoiceType === "QUITTANCE") return "de type quittance";
+  return status === "BROUILLON" ? "en brouillon" : status === "ANNULEE" ? "annulée" : "irrécouvrable";
+}
 
 function stripePaymentIntentId(session: Stripe.Checkout.Session): string | null {
   const pi = session.payment_intent;
@@ -253,15 +288,27 @@ function stripeSessionKeys(sessionId: string, paymentIntentId: string | null): s
  * Les identifiants Stripe (`cs_`, `pi_` + 24 caractères au moins) ne peuvent
  * pas se confondre par inclusion.
  */
-function matchesStripeKeys(row: { reference: string | null; notes?: string | null }, keys: string[]): boolean {
-  return keys.some((key) => row.reference === key || Boolean(row.notes && new RegExp(`\\b${escapeRegExp(key)}\\b`).test(row.notes)));
+function matchesStripeKeys(
+  row: { reference: string | null; notes?: string | null },
+  keys: string[],
+  writtenByWebhook: boolean,
+): boolean {
+  return keys.some(
+    (key) =>
+      row.reference === key ||
+      Boolean(writtenByWebhook && row.notes && new RegExp(`\\b${escapeRegExp(key)}\\b`).test(row.notes))
+  );
 }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-type StripeExcessAlert = { societyId: string; invoiceId: string; invoiceNumber: string | null; excess: number };
+type StripeExcessAlert = {
+  societyId: string; invoiceId: string; invoiceNumber: string | null; excess: number;
+  /** Facture qui ne se règle pas (brouillon, annulée…) : tout le montant est au crédit. */
+  notPayableLabel: string | null;
+};
 
 /** Alerte des gestionnaires de la société (hors transaction, non bloquante). */
 async function notifyStripeExcess(alert: StripeExcessAlert) {
@@ -277,7 +324,9 @@ async function notifyStripeExcess(alert: StripeExcessAlert) {
         societyId: alert.societyId,
         type: "PAYMENT_RECEIVED",
         title: "Trop-perçu sur un paiement en ligne",
-        message: `Le paiement en ligne de la facture ${alert.invoiceNumber ?? ""} dépasse le reste dû de ${alert.excess.toFixed(2)} € : l'excédent est inscrit au crédit du locataire.`,
+        message: alert.notPayableLabel
+          ? `Un paiement en ligne de ${alert.excess.toFixed(2)} € a été reçu pour la facture ${alert.invoiceNumber ?? ""}, ${alert.notPayableLabel} : le montant est inscrit au crédit du locataire, la facture est inchangée.`
+          : `Le paiement en ligne de la facture ${alert.invoiceNumber ?? ""} dépasse le reste dû de ${alert.excess.toFixed(2)} € : l'excédent est inscrit au crédit du locataire.`,
         link: `/facturation/${alert.invoiceId}`,
       });
     }
@@ -308,12 +357,19 @@ async function handleAccountDeauthorized(stripeAccountId: string | null | undefi
     select: { id: true },
   });
   if (!society) return;
-  await prisma.society.update({
-    where: { id: society.id },
-    data: {
-      stripeConnectId: null,
-      stripeConnectStatus: null,
-      stripeConnectAt: null,
-    },
-  });
+  await prisma.$transaction([
+    prisma.society.update({
+      where: { id: society.id },
+      data: {
+        stripeConnectId: null,
+        stripeConnectStatus: null,
+        stripeConnectAt: null,
+      },
+    }),
+    // Sessions mémorisées de l'ancien compte oubliées (revue A299).
+    prisma.invoice.updateMany({
+      where: { societyId: society.id, stripeCheckoutSessionId: { not: null } },
+      data: { stripeCheckoutSessionId: null, stripePaymentUrl: null },
+    }),
+  ]);
 }

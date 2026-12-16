@@ -173,6 +173,26 @@ describe("sendManualReminder", () => {
     expect(JSON.stringify(vi.mocked(sendReminderEmail).mock.calls.at(-1))).toContain("https://example.org/payer");
   });
 
+  it("revue A299 — relance envoyée sans lien quand le lien est refusé (crédit du locataire à imputer)", async () => {
+    const { createInvoicePaymentLink } = await import("@/actions/tenant-payment");
+    const { sendReminderEmail } = await import("@/lib/email");
+    vi.mocked(createInvoicePaymentLink).mockResolvedValueOnce({ success: false, error: "Imputez ce crédit" });
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
+      status: "EN_RETARD",
+      lease: {
+        ...makeInvoice().lease,
+        society: { id: SOCIETY_ID, name: "Ma SCI", stripeConnectId: "acct", stripeConnectStatus: "active" },
+      },
+    }) as never);
+    prismaMock.reminder.create.mockResolvedValue({ id: REMINDER_ID } as never);
+    prismaMock.reminder.update.mockResolvedValue({} as never);
+
+    const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
+    expect(result.success).toBe(true);
+    expect(vi.mocked(sendReminderEmail).mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ paymentUrl: null }));
+  });
+
   it("utilise l'email de facturation du locataire en priorité", async () => {
     const { sendReminderEmail } = await import("@/lib/email");
 
