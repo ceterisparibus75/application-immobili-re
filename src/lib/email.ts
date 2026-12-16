@@ -10,7 +10,7 @@ import {
   markEmailDeliveryProofFailed,
   markEmailDeliveryProofSent,
 } from "@/lib/email-delivery-proof";
-import { EMAIL_PROOF_TAG } from "@/lib/email-delivery-transitions";
+import { EMAIL_PROOF_PENDING_TAG, EMAIL_PROOF_TAG } from "@/lib/email-delivery-transitions";
 import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
@@ -359,8 +359,10 @@ export type SendMailOptions = {
  * l'identifiant Resend) et sert de clé d'idempotence (un nouvel essai ne
  * renvoie pas le courriel). Après l'envoi : identifiant Resend rattaché et
  * statut SENT, ou FAILED avec le motif. Si la preuve ne peut pas être créée
- * avant, l'envoi part quand même et la preuve est créée après (ancien
- * comportement), l'erreur étant renvoyée dans `proofError`.
+ * avant, l'envoi part quand même avec le tag `mygestia_proof_pending` et la
+ * preuve est créée après, l'erreur étant renvoyée dans `proofError` ; les
+ * événements reçus entre-temps sont conservés par le webhook et rejoués à la
+ * création (contre-audit A230).
  */
 export async function sendMail(
   to: string,
@@ -410,7 +412,15 @@ export async function sendMail(
       proofError = created.proofError;
     }
 
-    const tags = [...(proofId ? [{ name: EMAIL_PROOF_TAG, value: proofId }] : []), ...(options?.tags ?? [])];
+    // Preuve impossible à créer avant l'envoi : le tag « preuve en attente »
+    // fait conserver par le webhook un événement immédiat (échec, rejet…), qui
+    // est rejoué sur la preuve à sa création tardive (contre-audit A230).
+    const proofTag = proofId
+      ? [{ name: EMAIL_PROOF_TAG, value: proofId }]
+      : proofInput
+        ? [{ name: EMAIL_PROOF_PENDING_TAG, value: "1" }]
+        : [];
+    const tags = [...proofTag, ...(options?.tags ?? [])];
     const sendResult = await withRetry(() =>
       getResend().emails.send(
         {
@@ -445,7 +455,9 @@ export async function sendMail(
     if (proofId) {
       proofError = await updateProofSafely(() => markEmailDeliveryProofSent(proofId!, data?.id ?? null));
     } else if (proofInput) {
-      // Preuve impossible à créer avant l'envoi : créée après, comme auparavant.
+      // Preuve impossible à créer avant l'envoi : créée après, comme auparavant ;
+      // `createEmailDeliveryProof` y rejoue les événements déjà reçus (un
+      // `email.failed` immédiat la fait passer en échec au lieu de SENT).
       const late = await createProofSafely({ ...proofInput, providerMessageId: data?.id ?? null, status: "SENT" });
       proofId = late.proofId;
       proofError = late.proofError ?? proofError;
