@@ -254,11 +254,26 @@ export async function deleteCandidate(
 type ConversionOutcome = { kind: "created"; tenantId: string } | { kind: "already" };
 
 class TenantEmailTakenError extends Error {}
+class CandidateEmailMissingError extends Error {}
 
-function alreadyConverted(
+const ARCHIVED_TENANT_MESSAGE =
+  "Cette candidature a déjà été convertie, mais le locataire créé a été archivé : sa fiche n'est plus accessible. Aucun nouveau locataire n'a été créé.";
+
+/**
+ * Candidature déjà convertie : renvoie le locataire créé s'il est toujours
+ * accessible (non archivé), sinon un refus explicite (A369) — jamais un lien
+ * vers une fiche archivée, jamais de recréation automatique.
+ */
+async function alreadyConverted(
+  societyId: string,
   tenantId: string | null
-): ActionResult<{ tenantId: string; alreadyConverted?: boolean; message?: string }> {
+): Promise<ActionResult<{ tenantId: string; alreadyConverted?: boolean; message?: string }>> {
   if (!tenantId) return { success: false, error: "Cette candidature a déjà été convertie en locataire" };
+  const tenant = await prisma.tenant.findFirst({
+    where: { id: tenantId, societyId, deletedAt: null },
+    select: { id: true },
+  });
+  if (!tenant) return { success: false, error: ARCHIVED_TENANT_MESSAGE };
   return {
     success: true,
     data: {
@@ -267,6 +282,16 @@ function alreadyConverted(
       message: "Cette candidature a déjà été convertie : ouverture du locataire existant.",
     },
   };
+}
+
+/**
+ * Clé du verrou consultatif de conversion (A368) : société + courriel
+ * normalisé (espaces retirés, minuscules). Deux conversions de candidatures
+ * différentes au même courriel se succèdent : la seconde voit le locataire
+ * créé par la première et est refusée, comme en séquence.
+ */
+function candidateConversionLockKey(societyId: string, email: string): string {
+  return `candidate-conversion:${societyId}:${email.trim().toLowerCase()}`;
 }
 
 export async function convertCandidateToTenant(
@@ -284,46 +309,59 @@ export async function convertCandidateToTenant(
       };
     }
 
-    const candidate = await prisma.candidate.findFirst({
+    // Lecture préalable : existence, conversion déjà faite, courriel présent.
+    // Les coordonnées utilisées pour créer les fiches sont RELUES dans la
+    // transaction, après la prise de conversion (A367).
+    const precheck = await prisma.candidate.findFirst({
       where: { id: candidateId, societyId },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        phone: true,
-        company: true,
-        status: true,
-        score: true,
-        source: true,
-        monthlyIncome: true,
-        guarantorName: true,
-        notes: true,
-        convertedAt: true,
-        convertedTenantId: true,
-      },
+      select: { id: true, email: true, convertedAt: true, convertedTenantId: true },
     });
 
-    if (!candidate) return { success: false, error: "Candidature introuvable" };
-    if (candidate.convertedAt) return alreadyConverted(candidate.convertedTenantId);
-    const email = candidate.email?.trim();
-    if (!email) return { success: false, error: MISSING_EMAIL_MESSAGE };
+    if (!precheck) return { success: false, error: "Candidature introuvable" };
+    if (precheck.convertedAt) return alreadyConverted(societyId, precheck.convertedTenantId);
+    if (!precheck.email?.trim()) return { success: false, error: MISSING_EMAIL_MESSAGE };
 
-    const fullName = `${candidate.firstName} ${candidate.lastName}`.trim();
     let outcome: ConversionOutcome;
     try {
       outcome = await prisma.$transaction(async (tx): Promise<ConversionOutcome> => {
         // 1. Prise de la conversion : une seule requête peut faire passer
         //    convertedAt de nul à renseigné (la seconde attend le verrou de
-        //    ligne puis ne trouve plus de ligne à modifier).
+        //    ligne puis ne trouve plus de ligne à modifier). La ligne reste
+        //    verrouillée jusqu'à la fin de la transaction : une modification
+        //    des coordonnées lancée après attend la fin de la conversion.
         const claimed = await tx.candidate.updateMany({
-          where: { id: candidate.id, societyId, convertedAt: null },
+          where: { id: precheck.id, societyId, convertedAt: null },
           data: { convertedAt: new Date(), status: "ACCEPTED" },
         });
         if (claimed.count !== 1) return { kind: "already" };
 
-        // 2. Locataire existant avec ce courriel (casse ignorée) : refus,
-        //    la transaction annule la prise de conversion.
+        // 2. A367 : relecture sous verrou — une correction validée avant la
+        //    prise (même après la lecture préalable) est prise en compte.
+        const candidate = await tx.candidate.findFirst({
+          where: { id: precheck.id, societyId },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+            company: true,
+            score: true,
+            source: true,
+            monthlyIncome: true,
+            guarantorName: true,
+            notes: true,
+          },
+        });
+        const email = candidate?.email?.trim();
+        if (!candidate || !email) throw new CandidateEmailMissingError();
+        const fullName = `${candidate.firstName} ${candidate.lastName}`.trim();
+
+        // 3. A368 : sérialisation par société + courriel normalisé, puis
+        //    recherche d'un locataire existant (casse ignorée) : refus, la
+        //    transaction annule la prise de conversion.
+        const lockKey = candidateConversionLockKey(societyId, email);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
         const existingTenant = await tx.tenant.findFirst({
           where: { societyId, deletedAt: null, email: { equals: escapeLikeWildcards(email), mode: "insensitive" } },
           select: { id: true },
@@ -377,15 +415,18 @@ export async function convertCandidateToTenant(
       if (error instanceof TenantEmailTakenError) {
         return { success: false, error: "Un locataire existe déjà avec ce courriel" };
       }
+      if (error instanceof CandidateEmailMissingError) {
+        return { success: false, error: MISSING_EMAIL_MESSAGE };
+      }
       throw error;
     }
 
     if (outcome.kind === "already") {
       const winner = await prisma.candidate.findFirst({
-        where: { id: candidate.id, societyId },
+        where: { id: precheck.id, societyId },
         select: { convertedTenantId: true },
       });
-      return alreadyConverted(winner?.convertedTenantId ?? null);
+      return alreadyConverted(societyId, winner?.convertedTenantId ?? null);
     }
     const tenant = { id: outcome.tenantId };
 
@@ -402,11 +443,11 @@ export async function convertCandidateToTenant(
       userId: context.userId,
       action: "UPDATE",
       entity: "Candidate",
-      entityId: candidate.id,
+      entityId: precheck.id,
     });
 
     revalidatePath("/candidatures");
-    revalidatePath(`/candidatures/${candidate.id}`);
+    revalidatePath(`/candidatures/${precheck.id}`);
     revalidatePath("/locataires");
     revalidatePath("/location/mise-en-location");
     revalidateSocietyAnalytics(societyId);
