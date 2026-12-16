@@ -82,4 +82,36 @@ describe("Portail — page Documents (cloisonnement)", () => {
       "/api/portal/invoices/regul-1/pdf"
     );
   });
+
+  it("A221 — bail et documents : liens vers les routes du portail, jamais l'URL signée enregistrée", async () => {
+    const signed = "https://supabase.test/storage/v1/object/sign/documents/documents/society-1/x.pdf?token=perime";
+    prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
+    prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1" }] as never);
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        id: "lease-1", status: "EN_COURS", startDate: new Date("2025-01-01"),
+        leaseFileUrl: signed, leaseFileStoragePath: "documents/society-1/leases/lease-1/bail.pdf",
+        lot: { number: "A1", building: { name: "Immeuble", city: "Lyon" } }, society: { name: "SCI" },
+      },
+    ] as never);
+    prismaMock.document.findMany.mockResolvedValue([
+      { id: "doc-bail", fileName: "dpe.pdf", fileUrl: signed, category: "diagnostic", description: null, createdAt: new Date("2026-01-01"), leaseId: "lease-1" },
+      { id: "doc-libre", fileName: "courrier.pdf", fileUrl: signed, category: "courrier", description: null, createdAt: new Date("2026-01-02"), leaseId: null },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+
+    const first = render(await PortalDocumentsPage());
+    let container = first.container;
+    const hrefs = () => Array.from(container.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs()).toContain("/api/portal/leases/lease-1/file");
+    expect(hrefs()).toContain("/api/portal/documents/doc-bail/file");
+    expect(hrefs().some((h) => h?.includes("token="))).toBe(false);
+
+    first.unmount();
+    container = render(await PortalDocumentsPage({ searchParams: Promise.resolve({ onglet: "documents" }) })).container;
+    expect(hrefs()).toContain("/api/portal/documents/doc-libre/file");
+    expect(hrefs().some((h) => h?.includes("token="))).toBe(false);
+    // La liste ne charge que les documents originaux (la route sert la dernière version).
+    expect(prismaMock.document.findMany.mock.calls[0][0]?.where).toMatchObject({ versionOf: null });
+  });
 });
