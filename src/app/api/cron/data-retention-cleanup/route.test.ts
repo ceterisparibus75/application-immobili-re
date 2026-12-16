@@ -3,6 +3,8 @@ import { prismaMock } from "@/test/mocks/prisma";
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
 const anonymizeTenant = vi.hoisted(() => vi.fn());
+const retryPendingStorageDeletions = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/rgpd-storage-deletion", () => ({ retryPendingStorageDeletions }));
 vi.mock("@/lib/rgpd-anonymize", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/rgpd-anonymize")>()),
   anonymizeTenant,
@@ -26,6 +28,7 @@ beforeEach(() => {
   prismaMock.consent.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.notification.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.tenant.findMany.mockResolvedValue([]);
+  retryPendingStorageDeletions.mockResolvedValue({ attempted: 0, filesDeleted: 0, stillPending: 0, requestsCompleted: 0 });
 });
 
 describe("GET /api/cron/data-retention-cleanup", () => {
@@ -55,6 +58,25 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect(body.consentDeleted).toBe(7);
     expect(body.notificationsDeleted).toBe(150);
     expect(body.anonymized).toBe(0);
+  });
+
+  it("A252 — reprend les fichiers restant à supprimer après une anonymisation", async () => {
+    retryPendingStorageDeletions.mockResolvedValue({ attempted: 3, filesDeleted: 2, stillPending: 1, requestsCompleted: 1 });
+
+    const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(retryPendingStorageDeletions).toHaveBeenCalledTimes(1);
+    expect(body.storageDeletions).toEqual({ attempted: 3, filesDeleted: 2, stillPending: 1, requestsCompleted: 1 });
+  });
+
+  it("A252 — un échec de la reprise des fichiers n'interrompt pas la purge", async () => {
+    retryPendingStorageDeletions.mockRejectedValue(new Error("base indisponible"));
+    const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.storageDeletions).toEqual({ error: "Reprise des suppressions de fichiers échouée" });
   });
 
   it("anonymise les locataires archives eligibles (sortie effective > 5 ans)", async () => {

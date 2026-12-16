@@ -49,6 +49,102 @@ describe("anonymizeTenant", () => {
     prismaMock.$executeRaw.mockResolvedValue(1 as never);
     remove.mockResolvedValue({ data: [{}, {}, {}], error: null });
     list.mockResolvedValue({ data: [], error: null });
+    prismaMock.contact.findMany.mockResolvedValue([] as never);
+    prismaMock.rgpdStorageDeletion.createMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.rgpdStorageDeletion.deleteMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.rgpdStorageDeletion.updateMany.mockResolvedValue({ count: 0 } as never);
+  });
+
+  it("A251 — anonymise la fiche Contact principale liée au locataire (Contact.tenantId)", async () => {
+    mockTenant();
+    prismaMock.contact.findMany.mockResolvedValue([
+      { id: "c-1", contactType: "LOCATAIRE", _count: { maintenances: 0, managedLeases: 0, thirdPartyStatements: 0 } },
+    ] as never);
+
+    const result = await anonymizeTenant("soc-1", "t-1");
+
+    expect(prismaMock.contact.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: "t-1" } }));
+    expect(prismaMock.contact.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["c-1"] } },
+      data: expect.objectContaining({
+        name: "Locataire anonymisé",
+        email: null,
+        phone: null,
+        mobile: null,
+        company: null,
+        notes: null,
+        isActive: false,
+      }),
+    });
+    expect(prismaMock.contactNote.deleteMany).toHaveBeenCalledWith({ where: { contactId: { in: ["c-1"] } } });
+    expect(result).toMatchObject({ contactsAnonymized: 1, contactsKept: 0 });
+  });
+
+  it("A251 — une fiche Contact qui sert ailleurs (fournisseur) est conservée mais détachée du locataire", async () => {
+    mockTenant();
+    prismaMock.contact.findMany.mockResolvedValue([
+      { id: "c-2", contactType: "PRESTATAIRE", _count: { maintenances: 3, managedLeases: 0, thirdPartyStatements: 0 } },
+    ] as never);
+
+    const result = await anonymizeTenant("soc-1", "t-1");
+
+    expect(prismaMock.contact.updateMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.contact.updateMany).toHaveBeenCalledWith({ where: { id: { in: ["c-2"] } }, data: { tenantId: null } });
+    expect(prismaMock.contactNote.deleteMany).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ contactsAnonymized: 0, contactsKept: 1 });
+  });
+
+  it("A252 — inscrit les fichiers dans la file DANS la transaction, avant toute suppression du stockage", async () => {
+    mockTenant();
+    const order: string[] = [];
+    prismaMock.rgpdStorageDeletion.createMany.mockImplementation((async () => {
+      order.push("queue");
+      return { count: 4 };
+    }) as never);
+    remove.mockImplementation(async () => {
+      order.push("remove");
+      return { data: [{}, {}, {}], error: null };
+    });
+
+    await anonymizeTenant("soc-1", "t-1", [], { gdprRequestId: "req-9" });
+
+    const queued = prismaMock.rgpdStorageDeletion.createMany.mock.calls[0][0]!;
+    const paths = (queued.data as Array<{ storagePath: string; gdprRequestId: string | null; tenantId: string | null }>).map(
+      (row) => row.storagePath
+    );
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "documents/soc-1/tenants/cni.pdf",
+        "documents/soc-1/courrier.pdf",
+        "insurance/t-1/1766000000000_att.pdf",
+        "insurance/t-1/",
+      ])
+    );
+    expect(paths).not.toContain("documents/autre-societe/garant.pdf");
+    expect((queued.data as Array<{ gdprRequestId: string | null }>)[0].gdprRequestId).toBe("req-9");
+    expect(order[0]).toBe("queue");
+    expect(order).toContain("remove");
+    // Succès : les lignes sortent de la file.
+    expect(prismaMock.rgpdStorageDeletion.deleteMany).toHaveBeenCalled();
+  });
+
+  it("A252 — un échec du stockage laisse les fichiers dans la file et le signale (filesPending)", async () => {
+    mockTenant();
+    remove.mockResolvedValue({ data: null, error: { message: "Service indisponible" } });
+
+    const result = await anonymizeTenant("soc-1", "t-1");
+
+    expect(result?.filesPending).toBeGreaterThan(0);
+    expect(result?.filesDeleted).toBe(0);
+    const deleted = prismaMock.rgpdStorageDeletion.deleteMany.mock.calls.flatMap(
+      (call) => (call[0]!.where!.storagePath as { in: string[] }).in
+    );
+    expect(deleted).not.toContain("documents/soc-1/tenants/cni.pdf");
+    expect(prismaMock.rgpdStorageDeletion.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ attempts: { increment: 1 }, lastError: "Service indisponible" }),
+      })
+    );
   });
 
   it("efface l'identité, les coordonnées, les données liées et les fichiers de la société", async () => {
@@ -153,6 +249,33 @@ describe("anonymizeTenant", () => {
 });
 
 describe("eraseTenantRelatedPerson", () => {
+  beforeEach(() => {
+    prismaMock.contact.findMany.mockResolvedValue([] as never);
+    prismaMock.contact.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.contactNote.deleteMany.mockResolvedValue({ count: 0 } as never);
+  });
+
+  it("A251 — anonymise les fiches Contact « Locataire » orphelines de cette adresse, pas celles qui servent ailleurs", async () => {
+    prismaMock.tenantMandataire.deleteMany.mockResolvedValue({ count: 0 });
+    prismaMock.tenantContact.deleteMany.mockResolvedValue({ count: 0 });
+    prismaMock.contact.findMany.mockResolvedValue([
+      { id: "c-orphan", contactType: "LOCATAIRE", _count: { maintenances: 0, managedLeases: 0, thirdPartyStatements: 0 } },
+      { id: "c-gestion", contactType: "LOCATAIRE", _count: { maintenances: 0, managedLeases: 2, thirdPartyStatements: 0 } },
+    ] as never);
+    prismaMock.contact.updateMany.mockResolvedValue({ count: 1 } as never);
+
+    expect(await eraseTenantRelatedPerson("soc-1", "Bob@Ex.fr")).toBe(1);
+    expect(prismaMock.contact.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { societyId: "soc-1", tenantId: null, contactType: "LOCATAIRE", email: { equals: "Bob@Ex.fr", mode: "insensitive" } },
+      })
+    );
+    expect(prismaMock.contact.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["c-orphan"] }, societyId: "soc-1" },
+      data: expect.objectContaining({ name: "Locataire anonymisé", email: null, isActive: false }),
+    });
+  });
+
   it("supprime mandataires et contacts de cette adresse dans la société (casse ignorée)", async () => {
     prismaMock.tenantMandataire.deleteMany.mockResolvedValue({ count: 1 });
     prismaMock.tenantContact.deleteMany.mockResolvedValue({ count: 2 });

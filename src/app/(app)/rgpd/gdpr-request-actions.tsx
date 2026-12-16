@@ -1,0 +1,183 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Check, Loader2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+
+/**
+ * Boutons « Approuver » et « Refuser » d'une demande RGPD en attente (A256,
+ * 17/12/2026). Appellent `POST /api/rgpd/requests/<id>/process` (ADMIN_SOCIETE,
+ * la page ne les affiche qu'à ce rôle). Approuver demande une confirmation
+ * (effacement : action irréversible) ; Refuser exige un motif. Le résultat est
+ * affiché sous les boutons et la liste est rechargée.
+ */
+
+const APPROVE_DESCRIPTIONS: Record<string, string> = {
+  deletion:
+    "Les données personnelles du locataire seront anonymisées et ses documents non comptables supprimés. Les factures, quittances et baux sont conservés (obligations comptables). Cette action est irréversible.",
+  access: "Les données de la personne seront rassemblées ; vous pourrez ensuite les exporter pour les lui transmettre.",
+  portability: "Les données de la personne seront rassemblées ; vous pourrez ensuite les exporter pour les lui transmettre.",
+  opposition: "Les fiches locataire de cette adresse seront archivées (désactivées).",
+  rectification: "La rectification se fait à la main dans la fiche du locataire : approuvez une fois les corrections faites.",
+};
+
+type ProcessResponse = { message?: string; error?: string; code?: string };
+
+export function GdprRequestActions({
+  requestId,
+  requestType,
+  requesterName,
+}: {
+  requestId: string;
+  requestType: string;
+  requesterName: string;
+}) {
+  const router = useRouter();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [refuseOpen, setRefuseOpen] = useState(false);
+  const [reason, setReason] = useState("");
+
+  async function post(payload: Record<string, unknown>): Promise<{ ok: boolean; status: number; data: ProcessResponse }> {
+    const response = await fetch(`/api/rgpd/requests/${requestId}/process`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as ProcessResponse;
+    return { ok: response.ok, status: response.status, data };
+  }
+
+  function done(result: { ok: boolean; data: ProcessResponse }) {
+    if (result.ok) {
+      setFeedback({ tone: "success", text: result.data.message ?? "Demande traitée" });
+      router.refresh();
+    } else {
+      setFeedback({ tone: "error", text: result.data.error ?? "Erreur lors du traitement" });
+      if (result.data.error?.includes("déjà été prise en charge")) router.refresh();
+    }
+  }
+
+  async function approve() {
+    const ok = await confirm({
+      title: requestType === "deletion" ? `Effacer les données de ${requesterName} ?` : `Approuver la demande de ${requesterName} ?`,
+      description: APPROVE_DESCRIPTIONS[requestType],
+      confirmLabel: requestType === "deletion" ? "Effacer les données" : "Approuver",
+      destructive: requestType === "deletion",
+    });
+    if (!ok) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      let result = await post({ action: "approve" });
+      if (result.status === 409 && result.data.code === "EXPORT_EMPTY") {
+        const confirmEmpty = await confirm({
+          title: "Aucune donnée trouvée",
+          description: result.data.error,
+          confirmLabel: "Clôturer quand même",
+        });
+        if (!confirmEmpty) {
+          setFeedback({ tone: "error", text: "Demande laissée en attente : aucune donnée trouvée pour cette adresse." });
+          return;
+        }
+        result = await post({ action: "approve", confirmEmpty: true });
+      }
+      done(result);
+    } catch {
+      setFeedback({ tone: "error", text: "Erreur réseau : la demande n'a pas été traitée." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refuse() {
+    if (!reason.trim()) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await post({ action: "refuse", reason: reason.trim() });
+      if (result.ok) {
+        setRefuseOpen(false);
+        setReason("");
+      }
+      done(result);
+    } catch {
+      setFeedback({ tone: "error", text: "Erreur réseau : le refus n'a pas été enregistré." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2">
+        <Button size="sm" onClick={approve} disabled={busy}>
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+          Approuver
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setRefuseOpen(true)} disabled={busy}>
+          <X className="h-3 w-3" />
+          Refuser
+        </Button>
+      </div>
+      {feedback ? (
+        <p
+          role={feedback.tone === "error" ? "alert" : "status"}
+          className={`max-w-sm text-right text-xs ${feedback.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}
+        >
+          {feedback.text}
+        </p>
+      ) : null}
+
+      <Dialog open={refuseOpen} onOpenChange={(open) => !busy && setRefuseOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Refuser la demande de {requesterName}</DialogTitle>
+            <DialogDescription>
+              Le motif est enregistré avec la demande ; il doit être communiqué à la personne, avec la possibilité de saisir la CNIL.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void refuse();
+            }}
+          >
+            <Label htmlFor={`refus-${requestId}`}>Motif du refus</Label>
+            <Textarea
+              id={`refus-${requestId}`}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={2000}
+              rows={4}
+              placeholder="Exemple : identité du demandeur non vérifiée"
+            />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRefuseOpen(false)} disabled={busy}>
+                Annuler
+              </Button>
+              <Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>
+                {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                Refuser la demande
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
