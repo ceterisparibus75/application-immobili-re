@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import JSZip from "jszip";
 import { QUITTANCE_ARCHIVE_HEADERS, QUITTANCE_ARCHIVE_LIMIT } from "@/lib/portal-quittances-archive";
+import { portalArchivableQuittanceWhere } from "@/lib/portal-invoices";
 
 /** Téléchargements Storage menés en parallèle. */
 const DOWNLOAD_CONCURRENCY = 8;
@@ -62,10 +63,8 @@ export async function GET(req: NextRequest) {
 
     const quittances: QuittanceRow[] = await prisma.invoice.findMany({
       where: {
-        tenantId: tenant.id,
-        societyId: tenant.societyId,
-        invoiceType: "QUITTANCE",
-        fileUrl: { not: null },
+        // Ni brouillon ni quittance annulée (essai de bout en bout du 16/12/2026).
+        ...portalArchivableQuittanceWhere(tenant.societyId, tenant.id),
         ...(year !== null
           ? { issueDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } }
           : {}),

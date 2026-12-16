@@ -95,4 +95,15 @@ describe("GET /api/portal/documents/[id]/file (A221)", () => {
     expect(response.status).toBe(404);
     expect(storage.download).not.toHaveBeenCalled();
   });
+
+  it("stockage non configuré : 503 explicite, pas « Fichier introuvable » (essai de bout en bout du 16/12/2026)", async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    prismaMock.document.findFirst.mockResolvedValue({
+      id: "doc-1", fileName: "bail.pdf", fileUrl: "x", storagePath: "documents/soc-1/bail.pdf", versionNumber: 1, mimeType: "application/pdf", versions: [],
+    } as never);
+    const response = await call("doc-1");
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toMatch(/Stockage non configuré/);
+    expect(storage.download).not.toHaveBeenCalled();
+  });
 });

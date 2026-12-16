@@ -28,6 +28,22 @@ export function portalVisibleInvoiceWhere(societyId: string, tenantIds: readonly
   };
 }
 
+/**
+ * Quittances de l'archive « Télécharger tout » (A28) et de son compteur : quittances
+ * visibles du locataire (jamais un brouillon) avec un fichier, hors quittances annulées —
+ * une quittance annulée reste consultable une à une avec son badge « Annulée », mais
+ * n'entre pas dans un lot de justificatifs de paiement (essai de bout en bout du 16/12/2026 :
+ * l'archive contenait le brouillon et la quittance annulée, sans distinction).
+ */
+export function portalArchivableQuittanceWhere(societyId: string, tenantId: string): Prisma.InvoiceWhereInput {
+  return {
+    ...portalVisibleInvoiceWhere(societyId, [tenantId]),
+    status: { notIn: ["BROUILLON", "ANNULEE"] },
+    invoiceType: "QUITTANCE",
+    fileUrl: { not: null },
+  };
+}
+
 /** Libellés des types de documents pour le locataire. */
 export const PORTAL_INVOICE_TYPE_LABELS: Record<string, string> = {
   APPEL_LOYER: "Appel de loyer",
