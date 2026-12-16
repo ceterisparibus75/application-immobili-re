@@ -6,7 +6,11 @@ import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { depreciationPeriodLabel, REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
+import {
+  depreciationPeriodLabel,
+  isServiceStartBeforeAcquisition,
+  REAL_ESTATE_FIXED_ASSET_PRESETS,
+} from "@/lib/fixed-assets";
 import { isFixedAssetExited } from "@/lib/fixed-asset-depreciation";
 import { FIXED_ASSET_DISPOSAL_REASON_LABELS } from "@/lib/fixed-asset-disposal";
 import { Badge } from "@/components/ui/badge";
@@ -60,6 +64,10 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
   if (!asset) notFound();
 
   const exited = isFixedAssetExited(asset.status);
+  // Plan enregistré avant le contrôle de chronologie (relecture R13 de l'audit
+  // A554) : génération et sortie refusées par le serveur, donc ni bouton ni
+  // formulaire ; la fiche explique la régularisation.
+  const invertedPlan = !exited && isServiceStartBeforeAcquisition(asset);
   const preset = REAL_ESTATE_FIXED_ASSET_PRESETS[asset.category];
   const disposalEntries = [
     { title: "Dotation jusqu'à la sortie", entry: asset.disposalDepreciationEntry },
@@ -105,6 +113,27 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
           </div>
         </CardContent>
       </Card>
+
+      {invertedPlan && (
+        <Card role="alert" className="border-warning-border bg-warning-soft">
+          <CardHeader>
+            <CardTitle className="text-base">À régulariser : mise en service antérieure à l&apos;acquisition</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <p>
+              La date de mise en service ({formatDate(asset.serviceStartDate)}) précède la date d&apos;acquisition
+              ({formatDate(asset.acquisitionDate)}) : ce plan ferait porter des dotations sur une période où le bien
+              n&apos;était pas acquis. L&apos;application ne génère donc ni dotation ni sortie pour cette immobilisation.
+            </p>
+            <p>
+              À faire avec l&apos;expert-comptable : vérifiez les deux dates sur la facture et le procès-verbal de
+              réception, puis saisissez au journal, en opérations diverses (681 / 28), la dotation réellement due —
+              aucune avant le mois d&apos;acquisition. Les dotations de ce plan restent « à comptabiliser » dans le
+              tableau ci-dessous et ne bloquent pas la clôture : elle les signale comme « à régulariser ».
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
@@ -202,6 +231,11 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
             <p className="text-muted-foreground">
               Cette immobilisation a été sortie du patrimoine avant le parcours de sortie de l&apos;application : la
               dotation jusqu&apos;à la date de sortie et les écritures de sortie se régularisent avec l&apos;expert-comptable.
+            </p>
+          ) : invertedPlan ? (
+            <p className="text-muted-foreground">
+              La sortie ne peut pas être enregistrée par l&apos;application tant que la date de mise en service précède
+              la date d&apos;acquisition : régularisez-la avec l&apos;expert-comptable (voir l&apos;encadré ci-dessus).
             </p>
           ) : (
             <FixedAssetDisposalForm

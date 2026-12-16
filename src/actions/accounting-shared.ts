@@ -5,8 +5,12 @@ import type { Prisma } from "@/generated/prisma/client";
 import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
-import { depreciationLinesInFiscalYearWhere } from "@/lib/fixed-assets";
-import { depreciationEntryDiffers, FIXED_ASSET_EXITED_STATUSES } from "@/lib/fixed-asset-depreciation";
+import { depreciationLinesInFiscalYearWhere, isServiceStartBeforeAcquisition } from "@/lib/fixed-assets";
+import {
+  DEPRECIATION_LINE_TO_POST_WHERE,
+  depreciationEntryDiffers,
+  FIXED_ASSET_EXITED_STATUSES,
+} from "@/lib/fixed-asset-depreciation";
 import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
   findUnbalancedLetteringGroups,
@@ -321,10 +325,38 @@ export async function buildFiscalYearCloseChecklist(
   // (relecture A366) : leur génération est refusée, ils bloquaient la clôture
   // sans issue. Ils font l'objet d'un avertissement séparé.
   const activeAssetWhere = { societyId, status: { notIn: [...FIXED_ASSET_EXITED_STATUSES] } };
+
+  // Plans enregistrés avec une mise en service antérieure à l'acquisition
+  // (relecture R13 de l'audit A554) : la génération et la sortie sont
+  // refusées, leurs dotations « à poster » (et « POSTED » sans écriture)
+  // bloquaient la clôture sans issue. Choix prudent : elles sortent des deux
+  // comptages et font l'objet d'un avertissement « à régulariser » qui nomme
+  // les immobilisations — aucune dotation n'est passée, abandonnée ni modifiée
+  // d'office, la régularisation se fait avec l'expert-comptable. Comparaison
+  // au jour civil (`isServiceStartBeforeAcquisition`), d'où la lecture des
+  // seules immobilisations ayant une dotation à poster dans l'exercice.
+  const assetsWithLinesToPost = (await db.fixedAsset.findMany({
+    where: {
+      ...activeAssetWhere,
+      depreciationLines: { some: { ...DEPRECIATION_LINE_TO_POST_WHERE, ...depreciationPeriodWhere } },
+    },
+    select: { id: true, name: true, acquisitionDate: true, serviceStartDate: true },
+    orderBy: { name: "asc" },
+  })) ?? [];
+  const invertedPlanAssets = assetsWithLinesToPost.filter(
+    (asset) => asset.acquisitionDate instanceof Date
+      && asset.serviceStartDate instanceof Date
+      && isServiceStartBeforeAcquisition(asset)
+  );
+  const invertedPlanAssetIds = invertedPlanAssets.map((asset) => asset.id);
+  const postableAssetWhere = invertedPlanAssetIds.length > 0
+    ? { ...activeAssetWhere, id: { notIn: invertedPlanAssetIds } }
+    : activeAssetWhere;
+
   const unpostedDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "PLANNED",
-      fixedAsset: activeAssetWhere,
+      fixedAsset: postableAssetWhere,
       ...depreciationPeriodWhere,
     },
   }) ?? 0;
@@ -336,10 +368,20 @@ export async function buildFiscalYearCloseChecklist(
     where: {
       status: "POSTED",
       journalEntryId: null,
-      fixedAsset: activeAssetWhere,
+      fixedAsset: postableAssetWhere,
       ...depreciationPeriodWhere,
     },
   }) ?? 0;
+
+  const invertedPlanDepreciations = invertedPlanAssetIds.length > 0
+    ? await db.fixedAssetDepreciationLine.count({
+        where: {
+          fixedAsset: { societyId, id: { in: invertedPlanAssetIds } },
+          ...DEPRECIATION_LINE_TO_POST_WHERE,
+          ...depreciationPeriodWhere,
+        },
+      }) ?? 0
+    : 0;
 
   // Dotations de l'exercice non passées sur un actif sorti : la génération est
   // refusée, la régularisation se fait avec l'expert-comptable. Avertissement.
@@ -464,15 +506,18 @@ export async function buildFiscalYearCloseChecklist(
       label: "Amortissements postés",
       status: orphanDepreciations > 0
         ? "BLOCKING"
-        : unpostedDepreciations === 0 && mismatchedDepreciations.length === 0 && exitedAssetDepreciations === 0
+        : unpostedDepreciations === 0
+            && mismatchedDepreciations.length === 0
+            && exitedAssetDepreciations === 0
+            && invertedPlanDepreciations === 0
           ? "PASS"
           : "WARNING",
       detail: (orphanDepreciations > 0
         ? `${orphanDepreciations} dotation(s) marquée(s) comptabilisée(s) sans écriture : régénérez-les via Immobilisations`
           + (unpostedDepreciations > 0 ? `, et ${unpostedDepreciations} amortissement(s) restent à poster` : "")
         : unpostedDepreciations === 0
-          ? exitedAssetDepreciations > 0
-            ? "Toutes les dotations des immobilisations en service sont postées"
+          ? exitedAssetDepreciations > 0 || invertedPlanDepreciations > 0
+            ? "Toutes les dotations que l'application peut générer sont postées"
             : "Toutes les dotations d'amortissement de l'exercice sont postées"
           : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`)
         + (mismatchedDepreciations.length > 0
@@ -483,6 +528,12 @@ export async function buildFiscalYearCloseChecklist(
           : "")
         + (exitedAssetDepreciations > 0
           ? ` ; ${exitedAssetDepreciations} dotation(s) d'un actif sorti : dotation à régulariser avec l'expert-comptable (sortie enregistrée sans le parcours de sortie de la fiche)`
+          : "")
+        + (invertedPlanDepreciations > 0
+          ? ` ; ${invertedPlanDepreciations} dotation(s) non générée(s) pour ${invertedPlanAssets
+              .slice(0, 10)
+              .map((asset) => asset.name)
+              .join(", ")}${invertedPlanAssets.length > 10 ? "…" : ""} : la date de mise en service précède la date d'acquisition, l'application ne génère ni dotation ni sortie pour ce plan. Plan à régulariser avec l'expert-comptable : vérifiez les deux dates sur la facture et le procès-verbal de réception ; la dotation due (aucune avant le mois d'acquisition) se saisit au journal en opérations diverses (681 / 28). Ces dotations ne bloquent pas la clôture`
           : "")
         + (regularizedDisposals > 0
           ? ` ; ${regularizedDisposals} sortie(s) d'immobilisation enregistrée(s) dans l'application : dotation jusqu'à la sortie comptabilisée`

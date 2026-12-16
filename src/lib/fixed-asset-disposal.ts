@@ -127,8 +127,14 @@ export type FixedAssetDisposalPlan = {
     amount: number;
     accumulatedAmount: number;
     netBookValue: number;
-    /** Fin de la période ramenée au prorata : jour de sortie (audit A556). */
-    periodEnd: Date;
+    /**
+     * Fin de la période ramenée au prorata : jour de sortie (audit A556).
+     * `null` quand la dotation est sautée (`skip`, aucun montant jusqu'à la
+     * sortie, par exemple sortie avant le jour de mise en service) : sa fin
+     * d'origine est conservée (relecture R13 — la fiche affichait
+     * « 20/03/2026 – 10/03/2026 »).
+     */
+    periodEnd: Date | null;
     skip: boolean;
   } | null;
   /** Dotations des années suivantes : abandonnées (statut SKIPPED). */
@@ -215,7 +221,7 @@ export function buildFixedAssetDisposalPlan(input: {
       amount: amountCents / 100,
       accumulatedAmount: accumulatedCents / 100,
       netBookValue: (grossCents - accumulatedCents) / 100,
-      periodEnd: disposalPeriodEnd(disposalDate),
+      periodEnd: amountCents === 0 ? null : disposalPeriodEnd(disposalDate),
       skip: amountCents === 0,
     };
   } else if (complementCents > 0) {
