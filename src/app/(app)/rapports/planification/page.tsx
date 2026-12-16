@@ -300,7 +300,7 @@ export default function PlanificationPage() {
               restera désactivée.
             </DialogDescription>
           </DialogHeader>
-          <p role="alert" className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+          <p role="alert" className="flex items-start gap-2 text-sm text-warning">
             <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
             {REPORT_MAYBE_SENDING_WARNING}
           </p>
@@ -332,7 +332,7 @@ export default function PlanificationPage() {
             </DialogDescription>
           </DialogHeader>
           {deleteTarget && isReportProbablySending(deleteTarget) && (
-            <p role="alert" className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+            <p role="alert" className="flex items-start gap-2 text-sm text-warning">
               <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
               {REPORT_MAYBE_SENDING_WARNING}
             </p>
