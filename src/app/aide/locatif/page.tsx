@@ -232,7 +232,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Preuve d'envoi</p>
-            <p>L'envoi d'un décompte annuel par email crée une preuve avec statut de livraison, empreinte du PDF joint et attestation exportable depuis <strong>Documents et réglages › Preuves d'envoi</strong>.</p>
+            <p>L'envoi d'un décompte annuel par email crée une preuve avec statut de livraison, empreinte du PDF joint et attestation exportable depuis <strong>Documents et réglages › Preuves d'envoi</strong>. Un envoi refusé ou signalé en échec reste visible sur la page des décomptes (badge rouge « Échec », motif au survol).</p>
           </div>
         </div>
       </HelpSection>

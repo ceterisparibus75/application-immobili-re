@@ -88,6 +88,7 @@ describe("sendChargeRegularization", () => {
     prismaMock.chargeRegularization.findFirst.mockResolvedValue(baseRegularization as never);
     prismaMock.society.findUnique.mockResolvedValue(baseSociety as never);
     prismaMock.chargeStatementDelivery.create.mockResolvedValue({ id: "delivery-1" } as never);
+    prismaMock.chargeStatementDelivery.updateMany.mockResolvedValue({ count: 1 } as never);
   });
 
   it("retourne une erreur si l'auth echoue", async () => {
@@ -146,22 +147,40 @@ describe("sendChargeRegularization", () => {
         recipientEmail: "jean.dupont@example.com",
         recipientName: "Jean Dupont",
         provider: "resend",
-        providerMessageId: "email-123",
-        status: "SENT",
+        providerMessageId: null,
+        status: "SENDING",
         pdfSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
         pdfSizeBytes: Buffer.from("pdf-content").length,
       }),
     });
+    expect(prismaMock.chargeStatementDelivery.updateMany).toHaveBeenCalledWith({
+      where: { id: "delivery-1", status: "SENDING" },
+      data: expect.objectContaining({ status: "SENT", providerMessageId: "email-123" }),
+    });
   });
 
-  it("n'enregistre pas de preuve d'envoi si le prestataire email échoue", async () => {
+  it("A230 — la preuve du décompte est créée avant l'envoi et son identifiant part en tag", async () => {
+    await sendChargeRegularization("soc-1", "reg-1");
+
+    expect(prismaMock.chargeStatementDelivery.create.mock.invocationCallOrder[0]).toBeLessThan(
+      sendChargeStatementEmail.mock.invocationCallOrder[0],
+    );
+    expect(sendChargeStatementEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: [{ name: "mygestia_charge_delivery", value: "delivery-1" }] }),
+    );
+  });
+
+  it("garde la trace d'un envoi refusé par le prestataire email (preuve en échec)", async () => {
     sendChargeStatementEmail.mockResolvedValueOnce({ success: false, error: "provider down" });
 
     const result = await sendChargeRegularization("soc-1", "reg-1");
 
     expect(result.success).toBe(false);
     expect(result.error).toContain("provider down");
-    expect(prismaMock.chargeStatementDelivery.create).not.toHaveBeenCalled();
+    expect(prismaMock.chargeStatementDelivery.updateMany).toHaveBeenCalledWith({
+      where: { id: "delivery-1", status: "SENDING" },
+      data: { status: "FAILED", errorMessage: "provider down" },
+    });
   });
 
   it("cree un audit log avec l'event CHARGE_STATEMENT_SENT", async () => {

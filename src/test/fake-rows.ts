@@ -68,10 +68,28 @@ export function fakeUpdateMany(rows: Row[]) {
     let count = 0;
     for (const row of rows) {
       if (matchesWhere(row, args.where)) {
-        Object.assign(row, args.data);
+        applyData(row, args.data);
         count += 1;
       }
     }
     return { count };
   };
+}
+
+/** Applique `data` à une ligne (`{ increment }` / `{ decrement }` compris). */
+export function applyData(row: Row, data: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(data)) {
+    if (value && typeof value === "object" && !(value instanceof Date) && !Array.isArray(value)) {
+      const op = value as { increment?: number; decrement?: number };
+      if (typeof op.increment === "number") {
+        row[key] = Number(row[key] ?? 0) + op.increment;
+        continue;
+      }
+      if (typeof op.decrement === "number") {
+        row[key] = Number(row[key] ?? 0) - op.decrement;
+        continue;
+      }
+    }
+    row[key] = value;
+  }
 }

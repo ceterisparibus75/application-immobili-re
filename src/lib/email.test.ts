@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockEmailsSend = vi.hoisted(() => vi.fn());
 const mockCreateEmailDeliveryProof = vi.hoisted(() => vi.fn().mockResolvedValue({ id: "proof-1" }));
+const mockMarkSent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockMarkFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 
 vi.mock("resend", () => {
   const send = mockEmailsSend;
@@ -13,6 +15,9 @@ vi.mock("resend", () => {
 });
 vi.mock("@/lib/email-delivery-proof", () => ({
   createEmailDeliveryProof: mockCreateEmailDeliveryProof,
+  markEmailDeliveryProofSent: mockMarkSent,
+  markEmailDeliveryProofFailed: mockMarkFailed,
+  EMAIL_PROOF_TAG: "mygestia_proof",
 }));
 
 import {
@@ -115,13 +120,11 @@ describe("sendMail", () => {
 
     expect(result.success).toBe(false);
     expect(result.proofId).toBe("proof-1");
+    // A230 : preuve créée « en cours d'envoi » avant l'appel, puis passée en échec.
     expect(mockCreateEmailDeliveryProof).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status: "FAILED",
-        errorMessage: "Invalid API key",
-        providerMessageId: null,
-      })
+      expect.objectContaining({ status: "SENDING", providerMessageId: null })
     );
+    expect(mockMarkFailed).toHaveBeenCalledWith("proof-1", "Invalid API key");
   });
 
   it("retourne success:false si une exception est levée", async () => {
@@ -198,13 +201,43 @@ describe("sendMail", () => {
         recipientName: "Jean Dupont",
         subject: "Sujet preuve",
         html: "<p>Contenu exact</p>",
-        providerMessageId: "email-123",
+        providerMessageId: null,
+        status: "SENDING",
         replyTo: "reply@example.com",
         bcc: ["bcc@example.com"],
         attachments: [expect.objectContaining({ filename: "facture.pdf" })],
         evidence: { source: "test" },
       })
     );
+    expect(mockMarkSent).toHaveBeenCalledWith("proof-1", "email-123");
+  });
+
+  it("A230 — la preuve existe avant l'appel à Resend et son identifiant part en tag : un événement immédiat la retrouve", async () => {
+    const result = await sendMail("to@example.com", "Sujet", "<p>x</p>", undefined, undefined, undefined, {
+      societyId: "soc-1",
+      entityType: "INVOICE",
+      invoiceId: "invoice-1",
+    });
+
+    expect(result).toMatchObject({ success: true, proofId: "proof-1", emailId: "email-123" });
+    expect(mockCreateEmailDeliveryProof.mock.invocationCallOrder[0]).toBeLessThan(mockEmailsSend.mock.invocationCallOrder[0]);
+    expect(mockEmailsSend).toHaveBeenCalledWith(
+      expect.objectContaining({ tags: [{ name: "mygestia_proof", value: "proof-1" }] }),
+      { idempotencyKey: "mygestia-proof-proof-1" },
+    );
+    expect(mockMarkSent).toHaveBeenCalledWith("proof-1", "email-123");
+  });
+
+  it("A230 — si la preuve ne peut pas être créée avant, l'envoi part quand même et la preuve est créée après", async () => {
+    mockCreateEmailDeliveryProof.mockRejectedValueOnce(new Error("base indisponible")).mockResolvedValueOnce({ id: "proof-2" });
+
+    const result = await sendMail("to@example.com", "Sujet", "<p>x</p>", undefined, undefined, undefined, {
+      societyId: "soc-1",
+      entityType: "INVOICE",
+    });
+
+    expect(result).toMatchObject({ success: true, proofId: "proof-2" });
+    expect(mockCreateEmailDeliveryProof).toHaveBeenLastCalledWith(expect.objectContaining({ providerMessageId: "email-123", status: "SENT" }));
   });
 });
 
