@@ -1194,7 +1194,7 @@ export interface DataroomReportEmailParams {
   societyName: string;
   dataroomName: string;
   frequencyLabel: string;
-  /** Ex. « 7 derniers jours ». */
+  /** Complément de « sur … » : « les 7 derniers jours », « le mois de novembre 2026 (du 1er au 30) » (A448). */
   periodLabel: string;
   stats: {
     totalAccesses: number;
@@ -1220,7 +1220,7 @@ export async function sendDataroomReportEmail(params: DataroomReportEmailParams)
   const content = `
     ${heading(`Rapport de consultation — ${params.frequencyLabel}`)}
     ${para("Bonjour,")}
-    ${para(`Voici la consultation de la dataroom <strong>${esc(params.dataroomName)}</strong> (${esc(params.societyName)}) sur les ${esc(params.periodLabel)}.`)}
+    ${para(`Voici la consultation de la dataroom <strong>${esc(params.dataroomName)}</strong> (${esc(params.societyName)}) sur ${esc(params.periodLabel)}.`)}
     ${infoTable([
       { label: "Consultations sur la période", value: String(params.stats.accessesSince), bold: true },
       { label: "Visiteurs identifiés sur la période", value: String(params.stats.visitorsSince) },
