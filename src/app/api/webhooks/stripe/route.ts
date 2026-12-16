@@ -11,6 +11,10 @@ import {
   StripeSubscriptionConflictError,
 } from "@/lib/stripe-subscription-events";
 import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
+import { mapStripeSubscriptionStatus } from "@/lib/stripe-subscription-state";
+import { loadOwnerScopeForSociety, societiesLosingCoverage, type OwnerCoverage } from "@/lib/subscription-coverage";
+import { reportError } from "@/lib/non-blocking-log";
+import { createAuditLog } from "@/lib/audit";
 
 /** Événements traités ci-dessous, qui peuvent changer l'abonnement d'une société. */
 const SUBSCRIPTION_EVENT_TYPES = new Set<string>([
@@ -271,12 +275,15 @@ async function applyStripeSubscription(
   const customerId = customerIdOverride
     ?? (typeof subscription.customer === "string" ? subscription.customer : subscription.customer?.id);
 
+  // Couverture du propriétaire AVANT l'écriture, pour détecter une anomalie après.
+  const coverageBefore = await ownerCoverageOrNull(societyId);
+
   const data = {
     ...(customerId ? { stripeCustomerId: customerId } : {}),
     stripeSubscriptionId: subscription.id,
     stripePriceId: priceId,
     planId: planId ?? "STARTER",
-    status: mapStripeStatus(subscription.status),
+    status: mapStripeSubscriptionStatus(subscription.status),
     trialStart: subscription.trial_start ? new Date(subscription.trial_start * 1000) : null,
     trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
     currentPeriodStart: period.currentPeriodStart,
@@ -289,6 +296,7 @@ async function applyStripeSubscription(
     await prisma.subscription.create({
       data: { societyId, ...data, trialUsed: hasTrialFromStripe },
     });
+    await alertOwnerBillingAnomalies(event, societyId, subscription.id, coverageBefore);
     return;
   }
 
@@ -303,20 +311,67 @@ async function applyStripeSubscription(
     },
   });
   if (result.count !== 1) throw new StripeSubscriptionConflictError(societyId);
+  await alertOwnerBillingAnomalies(event, societyId, subscription.id, coverageBefore);
 }
 
-function mapStripeStatus(
-  status: Stripe.Subscription.Status
-): "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE" {
-  const mapping: Record<string, "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE"> = {
-    trialing: "TRIALING",
-    active: "ACTIVE",
-    past_due: "PAST_DUE",
-    canceled: "CANCELED",
-    unpaid: "UNPAID",
-    incomplete: "INCOMPLETE",
-    incomplete_expired: "CANCELED",
-    paused: "UNPAID",
-  };
-  return mapping[status] ?? "INCOMPLETE";
+async function ownerCoverageOrNull(societyId: string): Promise<OwnerCoverage | null> {
+  try {
+    return (await loadOwnerScopeForSociety(societyId))?.coverage ?? null;
+  } catch {
+    return null;
+  }
 }
+
+/**
+ * Anomalies du modèle « un abonnement par propriétaire » arrivées par Stripe (portail
+ * de facturation, tableau de bord Stripe) : l'état Stripe est TOUJOURS appliqué (il fait
+ * foi pour la facturation), puis l'anomalie est signalée (Sentry via `reportError` et
+ * journal d'audit de la société), sans jamais faire échouer le webhook (relecture R12,
+ * point 3) :
+ * - un second abonnement en cours apparaît pour le même propriétaire ;
+ * - un changement de formule fait perdre la couverture à des sociétés alors qu'un
+ *   abonnement reste en cours (rétrogradation hors quota, refusée dans l'application).
+ * Aucune notification interne aux administrateurs de la plateforme : il n'existe pas de
+ * type de notification adapté (en ajouter un demanderait une migration).
+ */
+async function alertOwnerBillingAnomalies(
+  event: EventContext,
+  societyId: string,
+  stripeSubscriptionId: string,
+  before: OwnerCoverage | null
+): Promise<void> {
+  try {
+    const scope = await loadOwnerScopeForSociety(societyId);
+    if (!scope) return;
+    const after = scope.coverage;
+    const anomalies: string[] = [];
+    if (after.liveSubscriptionCount > 1 && after.liveSubscriptionCount > (before?.liveSubscriptionCount ?? 0)) {
+      anomalies.push(`second abonnement en cours pour le même propriétaire (${after.liveSubscriptionCount} abonnements)`);
+    }
+    const losing = before && after.planId ? societiesLosingCoverage(before, after) : [];
+    if (losing.length > 0) {
+      anomalies.push(`changement de formule hors quota : ${losing.length} société(s) ne sont plus couvertes (${losing.map((l) => l.societyId).join(", ")})`);
+    }
+    if (anomalies.length === 0) return;
+    const message = `Abonnement Stripe hors règle « un abonnement par propriétaire » : ${anomalies.join(" ; ")}. État Stripe appliqué ; à régulariser avec le client.`;
+    reportError("[stripe-webhook] anomalie d'abonnement", new Error(message), {
+      eventId: event.id,
+      eventType: event.type,
+      societyId,
+      ownerId: scope.ownerId,
+      stripeSubscriptionId,
+      planId: after.planId,
+      quota: after.quota,
+    });
+    await createAuditLog({
+      societyId,
+      action: "UPDATE",
+      entity: "Subscription",
+      entityId: stripeSubscriptionId,
+      details: { anomalie: message, ownerId: scope.ownerId, evenement: event.type },
+    });
+  } catch (error) {
+    console.error("[stripe-webhook] contrôle des anomalies d'abonnement", error);
+  }
+}
+

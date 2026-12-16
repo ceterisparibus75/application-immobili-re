@@ -27,6 +27,7 @@
  *    elles n'occupent aucune place.
  */
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { PLANS, type PlanId } from "@/lib/stripe";
 import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
 
@@ -38,6 +39,9 @@ export interface CoverageSubscription {
   status: string;
   stripeSubscriptionId: string | null;
   trialEnd: Date | null;
+  /** Résiliation programmée (fin de période) : sert à simuler l'état final d'une résiliation (audit A532). */
+  cancelAt?: Date | null;
+  currentPeriodEnd?: Date | null;
 }
 
 export interface CoverageSociety {
@@ -178,7 +182,7 @@ const SOCIETY_SELECT = {
   name: true,
   createdAt: true,
   proprietaire: { select: { siret: true, userId: true } },
-  subscription: { select: { planId: true, status: true, stripeSubscriptionId: true, trialEnd: true } },
+  subscription: { select: { planId: true, status: true, stripeSubscriptionId: true, trialEnd: true, cancelAt: true, currentPeriodEnd: true } },
 } as const;
 
 type SocietyRow = {
@@ -232,9 +236,12 @@ export async function loadOwnerScopeForSociety(societyId: string): Promise<Owner
   return buildScope(society.ownerId ?? null, rows);
 }
 
-/** Périmètre d'un propriétaire (création de société). */
-export async function loadOwnerScopeForUser(userId: string): Promise<OwnerScope> {
-  const rows = (await prisma.society.findMany({
+/** Client de lecture : `prisma`, ou la transaction qui tient le verrou du propriétaire. */
+export type CoverageDb = Pick<Prisma.TransactionClient, "society">;
+
+/** Périmètre d'un propriétaire (création de société ; `db` : relecture sous verrou). */
+export async function loadOwnerScopeForUser(userId: string, db: CoverageDb = prisma): Promise<OwnerScope> {
+  const rows = (await db.society.findMany({
     where: { ownerId: userId, isDemo: false },
     select: SOCIETY_SELECT,
     orderBy: { createdAt: "asc" },

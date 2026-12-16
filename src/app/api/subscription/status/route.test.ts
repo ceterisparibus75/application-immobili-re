@@ -81,4 +81,14 @@ describe("GET /api/subscription/status", () => {
     expect(body.type).toBe("trial_warning");
     expect(body.daysLeft).toBe(3);
   });
+
+  it.each(["PAST_DUE", "INCOMPLETE"])("paiement %s : bandeau de lecture seule tant que le paiement n'est pas régularisé (relecture R12, point 7)", async (status) => {
+    mockSession(USER_A);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: USER_A, proprietaire: null } as never);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (checkSubscriptionActive as any).mockResolvedValue({ active: false, status });
+    const body = await (await callGet(SOCIETY_ID)).json();
+    expect(body.type).toBe("past_due");
+    expect(body.message).toContain("Vos sociétés sont en lecture seule tant que le paiement n'est pas régularisé");
+  });
 });

@@ -512,15 +512,16 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
   it("place restante dans la formule : couverte tout de suite, aucun essai ouvert", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
-    vi.mocked(checkSocietyLimit).mockResolvedValueOnce({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 });
+    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 });
     const tx = txMock();
-    tx.society.count.mockResolvedValue(2 as never);
     prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
 
     const result = await createSociety(validCreateInput);
 
     expect(result.success).toBe(true);
     expect(tx.$executeRaw).toHaveBeenCalled(); // verrou du propriétaire
+    // Contrôle du quota refait sous verrou, avec la transaction (fonction commune).
+    expect(checkSocietyLimit).toHaveBeenLastCalledWith("user-1", tx);
     expect(tx.subscription.create).toHaveBeenCalledWith({
       data: { societyId: SOCIETY_ID, planId: "STARTER", status: "CANCELED", trialUsed: true },
     });
@@ -529,9 +530,8 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
   it("première société sans abonnement : essai de 14 jours", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
-    vi.mocked(checkSocietyLimit).mockResolvedValueOnce({ allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 });
+    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 });
     const tx = txMock();
-    tx.society.count.mockResolvedValue(0 as never);
     prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
 
     expect((await createSociety(validCreateInput)).success).toBe(true);
@@ -540,12 +540,13 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
     });
   });
 
-  it("deux créations simultanées : la seconde, recomptée sous verrou, est refusée sans rien créer", async () => {
+  it("deux créations simultanées : la seconde, recontrôlée sous verrou, est refusée sans rien créer", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
-    vi.mocked(checkSocietyLimit).mockResolvedValueOnce({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 });
+    vi.mocked(checkSocietyLimit)
+      .mockResolvedValueOnce({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 })
+      .mockResolvedValueOnce({ allowed: false, message: "Votre formule Pro couvre 3 sociétés et vous en avez déjà 3. Passez à la formule supérieure depuis Compte › Abonnement pour créer une nouvelle société." });
     const tx = txMock();
-    tx.society.count.mockResolvedValue(3 as never);
     prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
 
     const result = await createSociety(validCreateInput);

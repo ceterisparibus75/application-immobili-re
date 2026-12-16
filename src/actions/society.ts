@@ -13,7 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encryption";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSocietyLimit } from "@/lib/plan-limits";
-import { newSocietySubscriptionData, SocietyQuotaReachedError } from "@/lib/society-subscription";
+import { newSocietySubscriptionData, reserveOwnedSocietySlot, SocietyQuotaReachedError } from "@/lib/society-subscription";
 import { createAuditLog } from "@/lib/audit";
 import { checkProprietaireLinkable, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
@@ -92,15 +92,11 @@ export async function createSociety(
     const trialEnd = new Date();
     trialEnd.setDate(trialEnd.getDate() + 14);
     const society = await prisma.$transaction(async (tx) => {
-      // Deux créations simultanées du même propriétaire : la seconde recompte après la
-      // première et ne dépasse pas le quota contrôlé ci-dessus.
-      if (socLimit.maxOwnedSocieties !== undefined) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`society-create:${context.userId}`}))`;
-        const owned = await tx.society.count({ where: { ownerId: context.userId, isDemo: false } });
-        if (typeof owned === "number" && owned >= socLimit.maxOwnedSocieties) {
-          throw new SocietyQuotaReachedError();
-        }
-      }
+      // Verrou de facturation du propriétaire et contrôle du quota refait dans la
+      // transaction (fonction commune avec createPersonalSociety) : deux créations
+      // simultanées, ou une création pendant un changement de formule, ne dépassent pas
+      // le quota. Le contrôle relu décide de la fiche d'abonnement.
+      const slot = await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
       const created = await tx.society.create({
         data: {
           name: data.name,
@@ -141,7 +137,7 @@ export async function createSociety(
       });
 
       // Fiche d'abonnement de la société — aucun appel Stripe ici.
-      await tx.subscription.create({ data: newSocietySubscriptionData(created.id, socLimit.coveredBySubscription === true, trialEnd) });
+      await tx.subscription.create({ data: newSocietySubscriptionData(created.id, slot.coveredBySubscription === true, trialEnd) });
 
       return created;
     });

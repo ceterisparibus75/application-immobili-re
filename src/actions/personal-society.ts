@@ -5,7 +5,7 @@ import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { checkSocietyLimit } from "@/lib/plan-limits";
-import { newSocietySubscriptionData } from "@/lib/society-subscription";
+import { newSocietySubscriptionData, reserveOwnedSocietySlot, SocietyQuotaReachedError } from "@/lib/society-subscription";
 import { checkProprietaireLinkable } from "@/lib/proprietaire-access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -94,39 +94,46 @@ export async function createPersonalSociety(
       }
     }
 
-    const society = await prisma.society.create({
-      data: {
-        name: ownerName,
-        legalForm: "PERSONNE_PHYSIQUE",
-        siret,
-        addressLine1: data.addressLine1?.trim() || user.address || "A completer",
-        city: data.city?.trim() || user.ownerCity || "A completer",
-        postalCode: data.postalCode?.trim() || user.postalCode || "00000",
-        country: "France",
-        taxRegime: data.taxRegime ?? "IR",
-        vatRegime: data.vatRegime ?? "FRANCHISE",
-        fiscalRegime: data.fiscalRegime ?? null,
-        phone: user.phone ?? null,
-        signatoryName: ownerName,
-        ownerId: context.userId,
-        proprietaireId: data.proprietaireId || null,
-      },
-    });
-
-    await prisma.userSociety.create({
-      data: {
-        userId: context.userId,
-        societyId: society.id,
-        role: "ADMIN_SOCIETE",
-      },
-    });
-
-    // Fiche d'abonnement : couverte par l'abonnement du propriétaire s'il reste une
-    // place, sinon essai implicite de 14 jours (première société sans abonnement).
+    // Société, affectation et fiche d'abonnement : tout ou rien, sous le verrou de
+    // facturation du propriétaire avec le contrôle du quota refait dans la transaction
+    // (fonction commune avec createSociety, relecture R12 point 2).
     const trialEnd = new Date();
     trialEnd.setDate(trialEnd.getDate() + 14);
-    await prisma.subscription.create({
-      data: newSocietySubscriptionData(society.id, socLimit.coveredBySubscription === true, trialEnd),
+    const society = await prisma.$transaction(async (tx) => {
+      const slot = await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
+      const created = await tx.society.create({
+        data: {
+          name: ownerName,
+          legalForm: "PERSONNE_PHYSIQUE",
+          siret,
+          addressLine1: data.addressLine1?.trim() || user.address || "A completer",
+          city: data.city?.trim() || user.ownerCity || "A completer",
+          postalCode: data.postalCode?.trim() || user.postalCode || "00000",
+          country: "France",
+          taxRegime: data.taxRegime ?? "IR",
+          vatRegime: data.vatRegime ?? "FRANCHISE",
+          fiscalRegime: data.fiscalRegime ?? null,
+          phone: user.phone ?? null,
+          signatoryName: ownerName,
+          ownerId: context.userId,
+          proprietaireId: data.proprietaireId || null,
+        },
+      });
+
+      await tx.userSociety.create({
+        data: {
+          userId: context.userId,
+          societyId: created.id,
+          role: "ADMIN_SOCIETE",
+        },
+      });
+
+      // Fiche d'abonnement : couverte par l'abonnement du propriétaire s'il reste une
+      // place, sinon essai implicite de 14 jours (première société sans abonnement).
+      await tx.subscription.create({
+        data: newSocietySubscriptionData(created.id, slot.coveredBySubscription === true, trialEnd),
+      });
+      return created;
     });
 
     await createAuditLog({
@@ -147,6 +154,9 @@ export async function createPersonalSociety(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifie" };
+    }
+    if (error instanceof SocietyQuotaReachedError) {
+      return { success: false, error: error.message };
     }
     console.error("[createPersonalSociety]", error);
     return { success: false, error: "Erreur lors de la création de l'espace propriétaire" };
