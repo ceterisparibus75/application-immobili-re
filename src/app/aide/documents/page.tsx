@@ -98,7 +98,7 @@ export default function DocumentsPage() {
           <p>Copiez le lien et envoyez-le à votre interlocuteur par email ou messagerie. Vous pouvez révoquer l'accès à tout moment.</p>
         </HelpStep>
         <p>
-          Sur la fiche d'une dataroom, <strong>Ajouter un document</strong> ouvre une recherche par nom dans la GED (20 documents à la fois, bouton <strong>Afficher plus</strong>). Un document placé dans la corbeille de la GED disparaît de la dataroom, côté gestion comme côté destinataire.
+          Sur la fiche d'une dataroom, <strong>Ajouter un document</strong> ouvre une recherche par nom dans la GED (20 documents à la fois, du plus récent au plus ancien, bouton <strong>Afficher plus</strong> jusqu'au dernier document, quel que soit le nombre de documents de la GED ; le bouton disparaît une fois la liste complète). Un document placé dans la corbeille de la GED disparaît de la dataroom, côté gestion comme côté destinataire.
         </p>
         <p>
           Les indicateurs (visiteurs identifiés, accès des 7 derniers jours) portent sur toute la vie de la dataroom ; l'historique affiche les 50 derniers accès. Les cases de la checklist de préparation s'enregistrent une par une : deux personnes peuvent cocher en même temps sans effacer le travail de l'autre.

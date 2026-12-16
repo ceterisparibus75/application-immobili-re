@@ -17,7 +17,12 @@ import {
 } from "@/lib/action-society";
 import { env } from "@/lib/env";
 import { consumeEmailQuota } from "@/lib/email-quota";
-import { DATAROOM_ACTIVE_DOCUMENT_WHERE } from "@/lib/dataroom-documents";
+import {
+  DATAROOM_ACTIVE_DOCUMENT_WHERE,
+  decodeDocumentPickerCursor,
+  documentsAfterCursor,
+  encodeDocumentPickerCursor,
+} from "@/lib/dataroom-documents";
 import { getDataroomAccessStats } from "@/lib/dataroom-stats";
 import { getDataroomTemplate, type DataroomChecklistItem } from "@/lib/dataroom-templates";
 import {
@@ -98,13 +103,21 @@ export async function getDataroom(societyId: string, dataroomId: string) {
  * Sélecteur « Ajouter un document » (A273) : recherche paginée chargée à l'ouverture du
  * dialogue. Société de la dataroom seulement, sans documents supprimés ni sous-versions ni
  * pièces déjà présentes ; seuls l'identifiant, le nom et la catégorie sont lus.
+ * Contre-audit A273 : pagination par curseur (`createdAt` desc puis `id` desc, tri total),
+ * sans décalage ni plafond — l'ancien plafond à la page 500 renvoyait en boucle les mêmes
+ * pièces au-delà de 10 000. `nextCursor` est null et `hasMore` faux à la fin ; un curseur
+ * illisible ne renvoie rien (jamais de retour au début).
  */
 export async function searchDocumentsForDataroom(
   societyId: string,
   dataroomId: string,
-  input: { query?: string; page?: number },
-): Promise<{ items: Array<{ id: string; fileName: string; category: string | null }>; hasMore: boolean }> {
-  const empty = { items: [], hasMore: false };
+  input: { query?: string; cursor?: string | null },
+): Promise<{
+  items: Array<{ id: string; fileName: string; category: string | null }>;
+  hasMore: boolean;
+  nextCursor: string | null;
+}> {
+  const empty = { items: [], hasMore: false, nextCursor: null };
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return empty;
   const room = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId }, select: { id: true } });
@@ -112,7 +125,8 @@ export async function searchDocumentsForDataroom(
 
   const pageSize = 20;
   const query = (input.query ?? "").trim().slice(0, 100);
-  const page = Number.isInteger(input.page) && (input.page ?? 0) > 0 ? Math.min(input.page!, 500) : 0;
+  const cursor = input.cursor ? decodeDocumentPickerCursor(input.cursor) : null;
+  if (input.cursor && !cursor) return empty;
   const rows = await prisma.document.findMany({
     where: {
       societyId,
@@ -120,13 +134,20 @@ export async function searchDocumentsForDataroom(
       versionOf: null,
       dataroomDocuments: { none: { dataroomId } },
       ...(query ? { fileName: { contains: query, mode: "insensitive" as const } } : {}),
+      ...(cursor ? documentsAfterCursor(cursor) : {}),
     },
-    select: { id: true, fileName: true, category: true },
+    select: { id: true, fileName: true, category: true, createdAt: true },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    skip: page * pageSize,
     take: pageSize + 1,
   });
-  return { items: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
+  const page = rows.slice(0, pageSize);
+  const hasMore = rows.length > pageSize;
+  const last = page[page.length - 1];
+  return {
+    items: page.map(({ id, fileName, category }) => ({ id, fileName, category })),
+    hasMore,
+    nextCursor: hasMore && last ? encodeDocumentPickerCursor(last) : null,
+  };
 }
 
 // ─── Mutations ────────────────────────────────────────────────────────────────
