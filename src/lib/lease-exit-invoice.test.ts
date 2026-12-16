@@ -15,6 +15,7 @@ const d = (s: string) => new Date(`${s}T00:00:00.000Z`)
 function lease(overrides: Partial<ExitInvoiceLease> = {}): ExitInvoiceLease {
   return {
     id: "lease-1",
+    tenantId: "tenant-1",
     startDate: d("2026-01-01"),
     entryDate: null,
     endDate: null,

@@ -76,10 +76,11 @@ describe("validateInvoice", () => {
     prismaMock.$queryRaw.mockResolvedValue([
       { lastValue: 1, invoicePrefix: "FAC" },
     ] as never);
-    prismaMock.invoice.update.mockResolvedValue({ invoiceNumber: "FAC-2025-0001" } as never);
+    prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "existing-je" } as never);
     const r = await validateInvoice("society-1", VALID_CUID);
     expect(r.success).toBe(true);
-    expect(prismaMock.invoice.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "VALIDEE" }) }));
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "VALIDEE" }) }));
   })
 })
 

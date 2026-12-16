@@ -44,6 +44,8 @@ export const recordDepositRefundSchema = z.object({
   leaseId: z.string().cuid(),
   amount: z.coerce.number().min(0, "Le montant restitué ne peut pas être négatif").max(1_000_000),
   refundedAt: isoDate("La date de restitution est requise"),
+  /** Restitution supérieure au reste à restituer, confirmée explicitement (A281). */
+  confirmerDepassement: z.boolean().optional(),
 });
 
 export type RecordLeaseNoticeInput = z.input<typeof recordLeaseNoticeSchema>;
