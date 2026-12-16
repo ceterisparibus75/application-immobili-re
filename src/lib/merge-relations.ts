@@ -100,6 +100,11 @@ export const TENANT_MERGE_RELATIONS: MergeRelationMap = {
   "Ticket.tenantId": { action: "transfert", libelle: "demandes du portail" },
   "SupplierInvoice.tenantId": { action: "transfert", libelle: "factures fournisseurs refacturables" },
   "Message.linkedTenantId": { action: "transfert", libelle: "messages rattachés" },
+  "RgpdStorageDeletion.tenantId": {
+    action: "exclu",
+    libelle: "fichiers RGPD restant à supprimer",
+    regle: "Trace technique d'un locataire déjà anonymisé (file de suppression des fichiers du stockage) : jamais transférée, elle disparaît quand les fichiers sont supprimés.",
+  },
   "Candidate.convertedTenantId": { action: "transfert", libelle: "candidatures converties" },
   "TenantMandataire.tenantId": {
     action: "fusion",
