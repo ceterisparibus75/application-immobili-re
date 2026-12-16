@@ -105,4 +105,30 @@ describe("GdprRequestActions", () => {
       expect.objectContaining({ body: JSON.stringify({ action: "approve" }) })
     );
   });
+
+  it("revue adverse — demande interrompue : « Clôturer manuellement » exige un motif et l'envoie", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { message: "Demande clôturée manuellement", status: "completed" }));
+    render(<GdprRequestActions requestId="req-10" requestType="deletion" requesterName="Alice" canRefuse={false} canCloseManually />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Clôturer manuellement/ }));
+    const submit = await screen.findByRole("button", { name: /Clôturer la demande/ });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Motif de la clôture"), { target: { value: "Homonyme au bail en cours" } });
+    fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/rgpd/requests/req-10/process",
+        expect.objectContaining({ body: JSON.stringify({ action: "close", reason: "Homonyme au bail en cours" }) })
+      )
+    );
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Demande clôturée manuellement"));
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("revue adverse — pas de clôture manuelle hors demande interrompue", () => {
+    render(<GdprRequestActions requestId="req-11" requestType="deletion" requesterName="Alice" />);
+    expect(screen.queryByRole("button", { name: /Clôturer manuellement/ })).toBeNull();
+  });
 });

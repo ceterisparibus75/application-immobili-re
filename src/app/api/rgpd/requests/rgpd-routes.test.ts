@@ -874,6 +874,95 @@ describe("RGPD routes", () => {
       });
     });
 
+    it("revue adverse — reprise impossible (même adresse, bail en cours) : cause expliquée et issue proposée, pas de « Reprendre » en boucle", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-2", firstName: "Bob", lastName: "Martin" }] as never);
+      prismaMock.lease.count.mockResolvedValue(1);
+
+      const response = await processCall("req-1", { action: "approve" });
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.code).toBe("RESUME_BLOCKED_ACTIVE_LEASE");
+      expect(body.error).toContain("Bob Martin");
+      expect(body.error).toContain("bail en cours");
+      expect(body.error).toContain("Clôturer manuellement");
+      expect(body.error).not.toContain("Cliquez sur « Reprendre le traitement »");
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "req-1", status: "processing" },
+        data: expect.objectContaining({ status: "interrupted" }),
+      });
+    });
+
+    it("revue adverse — clôture manuelle : motif obligatoire", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      const response = await processCall("req-1", { action: "close", reason: "   " });
+      expect(response.status).toBe(400);
+      expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("revue adverse — clôture manuelle réservée aux demandes interrompues", async () => {
+      for (const status of ["pending", "processing", "completed", "files_pending", "refused"]) {
+        prismaMock.gdprRequest.updateMany.mockClear();
+        prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status } as never);
+        const response = await processCall("req-1", { action: "close", reason: "Bail en cours d'un homonyme" });
+        expect(response.status).toBe(409);
+        expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
+      }
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("revue adverse — clôture manuelle d'une demande interrompue : statut final, note datée avec le motif, journal d'audit", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST,
+        status: "interrupted",
+        notes: "Traitement interrompu le 15/12/2026 après le début de l'effacement : à reprendre.",
+      } as never);
+      prismaMock.rgpdStorageDeletion.count.mockResolvedValue(0);
+
+      const response = await processCall("req-1", { action: "close", reason: "Bob Martin, même adresse, bail en cours : données conservées (exécution du contrat)" });
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.status).toBe("completed");
+      const call = prismaMock.gdprRequest.updateMany.mock.calls[0][0] as { where: unknown; data: { status: string; notes: string; processedBy: string; processedAt: Date } };
+      expect(call.where).toEqual({ id: "req-1", societyId: "society-1", status: "interrupted" });
+      expect(call.data.status).toBe("completed");
+      expect(call.data.processedBy).toBe("user-1");
+      expect(call.data.processedAt).toBeInstanceOf(Date);
+      expect(call.data.notes).toMatch(/^Traitement interrompu le 15\/12\/2026/);
+      expect(call.data.notes).toMatch(/Clôture manuelle le \d{2}\/\d{2}\/\d{4} : Bob Martin, même adresse, bail en cours/);
+      expect(createAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "UPDATE",
+          entity: "GdprRequest",
+          entityId: "req-1",
+          userId: "user-1",
+          details: expect.objectContaining({ status: "completed", manualClosure: true, email: "a***@example.com" }),
+        })
+      );
+      expect(anonymizeTenant).not.toHaveBeenCalled();
+    });
+
+    it("revue adverse — clôture manuelle avec des fichiers encore en file : « files_pending », que la tâche terminera", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.rgpdStorageDeletion.count.mockResolvedValue(2);
+      const response = await processCall("req-1", { action: "close", reason: "Homonyme au bail en cours" });
+      expect((await response.json()).status).toBe("files_pending");
+      expect(prismaMock.gdprRequest.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: "files_pending" }) })
+      );
+    });
+
+    it("revue adverse — clôture manuelle concurrente (reprise ou autre clôture) : 409", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.rgpdStorageDeletion.count.mockResolvedValue(0);
+      prismaMock.gdprRequest.updateMany.mockResolvedValue({ count: 0 } as never);
+      const response = await processCall("req-1", { action: "close", reason: "Homonyme" });
+      expect(response.status).toBe(409);
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
     it("A251 — une fiche contact conservée car utilisée ailleurs est signalée dans les notes", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue(DELETION_REQUEST as never);
       prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1", firstName: "Alice", lastName: "Durand" }] as never);
