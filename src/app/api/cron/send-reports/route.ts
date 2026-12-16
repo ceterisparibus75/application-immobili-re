@@ -11,6 +11,7 @@ import {
   REPORT_SCHEDULE_PROOF_ENTITY,
 } from "@/lib/reports/consolidated";
 import { classifyRecipientProofs, normalizeRecipient } from "@/lib/report-delivery-proofs";
+import { SCHEDULE_CLAIM_MS } from "@/lib/reports/schedule-sending";
 import { sendConsolidatedReportEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
@@ -32,12 +33,12 @@ function dataroomCounts(datarooms: DataroomReportsSummary | null): { succeeded: 
 }
 
 /**
- * Durée de réservation d'une échéance (A362, 16/12/2026) : pendant l'envoi,
+ * Réservation d'une échéance (`SCHEDULE_CLAIM_MS`, A362, 16/12/2026) : pendant l'envoi,
  * `nextRunAt` est repoussée d'autant, ce qui écarte un passage concurrent. Une
  * panne au milieu laisse la planification réservée jusqu'à cette échéance, puis
- * elle est reprise : les destinataires déjà servis ne sont pas relancés.
+ * elle est reprise : les destinataires déjà servis ne sont pas relancés. Constante partagée
+ * avec la page Planification (avertissement A446, `src/lib/reports/schedule-sending.ts`).
  */
-const SCHEDULE_CLAIM_MS = 6 * 60 * 60 * 1000;
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");

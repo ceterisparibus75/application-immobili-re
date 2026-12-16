@@ -180,3 +180,24 @@ describe("Audit A444, A445, A447 — preuves d'envoi par dataroom, période et d
     expect(summary).toMatchObject({ sent: 1, partial: 1, emailsSent: 1, emailsFailed: 1 });
   });
 });
+
+describe("Audit A448 — rapport mensuel sur le mois civil précédent", () => {
+  it("une consultation du 1er janvier à midi figure dans le rapport du 1er février", async () => {
+    prismaMock.dataroom.findUnique.mockResolvedValue(room({ frequency: "MONTHLY", recipients: "a@x.fr" }) as never);
+    const access = new Date("2026-01-01T12:00:00Z");
+    for (const day of ["2026-01-01", "2026-02-01"]) {
+      const now = new Date(`${day}T08:00:00Z`);
+      prismaMock.dataroomAccess.count.mockImplementation((async ({ where }: { where: { createdAt?: { gte: Date; lt?: Date } } }) =>
+        Number(access <= now && (!where.createdAt || (access >= where.createdAt.gte && (!where.createdAt.lt || access < where.createdAt.lt))))) as never);
+      await sendDueDataroomReports(now);
+    }
+    const sent = sendDataroomReportEmail.mock.calls.map(([x]) => [x.stats.totalAccesses, x.stats.accessesSince, x.periodLabel]);
+    expect(sent).toEqual([
+      [0, 0, "le mois de décembre 2025 (du 1er au 31)"],
+      [1, 1, "le mois de janvier 2026 (du 1er au 31)"],
+    ]);
+    expect(prismaMock.dataroomAccess.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { dataroomId: "dr-1", createdAt: { gte: new Date("2025-12-31T23:00:00.000Z"), lt: new Date("2026-01-31T23:00:00.000Z") } },
+    }));
+  });
+});

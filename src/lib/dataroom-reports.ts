@@ -7,6 +7,7 @@ import { reportError } from "@/lib/non-blocking-log";
 import { getParisDateParts, PARIS_TIME_ZONE, toParisDayKey } from "@/lib/paris-date";
 import { DATAROOM_ACTIVE_DOCUMENT_WHERE } from "@/lib/dataroom-documents";
 import { getDataroomAccessStats } from "@/lib/dataroom-stats";
+import { dataroomReportWindow } from "@/lib/dataroom-report-window";
 import {
   classifyRecipientProofs,
   DATAROOM_REPORT_PROOF_ENTITY,
@@ -20,7 +21,8 @@ import {
  * (saisis par `updateDataroomReportSettings`), `lastSentAt`, `lastSentPeriod` (posés par la
  * tâche `send-reports` seulement si au moins un destinataire a été accepté par la messagerie ;
  * `lastSentPeriod` seul si la période ne compte que des rejets connus, A444).
- * Un envoi par période : jour (Paris), semaine ISO ou mois civil.
+ * Un envoi par période : jour (Paris), semaine ISO ou mois civil. Fenêtre couverte :
+ * `dataroomReportWindow` (24 h, 7 jours, ou mois civil précédent pour le mensuel, A448).
  */
 
 export const DATAROOM_REPORT_FREQUENCIES = ["DAILY", "WEEKLY", "MONTHLY"] as const;
@@ -32,12 +34,6 @@ export const DATAROOM_REPORT_FREQUENCY_LABELS: Record<DataroomReportFrequency, s
   MONTHLY: "Mensuel",
 };
 
-const WINDOW_DAYS: Record<DataroomReportFrequency, number> = { DAILY: 1, WEEKLY: 7, MONTHLY: 30 };
-const PERIOD_LABELS: Record<DataroomReportFrequency, string> = {
-  DAILY: "dernières 24 heures",
-  WEEKLY: "7 derniers jours",
-  MONTHLY: "30 derniers jours",
-};
 
 export const MAX_DATAROOM_REPORT_RECIPIENTS = 10;
 
@@ -189,11 +185,12 @@ export async function sendDueDataroomReports(now: Date = new Date()): Promise<Da
         let failed = 0;
 
         if (known.pending.length > 0) {
-          const since = new Date(now.getTime() - WINDOW_DAYS[settings.frequency] * 86_400_000);
+          // A448 : mensuel = mois civil précédent (Paris), quotidien et hebdomadaire glissants.
+          const window = dataroomReportWindow(settings.frequency, now);
           const [stats, recent] = await Promise.all([
-            getDataroomAccessStats(tx, id, since),
+            getDataroomAccessStats(tx, id, window.since, window.until),
             tx.dataroomAccess.findMany({
-              where: { dataroomId: id, createdAt: { gte: since } },
+              where: { dataroomId: id, createdAt: { gte: window.since, ...(window.until ? { lt: window.until } : {}) } },
               orderBy: { createdAt: "desc" },
               take: 20,
               select: { createdAt: true, viewerName: true, viewerEmail: true },
@@ -209,7 +206,7 @@ export async function sendDueDataroomReports(now: Date = new Date()): Promise<Da
                 societyName: room.society.name,
                 dataroomName: room.name,
                 frequencyLabel: DATAROOM_REPORT_FREQUENCY_LABELS[settings.frequency],
-                periodLabel: PERIOD_LABELS[settings.frequency],
+                periodLabel: window.label,
                 stats,
                 documentCount: room._count.documents,
                 openQuestions: countOpenQuestions(room.qna),
