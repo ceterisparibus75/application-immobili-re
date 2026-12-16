@@ -134,6 +134,8 @@ describe("recordLeaseExit", () => {
       { id: "draft-mai", invoiceNumber: null, status: "BROUILLON", totalHT: 960, totalTTC: 960, leaseId: LEASE_ID, periodStart: d("2026-05-01"), periodEnd: d("2026-05-31"), creditNotes: [] },
     ] as never)
     prismaMock.lease.updateMany.mockResolvedValue({ count: 1 } as never)
+    prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never)
+    prismaMock.invoice.deleteMany.mockResolvedValue({ count: 1 } as never)
 
     const r = await recordLeaseExit("society-1", { leaseId: LEASE_ID, exitDate: "2026-04-15", inventoryConforms: true })
 
@@ -141,8 +143,9 @@ describe("recordLeaseExit", () => {
     expect(r.data?.warnings).toEqual([])
     expect(r.data?.finalInvoiceId).toBe("draft-avril")
     expect(prismaMock.invoice.create).not.toHaveBeenCalled()
-    const update = prismaMock.invoice.update.mock.calls[0][0] as { where: { id: string }; data: { totalHT: number } }
-    expect(update.where.id).toBe("draft-avril")
+    const update = prismaMock.invoice.updateMany.mock.calls[0][0] as { where: { id: string; status: string }; data: { totalHT: number } }
+    // A276 : réécriture conditionnée au statut BROUILLON, dans la transaction.
+    expect(update.where).toEqual({ id: "draft-avril", societyId: "society-1", status: "BROUILLON" })
     // 15/30 j. : 450 € de loyer + 30 € de provisions
     expect(update.data.totalHT).toBe(480)
     // Brouillon d'une période postérieure à la sortie : supprimé.
@@ -194,12 +197,13 @@ describe("recordLeaseExit", () => {
         { id: "draft-dec", invoiceNumber: null, status: "BROUILLON", totalHT: 960, totalTTC: 960, leaseId: LEASE_ID, periodStart: d("2026-12-01"), periodEnd: d("2026-12-31"), creditNotes: [] },
       ] as never)
       prismaMock.lease.updateMany.mockResolvedValue({ count: 1 } as never)
+      prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never)
 
       const r = await recordLeaseExit("society-1", { leaseId: LEASE_ID, exitDate: "2026-12-20", inventoryConforms: true })
 
       expect(r.data?.scheduled).toBe(true)
       expect(prismaMock.lot.updateMany).not.toHaveBeenCalled()
-      const update = prismaMock.invoice.update.mock.calls[0][0] as { data: { totalHT: number } }
+      const update = prismaMock.invoice.updateMany.mock.calls[0][0] as { data: { totalHT: number } }
       // 20/31 j. de 900 € + 60 €
       expect(update.data.totalHT).toBe(619.36)
     })
@@ -447,5 +451,47 @@ describe("A27 — état du dépôt recalculé à chaque mouvement", () => {
       expect.objectContaining({ data: { depositReturnAmount: 1000, depositReturnedAt: d("2026-02-10") } }),
     )
     expect(writesOutside).toEqual([])
+  })
+})
+
+describe("A281 — restitution supérieure au reste à restituer", () => {
+  // Dépôt de 900 €, retenue de 200 € : reste à restituer 700 € (sortie le 15/11/2026,
+  // restitution le 01/12/2026, avant l'échéance : aucune majoration).
+  const lease900 = {
+    id: LEASE_ID, tenantId: "tenant-1", leaseType: "HABITATION", status: "RESILIE", exitDate: d("2026-11-15"),
+    currentRentHT: 900, paymentFrequency: "MENSUEL", depositAmount: 900,
+    depositMovements: [{ id: "mv-ret", type: "RETENUE", amount: 200, reason: "Peinture", createdAt: d("2026-11-20") }],
+    legalEvents: [{ id: "evt-exit", type: "AUTRE", title: "Sortie du locataire", eventDate: d("2026-11-15"), dueDate: d("2026-12-15"), description: null, status: "EN_COURS" }],
+  }
+
+  beforeEach(async () => {
+    const { computeTenantBalances } = await import("@/lib/tenant-balances")
+    vi.mocked(computeTenantBalances).mockResolvedValue(new Map([["tenant-1", 0]]))
+    prismaMock.invoice.findMany.mockResolvedValue([])
+    prismaMock.lease.findFirst.mockResolvedValue(lease900 as never)
+    prismaMock.depositMovement.create.mockResolvedValue({ id: "mv-new" } as never)
+  })
+
+  it("900 € demandés pour 700 € restants : refus sans confirmation, dépassement de 200 € chiffré, rien d'écrit", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    const r = await recordDepositRefund("society-1", { leaseId: LEASE_ID, amount: 900, refundedAt: "2026-12-01" })
+    expect(r.success).toBe(false)
+    expect(r.depassementRestitution).toEqual({ resteARestituer: 700, montant: 900, depassement: 200 })
+    expect(r.error).toMatch(/dépasse le reste à restituer.*débiteur/)
+    expect(prismaMock.depositMovement.create).not.toHaveBeenCalled()
+  })
+
+  it("dépassement confirmé explicitement : restitution enregistrée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    const r = await recordDepositRefund("society-1", { leaseId: LEASE_ID, amount: 900, refundedAt: "2026-12-01", confirmerDepassement: true })
+    expect(r.success).toBe(true)
+    expect(prismaMock.depositMovement.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ amount: 900 }) }))
+  })
+
+  it("montant égal au reste à restituer : aucune confirmation demandée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    const r = await recordDepositRefund("society-1", { leaseId: LEASE_ID, amount: 700, refundedAt: "2026-12-01" })
+    expect(r.success).toBe(true)
+    expect(r.depassementRestitution).toBeUndefined()
   })
 })

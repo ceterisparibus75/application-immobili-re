@@ -25,13 +25,17 @@ import {
 import {
   buildRentCallLines,
   rentCallDisplayStart,
+  rentCallParts,
   type InvoicePreviewLine,
   type RentCallLease,
 } from "@/actions/invoice-shared";
+import type { LeaseHolderSource } from "@/lib/lease-state-at";
+import { invoiceTotalsFromLines, roundCents } from "@/lib/invoice-rounding";
 import { getBillingPeriodContaining, toUtcDay, type ExitBillingFrequency } from "@/lib/lease-exit-prorata";
 
 export type ExitInvoiceLease = ProratedPeriodRentInput["lease"] &
-  Omit<RentCallLease, "chargeProvisions"> & {
+  Omit<RentCallLease, "chargeProvisions"> &
+  LeaseHolderSource & {
     paymentFrequency: ExitBillingFrequency;
     billingAnchorMonth?: number | null;
     billingAnchorDay?: number | null;
@@ -45,12 +49,18 @@ export type ExitInvoiceLease = ProratedPeriodRentInput["lease"] &
     lot?: { number: string; building: { name: string } } | null;
   };
 
-export type ExitInvoice = {
-  /** Début du cycle de facturation qui contient la sortie (base du prorata). */
-  cyclePeriodStart: Date;
-  /** Début de période enregistré sur la facture (comme la génération habituelle). */
+/**
+ * Part de la dernière échéance due par un titulaire (A275, 18/12/2026) : un
+ * changement de titulaire dans la période de sortie donne une facture par
+ * titulaire, sur ses jours, comme la facturation ordinaire (`rentCallParts`).
+ */
+export type ExitInvoicePart = {
+  tenantId: string;
+  /** Période portée par la facture de ce titulaire. */
   periodStart: Date;
   periodEnd: Date;
+  /** Plusieurs titulaires se partagent la période de sortie. */
+  split: boolean;
   prorated: ProratedPeriodRent;
   lines: InvoicePreviewLine[];
   rentHT: number;
@@ -60,13 +70,28 @@ export type ExitInvoice = {
   totalTTC: number;
 };
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
+export type ExitInvoice = {
+  /** Début du cycle de facturation qui contient la sortie (base du prorata). */
+  cyclePeriodStart: Date;
+  /** Début de période enregistré sur la facture (comme la génération habituelle). */
+  periodStart: Date;
+  periodEnd: Date;
+  /** Prorata de la période entière (tous titulaires confondus), pour l'aperçu. */
+  prorated: ProratedPeriodRent;
+  /** Une part par titulaire de la période (une seule sans changement de titulaire). */
+  parts: ExitInvoicePart[];
+  /** Lignes de toutes les parts. */
+  lines: InvoicePreviewLine[];
+  rentHT: number;
+  chargesHT: number;
+  totalHT: number;
+  totalVAT: number;
+  totalTTC: number;
+};
 
 /**
  * Lignes et totaux de la dernière période, jusqu'au jour de sortie inclus,
- * calculés par le moteur habituel.
+ * calculés par le moteur habituel, découpés par titulaire.
  */
 export async function computeExitInvoice(lease: ExitInvoiceLease, exitDate: Date): Promise<ExitInvoice> {
   const exit = toUtcDay(exitDate);
@@ -85,26 +110,44 @@ export async function computeExitInvoice(lease: ExitInvoiceLease, exitDate: Date
 
   const lotLabel = lease.lot ? `${lease.lot.building.name} – Lot ${lease.lot.number}` : "Lot non précisé";
   const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-  const { rentHT, chargesHT, lines } = await buildRentCallLines({
-    lease: leaseAtExit,
-    prorated,
-    periodStart: cyclePeriodStart,
-    periodEnd,
-    lotLabel,
-    periodLabel,
-    revisionsFromLease: true,
-  });
 
+  // Segments par titulaire du moteur ordinaire (A88, A275) : sans transfert
+  // dans la période, une seule part portant la période nominale.
+  const parts: ExitInvoicePart[] = [];
+  for (const part of rentCallParts(leaseAtExit, cyclePeriodStart, periodEnd, !!anchor)) {
+    const built = await buildRentCallLines({
+      lease: leaseAtExit,
+      prorated: part.prorated,
+      periodStart: cyclePeriodStart,
+      periodEnd,
+      lotLabel,
+      periodLabel,
+      revisionsFromLease: true,
+    });
+    if (built.lines.length === 0) continue;
+    parts.push({
+      tenantId: part.tenantId,
+      periodStart: part.split ? part.periodStart : periodStart,
+      periodEnd: part.split ? part.periodEnd : periodEnd,
+      split: part.split,
+      prorated: part.prorated,
+      lines: built.lines,
+      rentHT: built.rentHT,
+      chargesHT: built.chargesHT,
+      ...invoiceTotalsFromLines(built.lines),
+    });
+  }
+
+  const lines = parts.flatMap((part) => part.lines);
   return {
     cyclePeriodStart,
     periodStart,
     periodEnd,
     prorated,
+    parts,
     lines,
-    rentHT: round2(rentHT),
-    chargesHT: round2(chargesHT),
-    totalHT: round2(lines.reduce((s, l) => s + l.totalHT, 0)),
-    totalVAT: round2(lines.reduce((s, l) => s + l.totalVAT, 0)),
-    totalTTC: round2(lines.reduce((s, l) => s + l.totalTTC, 0)),
+    rentHT: roundCents(parts.reduce((s, p) => s + p.rentHT, 0)),
+    chargesHT: roundCents(parts.reduce((s, p) => s + p.chargesHT, 0)),
+    ...invoiceTotalsFromLines(lines),
   };
 }

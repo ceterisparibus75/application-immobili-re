@@ -14,6 +14,7 @@
 // même transaction.
 
 import { prisma } from "@/lib/prisma";
+import { invoiceTotalsFromLines } from "@/lib/invoice-rounding";
 import { encrypt } from "@/lib/encryption";
 import {
   createLeaseInTransaction,
@@ -156,9 +157,7 @@ export async function createDemoData(societyId: string, userId: string, now: Dat
         periodLabel,
         revisionsFromLease: true,
       });
-      const totalHT = lines.reduce((s, l) => s + l.totalHT, 0);
-      const totalVAT = lines.reduce((s, l) => s + l.totalVAT, 0);
-      const totalTTC = totalHT + totalVAT;
+      const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(lines);
       const suffix = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 
       const invoice = await tx.invoice.create({

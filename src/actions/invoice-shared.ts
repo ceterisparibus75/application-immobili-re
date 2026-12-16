@@ -34,6 +34,7 @@ import {
   type LeaseHolderSource,
 } from "@/lib/lease-state-at";
 import { formatDateFr } from "@/lib/paris-date";
+import { invoiceTotalsFromLines, roundInvoiceLine } from "@/lib/invoice-rounding";
 import { findBlockingRentCall, type RentCallGuardRow } from "@/lib/rent-call-guard";
 import {
   findPeriodExclusion,
@@ -141,19 +142,14 @@ export type InvoicePreview = {
 export function computeLines(
   lines: { label: string; quantity: number; unitPrice: number; vatRate: number }[]
 ) {
-  return lines.map((line) => {
-    const totalHT = line.quantity * line.unitPrice;
-    const totalVAT = totalHT * (line.vatRate / 100);
-    return {
-      label: line.label,
-      quantity: line.quantity,
-      unitPrice: line.unitPrice,
-      vatRate: line.vatRate,
-      totalHT,
-      totalVAT,
-      totalTTC: totalHT + totalVAT,
-    };
-  });
+  // Arrondi au centime par ligne (règle unique A287, src/lib/invoice-rounding.ts).
+  return lines.map((line) => roundInvoiceLine({
+    label: line.label,
+    quantity: line.quantity,
+    unitPrice: line.unitPrice,
+    vatRate: line.vatRate,
+    totalHT: line.quantity * line.unitPrice,
+  }));
 }
 
 /**
@@ -405,7 +401,16 @@ export async function buildRentCallLines(input: {
     });
   }
 
-  return { rentHT, chargesHT, lines };
+  // Arrondi au centime par ligne (A287) : loyer et provisions sont repris des
+  // lignes arrondies, les totaux de la pièce en seront la somme exacte.
+  const rentLineCount = lines.length - inForce.length;
+  const rounded = lines.map((line) => roundInvoiceLine(line));
+  const sumHT = (subset: InvoicePreviewLine[]) => invoiceTotalsFromLines(subset).totalHT;
+  return {
+    rentHT: sumHT(rounded.slice(0, rentLineCount)),
+    chargesHT: sumHT(rounded.slice(rentLineCount)),
+    lines: rounded,
+  };
 }
 
 // ─── Appel de loyer par titulaire (A88, audit du 17/12/2026) ──────────────────
@@ -677,8 +682,7 @@ export async function computeInvoicePreview(
     lines.push(...built.lines);
   }
 
-  const totalHT = lines.reduce((s, l) => s + l.totalHT, 0);
-  const totalVAT = lines.reduce((s, l) => s + l.totalVAT, 0);
+  const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(lines);
 
   const existing = await prisma.invoice.findFirst({
     where: {
@@ -730,7 +734,7 @@ export async function computeInvoicePreview(
     periodEnd: periodEnd.toISOString(),
     totalHT,
     totalVAT,
-    totalTTC: totalHT + totalVAT,
+    totalTTC,
     previousBalance,
     isAvoir: false,
     society: society ? {
@@ -787,7 +791,7 @@ export async function computeInvoicePreview(
     lines,
     totalHT,
     totalVAT,
-    totalTTC: totalHT + totalVAT,
+    totalTTC,
     alreadyExists: !!existing,
     generationExcluded: !!generationExclusion,
     generationExclusionId: generationExclusion?.id ?? null,
@@ -919,9 +923,7 @@ export async function computeRentInvoiceDraft(
     lease, prorated, periodStart: nominalPeriodStart, periodEnd: basePeriodEnd, lotLabel, periodLabel,
   });
 
-  const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
-  const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
-  const totalTTC = totalHT + totalVAT;
+  const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(invoiceLines);
 
   let managementFeeData: {
     isThirdPartyManaged: boolean;

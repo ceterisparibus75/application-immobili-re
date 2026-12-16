@@ -5,6 +5,7 @@
 // la société et le rôle avant de les appeler.
 
 import { prisma } from "@/lib/prisma";
+import { roundCents, roundInvoiceLines } from "@/lib/invoice-rounding";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
@@ -66,6 +67,21 @@ export async function generateAndSendQuittance(
     });
     if (existingQuittance) return { success: true, data: { quittanceId: existingQuittance.id } };
 
+    // Lignes reprises de l'appel de loyer, arrondies au centime ; totaux = somme
+    // des lignes (règle unique A287) : la quittance porte 929,03 €, jamais 929,028 €.
+    const receiptAmounts = roundInvoiceLines(paidInvoice.lines.map((l) => ({
+      label: l.label,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      vatRate: l.vatRate,
+      totalHT: l.totalHT,
+      totalVAT: l.totalVAT,
+      totalTTC: l.totalTTC,
+    })));
+    const receiptTotals = paidInvoice.lines.length > 0
+      ? receiptAmounts.totals
+      : { totalHT: roundCents(paidInvoice.totalHT), totalVAT: roundCents(paidInvoice.totalVAT), totalTTC: roundCents(paidInvoice.totalTTC) };
+
     const quittance = await prisma.$transaction(async (tx) => {
       const invoiceNumber = await getNextReceiptNumber(societyId, tx);
       return tx.invoice.create({
@@ -84,20 +100,8 @@ export async function generateAndSendQuittance(
           dueDate: paymentDate,
           periodStart: paidInvoice.periodStart,
           periodEnd: paidInvoice.periodEnd,
-          totalHT: paidInvoice.totalHT,
-          totalVAT: paidInvoice.totalVAT,
-          totalTTC: paidInvoice.totalTTC,
-          lines: {
-            create: paidInvoice.lines.map((l) => ({
-              label: l.label,
-              quantity: l.quantity,
-              unitPrice: l.unitPrice,
-              vatRate: l.vatRate,
-              totalHT: l.totalHT,
-              totalVAT: l.totalVAT,
-              totalTTC: l.totalTTC,
-            })),
-          },
+          ...receiptTotals,
+          lines: { create: receiptAmounts.lines },
         },
       });
     });

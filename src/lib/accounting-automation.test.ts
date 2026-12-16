@@ -4,6 +4,7 @@ import {
   classifyInvoiceLine,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
+  InvoiceJournalEntryError,
   rentNatureForLease,
 } from "./accounting-automation";
 
@@ -327,5 +328,137 @@ describe("ventilation des produits par nature de ligne (B3)", () => {
     expect(classifyInvoiceLine({ label: "Taxe d'enlèvement des ordures ménagères", invoiceType: "APPEL_LOYER", lease })).toBe("CHARGES");
     expect(classifyInvoiceLine({ label: "Remplacement serrure", invoiceType: "REFACTURATION", lease })).toBe("CHARGES");
     expect(classifyInvoiceLine({ label: "Complément dépôt de garantie", invoiceType: "APPEL_LOYER", lease })).toBe("DEPOT_GARANTIE");
+  });
+});
+
+describe("signe des lignes de vente (audit A274)", () => {
+  function chart() {
+    const accounts = new Map<string, { id: string; code: string; label: string }>([
+      ["411000", { id: "acc-411", code: "411000", label: "Locataires" }],
+      ["706100", { id: "acc-706", code: "706100", label: "Loyers" }],
+      ["708100", { id: "acc-708", code: "708100", label: "Charges" }],
+      ["445710", { id: "acc-4457", code: "445710", label: "TVA" }],
+    ]);
+    prismaMock.accountingAccount.findFirst.mockImplementation((async (args: { where: { code: { startsWith: string } } }) =>
+      [...accounts.values()].find((a) => a.code.startsWith(args.where.code.startsWith)) ?? null) as never);
+    prismaMock.accountingAccount.findUnique.mockImplementation((async (args: { where: { societyId_code: { code: string } } }) =>
+      accounts.get(args.where.societyId_code.code) ?? null) as never);
+  }
+
+  function invoice(overrides: Record<string, unknown>) {
+    return {
+      id: INVOICE_ID,
+      invoiceNumber: "FAC-2026-0010",
+      invoiceType: "REFACTURATION",
+      issueDate: new Date("2026-11-01"),
+      totalVAT: 0,
+      lease: { leaseType: "HABITATION", destination: "HABITATION" },
+      creditNoteFor: null,
+      tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+      ...overrides,
+    };
+  }
+
+  function createdLines(): Array<{ accountId: string; debit: number; credit: number; label: string }> {
+    const call = prismaMock.journalEntry.create.mock.calls[0]?.[0] as unknown as {
+      data: { lines: { create: Array<{ accountId: string; debit: number; credit: number; label: string }> } };
+    };
+    return call.data.lines.create;
+  }
+
+  function totals(lines: Array<{ debit: number; credit: number }>) {
+    return {
+      debit: Math.round(lines.reduce((s, l) => s + l.debit, 0) * 100) / 100,
+      credit: Math.round(lines.reduce((s, l) => s + l.credit, 0) * 100) / 100,
+    };
+  }
+
+  it("facture 1 000 € + remise −100 € : écriture équilibrée à 900 €, remise au débit du produit", async () => {
+    chart();
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-remise" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoice({
+      totalTTC: 900,
+      lines: [
+        { label: "Refacturation travaux", totalHT: 1000, totalVAT: 0, accountingAccountCode: null },
+        { label: "Remise commerciale", totalHT: -100, totalVAT: 0, accountingAccountCode: null },
+      ],
+    }) as never);
+
+    const result = await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+
+    expect(result).toBe("entry-remise");
+    const lines = createdLines();
+    expect(totals(lines)).toEqual({ debit: 1000, credit: 1000 });
+    expect(lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: "acc-411", debit: 900, credit: 0 }),
+      expect.objectContaining({ label: "Refacturation travaux", debit: 0, credit: 1000 }),
+      expect.objectContaining({ label: "Remise commerciale", debit: 100, credit: 0 }),
+    ]));
+  });
+
+  it("ligne unique de 900 € : écriture 411 au débit / produit au crédit", async () => {
+    chart();
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-unique" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoice({
+      totalTTC: 900,
+      lines: [{ label: "Refacturation travaux", totalHT: 900, totalVAT: 0, accountingAccountCode: null }],
+    }) as never);
+
+    expect(await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID)).toBe("entry-unique");
+    expect(createdLines()).toEqual([
+      expect.objectContaining({ accountId: "acc-411", debit: 900, credit: 0 }),
+      expect.objectContaining({ label: "Refacturation travaux", debit: 0, credit: 900 }),
+    ]);
+  });
+
+  it("avoir d'une facture avec remise (−1 000 € et +100 €) : 900 € au crédit du 411", async () => {
+    chart();
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-avoir" } as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoice({
+      invoiceType: "AVOIR",
+      invoiceNumber: "FACAV-2026-0001",
+      creditNoteFor: { invoiceType: "REFACTURATION" },
+      totalTTC: -900,
+      lines: [
+        { label: "Refacturation travaux", totalHT: -1000, totalVAT: 0, accountingAccountCode: null },
+        { label: "Remise commerciale", totalHT: 100, totalVAT: 0, accountingAccountCode: null },
+      ],
+    }) as never);
+
+    await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID);
+    const lines = createdLines();
+    expect(totals(lines)).toEqual({ debit: 1000, credit: 1000 });
+    expect(lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ accountId: "acc-411", debit: 0, credit: 900 }),
+      expect.objectContaining({ label: "Refacturation travaux", debit: 1000, credit: 0 }),
+      expect.objectContaining({ label: "Remise commerciale", debit: 0, credit: 100 }),
+    ]));
+  });
+
+  it("lignes qui ne rejoignent pas le total : erreur explicite, aucune écriture créée", async () => {
+    chart();
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoice({
+      totalTTC: 900,
+      lines: [{ label: "Refacturation travaux", totalHT: 1000, totalVAT: 0, accountingAccountCode: null }],
+    }) as never);
+
+    await expect(createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID)).rejects.toBeInstanceOf(InvoiceJournalEntryError);
+    await expect(createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID)).rejects.toThrow(/FAC-2026-0010.*déséquilibrée/);
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("facture à zéro : aucune écriture requise (null), sans erreur", async () => {
+    chart();
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findFirst.mockResolvedValue(invoice({
+      totalTTC: 0,
+      lines: [{ label: "Geste commercial", totalHT: 0, totalVAT: 0, accountingAccountCode: null }],
+    }) as never);
+    expect(await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID)).toBeNull();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 ﻿import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { invoiceTotalsFromLines } from "@/lib/invoice-rounding";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
@@ -196,9 +197,7 @@ async function generateDraftInvoices() {
           revisionsFromLease: true,
         });
 
-        const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
-        const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
-        const totalTTC = totalHT + totalVAT;
+        const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(invoiceLines);
 
         const dueDate = lease.billingTerm === "A_ECHOIR" ? periodStart : new Date(partEnd.getTime() + 86400000);
 

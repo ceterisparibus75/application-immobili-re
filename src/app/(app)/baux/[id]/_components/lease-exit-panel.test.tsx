@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LeaseExitSummary } from "@/actions/lease-exit";
 
@@ -81,5 +81,61 @@ describe("LeaseExitPanel — ouverture par « Résilier le bail »", () => {
     window.location.hash = "resilier";
     renderPanel("RESILIE");
     expect(screen.queryByText("Sortie effective du locataire")).toBeNull();
+  });
+});
+
+describe("LeaseExitPanel — restitution du dépôt (A281)", () => {
+  function terminatedSummary(remainingToRefund: number, totalRetentions = 0): LeaseExitSummary {
+    const base = summary("RESILIE");
+    return {
+      ...base,
+      exitDate: new Date("2026-11-25T00:00:00.000Z"),
+      statement: { ...base.statement, depositHeld: 900, totalRetentions, net: remainingToRefund, remainingToRefund },
+    };
+  }
+
+  function panel(s: LeaseExitSummary) {
+    return (
+      <LeaseExitPanel
+        societyId="soc-1"
+        leaseId="lease-1"
+        leaseType="HABITATION"
+        leaseStartDate="2024-01-01T00:00:00.000Z"
+        currentTermEnd={null}
+        summary={s}
+      />
+    );
+  }
+
+  it("le montant proposé suit le reste à restituer après une retenue de 200 € (900 → 700 €)", () => {
+    const { rerender } = render(panel(terminatedSummary(900)));
+    expect(screen.getByLabelText("Montant restitué")).toHaveValue("900,00");
+    rerender(panel(terminatedSummary(700, 200)));
+    expect(screen.getByLabelText("Montant restitué")).toHaveValue("700,00");
+  });
+
+  it("dépassement signalé par le serveur : confirmation explicite, puis renvoi avec confirmerDepassement", async () => {
+    const { recordDepositRefund } = await import("@/actions/lease-exit");
+    const mock = vi.mocked(recordDepositRefund);
+    mock.mockReset();
+    mock
+      .mockResolvedValueOnce({
+        success: false,
+        error: "dépassement",
+        depassementRestitution: { resteARestituer: 700, montant: 900, depassement: 200 },
+      })
+      .mockResolvedValueOnce({ success: true, data: { id: "mv-1", latePenalty: 0 } });
+
+    render(panel(terminatedSummary(700, 200)));
+    fireEvent.change(screen.getByLabelText("Montant restitué"), { target: { value: "900" } });
+    fireEvent.click(screen.getByRole("button", { name: "Restituer" }));
+
+    const alert = await screen.findByText(/le locataire deviendrait débiteur/);
+    expect(alert).toBeInTheDocument();
+    expect(mock.mock.calls[0]![1]).toMatchObject({ amount: 900, confirmerDepassement: false });
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirmer la restitution/ }));
+    await waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
+    expect(mock.mock.calls[1]![1]).toMatchObject({ amount: 900, confirmerDepassement: true });
   });
 });
