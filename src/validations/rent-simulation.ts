@@ -6,7 +6,10 @@ export const REVISION_LIST_STATUSES = ["PROPOSEE", "VALIDEE", "REJETEE", "RENONC
 export const rentSimulationSchema = z.object({
   leaseId: z.string().cuid(),
   years: z.coerce.number().int().min(1, "1 an minimum").max(9, "9 ans maximum").default(3),
-  /** Hypothèse de variation annuelle (%) ; absente → moyenne des 3 dernières années */
+  /**
+   * Hypothèse de variation annuelle (%) ; absente → moyenne des variations annuelles
+   * réellement disponibles de l'indice, trois au plus (A544 : nombre affiché).
+   */
   annualVariationPct: z.coerce.number().min(-20, "Variation trop faible").max(30, "Variation trop élevée").optional().nullable(),
   /** Valeur locative en cas de déplafonnement (lissage informatif) */
   uncappedTargetRentHT: z.coerce.number().positive().optional().nullable(),

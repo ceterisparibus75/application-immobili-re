@@ -59,6 +59,8 @@ export function countLeasesEndingSoon(leases: LeaseTermRow[], now: Date, days = 
   return leases.filter((lease) => {
     const term = getLeaseTermStatus(lease, now);
     if (!term.isRunning || !term.currentTermEnd) return false;
+    // Sortie programmée avant le terme : le bail finit par la sortie, pas d'échéance à traiter (R13).
+    if (term.scheduledExit && term.scheduledExit.getTime() < term.currentTermEnd.getTime()) return false;
     const remaining = parisDaysBetween(now, term.currentTermEnd);
     return remaining >= 0 && remaining <= days;
   }).length;
