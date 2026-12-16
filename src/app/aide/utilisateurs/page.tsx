@@ -130,6 +130,15 @@ export default function UtilisateursPage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="inviter-contact" title="Inviter un contact comme utilisateur">
+        <p>
+          Depuis la fiche d&apos;un contact (<strong>Locatif &gt; Contacts</strong>), le bouton <strong>Inviter comme utilisateur</strong> crée son compte, le rattache à la société avec le rôle choisi et lui envoie par courriel un mot de passe temporaire. Si le contact a déjà un compte actif sur MyGestia, il est seulement rattaché à la société, sans nouveau mot de passe.
+        </p>
+        <p>
+          L&apos;invitation n&apos;est annoncée réussie que si la messagerie a accepté le courriel. En cas d&apos;échec, un message l&apos;indique avec le motif : le compte reste rattaché, la fiche affiche « Invitation à renvoyer » et le bouton devient <strong>Renvoyer l&apos;invitation</strong> (nouveau mot de passe temporaire, rôle conservé). Tant que le contact ne s&apos;est pas connecté, vous pouvez renvoyer l&apos;invitation ; la fiche indique la date du dernier envoi réussi.
+        </p>
+      </HelpSection>
+
       <HelpSection id="acces-proprietaire" title="Accès aux propriétaires">
         <p>
           L'accès aux propriétaires est <strong>automatique et indirect</strong>. Un utilisateur voit le propriétaire de chaque société dont il est membre, sans avoir besoin d'un accès direct.

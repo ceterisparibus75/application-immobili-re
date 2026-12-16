@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { getContactById } from "@/actions/contact";
+import { getContactById, getContactInvitationStatus } from "@/actions/contact";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -44,6 +44,7 @@ export default async function ContactDetailPage({
 
   const contact = await getContactById(societyId, id);
   if (!contact) return notFound();
+  const invitation = await getContactInvitationStatus(societyId, id);
 
   return (
     <div className="space-y-6 max-w-2xl">
@@ -67,6 +68,7 @@ export default async function ContactDetailPage({
           contactName={contact.name}
           contactEmail={contact.email}
           societyId={societyId}
+          invitation={invitation}
         />
         <Button asChild variant="outline" size="sm">
           <Link href={`/contacts/${id}/modifier`}>
