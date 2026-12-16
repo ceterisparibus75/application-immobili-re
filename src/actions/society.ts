@@ -12,8 +12,8 @@ import {
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encryption";
 import { ForbiddenError } from "@/lib/permissions";
-import { checkSocietyLimit } from "@/lib/plan-limits";
-import { newSocietySubscriptionData, reserveOwnedSocietySlot, SocietyQuotaReachedError } from "@/lib/society-subscription";
+import { checkSocietyLimit, willSocietyBeBillingExempt } from "@/lib/plan-limits";
+import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError } from "@/lib/society-subscription";
 import { createAuditLog } from "@/lib/audit";
 import { checkProprietaireLinkable, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
@@ -57,18 +57,23 @@ export async function createSociety(
 
     const data = parsed.data;
 
-    // Quota de sociétés du propriétaire (modèle « un abonnement par propriétaire ») :
-    // couverte tout de suite s'il reste une place, refus sinon ; sans abonnement, une
-    // seule société à l'essai. Recompté sous verrou dans la transaction.
-    const socLimit = await checkSocietyLimit(context.userId);
-    if (!socLimit.allowed) return { success: false, error: socLimit.message };
-
     // Rattachement à un Proprietaire : uniquement un Proprietaire de l'appelant
     // (droits de propriétaire, regroupement d'abonnement et exemption de
     // facturation en dépendent).
     if (data.proprietaireId) {
       const linkError = await checkProprietaireLinkable(context.userId, data.proprietaireId);
       if (linkError) return { success: false, error: linkError };
+    }
+
+    // Société qui sera exemptée de facturation (groupe mandataire) : décision « Laisser
+    // passer » du 16/12/2026 — elle ne compte pas dans le quota et se crée même formule
+    // complète. Sinon, quota de sociétés du propriétaire (modèle « un abonnement par
+    // propriétaire ») : couverte tout de suite s'il reste une place, refus sinon ; sans
+    // abonnement, une seule société à l'essai. Contrôle refait sous verrou dans la transaction.
+    const billingExempt = await willSocietyBeBillingExempt(data.proprietaireId);
+    if (!billingExempt) {
+      const socLimit = await checkSocietyLimit(context.userId);
+      if (!socLimit.allowed) return { success: false, error: socLimit.message };
     }
 
     // Vérifier que le SIRET n'existe pas déjà (si fourni)
@@ -96,7 +101,9 @@ export async function createSociety(
       // transaction (fonction commune avec createPersonalSociety) : deux créations
       // simultanées, ou une création pendant un changement de formule, ne dépassent pas
       // le quota. Le contrôle relu décide de la fiche d'abonnement.
-      const slot = await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
+      const slot = billingExempt
+        ? await reserveExemptSocietySlot(tx, context.userId)
+        : await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
       const created = await tx.society.create({
         data: {
           name: data.name,
@@ -165,7 +172,7 @@ export async function createSociety(
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: error.message };
     }
-    if (error instanceof SocietyQuotaReachedError) {
+    if (error instanceof SocietyQuotaReachedError || error instanceof BillingChangeInProgressError) {
       return { success: false, error: error.message };
     }
     // SIRET enregistré entre la vérification et l'écriture (contrainte unique).

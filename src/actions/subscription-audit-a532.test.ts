@@ -52,6 +52,9 @@ vi.mock('@/lib/plan-limits',async original=>await original())
 vi.mock('@/lib/public-api/access-cache',()=>({invalidateApiAccessCache:vi.fn()}))
 import {previewPlanChange,previewCancellation} from '@/actions/subscription'
 import {checkSubscriptionActive,getLotQuota} from '@/lib/plan-limits'
+import { resetStripeRefreshThrottle as resetStripeRefreshThrottleForTests } from "@/lib/plan-limits";
+// Relectures Stripe limitées par intervalle (relecture R13) : remises à zéro entre les tests.
+beforeEach(() => resetStripeRefreshThrottleForTests());
 const end=new Date("2027-01-31T12:00Z")
 const active=(id:string,planId="PRO")=>row(id,{planId,status:"ACTIVE",stripeSubscriptionId:"sub_"+id,stripeCustomerId:"cus_"+id,currentPeriodEnd:end})
 function install(subs:any[],lots=[1,1,1]){

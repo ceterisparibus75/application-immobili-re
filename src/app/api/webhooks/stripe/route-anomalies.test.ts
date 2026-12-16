@@ -81,6 +81,24 @@ describe("webhook Stripe — anomalies du modèle « un abonnement par propriét
     expect(String(mocks.reportError.mock.calls[0][1])).toContain("second abonnement en cours");
   });
 
+  it("abonnement hérité impayé qui redevient payé : pas d'alerte « second abonnement » (relecture R13)", async () => {
+    const pastDue = { planId: "ENTERPRISE", status: "PAST_DUE", stripeSubscriptionId: "sub_B", trialEnd: null };
+    mocks.loadScope
+      .mockResolvedValueOnce(scope([{ id: "A", name: "SCI A", createdAt: day(1), subscription: live("ENTERPRISE", "sub_A") }, { id: "B", name: "SCI B", createdAt: day(2), subscription: pastDue }]))
+      .mockResolvedValueOnce(scope([{ id: "A", name: "SCI A", createdAt: day(1), subscription: live("ENTERPRISE", "sub_A") }, { id: "B", name: "SCI B", createdAt: day(2), subscription: live("ENTERPRISE", "sub_B") }]));
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+  });
+
+  it("paiement en échec (sociétés en lecture seule) : pas d'alerte « changement hors quota » (relecture R13)", async () => {
+    const others = [{ id: "B", name: "SCI B", createdAt: day(2), subscription: null }];
+    mocks.loadScope
+      .mockResolvedValueOnce(scope([{ id: "A", name: "SCI A", createdAt: day(1), subscription: live("PRO", "sub_A") }, ...others]))
+      .mockResolvedValueOnce(scope([{ id: "A", name: "SCI A", createdAt: day(1), subscription: { planId: "PRO", status: "PAST_DUE", stripeSubscriptionId: "sub_A", trialEnd: null } }, ...others]));
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+  });
+
   it("changement conforme (montée de formule) : aucune alerte", async () => {
     mocks.loadScope
       .mockResolvedValueOnce(scope([{ id: "A", name: "SCI A", createdAt: day(1), subscription: live("STARTER", "sub_A") }]))

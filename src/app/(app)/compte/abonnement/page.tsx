@@ -236,6 +236,9 @@ export default function AbonnementPage() {
       if (result.data?.url) {
         // Checkout ou authentification 3DS requise → redirection Stripe
         window.location.href = result.data.url;
+      } else if (result.data?.notice) {
+        toast.info(result.data.notice);
+        await loadSubscription();
       } else if (result.data?.updated) {
         toast.success("Plan mis à jour avec succès ! Le prorata a été appliqué.");
         await loadSubscription();

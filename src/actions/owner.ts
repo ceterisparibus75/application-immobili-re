@@ -7,7 +7,7 @@ import {
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { computeClaimImpact, type ClaimImpact } from "@/lib/plan-limits";
-import { lockOwnerBilling } from "@/lib/society-subscription";
+import { assertNoBillingChangeInProgress, BillingChangeInProgressError, lockOwnerBilling } from "@/lib/society-subscription";
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { revalidatePath, unstable_cache } from "next/cache";
@@ -479,8 +479,8 @@ export async function getClaimableSocieties(): Promise<ActionResult<{ id: string
 
 /**
  * Conséquences du rattachement, affichées AVANT validation : société rattachée en
- * lecture seule si le quota de la formule est plein, ou rattachement refusé s'il ferait
- * perdre la couverture à une société déjà couverte (`computeClaimImpact`).
+ * lecture seule si le quota de la formule est plein (avertissement à accepter), ou refus
+ * (second abonnement, seconde société sans abonnement) — `computeClaimImpact`.
  */
 export async function previewClaimSociety(societyId: string): Promise<ActionResult<ClaimImpact>> {
   const context = await getOptionalAuthenticatedActionContext();
@@ -495,7 +495,17 @@ export async function previewClaimSociety(societyId: string): Promise<ActionResu
   return { success: true, data: await computeClaimImpact(context.userId, societyId) };
 }
 
-export async function claimSociety(societyId: string, proprietaireId?: string): Promise<ActionResult<void>> {
+/**
+ * Rattache une société sans propriétaire à l'utilisateur. Décision « Toujours en dernier »
+ * (16/12/2026) : date de rattachement enregistrée (`ownerAttachedAt`), la société passe
+ * après les autres dans l'ordre de couverture. Si elle ne sera pas couverte, le serveur
+ * exige `options.acceptReadOnly` (avertissement accepté à l'écran).
+ */
+export async function claimSociety(
+  societyId: string,
+  proprietaireId?: string,
+  options?: { acceptReadOnly?: boolean }
+): Promise<ActionResult<void>> {
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return { success: false, error: "Non authentifie" };
 
@@ -526,20 +536,33 @@ export async function claimSociety(societyId: string, proprietaireId?: string): 
 
   // Verrou de facturation du propriétaire (commun avec la création de société et le
   // changement de formule) et conséquences relues sous ce verrou (relecture R12, point 6).
-  const refusal = await prisma.$transaction(async (tx) => {
-    await lockOwnerBilling(tx, context.userId);
-    const impact = await computeClaimImpact(context.userId, societyId, tx);
-    if (!impact.allowed) return impact.message ?? "Rattachement impossible.";
-    const updated = await tx.society.updateMany({
-      where: { id: societyId, ownerId: null },
-      data: {
-        ownerId: context.userId,
-        ...(proprietaireId ? { proprietaireId } : {}),
-      },
+  let refusal: string | null;
+  try {
+    refusal = await prisma.$transaction(async (tx) => {
+      await lockOwnerBilling(tx, context.userId);
+      await assertNoBillingChangeInProgress(tx, context.userId);
+      const impact = await computeClaimImpact(context.userId, societyId, tx);
+      if (!impact.allowed) return impact.message ?? "Rattachement impossible.";
+      // Lecture seule non acceptée (ex. : une création dans un autre onglet a pris la
+      // dernière place depuis l'aperçu) : rien n'est rattaché sans l'accord de l'utilisateur.
+      if (!impact.covered && impact.message && !options?.acceptReadOnly) {
+        return `${impact.message} Confirmez le rattachement en lecture seule pour continuer.`;
+      }
+      const updated = await tx.society.updateMany({
+        where: { id: societyId, ownerId: null },
+        data: {
+          ownerId: context.userId,
+          ownerAttachedAt: new Date(),
+          ...(proprietaireId ? { proprietaireId } : {}),
+        },
+      });
+      if ((updated?.count ?? 1) === 0) return "Cette societe a deja un proprietaire";
+      return null;
     });
-    if ((updated?.count ?? 1) === 0) return "Cette societe a deja un proprietaire";
-    return null;
-  });
+  } catch (error) {
+    if (error instanceof BillingChangeInProgressError) return { success: false, error: error.message };
+    throw error;
+  }
   if (refusal) return { success: false, error: refusal };
 
   revalidatePath("/proprietaire");

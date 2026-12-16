@@ -12,7 +12,15 @@ import {
 } from "@/lib/stripe-subscription-events";
 import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
 import { mapStripeSubscriptionStatus } from "@/lib/stripe-subscription-state";
-import { loadOwnerScopeForSociety, societiesLosingCoverage, type OwnerCoverage } from "@/lib/subscription-coverage";
+import {
+  hasContractInProgress,
+  isLivePaidSubscription,
+  loadOwnerScopeForSociety,
+  PLAN_RANK,
+  societiesLosingCoverage,
+  type OwnerScope,
+} from "@/lib/subscription-coverage";
+import type { PlanId } from "@/lib/stripe";
 import { reportError } from "@/lib/non-blocking-log";
 import { createAuditLog } from "@/lib/audit";
 
@@ -276,7 +284,7 @@ async function applyStripeSubscription(
     ?? (typeof subscription.customer === "string" ? subscription.customer : subscription.customer?.id);
 
   // Couverture du propriétaire AVANT l'écriture, pour détecter une anomalie après.
-  const coverageBefore = await ownerCoverageOrNull(societyId);
+  const coverageBefore = await ownerScopeOrNull(societyId);
 
   const data = {
     ...(customerId ? { stripeCustomerId: customerId } : {}),
@@ -314,12 +322,23 @@ async function applyStripeSubscription(
   await alertOwnerBillingAnomalies(event, societyId, subscription.id, coverageBefore);
 }
 
-async function ownerCoverageOrNull(societyId: string): Promise<OwnerCoverage | null> {
+async function ownerScopeOrNull(societyId: string): Promise<OwnerScope | null> {
   try {
-    return (await loadOwnerScopeForSociety(societyId))?.coverage ?? null;
+    return await loadOwnerScopeForSociety(societyId);
   } catch {
     return null;
   }
+}
+
+/** Contrats ouverts du propriétaire (même impayés) : un abonnement hérité qui redevient payé n'en ajoute pas. */
+function contractCount(scope: OwnerScope | null): number {
+  return scope?.societies.filter((s) => hasContractInProgress(s.subscription)).length ?? 0;
+}
+
+/** Formule de l'abonnement en cours porté par `societyId` (null : pas d'abonnement en cours). */
+function livePlanOf(scope: OwnerScope | null, societyId: string): PlanId | null {
+  const sub = scope?.societies.find((s) => s.id === societyId)?.subscription;
+  return sub && isLivePaidSubscription(sub) && sub.planId in PLAN_RANK ? (sub.planId as PlanId) : null;
 }
 
 /**
@@ -338,17 +357,25 @@ async function alertOwnerBillingAnomalies(
   event: EventContext,
   societyId: string,
   stripeSubscriptionId: string,
-  before: OwnerCoverage | null
+  beforeScope: OwnerScope | null
 ): Promise<void> {
   try {
     const scope = await loadOwnerScopeForSociety(societyId);
     if (!scope) return;
     const after = scope.coverage;
     const anomalies: string[] = [];
-    if (after.liveSubscriptionCount > 1 && after.liveSubscriptionCount > (before?.liveSubscriptionCount ?? 0)) {
-      anomalies.push(`second abonnement en cours pour le même propriétaire (${after.liveSubscriptionCount} abonnements)`);
+    // Second abonnement : un contrat de PLUS pour le propriétaire (relecture R13 — un
+    // abonnement hérité impayé qui redevient payé ne compte pas).
+    const contractsAfter = contractCount(scope);
+    if (contractsAfter > 1 && contractsAfter > contractCount(beforeScope)) {
+      anomalies.push(`second abonnement en cours pour le même propriétaire (${contractsAfter} abonnements)`);
     }
-    const losing = before && after.planId ? societiesLosingCoverage(before, after) : [];
+    // Changement hors quota : seulement une BAISSE de formule de cet abonnement, resté en
+    // cours (pas une résiliation ni un impayé, relecture R13).
+    const planBefore = livePlanOf(beforeScope, societyId);
+    const planAfter = livePlanOf(scope, societyId);
+    const downgraded = planBefore !== null && planAfter !== null && PLAN_RANK[planAfter] < PLAN_RANK[planBefore];
+    const losing = beforeScope && downgraded ? societiesLosingCoverage(beforeScope.coverage, after) : [];
     if (losing.length > 0) {
       anomalies.push(`changement de formule hors quota : ${losing.length} société(s) ne sont plus couvertes (${losing.map((l) => l.societyId).join(", ")})`);
     }

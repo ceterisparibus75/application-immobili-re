@@ -37,6 +37,9 @@ import {
   requiresTwoFactor,
 } from "./plan-limits";
 import { getStripe } from "@/lib/stripe";
+import { resetStripeRefreshThrottle as resetStripeRefreshThrottleForTests } from "./plan-limits";
+// Relectures Stripe limitées par intervalle (relecture R13) : remises à zéro entre les tests.
+beforeEach(() => resetStripeRefreshThrottleForTests());
 
 // ─── Calcul pur ─────────────────────────────────────────────────────────────
 
@@ -105,6 +108,25 @@ describe("computeOwnerCoverage — cas hérité : plusieurs abonnements en cours
   });
 });
 
+describe("computeOwnerCoverage — société rattachée « Toujours en dernier » (16/12/2026)", () => {
+  it("une société rattachée (date de rattachement) passe après les autres, même plus ancienne", () => {
+    const societies = [
+      soc("A", 3, active("PRO")),
+      soc("B", 4),
+      soc("C", 5),
+      { ...soc("O", 1), ownerAttachedAt: new Date(Date.UTC(2026, 5, 1)) },
+    ];
+    const c = computeOwnerCoverage(societies);
+    expect([...c.coveredIds]).toEqual(["A", "B", "C"]);
+    expect(c.societies.map((l) => l.societyId)).toEqual(["A", "B", "C", "O"]);
+  });
+
+  it("sans date de rattachement (NULL) : date de création", () => {
+    const c = computeOwnerCoverage([soc("A", 3, active("STARTER")), soc("B", 1), { ...soc("C", 2), ownerAttachedAt: null }]);
+    expect(c.societies.map((l) => l.societyId)).toEqual(["A", "B", "C"]);
+  });
+});
+
 describe("computeOwnerCoverage — simulation", () => {
   it("rétrogradation Pro → Starter : seules les sociétés hors quota perdent la couverture", () => {
     const societies = [soc("A", 1, active("PRO")), soc("B", 2), soc("C", 3)];
@@ -120,7 +142,7 @@ describe("computeOwnerCoverage — simulation", () => {
 
 // ─── Décisions réelles sur une base simulée ────────────────────────────────
 
-type FakeSociety = { id: string; name: string; ownerId: string | null; createdAt: Date; isDemo?: boolean; siret?: string };
+type FakeSociety = { id: string; name: string; ownerId: string | null; createdAt: Date; ownerAttachedAt?: Date | null; isDemo?: boolean; siret?: string };
 type FakeSub = { id: string; societyId: string; planId: string; status: string; stripeSubscriptionId: string | null; trialEnd: Date | null; stripePriceId: string | null; currentPeriodEnd: Date | null; cancelAt: Date | null; trialUsed: boolean };
 
 let societies: FakeSociety[] = [];
@@ -153,6 +175,7 @@ beforeEach(() => {
         id: s.id,
         name: s.name,
         createdAt: s.createdAt,
+        ownerAttachedAt: s.ownerAttachedAt ?? null,
         proprietaire: s.siret ? { siret: s.siret, userId: s.ownerId } : null,
         subscription: subs.find((x) => x.societyId === s.id) ?? null,
       }))) as never);
@@ -242,7 +265,7 @@ describe("accès en écriture (checkSubscriptionActive)", () => {
 
 describe("création de société (checkSocietyLimit)", () => {
   it("sans abonnement : une seule société, à l'essai", async () => {
-    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 });
+    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: false });
     societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
     subs = [sub("A", "STARTER", "TRIALING", { trialEnd: new Date(Date.now() + 86_400_000) })];
     const refused = await checkSocietyLimit("u1");
@@ -256,7 +279,7 @@ describe("création de société (checkSocietyLimit)", () => {
       { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
     ];
     subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
-    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 });
+    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: true });
     societies.push({ id: "C", name: "SCI C", ownerId: "u1", createdAt: day(3) });
     const refused = await checkSocietyLimit("u1");
     expect(refused.allowed).toBe(false);
@@ -348,7 +371,7 @@ describe("propriétaire mandataire : quota normal (décision du 16/12/2026)", ()
   it("la société exemptée est gratuite et ne compte pas ; sans abonnement, une seule autre société, à l'essai", async () => {
     societies = [{ id: "MTG", name: "MTG Holding", ownerId: "u1", createdAt: day(1), siret: "MANDATAIRE" }];
     // Aucune autre société : création d'une société à l'essai, plafond recompté = 1 + la société exemptée.
-    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: false, maxOwnedSocieties: 2 });
+    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: false });
     societies.push({ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(2) });
     subs = [sub("A", "STARTER", "TRIALING", { trialEnd: new Date(Date.now() + 86_400_000) })];
     const refused = await checkSocietyLimit("u1");
@@ -363,7 +386,7 @@ describe("propriétaire mandataire : quota normal (décision du 16/12/2026)", ()
       { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(3) },
     ];
     subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
-    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 4 });
+    expect(await checkSocietyLimit("u1")).toMatchObject({ allowed: true, coveredBySubscription: true });
     societies.push({ id: "C", name: "SCI C", ownerId: "u1", createdAt: day(4) });
     expect((await checkSocietyLimit("u1")).allowed).toBe(false);
   });
@@ -499,7 +522,7 @@ describe("rattachement d'une société (computeClaimImpact, relecture R12 point 
     expect(impact.message).toContain("rattachée en lecture seule");
   });
 
-  it("quota plein, société plus ancienne : refus (elle délogerait une société déjà couverte)", async () => {
+  it("quota plein, société plus ancienne : « Toujours en dernier » — rattachée en lecture seule, ne déloge personne", async () => {
     societies = [
       { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(3) },
       { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(4) },
@@ -508,8 +531,37 @@ describe("rattachement d'une société (computeClaimImpact, relecture R12 point 
     ];
     subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
     const impact = await computeClaimImpact("u1", "O");
+    expect(impact).toMatchObject({ allowed: true, covered: false });
+    expect(impact.message).toContain("« SCI O » sera rattachée en lecture seule");
+    // Une fois rattachée (date de rattachement enregistrée), B et C restent couvertes.
+    Object.assign(societies[3], { ownerId: "u1", ownerAttachedAt: new Date() });
+    for (const id of ["A", "B", "C"]) expect((await checkSubscriptionActive(id)).active).toBe(true);
+    expect(await checkSubscriptionActive("O")).toMatchObject({ active: false, status: "OVER_LIMIT" });
+  });
+
+  it("société qui porte son propre contrat en cours, propriétaire déjà abonné : refus (second abonnement, relecture R13)", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X" })];
+    const impact = await computeClaimImpact("u1", "X");
     expect(impact.allowed).toBe(false);
-    expect(impact.message).toContain("« SCI C »");
+    expect(impact.message).toContain("un seul abonnement par propriétaire");
+  });
+
+  it("sans abonnement : la société rattachée compte dans « une seule société à l'essai » (relecture R13)", async () => {
+    societies = [
+      { id: "T", name: "SCI T", ownerId: "u1", createdAt: day(1) },
+      { id: "Z", name: "SCI Z", ownerId: null, createdAt: day(2) },
+    ];
+    subs = [
+      sub("T", "STARTER", "TRIALING", { trialEnd: new Date(Date.now() + 7 * 86_400_000) }),
+      sub("Z", "ENTERPRISE", "TRIALING", { trialEnd: new Date(Date.now() + 9 * 86_400_000) }),
+    ];
+    const impact = await computeClaimImpact("u1", "Z");
+    expect(impact.allowed).toBe(false);
+    expect(impact.message).toContain("une seule société");
   });
 
   it("place libre : couverte", async () => {

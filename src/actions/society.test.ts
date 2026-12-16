@@ -16,7 +16,7 @@ vi.mock("@/lib/encryption", () => ({
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { auth } from "@/lib/auth";
-import { checkSocietyLimit } from "@/lib/plan-limits";
+import { checkSocietyLimit, willSocietyBeBillingExempt } from "@/lib/plan-limits";
 import { createSociety, updateSociety, getSocieties, getSocietyById, deleteSociety } from "./society";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
@@ -512,7 +512,7 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
   it("place restante dans la formule : couverte tout de suite, aucun essai ouvert", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
-    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 });
+    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: true });
     const tx = txMock();
     prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
 
@@ -530,7 +530,7 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
   it("première société sans abonnement : essai de 14 jours", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
-    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 });
+    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: false });
     const tx = txMock();
     prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
 
@@ -544,7 +544,7 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
     vi.mocked(checkSocietyLimit)
-      .mockResolvedValueOnce({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 })
+      .mockResolvedValueOnce({ allowed: true, coveredBySubscription: true })
       .mockResolvedValueOnce({ allowed: false, message: "Votre formule Pro couvre 3 sociétés et vous en avez déjà 3. Passez à la formule supérieure depuis Compte › Abonnement pour créer une nouvelle société." });
     const tx = txMock();
     prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
@@ -553,6 +553,41 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
 
     expect(result.success).toBe(false);
     expect(result.error).toContain("formule supérieure");
+    expect(tx.society.create).not.toHaveBeenCalled();
+  });
+
+  it("société qui sera exemptée (groupe mandataire), formule complète : « Laisser passer » — créée sans contrôle du quota (16/12/2026)", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.proprietaire.findUnique.mockResolvedValue({ userId: "user-1" } as never);
+    vi.mocked(willSocietyBeBillingExempt).mockResolvedValueOnce(true);
+    vi.mocked(checkSocietyLimit).mockClear();
+    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: false, message: "Votre formule Pro couvre 3 sociétés et vous en avez déjà 3." });
+    const tx = txMock();
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    const result = await createSociety({ ...validCreateInput, proprietaireId: "clh3x2z4k0000qh8g7z1y2v9p" });
+
+    expect(result.success).toBe(true);
+    expect(willSocietyBeBillingExempt).toHaveBeenCalledWith("clh3x2z4k0000qh8g7z1y2v9p");
+    expect(checkSocietyLimit).not.toHaveBeenCalled();
+    expect(tx.$executeRaw).toHaveBeenCalled(); // verrou du propriétaire tout de même
+    expect(tx.subscription.create).toHaveBeenCalledWith({
+      data: { societyId: SOCIETY_ID, planId: "STARTER", status: "CANCELED", trialUsed: true },
+    });
+  });
+
+  it("changement d'abonnement en cours : création refusée avec un message clair (relecture R13)", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: true });
+    const tx = txMock();
+    tx.verificationToken.findUnique.mockResolvedValue({ identifier: "x", token: "t", expires: new Date(Date.now() + 60_000) } as never);
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    const result = await createSociety(validCreateInput);
+
+    expect(result).toEqual({ success: false, error: "Un changement d'abonnement est en cours, réessayez dans un instant." });
     expect(tx.society.create).not.toHaveBeenCalled();
   });
 });

@@ -13,7 +13,13 @@ import {
   type PlanChangeImpact,
 } from "@/lib/plan-limits";
 import { hasContractInProgress, loadOwnerScopeForSociety } from "@/lib/subscription-coverage";
-import { lockOwnerBilling } from "@/lib/society-subscription";
+import {
+  assertNoBillingChangeInProgress,
+  BillingChangeInProgressError,
+  lockOwnerBilling,
+  releaseBillingChange,
+  reserveBillingChange,
+} from "@/lib/society-subscription";
 import {
   isBillableStripeStatus,
   isEndedStripeStatus,
@@ -467,7 +473,7 @@ async function startNewSubscription(
   societyId: string,
   planId: PlanId,
   priceId: string
-): Promise<ActionResult<{ url?: string; updated?: boolean }>> {
+): Promise<ActionResult<PlanChangeOutcome>> {
   // Hors verrou : l'usage de la société doit tenir dans la formule (A305) et le client
   // Stripe est créé et ENREGISTRÉ (B1 résiduel).
   // Plafonds de lots et d'utilisateurs de CHAQUE société que la formule couvrira, pas
@@ -496,20 +502,20 @@ async function startNewSubscription(
 
   const otherSocietyIds = (scope?.societies ?? []).map((s) => s.id).filter((id) => id !== societyId);
 
-  // Verrou par propriétaire pendant la vérification Stripe et l'ouverture du paiement :
-  // deux clics simultanés, ou deux sociétés du même propriétaire, sont sérialisés (le
-  // second relit, puis expire les sessions ouvertes avant d'ouvrir la sienne).
-  let linkedInTransaction = false;
-  const result = await prisma.$transaction(
-    async (tx): Promise<ActionResult<{ url?: string; updated?: boolean }>> => {
-      // Verrou de facturation du propriétaire, commun avec la création de société et le
-      // changement de formule (relecture R12, point 5).
-      await lockOwnerBilling(tx, scope?.ownerId ?? `societe:${societyId}`);
+  // Relecture R13 : la vérification Stripe et l'ouverture du paiement ne se font plus dans
+  // une transaction ouverte. Sous le verrou de facturation du propriétaire, transaction
+  // COURTE : contrôles en base et réservation « changement en cours » ; deux clics
+  // simultanés, ou deux sociétés du même propriétaire, sont ainsi sérialisés (le second
+  // voit la réservation). Elle est retirée après l'ouverture du paiement.
+  const ownerKey = scope?.ownerId ?? `societe:${societyId}`;
+  const prepared = await prisma.$transaction(
+    async (tx): Promise<{ error: string } | { existingSub: LocalSubscriptionRow & { stripeCustomerId: string }; others: LocalSubscriptionRow[] }> => {
+      await lockOwnerBilling(tx, ownerKey);
+      await assertNoBillingChangeInProgress(tx, ownerKey);
       const existingSub = await tx.subscription.findUnique({ where: { societyId } });
-      if (!existingSub?.stripeCustomerId) return { success: false, error: STRIPE_CHECK_FAILED };
+      if (!existingSub?.stripeCustomerId) return { error: STRIPE_CHECK_FAILED };
 
-      // Autres sociétés du propriétaire, relues sous verrou : contrat en cours en base, ou
-      // abonnement encore facturable chez Stripe (webhook pas encore traité).
+      // Autres sociétés du propriétaire, relues sous verrou : contrat en cours en base.
       const others = otherSocietyIds.length > 0
         ? ((await tx.subscription.findMany({ where: { societyId: { in: otherSocietyIds } } })) ?? [])
         : [];
@@ -517,79 +523,87 @@ async function startNewSubscription(
         if (hasContractInProgress(other)) {
           const owned = scope?.societies.find((s) => s.id === other.societyId) ?? null;
           const member = owned ? await tx.userSociety.findFirst({ where: { userId, societyId: owned.id }, select: { societyId: true } }) : null;
-          return { success: false, error: SECOND_SUBSCRIPTION_REFUSED(member ? owned?.name ?? null : null) };
+          return { error: SECOND_SUBSCRIPTION_REFUSED(member ? owned?.name ?? null : null) };
         }
       }
+      await reserveBillingChange(tx, ownerKey);
+      return { existingSub: existingSub as LocalSubscriptionRow & { stripeCustomerId: string }, others };
+    },
+    { maxWait: 5_000, timeout: 15_000 }
+  );
+  if ("error" in prepared) return { success: false, error: prepared.error };
+  const { existingSub, others } = prepared;
 
-      let billable: StripeSub | null;
-      try {
-        for (const other of others) {
-          if (other.stripeCustomerId && (await findBillableStripeSubscription(other))) {
-            return { success: false, error: SECOND_SUBSCRIPTION_REFUSED(null) };
-          }
+  try {
+    // Abonnement encore facturable chez Stripe (webhook pas encore traité), pour les
+    // autres sociétés du propriétaire puis pour celle-ci.
+    let billable: StripeSub | null;
+    try {
+      for (const other of others) {
+        if (other.stripeCustomerId && (await findBillableStripeSubscription(other))) {
+          return { success: false, error: SECOND_SUBSCRIPTION_REFUSED(null) };
         }
-        // B1 : un abonnement encore facturable chez Stripe interdit tout nouveau paiement.
-        billable = await findBillableStripeSubscription(existingSub);
-      } catch (error) {
-        console.error("[startNewSubscription] vérification Stripe impossible", error);
-        return { success: false, error: STRIPE_CHECK_FAILED };
       }
-      if (billable) {
-        const ownUnpaidOrPaused =
-          (billable.status === "unpaid" || billable.status === "paused") &&
-          (billable.metadata?.societyId === societyId || billable.id === existingSub.stripeSubscriptionId);
-        const linked = await linkStripeSubscription(existingSub, billable, {
-          db: tx,
-          ownUnpaidOrPaused,
-          deferCacheInvalidation: true,
-        }).catch((error) => {
-          console.error("[startNewSubscription] resynchronisation", error);
-          return false;
-        });
-        linkedInTransaction = linked;
-        if (billable.status === "unpaid" || billable.status === "paused") {
-          return {
-            success: false,
-            error: `Un abonnement Stripe ${billable.status === "paused" ? "suspendu" : "impayé"} existe encore pour cette société : aucun nouveau paiement n'a été ouvert. Régularisez-le depuis « Gérer la facturation »${linked ? " (la page a été mise à jour)" : ""}.`,
-          };
-        }
+      // B1 : un abonnement encore facturable chez Stripe interdit tout nouveau paiement.
+      billable = await findBillableStripeSubscription(existingSub);
+    } catch (error) {
+      console.error("[startNewSubscription] vérification Stripe impossible", error);
+      return { success: false, error: STRIPE_CHECK_FAILED };
+    }
+    if (billable) {
+      const ownUnpaidOrPaused =
+        (billable.status === "unpaid" || billable.status === "paused") &&
+        (billable.metadata?.societyId === societyId || billable.id === existingSub.stripeSubscriptionId);
+      const linked = await linkStripeSubscription(existingSub, billable, { ownUnpaidOrPaused }).catch((error) => {
+        console.error("[startNewSubscription] resynchronisation", error);
+        return false;
+      });
+      if (billable.status === "unpaid" || billable.status === "paused") {
         return {
           success: false,
-          error: linked
-            ? "Un abonnement Stripe est encore en cours pour cette société : aucun nouveau paiement n'a été ouvert. La page a été mise à jour ; utilisez « Changer de plan » ou « Gérer la facturation »."
-            : "Un abonnement Stripe est encore en cours pour cette société : aucun nouveau paiement n'a été ouvert. Consultez-le depuis « Gérer la facturation ».",
+          error: `Un abonnement Stripe ${billable.status === "paused" ? "suspendu" : "impayé"} existe encore pour cette société : aucun nouveau paiement n'a été ouvert. Régularisez-le depuis « Gérer la facturation »${linked ? " (la page a été mise à jour)" : ""}.`,
         };
       }
+      return {
+        success: false,
+        error: linked
+          ? "Un abonnement Stripe est encore en cours pour cette société : aucun nouveau paiement n'a été ouvert. La page a été mise à jour ; utilisez « Changer de plan » ou « Gérer la facturation »."
+          : "Un abonnement Stripe est encore en cours pour cette société : aucun nouveau paiement n'a été ouvert. Consultez-le depuis « Gérer la facturation ».",
+      };
+    }
 
-      // Une seule session payable à la fois pour tout le propriétaire : les sessions
-      // ouvertes depuis ses autres sociétés sont expirées.
-      for (const other of others) {
-        if (other.stripeCustomerId) await expireOpenCheckoutSessions(other.societyId, other.stripeCustomerId);
-      }
+    // Une seule session payable à la fois pour tout le propriétaire : les sessions
+    // ouvertes depuis ses autres sociétés sont expirées.
+    for (const other of others) {
+      if (other.stripeCustomerId) await expireOpenCheckoutSessions(other.societyId, other.stripeCustomerId);
+    }
 
-      const trialEnd = remainingTrialEnd(existingSub);
-      const trialDays = existingSub.trialUsed ? 0 : 14;
-      const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
-      const url = await createCheckoutSession({
-        societyId,
-        userId,
-        priceId,
-        planId,
-        // {CHECKOUT_SESSION_ID} : Stripe le remplace ; le retour relit CETTE session.
-        successUrl: `${baseUrl}/compte/abonnement?success=true&session_id={CHECKOUT_SESSION_ID}`,
-        cancelUrl: `${baseUrl}/compte/abonnement?canceled=true`,
-        trialDays,
-        trialEnd,
-        stripeCustomerId: existingSub.stripeCustomerId,
-      });
-      return { success: true, data: { url } };
-    },
-    { maxWait: 15_000, timeout: 60_000 }
-  );
-  // Après validation seulement : contrôle d'offre de l'API publique.
-  if (linkedInTransaction) await invalidateApiAccessCache();
-  return result;
+    const trialEnd = remainingTrialEnd(existingSub);
+    const trialDays = existingSub.trialUsed ? 0 : 14;
+    const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
+    const url = await createCheckoutSession({
+      societyId,
+      userId,
+      priceId,
+      planId,
+      // {CHECKOUT_SESSION_ID} : Stripe le remplace ; le retour relit CETTE session.
+      successUrl: `${baseUrl}/compte/abonnement?success=true&session_id={CHECKOUT_SESSION_ID}`,
+      cancelUrl: `${baseUrl}/compte/abonnement?canceled=true`,
+      trialDays,
+      trialEnd,
+      stripeCustomerId: existingSub.stripeCustomerId,
+    });
+    return { success: true, data: { url } };
+  } finally {
+    await releaseBillingChange(prisma, ownerKey);
+  }
 }
+
+/** Résultat d'une souscription ou d'un changement de formule (`notice` : information à afficher). */
+type PlanChangeOutcome = { url?: string; updated?: boolean; notice?: string };
+
+/** Stripe a appliqué le changement mais la base n'a pas pu être mise à jour tout de suite (le webhook rattrape). */
+const STRIPE_CHANGED_DISPLAY_PENDING = "Votre formule a été modifiée chez Stripe ; l'affichage sera mis à jour sous peu.";
 
 const STRIPE_CHECK_FAILED =
   "Impossible de vérifier vos abonnements auprès de Stripe pour le moment : aucun paiement n'a été ouvert. Réessayez dans quelques minutes.";
@@ -648,7 +662,7 @@ export async function changeSubscriptionPlan(
   societyId: string,
   planId: PlanId,
   billingPeriod: "monthly" | "yearly"
-): Promise<ActionResult<{ url?: string; updated?: boolean }>> {
+): Promise<ActionResult<PlanChangeOutcome>> {
   try {
     // Souscrire ou changer d'offre engage la société : réservé aux administrateurs.
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
@@ -708,102 +722,115 @@ export async function changeSubscriptionPlan(
       return { success: false, error: "Vous êtes déjà sur ce plan avec cette fréquence de facturation." };
     }
 
-    // Verrou de facturation du propriétaire (relecture R12, point 5), commun avec la
-    // création et le rattachement de société et l'ouverture d'un abonnement : les
-    // conséquences sont calculées, la modification Stripe faite et la base mise à jour
-    // sans qu'une création de société puisse se glisser entre les deux.
+    // Relecture R13 : aucune transaction n'est tenue pendant les appels Stripe (pool de
+    // connexions). Sous le verrou de facturation du propriétaire, dans une transaction
+    // COURTE, les conséquences sont calculées avec cette transaction et une réservation
+    // « changement en cours » est posée ; la création ou le rattachement de société et un
+    // second changement la voient et attendent. Elle est retirée après l'appel Stripe.
     const owner = await prisma.society.findUnique({ where: { id: societyId }, select: { ownerId: true } });
-    const outcome = await prisma.$transaction(
-      async (tx): Promise<ActionResult<{ url?: string; updated?: boolean }>> => {
-        await lockOwnerBilling(tx, owner?.ownerId ?? `societe:${societyId}`);
+    const ownerKey = owner?.ownerId ?? `societe:${societyId}`;
+    const currentPlanId = currentPlanOf(existingSub, currentItem.price.id);
+    const refusal = await prisma.$transaction(
+      async (tx): Promise<string | null> => {
+        await lockOwnerBilling(tx, ownerKey);
+        await assertNoBillingChangeInProgress(tx, ownerKey);
         // Règle 6 (16/12/2026) : conséquences calculées AVANT tout appel de modification —
         // sociétés du propriétaire qui ne seraient plus couvertes, lots et utilisateurs
         // au-delà des limites. Toute conséquence bloque (jamais de suspension silencieuse).
-        const currentPlanId = currentPlanOf(existingSub, currentItem.price.id);
-        const impact = await computePlanChangeImpact(societyId, planId, context.userId);
-        if (impact.blocked) {
-          return { success: false, error: planChangeRefusal(impact) };
-        }
+        const impact = await computePlanChangeImpact(societyId, planId, context.userId, tx);
+        if (impact.blocked) return planChangeRefusal(impact);
+        await reserveBillingChange(tx, ownerKey);
+        return null;
+      },
+      { maxWait: 5_000, timeout: 15_000 }
+    );
+    if (refusal) return { success: false, error: refusal };
 
-        // always_invoice : Stripe émet immédiatement une facture proratisée
-        // → upgrade : tente de débiter la différence immédiatement (peut nécessiter 3DS)
-        // → downgrade : émet un avoir créditeur appliqué à la prochaine facture (pas de débit)
-        //
-        // Upgrade : payment_behavior "pending_if_incomplete" — le nouveau prix
-        // n'est appliqué qu'une fois la facture de prorata payée. Sans cela, un
-        // paiement en échec laissait l'abonnement sur l'offre supérieure.
-        // Stripe n'accepte pas `metadata` avec une mise à jour en attente : la
-        // métadonnée planId est posée après confirmation du paiement.
-        // Même source que le calcul des conséquences (prix Stripe actuel).
-        const isUpgrade = (PLAN_RANK[planId] ?? 0) > (PLAN_RANK[currentPlanId] ?? 0);
-        if (isUpgrade) {
-          await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
-            items: [{ id: currentItem.id, price: priceId }],
-            proration_behavior: "always_invoice",
-            payment_behavior: "pending_if_incomplete",
-          });
-        } else {
-          await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
-            items: [{ id: currentItem.id, price: priceId }],
-            proration_behavior: "always_invoice",
-            metadata: { societyId, planId },
-          });
-        }
-
-        // Vérifier le statut de la facture de prorata pour détecter un besoin d'authentification 3DS
-        const updatedSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId!, {
-          expand: ["latest_invoice.payment_intent"],
+    try {
+      // always_invoice : Stripe émet immédiatement une facture proratisée
+      // → upgrade : tente de débiter la différence immédiatement (peut nécessiter 3DS)
+      // → downgrade : émet un avoir créditeur appliqué à la prochaine facture (pas de débit)
+      //
+      // Upgrade : payment_behavior "pending_if_incomplete" — le nouveau prix
+      // n'est appliqué qu'une fois la facture de prorata payée. Sans cela, un
+      // paiement en échec laissait l'abonnement sur l'offre supérieure.
+      // Stripe n'accepte pas `metadata` avec une mise à jour en attente : la
+      // métadonnée planId est posée après confirmation du paiement.
+      // Même source que le calcul des conséquences (prix Stripe actuel).
+      const isUpgrade = (PLAN_RANK[planId] ?? 0) > (PLAN_RANK[currentPlanId] ?? 0);
+      if (isUpgrade) {
+        await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
+          items: [{ id: currentItem.id, price: priceId }],
+          proration_behavior: "always_invoice",
+          payment_behavior: "pending_if_incomplete",
         });
+      } else {
+        await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
+          items: [{ id: currentItem.id, price: priceId }],
+          proration_behavior: "always_invoice",
+          metadata: { societyId, planId },
+        });
+      }
 
-        type InvoiceWithPI = {
-          id: string;
-          status: string | null;
-          amount_due: number;
-          hosted_invoice_url: string | null;
-          payment_intent: {
-            status: string;
-            next_action?: { redirect_to_url?: { url?: string } } | null;
-          } | null;
-        };
-        const latestInvoice = updatedSub.latest_invoice as InvoiceWithPI | null;
-        const pi = latestInvoice?.payment_intent;
+      // Vérifier le statut de la facture de prorata pour détecter un besoin d'authentification 3DS
+      const updatedSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId!, {
+        expand: ["latest_invoice.payment_intent"],
+      });
 
-        // Si la facture nécessite une authentification (3DS / SCA) → rediriger vers Stripe
-        if (pi && (pi.status === "requires_action" || pi.status === "requires_payment_method")) {
-          const paymentUrl = pi.next_action?.redirect_to_url?.url ?? latestInvoice?.hosted_invoice_url ?? null;
-          if (paymentUrl) {
-            return { success: true, data: { url: paymentUrl } };
-          }
-          return { success: false, error: "Une authentification bancaire est requise. Accédez à votre portail de facturation pour finaliser." };
+      type InvoiceWithPI = {
+        id: string;
+        status: string | null;
+        amount_due: number;
+        hosted_invoice_url: string | null;
+        payment_intent: {
+          status: string;
+          next_action?: { redirect_to_url?: { url?: string } } | null;
+        } | null;
+      };
+      const latestInvoice = updatedSub.latest_invoice as InvoiceWithPI | null;
+      const pi = latestInvoice?.payment_intent;
+
+      // Si la facture nécessite une authentification (3DS / SCA) → rediriger vers Stripe
+      if (pi && (pi.status === "requires_action" || pi.status === "requires_payment_method")) {
+        const paymentUrl = pi.next_action?.redirect_to_url?.url ?? latestInvoice?.hosted_invoice_url ?? null;
+        if (paymentUrl) {
+          return { success: true, data: { url: paymentUrl } };
         }
+        return { success: false, error: "Une authentification bancaire est requise. Accédez à votre portail de facturation pour finaliser." };
+      }
 
-        // Mise à jour toujours en attente (paiement non abouti) : l'offre n'a pas changé.
-        if ((updatedSub as { pending_update?: unknown }).pending_update) {
-          if (latestInvoice?.hosted_invoice_url) {
-            return { success: true, data: { url: latestInvoice.hosted_invoice_url } };
-          }
-          return { success: false, error: "Le paiement du changement d'offre n'a pas abouti. L'offre actuelle est conservée." };
+      // Mise à jour toujours en attente (paiement non abouti) : l'offre n'a pas changé.
+      if ((updatedSub as { pending_update?: unknown }).pending_update) {
+        if (latestInvoice?.hosted_invoice_url) {
+          return { success: true, data: { url: latestInvoice.hosted_invoice_url } };
         }
+        return { success: false, error: "Le paiement du changement d'offre n'a pas abouti. L'offre actuelle est conservée." };
+      }
 
-        if (isUpgrade) {
-          await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
-            metadata: { societyId, planId },
-          });
-        }
+      if (isUpgrade) {
+        await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
+          metadata: { societyId, planId },
+        });
+      }
 
-        // Paiement réussi (ou downgrade sans débit) → mettre à jour la DB
-        const updatedPriceId = updatedSub.items.data[0]?.price?.id ?? null;
-        const resolvedPlanId = (updatedPriceId ? planIdFromPriceId(updatedPriceId) : null) ?? planId;
+      // Paiement réussi (ou downgrade sans débit) → mettre à jour la DB
+      const updatedPriceId = updatedSub.items.data[0]?.price?.id ?? null;
+      const resolvedPlanId = (updatedPriceId ? planIdFromPriceId(updatedPriceId) : null) ?? planId;
 
-        const newStatus = mapStripeSubscriptionStatus(updatedSub.status);
+      const newStatus = mapStripeSubscriptionStatus(updatedSub.status);
 
-        const item = updatedSub.items?.data?.[0];
-        const rawItem = item as unknown as Record<string, unknown>;
-        const periodEnd = typeof rawItem?.current_period_end === "number"
-          ? new Date(rawItem.current_period_end * 1000) : null;
+      const item = updatedSub.items?.data?.[0];
+      const rawItem = item as unknown as Record<string, unknown>;
+      const periodEnd = typeof rawItem?.current_period_end === "number"
+        ? new Date(rawItem.current_period_end * 1000) : null;
 
-        await tx.subscription.update({
-          where: { societyId },
+      // Réécriture conditionnelle (aucune transaction pendant l'appel Stripe) : si un
+      // webhook a remplacé l'abonnement entre-temps, rien n'est écrasé ; le webhook et la
+      // synchronisation rattrapent tout écart.
+      let written = 0;
+      try {
+        const result = await prisma.subscription.updateMany({
+          where: { societyId, stripeSubscriptionId: existingSub.stripeSubscriptionId },
           data: {
             planId: resolvedPlanId as "STARTER" | "PRO" | "ENTERPRISE",
             stripePriceId: updatedPriceId,
@@ -811,13 +838,20 @@ export async function changeSubscriptionPlan(
             currentPeriodEnd: periodEnd,
           },
         });
-        return { success: true, data: { updated: true } };
-      },
-      { maxWait: 15_000, timeout: 60_000 }
-    );
-    if (outcome.success && outcome.data?.updated) await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
-    return outcome;
+        written = result?.count ?? 0;
+      } catch (error) {
+        console.error("[changeSubscriptionPlan] écriture en base après Stripe", error);
+      }
+      await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
+      if (written === 0) {
+        return { success: true, data: { updated: true, notice: STRIPE_CHANGED_DISPLAY_PENDING } };
+      }
+      return { success: true, data: { updated: true } };
+    } finally {
+      await releaseBillingChange(prisma, ownerKey);
+    }
   } catch (error) {
+    if (error instanceof BillingChangeInProgressError) return { success: false, error: error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[changeSubscriptionPlan]", error);

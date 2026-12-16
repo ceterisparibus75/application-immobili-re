@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { PLANS, getStripe } from "@/lib/stripe";
 import type { PlanId } from "@/lib/stripe";
 import { env } from "@/lib/env";
@@ -43,6 +44,26 @@ export async function isSocietyBillingExempt(societyId: string): Promise<boolean
     });
     if (!isMandataireSiret(soc?.proprietaire?.siret)) return false;
     return await isUserSuperAdmin(soc?.proprietaire?.userId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * La société qui sera créée et rattachée au Proprietaire `proprietaireId` sera-t-elle
+ * exemptée de facturation (même règle que `isSocietyBillingExempt`) ? Décision « Laisser
+ * passer » du 16/12/2026 : une telle société ne compte pas dans le quota et peut être
+ * créée même formule complète — à savoir AVANT le contrôle du quota.
+ */
+export async function willSocietyBeBillingExempt(proprietaireId: string | null | undefined): Promise<boolean> {
+  if (!proprietaireId || !normalizeSiret(env.PA_MANDATAIRE_SIRET)) return false;
+  try {
+    const prop = await prisma.proprietaire.findUnique({
+      where: { id: proprietaireId },
+      select: { siret: true, userId: true },
+    });
+    if (!isMandataireSiret(prop?.siret)) return false;
+    return await isUserSuperAdmin(prop?.userId);
   } catch {
     return false;
   }
@@ -121,8 +142,6 @@ export type SocietyLimitCheck = {
    * (aucun essai ouvert pour elle). false : première société, essai de 14 jours.
    */
   coveredBySubscription?: boolean;
-  /** Nombre maximal de sociétés possédées après création (recompté sous verrou) ; absent = sans limite. */
-  maxOwnedSocieties?: number;
 };
 
 /**
@@ -137,25 +156,24 @@ export type SocietyLimitCheck = {
 export async function checkSocietyLimit(userId: string, db?: CoverageDb): Promise<SocietyLimitCheck> {
   const scope = await loadOwnerScopeForUser(userId, db);
 
-  // Sociétés exemptées (groupe mandataire) : gratuites et hors quota, mais elles ne
-  // donnent aucun droit de création supplémentaire (décision « Quota normal » du
-  // 16/12/2026). Le recomptage sous verrou porte sur toutes les sociétés possédées :
-  // elles s'ajoutent donc au plafond transmis.
-  const exempt = scope.exemptSocietyCount;
+  // Sociétés exemptées (groupe mandataire) : gratuites et hors quota (hors de
+  // `scope.societies`), mais elles ne donnent aucun droit de création supplémentaire
+  // (décision « Quota normal » du 16/12/2026). Le contrôle est refait tel quel sous le
+  // verrou du propriétaire (`reserveOwnedSocietySlot`).
   const count = scope.societies.length;
   const { coverage } = scope;
   if (coverage.planId) {
     const planName = PLANS[coverage.planId].name;
     if (coverage.quota === -1) return { allowed: true, coveredBySubscription: true };
     if (count < coverage.quota) {
-      return { allowed: true, coveredBySubscription: true, maxOwnedSocieties: coverage.quota + exempt };
+      return { allowed: true, coveredBySubscription: true };
     }
     return {
       allowed: false,
       message: `Votre formule ${planName} couvre ${societyCountLabel(coverage.quota)} et vous en avez déjà ${count}. Passez à la formule supérieure depuis Compte › Abonnement pour créer une nouvelle société.`,
     };
   }
-  if (count === 0) return { allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 + exempt };
+  if (count === 0) return { allowed: true, coveredBySubscription: false };
   return {
     allowed: false,
     message: "Sans abonnement payant, une seule société peut être créée, avec son essai gratuit de 14 jours. Souscrivez une formule depuis Compte › Abonnement pour créer d'autres sociétés.",
@@ -246,7 +264,10 @@ export async function checkSubscriptionActive(societyId: string): Promise<Subscr
   // facturation — et non sur la société couverte consultée. Jamais de relecture pour
   // une fiche résiliée (CANCELED) ni pour un abonnement ACTIVE.
   const now = new Date();
-  const stale = societies.filter((s) => needsStripeRefresh(s.subscription, now));
+  // Au plus une relecture par contrat et par intervalle (relecture R13) : dans le cas
+  // hérité impayé, les contrôles successifs des sociétés du propriétaire ne relisent pas
+  // chacun le même contrat chez Stripe.
+  const stale = societies.filter((s) => needsStripeRefresh(s.subscription, now) && claimStripeRefresh(s.subscription!.stripeSubscriptionId!, now));
   if (stale.length > 0) {
     const refreshed = new Map<string, SubscriptionRow>();
     for (const s of stale) {
@@ -327,6 +348,24 @@ function overLimitResult(coverage: OwnerCoverage, scope: OwnerScope | null): Sub
 }
 
 type SubscriptionRow = NonNullable<Awaited<ReturnType<typeof prisma.subscription.findUnique>>>;
+
+/** Intervalle minimal entre deux relectures Stripe d'un même contrat (par instance du serveur). */
+const STRIPE_REFRESH_INTERVAL_MS = 60_000;
+const lastStripeRefresh = new Map<string, number>();
+
+/** true si le contrat peut être relu maintenant (et note la relecture). */
+function claimStripeRefresh(stripeSubscriptionId: string, now: Date): boolean {
+  const last = lastStripeRefresh.get(stripeSubscriptionId);
+  if (last !== undefined && now.getTime() - last < STRIPE_REFRESH_INTERVAL_MS) return false;
+  if (lastStripeRefresh.size > 5000) lastStripeRefresh.clear();
+  lastStripeRefresh.set(stripeSubscriptionId, now.getTime());
+  return true;
+}
+
+/** Tests : oublie les relectures notées. */
+export function resetStripeRefreshThrottle(): void {
+  lastStripeRefresh.clear();
+}
 
 /**
  * Contrat Stripe à relire avant de décider de l'accès : lié à Stripe, ni ACTIVE ni
@@ -540,30 +579,34 @@ export interface PlanChangeImpact {
  * aux plafonds de la formule appliquée (contrôle commun au changement de formule, à la
  * première souscription et au réabonnement — audit A533).
  */
+/** Client de lecture des conséquences : `prisma`, ou la transaction du verrou du propriétaire (relecture R13). */
+export type ImpactDb = Pick<Prisma.TransactionClient, "society" | "lot" | "userSociety">;
+
 async function coveredUsageMessages(
   after: OwnerCoverage,
   planId: PlanId,
-  label: (line: { societyId: string; name: string }) => string | null
+  label: (line: { societyId: string; name: string }) => string | null,
+  db: ImpactDb = prisma
 ): Promise<string[]> {
   const messages: string[] = [];
   const limits = PLANS[planId];
   for (const line of after.societies.filter((s) => s.covered)) {
     const name = label(line) ?? "une société dont vous n'êtes pas membre";
     if (limits.maxLots !== -1) {
-      const lots = await prisma.lot.count({ where: { building: { societyId: line.societyId } } });
+      const lots = await db.lot.count({ where: { building: { societyId: line.societyId } } });
       if (lots > limits.maxLots) messages.push(`${name} : ${lots} lots (limite de la formule ${limits.name} : ${limits.maxLots}).`);
     }
     if (limits.maxUsers !== -1) {
-      const users = await prisma.userSociety.count({ where: { societyId: line.societyId } });
+      const users = await db.userSociety.count({ where: { societyId: line.societyId } });
       if (users > limits.maxUsers) messages.push(`${name} : ${users} utilisateurs (limite de la formule ${limits.name} : ${limits.maxUsers}).`);
     }
   }
   return messages;
 }
 
-async function visibleSocietyIds(viewerUserId: string, societyIds: string[]): Promise<Set<string>> {
+async function visibleSocietyIds(viewerUserId: string, societyIds: string[], db: ImpactDb = prisma): Promise<Set<string>> {
   if (societyIds.length === 0) return new Set();
-  const memberships = (await prisma.userSociety.findMany({
+  const memberships = (await db.userSociety.findMany({
     where: { userId: viewerUserId, societyId: { in: societyIds } },
     select: { societyId: true },
   })) ?? [];
@@ -573,9 +616,10 @@ async function visibleSocietyIds(viewerUserId: string, societyIds: string[]): Pr
 export async function computePlanChangeImpact(
   societyId: string,
   targetPlanId: PlanId | null,
-  viewerUserId: string
+  viewerUserId: string,
+  db: ImpactDb = prisma
 ): Promise<PlanChangeImpact> {
-  const scope = await loadOwnerScopeForSociety(societyId);
+  const scope = await loadOwnerScopeForSociety(societyId, db);
   if (!scope) return { blocked: false, messages: [], readOnlySocieties: [], otherReadOnlyCount: 0 };
 
   // Contrat en cours mais impayé (PAST_DUE, UNPAID, INCOMPLETE, suspendu) : il est
@@ -606,7 +650,7 @@ export async function computePlanChangeImpact(
   const after = computeOwnerCoverage(finalState, { societyId, planId: targetPlanId });
   const losing = societiesLosingCoverage(before, after);
 
-  const visible = await visibleSocietyIds(viewerUserId, scope.societies.map((s) => s.id));
+  const visible = await visibleSocietyIds(viewerUserId, scope.societies.map((s) => s.id), db);
   const label = (s: { societyId: string; name: string }) => (visible.has(s.societyId) ? `« ${s.name} »` : null);
 
   const readOnlySocieties = losing.filter((s) => visible.has(s.societyId)).map((s) => s.name);
@@ -632,7 +676,7 @@ export async function computePlanChangeImpact(
   }
 
   // Lots et utilisateurs de chaque société qui resterait couverte, selon la formule appliquée après le changement.
-  messages.push(...(await coveredUsageMessages(after, after.planId ?? targetPlanId, label)));
+  messages.push(...(await coveredUsageMessages(after, after.planId ?? targetPlanId, label, db)));
 
   return { blocked: messages.length > 0, messages, readOnlySocieties, otherReadOnlyCount };
 }
@@ -695,22 +739,25 @@ export async function checkUsageFitsPlan(societyId: string, planId: PlanId): Pro
 
 /** Conséquences du rattachement de `societyId` aux sociétés de `userId`. */
 export interface ClaimImpact {
-  /** false : le rattachement ferait perdre la couverture à une société déjà couverte. */
+  /** false : rattachement refusé (second abonnement, ou seconde société sans abonnement). */
   allowed: boolean;
-  /** La société rattachée sera couverte par l'abonnement du propriétaire. */
+  /** La société rattachée sera couverte (ou garde son propre accès). */
   covered: boolean;
+  /** Avertissement à accepter avant validation (rattachement en lecture seule), ou motif du refus. */
   message?: string;
 }
 
 /**
- * Rattachement d'une société sans propriétaire (relecture R12, point 6 — choix prudent,
- * à valider) : la société rattachée passe APRÈS toutes les sociétés déjà couvertes.
- * L'ordre de couverture suivant la date de création et aucune date de rattachement
- * n'étant enregistrée (pas de migration), cela se traduit par deux règles :
- * - si, rattachée, elle déloge une société déjà couverte (elle est plus ancienne et le
- *   quota est plein), le rattachement est refusé ;
- * - si elle dépasse le quota sans déloger personne, elle est rattachée en lecture seule,
- *   et le message le dit AVANT validation.
+ * Rattachement d'une société sans propriétaire — décision « Toujours en dernier » du
+ * 16/12/2026 : la société rattachée reçoit une date de rattachement (`ownerAttachedAt`)
+ * et passe APRÈS toutes les autres dans l'ordre de couverture ; elle ne déloge jamais
+ * une société déjà couverte. Sans place dans la formule, elle est rattachée en lecture
+ * seule, avertissement accepté (`message`, contrôlé par le serveur).
+ * Refus (relecture R13) :
+ * - la société porte son propre contrat en cours alors que le propriétaire en a déjà un
+ *   (second abonnement, même règle que `startNewSubscription`) ;
+ * - le propriétaire n'a aucun contrat en cours, possède déjà une société, et la société
+ *   rattachée n'apporte pas d'abonnement payant (règle « une seule société à l'essai »).
  * `db` : relecture sous le verrou de facturation du propriétaire.
  */
 export async function computeClaimImpact(userId: string, societyId: string, db?: CoverageDb): Promise<ClaimImpact> {
@@ -727,30 +774,41 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
     },
   });
   if (!claimed || claimed.isDemo || scope.societies.some((s) => s.id === societyId)) return { allowed: true, covered: true };
-  const added: CoverageSociety = {
-    id: claimed.id,
-    name: claimed.name ?? "",
-    createdAt: claimed.createdAt ?? new Date(),
-    subscription: claimed.subscription ?? null,
-  };
-  const after = computeOwnerCoverage([...scope.societies, added]);
-  const displaced = societiesLosingCoverage(scope.coverage, after);
-  const planName = after.planId ? PLANS[after.planId].name : "";
-  if (displaced.length > 0) {
+  const name = claimed.name ?? "";
+  const claimedSub = claimed.subscription ?? null;
+  const ownerHasContract = scope.societies.some((s) => hasContractInProgress(s.subscription));
+
+  if (ownerHasContract && hasContractInProgress(claimedSub)) {
     return {
       allowed: false,
       covered: false,
-      message: `Votre formule ${planName} couvre ${societyCountLabel(after.quota)}, toutes déjà utilisées. Rattachée, « ${added.name} » (plus ancienne) passerait avant ${displaced.map((d) => `« ${d.name} »`).join(", ")}, qui deviendrai${displaced.length > 1 ? "ent" : "t"} en lecture seule. Passez à la formule supérieure depuis Compte › Abonnement avant de rattacher cette société.`,
+      message: `« ${name} » porte son propre abonnement en cours, et votre compte en a déjà un : un seul abonnement par propriétaire. Résiliez l'abonnement de « ${name} » (il reste actif jusqu'à la fin de la période payée) avant de la rattacher.`,
     };
   }
+  if (!ownerHasContract && scope.societies.length > 0 && !isLivePaidSubscription(claimedSub)) {
+    return {
+      allowed: false,
+      covered: false,
+      message: "Sans abonnement payant, une seule société peut être gérée, avec son essai gratuit de 14 jours. Souscrivez une formule depuis Compte › Abonnement pour rattacher d'autres sociétés.",
+    };
+  }
+
+  const added: CoverageSociety = {
+    id: claimed.id,
+    name,
+    createdAt: claimed.createdAt ?? new Date(),
+    ownerAttachedAt: new Date(),
+    subscription: claimedSub,
+  };
+  const after = computeOwnerCoverage([...scope.societies, added]);
   const covered = after.coveredIds.has(societyId);
   if (!covered && after.planId) {
+    const planName = PLANS[after.planId].name;
     return {
       allowed: true,
       covered: false,
-      message: `Votre formule ${planName} couvre ${societyCountLabel(after.quota)}, toutes déjà utilisées : « ${added.name} » sera rattachée en lecture seule (données conservées) tant que vous ne passez pas à une formule supérieure.`,
+      message: `Votre formule ${planName} couvre ${societyCountLabel(after.quota)}, toutes déjà utilisées : « ${name} » sera rattachée en lecture seule (données conservées) tant que vous ne passez pas à une formule supérieure.`,
     };
   }
-  return { allowed: true, covered };
+  return { allowed: true, covered: covered || isImplicitTrialRunning(claimedSub) };
 }
-
