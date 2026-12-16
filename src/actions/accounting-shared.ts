@@ -3,7 +3,9 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
-import { fiscalYearDateRange } from "@/lib/accounting-dates";
+import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
+import { findNonCompliantEntries } from "@/lib/entry-integrity";
+import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
   findUnbalancedLetteringGroups,
   type UnbalancedLetteringGroup,
@@ -24,6 +26,8 @@ export type FiscalYearRow = {
   isClosed: boolean;
   closedBy: { firstName: string | null; name: string | null } | null;
   closedAt: Date | null;
+  /** Exercice clos : état de finalisation (A296) ; null si ouvert ou illisible. */
+  closeFinalization?: CloseFinalizationStatus | null;
 };
 
 export type AccountRow = {
@@ -73,7 +77,7 @@ export type GrandLivreRow = {
 };
 
 export type FiscalYearCloseCheck = {
-  key: "drafts" | "balance" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
+  key: "drafts" | "balance" | "entries" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
   label: string;
   status: "PASS" | "BLOCKING" | "WARNING";
   detail: string;
@@ -93,10 +97,24 @@ export type FiscalYearCloseChecklist = {
   staleReviewCount: number;
   issueCount: number;
   unletteredTiersCount: number;
+  /**
+   * Écritures non conformes une à une (A294) : déséquilibrées au centime, sans
+   * lignes, montant négatif, ligne débit + crédit ou sans montant. Bloquant :
+   * elles bloqueraient l'export FEC de l'exercice clos.
+   */
+  nonCompliantEntries: NonCompliantEntry[];
   /** Groupes de lettrage dont les débits ≠ les crédits (centimes entiers). */
   unbalancedLetteringGroups: UnbalancedLetteringGroup[];
   unpostedDepreciations: number;
   checks: FiscalYearCloseCheck[];
+};
+
+export type NonCompliantEntry = {
+  entryId: string;
+  piece: string | null;
+  label: string | null;
+  entryDate: Date | null;
+  problems: string[];
 };
 
 export type OpeningEntryLine = {
@@ -173,13 +191,44 @@ export async function buildFiscalYearCloseChecklist(
 
   const lines = await db.journalEntryLine.findMany({
     where: { journalEntry: { societyId, fiscalYearId } },
-    select: { debit: true, credit: true, accountId: true },
+    select: { debit: true, credit: true, accountId: true, journalEntryId: true },
   }) ?? [];
   const totalDebit = roundCents(lines.reduce((sum, line) => sum + line.debit, 0));
   const totalCredit = roundCents(lines.reduce((sum, line) => sum + line.credit, 0));
   // Comparaison en centimes entiers, sans tolérance (A106) : 10,00 € au débit
   // et 10,01 € au crédit bloquent la clôture.
   const isBalanced = linesBalanceInCents(lines);
+
+  // Contrôle écriture par écriture (A294) : deux écritures déséquilibrées en
+  // sens inverse (100 / 105 et 205 / 200) se compensent dans le total
+  // ci-dessus ; chacune bloquerait pourtant le FEC. Même règle que la
+  // validation et l'export (entry-integrity, centimes entiers).
+  const entriesWithoutLines = (await db.journalEntry.findMany({
+    where: { societyId, fiscalYearId, lines: { none: {} } },
+    select: { id: true },
+  })) ?? [];
+  const integrityIssues = findNonCompliantEntries(
+    entriesWithoutLines.map((entry) => entry.id),
+    lines.filter((line) => typeof line.journalEntryId === "string")
+  );
+  const shownIssues = integrityIssues.slice(0, NON_COMPLIANT_ENTRIES_SHOWN);
+  const issueDetails = shownIssues.length > 0
+    ? (await db.journalEntry.findMany({
+        where: { societyId, id: { in: shownIssues.map((issue) => issue.entryId) } },
+        select: { id: true, piece: true, label: true, entryDate: true },
+      })) ?? []
+    : [];
+  const detailById = new Map(issueDetails.map((entry) => [entry.id, entry]));
+  const nonCompliantEntries: NonCompliantEntry[] = integrityIssues.map((issue) => {
+    const detail = detailById.get(issue.entryId);
+    return {
+      entryId: issue.entryId,
+      piece: detail?.piece ?? null,
+      label: detail?.label ?? null,
+      entryDate: detail?.entryDate ?? null,
+      problems: issue.problems,
+    };
+  });
 
   const accountIds = [...new Set(lines.map((line) => line.accountId))];
   let reviewedCount = 0;
@@ -285,6 +334,17 @@ export async function buildFiscalYearCloseChecklist(
         : `La balance n'est pas équilibrée (débit ${totalDebit.toFixed(2)} € ≠ crédit ${totalCredit.toFixed(2)} €)`,
     },
     {
+      key: "entries",
+      label: "Équilibre de chaque écriture",
+      status: nonCompliantEntries.length === 0 ? "PASS" : "BLOCKING",
+      detail: nonCompliantEntries.length === 0
+        ? "Chaque écriture est équilibrée au centime et ses lignes sont conformes"
+        : `${nonCompliantEntries.length} écriture(s) non conforme(s) : ${nonCompliantEntries
+            .slice(0, NON_COMPLIANT_ENTRIES_SHOWN)
+            .map(describeNonCompliantEntry)
+            .join(" ; ")}${nonCompliantEntries.length > NON_COMPLIANT_ENTRIES_SHOWN ? " ; …" : ""} — corrigez ces écritures (contre-passation ou écriture rectificative) avant la clôture`,
+    },
+    {
       key: "reviews",
       label: "Révision des comptes",
       status: issueCount === 0 && unreviewedCount === 0 ? "PASS" : "BLOCKING",
@@ -345,10 +405,23 @@ export async function buildFiscalYearCloseChecklist(
     staleReviewCount,
     issueCount,
     unletteredTiersCount,
+    nonCompliantEntries,
     unbalancedLetteringGroups,
     unpostedDepreciations,
     checks,
   };
+}
+
+const NON_COMPLIANT_ENTRIES_SHOWN = 10;
+
+function describeNonCompliantEntry(entry: NonCompliantEntry): string {
+  const name = entry.piece?.trim()
+    ? `pièce ${entry.piece.trim()}`
+    : entry.label?.trim()
+      ? `« ${entry.label.trim()} »`
+      : `écriture ${entry.entryId}`;
+  const date = entry.entryDate ? ` du ${formatAccountingDate(entry.entryDate)}` : "";
+  return `${name}${date} (${entry.problems.join(", ")})`;
 }
 
 function formatCentsGap(cents: number): string {

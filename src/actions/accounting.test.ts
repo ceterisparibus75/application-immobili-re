@@ -162,6 +162,8 @@ describe("closeFiscalYear", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue(makeFiscalYear({ isClosed: true }) as never);
     prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 0 } as never); // rien à réparer
+    // Reprise sous verrou (A296) : exercice clos, rien à numéroter ni à figer.
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: true, year: 2025 }] as never);
 
     const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
     expect(result.success).toBe(false);
@@ -256,7 +258,10 @@ describe("closeFiscalYear", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockRejectedValue(new Error("DB connection lost"));
     const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
-    expect(result).toEqual({ success: false, error: "Erreur lors de la clôture" });
+    expect(result).toEqual({
+      success: false,
+      error: "La clôture a échoué et a été annulée : l'exercice reste ouvert et rien n'a été modifié. Réessayez.",
+    });
   });
 });
 
@@ -1799,12 +1804,17 @@ describe("validateJournalEntry", () => {
     prismaMock.journalEntry.findFirst.mockResolvedValue({
       id: ENTRY_ID,
       status: "BROUILLON",
+      lines: [
+        { debit: 100, credit: 0 },
+        { debit: 0, credit: 100 },
+      ],
     } as never);
-    prismaMock.journalEntry.update.mockResolvedValue({} as never);
+    prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const result = await validateJournalEntry(SOCIETY_ID, ENTRY_ID);
     expect(result.success).toBe(true);
-    expect(prismaMock.journalEntry.update).toHaveBeenCalledWith(
+    // Passage conditionnel BROUILLON → VALIDEE sous le verrou de l'écriture (A294).
+    expect(prismaMock.journalEntry.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: "VALIDEE", isValidated: true }),
       })
@@ -1910,7 +1920,7 @@ describe("validateJournalEntries", () => {
     const result = await validateJournalEntries(SOCIETY_ID, [ENTRY_ID]);
 
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/débit ou un crédit/i);
+    expect(result.error).toMatch(/débit et un crédit/i);
     expect(prismaMock.journalEntry.updateMany).not.toHaveBeenCalled();
   });
 });

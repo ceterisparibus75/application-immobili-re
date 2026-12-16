@@ -1,7 +1,9 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { balancedLines } from "@/lib/journal-balance";
+import { Prisma as PrismaRuntime } from "@/generated/prisma/client";
+import { assertBalancedEntry, balancedLines, JournalBalanceError } from "@/lib/journal-balance";
+import { entryIntegrityError } from "@/lib/entry-integrity";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -20,7 +22,6 @@ import {
 } from "@/lib/accounting-journals";
 import {
   resolveJournalEntryDocument,
-  roundCents,
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
 import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
@@ -34,6 +35,34 @@ import {
 } from "@/lib/lettering-guards";
 
 // ─── Écritures ────────────────────────────────────────────────────────────────
+
+/**
+ * Équilibre à la saisie, règle unique en centimes entiers (journal-balance,
+ * A295) : 10,00 € contre 10,01 € est refusé avec un message explicite (avant,
+ * la comparaison flottante laissait passer l'écart puis `balancedLines`
+ * levait une erreur affichée comme « Erreur lors de la création »).
+ */
+function entryBalanceMessage(lines: Array<{ debit: number; credit: number }>): string | null {
+  try {
+    assertBalancedEntry(lines);
+    return null;
+  } catch (error) {
+    if (error instanceof JournalBalanceError) return error.message;
+    throw error;
+  }
+}
+
+/** Brouillon passé validé (ou clôturé) pendant la modification. */
+class DraftNoLongerEditableError extends Error {
+  constructor() {
+    super("Seules les écritures en brouillon peuvent être modifiées");
+    this.name = "DraftNoLongerEditableError";
+  }
+}
+
+function entryDesignation(entry: { id: string; piece?: string | null }): string {
+  return entry.piece?.trim() ? `L'écriture ${entry.piece.trim()}` : "L'écriture";
+}
 
 export async function createJournalEntry(
   societyId: string,
@@ -60,11 +89,8 @@ export async function createJournalEntry(
     const lineValidationError = validateDebitCreditLines(parsed.data.lines);
     if (lineValidationError) return { success: false, error: lineValidationError };
 
-    const totalDebit = parsed.data.lines.reduce((s, l) => s + l.debit, 0);
-    const totalCredit = parsed.data.lines.reduce((s, l) => s + l.credit, 0);
-    if (Math.abs(totalDebit - totalCredit) > 0.01) {
-      return { success: false, error: `L'écriture n'est pas équilibrée (débit ${totalDebit.toFixed(2)} € ≠ crédit ${totalCredit.toFixed(2)} €)` };
-    }
+    const balanceError = entryBalanceMessage(parsed.data.lines);
+    if (balanceError) return { success: false, error: balanceError };
 
     const fiscalYear = parsed.data.fiscalYearId
       ? await prisma.fiscalYear.findFirst({
@@ -166,11 +192,8 @@ export async function updateJournalEntry(
     const lineValidationError = validateDebitCreditLines(parsed.data.lines);
     if (lineValidationError) return { success: false, error: lineValidationError };
 
-    const totalDebit = parsed.data.lines.reduce((sum, line) => sum + line.debit, 0);
-    const totalCredit = parsed.data.lines.reduce((sum, line) => sum + line.credit, 0);
-    if (Math.abs(totalDebit - totalCredit) > 0.01) {
-      return { success: false, error: `L'écriture n'est pas équilibrée (débit ${totalDebit.toFixed(2)} € ≠ crédit ${totalCredit.toFixed(2)} €)` };
-    }
+    const balanceError = entryBalanceMessage(parsed.data.lines);
+    if (balanceError) return { success: false, error: balanceError };
 
     const fiscalYear = parsed.data.fiscalYearId
       ? await prisma.fiscalYear.findFirst({
@@ -196,6 +219,13 @@ export async function updateJournalEntry(
     const linkedDocument = documentResolution.document;
 
     await prisma.$transaction(async (tx) => {
+      // Verrou de l'écriture (A294) : une validation simultanée attend la fin de
+      // la modification, ou la modification voit le brouillon déjà validé.
+      const current = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT "status" FROM "JournalEntry"
+        WHERE "id" = ${entryId} AND "societyId" = ${societyId}
+        FOR UPDATE`;
+      if (current?.[0] && current[0].status !== "BROUILLON") throw new DraftNoLongerEditableError();
       // A136 (audit Codex du 15/12/2026) : une ligne lettrée garde son compte
       // et son montant ; elle est recréée avec son code de lettrage.
       await lockEntryLines(tx, [entryId]);
@@ -251,6 +281,7 @@ export async function updateJournalEntry(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof AmbiguousFiscalYearError) return { success: false, error: error.message };
     if (error instanceof LetteredLineError) return { success: false, error: error.message };
+    if (error instanceof DraftNoLongerEditableError) return { success: false, error: error.message };
     console.error("[updateJournalEntry]", error);
     return { success: false, error: "Erreur lors de la modification de l'écriture" };
   }
@@ -374,6 +405,13 @@ export async function deleteJournalEntry(
   }
 }
 
+/**
+ * Validation d'un brouillon (A294) : l'écriture doit être conforme une à une
+ * (équilibrée au centime, lignes débit OU crédit, aucun montant négatif) — un
+ * brouillon importé déséquilibré n'est plus validé. Contrôle et passage à
+ * `VALIDEE` sous le verrou de l'écriture : une modification simultanée des
+ * lignes est attendue puis relue.
+ */
 export async function validateJournalEntry(
   societyId: string,
   entryId: string
@@ -381,35 +419,47 @@ export async function validateJournalEntry(
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
-    const entry = await prisma.journalEntry.findFirst({
-      where: { id: entryId, societyId },
-      select: {
-        id: true,
-        status: true,
-        fiscalYear: { select: { isClosed: true } },
-      },
-    });
-    if (!entry) return { success: false, error: "Écriture introuvable" };
-    if (entry.status !== "BROUILLON") {
-      const label = entry.status === "VALIDEE" ? "validée" : "clôturée";
-      return { success: false, error: `Cette écriture est déjà ${label} et ne peut plus être modifiée` };
-    }
-    if (entry.fiscalYear?.isClosed) {
-      return {
-        success: false,
-        error: "Impossible de valider une écriture d'un exercice clos",
-      };
-    }
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT "id" FROM "JournalEntry"
+        WHERE "id" = ${entryId} AND "societyId" = ${societyId}
+        FOR UPDATE`;
+      const entry = await tx.journalEntry.findFirst({
+        where: { id: entryId, societyId },
+        select: {
+          id: true,
+          status: true,
+          piece: true,
+          fiscalYear: { select: { isClosed: true } },
+          lines: { select: { debit: true, credit: true } },
+        },
+      });
+      if (!entry) return { error: "Écriture introuvable" };
+      if (entry.status !== "BROUILLON") {
+        const label = entry.status === "VALIDEE" ? "validée" : "clôturée";
+        return { error: `Cette écriture est déjà ${label} et ne peut plus être modifiée` };
+      }
+      if (entry.fiscalYear?.isClosed) {
+        return { error: "Impossible de valider une écriture d'un exercice clos" };
+      }
+      const integrityError = entryIntegrityError(entry.lines ?? [], entryDesignation(entry));
+      if (integrityError) return { error: integrityError };
 
-    await prisma.journalEntry.update({
-      where: { id: entryId },
-      data: {
-        status: "VALIDEE",
-        isValidated: true,
-        validatedById: context.userId,
-        validatedAt: new Date(),
-      },
+      const updated = await tx.journalEntry.updateMany({
+        where: { id: entryId, societyId, status: "BROUILLON" },
+        data: {
+          status: "VALIDEE",
+          isValidated: true,
+          validatedById: context.userId,
+          validatedAt: new Date(),
+        },
+      });
+      if ((updated?.count ?? 0) === 0) {
+        return { error: "Cette écriture est déjà validée et ne peut plus être modifiée" };
+      }
+      return { validated: true };
     });
+    if ("error" in outcome && outcome.error) return { success: false, error: outcome.error };
 
     await createAuditLog({
       societyId,
@@ -441,56 +491,54 @@ export async function validateJournalEntries(
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
     const uniqueEntryIds = [...new Set(parsed.data.entryIds)];
-    const entries = await prisma.journalEntry.findMany({
-      where: { societyId, id: { in: uniqueEntryIds } },
-      select: {
-        id: true,
-        status: true,
-        lines: { select: { debit: true, credit: true } },
-        fiscalYear: { select: { isClosed: true } },
-      },
+    // Contrôles et validation sous le verrou des écritures (ordre des
+    // identifiants : pas d'interblocage entre deux validations groupées).
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT "id" FROM "JournalEntry"
+        WHERE "societyId" = ${societyId} AND "id" IN (${PrismaRuntime.join(uniqueEntryIds)})
+        ORDER BY "id"
+        FOR UPDATE`;
+      const entries = (await tx.journalEntry.findMany({
+        where: { societyId, id: { in: uniqueEntryIds } },
+        select: {
+          id: true,
+          status: true,
+          piece: true,
+          lines: { select: { debit: true, credit: true } },
+          fiscalYear: { select: { isClosed: true } },
+        },
+      })) ?? [];
+
+      if (entries.length !== uniqueEntryIds.length) {
+        return { error: "Une ou plusieurs écritures sont introuvables" } as const;
+      }
+      if (entries.some((entry) => entry.status !== "BROUILLON")) {
+        return { error: "Toutes les écritures doivent être en brouillon pour être validées" } as const;
+      }
+      if (entries.some((entry) => entry.fiscalYear?.isClosed)) {
+        return { error: "Impossible de valider une écriture d'un exercice clos" } as const;
+      }
+      // Chaque écriture contrôlée seule, au centime (A294, A295) : deux
+      // écritures inverses de 10,00 / 10,01 € ne passent plus.
+      for (const entry of entries) {
+        const integrityError = entryIntegrityError(entry.lines ?? [], entryDesignation(entry));
+        if (integrityError) return { error: integrityError } as const;
+      }
+
+      const result = await tx.journalEntry.updateMany({
+        where: { societyId, id: { in: uniqueEntryIds }, status: "BROUILLON" },
+        data: {
+          status: "VALIDEE",
+          isValidated: true,
+          validatedById: context.userId,
+          validatedAt: new Date(),
+        },
+      });
+      return { count: result?.count ?? 0 } as const;
     });
-
-    if (entries.length !== uniqueEntryIds.length) {
-      return { success: false, error: "Une ou plusieurs écritures sont introuvables" };
-    }
-
-    const notDraft = entries.find((entry) => entry.status !== "BROUILLON");
-    if (notDraft) {
-      return { success: false, error: "Toutes les écritures doivent être en brouillon pour être validées" };
-    }
-
-    const closed = entries.find((entry) => entry.fiscalYear?.isClosed);
-    if (closed) {
-      return {
-        success: false,
-        error: "Impossible de valider une écriture d'un exercice clos",
-      };
-    }
-
-    const invalidLine = entries.find((entry) => validateDebitCreditLines(entry.lines));
-    if (invalidLine) {
-      return { success: false, error: "Chaque ligne doit renseigner un débit ou un crédit avant validation" };
-    }
-
-    const unbalanced = entries.find((entry) => {
-      const totalDebit = roundCents(entry.lines.reduce((sum, line) => sum + line.debit, 0));
-      const totalCredit = roundCents(entry.lines.reduce((sum, line) => sum + line.credit, 0));
-      return Math.abs(totalDebit - totalCredit) > 0.01;
-    });
-    if (unbalanced) {
-      return { success: false, error: "Chaque écriture doit être équilibrée avant validation" };
-    }
-
-    const result = await prisma.journalEntry.updateMany({
-      where: { societyId, id: { in: uniqueEntryIds }, status: "BROUILLON" },
-      data: {
-        status: "VALIDEE",
-        isValidated: true,
-        validatedById: context.userId,
-        validatedAt: new Date(),
-      },
-    });
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const result = { count: outcome.count };
 
     await createAuditLog({
       societyId,

@@ -12,7 +12,7 @@ import {
   isAccountingJournalType,
   normalizeAccountingJournalType,
 } from "@/lib/accounting-journals";
-import type { JournalType } from "@/generated/prisma/client";
+import type { JournalType, Prisma } from "@/generated/prisma/client";
 import {
   calendarYearDateRange,
   fiscalYearDateRange,
@@ -21,6 +21,10 @@ import {
   startOfNextAccountingDay,
 } from "@/lib/accounting-dates";
 import { formatFecEcritureNum } from "@/lib/fec-numbering";
+import { fromCents, toCents } from "@/lib/money-cents";
+import { checkEntryIntegrity } from "@/lib/entry-integrity";
+
+type FecDb = Prisma.TransactionClient;
 
 const FEC_JOURNAL_CODES: Record<CanonicalAccountingJournalType, string> = {
   AN: "AN",
@@ -47,8 +51,10 @@ function fmtDate(d: Date): string {
 }
 
 function fmtAmount(n: number): string {
-  // Arrete du 29/07/2013 : separateur decimal obligatoire = virgule
-  return n.toFixed(2).replace(".", ",");
+  // Arrete du 29/07/2013 : separateur decimal obligatoire = virgule. Montant
+  // arrondi au centime par la regle unique (money-cents, A295) : le fichier
+  // affiche exactement les centimes controles.
+  return (toCents(n) / 100).toFixed(2).replace(".", ",");
 }
 
 function sanitize(s: string): string {
@@ -77,6 +83,40 @@ function tenantAuxiliaryLabel(tenant: {
     `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() ||
     "Locataire"
   );
+}
+
+/**
+ * Codes auxiliaires des propriétaires (CompAuxNum), uniques dans la société
+ * (audit externe du 16/12/2026, A298). Code habituel : « AUX- » + 8 premiers
+ * caractères de l'identifiant, en majuscules. Deux propriétaires de la société
+ * dont les identifiants partagent ces 8 caractères recevaient le même code avec
+ * deux libellés différents : ils reçoivent alors l'identifiant entier
+ * (« AUX- » + CUID complet, unique). Un propriétaire sans collision garde son
+ * code court : aucun code existant ne change. `societyProprietaireIds` : tous
+ * les propriétaires auxiliaires de la société (pas seulement ceux de l'export),
+ * pour qu'un même propriétaire ait le même code dans tous les exports.
+ */
+export function proprietaireAuxiliaryCodes(societyProprietaireIds: Iterable<string>): Map<string, string> {
+  const byPrefix = new Map<string, Set<string>>();
+  for (const id of societyProprietaireIds) {
+    const prefix = id.slice(0, 8).toUpperCase();
+    const group = byPrefix.get(prefix) ?? new Set<string>();
+    group.add(id);
+    byPrefix.set(prefix, group);
+  }
+  const codes = new Map<string, string>();
+  for (const [prefix, ids] of byPrefix) {
+    for (const id of ids) {
+      codes.set(id, ids.size > 1 ? `AUX-${id.toUpperCase()}` : `AUX-${prefix}`);
+    }
+  }
+  return codes;
+}
+
+/** Ligne FEC figée à la clôture (`JournalEntryLine.fecFrozenRow`, A297). */
+function readFrozenRow(line: object): string | null {
+  const value = (line as { fecFrozenRow?: unknown }).fecFrozenRow;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 const INVOICE_REFERENCE = /^invoice:([^:]+):validation$/;
@@ -123,13 +163,20 @@ export interface FecResult {
   stats: FecStats;
   filename: string;
   numberingMode: FecNumberingMode;
+  /**
+   * Lignes à figer (A297) : lignes d'écritures portant un numéro FEC persisté
+   * et pas encore figées, avec la ligne exacte du fichier. Utilisé par la
+   * clôture (`freezeFecRowsForFiscalYear`), ignoré par la route d'export.
+   */
+  frozenRows: Array<{ lineId: string; row: string }>;
 }
 
 export async function generateFec(
   societyId: string,
-  options: FecOptions = {}
+  options: FecOptions = {},
+  db: FecDb = prisma
 ): Promise<FecResult> {
-  const society = await prisma.society.findUnique({
+  const society = await db.society.findUnique({
     where: { id: societyId },
     select: { siret: true },
   });
@@ -139,12 +186,34 @@ export async function generateFec(
       "Export FEC impossible : la société n'a pas de SIRET renseigné"
     );
   }
-  const siren = rawSiret.slice(0, 9);
+  return buildFec(db, societyId, options, rawSiret.slice(0, 9));
+}
+
+/**
+ * Lignes FEC d'un exercice à figer à la clôture (A297), calculées avec le
+ * client de transaction de la clôture. Ne dépend pas du SIRET (seul le nom du
+ * fichier l'utilise) : une société sans SIRET peut clôturer.
+ */
+export async function computeFecRowsToFreeze(
+  db: FecDb,
+  societyId: string,
+  fiscalYearId: string
+): Promise<Array<{ lineId: string; row: string }>> {
+  const result = await buildFec(db, societyId, { fiscalYearId }, "");
+  return result.frozenRows;
+}
+
+async function buildFec(
+  db: FecDb,
+  societyId: string,
+  options: FecOptions,
+  siren: string
+): Promise<FecResult> {
 
   // Recuperer l exercice fiscal si fiscalYearId est fourni
   let fiscalYear: { year: number; startDate: Date; endDate: Date } | null = null;
   if (options.fiscalYearId) {
-    fiscalYear = await prisma.fiscalYear.findFirst({
+    fiscalYear = await db.fiscalYear.findFirst({
       where: { id: options.fiscalYearId, societyId },
       select: { year: true, startDate: true, endDate: true },
     });
@@ -169,6 +238,7 @@ export async function generateFec(
         },
         filename: `${siren}FEC${fmtDate(new Date())}.txt`,
         numberingMode: "provisional",
+        frozenRows: [],
       };
     }
   }
@@ -203,10 +273,13 @@ export async function generateFec(
   // numerotees, on retombe sur l'ordre naturel (entryDate puis createdAt), qui
   // est aussi l'ordre utilise par assignFecNumbersToFiscalYear — garantie que
   // l'ordre d'export reste coherent avec la future attribution de numeros.
-  const entries = await prisma.journalEntry.findMany({
+  const entries = (await db.journalEntry.findMany({
     where,
     include: {
       lines: {
+        // Ordre stable des lignes d'une écriture (A297) : sans tri, PostgreSQL
+        // peut les rendre dans un ordre différent d'un export à l'autre.
+        orderBy: { id: "asc" },
         include: {
           account: { select: { code: true, label: true } },
           auxiliaryProprietaire: { select: { id: true, label: true } },
@@ -225,7 +298,7 @@ export async function generateFec(
       { entryDate: "asc" },
       { createdAt: "asc" },
     ],
-  });
+  })) ?? [];
 
   // Locataire de chaque écriture, pour les comptes auxiliaires des lignes 411 :
   // écriture de vente (invoice:<id>:validation), d'encaissement (payment:<id>)
@@ -249,13 +322,13 @@ export async function generateFec(
   }
   const [referencedInvoices, referencedPayments] = await Promise.all([
     invoiceIdByEntry.size > 0
-      ? prisma.invoice.findMany({
+      ? db.invoice.findMany({
           where: { societyId, id: { in: [...new Set(invoiceIdByEntry.values())] } },
           select: { id: true, tenantId: true },
         })
       : Promise.resolve([]),
     paymentIdByEntry.size > 0
-      ? prisma.payment.findMany({
+      ? db.payment.findMany({
           where: { id: { in: [...new Set(paymentIdByEntry.values())] }, invoice: { societyId } },
           select: { id: true, invoice: { select: { tenantId: true } } },
         })
@@ -272,12 +345,33 @@ export async function generateFec(
     if (tenantId) tenantIdByEntry.set(entryId, tenantId);
   }
   const tenants = tenantIdByEntry.size > 0
-    ? (await prisma.tenant.findMany({
+    ? (await db.tenant.findMany({
         where: { societyId, id: { in: [...new Set(tenantIdByEntry.values())] } },
         select: { id: true, displayName: true, companyName: true, firstName: true, lastName: true },
       })) ?? []
     : [];
   const tenantById = new Map(tenants.map((t) => [t.id, t]));
+
+  // Codes auxiliaires des propriétaires, uniques dans la société (A298).
+  const exportProprietaireIds = new Set<string>();
+  for (const entry of entries) {
+    for (const line of entry.lines) {
+      if (line.auxiliaryProprietaire) exportProprietaireIds.add(line.auxiliaryProprietaire.id);
+    }
+  }
+  let proprietaireCodes = new Map<string, string>();
+  if (exportProprietaireIds.size > 0) {
+    const societyAuxiliaries = (await db.journalEntryLine.findMany({
+      where: { journalEntry: { societyId }, auxiliaryProprietaireId: { not: null } },
+      select: { auxiliaryProprietaireId: true },
+      distinct: ["auxiliaryProprietaireId"],
+    })) ?? [];
+    const ids = new Set(exportProprietaireIds);
+    for (const row of societyAuxiliaries) {
+      if (row.auxiliaryProprietaireId) ids.add(row.auxiliaryProprietaireId);
+    }
+    proprietaireCodes = proprietaireAuxiliaryCodes(ids);
+  }
 
   const rows: string[] = [FEC_HEADER];
   const anomalies: FecAnomaly[] = [];
@@ -300,8 +394,10 @@ export async function generateFec(
   // Controle d'unicite : chaque EcritureNum n'apparait qu'une fois.
   const seenEcritureNums = new Set<string>();
   let hasProvisional = false;
-  let totalDebit = 0;
-  let totalCredit = 0;
+  // Totaux en centimes entiers (A295) : aucune tolérance flottante.
+  let totalDebitCents = 0;
+  let totalCreditCents = 0;
+  const frozenRows: Array<{ lineId: string; row: string }> = [];
 
   for (const entry of entries) {
     const canonicalJournalType = isAccountingJournalType(entry.journalType)
@@ -349,18 +445,19 @@ export async function generateFec(
       continue;
     }
 
-    const eDebit = entry.lines.reduce((s, l) => s + l.debit, 0);
-    const eCredit = entry.lines.reduce((s, l) => s + l.credit, 0);
-    if (Math.abs(eDebit - eCredit) > 0.01) {
+    // Équilibre de l'écriture au centime, règle unique (entry-integrity, A295) :
+    // 10,00 contre 10,01 est une erreur, comme 100,00 contre 100,01.
+    const integrity = checkEntryIntegrity(entry.lines);
+    if (integrity.debitCents !== integrity.creditCents) {
       anomalies.push({
         entryId: entry.id,
         piece: entry.piece,
-        message: `Ecriture ${ecritureNum} desequilibree : debit ${fmtAmount(eDebit)} != credit ${fmtAmount(eCredit)}`,
+        message: `Ecriture ${ecritureNum} desequilibree : debit ${fmtAmount(fromCents(integrity.debitCents))} != credit ${fmtAmount(fromCents(integrity.creditCents))}`,
         severity: "error",
       });
     }
 
-    const hasNegative = entry.lines.some((l) => l.debit < 0 || l.credit < 0);
+    const hasNegative = entry.lines.some((l) => toCents(l.debit) < 0 || toCents(l.credit) < 0);
     if (hasNegative) {
       anomalies.push({
         entryId: entry.id,
@@ -397,7 +494,9 @@ export async function generateFec(
     const pieceRef = entry.piece ? sanitize(entry.piece) : "";
     const pieceDate = fmtDate(entry.entryDate);
     for (const line of entry.lines) {
-      if (line.debit > 0 && line.credit > 0) {
+      const debitCents = toCents(line.debit);
+      const creditCents = toCents(line.credit);
+      if (debitCents > 0 && creditCents > 0) {
         anomalies.push({
           entryId: entry.id,
           piece: entry.piece,
@@ -405,7 +504,7 @@ export async function generateFec(
           severity: "error",
         });
       }
-      if (line.debit === 0 && line.credit === 0) {
+      if (debitCents === 0 && creditCents === 0) {
         anomalies.push({
           entryId: entry.id,
           piece: entry.piece,
@@ -414,8 +513,17 @@ export async function generateFec(
         });
       }
 
-      totalDebit += line.debit;
-      totalCredit += line.credit;
+      totalDebitCents += debitCents;
+      totalCreditCents += creditCents;
+
+      // Ligne figée à la clôture (A297) : reprise telle quelle si elle porte le
+      // numéro persisté de l'écriture (3e colonne). Sinon (ligne périmée par une
+      // renumérotation forcée), la ligne est recalculée.
+      const frozen = readFrozenRow(line);
+      if (frozen && entry.fecEcritureNum && frozen.split("\t")[2] === entry.fecEcritureNum) {
+        rows.push(frozen);
+        continue;
+      }
 
       const lineLabel = sanitize(line.label ?? entry.label);
 
@@ -431,13 +539,14 @@ export async function generateFec(
       // Tier auxiliaire (DGFiP CompAuxNum / CompAuxLib) : renseigné si la ligne
       // est rattachée à un Proprietaire (usufruitier / nu-propriétaire en
       // démembrement par exemple). Format AUX-XXXXXXXX (8 premiers caractères
-      // du CUID, en majuscules).
+      // du CUID, en majuscules), identifiant entier en cas de collision (A298).
       // Lignes du collectif 411 : compte auxiliaire du locataire.
       const tenantAux = !line.auxiliaryProprietaire && entryTenant && line.account.code.startsWith("411")
         ? entryTenant
         : null;
       const auxCode = line.auxiliaryProprietaire
-        ? "AUX-" + line.auxiliaryProprietaire.id.slice(0, 8).toUpperCase()
+        ? proprietaireCodes.get(line.auxiliaryProprietaire.id)
+          ?? "AUX-" + line.auxiliaryProprietaire.id.slice(0, 8).toUpperCase()
         : tenantAux
           ? tenantAuxiliaryCode(tenantAux.id)
           : "";
@@ -447,7 +556,7 @@ export async function generateFec(
           ? sanitize(tenantAuxiliaryLabel(tenantAux))
           : "";
 
-      rows.push([
+      const row = [
         journalCode,
         sanitize(journalLib),
         ecritureNum,
@@ -466,11 +575,15 @@ export async function generateFec(
         validDate,
         "", // Montantdevise
         "", // Idevise
-      ].join("\t"));
+      ].join("\t");
+      rows.push(row);
+      if (entry.fecEcritureNum) frozenRows.push({ lineId: line.id, row });
     }
   }
 
-  if (entries.length > 0 && Math.abs(totalDebit - totalCredit) > 0.01) {
+  const totalDebit = fromCents(totalDebitCents);
+  const totalCredit = fromCents(totalCreditCents);
+  if (entries.length > 0 && totalDebitCents !== totalCreditCents) {
     anomalies.push({
       entryId: "global",
       piece: null,
@@ -509,9 +622,10 @@ export async function generateFec(
       totalLines: lineCount,
       totalDebit,
       totalCredit,
-      balanced: Math.abs(totalDebit - totalCredit) <= 0.01,
+      balanced: totalDebitCents === totalCreditCents,
     },
     filename,
     numberingMode,
+    frozenRows,
   };
 }

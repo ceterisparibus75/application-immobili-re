@@ -19,7 +19,12 @@ import {
   type FiscalYearRow,
   type OpeningEntryLine,
 } from "@/actions/accounting-shared";
-import { assignFecNumbersToFiscalYear } from "@/actions/accounting-fec-numbering";
+import {
+  finalizeClosedFiscalYear,
+  hasFinalizationWork,
+  loadCloseFinalizationStatus,
+  type FiscalYearFinalization,
+} from "@/lib/fiscal-year-close-finalize";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
 import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import {
@@ -42,7 +47,23 @@ export async function getFiscalYears(societyId: string): Promise<ActionResult<Fi
       orderBy: { year: "desc" },
     });
 
-    return { success: true, data: rows };
+    // Clôture à reprendre (A296) : exercice clos dont des écritures ne sont pas
+    // verrouillées, pas numérotées ou pas figées. Lecture seule ; une erreur de
+    // lecture n'empêche pas l'affichage de la liste.
+    const withStatus: FiscalYearRow[] = await Promise.all(
+      rows.map(async (row) => {
+        if (!row.isClosed) return { ...row, closeFinalization: null };
+        try {
+          const status = await loadCloseFinalizationStatus(prisma, societyId, row);
+          return { ...row, closeFinalization: status };
+        } catch (error) {
+          console.error("[getFiscalYears] état de clôture", error);
+          return { ...row, closeFinalization: null };
+        }
+      })
+    );
+
+    return { success: true, data: withStatus };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -108,64 +129,30 @@ export async function createFiscalYear(
   }
 }
 
-// Attribution systematique des numeros FEC (EcritureNum) a la cloture.
-// Garantit l'inalterabilite CGI art. 54 : tout re-export du FEC produira
-// le meme fichier. Idempotent : si deja numerote, no-op.
-// On ne fait pas remonter l'erreur en cas d'echec (la cloture reste
-// valide), mais on la logue : l'admin pourra relancer manuellement
-// assignFecNumbersToFiscalYear plus tard.
-async function assignFecNumbersAfterClose(societyId: string, fiscalYearId: string): Promise<void> {
-  try {
-    const numbering = await assignFecNumbersToFiscalYear(societyId, fiscalYearId);
-    if (!numbering.success) {
-      console.warn(
-        "[closeFiscalYear] Numerotation FEC non appliquee automatiquement :",
-        numbering.error
-      );
-    }
-  } catch (error) {
-    console.warn("[closeFiscalYear] Numerotation FEC a echoue :", error);
-  }
-}
-
+/**
+ * Clôture d'un exercice (audit externe du 16/12/2026, A294, A296, A297).
+ *
+ * Une seule transaction sous le verrou de l'exercice (`FOR UPDATE`, le même que
+ * `updateAccountReview`) : points bloquants recalculés sous le verrou (dont
+ * l'équilibre de CHAQUE écriture, A294), exercice marqué clôturé, écritures
+ * verrouillées (`CLOTUREE`), numéros FEC attribués et lignes FEC figées
+ * (`finalizeClosedFiscalYear`). Une panne à n'importe quelle étape annule tout :
+ * plus d'exercice clos avec un FEC provisoire (A296).
+ *
+ * Exercice déjà clôturé : la clôture est reprise (`resumeFiscalYearClose`) si
+ * des écritures ne sont pas verrouillées, pas numérotées ou pas figées
+ * (exercice clos par l'ancien code) ; sinon « Cet exercice est déjà clôturé ».
+ */
 export async function closeFiscalYear(societyId: string, fiscalYearId: string): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
     const checklist = await buildFiscalYearCloseChecklist(societyId, fiscalYearId);
     if (!checklist) return { success: false, error: "Exercice introuvable" };
-    if (checklist.isClosed) {
-      // Réparation (A104) : une clôture interrompue entre le verrouillage de
-      // l'exercice et celui de ses écritures (code antérieur, deux requêtes
-      // séparées) laissait des écritures modifiables. Un nouvel essai les
-      // verrouille au lieu de refuser.
-      const repaired = await prisma.journalEntry.updateMany({
-        where: { societyId, fiscalYearId, status: { not: "CLOTUREE" } },
-        data: { status: "CLOTUREE" },
-      });
-      if (repaired.count === 0) return { success: false, error: "Cet exercice est déjà clôturé" };
-      await createAuditLog({
-        societyId,
-        userId: context.userId,
-        action: "UPDATE",
-        entity: "FiscalYear",
-        entityId: fiscalYearId,
-        details: { action: "close-repair", year: checklist.year, lockedEntries: repaired.count },
-      });
-      await assignFecNumbersAfterClose(societyId, fiscalYearId);
-      revalidatePath("/comptabilite");
-      return { success: true };
-    }
+    if (checklist.isClosed) return withoutData(await resumeClose(societyId, fiscalYearId, context.userId));
     const blockingCheck = checklist.checks.find((check) => check.status === "BLOCKING");
     if (blockingCheck) return { success: false, error: blockingCheck.detail };
 
-    // Clôture de l'exercice ET verrouillage de ses écritures dans une seule
-    // transaction (A104) : une panne entre les deux ne laisse plus un exercice
-    // clôturé aux écritures modifiables. La mise à jour conditionnelle
-    // (isClosed: false) écarte une seconde clôture simultanée.
-    // Verrou de l'exercice (dernier lot, 17/12/2026) : le même `FOR UPDATE` que
-    // `updateAccountReview` ; les points bloquants sont recalculés sous ce verrou,
-    // une révision modifiée depuis le premier contrôle ne passe donc plus.
     const outcome = await prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<Array<{ isClosed: boolean; year: number }>>`
         SELECT "isClosed", "year" FROM "FiscalYear"
@@ -173,7 +160,7 @@ export async function closeFiscalYear(societyId: string, fiscalYearId: string): 
         FOR UPDATE`;
       const lockedYear = locked?.[0];
       if (!lockedYear) return { error: "Exercice introuvable" } as const;
-      if (lockedYear.isClosed) return { error: "Cet exercice est déjà clôturé" } as const;
+      if (lockedYear.isClosed) return { alreadyClosed: true } as const;
 
       const fresh = await buildFiscalYearCloseChecklist(societyId, fiscalYearId, tx);
       if (!fresh) return { error: "Exercice introuvable" } as const;
@@ -184,14 +171,12 @@ export async function closeFiscalYear(societyId: string, fiscalYearId: string): 
         where: { id: fiscalYearId, societyId, isClosed: false },
         data: { isClosed: true, closedAt: new Date(), closedById: context.userId },
       });
-      if (marked.count === 0) return { error: "Cet exercice est déjà clôturé" } as const;
-      await tx.journalEntry.updateMany({
-        where: { societyId, fiscalYearId },
-        data: { status: "CLOTUREE" },
-      });
-      return { closed: true } as const;
-    }, { timeout: 30_000 });
+      if (marked.count === 0) return { alreadyClosed: true } as const;
+      const finalization = await finalizeClosedFiscalYear(tx, societyId, fiscalYearId);
+      return { closed: true, finalization } as const;
+    }, CLOSE_TRANSACTION_OPTIONS);
     if ("error" in outcome) return { success: false, error: outcome.error };
+    if ("alreadyClosed" in outcome) return withoutData(await resumeClose(societyId, fiscalYearId, context.userId));
 
     await createAuditLog({
       societyId,
@@ -199,10 +184,8 @@ export async function closeFiscalYear(societyId: string, fiscalYearId: string): 
       action: "UPDATE",
       entity: "FiscalYear",
       entityId: fiscalYearId,
-      details: { action: "close", year: checklist.year },
+      details: { action: "close", year: checklist.year, ...outcome.finalization },
     });
-
-    await assignFecNumbersAfterClose(societyId, fiscalYearId);
 
     revalidatePath("/comptabilite");
     return { success: true };
@@ -210,8 +193,79 @@ export async function closeFiscalYear(societyId: string, fiscalYearId: string): 
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[closeFiscalYear]", error);
-    return { success: false, error: "Erreur lors de la clôture" };
+    return {
+      success: false,
+      error: "La clôture a échoué et a été annulée : l'exercice reste ouvert et rien n'a été modifié. Réessayez.",
+    };
   }
+}
+
+function withoutData(result: { success: true } | { success: false; error: string }): ActionResult {
+  return result.success ? { success: true } : { success: false, error: result.error };
+}
+
+/** Délais de la transaction de clôture (verrou + contrôles + numérotation + figement). */
+const CLOSE_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 } as const;
+
+/**
+ * Reprise d'une clôture incomplète (A296) : exercice déjà clôturé dont des
+ * écritures ne sont pas verrouillées, pas numérotées ou pas figées. Idempotente
+ * (ne renumérote ni ne réécrit rien de déjà fait). Bouton « Reprendre la
+ * clôture » de la page Exercices et clôture.
+ */
+export async function resumeFiscalYearClose(
+  societyId: string,
+  fiscalYearId: string
+): Promise<ActionResult<FiscalYearFinalization>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const result = await resumeClose(societyId, fiscalYearId, context.userId);
+    if (!result.success) return result;
+    return { success: true, data: result.data };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[resumeFiscalYearClose]", error);
+    return {
+      success: false,
+      error: "La reprise de la clôture a échoué et a été annulée : rien n'a été modifié. Réessayez.",
+    };
+  }
+}
+
+async function resumeClose(
+  societyId: string,
+  fiscalYearId: string,
+  userId: string
+): Promise<{ success: true; data: FiscalYearFinalization } | { success: false; error: string }> {
+  type ResumeOutcome = { error: string } | { year: number; finalization: FiscalYearFinalization };
+  const outcome = await prisma.$transaction(async (tx): Promise<ResumeOutcome> => {
+    const locked = await tx.$queryRaw<Array<{ isClosed: boolean; year: number }>>`
+      SELECT "isClosed", "year" FROM "FiscalYear"
+      WHERE "id" = ${fiscalYearId} AND "societyId" = ${societyId}
+      FOR UPDATE`;
+    const lockedYear = locked?.[0];
+    if (!lockedYear) return { error: "Exercice introuvable" };
+    if (!lockedYear.isClosed) {
+      return { error: "Cet exercice n'est pas clôturé : utilisez « Clôturer »." };
+    }
+    const finalization = await finalizeClosedFiscalYear(tx, societyId, fiscalYearId);
+    return { year: lockedYear.year, finalization };
+  }, CLOSE_TRANSACTION_OPTIONS);
+  if ("error" in outcome) return { success: false, error: outcome.error };
+  if (!hasFinalizationWork(outcome.finalization)) {
+    return { success: false, error: "Cet exercice est déjà clôturé" };
+  }
+  await createAuditLog({
+    societyId,
+    userId,
+    action: "UPDATE",
+    entity: "FiscalYear",
+    entityId: fiscalYearId,
+    details: { action: "close-resume", year: outcome.year, ...outcome.finalization },
+  });
+  revalidatePath("/comptabilite");
+  return { success: true, data: outcome.finalization };
 }
 
 export async function getFiscalYearCloseChecklist(

@@ -1,0 +1,331 @@
+/**
+ * Validation, clôture et numérotation FEC — audit externe du 16/12/2026
+ * (A294, A295, A296). Chaque test reprend le scénario du rapport.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
+// Révisions : toute révision validée est à jour (le sujet n'est pas A161).
+vi.mock("@/lib/account-review-fingerprint", () => ({
+  emptyMovementFingerprint: () => ({}),
+  loadAccountMovementFingerprints: vi.fn().mockResolvedValue(new Map()),
+  reviewFreshness: () => "CURRENT",
+}));
+
+import { prismaMock } from "@/test/mocks/prisma";
+import { mockAuthSession } from "@/test/helpers";
+import { createJournalEntry, validateJournalEntries, validateJournalEntry } from "./accounting-journal-entries";
+import { closeFiscalYear } from "./accounting-fiscal-years";
+
+const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
+const FISCAL_YEAR_ID = "clh3x2z4k0001qh8g7z1y2v3u";
+
+/** Transactions sérialisées avec annulation de l'état en cas d'erreur. */
+function serializedTransactions(snapshot: () => () => void) {
+  let chain: Promise<unknown> = Promise.resolve();
+  prismaMock.$transaction.mockImplementation(((arg: unknown) => {
+    if (Array.isArray(arg)) return Promise.all(arg);
+    const fn = arg as (tx: typeof prismaMock) => Promise<unknown>;
+    const run = chain.then(async () => {
+      const restore = snapshot();
+      try {
+        return await fn(prismaMock);
+      } catch (error) {
+        restore();
+        throw error;
+      }
+    });
+    chain = run.catch(() => undefined);
+    return run;
+  }) as never);
+}
+
+describe("A294 / A295 — validation écriture par écriture, au centime", () => {
+  beforeEach(() => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.journalEntry.update.mockResolvedValue({} as never);
+    prismaMock.journalEntry.updateMany.mockResolvedValue({ count: 1 } as never);
+  });
+
+  function draft(id: string, lines: Array<{ debit: number; credit: number }>) {
+    return { id, status: "BROUILLON", piece: `P-${id}`, fiscalYear: { isClosed: false }, lines };
+  }
+
+  it("A294 : la validation unitaire refuse un brouillon importé déséquilibré (100 / 105)", async () => {
+    const entry = draft("e1", [{ debit: 100, credit: 0 }, { debit: 0, credit: 105 }]);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(entry as never);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue(entry.lines as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ status: "BROUILLON" }] as never);
+
+    const result = await validateJournalEntry(SOCIETY_ID, "e1");
+
+    expect(result.success).toBe(false);
+    expect(result.success ? "" : result.error).toMatch(/déséquilibrée/);
+    expect(prismaMock.journalEntry.update).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("A295 : la validation groupée refuse deux écritures inverses de 10,00 / 10,01 €", async () => {
+    const e1 = "clh3x2z4k0002qh8g7z1y2v3a";
+    const e2 = "clh3x2z4k0003qh8g7z1y2v3b";
+    prismaMock.journalEntry.findMany.mockResolvedValue([
+      draft(e1, [{ debit: 10, credit: 0 }, { debit: 0, credit: 10.01 }]),
+      draft(e2, [{ debit: 10.01, credit: 0 }, { debit: 0, credit: 10 }]),
+    ] as never);
+
+    const result = await validateJournalEntries(SOCIETY_ID, [e1, e2]);
+
+    expect(result.success).toBe(false);
+    expect(result.success ? "" : result.error).toMatch(new RegExp(`P-${e1}.*écart 0,01 €`));
+    expect(prismaMock.journalEntry.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("A295 : la saisie refuse 10,00 / 10,01 € avec un message explicite (pas une erreur générique)", async () => {
+    const result = await createJournalEntry(SOCIETY_ID, {
+      journalType: "OD",
+      entryDate: "2025-03-15",
+      label: "Test",
+      lines: [
+        { accountId: "a1", debit: 10, credit: 0 },
+        { accountId: "a2", debit: 0, credit: 10.01 },
+      ],
+    });
+    expect(result.success).toBe(false);
+    expect(result.success ? "" : result.error).toMatch(/n'est pas équilibrée.*écart 0,01 €/);
+  });
+});
+
+describe("A294 / A296 — clôture", () => {
+  type EntryState = {
+    id: string;
+    piece: string;
+    status: string;
+    isValidated: boolean;
+    fecEcritureNum: string | null;
+    lines: Array<{ id: string; debit: number; credit: number; accountId: string; fecFrozenRow: string | null }>;
+  };
+  let state: { isClosed: boolean; entries: EntryState[] };
+  let failNumbering: boolean;
+
+  function balancedEntries(): EntryState[] {
+    return [
+      {
+        id: "e1", piece: "P1", status: "VALIDEE", isValidated: true, fecEcritureNum: null,
+        lines: [
+          { id: "l1", debit: 100, credit: 0, accountId: "a", fecFrozenRow: null },
+          { id: "l2", debit: 0, credit: 100, accountId: "b", fecFrozenRow: null },
+        ],
+      },
+      {
+        id: "e2", piece: "P2", status: "VALIDEE", isValidated: true, fecEcritureNum: null,
+        lines: [
+          { id: "l3", debit: 50, credit: 0, accountId: "a", fecFrozenRow: null },
+          { id: "l4", debit: 0, credit: 50, accountId: "b", fecFrozenRow: null },
+        ],
+      },
+    ];
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    state = { isClosed: false, entries: balancedEntries() };
+    failNumbering = false;
+    serializedTransactions(() => {
+      const copy = JSON.parse(JSON.stringify(state)) as typeof state;
+      return () => { state = copy; };
+    });
+
+    prismaMock.society.findUnique.mockResolvedValue({ siret: "12345678900012" } as never);
+    prismaMock.fiscalYear.findFirst.mockImplementation((async () => ({
+      id: FISCAL_YEAR_ID, year: 2025, isClosed: state.isClosed,
+      startDate: new Date("2025-01-01T00:00:00.000Z"), endDate: new Date("2025-12-31T00:00:00.000Z"),
+    })) as never);
+    prismaMock.$queryRaw.mockImplementation((async () => [{ isClosed: state.isClosed, year: 2025 }]) as never);
+    prismaMock.journalEntry.count.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
+      if (where.status === "BROUILLON") return state.entries.filter((e) => e.status === "BROUILLON").length;
+      return 0;
+    }) as never);
+    prismaMock.journalEntryLine.count.mockResolvedValue(0);
+    prismaMock.fixedAssetDepreciationLine.count.mockResolvedValue(0);
+    prismaMock.accountReview.findMany.mockResolvedValue([
+      { accountId: "a", reviewedFingerprint: {} },
+      { accountId: "b", reviewedFingerprint: {} },
+    ] as never);
+    prismaMock.accountReview.count.mockResolvedValue(0);
+
+    prismaMock.journalEntryLine.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
+      if (where.OR) return []; // lettrage : aucun groupe
+      return state.entries.flatMap((e) => e.lines.map((l) => ({ ...l, journalEntryId: e.id })));
+    }) as never);
+    prismaMock.journalEntry.findMany.mockImplementation((async (args: { where: Record<string, unknown>; include?: unknown }) => {
+      const where = args.where;
+      if (where.lines) return []; // écritures sans lignes
+      const idFilter = (where.id as { in?: string[] } | undefined)?.in;
+      let rows = state.entries;
+      if (idFilter) rows = rows.filter((e) => idFilter.includes(e.id));
+      if (where.isValidated === true) rows = rows.filter((e) => e.isValidated);
+      return rows.map((e) => ({
+        ...e,
+        societyId: SOCIETY_ID,
+        journalType: "OD",
+        entryDate: new Date("2025-06-01T00:00:00.000Z"),
+        label: `Écriture ${e.piece}`,
+        reference: null,
+        validatedAt: new Date("2025-06-02T00:00:00.000Z"),
+        createdAt: new Date("2025-06-01T00:00:00.000Z"),
+        bankTransaction: null,
+        lines: e.lines.map((l) => ({
+          ...l,
+          label: null,
+          letteringCode: null,
+          lettrage: null,
+          letteredAt: null,
+          auxiliaryProprietaireId: null,
+          auxiliaryProprietaire: null,
+          account: { code: l.accountId === "a" ? "512000" : "706100", label: l.accountId === "a" ? "Banque" : "Loyers" },
+        })),
+      }));
+    }) as never);
+
+    prismaMock.fiscalYear.updateMany.mockImplementation((async ({ where }: { where: { isClosed?: boolean } }) => {
+      if (where.isClosed === false && state.isClosed) return { count: 0 };
+      state.isClosed = true;
+      return { count: 1 };
+    }) as never);
+    prismaMock.journalEntry.updateMany.mockImplementation((async ({ where }: { where: { status?: { not: string } } }) => {
+      let count = 0;
+      for (const e of state.entries) {
+        if (where.status?.not && e.status === where.status.not) continue;
+        e.status = "CLOTUREE";
+        count++;
+      }
+      return { count };
+    }) as never);
+    // Ancien chemin de numérotation (une requête par écriture).
+    prismaMock.journalEntry.update.mockImplementation((async () => {
+      if (failNumbering) throw new Error("connexion perdue");
+      return {};
+    }) as never);
+    // Numérotation et figement en masse (UPDATE … FROM unnest(…)).
+    prismaMock.$executeRaw.mockImplementation((async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join("?");
+      const [ids, payload] = values as [string[], string[]];
+      if (sql.includes('"fecEcritureNum"')) {
+        if (failNumbering) throw new Error("connexion perdue");
+        ids.forEach((id, i) => {
+          const e = state.entries.find((x) => x.id === id);
+          if (e && !e.fecEcritureNum) e.fecEcritureNum = payload[i];
+        });
+        return ids.length;
+      }
+      if (sql.includes('"fecFrozenRow"')) {
+        ids.forEach((id, i) => {
+          for (const e of state.entries) for (const l of e.lines) if (l.id === id && !l.fecFrozenRow) l.fecFrozenRow = payload[i];
+        });
+        return ids.length;
+      }
+      return 0;
+    }) as never);
+  });
+
+  it("A294 : deux écritures déséquilibrées qui se compensent bloquent la clôture, avec la liste des écritures", async () => {
+    state.entries[0].lines[1].credit = 105; // 100 / 105
+    state.entries[1].lines[0].debit = 55; //   55 / 50 → total 155 / 155
+    const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(result.success).toBe(false);
+    const error = result.success ? "" : result.error;
+    expect(error).toMatch(/2 écriture\(s\)/);
+    expect(error).toMatch(/P1/);
+    expect(error).toMatch(/P2/);
+    expect(state.isClosed).toBe(false);
+  });
+
+  it("A296 : une panne de la numérotation ne laisse pas l'exercice clôturé ; le nouvel essai numérote", async () => {
+    failNumbering = true;
+    const first = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(first.success).toBe(false);
+    expect(state.isClosed).toBe(false);
+    expect(state.entries.every((e) => e.fecEcritureNum === null)).toBe(true);
+
+    failNumbering = false;
+    const retry = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(retry).toEqual({ success: true });
+    expect(state.isClosed).toBe(true);
+    expect(state.entries.map((e) => e.fecEcritureNum)).toEqual(["00000001", "00000002"]);
+    // Libellés figés dans la même transaction (A297).
+    expect(state.entries.every((e) => e.lines.every((l) => l.fecFrozenRow?.split("\t")[2] === e.fecEcritureNum))).toBe(true);
+  });
+
+  it("A296 : un exercice clos par l'ancien code sans numérotation est repris (pas « déjà clôturé »)", async () => {
+    state.isClosed = true;
+    for (const e of state.entries) e.status = "CLOTUREE";
+    const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(result).toEqual({ success: true });
+    expect(state.entries.map((e) => e.fecEcritureNum)).toEqual(["00000001", "00000002"]);
+  });
+
+  it("A296 : la reprise ne renumérote jamais une écriture déjà numérotée", async () => {
+    state.isClosed = true;
+    for (const e of state.entries) e.status = "CLOTUREE";
+    state.entries[0].fecEcritureNum = "00000001";
+    const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(result).toEqual({ success: true });
+    expect(state.entries.map((e) => e.fecEcritureNum)).toEqual(["00000001", "00000002"]);
+  });
+
+  it("exercice clos, numéroté et figé : « déjà clôturé »", async () => {
+    const ok = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(ok).toEqual({ success: true });
+    const again = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(again).toEqual({ success: false, error: "Cet exercice est déjà clôturé" });
+  });
+});
+
+describe("A294 — modification d'un brouillon validé entre-temps", () => {
+  it("la modification relit le statut sous le verrou et refuse un brouillon devenu validé", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const { updateJournalEntry } = await import("./accounting-journal-entries");
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "e1", status: "BROUILLON" } as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID, isClosed: false } as never);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([{ id: "a1" }, { id: "a2" }] as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ status: "VALIDEE" }] as never);
+
+    const result = await updateJournalEntry(SOCIETY_ID, "e1", {
+      journalType: "OD",
+      entryDate: "2025-03-15",
+      label: "Test",
+      fiscalYearId: FISCAL_YEAR_ID,
+      lines: [
+        { accountId: "a1", debit: 10, credit: 0 },
+        { accountId: "a2", debit: 0, credit: 10 },
+      ],
+    });
+
+    expect(result).toEqual({ success: false, error: "Seules les écritures en brouillon peuvent être modifiées" });
+    expect(prismaMock.journalEntryLine.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("A296 — clôture à reprendre visible dans la liste des exercices", () => {
+  it("un exercice clos sans numérotation est signalé ; un exercice ouvert ne l'est pas", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const { getFiscalYears } = await import("./accounting-fiscal-years");
+    prismaMock.fiscalYear.findMany.mockResolvedValue([
+      { id: "fy2026", year: 2026, isClosed: false, startDate: new Date("2026-01-01"), endDate: new Date("2026-12-31"), closedBy: null, closedAt: null },
+      { id: "fy2025", year: 2025, isClosed: true, startDate: new Date("2025-01-01"), endDate: new Date("2025-12-31"), closedBy: null, closedAt: new Date() },
+    ] as never);
+    prismaMock.journalEntry.count.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+      ("fecEcritureNum" in where ? 3 : 0)) as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ count: BigInt(0) }] as never);
+
+    const result = await getFiscalYears(SOCIETY_ID);
+
+    expect(result.success).toBe(true);
+    const [open, closed] = result.data ?? [];
+    expect(open.closeFinalization).toBeNull();
+    expect(closed.closeFinalization).toEqual({ unlockedEntries: 0, unnumberedEntries: 3, unfrozenLines: 0, pending: true });
+  });
+});
