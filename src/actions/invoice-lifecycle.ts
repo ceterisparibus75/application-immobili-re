@@ -1072,6 +1072,26 @@ export async function deleteDraftInvoice(
  * Met à jour les dates et les lignes d'un brouillon de facture.
  * Seul le statut BROUILLON est autorisé.
  */
+/** Le brouillon a changé de statut entre la lecture et l'écriture (validation concurrente). */
+class DraftNoLongerEditableError extends Error {
+  constructor() {
+    super("Ce brouillon vient d'être validé ou modifié par ailleurs : vos modifications n'ont pas été enregistrées. Rechargez la page.");
+  }
+}
+
+/**
+ * Réserve le brouillon dans la transaction : la mise à jour conditionnée au statut
+ * pose le verrou de ligne et échoue si la facture a été validée entre-temps
+ * (même faille que A276, ici pour la modification d'un brouillon).
+ */
+async function reserveDraftForUpdate(tx: Prisma.TransactionClient, societyId: string, invoiceId: string) {
+  const reserved = await tx.invoice.updateMany({
+    where: { id: invoiceId, societyId, status: "BROUILLON" },
+    data: { updatedAt: new Date() },
+  });
+  if (reserved.count !== 1) throw new DraftNoLongerEditableError();
+}
+
 export async function updateDraftInvoice(
   societyId: string,
   invoiceId: string,
@@ -1103,6 +1123,7 @@ export async function updateDraftInvoice(
     }
 
     await prisma.$transaction(async (tx) => {
+      await reserveDraftForUpdate(tx, societyId, invoiceId);
       await tx.invoiceLine.deleteMany({ where: { invoiceId } });
       await tx.invoice.update({
         where: { id: invoiceId },
@@ -1133,6 +1154,7 @@ export async function updateDraftInvoice(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof DraftNoLongerEditableError) return { success: false, error: error.message };
     console.error("[updateDraftInvoice]", error);
     return { success: false, error: "Erreur lors de la modification" };
   }
@@ -1157,8 +1179,8 @@ export async function updateDraftDates(
     if (invoice.status !== "BROUILLON") return { success: false, error: "Seuls les brouillons peuvent être modifiés" };
     if (!input.issueDate || !input.dueDate) return { success: false, error: "Les dates d'émission et d'échéance sont requises" };
 
-    await prisma.invoice.update({
-      where: { id: invoiceId },
+    const updated = await prisma.invoice.updateMany({
+      where: { id: invoiceId, societyId, status: "BROUILLON" },
       data: {
         issueDate: new Date(input.issueDate),
         dueDate: new Date(input.dueDate),
@@ -1166,6 +1188,7 @@ export async function updateDraftDates(
         periodEnd: input.periodEnd ? new Date(input.periodEnd) : null,
       },
     });
+    if (updated.count !== 1) throw new DraftNoLongerEditableError();
 
     await createAuditLog({ societyId, userId: context.userId, action: "UPDATE", entity: "Invoice", entityId: invoiceId, details: { reason: "Modification dates brouillon" } });
 
@@ -1176,6 +1199,7 @@ export async function updateDraftDates(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof DraftNoLongerEditableError) return { success: false, error: error.message };
     console.error("[updateDraftDates]", error);
     return { success: false, error: "Erreur lors de la modification des dates" };
   }
@@ -1200,40 +1224,20 @@ export async function updateDraftLines(
     if (invoice.status !== "BROUILLON") return { success: false, error: "Seuls les brouillons peuvent être modifiés" };
     if (!lines.length) return { success: false, error: "Au moins une ligne est requise" };
 
-    const round2 = (n: number) => Math.round(n * 100) / 100;
-    const totals = lines.reduce(
-      (acc, l) => {
-        const ht = l.quantity * l.unitPrice;
-        const vat = ht * (l.vatRate / 100);
-        return { ht: acc.ht + ht, vat: acc.vat + vat, ttc: acc.ttc + ht + vat };
-      },
-      { ht: 0, vat: 0, ttc: 0 }
-    );
+    // Arrondi au centime par ligne, totaux = somme des lignes (règle unique A287).
+    const computed = computeLines(lines);
+    const totals = invoiceTotalsFromLines(computed);
     if (invoice.invoiceType === "AVOIR") {
-      const signError = creditNoteSignError(round2(totals.ttc));
+      const signError = creditNoteSignError(totals.totalTTC);
       if (signError) return { success: false, error: signError };
     }
 
     await prisma.$transaction(async (tx) => {
+      await reserveDraftForUpdate(tx, societyId, invoiceId);
       await tx.invoiceLine.deleteMany({ where: { invoiceId } });
       await tx.invoice.update({
         where: { id: invoiceId },
-        data: {
-          totalHT: round2(totals.ht),
-          totalVAT: round2(totals.vat),
-          totalTTC: round2(totals.ttc),
-          lines: {
-            create: lines.map((l) => ({
-              label: l.label,
-              quantity: l.quantity,
-              unitPrice: l.unitPrice,
-              vatRate: l.vatRate,
-              totalHT: round2(l.quantity * l.unitPrice),
-              totalVAT: round2(l.quantity * l.unitPrice * (l.vatRate / 100)),
-              totalTTC: round2(l.quantity * l.unitPrice * (1 + l.vatRate / 100)),
-            })),
-          },
-        },
+        data: { ...totals, lines: { create: computed } },
       });
     });
 
@@ -1246,6 +1250,7 @@ export async function updateDraftLines(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof DraftNoLongerEditableError) return { success: false, error: error.message };
     console.error("[updateDraftLines]", error);
     return { success: false, error: "Erreur lors de la modification des lignes" };
   }
