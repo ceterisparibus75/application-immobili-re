@@ -13,10 +13,11 @@ import { CANDIDATE_STATUS_LABELS, CANDIDATE_STATUS_TONES } from "@/lib/labels/ca
 import { STATUS_TONE_PANEL_CLASSES, STATUS_TONE_TEXT_CLASSES } from "@/lib/labels/status-tone";
 import { CandidaturesEmptyState } from "./_components/candidatures-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { activeCandidateWhere, averageCandidateScore } from "@/lib/candidate-status";
 
 export const metadata: Metadata = { title: "Candidatures" };
 
-// Visual pipeline columns (excludes terminal states from board)
+// Colonnes du tableau : les dossiers clos (refusés, désistés) n'y figurent pas.
 const PIPELINE_STAGES: CandidateStatus[] = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED", "ACCEPTED"];
 
 export default async function CandidaturesPage() {
@@ -28,7 +29,8 @@ export default async function CandidaturesPage() {
   if (!societyId) redirect("/");
 
   const candidates = await prisma.candidate.findMany({
-    where: { societyId, status: { notIn: ["REJECTED", "WITHDRAWN"] } },
+    // A567 : même définition « active » que le parcours Mise en location.
+    where: activeCandidateWhere(societyId),
     orderBy: [{ score: "desc" }, { createdAt: "desc" }],
   });
 
@@ -42,11 +44,10 @@ export default async function CandidaturesPage() {
     if (list) list.push(c);
   }
 
-  // Stats
+  // Indicateurs. A568 : moyenne des seuls dossiers notés (une note absente
+  // n'est pas un zéro ; une moyenne de 0 s'affiche).
   const totalActive = candidates.length;
-  const avgScore = totalActive > 0
-    ? Math.round(candidates.reduce((s, c) => s + (c.score ?? 0), 0) / totalActive)
-    : 0;
+  const { average: avgScore, scoredCount } = averageCandidateScore(candidates);
 
   return (
     <div className="space-y-6">
@@ -58,7 +59,9 @@ export default async function CandidaturesPage() {
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
             {totalActive} candidature{totalActive > 1 ? "s" : ""} active{totalActive > 1 ? "s" : ""}
-            {avgScore > 0 && ` · Score moyen : ${avgScore}/100`}
+            {totalActive > 0 && (avgScore !== null
+              ? ` · Score moyen : ${avgScore}/100 (${scoredCount} dossier${scoredCount > 1 ? "s" : ""} noté${scoredCount > 1 ? "s" : ""} sur ${totalActive})`
+              : " · Aucun dossier noté")}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

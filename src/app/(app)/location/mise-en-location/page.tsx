@@ -16,6 +16,7 @@ import {
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
+import { activeCandidateWhere } from "@/lib/candidate-status";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -76,9 +77,8 @@ export default async function MiseEnLocationPage() {
 
   const [vacantLots, activeCandidates, validatedCandidates, activeLeases] = await Promise.all([
     prisma.lot.count({ where: { status: "VACANT", building: { societyId } } }),
-    prisma.candidate.count({
-      where: { societyId, status: { notIn: ["REJECTED", "WITHDRAWN", "ACCEPTED"] } },
-    }),
+    // A567 : même définition « active » que le tableau Candidatures.
+    prisma.candidate.count({ where: activeCandidateWhere(societyId) }),
     prisma.candidate.count({ where: { societyId, status: "DOSSIER_VALIDATED" } }),
     prisma.lease.count({ where: { societyId, status: "EN_COURS" } }),
   ]);

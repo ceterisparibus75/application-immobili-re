@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
@@ -26,7 +26,11 @@ vi.mock("@/lib/permissions", async (importOriginal) => ({
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => React.createElement("a", { href }, children),
 }));
-vi.mock("@/actions/candidate", () => ({ convertCandidateToTenant: vi.fn() }));
+const { convertCandidateToTenant, reopenCandidate } = vi.hoisted(() => ({
+  convertCandidateToTenant: vi.fn(),
+  reopenCandidate: vi.fn(),
+}));
+vi.mock("@/actions/candidate", () => ({ convertCandidateToTenant, reopenCandidate }));
 vi.mock("./candidate-contact-dialog", () => ({ CandidateContactDialog: () => null }));
 vi.mock("@/actions/tenant-restore", () => ({ restoreTenant: vi.fn() }));
 
@@ -131,5 +135,51 @@ describe("fiche candidature convertie", () => {
     expect(status).not.toHaveTextContent(/archivé/);
     expect(screen.queryByRole("button", { name: /Restaurer le locataire|Ouvrir le locataire créé|Créer le locataire/ })).toBeNull();
     expect(screen.getByRole("link", { name: /Préparer un bail/ })).toHaveAttribute("href", `/baux/nouveau/complet?lotId=${LOT_ID}`);
+  });
+});
+
+describe("fiche d'une candidature close (A566)", () => {
+  const closed = { ...candidate, convertedAt: null, convertedTenantId: null };
+
+  beforeEach(() => {
+    getFullSession.mockResolvedValue({ user: { id: "user-1" } });
+    requireSocietyAccess.mockResolvedValue({ userId: "user-1", societyId: "soc-1", role: "GESTIONNAIRE" });
+    prismaMock.lot.findFirst.mockResolvedValue(null as never);
+    convertCandidateToTenant.mockReset();
+    reopenCandidate.mockReset();
+  });
+
+  it.each([
+    ["REJECTED", "Cette candidature a été refusée"],
+    ["WITHDRAWN", "Le candidat s'est désisté"],
+  ])("dossier %s : pas de bouton « Créer le locataire », explication et « Rouvrir le dossier »", async (status, libelle) => {
+    prismaMock.candidate.findFirst.mockResolvedValue({ ...closed, status } as never);
+    reopenCandidate.mockResolvedValue({ success: true, data: { status: "DOSSIER_VALIDATED" } });
+    await renderPage();
+
+    expect(screen.queryByRole("button", { name: /Créer le locataire/ })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(libelle);
+    expect(screen.getByRole("status")).toHaveTextContent(/Rouvrez le dossier avant de créer le locataire/);
+
+    fireEvent.click(screen.getByRole("button", { name: /Rouvrir le dossier/ }));
+    await waitFor(() => expect(reopenCandidate).toHaveBeenCalledWith("society-1", "cand-1"));
+    expect(convertCandidateToTenant).not.toHaveBeenCalled();
+  });
+
+  it("dossier clos, rôle LECTURE : explication sans bouton de réouverture", async () => {
+    requireSocietyAccess.mockResolvedValue({ userId: "user-1", societyId: "soc-1", role: "LECTURE" });
+    prismaMock.candidate.findFirst.mockResolvedValue({ ...closed, status: "REJECTED" } as never);
+    await renderPage();
+
+    expect(screen.queryByRole("button", { name: /Créer le locataire|Rouvrir le dossier/ })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(/Seul un gestionnaire/);
+  });
+
+  it("dossier actif : le bouton « Créer le locataire » reste proposé", async () => {
+    prismaMock.candidate.findFirst.mockResolvedValue({ ...closed, status: "DOSSIER_VALIDATED" } as never);
+    await renderPage();
+
+    expect(screen.getByRole("button", { name: /Créer le locataire/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Rouvrir le dossier/ })).toBeNull();
   });
 });

@@ -35,7 +35,7 @@ export default function CandidaturesPage() {
           ))}
         </div>
         <p className="mt-4">
-          Les candidatures rejetées ou retirées sortent du suivi actif mais restent consultables dans l'historique.
+          Les candidatures refusées ou désistées sont closes : elles sortent du suivi actif mais restent consultables par leur fiche. Toutes les autres, étape « Accepté » comprise, sont des <strong>candidatures actives</strong> : le tableau Candidatures et le parcours Mise en location en affichent le même nombre.
         </p>
       </HelpSection>
 
@@ -62,7 +62,7 @@ export default function CandidaturesPage() {
 
       <HelpSection id="scoring" title="Notation des dossiers">
         <p>
-          Le score permet de comparer objectivement les candidatures. Le tableau de bord affiche le <strong>score moyen</strong> de toutes les candidatures actives et les trie par score décroissant (puis par date de création).
+          Le score permet de comparer objectivement les candidatures. Le tableau de bord affiche le <strong>score moyen</strong> des candidatures actives notées, avec le nombre de dossiers notés (par exemple « Score moyen : 90/100 (1 dossier noté sur 2) »), et les trie par score décroissant (puis par date de création). Un dossier non noté n&apos;entre pas dans la moyenne : il ne compte pas comme un zéro. Une moyenne de 0/100 s&apos;affiche telle quelle ; sans aucun dossier noté, la page indique « Aucun dossier noté ».
         </p>
         <InfoBox type="tip">
           Définissez vos critères de notation en amont : revenus &ge; 3&times; le loyer, type de contrat (CDI/CDD), présence d'un garant, ancienneté professionnelle. Cela vous aide à prendre des décisions objectives et non-discriminatoires.
@@ -73,11 +73,15 @@ export default function CandidaturesPage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment rejeter une candidature ?</p>
-            <p>Depuis la fiche du candidat, changez le statut en &laquo; Rejeté &raquo;. La candidature sort du suivi actif mais reste dans l'historique. Vous pouvez ajouter un motif de rejet pour traçabilité.</p>
+            <p>Depuis la fiche du candidat, changez le statut en &laquo; Refusé &raquo;. La candidature sort du suivi actif mais reste dans l'historique. Vous pouvez ajouter un motif de rejet pour traçabilité. Pour revenir sur ce choix, utilisez <strong>Rouvrir le dossier</strong>.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment créer le locataire depuis une candidature ?</p>
             <p>Sur la fiche du candidat, cliquez sur <strong>Créer le locataire</strong> : le locataire et sa fiche contact sont créés avec les coordonnées du candidat, puis vous préparez le bail depuis le module Baux. Une candidature ne se convertit qu&apos;une fois : un second clic ouvre le locataire déjà créé. Le locataire est créé avec les coordonnées enregistrées au moment de la conversion, corrections comprises. Si un locataire de la société a déjà le même courriel (majuscules et minuscules confondues), la conversion est refusée, y compris quand deux candidatures de la même personne sont converties en même temps. Si le locataire créé a été archivé depuis, la fiche du candidat l&apos;indique et aucun nouveau locataire n&apos;est créé : le bouton <strong>Restaurer le locataire</strong> le remet en service après confirmation (sauf s&apos;il a été anonymisé au titre du RGPD) ; son accès au portail reste fermé jusqu&apos;à une nouvelle invitation.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Peut-on créer le locataire depuis une candidature refusée ou désistée ?</p>
+            <p>Non : un dossier clos ne se convertit pas, même ouvert par un lien direct ou un ancien onglet. Sa fiche l&apos;explique et propose <strong>Rouvrir le dossier</strong> (gestionnaire de la société) : la candidature revient à l&apos;étape qu&apos;elle avait avant d&apos;être close (« Nouveau » si l&apos;historique ne l&apos;indique pas), la réouverture est inscrite à son historique, puis <strong>Créer le locataire</strong> redevient disponible. Si le dossier est refusé au moment même où quelqu&apos;un crée le locataire, une seule des deux opérations aboutit : l&apos;autre est refusée et demande de recharger la fiche.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment préparer le bail d&apos;un candidat ?</p>
@@ -89,7 +93,7 @@ export default function CandidaturesPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir le score moyen de mes candidatures ?</p>
-            <p>Le tableau de bord en haut de la page Candidatures affiche deux indicateurs : le nombre total de candidatures actives et le score moyen. Cela vous donne une vue d'ensemble de la qualité de votre vivier.</p>
+            <p>Le tableau de bord en haut de la page Candidatures affiche le nombre de candidatures actives et le score moyen des dossiers notés, avec leur nombre. Les dossiers non notés n&apos;entrent pas dans la moyenne. Cela vous donne une vue d&apos;ensemble de la qualité de votre vivier.</p>
           </div>
         </div>
       </HelpSection>
