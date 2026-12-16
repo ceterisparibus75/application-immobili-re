@@ -136,6 +136,86 @@ describe("A108 — pagination par curseur et relecture idempotente", () => {
   });
 });
 
+describe("A108 (contre-audit) — plus de 10 000 flux : progression mémorisée par société", () => {
+  const TOTAL = 10_001;
+  /** Plateforme simulée : flux 1 à 10 001, pages de `limit` après `startingAfterId`. */
+  function platform() {
+    searchFlows.mockImplementation(async (query: { startingAfterId?: string; limit: number }) => {
+      const start = query.startingAfterId ? Number(query.startingAfterId) : 0;
+      const ids = Array.from({ length: Math.max(0, Math.min(query.limit, TOTAL - start)) }, (_, i) => start + i + 1);
+      const last = ids.at(-1);
+      return page(ids.map((id) => flow({ flowId: String(id), invoiceNumber: `F-${id}` })), last ? String(last) : null, (last ?? TOTAL) < TOTAL);
+    });
+  }
+  /** Registre AuditLog simulé : la dernière ligne écrite fait foi. */
+  function cursorRegistry() {
+    const rows: Array<{ societyId: string; entity: string; entityId: string; details: unknown }> = [];
+    prismaMock.auditLog.create.mockImplementation((async (args: { data: (typeof rows)[number] }) => {
+      rows.push(args.data);
+      return args.data;
+    }) as never);
+    prismaMock.auditLog.findFirst.mockImplementation((async (args: { where: { societyId: string; entity: string; entityId: string } }) => {
+      const match = rows.filter((r) => r.societyId === args.where.societyId && r.entity === args.where.entity && r.entityId === args.where.entityId);
+      return match.at(-1) ?? null;
+    }) as never);
+    return rows;
+  }
+
+  it("deux passages de 100 pages traitent les 10 001 flux : le second reprend au 10 001e, le troisième repart du début", async () => {
+    platform();
+    const rows = cursorRegistry();
+    const seen = new Set<string>();
+    prismaMock.supplierInvoice.create.mockImplementation((async (args: { data: { ppfInvoiceId: string } }) => {
+      seen.add(args.data.ppfInvoiceId);
+      return {};
+    }) as never);
+
+    const first = await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    expect(first.data?.created).toBe(10_000);
+    expect(searchFlows).toHaveBeenCalledTimes(100);
+    expect(rows.at(-1)).toMatchObject({ entity: "EInvoicingSyncCursor", entityId: SOCIETY_A, details: { cursor: "10000", siret: SIRET_A } });
+
+    searchFlows.mockClear();
+    const second = await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    expect(searchFlows).toHaveBeenCalledTimes(1);
+    expect(searchFlows.mock.calls[0][0].startingAfterId).toBe("10000");
+    expect(second.data?.created).toBe(1);
+    expect(seen.size).toBe(TOTAL);
+    expect(seen.has("10001")).toBe(true);
+    // Fin de liste atteinte : curseur effacé.
+    expect(rows.at(-1)).toMatchObject({ details: { cursor: null } });
+
+    searchFlows.mockClear();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    expect(searchFlows.mock.calls[0][0].startingAfterId).toBeUndefined();
+  });
+
+  it("curseur propre à chaque société : celui de A ne s'applique pas à B", async () => {
+    platform();
+    cursorRegistry();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    searchFlows.mockClear();
+    await syncReceivedInvoicesForSociety("soc-b", "98765432100019");
+    expect(searchFlows.mock.calls[0][0].startingAfterId).toBeUndefined();
+  });
+
+  it("SIRET modifié depuis la mémorisation : reprise du début", async () => {
+    platform();
+    cursorRegistry();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    searchFlows.mockClear();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, "12345678900029");
+    expect(searchFlows.mock.calls[0][0].startingAfterId).toBeUndefined();
+  });
+
+  it("liste courte lue en entier sans curseur mémorisé : aucune écriture dans le registre", async () => {
+    searchFlows.mockResolvedValue(page([flow()], "101"));
+    cursorRegistry();
+    await syncReceivedInvoicesForSociety(SOCIETY_A, SIRET_A);
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("A109 — facture reçue déjà payée", () => {
   it("est créée au statut payé et non « en attente de validation »", async () => {
     searchFlows.mockResolvedValue(page([flow({ status: "PAYEE", paidAt: "2026-12-05T09:00:00Z" })], "101"));
