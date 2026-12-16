@@ -161,7 +161,7 @@ export default function DemarragePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Recherche globale (Ctrl+K)</p>
-            <p>Tapez <strong>Ctrl+K</strong> (ou Cmd+K sur Mac) pour ouvrir la recherche globale. Trouvez instantanément un locataire, un immeuble, un bail ou un document par son nom. Les résultats commencent par la correspondance exacte (le lot « 201 » avant « 201A »), puis ceux qui commencent par votre saisie. Un document trouvé s'ouvre directement ; les éléments supprimés n'apparaissent pas, ni les factures, tickets et baux d'un locataire supprimé. Vos recherches récentes sont propres à votre compte et à la société active, et sont effacées à la déconnexion.</p>
+            <p>Tapez <strong>Ctrl+K</strong> (ou Cmd+K sur Mac) pour ouvrir la recherche globale. Trouvez instantanément un locataire, un immeuble, un bail ou un document par son nom. Les résultats commencent par la correspondance exacte (le lot « 201 » avant « 201A »), puis ceux qui commencent par votre saisie : un numéro de bail, de lot, de facture ou de ticket, une référence fournisseur, un nom de document, d'immeuble, de locataire ou de contact saisi en entier est toujours trouvé et placé en tête, même si de nombreux autres éléments contiennent ce texte. Un document trouvé s'ouvre directement ; les éléments supprimés n'apparaissent pas, ni les factures, tickets et baux d'un locataire supprimé. Vos recherches récentes sont propres à votre compte et à la société active, et sont effacées à la déconnexion.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Sélecteur de société</p>
