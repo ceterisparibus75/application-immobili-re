@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
+import { leasesFromLots, withLotIds } from "@/test/report-leases";
+
+/** Immeubles (lots avec baux imbriqués) → mocks `building.findMany` et `lease.findMany`. */
+function mockBuildings(buildings: Array<{ lots?: Array<Record<string, unknown>> }>) {
+  withLotIds(buildings as never);
+  prismaMock.building.findMany.mockResolvedValue(buildings as never);
+  prismaMock.lease.findMany.mockResolvedValue(leasesFromLots(buildings.flatMap((b) => (b.lots ?? []) as never)) as never);
+}
+
 const pdfCtx = vi.hoisted(() => ({
   save: vi.fn().mockResolvedValue(Buffer.from("pdf-buffer")),
   np: vi.fn(() => ({ id: "page-1" })),
@@ -60,7 +69,7 @@ describe("generateVacanceLocative", () => {
   });
 
   it("génère un PDF avec des KPI à zéro quand aucun immeuble n'est trouvé", async () => {
-    prismaMock.building.findMany.mockResolvedValue([] as never);
+    mockBuildings([]);
 
     const result = await generateVacanceLocative({
       societyId: "society-1",
@@ -83,7 +92,7 @@ describe("generateVacanceLocative", () => {
   });
 
   it("calcule la vacance globale, les surfaces et le détail par immeuble", async () => {
-    prismaMock.building.findMany.mockResolvedValue([
+    mockBuildings([
       {
         id: "building-1",
         name: "Immeuble A",
@@ -107,22 +116,10 @@ describe("generateVacanceLocative", () => {
     });
 
     expect(result.contentType).toBe("application/pdf");
-    expect(prismaMock.building.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      include: expect.objectContaining({
-        lots: expect.objectContaining({
-          include: expect.objectContaining({
-            leases: expect.objectContaining({
-              where: expect.objectContaining({
-                deletedAt: null,
-                status: { in: ["EN_COURS", "RENOUVELE"] },
-                startDate: { lte: expect.any(Date) },
-              }),
-              orderBy: { startDate: "desc" },
-            }),
-          }),
-        }),
-      }),
+    expect(prismaMock.lease.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ societyId: "society-1", deletedAt: null, startDate: { lte: expect.any(Date) } }),
     }));
+    expect(JSON.stringify(prismaMock.lease.findMany.mock.calls[0]![0])).toContain("CONTENTIEUX");
     expect(helperMocks.drawKpiRow).toHaveBeenCalledWith(
       { id: "page-1" },
       pdfCtx.bold,
@@ -154,7 +151,7 @@ describe("generateVacanceLocative", () => {
 
   it("gère les sauts de page (lignes 94, 114-116, 143)", async () => {
     helperMocks.contentStartY.mockReturnValue(150);
-    prismaMock.building.findMany.mockResolvedValue([
+    mockBuildings([
       {
         id: "building-1",
         name: "Immeuble A",
@@ -183,7 +180,7 @@ describe("generateVacanceLocative", () => {
   });
 
   it("filtre par buildingId (ligne 18), gère l'area nulle (lignes 47-48, 124) et un immeuble sans lots (ligne 60)", async () => {
-    prismaMock.building.findMany.mockResolvedValue([
+    mockBuildings([
       {
         id: "building-1",
         name: "Immeuble A",
@@ -213,7 +210,7 @@ describe("generateVacanceLocative", () => {
   });
 
   it("affiche GREEN pour surface vacante nulle (ligne 79 — vacSurface = 0)", async () => {
-    prismaMock.building.findMany.mockResolvedValue([
+    mockBuildings([
       {
         id: "building-1",
         name: "Immeuble A",

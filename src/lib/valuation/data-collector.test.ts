@@ -193,4 +193,28 @@ describe("collectLeaseData — loyer en vigueur (A56)", () => {
     expect(data.lease.currentRentHT).toBe(1_000);
     expect(data.lease.currentAnnualRentHT).toBe(12_000);
   });
+
+  it("A199 — charge les avenants de loyer : avenant à 1 200 € au 01/01/2027 non appliqué avant son effet", async () => {
+    prismaMock.lease.findFirstOrThrow.mockResolvedValue({
+      leaseType: "COMMERCIAL", startDate: new Date(2020, 0, 1), endDate: null, durationMonths: 108,
+      currentRentHT: 1_200, baseRentHT: 900, paymentFrequency: "MENSUEL", vatApplicable: true, vatRate: 20,
+      indexType: "ILC", baseIndexValue: null, rentFreeMonths: null, entryFee: null,
+      rentRevisions: [],
+      amendments: [{ effectiveDate: new Date(2099, 0, 1), previousRentHT: 1_000, newRentHT: 1_200 }],
+      lot: {
+        lotType: "COMMERCIAL", area: 100, floor: null, description: null, marketRentValue: null,
+        building: {
+          name: "Atlas", addressLine1: "1 rue", addressLine2: null, city: "Lyon", postalCode: "69001",
+          buildingType: "IMMEUBLE", yearBuilt: null, totalArea: null, latitude: null, longitude: null,
+        },
+      },
+      tenant: { entityType: "PERSONNE_MORALE", firstName: null, lastName: null, companyName: "ACME" },
+    } as never);
+
+    const data = await collectLeaseData("s1", "l1");
+
+    const args = prismaMock.lease.findFirstOrThrow.mock.calls[0]![0] as { include: Record<string, unknown> };
+    expect(args.include.amendments).toBeDefined();
+    expect(data.lease.currentRentHT).toBe(1_000);
+  });
 });

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { computeRevisionProposal, fixedRateFactor, isLeaseRevisable } from "./rent-revision-proposal";
 import {
+  simulationStartFromProposal,
   averageAnnualIndexVariation,
   clampSimulationYears,
   computeSmoothingPath,
@@ -15,7 +17,8 @@ function input(overrides: Partial<RentSimulationInput> = {}): RentSimulationInpu
     indexType: "ILC",
     startRentHT: 1000,
     lastFixationRentHT: 1000,
-    firstRevisionDate: d(2027, 1, 1),
+    schedule: { startDate: d(2026, 1, 1), revisionDateBasis: "DATE_SIGNATURE", frequencyMonths: 12 },
+    firstScheduleIndex: 0,
     frequencyMonths: 12,
     baseQuarter: 2,
     tenantIsSme: false,
@@ -92,7 +95,7 @@ describe("simulateRentIndexation", () => {
       input({
         tenantIsSme: true,
         annualVariationPct: 6,
-        firstRevisionDate: d(2023, 1, 1),
+        schedule: { startDate: d(2022, 1, 1), revisionDateBasis: "DATE_SIGNATURE", frequencyMonths: 12 },
         now: d(2022, 12, 1),
         years: 1,
       }),
@@ -107,7 +110,9 @@ describe("simulateRentIndexation", () => {
   });
 
   it("échéances passées : la projection démarre à la prochaine échéance future", () => {
-    const r = simulateRentIndexation(input({ firstRevisionDate: d(2025, 1, 1), years: 1 }));
+    const r = simulateRentIndexation(
+      input({ schedule: { startDate: d(2024, 1, 1), revisionDateBasis: "DATE_SIGNATURE", frequencyMonths: 12 }, years: 1 }),
+    );
     expect(r.steps[0].date).toEqual(d(2027, 1, 1));
   });
 
@@ -126,5 +131,84 @@ describe("computeSmoothingPath", () => {
   it("s'arrête à la valeur cible", () => {
     expect(computeSmoothingPath(1000, 1050)).toEqual([{ year: 1, rentHT: 1050 }]);
     expect(computeSmoothingPath(1000, 900)).toEqual([]);
+  });
+});
+
+// ── Audit Codex du 16/12/2026 (A193 à A196) ─────────────────────────────────
+
+describe("simulateur aligné sur le moteur de révision (A193 à A196)", () => {
+  const NOW = new Date(2026, 11, 16, 10, 0);
+  const fixedLease = (overrides: Record<string, unknown> = {}) => ({
+    id: "l1",
+    leaseType: "COMMERCIAL",
+    status: "EN_COURS",
+    indexationRegime: "CONTRACTUEL" as const,
+    indexType: "POURCENTAGE_FIXE" as const,
+    baseIndexValue: null,
+    baseIndexQuarter: null,
+    currentRentHT: 1000,
+    baseRentHT: 1000,
+    startDate: d(2025, 1, 1),
+    revisionFrequency: 24,
+    revisionDateBasis: "DATE_SIGNATURE",
+    fixedAnnualIndexationRate: 3,
+    ...overrides,
+  });
+
+  it("A194 — taux fixe, fréquence 24 mois : simulateur = moteur de révision (1 030 €, taux appliqué par échéance)", () => {
+    const lease = fixedLease();
+    // Échéance du 01/01/2027 dans la fenêtre de préparation au 16/12/2026.
+    const proposal = computeRevisionProposal(lease, { now: NOW, indices: [], revisions: [] });
+    expect(proposal.newRentHT).toBe(1030); // résultat du moteur inchangé
+    const start = simulationStartFromProposal(lease, proposal);
+    const r = simulateRentIndexation(
+      input({
+        regime: proposal.regime,
+        indexType: "POURCENTAGE_FIXE",
+        annualVariationPct: 3,
+        frequencyMonths: proposal.frequencyMonths,
+        ...start,
+        now: NOW,
+        years: 1,
+      }),
+    );
+    expect(r.steps[0]).toMatchObject({ date: d(2027, 1, 1), rentAfter: proposal.newRentHT });
+  });
+
+  it("A194 — règle isolée : par échéance (défaut) ou taux annuel capitalisé", () => {
+    expect(fixedRateFactor({ ratePct: 3, revisionCount: 1, frequencyMonths: 24 })).toBeCloseTo(1.03, 10);
+    expect(fixedRateFactor({ ratePct: 3, revisionCount: 1, frequencyMonths: 24, mode: "PAR_REVISION" })).toBeCloseTo(1.03, 10);
+    expect(Math.round(1000 * fixedRateFactor({ ratePct: 3, revisionCount: 1, frequencyMonths: 24, mode: "PAR_AN" }) * 100) / 100).toBe(1060.9);
+  });
+
+  it("A193 — échéance du 01/01/2027 dans la fenêtre de 30 jours : hausses aux dates contractuelles (3 sur 3 ans, 1 092,73 €)", () => {
+    const lease = fixedLease({ revisionFrequency: 12, startDate: d(2026, 1, 1) });
+    const proposal = computeRevisionProposal(lease, { now: NOW, indices: [], revisions: [] });
+    expect(proposal.isDue).toBe(true);
+    const r = simulateRentIndexation(
+      input({ indexType: "POURCENTAGE_FIXE", regime: proposal.regime, ...simulationStartFromProposal(lease, proposal), now: NOW, years: 3 }),
+    );
+    expect(r.steps.map((s) => s.date)).toEqual([d(2027, 1, 1), d(2028, 1, 1), d(2029, 1, 1)]);
+    expect(r.finalRentHT).toBe(1092.73);
+  });
+
+  it("A195 — le 29 février est conservé les années bissextiles (calendrier depuis la date d'origine)", () => {
+    const schedule = { startDate: d(2024, 2, 29), revisionDateBasis: "DATE_SIGNATURE", frequencyMonths: 12 };
+    const r = simulateRentIndexation(input({ schedule, firstScheduleIndex: 2, now: NOW, years: 3 }));
+    expect(r.steps.map((s) => s.date)).toEqual([d(2027, 2, 28), d(2028, 2, 29), d(2029, 2, 28)]);
+  });
+
+  it("A193 — échéance passée non préparée : projetée à sa date contractuelle, les suivantes non décalées", () => {
+    const schedule = { startDate: d(2025, 10, 1), revisionDateBasis: "DATE_SIGNATURE", frequencyMonths: 12 };
+    const r = simulateRentIndexation(input({ schedule, firstScheduleIndex: 0, firstStepDue: true, now: NOW, years: 2 }));
+    expect(r.steps.map((s) => s.date)).toEqual([d(2026, 10, 1), d(2027, 10, 1), d(2028, 10, 1)]);
+    expect(r.steps[0].overdue).toBe(true);
+  });
+
+  it("A196 — un bail résilié n'est pas révisable (motif LEASE_INACTIVE)", () => {
+    expect(isLeaseRevisable("RESILIE")).toBe(false);
+    expect(isLeaseRevisable("EN_COURS")).toBe(true);
+    const proposal = computeRevisionProposal(fixedLease({ status: "RESILIE" }), { now: NOW, indices: [], revisions: [] });
+    expect(proposal.blockReason?.code).toBe("LEASE_INACTIVE");
   });
 });
