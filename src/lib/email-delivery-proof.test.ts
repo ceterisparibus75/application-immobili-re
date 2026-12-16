@@ -175,3 +175,28 @@ describe("email-delivery-proof — événements dans le désordre et échecs (A2
     expect(String(rows[0].errorMessage)).toContain("liste de suppression");
   });
 });
+
+describe("email-delivery-proof — événement immédiat (A230)", () => {
+  it("un événement reçu avant le rattachement de l'identifiant Resend retrouve la preuve par son tag", async () => {
+    vi.clearAllMocks();
+    const { fakeUpdateMany, matchesWhere } = await import("@/test/fake-rows");
+    const rows: Array<Record<string, unknown>> = [
+      { id: "proof-9", provider: "resend", providerMessageId: null, status: "SENDING", lastEventAt: null, deliveredAt: null },
+    ];
+    prismaMock.emailDeliveryProof.findMany.mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      rows.filter((row) => matchesWhere(row, args.where)).map((row) => ({ id: row.id }))) as never);
+    prismaMock.emailDeliveryProof.updateMany.mockImplementation(fakeUpdateMany(rows) as never);
+
+    const result = await applyResendDeliveryEvent({
+      providerEventId: "evt-immediat",
+      event: {
+        type: "email.delivered",
+        created_at: "2026-12-16T08:00:01.000Z",
+        data: { email_id: "email-999", tags: { mygestia_proof: "proof-9" } },
+      },
+    });
+
+    expect(result.matched).toBe(1);
+    expect(rows[0]).toMatchObject({ status: "DELIVERED", providerMessageId: "email-999" });
+  });
+});

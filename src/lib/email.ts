@@ -4,7 +4,12 @@ import { withRetry } from "@/lib/retryable";
 import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import type { EmailDeliveryProofContext } from "@/lib/email-delivery-proof";
-import { createEmailDeliveryProof } from "@/lib/email-delivery-proof";
+import {
+  createEmailDeliveryProof,
+  markEmailDeliveryProofFailed,
+  markEmailDeliveryProofSent,
+} from "@/lib/email-delivery-proof";
+import { EMAIL_PROOF_TAG } from "@/lib/email-delivery-transitions";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
 
@@ -326,6 +331,34 @@ async function createProofSafely(input: Parameters<typeof createEmailDeliveryPro
   }
 }
 
+/** Mise à jour d'une preuve après l'envoi, sans jamais faire échouer l'envoi lui-même. */
+async function updateProofSafely(update: () => Promise<void>): Promise<string | undefined> {
+  try {
+    await update();
+    return undefined;
+  } catch (proofException) {
+    console.error("[sendMail] proof update exception:", proofException);
+    return proofException instanceof Error ? proofException.message : String(proofException);
+  }
+}
+
+/** Options complémentaires d'un envoi. */
+export type SendMailOptions = {
+  /** Tags Resend supplémentaires (renvoyés dans les événements du webhook). */
+  tags?: Array<{ name: string; value: string }>;
+};
+
+/**
+ * Envoi d'un courriel par Resend. Avec un contexte de preuve (A230, audit du
+ * 16/12/2026), la preuve est créée AVANT l'appel, au statut « en cours
+ * d'envoi » (SENDING) ; son identifiant part en tag `mygestia_proof` (un
+ * événement immédiat du webhook la retrouve avant le rattachement de
+ * l'identifiant Resend) et sert de clé d'idempotence (un nouvel essai ne
+ * renvoie pas le courriel). Après l'envoi : identifiant Resend rattaché et
+ * statut SENT, ou FAILED avec le motif. Si la preuve ne peut pas être créée
+ * avant, l'envoi part quand même et la preuve est créée après (ancien
+ * comportement), l'erreur étant renvoyée dans `proofError`.
+ */
 export async function sendMail(
   to: string,
   subject: string,
@@ -334,8 +367,11 @@ export async function sendMail(
   replyTo?: string,
   bcc?: string | string[],
   proofContext?: EmailDeliveryProofContext,
-  senderSocietyId?: string | null
+  senderSocietyId?: string | null,
+  options?: SendMailOptions
 ): Promise<EmailResult> {
+  let proofId: string | undefined;
+  let proofError: string | undefined;
   try {
     // Priorité : param explicite > societyId du contexte de preuve.
     // Ainsi tous les envois "métier" (facture, quittance, relance, courrier,
@@ -344,68 +380,77 @@ export async function sendMail(
     const resolvedSocietyId = senderSocietyId ?? proofContext?.societyId ?? null;
     const { from, fromAddress } = await resolveFrom(resolvedSocietyId);
     const bccList = bcc ? (Array.isArray(bcc) ? bcc : [bcc]).filter(Boolean) : [];
-    const { data, error } = await withRetry(() =>
-      getResend().emails.send({
-        from,
-        to,
-        subject,
-        html,
-        replyTo: replyTo ?? fromAddress,
-        ...(bccList.length > 0 ? { bcc: bccList } : {}),
-        ...(attachments?.length
-          ? { attachments: attachments.map((a) => ({ filename: a.filename, content: a.content.toString("base64") })) }
-          : {}),
-      })
+    const proofInput = proofContext
+      ? {
+          ...proofContext,
+          recipientEmail: to,
+          subject,
+          html,
+          replyTo: replyTo ?? fromAddress,
+          bcc: bccList,
+          attachments: attachments?.map((attachment) => ({
+            filename: attachment.filename,
+            content: attachment.content,
+            mimeType: attachment.filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : undefined,
+          })),
+        }
+      : null;
+
+    if (proofInput) {
+      const created = await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING" });
+      proofId = created.proofId;
+      proofError = created.proofError;
+    }
+
+    const tags = [...(proofId ? [{ name: EMAIL_PROOF_TAG, value: proofId }] : []), ...(options?.tags ?? [])];
+    const sendResult = await withRetry(() =>
+      getResend().emails.send(
+        {
+          from,
+          to,
+          subject,
+          html,
+          replyTo: replyTo ?? fromAddress,
+          ...(bccList.length > 0 ? { bcc: bccList } : {}),
+          ...(attachments?.length
+            ? { attachments: attachments.map((a) => ({ filename: a.filename, content: a.content.toString("base64") })) }
+            : {}),
+          ...(tags.length > 0 ? { tags } : {}),
+        },
+        ...(proofId ? [{ idempotencyKey: `mygestia-proof-${proofId}` }] : [])
+      )
     );
+    const { data, error } = sendResult;
     if (error) {
       console.error("[sendMail] Resend error:", error);
       const errorMessage = (error as { message?: string }).message ?? String(error);
-      const failedProof = proofContext
-        ? await createProofSafely({
-            ...proofContext,
-            recipientEmail: to,
-            subject,
-            html,
-            providerMessageId: null,
-            replyTo: replyTo ?? fromAddress,
-            bcc: bccList,
-            attachments: attachments?.map((attachment) => ({
-              filename: attachment.filename,
-              content: attachment.content,
-              mimeType: attachment.filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : undefined,
-            })),
-            status: "FAILED",
-            errorMessage,
-          })
+      if (proofId) {
+        const updateError = await updateProofSafely(() => markEmailDeliveryProofFailed(proofId!, errorMessage));
+        return { success: false, error: errorMessage, proofId, proofError: updateError };
+      }
+      const failedProof = proofInput
+        ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "FAILED", errorMessage })
         : {};
       return { success: false, error: errorMessage, ...failedProof };
     }
 
-    let proofId: string | undefined;
-    let proofError: string | undefined;
-    if (proofContext) {
-      const proofResult = await createProofSafely({
-        ...proofContext,
-        recipientEmail: to,
-        subject,
-        html,
-        providerMessageId: data?.id ?? null,
-        replyTo: replyTo ?? fromAddress,
-        bcc: bccList,
-        attachments: attachments?.map((attachment) => ({
-          filename: attachment.filename,
-          content: attachment.content,
-          mimeType: attachment.filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : undefined,
-        })),
-      });
-      proofId = proofResult.proofId;
-      proofError = proofResult.proofError;
+    if (proofId) {
+      proofError = await updateProofSafely(() => markEmailDeliveryProofSent(proofId!, data?.id ?? null));
+    } else if (proofInput) {
+      // Preuve impossible à créer avant l'envoi : créée après, comme auparavant.
+      const late = await createProofSafely({ ...proofInput, providerMessageId: data?.id ?? null, status: "SENT" });
+      proofId = late.proofId;
+      proofError = late.proofError ?? proofError;
     }
 
     return { success: true, emailId: data?.id, proofId, proofError };
   } catch (error) {
     console.error("[sendMail] exception:", error);
-    return { success: false, error: String(error) };
+    if (proofId) {
+      const failedId = proofId;
+      await updateProofSafely(() => markEmailDeliveryProofFailed(failedId, String(error)));
+    }
+    return { success: false, error: String(error), proofId, proofError };
   }
 }
 
@@ -1667,6 +1712,8 @@ interface ChargeStatementEmailParams {
   balance: number;
   pdfBuffer: Buffer;
   proofContext?: EmailDeliveryProofContext;
+  /** Tags Resend (identifiant de la preuve du décompte, A230). */
+  tags?: Array<{ name: string; value: string }>;
 }
 
 export async function sendChargeStatementEmail(params: ChargeStatementEmailParams): Promise<EmailResult> {
@@ -1696,6 +1743,8 @@ export async function sendChargeStatementEmail(params: ChargeStatementEmailParam
     [{ filename: `decompte-charges-${fiscalYear}.pdf`, content: pdfBuffer }],
     undefined,
     undefined,
-    params.proofContext
+    params.proofContext,
+    undefined,
+    params.tags?.length ? { tags: params.tags } : undefined
   );
 }

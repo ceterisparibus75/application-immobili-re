@@ -61,7 +61,7 @@ describe("POST /api/webhooks/resend", () => {
       },
     });
     expect(prismaMock.chargeStatementDelivery.findMany).toHaveBeenCalledWith({
-      where: { provider: "resend", providerMessageId: "email-123" },
+      where: { provider: "resend", OR: [{ providerMessageId: "email-123" }] },
       select: { id: true },
     });
     expect(prismaMock.chargeStatementDelivery.updateMany).toHaveBeenCalledWith({
@@ -165,5 +165,21 @@ describe("POST /api/webhooks/resend — décomptes de charges (A228, A229)", () 
     expect(prismaMock.chargeStatementDeliveryEvent.createMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: [expect.objectContaining({ eventType: "email.suppressed" })] }),
     );
+  });
+
+  it("A230 — un événement immédiat retrouve le décompte par son tag avant le rattachement de l'identifiant", async () => {
+    const { matchesWhere } = await import("@/test/fake-rows");
+    rows[0] = { id: "delivery-1", provider: "resend", providerMessageId: null, status: "SENDING", lastEventAt: null, deliveredAt: null };
+    prismaMock.chargeStatementDelivery.findMany.mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      rows.filter((row) => matchesWhere(row, args.where)).map((row) => ({ id: row.id }))) as never);
+    verify.mockReturnValue({
+      type: "email.delivered",
+      created_at: "2026-12-16T08:00:01.000Z",
+      data: { email_id: "email-777", tags: { mygestia_charge_delivery: "delivery-1" } },
+    });
+
+    await POST(request({}));
+
+    expect(rows[0]).toMatchObject({ status: "DELIVERED", providerMessageId: "email-777" });
   });
 });

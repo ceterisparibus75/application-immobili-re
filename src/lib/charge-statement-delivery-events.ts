@@ -4,8 +4,10 @@ import {
   deliveryEventTransition,
   deliveryTransitionData,
   deliveryTransitionWhere,
+  CHARGE_DELIVERY_TAG,
   resendEventDate,
   resendMessageId,
+  resendTag,
 } from "@/lib/email-delivery-transitions";
 import type { ResendDeliveryEvent } from "@/lib/email-delivery-proof";
 
@@ -29,14 +31,26 @@ export async function applyChargeStatementDeliveryEvent(input: {
   const transition = deliveryEventTransition(input.event.type, input.event.data);
   if (!providerMessageId || !transition) return { matched: 0, applied: 0 };
 
+  // A230 : la preuve du décompte est créée avant l'envoi ; le tag la retrouve
+  // si l'événement arrive avant le rattachement de l'identifiant Resend.
+  const deliveryIdFromTag = resendTag(input.event, CHARGE_DELIVERY_TAG);
   const deliveries = await prisma.chargeStatementDelivery.findMany({
-    where: { provider: "resend", providerMessageId },
+    where: {
+      provider: "resend",
+      OR: [{ providerMessageId }, ...(deliveryIdFromTag ? [{ id: deliveryIdFromTag }] : [])],
+    },
     select: { id: true },
   });
   if (deliveries.length === 0) return { matched: 0, applied: 0 };
 
   const date = resendEventDate(input.event);
   const deliveryIds = deliveries.map((delivery) => delivery.id);
+  if (deliveryIdFromTag) {
+    await prisma.chargeStatementDelivery.updateMany({
+      where: { id: { in: deliveryIds }, providerMessageId: null },
+      data: { providerMessageId },
+    });
+  }
   const dateField = transition.dateField === "deliveryDelayedAt" ? null : transition.dateField;
   const effective = { ...transition, dateField };
 
