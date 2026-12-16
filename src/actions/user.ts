@@ -29,7 +29,7 @@ import type { ModulePermissions } from "@/lib/permissions";
 import { revalidatePath } from "next/cache";
 import { sendNewUserInviteEmail } from "@/lib/email";
 import { deliverEmail } from "@/lib/email-delivery";
-import { lockSocietySeats, newMemberRefusal, seatLimitRefusalUnderLock } from "@/lib/society-seat";
+import { newMemberRefusal, reserveSeatUnderLock, SeatLimitError } from "@/lib/society-seat";
 import { invitationDeliveryData, invitationNotSentMessage } from "@/lib/contact-invitation";
 import { env } from "@/lib/env";
 import type { ActionResult } from "./society";
@@ -38,9 +38,6 @@ import type { ActionResult } from "./society";
 const INVITATION_RETRY_PLACE = "dans la liste des utilisateurs";
 /** Durée de validité du lien d'activation envoyé dans l'invitation. */
 const INVITATION_TOKEN_TTL_MS = 72 * 60 * 60 * 1000;
-
-/** Refus du plafond d'utilisateurs, levé dans la transaction (tout est annulé). */
-class UserSeatLimitError extends Error {}
 
 function displayName(name: string | null | undefined, firstName: string | null | undefined, email: string): string {
   return `${name ?? ""}${firstName ? " " + firstName : ""}`.trim() || email;
@@ -140,17 +137,7 @@ export async function createUser(
       const passwordHash = existing ? null : await hash(randomBytes(16).toString("base64url"), 12);
       userId = await prisma.$transaction(async (tx) => {
         // Sérialise les ajouts de membres de la société (plafond du plan recompté sous verrou).
-        await lockSocietySeats(tx, societyId);
-        const member = existing
-          ? await tx.userSociety.findUnique({
-              where: { userId_societyId: { userId: existing.id, societyId } },
-              select: { id: true },
-            })
-          : null;
-        if (!member) {
-          const seatRefusal = await seatLimitRefusalUnderLock(tx, societyId, seatLimit);
-          if (seatRefusal) throw new UserSeatLimitError(seatRefusal);
-        }
+        await reserveSeatUnderLock(tx, { societyId, userId: existing?.id ?? null, seatLimit });
 
         const user = existing
           ? await tx.user.update({
@@ -178,7 +165,7 @@ export async function createUser(
         return user.id;
       });
     } catch (error) {
-      if (error instanceof UserSeatLimitError) return { success: false, error: error.message };
+      if (error instanceof SeatLimitError) return { success: false, error: error.message };
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         return {
           success: false,
@@ -385,18 +372,31 @@ export async function assignUserToSociety(
     // Plafond du plan : seulement pour un nouveau membre (A234). Changer le rôle d'un membre
     // n'ajoute personne et reste possible quand le plafond est atteint.
     // Règle commune `newMemberRefusal` (abonnement puis limite), comme createUser et inviteContactAsUser.
+    let seatLimit: UserSeatLimit = { limited: false };
     if (!existingMembership) {
       const refusal = await newMemberRefusal(societyId);
       if (refusal) return { success: false, error: refusal };
+      seatLimit = await getUserSeatLimit(societyId);
     }
 
-    await prisma.userSociety.upsert({
-      where: {
-        userId_societyId: { userId, societyId },
-      },
-      create: { userId, societyId, role },
-      update: { role },
-    });
+    // Ajout sous le verrou `user-limit:<société>` (18/12/2026) : rattachement relu et plafond
+    // recompté sous verrou — deux ajouts simultanés ne dépassent plus le plafond. Un membre
+    // devenu rattaché entre-temps n'est pas compté (simple changement de rôle).
+    try {
+      await prisma.$transaction(async (tx) => {
+        await reserveSeatUnderLock(tx, { societyId, userId, seatLimit });
+        await tx.userSociety.upsert({
+          where: {
+            userId_societyId: { userId, societyId },
+          },
+          create: { userId, societyId, role },
+          update: { role },
+        });
+      });
+    } catch (error) {
+      if (error instanceof SeatLimitError) return { success: false, error: error.message };
+      throw error;
+    }
 
     await createAuditLog({
       societyId,

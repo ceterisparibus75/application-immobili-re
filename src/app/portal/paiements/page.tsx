@@ -10,6 +10,8 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES } from "@/lib/labels/portal-payment-status";
 import { STATUS_TONE_TEXT_CLASSES, statusDisplay, type StatusTone } from "@/lib/labels/status-tone";
 import { portalVisibleInvoiceWhere } from "@/lib/portal-invoices";
+import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
+import { portalDisplayedInvoiceStatus, portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
 
 export const metadata = { title: "Historique des paiements" };
 
@@ -37,7 +39,8 @@ export default async function PortalPaiementsPage() {
   });
   const tenantIds = tenants.map((t) => t.id);
 
-  const since = new Date();
+  const now = new Date();
+  const since = new Date(now);
   since.setMonth(since.getMonth() - 24);
 
   const invoices = await prisma.invoice.findMany({
@@ -48,6 +51,9 @@ export default async function PortalPaiementsPage() {
       issueDate: { gte: since },
     },
     include: {
+      // Reste dû (règle du montant dû) : « En retard » dès l'échéance passée.
+      payments: INVOICE_REMAINING_DUE_SELECT.payments,
+      creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       lease: {
         include: {
           lot: {
@@ -111,7 +117,11 @@ export default async function PortalPaiementsPage() {
                 </h2>
                 <div className="space-y-2">
                   {items.map((inv) => {
-                    const cfg = statusDisplay(PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES, inv.status);
+                    const displayStatus = portalDisplayedInvoiceStatus(
+                      { status: inv.status, dueDate: inv.dueDate, remainingDue: portalInvoiceRemainingDue(inv) },
+                      now,
+                    );
+                    const cfg = statusDisplay(PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES, displayStatus);
                     const Icon = TONE_ICONS[cfg.tone] ?? Clock;
                     const toneText = STATUS_TONE_TEXT_CLASSES[cfg.tone];
                     const isQuittance = inv.invoiceType === "QUITTANCE";

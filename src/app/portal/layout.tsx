@@ -34,47 +34,35 @@ const navLinks = [
 /* ------------------------------------------------------------------ */
 
 function PortalNav({ tenantName, initials }: { tenantName: string; initials: string }) {
+  // Deux rangées (18/12/2026) : marque + locataire + déconnexion, puis la navigation.
+  // Sur une seule rangée, les 8 liens débordaient à 1 280 px de large ; la rangée de
+  // navigation passe à la ligne sur grand écran et défile horizontalement sur mobile.
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-brand-gradient shadow-brand-lg">
-      <div className="mx-auto max-w-6xl flex h-16 items-center justify-between px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
         {/* Brand */}
-        <div className="flex items-center gap-6">
-          <Link href="/portal/dashboard" className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/20 backdrop-blur">
-              <Building2 className="h-4.5 w-4.5 text-white" />
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-sm font-bold text-white">{APP_NAME}</span>
-              <span className="text-xs text-white/80 block -mt-0.5">Espace locataire</span>
-            </div>
-          </Link>
-
-          {/* Desktop nav */}
-          <nav className="hidden md:flex items-center gap-0.5">
-            {navLinks.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-              >
-                <link.icon className="h-3.5 w-3.5" />
-                {link.label}
-              </Link>
-            ))}
-          </nav>
-        </div>
+        <Link href="/portal/dashboard" className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/20 backdrop-blur">
+            <Building2 className="h-4.5 w-4.5 text-white" />
+          </div>
+          <div className="hidden sm:block">
+            <span className="text-sm font-bold text-white">{APP_NAME}</span>
+            <span className="text-xs text-white/80 block -mt-0.5">Espace locataire</span>
+          </div>
+        </Link>
 
         {/* Right side */}
-        <div className="flex items-center gap-3">
-          <div className="hidden sm:flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white text-xs font-bold">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="hidden min-w-0 sm:flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/20 text-white text-xs font-bold">
               {initials}
             </div>
-            <span className="text-sm text-white/80 max-w-[140px] truncate">{tenantName}</span>
+            <span className="text-sm text-white/80 max-w-[200px] truncate">{tenantName}</span>
           </div>
           <form action="/api/portal/logout" method="POST">
             <button
               type="submit"
+              aria-label="Déconnexion"
               className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -84,21 +72,22 @@ function PortalNav({ tenantName, initials }: { tenantName: string; initials: str
         </div>
       </div>
 
-      {/* Mobile nav */}
-      <div className="md:hidden border-t border-white/10 overflow-x-auto">
-        <div className="flex items-center gap-0.5 px-4 py-1.5">
+      {/* Navigation : défilement horizontal sur mobile, retour à la ligne à partir de md */}
+      <nav aria-label="Navigation de l'espace locataire" className="border-t border-white/10">
+        <ul className="mx-auto flex max-w-6xl items-center gap-0.5 overflow-x-auto px-4 py-1.5 sm:px-6 md:flex-wrap md:overflow-visible">
           {navLinks.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap"
-            >
-              <link.icon className="h-3 w-3" />
-              {link.label}
-            </Link>
+            <li key={link.href} className="shrink-0">
+              <Link
+                href={link.href}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition-colors md:text-sm"
+              >
+                <link.icon className="h-3 w-3 md:h-3.5 md:w-3.5" aria-hidden="true" />
+                {link.label}
+              </Link>
+            </li>
           ))}
-        </div>
-      </div>
+        </ul>
+      </nav>
     </header>
   );
 }
