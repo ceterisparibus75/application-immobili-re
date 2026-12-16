@@ -10,6 +10,8 @@ import { prismaMock } from "@/test/mocks/prisma";
 const powens = vi.hoisted(() => ({
   getPowensTransactions: vi.fn(),
   getPowensUserAccounts: vi.fn(),
+  POWENS_TRANSACTIONS_PAGE_SIZE: 500,
+  POWENS_TRANSACTIONS_MAX_PAGES: 1000,
 }));
 const qonto = vi.hoisted(() => ({
   getQontoTransactions: vi.fn(),
@@ -23,7 +25,14 @@ import { BankSyncTruncatedError, syncAccountTransactionsInternal, syncQontoTrans
 
 type Tx = { externalId: string; amount: number };
 type State = {
-  account: { currentBalance: number; initialBalance: number; lastSyncAt: Date | null; lastSyncError: string | null };
+  account: {
+    currentBalance: number;
+    initialBalance: number;
+    lastSyncAt: Date | null;
+    lastSyncError: string | null;
+    syncResumeOffset?: number | null;
+    syncResumeDateFrom?: string | null;
+  };
   transactions: Tx[];
 };
 
@@ -108,7 +117,14 @@ function powensList(txs: Array<{ id: number; value: number }>, truncated = false
 beforeEach(() => {
   failNextBalanceWrite = false;
   state = {
-    account: { currentBalance: 1000, initialBalance: 900, lastSyncAt: new Date("2026-12-01"), lastSyncError: null },
+    account: {
+      currentBalance: 1000,
+      initialBalance: 900,
+      lastSyncAt: new Date("2026-12-01"),
+      lastSyncError: null,
+      syncResumeOffset: null,
+      syncResumeDateFrom: null,
+    },
     transactions: [{ externalId: "1", amount: 100 }],
   };
   installFakeDb();
@@ -233,5 +249,67 @@ describe("Powens — liste tronquée (A245)", () => {
     expect(state.transactions.map((t) => t.externalId)).toContain("2");
     expect(state.account.lastSyncAt).toEqual(before);
     expect(state.account.lastSyncError).toMatch(/Synchronisation incomplète/);
+  });
+});
+
+describe("Powens — reprise au dernier décalage (A284)", () => {
+  /**
+   * Source stable qui a TOUJOURS une page suivante : chaque appel lit `maxPages`
+   * pages de 500 à partir du décalage demandé et s'arrête tronqué au plafond.
+   * (Plafond réduit à 2 pages pour le test ; aucun appel réel à Powens.)
+   */
+  function endlessSource(maxPagesPerPass = 2) {
+    const calls: Array<{ dateFrom: string | undefined; startOffset: number }> = [];
+    powens.getPowensTransactions.mockImplementation(async (
+      _userId: number, _accountId: number, _token: string, dateFrom: string | undefined, _maxPages: number, startOffset = 0,
+    ) => {
+      calls.push({ dateFrom, startOffset });
+      const count = maxPagesPerPass * 500;
+      const transactions = Array.from({ length: count }, (_, i) => ({
+        id: 1_000_000 + startOffset + i, id_account: 42, date: "2026-12-10", value: 1,
+      }));
+      return { transactions, truncated: true, nextOffset: startOffset + count };
+    });
+    return calls;
+  }
+
+  it("deux passages sur la même fenêtre : le second reprend au décalage atteint et importe de nouveaux mouvements", async () => {
+    powens.getPowensUserAccounts.mockResolvedValue([{ id: 42, id_user: 7, balance: 5000 }]);
+    const calls = endlessSource();
+    const lastSyncBefore = state.account.lastSyncAt;
+
+    await expect(syncAccountTransactionsInternal("soc-1", "acc-1", 42, 7, "token")).rejects.toBeInstanceOf(BankSyncTruncatedError);
+    const afterFirst = state.transactions.length;
+    expect(afterFirst).toBe(1 + 1000);
+    expect(state.account.syncResumeOffset).toBe(1000);
+    expect(state.account.syncResumeDateFrom).toBe(calls[0].dateFrom);
+    expect(state.account.lastSyncAt).toEqual(lastSyncBefore);
+
+    await expect(syncAccountTransactionsInternal("soc-1", "acc-1", 42, 7, "token")).rejects.toBeInstanceOf(BankSyncTruncatedError);
+    // Même fenêtre, reprise à 1 000 − une page de recouvrement : 500 nouveaux mouvements au moins.
+    expect(calls[1]).toEqual({ dateFrom: calls[0].dateFrom, startOffset: 500 });
+    expect(state.transactions.length).toBe(afterFirst + 500);
+    expect(state.account.syncResumeOffset).toBe(1500);
+
+    // Troisième passage : progression continue.
+    await expect(syncAccountTransactionsInternal("soc-1", "acc-1", 42, 7, "token")).rejects.toBeInstanceOf(BankSyncTruncatedError);
+    expect(calls[2].startOffset).toBe(1000);
+    expect(state.transactions.length).toBe(afterFirst + 1000);
+  });
+
+  it("fin de la fenêtre reprise : point de reprise effacé et date de synchronisation avancée", async () => {
+    state.account.syncResumeOffset = 1500;
+    state.account.syncResumeDateFrom = "2026-09-01";
+    powens.getPowensUserAccounts.mockResolvedValue([{ id: 42, id_user: 7, balance: 1025 }]);
+    powens.getPowensTransactions.mockResolvedValue({
+      transactions: [{ id: 2, id_account: 42, date: "2026-12-10", value: 25 }], truncated: false, nextOffset: null,
+    });
+
+    await syncAccountTransactionsInternal("soc-1", "acc-1", 42, 7, "token");
+
+    expect(powens.getPowensTransactions).toHaveBeenCalledWith(7, 42, "token", "2026-09-01", 1000, 1000);
+    expect(state.account.syncResumeOffset).toBeNull();
+    expect(state.account.syncResumeDateFrom).toBeNull();
+    expect(state.account.lastSyncAt?.getTime()).toBeGreaterThan(new Date("2026-12-01").getTime());
   });
 });
