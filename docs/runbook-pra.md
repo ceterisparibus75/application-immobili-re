@@ -97,6 +97,10 @@ psql $DATABASE_URL -c "SELECT COUNT(*) FROM \"Invoice\" WHERE status NOT IN ('DR
    ```
 6. Re-tester sur staging avant toute nouvelle tentative en production
 
+**Build Vercel bloqué par une migration (16/12/2026)** : le build lance `prisma migrate deploy` contre la production (`scripts/prisma-migrate-safe.sh`). Une migration en échec y est enregistrée « failed » dans `_prisma_migrations` et **tous** les builds suivants s'arrêtent (P3009) ; la version en ligne reste la précédente. Lire l'erreur du build, corriger la base ou la migration, puis `npx prisma migrate resolve --rolled-back <migration_name>` (si rien n'a été appliqué) ou `--applied` (si tout l'a été) avant de relancer le déploiement.
+
+**Reconstruction sur base vierge** (nouveau projet Supabase, environnement de test) : `npx prisma migrate deploy` suffit pour la structure décrite par `prisma/schema.prisma` (contrôlé en CI, job « Migrations sur base vierge ») ; quelques index et contraintes créés par scripts SQL restent à rejouer à la main — liste dans `CLAUDE.md`, « Installation sur base vierge ».
+
 ---
 
 ### 3.4 Compromission de secrets (clé Supabase, AUTH_SECRET, etc.)
