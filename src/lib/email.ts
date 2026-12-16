@@ -1534,6 +1534,11 @@ interface ConsolidatedReportEmailParams {
   failedReportLabels?: string[];
   societyName: string;
   attachment: { filename: string; content: Buffer };
+  /**
+   * Preuve d'envoi (A362, 16/12/2026) : créée avant l'appel à la messagerie, elle
+   * sert de suivi par destinataire et par période des rapports programmés.
+   */
+  proofContext?: EmailDeliveryProofContext;
 }
 
 export async function sendConsolidatedReportEmail(params: ConsolidatedReportEmailParams): Promise<EmailResult> {
@@ -1558,7 +1563,10 @@ export async function sendConsolidatedReportEmail(params: ConsolidatedReportEmai
     params.to,
     `${params.scheduleName} — ${params.societyName}`,
     baseTemplate("Rapport consolidé", content, { societyName: params.societyName }),
-    [params.attachment]
+    [params.attachment],
+    undefined,
+    undefined,
+    params.proofContext
   );
 }
 
