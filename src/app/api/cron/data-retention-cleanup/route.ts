@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { UNMATCHED_EVENTS_PROVIDER } from "@/lib/email-delivery-proof";
 import { anonymizeTenant, NOT_ANONYMIZED_TENANT_FILTER } from "@/lib/rgpd-anonymize";
 import { retryPendingStorageDeletions, type StorageDeletionRetryResult } from "@/lib/rgpd-storage-deletion";
 import {
@@ -11,6 +12,9 @@ import {
 } from "@/lib/tenant-retention";
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Durée de conservation des fiches d'attente d'événements Resend jamais rapprochées. */
+const UNMATCHED_RESEND_RETENTION_DAYS = 30;
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -111,5 +115,29 @@ async function runDataRetentionCleanup() {
     storageDeletions = { error: "Reprise des suppressions de fichiers échouée" };
   }
 
-  return { auditDeleted, gdprDeleted, consentDeleted, notificationsDeleted, anonymized, storageDeletions };
+  // 7. Fiches d'attente d'événements Resend (`resend_unmatched`, contre-audit
+  //    A230) jamais rapprochées de leur preuve après 30 jours : sans société,
+  //    elles échappent à l'anonymisation RGPD (filtrée sur la société) alors
+  //    qu'elles contiennent destinataire, objet et charge utile (revue adverse
+  //    du 16/12/2026). Événements supprimés d'abord, puis les fiches.
+  let unmatchedResendHoldersDeleted: number | { error: string };
+  try {
+    const cutoff = new Date(now.getTime() - UNMATCHED_RESEND_RETENTION_DAYS * DAY_MS);
+    const holderWhere = { provider: UNMATCHED_EVENTS_PROVIDER, createdAt: { lt: cutoff } };
+    await prisma.emailDeliveryEvent.deleteMany({ where: { proof: holderWhere } });
+    ({ count: unmatchedResendHoldersDeleted } = await prisma.emailDeliveryProof.deleteMany({ where: holderWhere }));
+  } catch (error) {
+    console.error("[cron/data-retention-cleanup] purge des événements Resend en attente échouée", error);
+    unmatchedResendHoldersDeleted = { error: "Purge des événements Resend en attente échouée" };
+  }
+
+  return {
+    auditDeleted,
+    gdprDeleted,
+    consentDeleted,
+    notificationsDeleted,
+    anonymized,
+    storageDeletions,
+    unmatchedResendHoldersDeleted,
+  };
 }

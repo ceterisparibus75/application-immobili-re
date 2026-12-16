@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Shield, FileText, UserCheck, Plus, Download } from "lucide-react";
 import Link from "next/link";
 import { GdprRequestStatusBadge } from "@/components/ui/status-badge";
-import { GDPR_REQUEST_TYPE_LABELS } from "@/lib/labels/gdpr-request-status";
+import { GDPR_INTERRUPTED_STATUS, GDPR_REQUEST_TYPE_LABELS } from "@/lib/labels/gdpr-request-status";
 import { GdprRequestActions } from "./gdpr-request-actions";
 
 export const metadata = { title: "RGPD" };
@@ -37,6 +37,11 @@ export default async function RgpdPage() {
   // Comptés sur TOUTES les demandes de la société, pas sur les 20 affichées (A255).
   let pendingCount = 0;
   let filesPendingCount = 0;
+  let interruptedCount = 0;
+  // Demandes commencées et non terminées (revue adverse du 16/12/2026) :
+  // affichées en tête quel que soit leur âge, sinon une demande interrompue
+  // sortie des 20 plus récentes devenait invisible.
+  let startedRequests: typeof requests = [];
   let canProcess = false;
 
   if (societyId && session?.user?.id) {
@@ -44,11 +49,16 @@ export default async function RgpdPage() {
       const access = await requireSocietyAccess(session.user.id, societyId);
       // Même rôle que la route de traitement (/api/rgpd/requests/[id]/process).
       canProcess = hasMinRole(access.role, "ADMIN_SOCIETE");
-      [requests, records, consents, pendingCount, filesPendingCount] = await Promise.all([
+      [requests, startedRequests, records, consents, pendingCount, filesPendingCount, interruptedCount] = await Promise.all([
         prisma.gdprRequest.findMany({
           where: { societyId },
           orderBy: { createdAt: "desc" },
           take: 20,
+        }),
+        prisma.gdprRequest.findMany({
+          where: { societyId, status: { in: [GDPR_INTERRUPTED_STATUS, "files_pending", "processing"] } },
+          orderBy: { createdAt: "asc" },
+          take: 100,
         }),
         prisma.dataProcessingRecord.findMany({
           where: { isActive: true },
@@ -57,11 +67,26 @@ export default async function RgpdPage() {
         prisma.consent.count({ where: { isGranted: true, revokedAt: null } }),
         prisma.gdprRequest.count({ where: { societyId, status: "pending" } }),
         prisma.gdprRequest.count({ where: { societyId, status: "files_pending" } }),
+        prisma.gdprRequest.count({ where: { societyId, status: GDPR_INTERRUPTED_STATUS } }),
       ]);
     } catch {
       // permission denied
     }
   }
+
+  // Interrompues d'abord, puis les autres demandes commencées, puis les plus récentes (sans doublon).
+  const startedIds = new Set(startedRequests.map((r) => r.id));
+  const displayed = [
+    ...startedRequests.filter((r) => r.status === GDPR_INTERRUPTED_STATUS),
+    ...startedRequests.filter((r) => r.status !== GDPR_INTERRUPTED_STATUS),
+    ...requests.filter((r) => !startedIds.has(r.id)),
+  ];
+  const pendingDetail = [
+    interruptedCount > 0 ? `${interruptedCount} demande(s) interrompue(s) à reprendre ou à clôturer` : null,
+    filesPendingCount > 0 ? `${filesPendingCount} effacement(s) : fichiers en cours de suppression` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const staleBefore = staleProcessingCutoff();
   const isActionable = (r: (typeof requests)[number]) =>
@@ -93,11 +118,7 @@ export default async function RgpdPage() {
           value={pendingCount}
           icon={UserCheck}
           tone="warning"
-          detail={
-            filesPendingCount > 0
-              ? `${filesPendingCount} effacement(s) : fichiers en cours de suppression`
-              : undefined
-          }
+          detail={pendingDetail || undefined}
         />
         <StatCard label="Traitements actifs" value={records.length} icon={FileText} tone="info" />
         <StatCard label="Consentements actifs" value={consents} icon={Shield} tone="success" />
@@ -114,13 +135,13 @@ export default async function RgpdPage() {
           </div>
         </CardHeader>
         <CardContent>
-          {requests.length === 0 ? (
+          {displayed.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">
               Aucune demande enregistrée
             </p>
           ) : (
             <div className="divide-y">
-              {requests.map((r) => (
+              {displayed.map((r) => (
                 <div
                   key={r.id}
                   className="flex items-center justify-between gap-4 py-3"
@@ -156,6 +177,9 @@ export default async function RgpdPage() {
                         // Traitement commencé (interrompu ou prise en charge
                         // périmée) : reprise seule, refus impossible (A253).
                         canRefuse={r.status === "pending"}
+                        // Issue d'une reprise impossible (même adresse, bail
+                        // en cours) : clôture manuelle motivée, interrompues seules.
+                        canCloseManually={r.status === GDPR_INTERRUPTED_STATUS}
                       />
                     ) : null}
                     <GdprRequestStatusBadge status={r.status} />

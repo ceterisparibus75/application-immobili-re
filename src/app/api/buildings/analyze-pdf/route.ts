@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { routeRetryOptions, withRetry } from "@/lib/retryable";
 import { isAllowedTemporaryPath } from "@/lib/storage-paths";
 import { aiQuotaResponse } from "@/lib/ai-quota";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 export const maxDuration = 60;
 
@@ -163,14 +164,14 @@ export async function POST(req: NextRequest) {
           OR: [
             ...(parsed.addressLine1 ? [{
               addressLine1: { contains: String(parsed.addressLine1).split(" ").slice(-2).join(" "), mode: "insensitive" as const },
-              city: parsed.city ? { equals: String(parsed.city), mode: "insensitive" as const } : undefined,
+              city: parsed.city ? { equals: escapeLikeWildcards(String(parsed.city)), mode: "insensitive" as const } : undefined,
             }] : []),
             ...(parsed.name ? [{
               name: { contains: String(parsed.name), mode: "insensitive" as const },
             }] : []),
             ...(parsed.postalCode ? [{
               postalCode: String(parsed.postalCode),
-              city: parsed.city ? { equals: String(parsed.city), mode: "insensitive" as const } : undefined,
+              city: parsed.city ? { equals: escapeLikeWildcards(String(parsed.city)), mode: "insensitive" as const } : undefined,
             }] : []),
           ],
         },
