@@ -54,6 +54,12 @@ export function ReCategorizeSection({ societyId, onDone }: { societyId: string; 
     const result = await categorizeTransactions(societyId, items);
     if (result.success) {
       toast.success(`${result.data?.updated} affectation${(result.data?.updated ?? 0) > 1 ? "s" : ""} modifiée${(result.data?.updated ?? 0) > 1 ? "s" : ""}`);
+      const refusals = result.data?.journalRefusals ?? [];
+      if (refusals.length > 0) {
+        toast.warning(
+          `${refusals.length} écriture(s) comptable(s) non modifiée(s) : ${refusals.slice(0, 3).join(" ")}${refusals.length > 3 ? " …" : ""}`
+        );
+      }
       onDone();
     } else {
       toast.error(result.error ?? "Erreur");

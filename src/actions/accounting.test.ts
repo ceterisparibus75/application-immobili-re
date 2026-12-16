@@ -285,7 +285,9 @@ describe("getFiscalYearCloseChecklist", () => {
   it("retourne les blocages de clôture sans modifier l'exercice", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue(makeFiscalYear() as never);
-    prismaMock.journalEntry.count.mockResolvedValue(1);
+    // Un brouillon ; aucune écriture hors exercice (A3).
+    prismaMock.journalEntry.count.mockImplementation((async ({ where }: { where: { status?: string } }) =>
+      (where.status === "BROUILLON" ? 1 : 0)) as never);
     prismaMock.journalEntryLine.findMany.mockResolvedValue([
       { debit: 100, credit: 0, accountId: ACCOUNT_ID_1 },
       { debit: 0, credit: 90, accountId: ACCOUNT_ID_2 },
@@ -2043,7 +2045,10 @@ describe("createJournalEntry — guard exercice clôturé", () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.fiscalYear.findFirst.mockResolvedValue({
       id: FISCAL_YEAR_ID,
+      year: 2025,
       isClosed: false,
+      startDate: new Date("2025-01-01T00:00:00.000Z"),
+      endDate: new Date("2025-12-31T00:00:00.000Z"),
     } as never);
     prismaMock.accountingAccount.findMany.mockResolvedValue([
       { id: ACCOUNT_ID_1 },

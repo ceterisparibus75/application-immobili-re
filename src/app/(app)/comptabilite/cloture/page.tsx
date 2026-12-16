@@ -27,6 +27,7 @@ import { useScrollToError } from "@/hooks/use-scroll-to-error";
 /** Détail d'une clôture à reprendre (A296), en français. */
 function closeFinalizationDetail(status: NonNullable<FiscalYearRow["closeFinalization"]>): string {
   const parts: string[] = [];
+  if (status.unvalidatedEntries > 0) parts.push(`${status.unvalidatedEntries} écriture(s) non validée(s), à faire valider avant la reprise`);
   if (status.unlockedEntries > 0) parts.push(`${status.unlockedEntries} écriture(s) non verrouillée(s)`);
   if (status.unnumberedEntries > 0) parts.push(`${status.unnumberedEntries} écriture(s) sans numéro FEC (FEC provisoire)`);
   if (status.unfrozenLines > 0) parts.push(`${status.unfrozenLines} ligne(s) aux libellés non figés`);

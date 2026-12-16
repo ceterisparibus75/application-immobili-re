@@ -27,7 +27,7 @@ import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 export async function categorizeTransactions(
   societyId: string,
   items: Array<{ transactionId: string; category: string }>
-): Promise<ActionResult<{ updated: number }>> {
+): Promise<ActionResult<{ updated: number; journalRefusals: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
 
@@ -52,6 +52,9 @@ export async function categorizeTransactions(
     const txLabelMap = new Map(txDetails.map((t) => [t.id, t.label]));
 
     let updated = 0;
+    // Écritures de banque validées ou d'un exercice clos : catégorie de
+    // trésorerie enregistrée, écriture comptable inchangée (A4).
+    const journalRefusals: string[] = [];
     for (const item of validItems) {
       if (!validTxIds.has(item.transactionId)) continue;
       await prisma.bankTransaction.update({
@@ -59,7 +62,8 @@ export async function categorizeTransactions(
         data: { category: item.category },
       });
       try {
-        await syncSimpleBankJournalEntryCounterpart(societyId, item.transactionId, item.category);
+        const refusal = await syncSimpleBankJournalEntryCounterpart(societyId, item.transactionId, item.category);
+        if (refusal) journalRefusals.push(refusal);
       } catch (e) {
         console.error("[cashflow-accounting-sync] Failed to sync journal entry:", e);
       }
@@ -108,7 +112,7 @@ export async function categorizeTransactions(
     revalidatePath("/comptabilite/grand-livre");
     revalidatePath("/comptabilite/journaux");
     revalidateSocietyAnalytics(societyId);
-    return { success: true, data: { updated } };
+    return { success: true, data: { updated, journalRefusals } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

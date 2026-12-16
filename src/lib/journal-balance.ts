@@ -12,9 +12,14 @@
  * - somme des débits = somme des crédits au centime ;
  * - au moins un montant non nul (une écriture vide n'a pas de sens).
  *
- * Module pur, sans dépendance : utilisable dans les actions, les routes et les
- * fonctions de `src/lib`.
+ * - chaque ligne porte un débit OU un crédit, jamais les deux ni aucun
+ *   (classification commune `lineAmountProblem`, `entry-integrity.ts` : la
+ *   même règle que la validation, la clôture et le FEC).
+ *
+ * Module pur : utilisable dans les actions, les routes et les fonctions de
+ * `src/lib`.
  */
+import { lineAmountProblem } from "@/lib/entry-integrity";
 
 export type BalanceCheckLine = {
   debit?: number | null;
@@ -77,6 +82,17 @@ export function assertBalancedEntry(lines: readonly BalanceCheckLine[]): void {
   if (debitCents === 0 && creditCents === 0) {
     throw new JournalBalanceError("Écriture refusée : tous les montants sont nuls.");
   }
+  // Même classification des lignes que la validation, la clôture et le FEC
+  // (entry-integrity, règle unique) : une ligne porte un débit OU un crédit.
+  lines.forEach((line, index) => {
+    const problem = lineAmountProblem(toCents(line.debit ?? 0), toCents(line.credit ?? 0));
+    if (problem === "both") {
+      throw new JournalBalanceError(`Écriture refusée : la ligne ${index + 1} porte à la fois un débit et un crédit.`);
+    }
+    if (problem === "empty") {
+      throw new JournalBalanceError(`Écriture refusée : la ligne ${index + 1} n'a pas de montant.`);
+    }
+  });
   if (debitCents !== creditCents) {
     throw new JournalBalanceError(
       `Écriture refusée : elle n'est pas équilibrée (débit ${formatEuros(debitCents)}, crédit ${formatEuros(creditCents)}, écart ${formatEuros(Math.abs(debitCents - creditCents))}).`

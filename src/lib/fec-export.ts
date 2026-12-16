@@ -15,12 +15,12 @@ import {
 import type { JournalType, Prisma } from "@/generated/prisma/client";
 import {
   calendarYearDateRange,
-  fiscalYearDateRange,
   formatFecDate,
+  isDateInFiscalYear,
   startOfAccountingDay,
   startOfNextAccountingDay,
 } from "@/lib/accounting-dates";
-import { formatFecEcritureNum } from "@/lib/fec-numbering";
+import { compareFecNumberingKeys, formatFecEcritureNum } from "@/lib/fec-numbering";
 import { fromCents, toCents } from "@/lib/money-cents";
 import { checkEntryIntegrity } from "@/lib/entry-integrity";
 
@@ -252,8 +252,12 @@ async function buildFec(
   // Bornes en jours comptables entiers (Europe/Paris), fin exclusive au
   // lendemain 00:00 : la journée de clôture est incluse en entier, même si la
   // date de fin d'exercice est stockée à minuit (A17, audit du 17/12/2026).
-  if (fiscalYear) {
-    where.entryDate = fiscalYearDateRange(fiscalYear);
+  // Exercice : ensemble unique des écritures de l'exercice, par `fiscalYearId`
+  // (relecture adverse du 16/12/2026, A3), le même que la clôture, la
+  // numérotation et le figement. Une écriture datée hors de son exercice est
+  // signalée en erreur ci-dessous.
+  if (fiscalYear && options.fiscalYearId) {
+    where.fiscalYearId = options.fiscalYearId;
   } else if (options.year) {
     where.entryDate = calendarYearDateRange(options.year);
   } else if (options.dateFrom || options.dateTo) {
@@ -273,7 +277,7 @@ async function buildFec(
   // numerotees, on retombe sur l'ordre naturel (entryDate puis createdAt), qui
   // est aussi l'ordre utilise par assignFecNumbersToFiscalYear — garantie que
   // l'ordre d'export reste coherent avec la future attribution de numeros.
-  const entries = (await db.journalEntry.findMany({
+  const fetchedEntries = (await db.journalEntry.findMany({
     where,
     include: {
       lines: {
@@ -299,6 +303,16 @@ async function buildFec(
       { createdAt: "asc" },
     ],
   })) ?? [];
+  // Écritures non numérotées (FEC provisoire) : même ordre que la future
+  // numérotation (à-nouveaux, puis ordre chronologique de validation, A6).
+  const numberedEntries = fetchedEntries.filter((entry) => entry.fecEcritureNum);
+  const unnumberedEntries = fetchedEntries
+    .filter((entry) => !entry.fecEcritureNum)
+    .sort((a, b) => compareFecNumberingKeys(
+      { ...a, validatedAt: a.validatedAt ?? null },
+      { ...b, validatedAt: b.validatedAt ?? null }
+    ));
+  const entries = [...numberedEntries, ...unnumberedEntries];
 
   // Locataire de chaque écriture, pour les comptes auxiliaires des lignes 411 :
   // écriture de vente (invoice:<id>:validation), d'encaissement (payment:<id>)
@@ -434,6 +448,15 @@ async function buildFec(
       });
     }
     seenEcritureNums.add(ecritureNum);
+
+    if (fiscalYear && !isDateInFiscalYear(entry.entryDate, fiscalYear)) {
+      anomalies.push({
+        entryId: entry.id,
+        piece: entry.piece,
+        message: `Ecriture ${ecritureNum} datee du ${fmtDate(entry.entryDate)}, hors de l'exercice ${fiscalYear.year}`,
+        severity: "error",
+      });
+    }
 
     if (entry.lines.length === 0) {
       anomalies.push({

@@ -160,3 +160,16 @@ describe("assignFecNumbersToFiscalYear", () => {
     expect(prismaMock.journalEntry.update).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("assignFecNumbersToFiscalYear — exercice clos (relecture du 16/12/2026)", () => {
+  it("refuse force=true sur un exercice clôturé, sans rien écrire", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID, year: 2025, isClosed: true } as never);
+    const result = await assignFecNumbersToFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID, { force: true });
+    expect(result).toEqual({
+      success: false,
+      error: "L'exercice 2025 est clôturé : sa numérotation FEC ne peut pas être réattribuée.",
+    });
+    expect(prismaMock.journalEntry.update).not.toHaveBeenCalled();
+  });
+});

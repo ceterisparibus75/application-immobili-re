@@ -24,9 +24,14 @@ import {
   resolveJournalEntryDocument,
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
-import { fiscalYearCoversDateWhere } from "@/lib/accounting-dates";
+import { fiscalYearCoversDateWhere, formatAccountingDate, isDateInFiscalYear } from "@/lib/accounting-dates";
 import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
-import { AmbiguousFiscalYearError, findFiscalYearForDate } from "@/lib/accounting-period";
+import {
+  AmbiguousFiscalYearError,
+  ClosedFiscalYearError,
+  findFiscalYearForDate,
+  lockFiscalYearForWrite,
+} from "@/lib/accounting-period";
 import {
   assertEntriesNotLettered,
   carryLetteringToNewLines,
@@ -58,6 +63,38 @@ class DraftNoLongerEditableError extends Error {
     super("Seules les écritures en brouillon peuvent être modifiées");
     this.name = "DraftNoLongerEditableError";
   }
+}
+
+/**
+ * Exercice d'une écriture saisie (relecture adverse du 16/12/2026, A3) : la
+ * date comptable appartient TOUJOURS à l'exercice de l'écriture, seul ensemble
+ * lu par la clôture, la numérotation et le FEC. Exercice demandé : la date doit
+ * en faire partie ; sinon, exercice déduit de la date.
+ */
+async function resolveEntryFiscalYear(
+  societyId: string,
+  entryDate: Date,
+  requestedFiscalYearId: string | undefined,
+  action: "créer" | "modifier"
+): Promise<{ fiscalYear: { id: string } } | { error: string }> {
+  if (requestedFiscalYearId) {
+    const requested = await prisma.fiscalYear.findFirst({
+      where: { id: requestedFiscalYearId, societyId },
+      select: { id: true, year: true, isClosed: true, startDate: true, endDate: true },
+    });
+    if (!requested) return { error: "Exercice fiscal introuvable" };
+    if (requested.isClosed) return { error: `Impossible de ${action} une écriture dans un exercice clôturé` };
+    if (!isDateInFiscalYear(entryDate, requested)) {
+      return {
+        error: `La date de l'écriture (${formatAccountingDate(entryDate)}) est hors de l'exercice ${requested.year} (du ${formatAccountingDate(requested.startDate)} au ${formatAccountingDate(requested.endDate)}) : changez la date ou l'exercice.`,
+      };
+    }
+    return { fiscalYear: requested };
+  }
+  const found = await findFiscalYearForDate(prisma, societyId, entryDate);
+  if (!found) return { error: "Aucun exercice fiscal ouvert ne couvre cette date" };
+  if (found.isClosed) return { error: `Impossible de ${action} une écriture dans un exercice clôturé` };
+  return { fiscalYear: found };
 }
 
 function entryDesignation(entry: { id: string; piece?: string | null }): string {
@@ -92,15 +129,9 @@ export async function createJournalEntry(
     const balanceError = entryBalanceMessage(parsed.data.lines);
     if (balanceError) return { success: false, error: balanceError };
 
-    const fiscalYear = parsed.data.fiscalYearId
-      ? await prisma.fiscalYear.findFirst({
-          where: { id: parsed.data.fiscalYearId, societyId },
-          select: { id: true, isClosed: true },
-        })
-      : await findFiscalYearForDate(prisma, societyId, entryDate);
-    if (parsed.data.fiscalYearId && !fiscalYear) return { success: false, error: "Exercice fiscal introuvable" };
-    if (!fiscalYear) return { success: false, error: "Aucun exercice fiscal ouvert ne couvre cette date" };
-    if (fiscalYear.isClosed) return { success: false, error: "Impossible de créer une écriture dans un exercice clôturé" };
+    const resolved = await resolveEntryFiscalYear(societyId, entryDate, parsed.data.fiscalYearId, "créer");
+    if ("error" in resolved) return { success: false, error: resolved.error };
+    const { fiscalYear } = resolved;
 
     // Vérifier que chaque compte appartient à la société
     const accountIds = [...new Set(parsed.data.lines.map((l) => l.accountId))];
@@ -116,26 +147,30 @@ export async function createJournalEntry(
     if (documentResolution.error) return { success: false, error: documentResolution.error };
     const linkedDocument = documentResolution.document;
 
-    const entry = await prisma.journalEntry.create({
-      data: {
-        societyId,
-        journalType: journalType as never,
-        entryDate,
-        piece: parsed.data.piece,
-        label: parsed.data.label,
-        // fiscalYear est garanti non-null et non-clôturé par les guards ci-dessus.
-        fiscalYearId: fiscalYear.id,
-        documentId: linkedDocument?.id ?? null,
-        status: "BROUILLON",
-        lines: {
-          create: balancedLines(parsed.data.lines.map((l) => ({
-            accountId: l.accountId,
-            label: l.label,
-            debit: l.debit,
-            credit: l.credit,
-          }))),
+    // Création sous le verrou partagé de l'exercice, relu (A2) : une clôture
+    // en cours est attendue, puis l'écriture est refusée.
+    const entry = await prisma.$transaction(async (tx) => {
+      if ((await lockFiscalYearForWrite(tx, fiscalYear.id)) === true) throw new ClosedFiscalYearError();
+      return tx.journalEntry.create({
+        data: {
+          societyId,
+          journalType: journalType as never,
+          entryDate,
+          piece: parsed.data.piece,
+          label: parsed.data.label,
+          fiscalYearId: fiscalYear.id,
+          documentId: linkedDocument?.id ?? null,
+          status: "BROUILLON",
+          lines: {
+            create: balancedLines(parsed.data.lines.map((l) => ({
+              accountId: l.accountId,
+              label: l.label,
+              debit: l.debit,
+              credit: l.credit,
+            }))),
+          },
         },
-      },
+      });
     });
 
     await createAuditLog({
@@ -153,6 +188,7 @@ export async function createJournalEntry(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof AmbiguousFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     console.error("[createJournalEntry]", error);
     return { success: false, error: "Erreur lors de la création de l'écriture" };
   }
@@ -195,15 +231,12 @@ export async function updateJournalEntry(
     const balanceError = entryBalanceMessage(parsed.data.lines);
     if (balanceError) return { success: false, error: balanceError };
 
-    const fiscalYear = parsed.data.fiscalYearId
-      ? await prisma.fiscalYear.findFirst({
-          where: { id: parsed.data.fiscalYearId, societyId },
-          select: { id: true, isClosed: true },
-        })
-      : await findFiscalYearForDate(prisma, societyId, entryDate);
-    if (parsed.data.fiscalYearId && !fiscalYear) return { success: false, error: "Exercice fiscal introuvable" };
-    if (!fiscalYear) return { success: false, error: "Aucun exercice fiscal ouvert ne couvre cette date" };
-    if (fiscalYear.isClosed) return { success: false, error: "Impossible de modifier une écriture dans un exercice clôturé" };
+    // Exercice recalculé d'après la date (A3) : le formulaire préremplit
+    // l'exercice d'origine ; une date déplacée dans un autre exercice ne doit
+    // pas laisser l'écriture dans l'ancien. L'exercice envoyé est ignoré.
+    const resolved = await resolveEntryFiscalYear(societyId, entryDate, undefined, "modifier");
+    if ("error" in resolved) return { success: false, error: resolved.error };
+    const { fiscalYear } = resolved;
 
     const accountIds = [...new Set(parsed.data.lines.map((line) => line.accountId))];
     const accounts = await prisma.accountingAccount.findMany({
@@ -226,6 +259,9 @@ export async function updateJournalEntry(
         WHERE "id" = ${entryId} AND "societyId" = ${societyId}
         FOR UPDATE`;
       if (current?.[0] && current[0].status !== "BROUILLON") throw new DraftNoLongerEditableError();
+      // Verrou partagé de l'exercice cible, relu (A2) : pas d'écriture modifiée
+      // dans un exercice en cours de clôture.
+      if ((await lockFiscalYearForWrite(tx, fiscalYear.id)) === true) throw new ClosedFiscalYearError();
       // A136 (audit Codex du 15/12/2026) : une ligne lettrée garde son compte
       // et son montant ; elle est recréée avec son code de lettrage.
       await lockEntryLines(tx, [entryId]);
@@ -282,6 +318,9 @@ export async function updateJournalEntry(
     if (error instanceof AmbiguousFiscalYearError) return { success: false, error: error.message };
     if (error instanceof LetteredLineError) return { success: false, error: error.message };
     if (error instanceof DraftNoLongerEditableError) return { success: false, error: error.message };
+    if (error instanceof ClosedFiscalYearError) {
+      return { success: false, error: "Impossible de modifier une écriture dans un exercice clôturé" };
+    }
     console.error("[updateJournalEntry]", error);
     return { success: false, error: "Erreur lors de la modification de l'écriture" };
   }

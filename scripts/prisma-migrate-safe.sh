@@ -34,6 +34,7 @@ FAILED_CANDIDATES=(
   "20261007210000_journal_entry_fec_number"
   "20261007220000_accounting_category_mapping"
   "20261007230000_journal_entry_fiscal_year_not_null"
+  "20261216130000_comptabilite_fec_ligne_figee"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do
