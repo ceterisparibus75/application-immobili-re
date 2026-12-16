@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Download, FileSpreadsheet, Info, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
@@ -68,37 +68,120 @@ function StatementTable({
   );
 }
 
+// Actif en brut / amortissements et dépréciations / net (A389, audit du
+// 16/12/2026) : les comptes 28, 29, 39, 49 et 59 viennent en déduction de
+// l'actif brut, jamais au passif.
+function AssetTable({ data }: { data: AnnualStatements }) {
+  const { assets, totalAssets, totalGrossAssets, totalDepreciation } = data.balanceSheet;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Actif</CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-28">Compte</TableHead>
+              <TableHead>Intitulé</TableHead>
+              <TableHead className="text-right">Brut</TableHead>
+              <TableHead className="text-right">Amort. et dépréc.</TableHead>
+              <TableHead className="text-right">Net</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {assets.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                  Aucun mouvement
+                </TableCell>
+              </TableRow>
+            )}
+            {assets.map((line) => (
+              <TableRow key={`${line.accountId}-${line.code}`}>
+                <TableCell className="font-mono text-sm font-medium">{line.code}</TableCell>
+                <TableCell>
+                  {line.label}
+                  {line.depreciationAccounts && line.depreciationAccounts.length > 0 && (
+                    <span className="block text-xs text-muted-foreground">
+                      Déduit : {line.depreciationAccounts.join(", ")}
+                    </span>
+                  )}
+                </TableCell>
+                <TableCell className="text-right font-mono">{formatCurrency(line.gross ?? line.amount)}</TableCell>
+                <TableCell className="text-right font-mono">{formatCurrency(line.depreciation ?? 0)}</TableCell>
+                <TableCell className="text-right font-mono">{formatCurrency(line.amount)}</TableCell>
+              </TableRow>
+            ))}
+            <TableRow className="bg-muted/30 font-semibold">
+              <TableCell colSpan={2}>Total</TableCell>
+              <TableCell className="text-right font-mono">{formatCurrency(totalGrossAssets)}</TableCell>
+              <TableCell className="text-right font-mono">{formatCurrency(totalDepreciation)}</TableCell>
+              <TableCell className="text-right font-mono">{formatCurrency(totalAssets)}</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function AnnualStatementsPage() {
   const { activeSociety } = useSociety();
   const [isPending, startTransition] = useTransition();
   const [fiscalYears, setFiscalYears] = useState<FiscalYearRow[]>([]);
   const [fiscalYearId, setFiscalYearId] = useState("");
   const [data, setData] = useState<AnnualStatements | null>(null);
+  // Dernière demande lancée : une réponse plus ancienne (exercice ou société
+  // quittés entre-temps) est ignorée (A391, audit du 16/12/2026).
+  const requestRef = useRef(0);
+  const societyId = activeSociety?.id;
+  const [shownSocietyId, setShownSocietyId] = useState(societyId);
+  if (shownSocietyId !== societyId) {
+    // Changement de société : l'exercice et le bilan affichés sont invalidés.
+    setShownSocietyId(societyId);
+    setData(null);
+    setFiscalYears([]);
+    setFiscalYearId("");
+  }
 
   useEffect(() => {
-    if (!activeSociety?.id) return;
-    getFiscalYears(activeSociety.id).then((result) => {
-      if (!result.success || !result.data) return;
+    requestRef.current += 1;
+    if (!societyId) return;
+    let cancelled = false;
+    getFiscalYears(societyId).then((result) => {
+      if (cancelled || !result.success || !result.data) return;
       setFiscalYears(result.data);
       const selected = result.data.find((year) => !year.isClosed) ?? result.data[0];
       if (selected) setFiscalYearId(selected.id);
     });
-  }, [activeSociety?.id]);
+    return () => {
+      cancelled = true;
+    };
+  }, [societyId]);
 
   function load(nextFiscalYearId = fiscalYearId) {
-    if (!activeSociety?.id || !nextFiscalYearId) return;
+    if (!societyId || !nextFiscalYearId) return;
+    const requestId = ++requestRef.current;
     startTransition(async () => {
-      const result = await getAnnualStatements(activeSociety.id, nextFiscalYearId);
+      const result = await getAnnualStatements(societyId, nextFiscalYearId);
+      if (requestId !== requestRef.current) return;
       if (result.success && result.data) {
         setData(result.data);
       } else {
+        // Échec : rien n'est affiché ni exportable plutôt que le bilan d'un
+        // autre exercice (A391).
+        setData(null);
         toast.error(result.error ?? "Erreur lors du calcul des états annuels");
       }
     });
   }
 
+  // Export possible seulement pour l'exercice sélectionné et effectivement chargé.
+  const exportable = data !== null && data.fiscalYear.id === fiscalYearId && !isPending;
+
   function handleExportCsv() {
-    if (!data) return;
+    if (!data || !exportable) return;
     const blob = new Blob([annualStatementsToCsv(data)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -131,7 +214,10 @@ export default function AnnualStatementsPage() {
         <div className="flex items-center gap-2">
           <select
             value={fiscalYearId}
-            onChange={(event) => setFiscalYearId(event.target.value)}
+            onChange={(event) => {
+              setData(null);
+              setFiscalYearId(event.target.value);
+            }}
             className={selectClassName() + " w-40"}
           >
             {fiscalYears.map((year) => (
@@ -144,7 +230,7 @@ export default function AnnualStatementsPage() {
             {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
             Actualiser
           </Button>
-          <Button variant="outline" onClick={handleExportCsv} disabled={!data}>
+          <Button variant="outline" onClick={handleExportCsv} disabled={!exportable}>
             <Download className="h-4 w-4" />
             Export CSV
           </Button>
@@ -167,6 +253,32 @@ export default function AnnualStatementsPage() {
             </CardContent>
           </Card>
 
+          {data.balanceSheet.unclassified.length > 0 && (
+            <Card className="border-warning-border bg-warning-soft">
+              <CardContent className="flex items-start gap-3 py-3 text-sm">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                <div className="space-y-1">
+                  <p className="font-medium">
+                    {data.balanceSheet.unclassified.length === 1
+                      ? "1 compte n’est rattaché à aucune classe du plan comptable"
+                      : `${data.balanceSheet.unclassified.length} comptes ne sont rattachés à aucune classe du plan comptable`}
+                  </p>
+                  <p className="text-muted-foreground">
+                    Leur classe ne se déduit pas du code (comptes auxiliaires importés du grand livre) : ils sont présentés à l’actif ou au passif selon le sens de leur solde. Leur rubrique exacte reste à vérifier.
+                  </p>
+                  <ul className="list-inside list-disc">
+                    {data.balanceSheet.unclassified.map((account) => (
+                      <li key={account.accountId}>
+                        <span className="font-mono">{account.code}</span> {account.label} : {formatCurrency(Math.abs(account.balance))} au{" "}
+                        {account.side === "ACTIF" ? "débit (actif)" : "crédit (passif)"}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <div className="grid gap-4 md:grid-cols-4">
             <StatCard label="Produits" value={formatCurrency(data.incomeStatement.totalProducts)} />
             <StatCard label="Charges" value={formatCurrency(data.incomeStatement.totalCharges)} />
@@ -177,14 +289,14 @@ export default function AnnualStatementsPage() {
               detail={
                 <Badge variant={data.balanceSheet.balanced ? "success" : "danger"} className="gap-1">
                   {!data.balanceSheet.balanced && <TriangleAlert className="h-3 w-3" />}
-                  {data.balanceSheet.balanced ? "Équilibré" : "Écart"}
+                  {data.balanceSheet.balanced ? "Équilibré" : `Écart ${formatCurrency(data.balanceSheet.gap)}`}
                 </Badge>
               }
             />
           </div>
 
           <div className="grid gap-6 xl:grid-cols-2">
-            <StatementTable title="Actif" lines={data.balanceSheet.assets} total={data.balanceSheet.totalAssets} />
+            <AssetTable data={data} />
             <StatementTable title="Passif" lines={data.balanceSheet.liabilities} total={data.balanceSheet.totalLiabilities} />
             <StatementTable title="Charges" lines={data.incomeStatement.charges} total={data.incomeStatement.totalCharges} />
             <StatementTable title="Produits" lines={data.incomeStatement.products} total={data.incomeStatement.totalProducts} />
