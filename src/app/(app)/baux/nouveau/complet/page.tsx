@@ -53,6 +53,8 @@ import { checkIndexationClauseInput } from "@/lib/indexation-clause-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { useFormDraft, useUnsavedChangesGuard } from "@/hooks/use-auto-save";
 import { DraftBanner } from "@/components/ui/draft-banner";
+import { IsFurnishedField } from "@/components/baux/is-furnished-field";
+import { leaseAsksFurnished } from "@/lib/lease-furnished";
 
 // ── Options statiques ─────────────────────────────────────────────
 
@@ -283,6 +285,8 @@ export default function BailCompletPage() {
 
   // Étape 3 — Conditions
   const [leaseType, setLeaseType] = useState<LeaseType>("HABITATION");
+  // Colocation, sous-location : logement meublé (décision du 16/12/2026).
+  const [isFurnished, setIsFurnished] = useState(false);
   const [destination, setDestination] = useState("");
   const [startDate, setStartDate] = useState("");
   const [durationMonths, setDurationMonths] = useState("36");
@@ -328,7 +332,7 @@ export default function BailCompletPage() {
     useExistingBuilding, existingBuildingId, buildingForm,
     useExistingLot, existingLotId, lotForm, secondaryLotIds, allowMultiBuilding,
     useExistingTenant, existingTenantId, tenantForm,
-    leaseType, destination, startDate, durationMonths, frequency, billingTerm,
+    leaseType, isFurnished, destination, startDate, durationMonths, frequency, billingTerm,
     vatApplicable, vatRate, baseRentHT, depositAmount,
     indexType, baseIndexValue, baseIndexQuarter, fixedAnnualIndexationRate, fixedRateMode,
     indexationRegime, tenantIsSme, comparisonIndexMode, indexationUpOnly,
@@ -352,7 +356,8 @@ export default function BailCompletPage() {
     setAllowMultiBuilding(d.allowMultiBuilding ?? false);
     setUseExistingTenant(d.useExistingTenant); setExistingTenantId(d.existingTenantId);
     setTenantForm({ ...emptyTenantForm(), ...d.tenantForm });
-    setLeaseType(d.leaseType); setDestination(d.destination); setStartDate(d.startDate);
+    setLeaseType(d.leaseType); setIsFurnished(d.isFurnished === true);
+    setDestination(d.destination); setStartDate(d.startDate);
     setDurationMonths(d.durationMonths); setFrequency(d.frequency); setBillingTerm(d.billingTerm);
     setVatApplicable(d.vatApplicable); setVatRate(d.vatRate);
     setBaseRentHT(d.baseRentHT); setDepositAmount(d.depositAmount);
@@ -447,6 +452,7 @@ export default function BailCompletPage() {
     billingTerm,
     vatApplicable,
     landlordLegalForm: "PERSONNE_PHYSIQUE",
+    isFurnished: leaseAsksFurnished(leaseType) ? isFurnished : null,
   }).errors;
 
   // ── Validation par étape ──
@@ -594,6 +600,7 @@ export default function BailCompletPage() {
         baseIndexQuarter: baseIndexQuarter || null,
         fixedAnnualIndexationRate: numberOrNull(fixedAnnualIndexationRate),
         fixedRateMode: indexType === "POURCENTAGE_FIXE" ? fixedRateMode : "PAR_REVISION",
+        isFurnished: leaseAsksFurnished(leaseType) ? isFurnished : null,
         indexationRegime: indexType ? indexationRegime || null : null,
         tenantIsSme: indexType ? tenantIsSme : false,
         comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
@@ -938,6 +945,9 @@ export default function BailCompletPage() {
                     ))}
                   </select>
                 </div>
+                {leaseAsksFurnished(leaseType) && (
+                  <IsFurnishedField value={isFurnished} onChange={setIsFurnished} />
+                )}
                 <div className="space-y-2">
                   <Label htmlFor="destination">Destination</Label>
                   <NativeSelect id="destination" options={DESTINATION_OPTIONS} value={destination} onChange={(e) => setDestination(e.target.value)} />

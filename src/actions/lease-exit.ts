@@ -83,7 +83,7 @@ export async function recordLeaseNotice(
       where: { id: data.leaseId, societyId, deletedAt: null },
       select: {
         id: true, tenantId: true, leaseType: true, status: true, startDate: true,
-        endDate: true, durationMonths: true, exitDate: true,
+        endDate: true, durationMonths: true, exitDate: true, isFurnished: true,
         society: { select: { naturalPersonLessor: true } },
       },
     });

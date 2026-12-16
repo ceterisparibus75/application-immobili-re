@@ -127,6 +127,11 @@ export interface DpeFreezeInput {
    * que la durée en dépend → reconduction non calculable (voir ci-dessous).
    */
   naturalPersonLessor?: boolean | null;
+  /**
+   * Colocation, sous-location : logement meublé (`Lease.isFurnished`, décision du
+   * 16/12/2026) ; inconnu alors que la durée en dépend → même traitement.
+   */
+  isFurnished?: boolean | null;
 }
 
 /** Guadeloupe (971), Martinique (972), Guyane (973), La Réunion (974), Mayotte (976). */
@@ -168,7 +173,8 @@ export function isDpeFreezeOverseas(postalCode: string | null | undefined): bool
  * Données manquantes (aucune devinette) : sans `endDate`, la reconduction ne
  * peut pas être calculée → seuil appliqué à la seule date de révision
  * (comportement antérieur, gel le plus large) ; de même quand la qualité du
- * bailleur est inconnue alors que la durée de reconduction en dépend ; sans
+ * bailleur ou, en colocation et sous-location, le caractère meublé du logement
+ * est inconnu alors que la durée de reconduction en dépend ; sans
  * code postal → seuil de métropole (le plus tôt).
  */
 export function dpeFreezeStartDate(input: DpeFreezeInput): Date | null {
@@ -179,14 +185,18 @@ export function dpeFreezeStartDate(input: DpeFreezeInput): Date | null {
 
   const candidates: Date[] = [toParisDay(input.startDate), ...(input.renewalDates ?? []).map(toParisDay)];
   const leaseType = String(input.leaseType);
-  let period: number | null;
-  if (input.naturalPersonLessor === true || input.naturalPersonLessor === false) {
-    period = tacitRenewalPeriodMonths(leaseType, input.durationMonths, input.naturalPersonLessor);
-  } else {
-    // Qualité du bailleur inconnue : seule une durée qui n'en dépend pas est retenue.
-    period = tacitRenewalPeriodMonths(leaseType, input.durationMonths, true);
-    if (period !== tacitRenewalPeriodMonths(leaseType, input.durationMonths, false)) return threshold;
+  // Donnée inconnue (qualité du bailleur, logement meublé) : toutes les valeurs possibles
+  // sont essayées ; seule une durée qui n'en dépend pas est retenue, sinon seuil.
+  const lessorValues = typeof input.naturalPersonLessor === "boolean" ? [input.naturalPersonLessor] : [true, false];
+  const furnishedValues = typeof input.isFurnished === "boolean" ? [input.isFurnished] : [true, false];
+  const periods = new Set<number | null>();
+  for (const lessor of lessorValues) {
+    for (const furnished of furnishedValues) {
+      periods.add(tacitRenewalPeriodMonths(leaseType, input.durationMonths, lessor, furnished));
+    }
   }
+  if (periods.size > 1) return threshold;
+  const period = [...periods][0] ?? null;
   if (period !== null && period > 0) {
     let reconduction = input.endDate;
     for (let guard = 0; guard < 400 && toParisDay(reconduction).getTime() < threshold.getTime(); guard++) {
@@ -651,6 +661,8 @@ export interface RevisionLeaseInput {
   /** Fin de la période contractuelle en cours et durée (gel DPE : date du contrat en cours). */
   endDate?: Date | null;
   durationMonths?: number | null;
+  /** Colocation, sous-location : logement meublé ; null = inconnu (gel DPE). */
+  isFurnished?: boolean | null;
   revisionFrequency: number | null;
   revisionDateBasis?: RevisionDateBasis | string | null;
   revisionCustomMonth?: number | null;
@@ -862,6 +874,7 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     renewalDates: ctx.renewalDates,
     postalCode: ctx.postalCode,
     naturalPersonLessor: ctx.naturalPersonLessor,
+    isFurnished: lease.isFurnished ?? null,
   };
   if (ctx.dpeClass && isDpeFreezeApplicable(dpeFreezeInput, result.effectiveDate)) {
     if (ctx.dpeSource === "DIAGNOSTIC") {

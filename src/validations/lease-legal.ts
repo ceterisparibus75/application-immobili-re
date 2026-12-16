@@ -1,5 +1,6 @@
 import { getDefaultDepositMonths, type LeaseType } from "@/validations/lease";
 import { defaultNaturalPersonLessor, NATURAL_PERSON_LESSOR_LABEL, unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
+import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING } from "@/lib/lease-furnished";
 
 /**
  * Contrôles légaux d'un bail selon son type (B10).
@@ -34,6 +35,12 @@ export type LeaseLegalInput = {
    * absente (formulaires), la forme juridique sert d'indication.
    */
   landlordNaturalPerson?: boolean | null;
+  /**
+   * Colocation, sous-location : case « Logement meublé » du bail
+   * (`Lease.isFurnished`, décision du 16/12/2026). true = meublé, false = vide,
+   * null / absent = inconnu (règle prudente antérieure + avertissement).
+   */
+  isFurnished?: boolean | null;
 };
 
 export type LeaseLegalIssues = {
@@ -102,6 +109,9 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     errors.push(message);
   };
   const { leaseType: type, durationMonths: duration } = input;
+  // Colocation : meublé ou vide selon la case du bail (décision du 16/12/2026).
+  const furnishedColocation = type === "COLOCATION" && input.isFurnished === true;
+  const unfurnishedColocation = type === "COLOCATION" && input.isFurnished === false;
   const monthlyRent = monthlyRentFromPeriodRent(input.baseRentHT, input.paymentFrequency);
   const deposit = input.depositAmount ?? 0;
 
@@ -111,6 +121,18 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     const max = Math.round(monthlyRent * maxMonths * 100) / 100;
     if (type === "MOBILITE") {
       fail("DEPOSIT_MOBILITE", "Bail mobilité : aucun dépôt de garantie ne peut être exigé (art. 25-13 de la loi du 6 juillet 1989).");
+    } else if (unfurnishedColocation) {
+      if (deposit > monthlyRent + EPSILON) {
+        fail("DEPOSIT_MAX",
+          `Colocation d'un logement vide : le dépôt de garantie (${formatEuros(deposit)}) dépasse 1 mois de loyer hors charges (${formatEuros(monthlyRent)}) — art. 22 de la loi du 6 juillet 1989.`,
+        );
+      }
+    } else if (furnishedColocation) {
+      if (deposit > max + EPSILON) {
+        fail("DEPOSIT_MAX",
+          `Colocation d'un logement meublé : le dépôt de garantie (${formatEuros(deposit)}) dépasse 2 mois de loyer hors charges (${formatEuros(max)}) — art. 25-6 de la loi du 6 juillet 1989.`,
+        );
+      }
     } else if (type === "COLOCATION") {
       if (deposit > max + EPSILON) {
         fail("DEPOSIT_MAX",
@@ -132,7 +154,7 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
   }
   // Art. 22 al. 1 : loyer payable d'avance pour plus de deux mois → pas de dépôt.
   if (
-    UNFURNISHED_RESIDENTIAL.has(type) &&
+    (UNFURNISHED_RESIDENTIAL.has(type) || unfurnishedColocation) &&
     deposit > 0 &&
     input.billingTerm === "A_ECHOIR" &&
     (PERIOD_MONTHS[input.paymentFrequency ?? "MENSUEL"] ?? 1) > 2
@@ -143,7 +165,7 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
   }
 
   // ── Durée minimale / maximale ────────────────────────────────────────────
-  if (UNFURNISHED_RESIDENTIAL.has(type)) {
+  if (UNFURNISHED_RESIDENTIAL.has(type) || unfurnishedColocation) {
     const form = input.landlordLegalForm ?? null;
     const naturalPerson = input.landlordNaturalPerson;
     if (duration < unfurnishedLeaseTermMonths(true)) {
@@ -167,7 +189,7 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
         fail("DURATION_MIN", "Bailleur personne morale : durée minimale de 6 ans pour un bail d'habitation vide (art. 10 de la loi du 6 juillet 1989).");
       }
     }
-  } else if (type === "MEUBLE") {
+  } else if (type === "MEUBLE" || furnishedColocation) {
     if (duration < 12) fail("DURATION_MIN", "Bail meublé : durée minimale d'un an (art. 25-7 de la loi du 6 juillet 1989).");
   } else if (type === "ETUDIANT") {
     if (duration < 9) {
@@ -191,6 +213,28 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     } else if (duration < 36) {
       warnings.push("Colocation vide : la durée minimale est de 3 ans (art. 10) ; un an suffit seulement si le logement est meublé.");
     }
+    warnings.push(`Colocation : ${IS_FURNISHED_MISSING_WARNING}`);
+  } else if (type === "SOUS_LOCATION") {
+    // Sous-location : la case suit la même répartition, en avertissement seulement — le
+    // contrat de sous-location dépend aussi du bail principal, que l'application ignore.
+    if (input.isFurnished === true) {
+      if (duration < 12) warnings.push("Sous-location d'un logement meublé : une durée d'au moins un an est attendue (art. 25-7 de la loi du 6 juillet 1989).");
+    } else if (input.isFurnished === false) {
+      const minimum = input.landlordNaturalPerson === false ? unfurnishedLeaseTermMonths(false) : unfurnishedLeaseTermMonths(true);
+      if (duration < minimum) {
+        warnings.push(
+          `Sous-location d'un logement vide : une durée d'au moins ${minimum / 12} ans est attendue (art. 10 de la loi du 6 juillet 1989).`,
+        );
+      }
+    } else {
+      warnings.push(`Sous-location : ${IS_FURNISHED_MISSING_WARNING}`);
+    }
+  }
+
+  // Colocation déclarée vide : rappel de la case qui change la règle.
+  if (unfurnishedColocation) {
+    const index = errorCodes.indexOf("DURATION_MIN");
+    if (index >= 0) errors[index] += ` Logement loué meublé : cochez « ${IS_FURNISHED_LABEL} » sur le bail (un an suffit).`;
   }
 
   // ── TVA ──────────────────────────────────────────────────────────────────

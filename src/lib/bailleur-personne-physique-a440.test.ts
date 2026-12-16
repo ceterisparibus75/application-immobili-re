@@ -40,7 +40,7 @@ describe("tacitRenewalPeriodMonths — fonction unique de reconduction (art. 10)
 describe("getLeaseTermStatus — terme après reconduction selon le bailleur", () => {
   const sciLease = {
     leaseType: "HABITATION", status: "EN_COURS", startDate: utc("2020-01-01"), endDate: utc("2023-01-01"),
-    durationMonths: 36, exitDate: null,
+    durationMonths: 36, exitDate: null, isFurnished: null,
   };
 
   it("SCI non familiale : bail vide de 3 ans reconduit pour 6 ans (et non 3)", () => {

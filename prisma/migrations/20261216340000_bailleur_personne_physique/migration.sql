@@ -12,6 +12,10 @@
 -- et EI, fausse sinon (SCI, SARL, SAS…). Modifiable ensuite sur la fiche de la
 -- société (SCI familiale à cocher à la main).
 --
+-- Colonne "Lease"."isFurnished" (même décision) : colocation et sous-location,
+-- logement meublé (true) ou vide (false) ; NULL = inconnu, valeur de tous les
+-- baux existants (aucune devinette).
+--
 -- Équivalent pour le SQL Editor de Supabase, à exécuter AVANT le déploiement :
 -- scripts/20261216_bailleur_personne_physique.sql.
 --
@@ -37,6 +41,23 @@ BEGIN
   ) THEN
     EXECUTE 'ALTER TABLE "Society" ADD COLUMN "naturalPersonLessor" BOOLEAN NOT NULL DEFAULT false';
     EXECUTE 'UPDATE "Society" SET "naturalPersonLessor" = true WHERE "legalForm" IN (''PERSONNE_PHYSIQUE'', ''EI'')';
+  END IF;
+END
+$$;
+
+-- Colocation et sous-location : case « Logement meublé » du bail (décision du
+-- 16/12/2026). NULL = inconnu (tous les baux existants) : règle la plus prudente
+-- et avertissement jusqu'à ce que la case soit complétée. Aucune valeur posée.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_attribute
+    WHERE attrelid = to_regclass('public."Lease"')
+      AND attname = 'isFurnished'
+      AND NOT attisdropped
+  ) THEN
+    EXECUTE 'ALTER TABLE "Lease" ADD COLUMN "isFurnished" BOOLEAN';
   END IF;
 END
 $$;

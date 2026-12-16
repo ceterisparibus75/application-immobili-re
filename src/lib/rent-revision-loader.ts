@@ -31,6 +31,8 @@ export const revisionLeaseSelect = {
   // Gel DPE : date du contrat en cours (reconductions, renouvellements).
   endDate: true,
   durationMonths: true,
+  // Colocation, sous-location : meublé ou vide (durée des reconductions, gel DPE).
+  isFurnished: true,
   // Durée des reconductions d'un bail vide : 3 ou 6 ans selon le bailleur (art. 10).
   society: { select: { naturalPersonLessor: true } },
   revisionFrequency: true,

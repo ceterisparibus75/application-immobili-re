@@ -57,6 +57,7 @@ export async function GET(req: NextRequest) {
         endDate: true,
         durationMonths: true,
         exitDate: true,
+        isFurnished: true,
         // Durée de reconduction d'un bail vide : 3 ou 6 ans selon le bailleur (art. 10).
         society: { select: { naturalPersonLessor: true } },
         tenant: {
