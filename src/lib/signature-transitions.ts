@@ -30,6 +30,9 @@ export const TERMINAL_SIGNATURE_STATUSES: readonly SignatureStatus[] = ["COMPLET
 /** Statuts d'une demande en cours (une nouvelle demande pour le même document est refusée). */
 export const PENDING_SIGNATURE_STATUSES: readonly SignatureStatus[] = ["CREATING", "SENT", "DELIVERED"];
 
+/** Au-delà de ce nombre d'échecs de lecture consécutifs, la vérification automatique d'une demande s'arrête (A558). */
+export const SIGNATURE_STATUS_CHECK_MAX_FAILURES = 6;
+
 /** Nom du champ personnalisé DocuSign qui porte l'identifiant de la demande locale. */
 export const SIGNATURE_CORRELATION_FIELD = "mygestiaSignatureRequestId";
 
@@ -119,4 +122,52 @@ export async function applySignatureStatusUpdate(
 
   const result = await db.signatureRequest.updateMany({ where, data });
   return result.count === 1;
+}
+
+/**
+ * Statuts d'une demande dont l'enveloppe n'est pas (ou pas encore) rattachée :
+ * réservation (`CREATING`) ou échec d'envoi (`FAILED`).
+ */
+export const UNATTACHED_SIGNATURE_STATUSES: SignatureStatus[] = ["CREATING", "FAILED"];
+
+/**
+ * Rattache une enveloppe à sa demande (audit A557) : identifiant d'enveloppe,
+ * statut `SENT` et effacement du motif d'échec en UNE écriture conditionnelle
+ * (demande encore sans enveloppe, en réservation ou en échec). Une coupure ne
+ * peut plus laisser une demande « échec » dotée d'une enveloppe, que la reprise
+ * ignorait et qui laissait passer un second envoi du même bail. Partagé par
+ * l'envoi, le webhook, la vérification et la reprise quotidienne. Retourne
+ * true si la ligne a été modifiée.
+ */
+export async function attachEnvelopeAsSent(
+  db: SignatureDb,
+  signatureRequestId: string,
+  envelopeId: string
+): Promise<boolean> {
+  const result = await db.signatureRequest.updateMany({
+    where: { id: signatureRequestId, envelopeId: null, status: { in: UNATTACHED_SIGNATURE_STATUSES } },
+    data: { envelopeId, status: "SENT", sendError: null },
+  });
+  return result.count === 1;
+}
+
+/**
+ * Remet au statut `SENT` les demandes `CREATING` ou `FAILED` déjà dotées d'une
+ * enveloppe (audit A557) : lignes écrites en deux temps par l'ancien code de
+ * rattachement et interrompues entre les deux. Une enveloppe rattachée a été
+ * créée chez DocuSign (création toujours au statut « sent ») : la demande est
+ * en cours et doit bloquer un renvoi ; la relecture chez DocuSign
+ * (vérification, reprise quotidienne) la fait ensuite évoluer. Sans appel
+ * réseau ; `scope` restreint la réparation (bail, document). Retourne le
+ * nombre de lignes réparées.
+ */
+export async function repairAttachedUnsentRequests(
+  db: SignatureDb,
+  scope: Prisma.SignatureRequestWhereInput = {}
+): Promise<number> {
+  const result = await db.signatureRequest.updateMany({
+    where: { ...scope, status: { in: UNATTACHED_SIGNATURE_STATUSES }, envelopeId: { not: null } },
+    data: { status: "SENT", sendError: null },
+  });
+  return result.count;
 }

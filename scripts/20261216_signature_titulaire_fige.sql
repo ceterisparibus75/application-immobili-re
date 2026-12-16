@@ -2,6 +2,8 @@
 -- À exécuter dans Supabase › SQL Editor AVANT le déploiement du code
 -- (équivalent de prisma/migrations/20261216240000_signature_titulaire_fige).
 -- Idempotent : peut être rejoué sans effet. Aucune donnée modifiée.
+-- Colonnes : "tenantId" (A434), "statusCheckFailures" et "statusCheckNextAt"
+-- (A558, suivi des relectures DocuSign : recul exponentiel et abandon signalé).
 SET lock_timeout = '5s';
 
 DO $$
@@ -17,12 +19,44 @@ BEGIN
   END IF;
 END $$;
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'SignatureRequest'
+      AND column_name = 'statusCheckFailures'
+  ) THEN
+    ALTER TABLE "SignatureRequest" ADD COLUMN "statusCheckFailures" INTEGER NOT NULL DEFAULT 0;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'SignatureRequest'
+      AND column_name = 'statusCheckNextAt'
+  ) THEN
+    ALTER TABLE "SignatureRequest" ADD COLUMN "statusCheckNextAt" TIMESTAMP(3);
+  END IF;
+END $$;
+
 RESET lock_timeout;
 
--- Contrôle (lecture seule) : la colonne existe.
--- SELECT column_name, data_type, is_nullable
+-- Contrôle (lecture seule) : les trois colonnes existent.
+-- SELECT column_name, data_type, is_nullable, column_default
 -- FROM information_schema.columns
--- WHERE table_schema = current_schema() AND table_name = 'SignatureRequest' AND column_name = 'tenantId';
+-- WHERE table_schema = current_schema() AND table_name = 'SignatureRequest'
+--   AND column_name IN ('tenantId', 'statusCheckFailures', 'statusCheckNextAt');
+
+-- Contrôle (lecture seule, A557) : demandes restées « envoi en cours » ou
+-- « échec » alors qu'une enveloppe leur est rattachée (rattachement interrompu
+-- de l'ancien code). Le code les remet « envoyées » de lui-même (reprise
+-- quotidienne, vérification, nouvel envoi du même bail) : aucune reprise
+-- manuelle n'est nécessaire.
+-- SELECT id, "societyId", "leaseId", "documentId", status, "envelopeId", "createdAt"
+-- FROM "SignatureRequest"
+-- WHERE status IN ('CREATING', 'FAILED') AND "envelopeId" IS NOT NULL;
 
 -- Contrôle (lecture seule) : demandes de bail terminées non archivées envoyées
 -- AVANT le figement du titulaire ("tenantId" nul). Décision du 16/12/2026 : leur

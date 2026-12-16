@@ -3364,6 +3364,13 @@ model SignatureRequest {
   signedDocumentError       String? // dernier échec de récupération du PDF signé
   signedDocumentAttempts    Int       @default(0) // essais de récupération échoués (reprise arrêtée à 5)
 
+  // Relecture du statut chez DocuSign par la reprise quotidienne (audit A558) :
+  // échecs de lecture consécutifs (vérification automatique arrêtée à 6,
+  // gestionnaires prévenus) et date avant laquelle la demande n'est pas relue
+  // (recul exponentiel). Remis à zéro par toute lecture réussie.
+  statusCheckFailures Int       @default(0)
+  statusCheckNextAt   DateTime?
+
   society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
   lease   Lease?  @relation(fields: [leaseId], references: [id], onDelete: SetNull)
 

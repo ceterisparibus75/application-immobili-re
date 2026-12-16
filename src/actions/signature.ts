@@ -29,7 +29,9 @@ import {
   applySignatureStatusUpdate,
   mapDocuSignStatus,
   parseEventDate,
+  attachEnvelopeAsSent,
   PENDING_SIGNATURE_STATUSES,
+  repairAttachedUnsentRequests,
   SIGNATURE_CORRELATION_FIELD,
 } from "@/lib/signature-transitions";
 import {
@@ -37,6 +39,7 @@ import {
   CREATING_STALE_MS,
   failUnfoundCreatingRequest,
   reconcileUnattachedSignatureRequest,
+  SIGNATURE_STATUS_CHECK_RESET,
 } from "@/lib/signature-archive";
 import { isDefiniteEnvelopeRejection } from "@/lib/docusign-errors";
 import type { Prisma, SignatureDocumentType } from "@/generated/prisma/client";
@@ -77,11 +80,14 @@ function resolveSameOriginReturnUrl(returnUrl: string | undefined | null): strin
   }
 }
 
-/** L'identifiant désigne-t-il un document ou un bail de la société ? */
+/**
+ * L'identifiant désigne-t-il un document ou un bail de la société, hors
+ * corbeille (`deletedAt` nul, audit A559) ?
+ */
 async function isSocietyDocumentOrLease(societyId: string, id: string): Promise<boolean> {
   const [document, lease] = await Promise.all([
-    prisma.document.findFirst({ where: { id, societyId }, select: { id: true } }),
-    prisma.lease.findFirst({ where: { id, societyId }, select: { id: true } }),
+    prisma.document.findFirst({ where: { id, societyId, deletedAt: null }, select: { id: true } }),
+    prisma.lease.findFirst({ where: { id, societyId, deletedAt: null }, select: { id: true } }),
   ]);
   return Boolean(document || lease);
 }
@@ -92,7 +98,12 @@ async function isSocietyDocumentOrLease(societyId: string, id: string): Promise<
 type SignatureReservation =
   | { kind: "reserved"; id: string; tenantId: string | null }
   | { kind: "existing"; id: string; message: string; unconfirmed: { createdAt: Date } | null }
-  | { kind: "stale" };
+  | { kind: "stale" }
+  | { kind: "deleted" };
+
+/** A559 : bail ou document placé dans la corbeille. */
+const DOCUMENT_DELETED_MESSAGE =
+  "Ce document a été placé dans la corbeille : il ne peut pas être envoyé à la signature. Aucune enveloppe n'a été créée.";
 
 function existingSignatureMessage(existing: {
   signerName: string;
@@ -133,6 +144,14 @@ function currentLeaseFilePath(
  *
  * A434 : le titulaire du bail est figé dans la demande (`tenantId`), lu sous
  * le même verrou.
+ *
+ * A557 : une demande du même bail ou document restée `CREATING` / `FAILED`
+ * alors qu'une enveloppe lui est rattachée (rattachement interrompu de
+ * l'ancien code) est remise `SENT` sous le verrou, puis bloque l'envoi comme
+ * toute demande en cours.
+ *
+ * A559 : un bail ou document verrouillé placé dans la corbeille entre-temps
+ * (`deletedAt` relu sous verrou) fait renoncer (`deleted`).
  */
 async function reserveSignatureRequest(
   data: Omit<Prisma.SignatureRequestUncheckedCreateInput, "status" | "envelopeId" | "tenantId">,
@@ -142,11 +161,17 @@ async function reserveSignatureRequest(
 
   return prisma.$transaction(async (tx) => {
     for (const key of keys.sort()) {
-      await tx.$queryRaw`SELECT id FROM "Lease" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
+      const leases = await tx.$queryRaw<Array<{ id: string; deletedAt: Date | null }>>`SELECT id, "deletedAt" FROM "Lease" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
+      const documents = await tx.$queryRaw<Array<{ id: string; deletedAt: Date | null }>>`SELECT id, "deletedAt" FROM "Document" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
+      const locked = [...(Array.isArray(leases) ? leases : []), ...(Array.isArray(documents) ? documents : [])];
+      if (locked.some((row) => row.deletedAt)) return { kind: "deleted" };
     }
 
     if (keys.length > 0) {
+      await repairAttachedUnsentRequests(tx, {
+        societyId: data.societyId,
+        OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
+      });
       const existing = await tx.signatureRequest.findFirst({
         where: {
           societyId: data.societyId,
@@ -190,12 +215,14 @@ async function reserveSignatureRequest(
   });
 }
 
-/** Rattache l'enveloppe envoyée ; sans effet si le webhook l'a déjà rattachée. */
+/**
+ * Rattache l'enveloppe envoyée (enveloppe + SENT en une écriture, A557) ; sans
+ * effet si le webhook l'a déjà rattachée. Une coupure laisse la demande
+ * `CREATING` sans enveloppe : envoi incertain, renvoi bloqué jusqu'à la
+ * vérification (bouton, reprise quotidienne, webhook).
+ */
 async function attachEnvelope(signatureRequestId: string, envelopeId: string): Promise<void> {
-  await prisma.signatureRequest.updateMany({
-    where: { id: signatureRequestId, envelopeId: null },
-    data: { envelopeId, status: "SENT", sendError: null },
-  });
+  await attachEnvelopeAsSent(prisma, signatureRequestId, envelopeId);
 }
 
 function errorMessage(error: unknown): string {
@@ -285,6 +312,11 @@ async function handleEnvelopeSendError(signatureRequestId: string, error: unknow
  */
 async function reconcilePriorFailedRequests(societyId: string, keys: string[]): Promise<void> {
   if (keys.length === 0) return;
+  // A557 : demandes dotées d'une enveloppe mais restées CREATING / FAILED.
+  await repairAttachedUnsentRequests(prisma, {
+    societyId,
+    OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
+  });
   const failed = await prisma.signatureRequest.findMany({
     where: {
       societyId,
@@ -326,7 +358,7 @@ export async function createSignatureRequest(
 
     // Le document référencé doit appartenir à la société
     if (documentId && !(await isSocietyDocumentOrLease(societyId, documentId))) {
-      return { success: false, error: "Document introuvable" };
+      return { success: false, error: "Document introuvable ou placé dans la corbeille" };
     }
 
     // URL de retour limitée à l'application
@@ -360,6 +392,7 @@ export async function createSignatureRequest(
         message,
       });
     let reservation = await reserve();
+    if (reservation.kind === "deleted") return { success: false, error: DOCUMENT_DELETED_MESSAGE };
     if (reservation.kind === "existing" && reservation.unconfirmed) {
       // A432 (relecture) : un document hors bail n'a pas de bouton « Vérifier
       // auprès de DocuSign » ; la vérification est faite ici, au renvoi.
@@ -381,6 +414,7 @@ export async function createSignatureRequest(
       return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
     }
     if (reservation.kind === "stale") return { success: false, error: LEASE_VERSION_REPLACED_MESSAGE };
+    if (reservation.kind === "deleted") return { success: false, error: DOCUMENT_DELETED_MESSAGE };
 
     // 2. Envoi à DocuSign (l'enveloppe porte l'identifiant local)
     let envelopeId: string;
@@ -459,22 +493,23 @@ export async function createSignatureRequestFromUrl(
     const featureCheck = await checkSignatureFeature(societyId);
     if (!featureCheck.allowed) return { success: false, error: featureCheck.message! };
 
-    // Bail et document référencés : uniquement ceux de la société
+    // Bail et document référencés : uniquement ceux de la société, hors
+    // corbeille (audit A559 : un mandat supprimé restait envoyable).
     let lease: { id: string; leaseFileStoragePath: string | null; leaseFileUrl?: string | null } | null = null;
     if (input.leaseId) {
       lease = await prisma.lease.findFirst({
-        where: { id: input.leaseId, societyId },
+        where: { id: input.leaseId, societyId, deletedAt: null },
         select: { id: true, leaseFileStoragePath: true, leaseFileUrl: true },
       });
-      if (!lease) return { success: false, error: "Bail introuvable" };
+      if (!lease) return { success: false, error: "Bail introuvable ou placé dans la corbeille" };
     }
     let document: { id: string; storagePath: string | null } | null = null;
     if (input.documentId && input.documentId !== input.leaseId) {
       document = await prisma.document.findFirst({
-        where: { id: input.documentId, societyId },
+        where: { id: input.documentId, societyId, deletedAt: null },
         select: { id: true, storagePath: true },
       });
-      if (!document) return { success: false, error: "Document introuvable" };
+      if (!document) return { success: false, error: "Document introuvable ou placé dans la corbeille" };
     }
 
     // Le serveur ne récupère JAMAIS une URL fournie par le client (SSRF) :
@@ -539,6 +574,7 @@ export async function createSignatureRequestFromUrl(
       return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
     }
     if (reservation.kind === "stale") return { success: false, error: LEASE_VERSION_REPLACED_MESSAGE };
+    if (reservation.kind === "deleted") return { success: false, error: DOCUMENT_DELETED_MESSAGE };
 
     // 2. Envoi à DocuSign (l'enveloppe porte l'identifiant local)
     let envelopeId: string;
@@ -723,6 +759,10 @@ export async function syncSignatureStatus(
     if (!record) return { success: false, error: "Demande introuvable" };
 
     let envelopeId = record.envelopeId;
+    if (envelopeId && (record.status === "CREATING" || record.status === "FAILED")) {
+      // A557 : rattachement interrompu de l'ancien code, la demande est en cours.
+      await repairAttachedUnsentRequests(prisma, { id: record.id });
+    }
     if (!envelopeId) {
       // Envoi interrompu : l'enveloppe a peut-être été créée malgré tout.
       envelopeId = await reconcileUnattachedSignatureRequest(record);
@@ -740,6 +780,11 @@ export async function syncSignatureStatus(
     }
 
     const envelope = await getEnvelopeStatus(envelopeId);
+    // A558 : lecture réussie, le suivi automatique repart de zéro (relance une
+    // vérification abandonnée).
+    if (record.statusCheckFailures > 0 || record.statusCheckNextAt) {
+      await prisma.signatureRequest.updateMany({ where: { id: record.id }, data: { ...SIGNATURE_STATUS_CHECK_RESET } });
+    }
     const next = mapDocuSignStatus(envelope.status);
     if (!next) {
       // Statut inconnu : rien ne change.

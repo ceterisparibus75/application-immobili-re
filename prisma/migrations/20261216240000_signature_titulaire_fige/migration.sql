@@ -5,6 +5,11 @@
 -- modifiée : les demandes existantes gardent tenantId nul et l'archivage
 -- consulte alors l'historique des titulaires du bail (classement nominatif
 -- suspendu en cas de changement postérieur à l'envoi).
+--
+-- Suivi des relectures DocuSign (audit A558, ajouté avant tout passage en
+-- production) : "statusCheckFailures" (entier, défaut 0 — valeur par défaut
+-- constante, ajout sans réécriture de la table depuis PostgreSQL 11) et
+-- "statusCheckNextAt" (date nullable).
 SET lock_timeout = '5s';
 
 DO $$
@@ -17,6 +22,28 @@ BEGIN
       AND column_name = 'tenantId'
   ) THEN
     ALTER TABLE "SignatureRequest" ADD COLUMN "tenantId" TEXT;
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'SignatureRequest'
+      AND column_name = 'statusCheckFailures'
+  ) THEN
+    ALTER TABLE "SignatureRequest" ADD COLUMN "statusCheckFailures" INTEGER NOT NULL DEFAULT 0;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'SignatureRequest'
+      AND column_name = 'statusCheckNextAt'
+  ) THEN
+    ALTER TABLE "SignatureRequest" ADD COLUMN "statusCheckNextAt" TIMESTAMP(3);
   END IF;
 END $$;
 
