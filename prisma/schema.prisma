@@ -2484,6 +2484,10 @@ model BankAccount {
   lastSyncAt         DateTime? // Dernière sync ayant réellement importé des tx
   lastSyncAttemptAt  DateTime? // Dernière tentative de sync (même 0 tx / erreur)
   lastSyncError      String?   @db.Text // Message d'erreur du dernier sync KO (null si OK)
+  // Reprise d'une synchronisation Powens tronquée (A284) : décalage atteint et
+  // date de début (AAAA-MM-JJ) de la fenêtre à laquelle il se rapporte.
+  syncResumeOffset   Int?
+  syncResumeDateFrom String?
 
   society          Society           @relation(fields: [societyId], references: [id], onDelete: Cascade)
   connection       BankConnection?   @relation(fields: [connectionId], references: [id], onDelete: SetNull)

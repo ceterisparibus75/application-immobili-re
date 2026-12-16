@@ -20,7 +20,12 @@
 //   interrompue).
 
 import { prisma } from "@/lib/prisma";
-import { getPowensTransactions, getPowensUserAccounts } from "@/lib/powens";
+import {
+  getPowensTransactions,
+  getPowensUserAccounts,
+  POWENS_TRANSACTIONS_MAX_PAGES,
+  POWENS_TRANSACTIONS_PAGE_SIZE,
+} from "@/lib/powens";
 import { getQontoOrganization, getQontoTransactions } from "@/lib/qonto";
 import { normalizeLabel } from "@/lib/normalize-label";
 import { applyAutoTag } from "@/lib/transaction-auto-tag";
@@ -150,7 +155,7 @@ export async function syncAccountTransactionsInternal(
   const attemptAt = new Date();
   const row = await prisma.bankAccount.findUnique({
     where: { id: bankAccountId },
-    select: { lastSyncAt: true, connectionId: true },
+    select: { lastSyncAt: true, connectionId: true, syncResumeOffset: true, syncResumeDateFrom: true },
   });
   const isFirstSync = !row?.lastSyncAt;
 
@@ -164,13 +169,26 @@ export async function syncAccountTransactionsInternal(
   } else {
     dateFrom = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
   }
+  // A284 (16/12/2026) : un passage tronqué au plafond de pages mémorise sa fenêtre et
+  // le décalage atteint ; le suivant reprend LA MÊME fenêtre à ce décalage, moins une
+  // page de recouvrement (une opération supprimée entre-temps décalerait la liste ;
+  // les doublons sont écartés par l'index unique). Chaque passage progresse donc.
+  let startOffset = 0;
+  if (row?.syncResumeDateFrom && typeof row.syncResumeOffset === "number" && row.syncResumeOffset > 0) {
+    dateFrom = row.syncResumeDateFrom;
+    startOffset = Math.max(0, row.syncResumeOffset - POWENS_TRANSACTIONS_PAGE_SIZE);
+  }
 
   let transactions;
   let truncated = false;
+  let nextOffset: number | null = null;
   try {
-    const fetched = await getPowensTransactions(userId, powensAccountId, userToken, dateFrom);
+    const fetched = await getPowensTransactions(
+      userId, powensAccountId, userToken, dateFrom, POWENS_TRANSACTIONS_MAX_PAGES, startOffset
+    );
     transactions = fetched.transactions;
     truncated = fetched.truncated;
+    nextOffset = fetched.nextOffset ?? null;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     // 401 / 403 : le token est mort ou le consentement a été révoqué côté banque.
@@ -279,8 +297,13 @@ export async function syncAccountTransactionsInternal(
   if (powensDeleted) extra.isActive = false;
   if (truncated) {
     extra.lastSyncError = new BankSyncTruncatedError(imported).message.slice(0, 500);
-  } else if (powensBalance !== null || imported > 0) {
-    extra.lastSyncAt = attemptAt;
+    // Point de reprise (A284) : jamais en arrière par rapport au départ du passage.
+    extra.syncResumeOffset = Math.max(nextOffset ?? 0, startOffset + POWENS_TRANSACTIONS_PAGE_SIZE);
+    extra.syncResumeDateFrom = dateFrom;
+  } else {
+    extra.syncResumeOffset = null;
+    extra.syncResumeDateFrom = null;
+    if (powensBalance !== null || imported > 0 || startOffset > 0) extra.lastSyncAt = attemptAt;
   }
   await finalizeSyncedAccount(bankAccountId, {
     bankBalance: powensBalance,
@@ -299,6 +322,8 @@ export async function syncAccountTransactionsInternal(
       powensBalanceApplied: powensBalance !== null,
       accountDeactivated: powensDeleted,
       truncated,
+      ...(startOffset > 0 ? { resumedAtOffset: startOffset } : {}),
+      ...(truncated ? { nextOffset } : {}),
     },
   } });
   if (truncated) throw new BankSyncTruncatedError(imported);
