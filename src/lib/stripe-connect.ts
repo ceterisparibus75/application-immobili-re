@@ -78,22 +78,36 @@ export async function retrieveConnectAccount(stripeAccountId: string): Promise<S
   return getStripe().accounts.retrieve(stripeAccountId);
 }
 
-/** Contrôle le montant sur le compte connecté avant de rediffuser un lien. */
+/**
+ * Contrôle la session mémorisée sur le compte connecté avant de rediffuser un lien.
+ * Rend l'URL d'une session ouverte au bon montant, sinon `null` (session expirée,
+ * expirée ici faute du bon montant, ou payée ET déjà enregistrée par le webhook :
+ * un nouveau lien peut être créé pour le reste dû réel — A300, 16/12/2026).
+ * Une session payée que le webhook n'a pas encore enregistrée bloque : le reste
+ * dû affiché ne tient pas encore compte de ce paiement.
+ */
 export async function reuseInvoiceCheckout(
   account: string, sessionId: string, invoiceId: string, amountCents: number,
+  options: { recorded: boolean } = { recorded: false },
 ): Promise<string | null> {
   const sessions = getStripe().checkout.sessions;
-  const options = { stripeAccount: account };
-  const session = await sessions.retrieve(sessionId, {}, options);
-  if (session.metadata?.mygestia_invoice_id !== invoiceId || session.status === "complete") {
+  const stripeOptions = { stripeAccount: account };
+  const session = await sessions.retrieve(sessionId, {}, stripeOptions);
+  if (session.metadata?.mygestia_invoice_id !== invoiceId) {
     throw new Error("Session de paiement à vérifier avant de générer un nouveau lien.");
+  }
+  if (session.status === "complete") {
+    if (options.recorded) return null;
+    throw new Error(
+      "Un paiement en ligne de cette facture est en cours d'enregistrement : réessayez dans quelques minutes."
+    );
   }
   if (session.status === "expired") return null;
   if (session.status !== "open") throw new Error("État de session inconnu.");
   if (amountCents > 0 && session.amount_total === amountCents && session.currency === "eur" && session.url) {
     return session.url;
   }
-  await sessions.expire(sessionId, {}, options);
+  await sessions.expire(sessionId, {}, stripeOptions);
   return null;
 }
 

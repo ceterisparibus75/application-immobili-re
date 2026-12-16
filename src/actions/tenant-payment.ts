@@ -216,11 +216,12 @@ export async function createInvoicePaymentLink(
         select: {
           id: true,
           invoiceNumber: true,
+          tenantId: true,
           ...INVOICE_REMAINING_DUE_SELECT,
+          payments: { select: { amount: true, reference: true } },
           invoiceType: true,
           status: true,
           stripeCheckoutSessionId: true,
-          stripePaymentPaidAt: true,
           tenant: { select: { email: true } },
         },
       }),
@@ -238,21 +239,43 @@ export async function createInvoicePaymentLink(
     if (!society?.stripeConnectId) {
       return { success: false, error: "Cette société n'a pas connecté son compte Stripe." };
     }
-    if (invoice.stripePaymentPaidAt) {
-      return { success: false, error: "Cette facture a déjà été payée en ligne." };
+    // Éligibilité d'après le reste dû actualisé (A300, 16/12/2026) : un paiement en
+    // ligne antérieur (`stripePaymentPaidAt`) ne bloque plus un nouveau lien quand
+    // un rejet de prélèvement a rouvert la facture.
+    if (invoice.invoiceType === "AVOIR" || invoice.invoiceType === "QUITTANCE") {
+      return { success: false, error: "Ce document ne se règle pas en ligne." };
     }
-    if (invoice.status === "PAYE" || invoice.status === "ANNULEE") {
+    if (invoice.status === "ANNULEE" || invoice.status === "BROUILLON" || invoice.status === "IRRECOUVRABLE") {
       return { success: false, error: "Cette facture ne peut plus être payée." };
     }
 
     const remaining = invoiceRemainingDue(invoice, { basis: "locataire" });
-    const amountCents = remaining > UNPAID_EPSILON ? Math.round(remaining * 100) : 0;
+    const amountCents = remaining >= UNPAID_EPSILON ? Math.round(remaining * 100) : 0;
+    if (!amountCents) {
+      // Facture soldée par un autre moyen : l'ancien lien encore ouvert est expiré
+      // (montant 0 ⇒ `reuseInvoiceCheckout` expire la session), sans bloquer la réponse.
+      if (invoice.stripeCheckoutSessionId) {
+        await reuseInvoiceCheckout(society.stripeConnectId, invoice.stripeCheckoutSessionId, invoice.id, 0, {
+          recorded: true,
+        }).catch((err) => console.warn("[createInvoicePaymentLink] expiration de l'ancien lien", err));
+      }
+      return { success: false, error: "Cette facture est déjà soldée." };
+    }
     if (invoice.stripeCheckoutSessionId) {
       const sessionId = invoice.stripeCheckoutSessionId;
-      const url = await reuseInvoiceCheckout(society.stripeConnectId, sessionId, invoice.id, amountCents);
+      // Session déjà enregistrée par le webhook (paiement imputé ou trop-perçu) ?
+      const recorded =
+        invoice.payments.some((payment) => payment.reference === sessionId) ||
+        Boolean(
+          invoice.tenantId &&
+            (await prisma.tenantBalanceAdjustment.findFirst({
+              where: { societyId, tenantId: invoice.tenantId, reference: sessionId },
+              select: { id: true },
+            }))
+        );
+      const url = await reuseInvoiceCheckout(society.stripeConnectId, sessionId, invoice.id, amountCents, { recorded });
       if (url) return { success: true, data: { url, sessionId } };
     }
-    if (!amountCents) return { success: false, error: "Aucun montant à payer." };
 
     const appUrl = env.AUTH_URL ?? "https://app.mygestia.immo";
     const description = `Facture ${invoice.invoiceNumber ?? invoice.id} — ${society.name}`;

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStripe } from "@/lib/stripe";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
-import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
+import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
+import { roundCents } from "@/lib/invoice-rounding";
 import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
 import { env } from "@/lib/env";
@@ -66,14 +67,27 @@ export async function POST(request: NextRequest) {
 /**
  * Enregistre le paiement d'une session Checkout payée.
  *
- * Idempotence : la session Stripe (`session.id`) est la clé du paiement
- * (`Payment.reference`). Le contrôle « déjà enregistrée ? », le calcul du reste
- * dû et la création se font dans une même transaction, après verrouillage de la
- * ligne de la facture (`SELECT … FOR UPDATE`) : deux livraisons simultanées du
- * même événement (ou de deux sessions de la même facture) sont sérialisées et
- * la seconde voit le paiement de la première. Plusieurs sessions partielles
- * légitimes d'une même facture restent possibles (pas de blocage sur
- * `stripePaymentPaidAt`, qui ne garde que la date du dernier paiement en ligne).
+ * Idempotence stricte (audit A299, 16/12/2026) : une session Stripe n'est
+ * enregistrée qu'UNE fois, quel que soit l'état de la facture au moment d'une
+ * nouvelle livraison. Ses identifiants — session (`session.id`, référence du
+ * paiement et de la reprise de trop-perçu) et paiement Stripe
+ * (`payment_intent`, repris dans les notes) — sont recherchés parmi les
+ * paiements de la facture ET parmi les reprises du locataire, avant toute
+ * écriture et sous le verrou de ligne de la facture (`SELECT … FOR UPDATE`) :
+ * deux livraisons simultanées sont sérialisées et la seconde voit ce
+ * qu'a écrit la première. Avant ce correctif, seule la table des paiements
+ * était consultée : une session enregistrée entièrement en trop-perçu (facture
+ * déjà soldée par un prélèvement) était réimputée à la facture quand le rejet du
+ * prélèvement l'avait rouverte, tout en gardant le crédit (−1 000 € fictifs).
+ * Un événement Stripe ne concerne qu'une session : l'identifiant d'événement est
+ * couvert par celui de la session.
+ *
+ * Plusieurs sessions partielles légitimes d'une même facture restent possibles
+ * (`stripePaymentPaidAt` ne garde que la date du dernier paiement en ligne et
+ * ne bloque plus rien, cf. A300).
+ *
+ * Montants en centimes entiers (A301) : tout centime encaissé est soit imputé
+ * à la facture, soit porté au crédit du locataire.
  */
 async function handleCheckoutCompleted(
   session: Stripe.Checkout.Session,
@@ -95,7 +109,14 @@ async function handleCheckoutCompleted(
   }
 
   const amountCents = session.amount_total ?? 0;
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+    console.error(`[stripe-connect webhook] Montant ${amountCents} centimes invalide (facture ${invoiceId}) — ignoré`);
+    return;
+  }
   const amount = amountCents / 100;
+  const paymentIntentId = stripePaymentIntentId(session);
+  const keys = stripeSessionKeys(session.id, paymentIntentId);
+  const trace = paymentIntentId ? `session ${session.id}, paiement ${paymentIntentId}` : `session ${session.id}`;
 
   let excessAlert: StripeExcessAlert | null = null;
   // Webhooks (API publique), émis après la transaction réussie.
@@ -113,9 +134,11 @@ async function handleCheckoutCompleted(
         leaseId: true,
         invoiceNumber: true,
         totalTTC: true,
+        isThirdPartyManaged: true,
+        expectedNetAmount: true,
         creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
         status: true,
-        payments: { select: { amount: true, reference: true } },
+        payments: { select: { amount: true, reference: true, notes: true } },
         society: { select: { stripeConnectId: true } },
       },
     });
@@ -130,26 +153,37 @@ async function handleCheckoutCompleted(
       return;
     }
 
-    // Session déjà enregistrée (nouvelle livraison du même événement) : rien à faire.
-    if (invoice.payments.some((payment) => payment.reference === session.id)) return;
+    // Session déjà enregistrée — en paiement OU en trop-perçu (A299) : rien à faire,
+    // même si la facture a été rouverte depuis (rejet d'un prélèvement).
+    if (invoice.payments.some((payment) => matchesStripeKeys(payment, keys))) return;
+    const adjustments = await tx.tenantBalanceAdjustment.findMany({
+      where: {
+        societyId: invoice.societyId,
+        tenantId: invoice.tenantId,
+        OR: [{ reference: { in: keys } }, { source: STRIPE_EXCESS_SOURCE }],
+      },
+      select: { reference: true, notes: true },
+    });
+    if (adjustments.some((adjustment) => matchesStripeKeys(adjustment, keys))) return;
 
     const remaining = invoiceOutstanding(invoice, { basis: "locataire" });
-
-    if (!(amount > 0)) {
-      console.error(`[stripe-connect webhook] Montant ${amount} invalide (facture ${invoice.id}) — ignoré`);
-      return;
-    }
+    const remainingCents = Math.round(roundCents(remaining) * 100);
 
     // Anomalie A06 (17/12/2026) : l'argent encaissé par Stripe est toujours
     // enregistré. Paiement plafonné au reste dû ; l'excédent (avoir émis après
-    // l'ouverture du lien, paiement en double…) est inscrit au crédit du
-    // locataire (reprise créditrice, convention TenantBalanceAdjustment) et
-    // signalé aux gestionnaires. Jamais ignoré silencieusement.
-    const applied = Math.round(Math.min(amount, remaining) * 100) / 100;
-    const excess = Math.round((amount - applied) * 100) / 100;
+    // l'ouverture du lien, facture soldée par un autre moyen pendant que
+    // l'ancien lien restait ouvert, paiement en double…) est inscrit UNE fois au
+    // crédit du locataire (reprise créditrice, convention
+    // TenantBalanceAdjustment) et signalé aux gestionnaires. Jamais ignoré, au
+    // centime près (A301 : l'ancien seuil de 0,01 € des impayés faisait
+    // disparaître un trop-perçu d'un centime).
+    const appliedCents = Math.max(0, Math.min(amountCents, remainingCents));
+    const excessCents = amountCents - appliedCents;
+    const applied = appliedCents / 100;
+    const excess = excessCents / 100;
 
-    if (applied > UNPAID_EPSILON) {
-      const isFullyPaid = applied >= remaining - UNPAID_EPSILON;
+    if (appliedCents > 0) {
+      const isFullyPaid = appliedCents >= remainingCents;
       const payment = await tx.payment.create({
         data: {
           invoiceId: invoice.id,
@@ -157,7 +191,7 @@ async function handleCheckoutCompleted(
           paidAt: new Date(),
           method: "carte",
           reference: session.id,
-          notes: `Paiement en ligne Stripe — session ${session.id}`,
+          notes: `Paiement en ligne Stripe — ${trace}`,
           isReconciled: false,
         },
       });
@@ -175,13 +209,7 @@ async function handleCheckoutCompleted(
       };
     }
 
-    if (excess > UNPAID_EPSILON) {
-      // Idempotence : la session sert de référence de la reprise créditrice.
-      const already = await tx.tenantBalanceAdjustment.findFirst({
-        where: { societyId: invoice.societyId, tenantId: invoice.tenantId, reference: session.id },
-        select: { id: true },
-      });
-      if (already) return;
+    if (excessCents > 0) {
       await tx.tenantBalanceAdjustment.create({
         data: {
           societyId: invoice.societyId,
@@ -191,12 +219,12 @@ async function handleCheckoutCompleted(
           amount: -excess,
           dueDate: new Date(),
           reference: session.id,
-          notes: `Stripe a encaissé ${amount.toFixed(2)} € pour un reste dû de ${remaining.toFixed(2)} € : excédent de ${excess.toFixed(2)} € porté au crédit du locataire (à rembourser ou à imputer).`,
-          source: "STRIPE_TROP_PERCU",
+          notes: `Stripe a encaissé ${amount.toFixed(2)} € pour un reste dû de ${(remainingCents / 100).toFixed(2)} € : excédent de ${excess.toFixed(2)} € porté au crédit du locataire (à rembourser ou à imputer). ${trace}.`,
+          source: STRIPE_EXCESS_SOURCE,
         },
       });
       console.error(
-        `[stripe-connect webhook] Trop-perçu de ${excess.toFixed(2)} € sur la facture ${invoice.id} (session ${session.id}) — porté au crédit du locataire`
+        `[stripe-connect webhook] Trop-perçu de ${excess.toFixed(2)} € sur la facture ${invoice.id} (${trace}) — porté au crédit du locataire`
       );
       excessAlert = { societyId: invoice.societyId, invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, excess };
     }
@@ -205,6 +233,32 @@ async function handleCheckoutCompleted(
   const emitted = outcome as { societyId: string; paymentIds: string[]; paidInvoiceIds: string[] } | null;
   if (emitted) await emitPaymentOutcome(emitted.societyId, emitted);
   if (excessAlert) await notifyStripeExcess(excessAlert);
+}
+
+const STRIPE_EXCESS_SOURCE = "STRIPE_TROP_PERCU";
+
+function stripePaymentIntentId(session: Stripe.Checkout.Session): string | null {
+  const pi = session.payment_intent;
+  if (!pi) return null;
+  return typeof pi === "string" ? pi : pi.id ?? null;
+}
+
+function stripeSessionKeys(sessionId: string, paymentIntentId: string | null): string[] {
+  return paymentIntentId ? [sessionId, paymentIntentId] : [sessionId];
+}
+
+/**
+ * Vrai si la ligne (paiement ou reprise) porte un identifiant de la session :
+ * en référence, ou dans les notes (forme « session cs_…, paiement pi_… »).
+ * Les identifiants Stripe (`cs_`, `pi_` + 24 caractères au moins) ne peuvent
+ * pas se confondre par inclusion.
+ */
+function matchesStripeKeys(row: { reference: string | null; notes?: string | null }, keys: string[]): boolean {
+  return keys.some((key) => row.reference === key || Boolean(row.notes && new RegExp(`\\b${escapeRegExp(key)}\\b`).test(row.notes)));
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 type StripeExcessAlert = { societyId: string; invoiceId: string; invoiceNumber: string | null; excess: number };
