@@ -489,6 +489,10 @@ Client unique avec cache `globalThis` en dev. Logs `query`+`error`+`warn` en dev
 // ✅ TOUJOURS : scoper par societyId (jamais sans)
 const lots = await prisma.lot.findMany({ where: { societyId } })
 
+// ✅ TOUJOURS : `equals` / `startsWith` / `contains` en `mode: "insensitive"` → valeur passée par
+//    escapeLikeWildcards() (src/lib/prisma-like.ts) : Prisma 7.6 les traduit en ILIKE SANS échapper
+//    % et _ (« jean_dupont@… » désignait « jean.dupont@… » au portail et dans l'effacement RGPD —
+//    revue adverse du 16/12/2026). Pour `equals`, test de garde src/lib/prisma-like.test.ts.
 // ✅ TOUJOURS : valider avec Zod avant d'écrire en BDD
 // ✅ TOUJOURS : appeler createAuditLog() sur toute mutation
 //    userId = un vrai User.id ou rien (AuditLog_userId_fkey) : jamais "system", jamais un id de locataire

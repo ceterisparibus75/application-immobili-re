@@ -6,6 +6,7 @@ import { exportTenantData } from "@/lib/rgpd-export";
 import { anonymizeTenant, eraseTenantRelatedPerson, maskEmail } from "@/lib/rgpd-anonymize";
 import { GDPR_FILES_PENDING_STATUS } from "@/lib/rgpd-storage-deletion";
 import { GDPR_INTERRUPTED_STATUS } from "@/lib/labels/gdpr-request-status";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
  * Traitement d'une demande RGPD (ADMIN_SOCIETE) : `{ action: "approve" | "refuse" | "close" }`.
@@ -360,7 +361,7 @@ async function processDataDeletion(
   const normalizedEmail = email.trim();
   // Recherche insensible à la casse : « Jean.Dupont@x.fr » = « jean.dupont@x.fr ».
   const tenants = await prisma.tenant.findMany({
-    where: { societyId, email: { equals: normalizedEmail, mode: "insensitive" } },
+    where: { societyId, email: { equals: escapeLikeWildcards(normalizedEmail), mode: "insensitive" } },
     select: { id: true, firstName: true, lastName: true, companyName: true },
   });
 
@@ -393,7 +394,7 @@ async function processDataDeletion(
 async function processOpposition(societyId: string, email: string) {
   // Archiver les locataires qui s'opposent au traitement
   await prisma.tenant.updateMany({
-    where: { societyId, email: { equals: email.trim(), mode: "insensitive" } },
+    where: { societyId, email: { equals: escapeLikeWildcards(email.trim()), mode: "insensitive" } },
     data: { isActive: false },
   });
 }
