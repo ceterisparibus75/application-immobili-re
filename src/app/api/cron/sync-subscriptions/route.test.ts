@@ -5,7 +5,10 @@ const { getStripe } = vi.hoisted(() => ({
   getStripe: vi.fn(),
 }));
 
-vi.mock("@/lib/stripe", () => ({ getStripe }));
+vi.mock("@/lib/stripe", () => ({
+  getStripe,
+  planIdFromPriceId: (priceId: string) => (priceId.includes("pro") ? "PRO" : null),
+}));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
@@ -60,13 +63,22 @@ describe("GET /api/cron/sync-subscriptions", () => {
     process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
     prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never);
     prismaMock.subscription.findMany.mockResolvedValue([
-      { id: "sub-1", societyId: "soc-1", stripeSubscriptionId: "sub_stripe_1" },
+      {
+        id: "sub-1",
+        societyId: "soc-1",
+        stripeSubscriptionId: "sub_stripe_1",
+        planId: "STARTER",
+        status: "TRIALING",
+        stripePriceId: null,
+        currentPeriodEnd: null,
+        trialEnd: new Date("2026-04-20T00:00:00.000Z"),
+        cancelAt: null,
+      },
     ] as never);
     const mockStripe = {
-      subscriptions: { retrieve: vi.fn().mockResolvedValue({ status: "active" }) },
+      subscriptions: { retrieve: vi.fn().mockResolvedValue({ status: "active", trial_end: null }) },
     };
     getStripe.mockReturnValue(mockStripe);
-    prismaMock.subscription.update.mockResolvedValue({} as never);
 
     const response = await GET(
       new Request("http://localhost/api/cron/sync-subscriptions", {
@@ -75,10 +87,136 @@ describe("GET /api/cron/sync-subscriptions", () => {
     );
     const body = await response.json();
     expect(body.stripeUpdated).toBe(1);
-    expect(prismaMock.subscription.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { status: "ACTIVE" } })
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1" },
+        data: expect.objectContaining({ status: "ACTIVE" }),
+      })
     );
     delete process.env.STRIPE_SECRET_KEY;
+  });
+
+  it("A308 : rattrape les dates d'un abonnement actif quand un webhook a été manqué", async () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.subscription.findMany.mockResolvedValue([
+      {
+        id: "sub-1",
+        societyId: "soc-1",
+        stripeSubscriptionId: "sub_stripe_1",
+        planId: "PRO",
+        status: "ACTIVE",
+        stripePriceId: "price_pro",
+        currentPeriodEnd: new Date("2026-12-01T00:00:00.000Z"),
+        trialEnd: null,
+        cancelAt: null,
+      },
+    ] as never);
+    const jan = Math.floor(new Date("2027-01-01T00:00:00.000Z").getTime() / 1000);
+    getStripe.mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn().mockResolvedValue({
+          status: "active",
+          items: { data: [{ price: { id: "price_pro" }, current_period_end: jan }] },
+          metadata: {},
+          trial_end: null,
+          cancel_at: jan,
+        }),
+      },
+    });
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/sync-subscriptions", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+    expect(body.stripeUpdated).toBe(1);
+    // Abonnements vivants relus, les plus anciennement vérifiés d'abord, par lot borné.
+    expect(prismaMock.subscription.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          stripeSubscriptionId: { not: null },
+          society: { isDemo: false },
+          OR: [
+            { status: { not: "CANCELED" } },
+            expect.objectContaining({ status: "CANCELED" }),
+          ],
+        }),
+        orderBy: { updatedAt: "asc" },
+        take: expect.any(Number),
+      })
+    );
+    // Écriture conditionnelle : l'abonnement courant n'a pas changé entre-temps.
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1" },
+      data: expect.objectContaining({
+        currentPeriodEnd: new Date("2027-01-01T00:00:00.000Z"),
+        cancelAt: new Date("2027-01-01T00:00:00.000Z"),
+        status: "ACTIVE",
+        planId: "PRO",
+      }),
+    });
+    delete process.env.STRIPE_SECRET_KEY;
+  });
+
+  it("relecture adverse : une ligne CANCELED récente encore facturée chez Stripe est rattrapée", async () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.subscription.findMany.mockResolvedValue([
+      {
+        id: "sub-1", societyId: "soc-1", stripeSubscriptionId: "sub_stripe_1", planId: "PRO", status: "CANCELED",
+        stripePriceId: "price_pro", currentPeriodEnd: new Date("2026-04-20T00:00:00.000Z"), trialEnd: null, cancelAt: null,
+      },
+    ] as never);
+    getStripe.mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn().mockResolvedValue({ status: "active", items: { data: [{ price: { id: "price_pro" } }] }, trial_end: null, cancel_at: null }),
+      },
+    });
+    const response = await GET(
+      new Request("http://localhost/api/cron/sync-subscriptions", { headers: { Authorization: "Bearer cron-secret" } }) as never
+    );
+    const body = await response.json();
+    expect(body.stripeUpdated).toBe(1);
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1" },
+      data: expect.objectContaining({ status: "ACTIVE" }),
+    }));
+    delete process.env.STRIPE_SECRET_KEY;
+  });
+
+  it("abonnement inconnu chez Stripe : statut seul passé à CANCELED ; autre erreur : tentative datée", async () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.subscription.findMany.mockResolvedValue([
+      { id: "sub-1", societyId: "soc-1", stripeSubscriptionId: "sub_absent", planId: "PRO", status: "ACTIVE", stripePriceId: null, currentPeriodEnd: null, trialEnd: null, cancelAt: null },
+      { id: "sub-2", societyId: "soc-2", stripeSubscriptionId: "sub_panne", planId: "PRO", status: "ACTIVE", stripePriceId: null, currentPeriodEnd: null, trialEnd: null, cancelAt: null },
+    ] as never);
+    const retrieve = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error("No such subscription"), { code: "resource_missing" }))
+      .mockRejectedValueOnce(new Error("Stripe 503"));
+    getStripe.mockReturnValue({ subscriptions: { retrieve } });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const response = await GET(
+      new Request("http://localhost/api/cron/sync-subscriptions", { headers: { Authorization: "Bearer cron-secret" } }) as never
+    );
+    const body = await response.json();
+    expect(body.stripeFailed).toBe(1);
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: "sub-1", stripeSubscriptionId: "sub_absent", status: { not: "CANCELED" } },
+      data: { status: "CANCELED" },
+    });
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: "sub-2" },
+      data: { updatedAt: expect.any(Date) },
+    });
+    delete process.env.STRIPE_SECRET_KEY;
+  });
+
+  it("durée maximale portée à 300 s", async () => {
+    const route = await import("./route");
+    expect(route.maxDuration).toBe(300);
   });
 
   it("ne synchronise pas Stripe si STRIPE_SECRET_KEY absent", async () => {

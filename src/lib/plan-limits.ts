@@ -1,9 +1,20 @@
 import { prisma } from "@/lib/prisma";
-import { PLANS, getStripe, planIdFromPriceId } from "@/lib/stripe";
+import { PLANS, getStripe } from "@/lib/stripe";
 import type { PlanId } from "@/lib/stripe";
 import { env } from "@/lib/env";
 import { isMandataireSiret, isUserSuperAdmin, normalizeSiret } from "@/lib/proprietaire-access";
 import { DEMO_PLAN_NAME, DEMO_SOCIETY_MAX_LOTS, isDemoSociety } from "@/lib/demo-society";
+import { stripeSubscriptionState, subscriptionStateChanged } from "@/lib/stripe-subscription-state";
+import {
+  computeOwnerCoverage,
+  isImplicitTrialRunning,
+  societiesLosingCoverage,
+  loadOwnerScopeForSociety,
+  loadOwnerScopeForUser,
+  societyCountLabel,
+  type OwnerCoverage,
+  type OwnerScope,
+} from "@/lib/subscription-coverage";
 
 /**
  * Une société appartient-elle au groupe mandataire (MTG Holding), auquel cas
@@ -33,72 +44,14 @@ export async function isSocietyBillingExempt(societyId: string): Promise<boolean
 }
 
 /**
- * Retourne tous les societyId qui partagent le même Proprietaire que la
- * société passée en argument (y compris elle-même). Si la société n'a pas
- * de Proprietaire renseigné, retourne juste `[societyId]`.
- *
- * Résilient : si la lookup échoue (test non mocké, DB indisponible…), on
- * retombe sur `[societyId]` plutôt que de bloquer l'évaluation d'un plan.
+ * Formule effective d'une société : celle de l'abonnement de son propriétaire si elle
+ * est couverte (`computeOwnerCoverage`, source unique), sinon sa propre fiche (essai :
+ * formule de l'essai ; abonnement résilié ou impayé : Starter).
  */
-async function getGroupSocietyIds(societyId: string): Promise<string[]> {
-  try {
-    const soc = await prisma.society.findUnique({
-      where: { id: societyId },
-      select: { proprietaireId: true },
-    });
-    if (!soc?.proprietaireId) return [societyId];
-    const siblings = await prisma.society.findMany({
-      where: { proprietaireId: soc.proprietaireId },
-      select: { id: true },
-    });
-    const ids = siblings?.map((s) => s.id) ?? [];
-    return ids.length > 0 ? ids : [societyId];
-  } catch {
-    return [societyId];
-  }
-}
-
-/**
- * Retourne le plan effectif d'une société en tenant compte de la couverture
- * par un abonnement propriétaire (multi-société).
- */
-async function getEffectivePlan(societyId: string): Promise<PlanId> {
-  const ownPlan = await getSocietyPlan(societyId);
-  const ownLimits = PLANS[ownPlan];
-  // Si le plan propre est illimité, pas besoin d'aller plus loin
-  if (ownLimits.maxLots === -1 && ownLimits.maxUsers === -1) return ownPlan;
-
-  const coverage = await checkCoveredByOwnerSubscription(societyId);
-  if (!coverage.covered || coverage.overLimit) return ownPlan;
-
-  // Trouver le meilleur plan actif parmi toutes les sociétés des admins ET
-  // du même groupe (Proprietaire) — un abonnement souscrit par une société
-  // du groupe couvre les autres sociétés du groupe.
-  const admins = await prisma.userSociety.findMany({
-    where: { societyId, role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] } },
-    select: { userId: true },
-  });
-  const adminUserIds = admins.map((a) => a.userId);
-  const allMemberships = adminUserIds.length > 0
-    ? await prisma.userSociety.findMany({
-        where: { userId: { in: adminUserIds }, role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] } },
-        select: { societyId: true },
-      })
-    : [];
-  const groupSocietyIds = await getGroupSocietyIds(societyId);
-  const allSocietyIds = [
-    ...new Set([
-      ...allMemberships.map((m) => m.societyId),
-      ...groupSocietyIds,
-    ]),
-  ];
-  const activeSubs = await prisma.subscription.findMany({
-    where: { societyId: { in: allSocietyIds }, status: "ACTIVE" },
-    select: { planId: true },
-  });
-  const planRank: Record<string, number> = { ENTERPRISE: 3, PRO: 2, STARTER: 1 };
-  const bestPlanId = activeSubs.sort((a, b) => (planRank[b.planId] ?? 0) - (planRank[a.planId] ?? 0))[0]?.planId as PlanId | undefined;
-  return bestPlanId ?? ownPlan;
+export async function getEffectivePlan(societyId: string): Promise<PlanId> {
+  const scope = await loadOwnerScopeForSociety(societyId);
+  if (scope?.coverage.planId && scope.coverage.coveredIds.has(societyId)) return scope.coverage.planId;
+  return getSocietyPlan(societyId);
 }
 
 /** Places de lots restantes d'une société selon son plan effectif. */
@@ -107,7 +60,7 @@ export type LotQuota =
   | { limited: true; maxLots: number; planName: string; used: number; remaining: number };
 
 /**
- * Plafond de lots de la société (plan effectif, couverture de groupe comprise),
+ * Plafond de lots de la société (plan effectif, couverture par le propriétaire comprise),
  * lots existants et places restantes. Société exemptée ou plan illimité :
  * `{ limited: false }`.
  */
@@ -154,33 +107,49 @@ export async function checkLotLimit(societyId: string): Promise<{ allowed: boole
   return { allowed: true };
 }
 
+/** Résultat du contrôle de création de société (modèle « un abonnement par propriétaire »). */
+export type SocietyLimitCheck = {
+  allowed: boolean;
+  message?: string;
+  /**
+   * La nouvelle société sera couverte tout de suite par l'abonnement du propriétaire
+   * (aucun essai ouvert pour elle). false : première société, essai de 14 jours.
+   */
+  coveredBySubscription?: boolean;
+  /** Nombre maximal de sociétés possédées après création (recompté sous verrou) ; absent = sans limite. */
+  maxOwnedSocieties?: number;
+};
+
 /**
- * Verifie si un utilisateur a atteint la limite de societes de son plan.
+ * Création d'une société par `userId`, qui en devient le propriétaire (`ownerId`).
+ * - Abonnement en cours : couverte tout de suite s'il reste une place dans le quota de
+ *   la formule, sinon refus avec invitation à changer de formule.
+ * - Sans abonnement payant : une seule société, à l'essai 14 jours.
+ * - Propriétaire d'une société exemptée (groupe mandataire) : sans limite.
+ * Les sociétés de démonstration ne comptent pas (audit A264).
  */
-export async function checkSocietyLimit(userId: string): Promise<{ allowed: boolean; message?: string }> {
-  // La société de démonstration ne compte pas dans le quota (audit A264).
-  const userSocieties = await prisma.userSociety.findMany({
-    where: { userId, society: { isDemo: false } },
-    select: { societyId: true },
-  });
+export async function checkSocietyLimit(userId: string): Promise<SocietyLimitCheck> {
+  const scope = await loadOwnerScopeForUser(userId);
+  if (scope.hasExemptSociety) return { allowed: true };
 
-  if (userSocieties.length === 0) return { allowed: true };
-
-  let maxAllowed = 1;
-  for (const us of userSocieties) {
-    const plan = await getSocietyPlan(us.societyId);
-    const limits = PLANS[plan];
-    if (limits.maxSocieties === -1) return { allowed: true };
-    if (limits.maxSocieties > maxAllowed) maxAllowed = limits.maxSocieties;
-  }
-
-  if (userSocieties.length >= maxAllowed) {
+  const count = scope.societies.length;
+  const { coverage } = scope;
+  if (coverage.planId) {
+    const planName = PLANS[coverage.planId].name;
+    if (coverage.quota === -1) return { allowed: true, coveredBySubscription: true };
+    if (count < coverage.quota) {
+      return { allowed: true, coveredBySubscription: true, maxOwnedSocieties: coverage.quota };
+    }
     return {
       allowed: false,
-      message: `Limite de ${maxAllowed} sociétés atteinte. Passez au plan supérieur.`,
+      message: `Votre formule ${planName} couvre ${societyCountLabel(coverage.quota)} et vous en avez déjà ${count}. Passez à la formule supérieure depuis Compte › Abonnement pour créer une nouvelle société.`,
     };
   }
-  return { allowed: true };
+  if (count === 0) return { allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 };
+  return {
+    allowed: false,
+    message: "Sans abonnement payant, une seule société peut être créée, avec son essai gratuit de 14 jours. Souscrivez une formule depuis Compte › Abonnement pour créer d'autres sociétés.",
+  };
 }
 
 /**
@@ -218,19 +187,33 @@ export async function checkUserLimit(societyId: string): Promise<{ allowed: bool
   return { allowed: true };
 }
 
-/**
- * Verifie si l'abonnement d'une societe est actif (non expire, non annule).
- * Gère aussi l'expiration de l'essai implicite (trialEnd dépassé).
- * Si un abonnement Stripe existe et que le statut DB n'est pas ACTIVE,
- * effectue une synchronisation Stripe silencieuse avant de décider.
- */
-export async function checkSubscriptionActive(societyId: string): Promise<{
+export type SubscriptionActiveCheck = {
   active: boolean;
   message?: string;
   status?: string;
   trialEnd?: Date | null;
   daysLeft?: number;
-}> {
+};
+
+function daysLeftUntil(date: Date | null | undefined): number | undefined {
+  if (!date) return undefined;
+  return Math.max(0, Math.ceil((date.getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
+}
+
+/**
+ * Accès en écriture d'une société (sinon : lecture seule, données conservées).
+ *
+ * Décidé par la couverture de l'abonnement du propriétaire (`computeOwnerCoverage`) :
+ * - société couverte → active ;
+ * - sinon, essai implicite de 14 jours en cours → active (statut TRIALING) ;
+ * - sinon → inactive : essai terminé (TRIAL_EXPIRED), hors quota de la formule du
+ *   propriétaire (OVER_LIMIT), paiement en échec (PAST_DUE — coupé dès le premier
+ *   échec), abonnement résilié ou abandonné (CANCELED, UNPAID, INCOMPLETE), aucun
+ *   abonnement (NONE).
+ * Un abonnement Stripe lié dont le statut n'est pas ACTIVE est relu chez Stripe avant
+ * de décider (webhook manqué).
+ */
+export async function checkSubscriptionActive(societyId: string): Promise<SubscriptionActiveCheck> {
   // Groupe mandataire (MTG Holding) : sort de la facturation du site.
   if (await isSocietyBillingExempt(societyId)) {
     return { active: true, status: "EXEMPT" };
@@ -240,11 +223,46 @@ export async function checkSubscriptionActive(societyId: string): Promise<{
     return { active: true, status: "DEMO" };
   }
 
-  let subscription = await prisma.subscription.findUnique({
-    where: { societyId },
-  });
+  let subscription = await prisma.subscription.findUnique({ where: { societyId } });
+  if (subscription && subscription.status !== "ACTIVE" && subscription.stripeSubscriptionId) {
+    subscription = await refreshFromStripe(subscription);
+  }
 
-  // Pas d'abonnement du tout = pas de société valide
+  const scope = await loadOwnerScopeForSociety(societyId);
+  // Périmètre illisible (société introuvable) : la société ne dépend que de sa propre fiche.
+  const coverage = scope?.coverage
+    ?? computeOwnerCoverage(subscription ? [{ id: societyId, name: "", createdAt: new Date(0), subscription }] : []);
+
+  if (coverage.coveredIds.has(societyId)) {
+    // Période d'essai Stripe de la société de facturation : jours restants affichés.
+    if (subscription?.status === "TRIALING" && subscription.stripeSubscriptionId) {
+      return { active: true, status: "TRIALING", trialEnd: subscription.trialEnd, daysLeft: daysLeftUntil(subscription.trialEnd) };
+    }
+    return { active: true, status: "ACTIVE" };
+  }
+
+  if (subscription && isImplicitTrialRunning(subscription)) {
+    return { active: true, status: "TRIALING", trialEnd: subscription.trialEnd, daysLeft: daysLeftUntil(subscription.trialEnd) };
+  }
+
+  // Essai implicite terminé : clos en base (statut CANCELED, données conservées).
+  if (subscription && subscription.status === "TRIALING" && !subscription.stripeSubscriptionId) {
+    await prisma.subscription.updateMany({
+      where: { id: subscription.id, status: "TRIALING", stripeSubscriptionId: null },
+      data: { status: "CANCELED" },
+    });
+    if (coverage.planId) return overLimitResult(coverage, scope);
+    return {
+      active: false,
+      status: "TRIAL_EXPIRED",
+      trialEnd: subscription.trialEnd,
+      message: "Votre période d'essai est terminée. Souscrivez un abonnement pour continuer : vos données sont conservées en lecture seule.",
+    };
+  }
+
+  // Le propriétaire a un abonnement en cours, mais cette société est hors quota.
+  if (coverage.planId) return overLimitResult(coverage, scope);
+
   if (!subscription) {
     return {
       active: false,
@@ -253,222 +271,60 @@ export async function checkSubscriptionActive(societyId: string): Promise<{
     };
   }
 
-  // Si le statut n'est pas ACTIVE et qu'un abonnement Stripe existe,
-  // tenter une synchronisation silencieuse depuis Stripe
-  if (subscription.status !== "ACTIVE" && subscription.stripeSubscriptionId) {
-    try {
-      const stripeSub = await getStripe().subscriptions.retrieve(subscription.stripeSubscriptionId);
-      const statusMap: Record<string, string> = {
-        trialing: "TRIALING", active: "ACTIVE", past_due: "PAST_DUE",
-        canceled: "CANCELED", unpaid: "UNPAID", incomplete: "INCOMPLETE",
-        incomplete_expired: "CANCELED", paused: "CANCELED",
-      };
-      const newStatus = statusMap[stripeSub.status] ?? "INCOMPLETE";
-      const priceId = stripeSub.items.data[0]?.price?.id ?? null;
-      const resolvedPlanId = (priceId ? planIdFromPriceId(priceId) : null)
-        ?? (stripeSub.metadata?.planId as PlanId | undefined)
-        ?? subscription.planId;
-      const item = stripeSub.items?.data?.[0];
-      const rawItem = item as unknown as Record<string, unknown>;
-      const periodEnd = typeof rawItem?.current_period_end === "number"
-        ? new Date(rawItem.current_period_end * 1000) : null;
-
-      subscription = await prisma.subscription.update({
-        where: { id: subscription.id },
-        data: {
-          status: newStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
-          planId: resolvedPlanId as "STARTER" | "PRO" | "ENTERPRISE",
-          stripePriceId: priceId,
-          currentPeriodEnd: periodEnd,
-          trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : subscription.trialEnd,
-          cancelAt: stripeSub.cancel_at ? new Date(stripeSub.cancel_at * 1000) : null,
-          ...(stripeSub.trial_end ? { trialUsed: true } : {}),
-        },
-      });
-    } catch {
-      // En cas d'erreur Stripe, continuer avec les données locales
-    }
-  }
-
-  // Statuts actifs
-  if (subscription.status === "ACTIVE") {
-    return { active: true, status: "ACTIVE" };
-  }
-
-  // Essai en cours : vérifier si la date d'expiration est dépassée
-  if (subscription.status === "TRIALING") {
-    if (subscription.trialEnd && new Date() > subscription.trialEnd) {
-      // Essai expiré : la couverture par l'abonnement d'une autre société du
-      // groupe ou de l'administrateur se vérifie AVANT de conclure (A87). Le
-      // statut de l'essai ne bascule en CANCELED que sans couverture.
-      const expiredTrialCoverage = await checkCoveredByOwnerSubscription(societyId);
-      if (expiredTrialCoverage.covered) {
-        return { active: true, status: "ACTIVE" };
-      }
-      await prisma.subscription.update({
-        where: { id: subscription.id },
-        data: { status: "CANCELED" },
-      });
-      if (expiredTrialCoverage.overLimit) {
-        return overLimitResult(expiredTrialCoverage);
-      }
-      return {
-        active: false,
-        status: "TRIAL_EXPIRED",
-        trialEnd: subscription.trialEnd,
-        message: "Votre période d'essai est terminée. Souscrivez un abonnement pour continuer.",
-      };
-    }
-    // Trial encore actif — vérifier si couvert par un abonnement ACTIVE d'une autre société
-    const trialOwnerCoverage = await checkCoveredByOwnerSubscription(societyId);
-    if (trialOwnerCoverage.covered) {
-      return { active: true, status: "ACTIVE" };
-    }
-    // Non couvert : afficher le warning d'essai
-    const daysLeft = subscription.trialEnd
-      ? Math.max(0, Math.ceil((subscription.trialEnd.getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
-      : null;
-    return {
-      active: true,
-      status: "TRIALING",
-      trialEnd: subscription.trialEnd,
-      daysLeft: daysLeft ?? undefined,
-    };
-  }
-
-  // Tous les autres statuts (CANCELED, PAST_DUE, UNPAID, INCOMPLETE)
-  // Vérifier si l'utilisateur admin a un abonnement ACTIVE sur une autre société
-  // et si ce plan couvre suffisamment de sociétés pour inclure celle-ci.
-  const ownerCoverage = await checkCoveredByOwnerSubscription(societyId);
-  if (ownerCoverage.covered) {
-    return { active: true, status: "ACTIVE" };
-  }
-  if (ownerCoverage.overLimit) {
-    return overLimitResult(ownerCoverage);
-  }
-
+  // Paiement en échec sur l'abonnement du propriétaire (porté par une autre de ses
+  // sociétés) : même statut et même message pour toutes ses sociétés.
+  const ownerPastDue = scope?.societies.some((s) => s.subscription?.status === "PAST_DUE") ?? false;
+  const status = subscription.status === "PAST_DUE" || ownerPastDue ? "PAST_DUE" : subscription.status;
   return {
     active: false,
-    status: subscription.status,
-    message: subscription.status === "PAST_DUE"
-      ? "Votre paiement a échoué. Veuillez mettre à jour votre moyen de paiement."
-      : "Votre abonnement n'est plus actif. Souscrivez un plan pour continuer.",
+    status,
+    message: status === "PAST_DUE"
+      ? "Votre paiement a échoué : vos sociétés sont en lecture seule. Mettez à jour votre moyen de paiement depuis Compte › Abonnement."
+      : "Votre abonnement n'est plus actif : vos données sont conservées en lecture seule. Souscrivez un plan pour continuer.",
   };
 }
 
-function overLimitResult(coverage: { planName?: string; maxSocieties?: number }) {
+function overLimitResult(coverage: OwnerCoverage, scope: OwnerScope | null): SubscriptionActiveCheck {
+  const planName = coverage.planId ? PLANS[coverage.planId].name : "";
+  const billing = scope?.societies.find((s) => s.id === coverage.billingSocietyId);
   return {
     active: false,
     status: "OVER_LIMIT",
-    message: `Votre plan ${coverage.planName ?? ""} est limité à ${coverage.maxSocieties} société${coverage.maxSocieties && coverage.maxSocieties > 1 ? "s" : ""}. Passez au plan supérieur pour activer cette société.`,
+    message: `Votre formule ${planName} couvre ${societyCountLabel(coverage.quota)}${billing ? ` (abonnement porté par « ${billing.name} »)` : ""} : cette société n'est pas couverte et reste en lecture seule. Passez à la formule supérieure pour la réactiver.`,
   };
 }
 
+type SubscriptionRow = NonNullable<Awaited<ReturnType<typeof prisma.subscription.findUnique>>>;
+
 /**
- * Vérifie si une société est couverte par l'abonnement ACTIVE de l'utilisateur admin,
- * en tenant compte de la limite de sociétés autorisées par le plan.
- *
- * Les sociétés sont priorisées par date de création (la plus ancienne = priorité 1).
- * La société sur laquelle l'abonnement est souscrit est toujours prioritaire (slot 0).
- *
- * Retourne :
- *   - covered: true  → société dans le quota du plan
- *   - overLimit: true → l'utilisateur a un plan actif mais cette société dépasse le quota
- *   - (les deux false) → pas de plan actif trouvé
+ * Relit chez Stripe un abonnement lié non ACTIVE et enregistre l'état relu (statut,
+ * formule, prix, dates — `stripeSubscriptionState`). Écriture conditionnelle : si un
+ * webhook a remplacé l'abonnement courant entre-temps, rien n'est recopié. En cas
+ * d'erreur Stripe, la ligne de la base est rendue telle quelle.
  */
-export async function checkCoveredByOwnerSubscription(societyId: string): Promise<{
-  covered: boolean;
-  overLimit: boolean;
-  planName?: string;
-  maxSocieties?: number;
-}> {
-  // 1. Trouver les admins de cette société
-  const admins = await prisma.userSociety.findMany({
-    where: {
-      societyId,
-      role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] },
-    },
-    select: { userId: true },
-  });
-
-  const adminUserIds = admins.map((a) => a.userId);
-
-  // 2a. Toutes les sociétés gérées par ces admins (y compris la courante)
-  const allMemberships = adminUserIds.length > 0
-    ? await prisma.userSociety.findMany({
-        where: {
-          userId: { in: adminUserIds },
-          role: { in: ["SUPER_ADMIN", "ADMIN_SOCIETE"] },
-        },
-        select: { societyId: true },
-      })
-    : [];
-
-  // 2b. Toutes les sociétés du MÊME groupe (Proprietaire) — un abonnement
-  // souscrit sur une société du groupe doit couvrir les autres sociétés
-  // du même groupe même si elles sont gérées par un admin différent.
-  const groupSocietyIds = await getGroupSocietyIds(societyId);
-
-  const allSocietyIds = [
-    ...new Set([
-      ...allMemberships.map((m) => m.societyId),
-      ...groupSocietyIds,
-    ]),
-  ];
-  if (allSocietyIds.length === 0) return { covered: false, overLimit: false };
-
-  // 3. Chercher le meilleur abonnement ACTIVE parmi toutes ces sociétés
-  const activeSubscriptions = (await prisma.subscription.findMany({
-    where: {
-      societyId: { in: allSocietyIds },
-      status: "ACTIVE",
-    },
-    select: { societyId: true, planId: true },
-  })) ?? [];
-  if (activeSubscriptions.length === 0) return { covered: false, overLimit: false };
-
-  // Prendre le plan le plus généreux (ENTERPRISE > PRO > STARTER)
-  const planRank: Record<string, number> = { ENTERPRISE: 3, PRO: 2, STARTER: 1 };
-  const bestSub = activeSubscriptions.sort(
-    (a, b) => (planRank[b.planId] ?? 0) - (planRank[a.planId] ?? 0)
-  )[0];
-
-  const planId = bestSub.planId as PlanId;
-  const limits = PLANS[planId];
-  const maxSocieties = limits?.maxSocieties ?? 1;
-
-  // Plan illimité → toujours couvert
-  if (maxSocieties === -1) return { covered: true, overLimit: false };
-
-  // 4. Ordonner les sociétés par date de création (la plus ancienne en premier)
-  //    La société sur laquelle l'abonnement est souscrit est toujours en tête.
-  // Une société de démonstration n'occupe aucune place du plan (audit A264).
-  const societies = await prisma.society.findMany({
-    where: { id: { in: allSocietyIds }, isDemo: false },
-    select: { id: true, createdAt: true },
-    orderBy: { createdAt: "asc" },
-  });
-
-  // La société "payante" remonte en premier
-  const payingSocietyId = bestSub.societyId;
-  const sorted = [
-    ...societies.filter((s) => s.id === payingSocietyId),
-    ...societies.filter((s) => s.id !== payingSocietyId),
-  ];
-
-  const coveredIds = new Set(sorted.slice(0, maxSocieties).map((s) => s.id));
-
-  if (coveredIds.has(societyId)) {
-    return { covered: true, overLimit: false };
+async function refreshFromStripe(subscription: SubscriptionRow): Promise<SubscriptionRow> {
+  try {
+    const stripeSub = await getStripe().subscriptions.retrieve(subscription.stripeSubscriptionId!);
+    const state = stripeSubscriptionState(stripeSub, subscription.planId);
+    if (!subscriptionStateChanged(subscription, state)) return subscription;
+    const data = {
+      status: state.status,
+      planId: state.planId,
+      ...(state.stripePriceId ? { stripePriceId: state.stripePriceId } : {}),
+      currentPeriodEnd: state.currentPeriodEnd,
+      trialEnd: state.trialEnd ?? subscription.trialEnd,
+      cancelAt: state.cancelAt,
+      ...(state.trialEnd ? { trialUsed: true } : {}),
+    };
+    const result = await prisma.subscription.updateMany({
+      where: { id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId },
+      data,
+    });
+    return (result?.count ?? 0) > 0 ? { ...subscription, ...data } : subscription;
+  } catch {
+    // En cas d'erreur Stripe, continuer avec les données locales
+    return subscription;
   }
-
-  // Cette société existe mais dépasse le quota du plan
-  return {
-    covered: false,
-    overLimit: true,
-    planName: limits?.name,
-    maxSocieties,
-  };
 }
 
 /**
@@ -506,11 +362,13 @@ export async function requiresTwoFactor(userId: string): Promise<boolean> {
  * Verifie si une societe a acces a la signature electronique (plan ENTERPRISE uniquement).
  */
 export async function checkSignatureFeature(societyId: string): Promise<{ allowed: boolean; message?: string }> {
-  const plan = await getSocietyPlan(societyId);
+  // Formule effective : une société couverte par l'abonnement Enterprise de son
+  // propriétaire y a droit (modèle « un abonnement par propriétaire »).
+  const plan = await getEffectivePlan(societyId);
   if (plan !== "ENTERPRISE") {
     return {
       allowed: false,
-      message: "La signature electronique est reservee au plan Enterprise. Mettez a jour votre abonnement.",
+      message: "La signature électronique est réservée à la formule Enterprise. Mettez à jour votre abonnement.",
     };
   }
   return { allowed: true };
@@ -520,7 +378,7 @@ export async function checkSignatureFeature(societyId: string): Promise<{ allowe
  * Accès à l'API publique v1 (offre Enterprise, décision A247 du 17/12/2026).
  *
  * Autorisé si la société est exemptée (groupe mandataire), ou si son abonnement
- * est actif (couverture de groupe comprise, `checkSubscriptionActive`) ET que
+ * est actif (couverture par l'abonnement du propriétaire, `checkSubscriptionActive`) ET que
  * son plan effectif est ENTERPRISE. Vérifié à CHAQUE requête de l'API : un
  * abonnement expiré ou rétrogradé coupe l'accès immédiatement, sans révoquer
  * les clés.
@@ -552,55 +410,21 @@ export async function checkApiAccess(societyId: string): Promise<ApiAccessCheck>
   return { allowed: true };
 }
 
-/** Retrouve le planId d'une societe (STARTER par defaut).
- *  Si le statut n'est pas ACTIVE et qu'un abonnement Stripe existe,
- *  synchronise silencieusement depuis Stripe pour avoir le bon plan. */
+/** Formule inscrite sur la fiche de la société (Starter si absente, résiliée ou impayée). */
 async function getSocietyPlan(societyId: string): Promise<PlanId> {
   const subscription = await prisma.subscription.findUnique({
     where: { societyId },
-    select: { planId: true, status: true, stripeSubscriptionId: true, id: true, stripePriceId: true },
+    select: { planId: true, status: true },
   });
-
   if (!subscription) return "STARTER";
-
-  // Sync silencieuse si statut pas ACTIVE et Stripe configuré
-  if (subscription.status !== "ACTIVE" && subscription.stripeSubscriptionId) {
-    try {
-      const stripeSub = await getStripe().subscriptions.retrieve(subscription.stripeSubscriptionId);
-      const statusMap: Record<string, string> = {
-        trialing: "TRIALING", active: "ACTIVE", past_due: "PAST_DUE",
-        canceled: "CANCELED", unpaid: "UNPAID", incomplete: "INCOMPLETE",
-        incomplete_expired: "CANCELED", paused: "CANCELED",
-      };
-      const newStatus = statusMap[stripeSub.status] ?? "INCOMPLETE";
-      const priceId = stripeSub.items.data[0]?.price?.id ?? null;
-      const resolvedPlanId = (priceId ? planIdFromPriceId(priceId) : null)
-        ?? (stripeSub.metadata?.planId as PlanId | undefined)
-        ?? subscription.planId;
-      await prisma.subscription.update({
-        where: { id: subscription.id },
-        data: {
-          status: newStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
-          planId: resolvedPlanId as "STARTER" | "PRO" | "ENTERPRISE",
-          stripePriceId: priceId,
-          ...(stripeSub.trial_end ? { trialUsed: true } : {}),
-        },
-      });
-      if (newStatus === "CANCELED" || newStatus === "UNPAID") return "STARTER";
-      return resolvedPlanId as PlanId;
-    } catch {
-      // En cas d'erreur Stripe, utiliser les données locales
-    }
-  }
-
   if (subscription.status === "CANCELED" || subscription.status === "UNPAID") return "STARTER";
-  return subscription.planId as PlanId;
+  return (subscription.planId in PLANS ? subscription.planId : "STARTER") as PlanId;
 }
 
 /**
  * Niveau d'usage d'une société pour les quotas de consommation (IA, courriels) :
  * groupe exempté, plan effectif, et essai en cours (statut TRIALING ou absent,
- * non couvert par l'abonnement actif d'une autre société du même titulaire).
+ * société non couverte par l'abonnement de son propriétaire).
  */
 export type SocietyUsageTier = { exempt: boolean; planId: PlanId; trial: boolean };
 
@@ -612,11 +436,106 @@ export async function getSocietyUsageTier(societyId: string): Promise<SocietyUsa
     where: { societyId },
     select: { status: true },
   });
-  const planId = await getEffectivePlan(societyId);
-  let trial = !subscription || subscription.status === "TRIALING";
-  if (trial) {
-    const coverage = await checkCoveredByOwnerSubscription(societyId);
-    if (coverage.covered) trial = false;
-  }
+  const scope = await loadOwnerScopeForSociety(societyId);
+  const covered = Boolean(scope?.coverage.planId && scope.coverage.coveredIds.has(societyId));
+  const planId = covered ? scope!.coverage.planId! : await getSocietyPlan(societyId);
+  const trial = !covered && (!subscription || subscription.status === "TRIALING");
   return { exempt: false, planId, trial };
+}
+
+// ─── Changement de formule et résiliation : conséquences calculées d'avance ────
+
+/**
+ * Conséquences d'un changement de formule (`targetPlanId`) ou d'une résiliation
+ * (`targetPlanId` null) de l'abonnement porté par `societyId`, sans rien modifier.
+ *
+ * - `readOnlySocieties` : sociétés du propriétaire couvertes aujourd'hui et plus après
+ *   (elles passeraient en lecture seule, données conservées).
+ * - Rétrogradation (règle 6) : `blocked` tant que le propriétaire dépasse le quota de la
+ *   formule visée — sociétés, lots ou utilisateurs d'une société couverte ; `messages`
+ *   dit lesquels. Une résiliation n'est jamais bloquée (l'écran liste les sociétés).
+ * Les sociétés dont `viewerUserId` n'est pas membre sont comptées, jamais nommées.
+ */
+export interface PlanChangeImpact {
+  blocked: boolean;
+  messages: string[];
+  /** Noms des sociétés (dont l'utilisateur est membre) qui passeraient en lecture seule. */
+  readOnlySocieties: string[];
+  /** Autres sociétés du propriétaire, dont l'utilisateur n'est pas membre, qui passeraient en lecture seule. */
+  otherReadOnlyCount: number;
+}
+
+export async function computePlanChangeImpact(
+  societyId: string,
+  targetPlanId: PlanId | null,
+  viewerUserId: string
+): Promise<PlanChangeImpact> {
+  const scope = await loadOwnerScopeForSociety(societyId);
+  if (!scope) return { blocked: false, messages: [], readOnlySocieties: [], otherReadOnlyCount: 0 };
+
+  const after = computeOwnerCoverage(scope.societies, { societyId, planId: targetPlanId });
+  const losing = societiesLosingCoverage(scope.coverage, after);
+
+  const memberships = (await prisma.userSociety.findMany({
+    where: { userId: viewerUserId, societyId: { in: scope.societies.map((s) => s.id) } },
+    select: { societyId: true },
+  })) ?? [];
+  const visible = new Set(memberships.map((m) => m.societyId));
+  const label = (s: { societyId: string; name: string }) => (visible.has(s.societyId) ? `« ${s.name} »` : null);
+
+  const readOnlySocieties = losing.filter((s) => visible.has(s.societyId)).map((s) => s.name);
+  const otherReadOnlyCount = losing.length - readOnlySocieties.length;
+
+  if (targetPlanId === null) {
+    return { blocked: false, messages: [], readOnlySocieties, otherReadOnlyCount };
+  }
+
+  const messages: string[] = [];
+  const targetName = PLANS[targetPlanId].name;
+  if (losing.length > 0) {
+    const named = losing.map(label).filter((n): n is string => n !== null);
+    const others = losing.length - named.length;
+    const list = [
+      ...named,
+      ...(others > 0 ? [`${others} autre${others > 1 ? "s" : ""} société${others > 1 ? "s" : ""} dont vous n'êtes pas membre`] : []),
+    ].join(", ");
+    messages.push(
+      `La formule ${targetName} couvre ${societyCountLabel(after.quota)} ; votre compte en compte ${scope.societies.length}. Ne seraient plus couvertes : ${list}.`
+    );
+  }
+
+  // Lots et utilisateurs de chaque société qui resterait couverte, selon la formule appliquée après le changement.
+  const limits = PLANS[after.planId ?? targetPlanId];
+  for (const line of after.societies.filter((s) => s.covered)) {
+    const name = label(line) ?? "une société dont vous n'êtes pas membre";
+    if (limits.maxLots !== -1) {
+      const lots = await prisma.lot.count({ where: { building: { societyId: line.societyId } } });
+      if (lots > limits.maxLots) messages.push(`${name} : ${lots} lots (limite de la formule ${limits.name} : ${limits.maxLots}).`);
+    }
+    if (limits.maxUsers !== -1) {
+      const users = await prisma.userSociety.count({ where: { societyId: line.societyId } });
+      if (users > limits.maxUsers) messages.push(`${name} : ${users} utilisateurs (limite de la formule ${limits.name} : ${limits.maxUsers}).`);
+    }
+  }
+
+  return { blocked: messages.length > 0, messages, readOnlySocieties, otherReadOnlyCount };
+}
+
+/** Lots et utilisateurs de la société dans les limites d'une formule (nouvelle souscription). */
+export async function checkUsageFitsPlan(societyId: string, planId: PlanId): Promise<{ allowed: boolean; message?: string }> {
+  const limits = PLANS[planId];
+  const reasons: string[] = [];
+  if (limits.maxLots !== -1) {
+    const lots = await prisma.lot.count({ where: { building: { societyId } } });
+    if (lots > limits.maxLots) reasons.push(`${lots} lots (limite : ${limits.maxLots})`);
+  }
+  if (limits.maxUsers !== -1) {
+    const users = await prisma.userSociety.count({ where: { societyId } });
+    if (users > limits.maxUsers) reasons.push(`${users} utilisateurs (limite : ${limits.maxUsers})`);
+  }
+  if (reasons.length === 0) return { allowed: true };
+  return {
+    allowed: false,
+    message: `La formule ${limits.name} ne suffit pas pour cette société : ${reasons.join(", ")}. Choisissez une formule supérieure ou réduisez votre utilisation.`,
+  };
 }

@@ -4,49 +4,35 @@ import { isDemoSociety } from "@/lib/demo-society";
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
-import { createCheckoutSession, createCustomerPortalSession, getStripe, PLANS, PRICE_IDS, planIdFromPriceId } from "@/lib/stripe";
-import { isSocietyBillingExempt } from "@/lib/plan-limits";
+import { createCheckoutSession, createCustomerPortalSession, expireOpenCheckoutSessions, getStripe, PLANS, PRICE_IDS, planIdFromPriceId } from "@/lib/stripe";
+import {
+  checkUsageFitsPlan,
+  computePlanChangeImpact,
+  getEffectivePlan,
+  isSocietyBillingExempt,
+  type PlanChangeImpact,
+} from "@/lib/plan-limits";
+import { hasContractInProgress, loadOwnerScopeForSociety } from "@/lib/subscription-coverage";
+import {
+  isBillableStripeStatus,
+  isEndedStripeStatus,
+  stripeSubscriptionState,
+  subscriptionStateChanged,
+} from "@/lib/stripe-subscription-state";
+import { decideSubscriptionEvent, needsCurrentSubscriptionCheck } from "@/lib/stripe-subscription-events";
 
 const PLAN_RANK: Record<string, number> = { STARTER: 0, PRO: 1, ENTERPRISE: 2 };
 
-async function checkDowngradeAllowed(
-  societyId: string,
-  targetPlanId: PlanId,
-  currentPlanId: PlanId
-): Promise<{ allowed: boolean; message?: string }> {
-  if ((PLAN_RANK[targetPlanId] ?? 0) >= (PLAN_RANK[currentPlanId] ?? 0)) {
-    return { allowed: true }; // upgrade ou même plan : toujours autorisé
-  }
-
-  const targetLimits = PLANS[targetPlanId];
-
-  // Vérifier les utilisateurs
-  if (targetLimits.maxUsers !== -1) {
-    const userCount = await prisma.userSociety.count({ where: { societyId } });
-    if (userCount > targetLimits.maxUsers) {
-      return {
-        allowed: false,
-        message: `Impossible de passer au plan ${targetLimits.name} : vous avez ${userCount} utilisateurs (limite : ${targetLimits.maxUsers}). Supprimez des utilisateurs avant de rétrograder.`,
-      };
-    }
-  }
-
-  // Vérifier les lots
-  if (targetLimits.maxLots !== -1) {
-    const lotCount = await prisma.lot.count({ where: { building: { societyId } } });
-    if (lotCount > targetLimits.maxLots) {
-      return {
-        allowed: false,
-        message: `Impossible de passer au plan ${targetLimits.name} : vous avez ${lotCount} lots (limite : ${targetLimits.maxLots}). Archivez des lots avant de rétrograder.`,
-      };
-    }
-  }
-
-  return { allowed: true };
+/**
+ * Contrat payant en cours (A304, A307) : un abonnement Stripe est lié ET il n'est pas
+ * résilié. Un essai implicite, un essai expiré ou un contrat résilié n'en sont pas :
+ * la formule (même identique) se souscrit alors par une nouvelle session de paiement.
+ */
+function hasLivePaidContract(sub: { stripeSubscriptionId: string | null; status: string } | null | undefined): boolean {
+  return Boolean(sub?.stripeSubscriptionId) && sub?.status !== "CANCELED";
 }
 import type { ActionResult } from "@/actions/society";
 import type { PlanId } from "@/lib/stripe";
-import { checkCoveredByOwnerSubscription } from "@/lib/plan-limits";
 import { env } from "@/lib/env";
 import {
   requireSocietyActionContext,
@@ -95,57 +81,34 @@ async function syncFromStripeIfNeeded(subscription: {
 
   try {
     const stripeSub = await getStripe().subscriptions.retrieve(subscription.stripeSubscriptionId);
-    const priceId = stripeSub.items.data[0]?.price?.id ?? null;
-    // Essayer de résoudre via price ID, sinon via metadata Stripe
-    const resolvedPlanId = (priceId ? planIdFromPriceId(priceId) : null)
-      ?? (stripeSub.metadata?.planId as PlanId | undefined)
-      ?? null;
+    const state = stripeSubscriptionState(stripeSub, subscription.planId ?? "STARTER");
 
-    const statusMap: Record<string, string> = {
-      trialing: "TRIALING",
-      active: "ACTIVE",
-      past_due: "PAST_DUE",
-      canceled: "CANCELED",
-      unpaid: "UNPAID",
-      incomplete: "INCOMPLETE",
-      incomplete_expired: "CANCELED",
-      paused: "CANCELED",
-    };
-    const mappedStatus = statusMap[stripeSub.status] ?? "INCOMPLETE";
-
-    // Extraire currentPeriodEnd depuis les items (Stripe v22+)
-    const item = stripeSub.items?.data?.[0];
-    const rawItem = item as unknown as Record<string, unknown>;
-    const periodEnd = typeof rawItem?.current_period_end === "number"
-      ? new Date(rawItem.current_period_end * 1000)
-      : null;
-
-    const needsUpdate =
-      (resolvedPlanId && resolvedPlanId !== subscription.planId) ||
-      mappedStatus !== subscription.status ||
-      (priceId && priceId !== subscription.stripePriceId);
-
-    if (needsUpdate) {
-      await prisma.subscription.update({
-        where: { id: subscription.id },
+    // A308 : les dates (fin de période, fin d'essai, résiliation prévue) entrent dans la
+    // comparaison — une échéance ou une résiliation relue chez Stripe est enregistrée et
+    // ne disparaît plus si Stripe ne répond pas à la consultation suivante.
+    if (subscriptionStateChanged(subscription, state)) {
+      // Écriture conditionnelle : si un webhook a remplacé l'abonnement courant entre la
+      // lecture et l'écriture, l'état de l'ancien abonnement n'est pas recopié.
+      const result = await prisma.subscription.updateMany({
+        where: { id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId },
         data: {
-          planId: (resolvedPlanId ?? subscription.planId) as "STARTER" | "PRO" | "ENTERPRISE",
-          status: mappedStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
-          stripePriceId: priceId,
-          currentPeriodEnd: periodEnd,
-          trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : null,
-          cancelAt: stripeSub.cancel_at ? new Date(stripeSub.cancel_at * 1000) : null,
+          planId: state.planId,
+          status: state.status,
+          ...(state.stripePriceId ? { stripePriceId: state.stripePriceId } : {}),
+          currentPeriodEnd: state.currentPeriodEnd,
+          trialEnd: state.trialEnd,
+          cancelAt: state.cancelAt,
         },
       });
-      await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
+      if ((result?.count ?? 0) > 0) await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
     }
 
     return {
-      planId: (resolvedPlanId ?? subscription.planId) as PlanId,
-      status: mappedStatus,
-      currentPeriodEnd: periodEnd,
-      trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : null,
-      cancelAt: stripeSub.cancel_at ? new Date(stripeSub.cancel_at * 1000) : null,
+      planId: state.planId,
+      status: state.status,
+      currentPeriodEnd: state.currentPeriodEnd,
+      trialEnd: state.trialEnd,
+      cancelAt: state.cancelAt,
       synced: true,
     };
   } catch (error) {
@@ -168,11 +131,33 @@ export async function getSubscription(
   features: readonly string[];
   limits: { maxLots: number; maxSocieties: number; maxUsers: number };
   hasStripeCustomer: boolean;
+  /** Contrat payant en cours (abonnement Stripe lié et non résilié) — A304, A307. */
+  hasLivePaidSubscription: boolean;
+  /**
+   * Couverture par l'abonnement du propriétaire (modèle « un abonnement par
+   * propriétaire », 16/12/2026). `limits` et `features` sont ceux de la formule qui
+   * s'applique à la société (celle du propriétaire si elle est couverte).
+   * `billingSocietyName` n'est rendu qu'à un membre de la société de facturation.
+   */
+  ownerCoverage: {
+    covered: boolean;
+    planName: string | null;
+    isBillingSociety: boolean;
+    billingSocietyName: string | null;
+    /** Nombre de sociétés couvertes par la formule (-1 : illimité, 0 : aucun abonnement). */
+    quota: number;
+    coveredCount: number;
+    ownedCount: number;
+    /** Un abonnement est déjà en cours sur une autre société du propriétaire : pas de second abonnement ici. */
+    ownerHasOtherSubscription: boolean;
+  } | null;
   usage: { users: number; lots: number };
   isExempt: boolean;
+  /** Société de démonstration : aucune souscription possible (boutons masqués). */
+  isDemo: boolean;
 }>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    const context = await requireSocietyActionContext(societyId, "LECTURE");
 
     const exempt = await isSocietyBillingExempt(societyId);
 
@@ -206,7 +191,48 @@ export async function getSubscription(
       cancelAt = synced.cancelAt;
     }
 
-    const plan = PLANS[planId];
+    // Un contrat propre en cours (même impayé) reste affiché tel quel : son statut prime.
+    const hasLivePaidSubscription = hasLivePaidContract(
+      subscription ? { stripeSubscriptionId: subscription.stripeSubscriptionId, status } : null
+    );
+    const demo = await isDemoSociety(societyId);
+
+    let ownerCoverage: {
+      covered: boolean;
+      planName: string | null;
+      isBillingSociety: boolean;
+      billingSocietyName: string | null;
+      quota: number;
+      coveredCount: number;
+      ownedCount: number;
+      ownerHasOtherSubscription: boolean;
+    } | null = null;
+    if (!exempt && !demo) {
+      const scope = await loadOwnerScopeForSociety(societyId);
+      if (scope) {
+        const { coverage } = scope;
+        const billing = scope.societies.find((s) => s.id === coverage.billingSocietyId) ?? null;
+        const viewerIsMember = billing
+          ? await prisma.userSociety.findFirst({
+              where: { userId: context.userId, societyId: billing.id },
+              select: { societyId: true },
+            })
+          : null;
+        ownerCoverage = {
+          covered: coverage.coveredIds.has(societyId),
+          planName: coverage.planId ? PLANS[coverage.planId].name : null,
+          isBillingSociety: coverage.billingSocietyId === societyId,
+          billingSocietyName: viewerIsMember ? billing?.name ?? null : null,
+          quota: coverage.quota,
+          coveredCount: coverage.coveredIds.size,
+          ownedCount: scope.societies.length,
+          ownerHasOtherSubscription: scope.societies.some((s) => s.id !== societyId && hasContractInProgress(s.subscription)),
+        };
+      }
+    }
+
+    // Formule qui s'applique à la société (limites et fonctions affichées).
+    const plan = PLANS[exempt || demo ? planId : await getEffectivePlan(societyId)];
 
     const [userCount, lotCount] = await Promise.all([
       prisma.userSociety.count({ where: { societyId } }),
@@ -228,80 +254,391 @@ export async function getSubscription(
           maxUsers: plan.maxUsers,
         },
         hasStripeCustomer: !!subscription?.stripeCustomerId,
+        hasLivePaidSubscription,
+        ownerCoverage,
         usage: { users: userCount, lots: lotCount },
         isExempt: exempt,
+        isDemo: demo,
       },
     };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[getSubscription]", error);
-    return { success: false, error: "Erreur lors de la recuperation" };
+    return { success: false, error: "Erreur lors de la récupération de l'abonnement" };
   }
 }
 
 const DEMO_SUBSCRIPTION_REFUSED =
   "La société de démonstration ne se souscrit pas : choisissez votre société réelle pour gérer l'abonnement.";
 
-// ─── Creer une session de checkout ─────────────────────────────────────────
+// ─── Relecture Stripe avant toute nouvelle souscription (relecture adverse, B1) ───
 
-export async function createCheckout(
+type LocalSubscriptionRow = {
+  id: string;
+  societyId: string;
+  status: string;
+  planId: string;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  trialUsed: boolean;
+  trialEnd: Date | null;
+};
+
+type StripeSub = Awaited<ReturnType<ReturnType<typeof getStripe>["subscriptions"]["retrieve"]>>;
+
+/**
+ * Abonnement Stripe encore facturable ou susceptible de reprendre (actif, en essai,
+ * impayé, en retard, suspendu) pour la société : l'abonnement enregistré d'abord, puis
+ * tous les abonnements de son client Stripe (`status: "all"`). Une ligne CANCELED en
+ * base ne prouve rien (Stripe injoignable, webhook manqué) : seul Stripe fait foi.
+ * Toute erreur Stripe remonte — l'appelant refuse alors d'ouvrir un paiement.
+ */
+async function findBillableStripeSubscription(row: LocalSubscriptionRow): Promise<StripeSub | null> {
+  const stripe = getStripe();
+  if (row.stripeSubscriptionId) {
+    try {
+      const stored = await stripe.subscriptions.retrieve(row.stripeSubscriptionId);
+      if (isBillableStripeStatus(stored.status)) return stored;
+    } catch (error) {
+      // Abonnement inconnu chez Stripe : rien de facturable de ce côté ; autre erreur : on remonte.
+      if ((error as { code?: unknown })?.code !== "resource_missing") throw error;
+    }
+  }
+  if (row.stripeCustomerId) {
+    const list = await stripe.subscriptions.list({ customer: row.stripeCustomerId, status: "all", limit: 100 });
+    const billable = (list.data ?? [])
+      .filter((sub) => isBillableStripeStatus(sub.status))
+      .filter((sub) => !sub.metadata?.societyId || sub.metadata.societyId === row.societyId)
+      .sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
+    if (billable[0]) return billable[0] as unknown as StripeSub;
+
+    // Complément (seconde relecture adverse) : sessions Checkout payées récemment pour
+    // ce client — un abonnement qu'elles ont créé n'est peut-être pas encore listé.
+    const since = Math.floor(Date.now() / 1000) - CHECKOUT_SESSION_LIFETIME_S;
+    const sessions = await stripe.checkout.sessions.list({
+      customer: row.stripeCustomerId,
+      status: "complete",
+      created: { gte: since },
+      limit: 100,
+    });
+    for (const session of sessions?.data ?? []) {
+      if (session.metadata?.societyId && session.metadata.societyId !== row.societyId) continue;
+      const subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+      if (!subscriptionId) continue;
+      const created = await stripe.subscriptions.retrieve(subscriptionId);
+      if (isBillableStripeStatus(created.status)) return created;
+    }
+  }
+  return null;
+}
+
+/** Durée de vie d'une session Checkout (24 h) : fenêtre des sessions relues. */
+const CHECKOUT_SESSION_LIFETIME_S = 24 * 60 * 60;
+
+type DbClient = Pick<typeof prisma, "subscription">;
+
+/**
+ * Client Stripe de la société, créé et enregistré AVANT le premier Checkout (seconde
+ * relecture adverse, B1 résiduel) : sans lui, un Checkout payé dont le webhook n'est pas
+ * encore traité restait invisible (aucun client à interroger) et un second onglet
+ * ouvrait un second client et un second abonnement.
+ *
+ * Troisième relecture : l'enregistrement est une écriture VALIDÉE, hors de la
+ * transaction du Checkout (un échec du Checkout ne l'annule plus), conditionnelle
+ * (`stripeCustomerId: null`) puis relue — le premier client enregistré fait foi. La clé
+ * d'idempotence n'accompagne que des paramètres constants (`metadata.societyId`) : un
+ * autre administrateur qui réessaie obtient le même client, jamais une erreur
+ * d'idempotence ; le nom de la société est complété ensuite (`customers.update`).
+ */
+async function ensureStripeCustomer(societyId: string, row: LocalSubscriptionRow | null): Promise<LocalSubscriptionRow> {
+  if (row?.stripeCustomerId) return row;
+  let customerId: string;
+  try {
+    const customer = await getStripe().customers.create(
+      { metadata: { societyId } },
+      { idempotencyKey: `mygestia-society-customer-${societyId}` }
+    );
+    customerId = customer.id;
+  } catch (error) {
+    // Requête concurrente (double clic) : le client a peut-être été enregistré par l'autre.
+    const reread = await prisma.subscription.findUnique({ where: { societyId } });
+    if (reread?.stripeCustomerId) return reread;
+    throw error;
+  }
+  if (row) {
+    await prisma.subscription.updateMany({ where: { id: row.id, stripeCustomerId: null }, data: { stripeCustomerId: customerId } });
+  } else {
+    // Aucune ligne (cas ancien) : créée sans accès propre (CANCELED, comme l'absence de
+    // ligne), avec le client — l'accès reste décidé par la couverture du propriétaire.
+    await prisma.subscription.upsert({
+      where: { societyId },
+      create: { societyId, status: "CANCELED", trialUsed: true, stripeCustomerId: customerId },
+      update: {},
+    });
+    await prisma.subscription.updateMany({ where: { societyId, stripeCustomerId: null }, data: { stripeCustomerId: customerId } });
+  }
+  const reread = await prisma.subscription.findUnique({ where: { societyId } });
+  if (!reread?.stripeCustomerId) throw new Error("Client Stripe non enregistré");
+  if (reread.stripeCustomerId === customerId) {
+    // Nom de la société sur la fiche Stripe : complément, jamais bloquant.
+    try {
+      const society = await prisma.society.findUnique({ where: { id: societyId }, select: { name: true } });
+      if (society?.name) await getStripe().customers.update(customerId, { name: society.name });
+    } catch (error) {
+      console.error("[ensureStripeCustomer] nom du client", error);
+    }
+  }
+  return reread;
+}
+
+/**
+ * Enregistre en base l'état d'un abonnement Stripe de la société (et le lie s'il est
+ * différent de l'abonnement enregistré), avec les mêmes règles que le webhook
+ * (`decideSubscriptionEvent`) et une écriture conditionnelle sur l'abonnement lu.
+ */
+async function linkStripeSubscription(
+  row: LocalSubscriptionRow,
+  stripeSub: StripeSub,
+  options: { db?: DbClient; ownUnpaidOrPaused?: boolean; deferCacheInvalidation?: boolean } = {}
+): Promise<boolean> {
+  const db = options.db ?? prisma;
+  const incoming = { id: stripeSub.id, status: stripeSub.status, created: stripeSub.created };
+  let current: { status: string; created: number } | null | undefined;
+  if (needsCurrentSubscriptionCheck(row, incoming)) {
+    try {
+      const stored = await getStripe().subscriptions.retrieve(row.stripeSubscriptionId!);
+      current = { status: stored.status, created: stored.created };
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== "resource_missing") throw error;
+      current = null;
+    }
+  }
+  // Règle dédiée (seconde relecture adverse, point 2) : un abonnement impayé ou suspendu
+  // de la société elle-même (metadata.societyId) est lié même si les règles du webhook ne
+  // le retiennent pas — sinon la page reproposait « Souscrire » et le refus se répétait.
+  const decision = options.ownUnpaidOrPaused ? { apply: true } : decideSubscriptionEvent({ local: row, incoming, current });
+  if (!decision.apply) return false;
+  const state = stripeSubscriptionState(stripeSub, row.planId ?? "STARTER");
+  const customer = typeof stripeSub.customer === "string" ? stripeSub.customer : stripeSub.customer?.id;
+  const linkWrite = () => db.subscription.updateMany({
+    where: { id: row.id, stripeSubscriptionId: row.stripeSubscriptionId },
+    data: {
+      stripeSubscriptionId: stripeSub.id,
+      ...(customer ? { stripeCustomerId: customer } : {}),
+      planId: state.planId,
+      status: state.status,
+      ...(state.stripePriceId ? { stripePriceId: state.stripePriceId } : {}),
+      currentPeriodEnd: state.currentPeriodEnd,
+      trialEnd: state.trialEnd,
+      cancelAt: state.cancelAt,
+      ...(stripeSub.trial_end ? { trialUsed: true } : {}),
+    },
+  });
+  const result = await linkWrite();
+  // Dans une transaction, l'appelant invalide APRÈS la validation (troisième relecture).
+  if ((result?.count ?? 0) > 0 && !options.deferCacheInvalidation) await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
+  return (result?.count ?? 0) > 0;
+}
+
+/** Stripe impose une fin d'essai au moins 48 h après la création de l'abonnement. */
+const MIN_TRIAL_END_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Fin de l'essai implicite en cours conservée à la souscription (relecture adverse,
+ * point 5) : les jours d'essai restants ne sont pas perdus. null si l'essai est terminé,
+ * lié à Stripe, ou s'achève dans moins de 48 h (paiement immédiat, signalé à l'écran).
+ */
+function remainingTrialEnd(row: LocalSubscriptionRow | null): Date | null {
+  if (!row || row.stripeSubscriptionId || row.status !== "TRIALING" || !row.trialEnd) return null;
+  return row.trialEnd.getTime() - Date.now() >= MIN_TRIAL_END_MS ? row.trialEnd : null;
+}
+
+// ─── Nouvelle souscription (première, après essai ou après résiliation) ────
+
+/** Verrou consultatif du propriétaire : une seule ouverture d'abonnement à la fois pour toutes ses sociétés. */
+function checkoutLockKey(ownerId: string | null, societyId: string): string {
+  return ownerId ? `subscription-checkout:owner:${ownerId}` : `subscription-checkout:${societyId}`;
+}
+
+const SECOND_SUBSCRIPTION_REFUSED = (societyName: string | null) =>
+  `Un abonnement est déjà en cours pour ce compte (${societyName ? `société « ${societyName} »` : "sur une autre société du même propriétaire"}) : un seul abonnement par propriétaire. Pour couvrir davantage de sociétés, changez de formule depuis la société qui porte l'abonnement.`;
+
+async function startNewSubscription(
+  userId: string,
   societyId: string,
   planId: PlanId,
-  billingPeriod: "monthly" | "yearly"
-): Promise<ActionResult<{ url: string }>> {
-  try {
-    // Souscrire ou changer d'offre engage la société : réservé aux administrateurs.
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  priceId: string
+): Promise<ActionResult<{ url?: string; updated?: boolean }>> {
+  // Hors verrou : l'usage de la société doit tenir dans la formule (A305) et le client
+  // Stripe est créé et ENREGISTRÉ (B1 résiduel).
+  const fit = await checkUsageFitsPlan(societyId, planId);
+  if (!fit.allowed) return { success: false, error: fit.message };
 
+  // Un seul abonnement par propriétaire (16/12/2026) : refus si une autre de ses sociétés
+  // porte déjà un contrat en cours (même impayé). Revérifié sous verrou ci-dessous.
+  const scope = await loadOwnerScopeForSociety(societyId);
+  const otherContract = async () => {
+    const other = scope?.societies.find((s) => s.id !== societyId && hasContractInProgress(s.subscription));
+    if (!other) return null;
+    const member = await prisma.userSociety.findFirst({ where: { userId, societyId: other.id }, select: { societyId: true } });
+    return SECOND_SUBSCRIPTION_REFUSED(member ? other.name : null);
+  };
+  const refusal = await otherContract();
+  if (refusal) return { success: false, error: refusal };
+
+  try {
+    await ensureStripeCustomer(societyId, await prisma.subscription.findUnique({ where: { societyId } }));
+  } catch (error) {
+    console.error("[startNewSubscription] client Stripe", error);
+    return { success: false, error: STRIPE_CHECK_FAILED };
+  }
+
+  const otherSocietyIds = (scope?.societies ?? []).map((s) => s.id).filter((id) => id !== societyId);
+
+  // Verrou par propriétaire pendant la vérification Stripe et l'ouverture du paiement :
+  // deux clics simultanés, ou deux sociétés du même propriétaire, sont sérialisés (le
+  // second relit, puis expire les sessions ouvertes avant d'ouvrir la sienne).
+  let linkedInTransaction = false;
+  const result = await prisma.$transaction(
+    async (tx): Promise<ActionResult<{ url?: string; updated?: boolean }>> => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${checkoutLockKey(scope?.ownerId ?? null, societyId)}))`;
+      const existingSub = await tx.subscription.findUnique({ where: { societyId } });
+      if (!existingSub?.stripeCustomerId) return { success: false, error: STRIPE_CHECK_FAILED };
+
+      // Autres sociétés du propriétaire, relues sous verrou : contrat en cours en base, ou
+      // abonnement encore facturable chez Stripe (webhook pas encore traité).
+      const others = otherSocietyIds.length > 0
+        ? ((await tx.subscription.findMany({ where: { societyId: { in: otherSocietyIds } } })) ?? [])
+        : [];
+      for (const other of others) {
+        if (hasContractInProgress(other)) {
+          const owned = scope?.societies.find((s) => s.id === other.societyId) ?? null;
+          const member = owned ? await tx.userSociety.findFirst({ where: { userId, societyId: owned.id }, select: { societyId: true } }) : null;
+          return { success: false, error: SECOND_SUBSCRIPTION_REFUSED(member ? owned?.name ?? null : null) };
+        }
+      }
+
+      let billable: StripeSub | null;
+      try {
+        for (const other of others) {
+          if (other.stripeCustomerId && (await findBillableStripeSubscription(other))) {
+            return { success: false, error: SECOND_SUBSCRIPTION_REFUSED(null) };
+          }
+        }
+        // B1 : un abonnement encore facturable chez Stripe interdit tout nouveau paiement.
+        billable = await findBillableStripeSubscription(existingSub);
+      } catch (error) {
+        console.error("[startNewSubscription] vérification Stripe impossible", error);
+        return { success: false, error: STRIPE_CHECK_FAILED };
+      }
+      if (billable) {
+        const ownUnpaidOrPaused =
+          (billable.status === "unpaid" || billable.status === "paused") &&
+          (billable.metadata?.societyId === societyId || billable.id === existingSub.stripeSubscriptionId);
+        const linked = await linkStripeSubscription(existingSub, billable, {
+          db: tx,
+          ownUnpaidOrPaused,
+          deferCacheInvalidation: true,
+        }).catch((error) => {
+          console.error("[startNewSubscription] resynchronisation", error);
+          return false;
+        });
+        linkedInTransaction = linked;
+        if (billable.status === "unpaid" || billable.status === "paused") {
+          return {
+            success: false,
+            error: `Un abonnement Stripe ${billable.status === "paused" ? "suspendu" : "impayé"} existe encore pour cette société : aucun nouveau paiement n'a été ouvert. Régularisez-le depuis « Gérer la facturation »${linked ? " (la page a été mise à jour)" : ""}.`,
+          };
+        }
+        return {
+          success: false,
+          error: linked
+            ? "Un abonnement Stripe est encore en cours pour cette société : aucun nouveau paiement n'a été ouvert. La page a été mise à jour ; utilisez « Changer de plan » ou « Gérer la facturation »."
+            : "Un abonnement Stripe est encore en cours pour cette société : aucun nouveau paiement n'a été ouvert. Consultez-le depuis « Gérer la facturation ».",
+        };
+      }
+
+      // Une seule session payable à la fois pour tout le propriétaire : les sessions
+      // ouvertes depuis ses autres sociétés sont expirées.
+      for (const other of others) {
+        if (other.stripeCustomerId) await expireOpenCheckoutSessions(other.societyId, other.stripeCustomerId);
+      }
+
+      const trialEnd = remainingTrialEnd(existingSub);
+      const trialDays = existingSub.trialUsed ? 0 : 14;
+      const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
+      const url = await createCheckoutSession({
+        societyId,
+        userId,
+        priceId,
+        planId,
+        // {CHECKOUT_SESSION_ID} : Stripe le remplace ; le retour relit CETTE session.
+        successUrl: `${baseUrl}/compte/abonnement?success=true&session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: `${baseUrl}/compte/abonnement?canceled=true`,
+        trialDays,
+        trialEnd,
+        stripeCustomerId: existingSub.stripeCustomerId,
+      });
+      return { success: true, data: { url } };
+    },
+    { maxWait: 15_000, timeout: 60_000 }
+  );
+  // Après validation seulement : contrôle d'offre de l'API publique.
+  if (linkedInTransaction) await invalidateApiAccessCache();
+  return result;
+}
+
+const STRIPE_CHECK_FAILED =
+  "Impossible de vérifier vos abonnements auprès de Stripe pour le moment : aucun paiement n'a été ouvert. Réessayez dans quelques minutes.";
+
+/** Formule actuelle : déduite du prix Stripe enregistré, sinon de la fiche (source unique : impact ET montée/rétrogradation). */
+function currentPlanOf(sub: { stripePriceId: string | null; planId: string }, stripePriceId?: string | null): PlanId {
+  const price = stripePriceId ?? sub.stripePriceId;
+  return ((price ? planIdFromPriceId(price) : null) ?? sub.planId) as PlanId;
+}
+
+function planChangeRefusal(impact: PlanChangeImpact): string {
+  return `Rétrogradation impossible : ${impact.messages.join(" ")} Réduisez d'abord votre utilisation, ou conservez la formule actuelle.`;
+}
+
+// ─── Conséquences d'un changement de formule (A305, règle 6 du 16/12/2026) ───
+
+/**
+ * Calcule, sans rien modifier ni appeler Stripe, les conséquences du passage à
+ * `planId` : sociétés du propriétaire qui ne seraient plus couvertes, lots et
+ * utilisateurs au-delà des limites. Une rétrogradation qui dépasse le quota est
+ * refusée ; `changeSubscriptionPlan` refait le calcul.
+ */
+export async function previewPlanChange(
+  societyId: string,
+  planId: PlanId
+): Promise<ActionResult<PlanChangeImpact>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
     if (await isSocietyBillingExempt(societyId)) {
       return { success: false, error: "Cette société fait partie du groupe mandataire et n'est pas soumise à la facturation du site." };
     }
     if (await isDemoSociety(societyId)) {
       return { success: false, error: DEMO_SUBSCRIPTION_REFUSED };
     }
+    if (!PLANS[planId]) return { success: false, error: "Formule inconnue." };
 
-    const priceId = PRICE_IDS[planId]?.[billingPeriod];
-    if (!priceId || priceId.trim() === "") {
-      return { success: false, error: `L'offre ${planId} (${billingPeriod}) n'est pas encore configurée. Contactez le support.` };
-    }
-
-    // Vérifier si cette société a déjà bénéficié d'un trial — si oui, pas de nouveau trial
     const existingSub = await prisma.subscription.findUnique({ where: { societyId } });
-
-    // Garde-fou anti-doublon : refuser si la société est déjà couverte par un
-    // autre abonnement ACTIVE souscrit par un admin (même user OU autre admin).
-    // Évite que deux admins de la même société paient en parallèle.
-    if (!existingSub?.stripeSubscriptionId) {
-      const coverage = await checkCoveredByOwnerSubscription(societyId);
-      if (coverage.covered && !coverage.overLimit) {
-        return {
-          success: false,
-          error: `Cette société est déjà couverte par un abonnement ${coverage.planName ?? "actif"}. Aucun nouvel abonnement n'est nécessaire — utilisez le portail Stripe de l'abonnement existant pour gérer votre plan.`,
-        };
-      }
+    if (!existingSub || !hasLivePaidContract(existingSub)) {
+      const fit = await checkUsageFitsPlan(societyId, planId);
+      return {
+        success: true,
+        data: { blocked: !fit.allowed, messages: fit.message ? [fit.message] : [], readOnlySocieties: [], otherReadOnlyCount: 0 },
+      };
     }
-
-    const trialDays = existingSub?.trialUsed ? 0 : 14;
-
-    const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
-    const url = await createCheckoutSession({
-      societyId,
-      userId: context.userId,
-      priceId,
-      planId,
-      successUrl: `${baseUrl}/compte/abonnement?success=true`,
-      cancelUrl: `${baseUrl}/compte/abonnement?canceled=true`,
-      trialDays,
-      stripeCustomerId: existingSub?.stripeCustomerId ?? null,
-    });
-
-    return { success: true, data: { url } };
+    const impact = await computePlanChangeImpact(societyId, planId, context.userId);
+    return { success: true, data: impact };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[createCheckout]", error);
-    return { success: false, error: "Erreur lors de la creation du checkout" };
+    console.error("[previewPlanChange]", error);
+    return { success: false, error: "Impossible de calculer les conséquences du changement de formule." };
   }
 }
 
@@ -325,38 +662,24 @@ export async function changeSubscriptionPlan(
 
     const priceId = PRICE_IDS[planId]?.[billingPeriod];
     if (!priceId || priceId.trim() === "") {
-      return { success: false, error: `L'offre ${planId} (${billingPeriod}) n'est pas encore configurée. Contactez le support.` };
+      return { success: false, error: `L'offre ${PLANS[planId]?.name ?? planId} (${billingPeriod === "yearly" ? "annuelle" : "mensuelle"}) n'est pas encore configurée. Contactez le support.` };
     }
 
     const existingSub = await prisma.subscription.findUnique({ where: { societyId } });
 
-    // Pas d'abonnement Stripe actif → Checkout (première souscription)
-    if (!existingSub?.stripeSubscriptionId) {
-      // Garde-fou anti-doublon (idem createCheckout).
-      const coverage = await checkCoveredByOwnerSubscription(societyId);
-      if (coverage.covered && !coverage.overLimit) {
-        return {
-          success: false,
-          error: `Cette société est déjà couverte par un abonnement ${coverage.planName ?? "actif"}. Aucun nouvel abonnement n'est nécessaire — utilisez le portail Stripe de l'abonnement existant pour gérer votre plan.`,
-        };
-      }
-      const trialDays = existingSub?.trialUsed ? 0 : 14;
-      const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
-      const url = await createCheckoutSession({
-        societyId,
-        userId: context.userId,
-        priceId,
-        planId,
-        successUrl: `${baseUrl}/compte/abonnement?success=true`,
-        cancelUrl: `${baseUrl}/compte/abonnement?canceled=true`,
-        trialDays,
-        stripeCustomerId: existingSub?.stripeCustomerId ?? null,
-      });
-      return { success: true, data: { url } };
+    // Pas de contrat payant en cours (essai, essai expiré, contrat résilié) → nouvelle
+    // souscription par Checkout, même pour la formule déjà inscrite (A304, A307).
+    if (!existingSub || !hasLivePaidContract(existingSub)) {
+      return await startNewSubscription(context.userId, societyId, planId, priceId);
     }
 
-    // Abonnement Stripe existant → mise à jour directe avec prorata
-    const stripeSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId);
+    // Contrat Stripe existant → mise à jour directe avec prorata
+    const stripeSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId!);
+    // Contrat résilié chez Stripe alors que la base n'est pas encore à jour (webhook en
+    // retard) : il ne se modifie plus, on en souscrit un nouveau (A307).
+    if (isEndedStripeStatus(stripeSub.status)) {
+      return await startNewSubscription(context.userId, societyId, planId, priceId);
+    }
     const currentItem = stripeSub.items.data[0];
 
     if (!currentItem) {
@@ -367,10 +690,13 @@ export async function changeSubscriptionPlan(
       return { success: false, error: "Vous êtes déjà sur ce plan avec cette fréquence de facturation." };
     }
 
-    // Vérifier que le downgrade est possible (usage actuel ≤ limites du plan cible)
-    const downgradeCheck = await checkDowngradeAllowed(societyId, planId, existingSub.planId as PlanId);
-    if (!downgradeCheck.allowed) {
-      return { success: false, error: downgradeCheck.message };
+    // Règle 6 (16/12/2026) : conséquences calculées AVANT tout appel de modification —
+    // sociétés du propriétaire qui ne seraient plus couvertes, lots et utilisateurs
+    // au-delà des limites. Toute conséquence bloque (jamais de suspension silencieuse).
+    const currentPlanId = currentPlanOf(existingSub, currentItem.price.id);
+    const impact = await computePlanChangeImpact(societyId, planId, context.userId);
+    if (impact.blocked) {
+      return { success: false, error: planChangeRefusal(impact) };
     }
 
     // always_invoice : Stripe émet immédiatement une facture proratisée
@@ -382,15 +708,16 @@ export async function changeSubscriptionPlan(
     // paiement en échec laissait l'abonnement sur l'offre supérieure.
     // Stripe n'accepte pas `metadata` avec une mise à jour en attente : la
     // métadonnée planId est posée après confirmation du paiement.
-    const isUpgrade = (PLAN_RANK[planId] ?? 0) > (PLAN_RANK[existingSub.planId] ?? 0);
+    // Même source que le calcul des conséquences (prix Stripe actuel).
+    const isUpgrade = (PLAN_RANK[planId] ?? 0) > (PLAN_RANK[currentPlanId] ?? 0);
     if (isUpgrade) {
-      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId, {
+      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
         items: [{ id: currentItem.id, price: priceId }],
         proration_behavior: "always_invoice",
         payment_behavior: "pending_if_incomplete",
       });
     } else {
-      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId, {
+      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
         items: [{ id: currentItem.id, price: priceId }],
         proration_behavior: "always_invoice",
         metadata: { societyId, planId },
@@ -398,7 +725,7 @@ export async function changeSubscriptionPlan(
     }
 
     // Vérifier le statut de la facture de prorata pour détecter un besoin d'authentification 3DS
-    const updatedSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId, {
+    const updatedSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId!, {
       expand: ["latest_invoice.payment_intent"],
     });
 
@@ -433,7 +760,7 @@ export async function changeSubscriptionPlan(
     }
 
     if (isUpgrade) {
-      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId, {
+      await getStripe().subscriptions.update(existingSub.stripeSubscriptionId!, {
         metadata: { societyId, planId },
       });
     }
@@ -445,7 +772,7 @@ export async function changeSubscriptionPlan(
     const statusMap: Record<string, string> = {
       trialing: "TRIALING", active: "ACTIVE", past_due: "PAST_DUE",
       canceled: "CANCELED", unpaid: "UNPAID", incomplete: "INCOMPLETE",
-      incomplete_expired: "CANCELED", paused: "CANCELED",
+      incomplete_expired: "CANCELED", paused: "UNPAID",
     };
     const newStatus = statusMap[updatedSub.status] ?? "ACTIVE";
 
@@ -489,12 +816,23 @@ export async function forceSyncSubscription(
     }
 
     const stripeSub = await getStripe().subscriptions.retrieve(subscription.stripeSubscriptionId);
+    // Contrat enregistré terminé chez Stripe (réabonnement dont le webhook n'est pas
+    // encore arrivé) : chercher un abonnement facturable plus récent du même client et
+    // le lier, au lieu de relire l'ancien (relecture adverse, B1).
+    if (isEndedStripeStatus(stripeSub.status) && subscription.stripeCustomerId) {
+      const billable = await findBillableStripeSubscription(subscription);
+      if (billable && billable.id !== subscription.stripeSubscriptionId) {
+        await linkStripeSubscription(subscription, billable);
+        const state = stripeSubscriptionState(billable, subscription.planId);
+        return { success: true, data: { status: state.status, planId: state.planId } };
+      }
+    }
     const priceId = stripeSub.items.data[0]?.price?.id ?? null;
     const resolvedPlanId = (priceId ? planIdFromPriceId(priceId) : null) ?? subscription.planId;
     const statusMap: Record<string, string> = {
       trialing: "TRIALING", active: "ACTIVE", past_due: "PAST_DUE",
       canceled: "CANCELED", unpaid: "UNPAID", incomplete: "INCOMPLETE",
-      incomplete_expired: "CANCELED", paused: "CANCELED",
+      incomplete_expired: "CANCELED", paused: "UNPAID",
     };
     const newStatus = statusMap[stripeSub.status] ?? "INCOMPLETE";
     const item = stripeSub.items?.data?.[0];
@@ -502,8 +840,10 @@ export async function forceSyncSubscription(
     const periodEnd = typeof rawItem?.current_period_end === "number"
       ? new Date(rawItem.current_period_end * 1000) : null;
 
-    await prisma.subscription.update({
-      where: { id: subscription.id },
+    // Écriture conditionnelle (seconde relecture adverse, point 4) : si un webhook a lié
+    // un autre abonnement entre la lecture et l'écriture, l'ancien n'est pas recopié.
+    const written = await prisma.subscription.updateMany({
+      where: { id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId },
       data: {
         planId: resolvedPlanId as "STARTER" | "PRO" | "ENTERPRISE",
         status: newStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
@@ -515,13 +855,55 @@ export async function forceSyncSubscription(
         ...(stripeSub.trial_end ? { trialUsed: true } : {}),
       },
     });
+    if ((written?.count ?? 0) === 0) {
+      return { success: false, error: "L'abonnement a changé pendant la synchronisation : actualisez la page." };
+    }
     await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
 
     return { success: true, data: { status: newStatus, planId: resolvedPlanId } };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[forceSyncSubscription]", error);
+    return { success: false, error: "Erreur lors de la synchronisation Stripe" };
+  }
+}
+
+// ─── Retour de Checkout : synchroniser l'abonnement créé par CETTE session ──
+
+/**
+ * Au retour de Stripe Checkout (`session_id` dans l'adresse), relit la session et
+ * enregistre l'abonnement qu'elle a créé (mêmes règles que le webhook). Avant, la page
+ * relisait l'abonnement enregistré — l'ancien, résilié, lors d'un réabonnement — et
+ * annonçait un succès (relecture adverse, B1).
+ */
+export async function syncCheckoutSession(
+  societyId: string,
+  sessionId: string
+): Promise<ActionResult<{ status: string; planId: string }>> {
+  try {
+    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) {
+      return { success: false, error: "Session de paiement invalide." };
+    }
+    const session = await getStripe().checkout.sessions.retrieve(sessionId);
+    if (session.metadata?.societyId !== societyId) {
+      return { success: false, error: "Cette session de paiement ne concerne pas la société active." };
+    }
+    const subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+    if (!subscriptionId) {
+      return { success: false, error: "Le paiement n'est pas encore confirmé par Stripe. La page se mettra à jour dès sa confirmation." };
+    }
+    const row = await prisma.subscription.findUnique({ where: { societyId } });
+    if (!row) return { success: false, error: "Aucun abonnement trouvé" };
+    const stripeSub = await getStripe().subscriptions.retrieve(subscriptionId);
+    await linkStripeSubscription(row, stripeSub);
+    const state = stripeSubscriptionState(stripeSub, row.planId);
+    return { success: true, data: { status: state.status, planId: state.planId } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[syncCheckoutSession]", error);
     return { success: false, error: "Erreur lors de la synchronisation Stripe" };
   }
 }
@@ -550,7 +932,7 @@ export async function openBillingPortal(
 
     return { success: true, data: { url } };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[openBillingPortal]", error);
     return { success: false, error: "Erreur lors de l'ouverture du portail" };
@@ -608,18 +990,19 @@ export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced
 
     // 2. Récupérer le lien Stripe manquant pour les sociétés sans stripeSubscriptionId
     //    (webhook non reçu ou clé webhook non configurée)
-    const unlinked = allSubscriptions
-      .filter((s) => !s.stripeSubscriptionId)
-      .map((s) => s.societyId);
+    const unlinked = allSubscriptions.filter((s) => !s.stripeSubscriptionId);
 
-    for (const societyId of unlinked) {
+    for (const { societyId } of unlinked) {
       try {
+        // Le plus récent des abonnements facturables, sinon le plus récent (seconde
+        // relecture adverse) : avec `limit: 1`, un abonnement résilié pouvait être lié.
         const result = await getStripe().subscriptions.search({
           query: `metadata['societyId']:'${societyId}'`,
-          limit: 1,
+          limit: 20,
           expand: ["data.customer"],
         });
-        const stripeSub = result.data[0];
+        const candidates = [...(result.data ?? [])].sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
+        const stripeSub = candidates.find((sub) => isBillableStripeStatus(sub.status)) ?? candidates[0];
         if (!stripeSub) continue;
 
         const priceId = stripeSub.items.data[0]?.price?.id ?? null;
@@ -630,7 +1013,7 @@ export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced
         const statusMap: Record<string, string> = {
           trialing: "TRIALING", active: "ACTIVE", past_due: "PAST_DUE",
           canceled: "CANCELED", unpaid: "UNPAID", incomplete: "INCOMPLETE",
-          incomplete_expired: "CANCELED", paused: "CANCELED",
+          incomplete_expired: "CANCELED", paused: "UNPAID",
         };
         const newStatus = statusMap[stripeSub.status] ?? "INCOMPLETE";
         const customerId = typeof stripeSub.customer === "string"
@@ -674,6 +1057,28 @@ export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced
 
 // ─── Annuler l'abonnement ──────────────────────────────────────────────────
 
+/**
+ * Conséquences de la résiliation (règle 4 du 16/12/2026), affichées AVANT validation :
+ * sociétés du propriétaire couvertes par cet abonnement qui passeront en lecture seule
+ * à la fin de la période payée (données conservées) — nommées si l'utilisateur en est
+ * membre, comptées sinon. Rien ne bloque la résiliation.
+ */
+export async function previewCancellation(societyId: string): Promise<ActionResult<PlanChangeImpact>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const subscription = await prisma.subscription.findUnique({ where: { societyId } });
+    if (!subscription?.stripeSubscriptionId) return { success: false, error: "Aucun abonnement actif" };
+    const impact = await computePlanChangeImpact(societyId, null, context.userId);
+    return { success: true, data: impact };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[previewCancellation]", error);
+    return { success: false, error: "Impossible de calculer les conséquences de l'annulation." };
+  }
+}
+
+/** Résiliation à la fin de la période payée (`cancel_at_period_end`) : l'accès reste ouvert jusque-là. */
 export async function cancelCurrentSubscription(
   societyId: string
 ): Promise<ActionResult> {
@@ -694,7 +1099,7 @@ export async function cancelCurrentSubscription(
 
     return { success: true };
   } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[cancelSubscription]", error);
     return { success: false, error: "Erreur lors de l'annulation" };

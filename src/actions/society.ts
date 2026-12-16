@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encryption";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSocietyLimit } from "@/lib/plan-limits";
+import { newSocietySubscriptionData, SocietyQuotaReachedError } from "@/lib/society-subscription";
 import { createAuditLog } from "@/lib/audit";
 import { checkProprietaireLinkable, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
@@ -56,7 +57,9 @@ export async function createSociety(
 
     const data = parsed.data;
 
-    // Vérifier la limite de sociétés du plan
+    // Quota de sociétés du propriétaire (modèle « un abonnement par propriétaire ») :
+    // couverte tout de suite s'il reste une place, refus sinon ; sans abonnement, une
+    // seule société à l'essai. Recompté sous verrou dans la transaction.
     const socLimit = await checkSocietyLimit(context.userId);
     if (!socLimit.allowed) return { success: false, error: socLimit.message };
 
@@ -89,6 +92,15 @@ export async function createSociety(
     const trialEnd = new Date();
     trialEnd.setDate(trialEnd.getDate() + 14);
     const society = await prisma.$transaction(async (tx) => {
+      // Deux créations simultanées du même propriétaire : la seconde recompte après la
+      // première et ne dépasse pas le quota contrôlé ci-dessus.
+      if (socLimit.maxOwnedSocieties !== undefined) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`society-create:${context.userId}`}))`;
+        const owned = await tx.society.count({ where: { ownerId: context.userId, isDemo: false } });
+        if (typeof owned === "number" && owned >= socLimit.maxOwnedSocieties) {
+          throw new SocietyQuotaReachedError();
+        }
+      }
       const created = await tx.society.create({
         data: {
           name: data.name,
@@ -128,17 +140,8 @@ export async function createSociety(
         },
       });
 
-      // Abonnement d'essai implicite (14 jours) — aucun appel Stripe ici.
-      await tx.subscription.create({
-        data: {
-          societyId: created.id,
-          planId: "STARTER",
-          status: "TRIALING",
-          trialStart: new Date(),
-          trialEnd,
-          trialUsed: true, // Marquer immédiatement pour bloquer un 2ème trial
-        },
-      });
+      // Fiche d'abonnement de la société — aucun appel Stripe ici.
+      await tx.subscription.create({ data: newSocietySubscriptionData(created.id, socLimit.coveredBySubscription === true, trialEnd) });
 
       return created;
     });
@@ -164,6 +167,9 @@ export async function createSociety(
     return { success: true, data: { id: society.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof SocietyQuotaReachedError) {
       return { success: false, error: error.message };
     }
     // SIRET enregistré entre la vérification et l'écriture (contrainte unique).

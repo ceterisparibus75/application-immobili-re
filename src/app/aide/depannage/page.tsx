@@ -324,9 +324,44 @@ export default function DepannagePage() {
           </div>
 
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Un abonnement pour toutes mes sociétés : comment ça marche ?</p>
+            <ul className="text-sm list-disc pl-5 space-y-1">
+              <li>Le propriétaire du compte a <strong>un seul abonnement</strong>, souscrit depuis l&apos;une de ses sociétés (la société qui porte l&apos;abonnement).</li>
+              <li>Cet abonnement couvre <strong>ses propres sociétés</strong>, et elles seules : 1 avec Starter, 3 avec Pro, sans limite avec Enterprise. La société qui porte l&apos;abonnement passe en premier, puis les autres de la plus ancienne à la plus récente.</li>
+              <li>Une société appartenant à un autre propriétaire n&apos;est jamais couverte : elle a besoin de son propre abonnement.</li>
+              <li>Pour couvrir plus de sociétés, changez de formule depuis la société qui porte l&apos;abonnement. Il est impossible d&apos;ouvrir un second abonnement pour le même propriétaire.</li>
+              <li>Une société non couverte reste consultable en <strong>lecture seule</strong> : ses données sont conservées.</li>
+            </ul>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Je ne peux pas créer une nouvelle société</p>
+            <ul className="text-sm list-disc pl-5 space-y-1">
+              <li>S&apos;il reste une place dans votre formule, la nouvelle société est couverte tout de suite.</li>
+              <li>Si votre formule est complète, la création est refusée : passez à la formule supérieure depuis <strong>Compte &gt; Abonnement</strong>.</li>
+              <li>Sans abonnement payant, vous pouvez créer une seule société, avec son essai gratuit de 14 jours.</li>
+              <li>La société de démonstration ne compte pas.</li>
+            </ul>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Je veux passer à une formule inférieure</p>
+            <p className="text-sm">
+              La rétrogradation est refusée tant que vous dépassez les limites de la formule visée : nombre de sociétés, lots ou utilisateurs d&apos;une société. Le message indique lesquels réduire avant de réessayer.
+            </p>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Que se passe-t-il si j&apos;annule mon abonnement ?</p>
+            <p className="text-sm">
+              Avant de valider, l&apos;écran liste les sociétés qui passeront en lecture seule. Vous gardez l&apos;accès complet jusqu&apos;à la fin de la période payée ; ensuite, vos sociétés passent en lecture seule et leurs données sont conservées.
+            </p>
+          </div>
+
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-2">Ma période d&apos;essai a expiré mais je veux continuer</p>
             <p className="text-sm">
-              La période d&apos;essai dure 14 jours. À son expiration, l&apos;accès aux fonctions d&apos;écriture est restreint. Allez dans <strong>Compte &gt; Abonnement</strong> pour souscrire à un plan payant et retrouver l&apos;accès complet.
+              La période d&apos;essai dure 14 jours. À son expiration, la société passe en lecture seule (données conservées). Allez dans <strong>Compte &gt; Abonnement</strong> pour souscrire à un plan payant et retrouver l&apos;accès complet.
             </p>
           </div>
 
@@ -338,7 +373,7 @@ export default function DepannagePage() {
               <li>En cas d&apos;échec persistant, contactez le support avec votre identifiant de société.</li>
             </ul>
             <p className="text-sm mt-2">
-              Après un échec de paiement, l&apos;abonnement passe « En retard de paiement » ; il redevient actif dès que Stripe confirme le règlement.
+              Dès le premier échec de paiement, l&apos;abonnement passe « En retard de paiement » et <strong>toutes les sociétés qu&apos;il couvre passent en lecture seule</strong> (données conservées). L&apos;accès complet revient dès que Stripe confirme le règlement.
             </p>
           </div>
 

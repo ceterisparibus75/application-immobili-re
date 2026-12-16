@@ -499,3 +499,59 @@ describe("updateSociety — changement de Proprietaire", () => {
     expect(prismaMock.proprietaire.findUnique).not.toHaveBeenCalled();
   });
 });
+
+describe("createSociety — un abonnement par propriétaire (16/12/2026)", () => {
+  function txMock() {
+    const tx = mockDeep<PrismaClient>();
+    tx.society.create.mockResolvedValue(makeSociety() as never);
+    tx.userSociety.create.mockResolvedValue({} as never);
+    tx.subscription.create.mockResolvedValue({} as never);
+    return tx;
+  }
+
+  it("place restante dans la formule : couverte tout de suite, aucun essai ouvert", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    vi.mocked(checkSocietyLimit).mockResolvedValueOnce({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 });
+    const tx = txMock();
+    tx.society.count.mockResolvedValue(2 as never);
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    const result = await createSociety(validCreateInput);
+
+    expect(result.success).toBe(true);
+    expect(tx.$executeRaw).toHaveBeenCalled(); // verrou du propriétaire
+    expect(tx.subscription.create).toHaveBeenCalledWith({
+      data: { societyId: SOCIETY_ID, planId: "STARTER", status: "CANCELED", trialUsed: true },
+    });
+  });
+
+  it("première société sans abonnement : essai de 14 jours", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    vi.mocked(checkSocietyLimit).mockResolvedValueOnce({ allowed: true, coveredBySubscription: false, maxOwnedSocieties: 1 });
+    const tx = txMock();
+    tx.society.count.mockResolvedValue(0 as never);
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    expect((await createSociety(validCreateInput)).success).toBe(true);
+    expect(tx.subscription.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ status: "TRIALING", trialEnd: expect.any(Date), trialUsed: true }),
+    });
+  });
+
+  it("deux créations simultanées : la seconde, recomptée sous verrou, est refusée sans rien créer", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    vi.mocked(checkSocietyLimit).mockResolvedValueOnce({ allowed: true, coveredBySubscription: true, maxOwnedSocieties: 3 });
+    const tx = txMock();
+    tx.society.count.mockResolvedValue(3 as never);
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    const result = await createSociety(validCreateInput);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("formule supérieure");
+    expect(tx.society.create).not.toHaveBeenCalled();
+  });
+});
