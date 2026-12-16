@@ -1,224 +1,283 @@
 import { prisma } from "@/lib/prisma";
-import { sendMail } from "@/lib/email";
-import { assertUserMemberOfSociety } from "@/lib/society-ownership";
-import { consumeEmailQuota } from "@/lib/email-quota";
+import type { Prisma } from "@/generated/prisma/client";
+import { executeWorkflowSteps, WorkflowInterruption } from "@/lib/workflow-steps";
+import {
+  newWorkflowRunProgress,
+  workflowRunOutcome,
+  type StepResult,
+  type WorkflowContext,
+  type WorkflowRunProgress,
+  type WorkflowStep,
+} from "@/lib/workflow-run-progress";
 
-export type WorkflowContext = {
-  societyId: string;
-  triggeredBy?: string;        // userId ou "system"
-  event?: string;              // ex: "invoice.created"
-  entityType?: string;         // ex: "Invoice"
-  entityId?: string;
-  entityData?: Record<string, unknown>;
-};
+export { executeWorkflowSteps, WorkflowInterruption } from "@/lib/workflow-steps";
+export type { ExecuteWorkflowStepsOptions } from "@/lib/workflow-steps";
+export type { StepResult, WorkflowContext, WorkflowStep } from "@/lib/workflow-run-progress";
 
-type StepConfig = Record<string, unknown>;
+// ─── Exécution réservée avec progression (audit A290, 16/12/2026) ────────────
 
-type WorkflowStep = {
-  id: string;
-  type: string;
-  config: StepConfig;
-};
-
-type StepResult = {
-  stepId: string;
-  status: "success" | "failed" | "skipped";
-  output?: string;
-  error?: string;
-  duration?: number;
-};
-
-// ─── Résolution de templates simples ─────────────────────────────────────────
-
-function resolveTemplate(template: string, ctx: WorkflowContext): string {
-  return template
-    .replace(/\{\{societyId\}\}/g, ctx.societyId)
-    .replace(/\{\{entityId\}\}/g, ctx.entityId ?? "")
-    .replace(/\{\{entityType\}\}/g, ctx.entityType ?? "")
-    .replace(/\{\{event\}\}/g, ctx.event ?? "")
-    .replace(/\{\{triggeredBy\}\}/g, ctx.triggeredBy ?? "system");
+/** Données de création d'une exécution : la progression (contexte, étapes figées) est écrite avec la réservation. */
+export function reservedRunData(workflowId: string, progress: WorkflowRunProgress, id?: string) {
+  return {
+    ...(id ? { id } : {}),
+    workflowId,
+    triggeredBy: progress.context.triggeredBy ?? "system",
+    status: "RUNNING" as const,
+    startedAt: new Date(progress.firstStartedAt),
+    stepResults: progress as never,
+  };
 }
 
-// ─── Handlers par type d'étape ────────────────────────────────────────────────
+/** Client Prisma ou transaction (écritures conditionnelles d'une exécution). */
+type RunDb = Pick<Prisma.TransactionClient, "workflowRun">;
 
-async function handleSendNotification(
-  config: StepConfig,
-  ctx: WorkflowContext
-): Promise<{ output: string }> {
-  const title = resolveTemplate(String(config.title ?? "Notification workflow"), ctx);
-  const message = resolveTemplate(String(config.message ?? ""), ctx);
-
-  // Récupérer les membres de la société pour diffusion
-  const memberships = await prisma.userSociety.findMany({
-    where: { societyId: ctx.societyId },
-    select: { userId: true },
-  });
-
-  const targetUserId = config.targetUserId
-    ? String(config.targetUserId)
-    : null;
-
-  // Anti-IDOR : un destinataire explicite doit être membre de la société du
-  // workflow (sinon un workflow pourrait écrire dans la boîte d'un autre client).
-  if (targetUserId) {
-    await assertUserMemberOfSociety(ctx.societyId, targetUserId);
+/**
+ * Bail perdu (revue de A290) : l'exécution a été reprise par un autre passage (startedAt
+ * changé) ou clôturée. L'exécution d'origine s'arrête sans aucun effet supplémentaire.
+ */
+export class WorkflowLeaseLostError extends WorkflowInterruption {
+  constructor(runId: string) {
+    super(`Exécution ${runId} reprise par un autre passage : arrêtée sans effet`);
+    this.name = "WorkflowLeaseLostError";
   }
+}
 
-  const targets = targetUserId
-    ? [{ userId: targetUserId }]
-    : memberships;
+function isUniqueViolation(error: unknown): boolean {
+  return !!error && typeof error === "object" && "code" in error && error.code === "P2002";
+}
 
-  for (const m of targets) {
-    await prisma.notification.create({
-      data: {
-        societyId: ctx.societyId,
-        userId: m.userId,
-        type: "MAINTENANCE_COMPLETED", // type générique pour les notifications workflow
-        title: title.slice(0, 255),
-        message: message.slice(0, 1000),
-        link: config.link ? resolveTemplate(String(config.link), ctx) : null,
-      },
+function isForeignKeyViolation(error: unknown): boolean {
+  return !!error && typeof error === "object" && "code" in error && error.code === "P2003";
+}
+
+function isRecordNotFound(error: unknown): boolean {
+  return !!error && typeof error === "object" && "code" in error && error.code === "P2025";
+}
+
+/**
+ * Écrit la progression tant que l'exécution est RUNNING ET que le bail (startedAt) est
+ * celui de l'appelant ; sinon WorkflowLeaseLostError, aucune écriture.
+ */
+export async function writeWorkflowRunProgress(
+  runId: string,
+  lease: Date,
+  progress: WorkflowRunProgress,
+  db: RunDb = prisma
+): Promise<void> {
+  try {
+    await db.workflowRun.update({
+      where: { id: runId, status: "RUNNING", startedAt: lease },
+      data: { stepResults: progress as never },
     });
+  } catch (error) {
+    if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
+    throw error;
   }
-
-  return { output: `${targets.length} notification(s) créée(s)` };
 }
 
-async function handleSendEmail(
-  config: StepConfig,
-  ctx: WorkflowContext
-): Promise<{ output: string }> {
-  const to = resolveTemplate(String(config.to ?? ""), ctx);
-  if (!to || !to.includes("@")) throw new Error("Email destinataire invalide");
-
-  const subject = resolveTemplate(String(config.subject ?? "Notification"), ctx);
-  const body = resolveTemplate(String(config.body ?? ""), ctx);
-
-  const emailQuotaError = await consumeEmailQuota(ctx.societyId);
-  if (emailQuotaError) throw new Error(emailQuotaError);
-  const result = await sendMail(to, subject, body);
-  if (!result.success) throw new Error(result.error || "Envoi refusé");
-  return { output: `Email envoyé à ${to}` };
+/**
+ * Clôture non enregistrée (audit A316, 16/12/2026) : les étapes sont terminées et leur
+ * progression enregistrée, mais la transaction « clôture + compteurs » a échoué. Rien
+ * n'est perdu ni à refaire : l'exécution reste RUNNING et la reprise (run-workflows) la
+ * clôture sans rejouer aucune étape. Interruption (jamais un échec) : `results` porte le
+ * résultat réel des étapes, que l'appelant peut annoncer.
+ */
+export class WorkflowFinalizationError extends WorkflowInterruption {
+  constructor(
+    runId: string,
+    readonly outcome: { status: "COMPLETED" | "FAILED"; error?: string; results: StepResult[] },
+    cause?: unknown
+  ) {
+    super(`Clôture de l’exécution ${runId} non enregistrée (étapes terminées)`, cause);
+    this.name = "WorkflowFinalizationError";
+  }
 }
 
-async function handleWebhook(
-  config: StepConfig,
-  ctx: WorkflowContext
-): Promise<{ output: string }> {
-  const url = resolveTemplate(String(config.url ?? ""), ctx);
-  if (!url.startsWith("https://")) throw new Error("URL webhook invalide (HTTPS requis)");
+/**
+ * Clôture une exécution (COMPLETED ou FAILED) et met à jour les compteurs du workflow
+ * dans UNE transaction (A316) : l'exécution n'est jamais COMPLETED avec des compteurs non
+ * mis à jour. Écriture conditionnelle sur le statut RUNNING et le bail : une exécution
+ * reprise ou déjà clôturée n'est pas réécrite (WorkflowLeaseLostError) et les compteurs
+ * ne sont jamais incrémentés deux fois. Toute autre panne → WorkflowFinalizationError :
+ * rien n'est écrit, l'exécution reste RUNNING avec ses étapes terminées.
+ */
+export async function finalizeWorkflowRun(
+  runId: string,
+  workflowId: string,
+  progress: WorkflowRunProgress,
+  lease: Date,
+  now: Date = new Date()
+): Promise<{ status: "COMPLETED" | "FAILED"; error?: string; results: StepResult[] }> {
+  const outcome = { ...workflowRunOutcome(progress.results), results: progress.results };
+  try {
+    await prisma.$transaction((tx) => closeRunWithCounters(tx, runId, workflowId, lease, {
+      status: outcome.status,
+      completedAt: now,
+      stepResults: progress as never,
+      ...(outcome.error ? { error: outcome.error } : {}),
+    }, workflowRunStartedAt(progress, now)), { maxWait: 10_000, timeout: 15_000 });
+  } catch (error) {
+    if (error instanceof WorkflowLeaseLostError) throw error;
+    throw new WorkflowFinalizationError(runId, outcome, error);
+  }
+  return outcome;
+}
 
-  const method = String(config.method ?? "POST").toUpperCase();
-  const bodyTemplate = config.body ? resolveTemplate(String(config.body), ctx) : null;
+/** Heure réelle de l'exécution (premier démarrage) pour `lastRunAt`, sinon `fallback`. */
+function workflowRunStartedAt(progress: Pick<WorkflowRunProgress, "firstStartedAt">, fallback: Date): Date {
+  const started = new Date(progress.firstStartedAt);
+  return Number.isNaN(started.getTime()) ? fallback : started;
+}
 
-  const res = await fetch(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: bodyTemplate ?? JSON.stringify({ event: ctx.event, entityId: ctx.entityId }),
-    signal: AbortSignal.timeout(10_000), // 10s max
+type CloseDb = Pick<Prisma.TransactionClient, "workflow" | "workflowRun">;
+
+/**
+ * Clôture d'une exécution et compteurs du workflow, dans la transaction de l'appelant.
+ * Ordre des verrous (revue de A316) : le WORKFLOW d'abord (compteur), l'exécution
+ * ensuite — même ordre que `deleteWorkflow` (workflow, puis exécutions en cascade) ;
+ * l'ordre inverse provoquait un interblocage (40P01) avec une suppression simultanée.
+ * Workflow supprimé (P2025 sur le compteur) ou exécution reprise/clôturée (P2025 sur
+ * l'exécution) → WorkflowLeaseLostError, transaction annulée.
+ * `lastRunAt` = heure réelle de l'exécution, jamais reculée par une clôture tardive.
+ */
+export async function closeRunWithCounters(
+  tx: CloseDb,
+  runId: string,
+  workflowId: string,
+  lease: Date,
+  data: { status: "COMPLETED" | "FAILED"; completedAt: Date; error?: string; stepResults?: never },
+  ranAt: Date
+): Promise<void> {
+  try {
+    await tx.workflow.update({ where: { id: workflowId }, data: { runCount: { increment: 1 } } });
+  } catch (error) {
+    if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
+    throw error;
+  }
+  await tx.workflow.updateMany({
+    where: { id: workflowId, OR: [{ lastRunAt: null }, { lastRunAt: { lt: ranAt } }] },
+    data: { lastRunAt: ranAt },
   });
-
-  if (!res.ok) throw new Error(`Webhook HTTP ${res.status}`);
-  return { output: `Webhook ${method} ${url} → ${res.status}` };
-}
-
-function handleCondition(config: StepConfig, ctx: WorkflowContext): boolean {
-  const field = String(config.field ?? "");
-  const operator = String(config.operator ?? "eq");
-  const expected = config.value;
-  const actual = ctx.entityData?.[field];
-
-  switch (operator) {
-    case "eq": return actual === expected;
-    case "neq": return actual !== expected;
-    case "gt": return Number(actual) > Number(expected);
-    case "lt": return Number(actual) < Number(expected);
-    case "contains": return String(actual).includes(String(expected));
-    case "exists": return actual !== undefined && actual !== null;
-    default: return false;
+  try {
+    await tx.workflowRun.update({ where: { id: runId, status: "RUNNING", startedAt: lease }, data });
+  } catch (error) {
+    if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
+    throw error;
   }
 }
 
-// ─── Exécuteur principal ──────────────────────────────────────────────────────
+// ─── Réservation sérialisée par workflow (audit A315, 16/12/2026) ────────────
 
-export async function executeWorkflowSteps(
-  steps: WorkflowStep[],
-  ctx: WorkflowContext
-): Promise<StepResult[]> {
-  const results: StepResult[] = [];
+/** Clé du verrou transactionnel de réservation d'un workflow (pg_advisory_xact_lock). */
+export function workflowRunLockKey(workflowId: string): string {
+  return `workflow-run:${workflowId}`;
+}
 
-  if (!steps.length) return [{ stepId: "workflow", status: "failed", error: "Aucune étape configurée" }];
-  let stopReason: string | undefined;
-  for (const step of steps) {
-    if (stopReason) {
-      results.push({ stepId: step.id, status: "skipped", output: stopReason });
-      continue;
-    }
-    const start = Date.now();
-    try {
-      let output = "";
+export type WorkflowRunReservation =
+  | { status: "reserved"; run: { id: string } }
+  /** Exécution manuelle refusée : une exécution du workflow est déjà RUNNING. */
+  | { status: "pending" }
+  /** Identifiant déjà réservé (créneau planifié ou clé d'événement) : rien à faire. */
+  | { status: "duplicate" }
+  /** Workflow supprimé pendant la réservation (clé étrangère) : rien n'a été créé. */
+  | { status: "missing" };
 
-      switch (step.type) {
-        case "send_notification":
-        case "send_reminder": {
-          const r = await handleSendNotification(step.config, ctx);
-          output = r.output;
-          break;
-        }
-        case "send_email": {
-          const r = await handleSendEmail(step.config, ctx);
-          output = r.output;
-          break;
-        }
-        case "webhook": {
-          const r = await handleWebhook(step.config, ctx);
-          output = r.output;
-          break;
-        }
-        case "condition": {
-          const passed = handleCondition(step.config, ctx);
-          if (!passed) stopReason = "Condition précédente non satisfaite";
-          output = `Condition ${passed ? "vraie" : "fausse"}`;
-          break;
-        }
-        default:
-          throw new Error("Étape non prise en charge : " + step.type);
+/**
+ * Réserve une exécution (WorkflowRun RUNNING avec sa progression) sous le verrou
+ * transactionnel du workflow. Les trois points d'entrée (manuel, planifié, événement)
+ * prennent ce même verrou : la lecture « aucune exécution RUNNING » et la création d'une
+ * exécution manuelle sont atomiques au regard de toute autre réservation du même workflow
+ * — deux lancements manuels simultanés n'en créent qu'un. Le verrou ne couvre que la
+ * lecture et l'insertion : il est libéré (fin de transaction) AVANT toute étape, donc
+ * jamais tenu pendant un effet externe, et la reprise des exécutions (prise de main
+ * conditionnelle sur startedAt) ne le prend pas.
+ * `refuseIfRunning` (exécution manuelle seulement) : une exécution planifiée ou
+ * événementielle n'est jamais bloquée par une exécution en cours (déclencheur propre,
+ * clé de créneau ou d'événement).
+ */
+export async function reserveWorkflowRun(
+  workflowId: string,
+  progress: WorkflowRunProgress,
+  options: { id?: string; refuseIfRunning?: boolean } = {}
+): Promise<WorkflowRunReservation> {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${workflowRunLockKey(workflowId)}::text))`;
+      if (options.refuseIfRunning) {
+        const pending = await tx.workflowRun.findFirst({
+          where: { workflowId, status: "RUNNING" },
+          select: { id: true },
+        });
+        if (pending) return { status: "pending" } as const;
       }
-
-      results.push({
-        stepId: step.id,
-        status: "success",
-        output,
-        duration: Date.now() - start,
+      const run = await tx.workflowRun.create({
+        data: reservedRunData(workflowId, progress, options.id),
+        select: { id: true },
       });
-    } catch (err) {
-      stopReason = "Échec de l’étape précédente";
-      results.push({
-        stepId: step.id,
-        status: "failed",
-        error: err instanceof Error ? err.message : "Erreur inconnue",
-        duration: Date.now() - start,
-      });
-    }
+      return { status: "reserved", run } as const;
+    }, { maxWait: 10_000, timeout: 10_000, isolationLevel: "ReadCommitted" });
+  } catch (error) {
+    if (options.id && isUniqueViolation(error)) return { status: "duplicate" };
+    if (isForeignKeyViolation(error)) return { status: "missing" };
+    throw error;
   }
+}
 
-  return results;
+/**
+ * Exécute une exécution déjà réservée (WorkflowRun RUNNING créé avec `reservedRunData`) :
+ * progression écrite avant et après chaque étape, chaque destinataire d'une diffusion
+ * enregistré dans la même transaction que sa notification (A302), puis clôture. `lease` =
+ * startedAt posé par la réservation ou par la prise de main de la reprise : toute écriture
+ * l'exige. Une panne d'écriture remonte (WorkflowInterruption) et laisse l'exécution
+ * RUNNING : la tâche run-workflows la reprend après WORKFLOW_RUN_STALE_MS
+ * (src/lib/workflow-run-recovery.ts).
+ */
+export async function runReservedWorkflow(
+  run: { id: string; workflowId: string; lease: Date },
+  progress: WorkflowRunProgress
+): Promise<{ status: "COMPLETED" | "FAILED"; error?: string; results: StepResult[] }> {
+  const results = await executeWorkflowSteps(progress.plan, progress.context, {
+    previous: progress.results,
+    onProgress: (current) => writeWorkflowRunProgress(run.id, run.lease, { ...progress, results: current }),
+    onDelivery: (current, effect) =>
+      prisma.$transaction(async (tx) => {
+        await effect(tx);
+        await writeWorkflowRunProgress(run.id, run.lease, { ...progress, results: current }, tx);
+      }, { maxWait: 10_000, timeout: 15_000 }),
+  });
+  return finalizeWorkflowRun(run.id, run.workflowId, { ...progress, results }, run.lease);
 }
 
 // ─── Déclenchement par événement ─────────────────────────────────────────────
 
+export type TriggerEventWorkflowsResult = {
+  /** true si chaque workflow concerné a bien une exécution réservée (nouvelle ou déjà existante). */
+  ok: boolean;
+  matched: number;
+  started: number;
+  /** Exécutions déjà réservées pour la même clé (rejeu sans doublon). */
+  alreadyStarted: number;
+  failed: number;
+};
+
 /**
  * Recherche et exécute tous les workflows actifs de la société déclenchés
- * par l'événement donné. À appeler en mode non-bloquant (void) depuis
- * les server actions critiques.
+ * par l'événement donné. Ne lève jamais (appel possible en `void` depuis
+ * les server actions).
+ *
+ * `idempotencyKey` (A291) : l'identifiant de l'exécution devient
+ * `event-<clé>-<workflow>` ; un rejeu avec la même clé trouve la réservation
+ * existante (P2002) et n'exécute rien une seconde fois.
  *
  * @example
  *   void triggerEventWorkflows("invoice.paid", { societyId, entityId: invoice.id, entityData: { amount: invoice.total } })
  */
 export async function triggerEventWorkflows(
   event: string,
-  ctx: Omit<WorkflowContext, "event">
-): Promise<void> {
+  ctx: Omit<WorkflowContext, "event">,
+  options: { idempotencyKey?: string } = {}
+): Promise<TriggerEventWorkflowsResult> {
+  const result: TriggerEventWorkflowsResult = { ok: true, matched: 0, started: 0, alreadyStarted: 0, failed: 0 };
   try {
     const workflows = await prisma.workflow.findMany({
       where: {
@@ -231,47 +290,41 @@ export async function triggerEventWorkflows(
       const trigger = wf.trigger as { type: string; config?: { event?: string } };
       return trigger?.type === "event" && trigger.config?.event === event;
     });
-
-    if (matching.length === 0) return;
+    result.matched = matching.length;
 
     for (const wf of matching) {
+      const steps = (wf.steps as WorkflowStep[]) ?? [];
+      const fullCtx: WorkflowContext = { ...ctx, event };
+      const runId = options.idempotencyKey ? `event-${options.idempotencyKey}-${wf.id}` : undefined;
+      const progress = newWorkflowRunProgress(fullCtx, steps, new Date());
+      let run: { id: string };
       try {
-        const run = await prisma.workflowRun.create({
-          data: {
-            workflowId: wf.id,
-            triggeredBy: ctx.triggeredBy ?? "system",
-            status: "RUNNING",
-          },
-        });
-
-        const steps = (wf.steps as WorkflowStep[]) ?? [];
-        const fullCtx: WorkflowContext = { ...ctx, event };
-        const stepResults = await executeWorkflowSteps(steps, fullCtx);
-
-        const hasFailed = stepResults.some((r) => r.status === "failed");
-
-        await Promise.all([
-          prisma.workflowRun.update({
-            where: { id: run.id },
-            data: {
-              status: hasFailed ? "FAILED" : "COMPLETED",
-              completedAt: new Date(),
-              stepResults: stepResults as never,
-              ...(hasFailed
-                ? { error: stepResults.find((r) => r.status === "failed")?.error }
-                : {}),
-            },
-          }),
-          prisma.workflow.update({
-            where: { id: wf.id },
-            data: { lastRunAt: new Date(), runCount: { increment: 1 } },
-          }),
-        ]);
+        // A315 : réservation sous le verrou du workflow (jamais bloquée par une exécution en cours).
+        const reservation = await reserveWorkflowRun(wf.id, progress, { id: runId });
+        if (reservation.status === "missing") continue; // workflow supprimé entre-temps
+        if (reservation.status !== "reserved") {
+          result.alreadyStarted++;
+          continue;
+        }
+        run = reservation.run;
       } catch (error) {
+        result.failed++;
+        result.ok = false;
+        console.error("[workflow event] réservation impossible", wf.id, error);
+        continue;
+      }
+      result.started++;
+      try {
+        await runReservedWorkflow({ id: run.id, workflowId: wf.id, lease: new Date(progress.firstStartedAt) }, progress);
+      } catch (error) {
+        // Exécution réservée : une panne laisse la réservation RUNNING, reprise par run-workflows.
         console.error("[workflow event]", wf.id, error);
       }
     }
   } catch (err) {
+    result.ok = false;
+    result.failed++;
     console.error("[triggerEventWorkflows]", event, err);
   }
+  return result;
 }

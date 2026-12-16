@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { workflowRunNeedsReview, workflowRunStepResults } from "@/lib/workflow-run-progress";
 import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -76,6 +77,16 @@ export default async function WorkflowsPage() {
     },
     orderBy: [{ isActive: "desc" }, { updatedAt: "desc" }],
   });
+
+  // Revue A302 : workflows ayant une exécution RUNNING (en cours ou interrompue, reprise
+  // automatiquement) — leur bouton Exécuter est désactivé.
+  const runningWorkflowIds = new Set(
+    (await prisma.workflowRun.findMany({
+      where: { status: "RUNNING", workflow: { societyId } },
+      select: { workflowId: true },
+      distinct: ["workflowId"],
+    })).map((run) => run.workflowId)
+  );
 
   const activeCount = workflows.filter((w) => w.isActive).length;
   const totalRuns = workflows.reduce((s, w) => s + w.runCount, 0);
@@ -187,12 +198,10 @@ export default async function WorkflowsPage() {
                           )}
                           <span className="text-muted-foreground">{formatDate(run.createdAt)}</span>
                           <Badge variant={run.status === "COMPLETED" ? "success" : run.status === "FAILED" ? "destructive" : "outline"} className="text-xs">
-                            {run.status === "COMPLETED" ? "OK" : run.status === "FAILED" ? "Erreur" : "En cours"}
+                            {run.status === "COMPLETED" ? "OK" : run.status === "FAILED" ? (workflowRunNeedsReview(run) ? "À vérifier" : "Erreur") : "En cours"}
                           </Badge>
                           {run.error && <span className="text-danger break-all">{run.error}</span>}
-                          {Array.isArray(run.stepResults) && run.stepResults.some(step =>
-                            step && typeof step === "object" && "status" in step && step.status === "skipped"
-                          ) && <span>Étapes ignorées</span>}
+                          {workflowRunStepResults(run.stepResults).some((step) => step.status === "skipped") && <span>Étapes ignorées</span>}
                         </div>
                       ))}
                     </div>
@@ -203,6 +212,7 @@ export default async function WorkflowsPage() {
                     workflowId={wf.id}
                     workflowName={wf.name}
                     isActive={wf.isActive}
+                    runInProgress={runningWorkflowIds.has(wf.id)}
                   />
                 </CardContent>
               </Card>

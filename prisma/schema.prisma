@@ -2662,7 +2662,9 @@ model AccountingCategoryMapping {
 model JournalEntry {
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  // Défaut posé en base par la migration 20261007120000_accounting_integrity_fixes
+  // (déclaré ici pour que le schéma et les migrations concordent, A293).
+  updatedAt DateTime @default(now()) @updatedAt
   societyId String
 
   journalType   JournalType
@@ -4550,7 +4552,7 @@ model WorkflowRun {
   startedAt   DateTime          @default(now())
   completedAt DateTime?
   error       String?           @db.Text
-  stepResults Json? // Array de { stepId, status, output, duration }
+  stepResults Json? // Progression { version: 2, context, plan, results, attempts, firstStartedAt } (A290, src/lib/workflow-run-progress.ts) ; anciennes exécutions : tableau de résultats
 
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 
