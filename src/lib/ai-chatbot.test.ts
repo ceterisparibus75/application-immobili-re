@@ -179,4 +179,26 @@ describe("chatWithAssistant", () => {
     expect(systemPrompt).not.toContain("Baux actifs")
     expect(systemPrompt).not.toContain("Activité récente")
   })
+
+  it("A261 : transmet les totaux de la société (lots, locataires, baux, impayés échus)", async () => {
+    mockCreate.mockResolvedValue(makeAnthropicResponse("Réponse"))
+
+    await chatWithAssistant(
+      [{ role: "user", content: "Test" }],
+      {
+        ...baseContext,
+        scope: {
+          buildings: [{ name: "Résidence A", address: "69001 Lyon", lotsCount: 12 }],
+          totals: { asOf: "16/12/2026", buildings: 3, lots: 30, tenants: 25, activeLeases: 24, overdueAmount: 990.1, overdueInvoices: 2, tenantsWithOverdue: 1 },
+        },
+      }
+    )
+
+    const systemPrompt: string = mockCreate.mock.calls[0][0].system
+    expect(systemPrompt).toContain("Résidence A (69001 Lyon, 12 lots)")
+    expect(systemPrompt).toContain("3 immeuble(s), 30 lot(s), 25 locataire(s) actif(s), 24 bail(baux) en cours")
+    expect(systemPrompt).toMatch(/990,10\s€ sur 2 facture\(s\)/)
+    expect(systemPrompt).toContain("Seuls 1 immeubles sont détaillés")
+  })
 })
+
