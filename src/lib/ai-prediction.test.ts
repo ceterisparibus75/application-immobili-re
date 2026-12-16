@@ -867,3 +867,85 @@ describe("predictWithAI — profils au-delà de la limite (A259)", () => {
     expect(results[0].source).toBe("regles")
   })
 })
+
+describe("collectTenantPaymentData — transfert de bail (A277)", () => {
+  // Facture de mars de 900 € échue le 5 mars au nom de A, bail transféré à B en avril,
+  // analyse au 1er mai : 57 jours de retard et 900 € dus... par A, pas par B.
+  const now = new Date(Date.UTC(2026, 4, 1, 12))
+  const dueDate = new Date(Date.UTC(2026, 2, 5, 12))
+  const tenantA = { id: "tenant-A", firstName: "Alice", lastName: "Cédante", companyName: null, entityType: "PERSONNE_PHYSIQUE" }
+
+  function transferredLease(invoices: Array<Record<string, unknown>>) {
+    return {
+      id: "lease-1",
+      societyId: "society-1",
+      status: "EN_COURS",
+      startDate: new Date("2025-01-01"),
+      currentRentHT: 900,
+      baseRentHT: 900,
+      paymentFrequency: "MENSUEL",
+      tenant: { id: "tenant-B", firstName: "Bruno", lastName: "Successeur", companyName: null, entityType: "PERSONNE_PHYSIQUE" },
+      lot: { id: "lot-1", number: "A1", description: "" },
+      invoices,
+    }
+  }
+  const marchInvoice = {
+    id: "inv-mars",
+    tenantId: "tenant-A",
+    tenant: tenantA,
+    issueDate: new Date(Date.UTC(2026, 2, 1, 12)),
+    dueDate,
+    totalTTC: 900,
+    status: "EN_ATTENTE",
+    invoiceType: "APPEL_LOYER",
+    isThirdPartyManaged: false,
+    expectedNetAmount: null,
+    payments: [],
+    creditNotes: [],
+  }
+
+  it("le successeur n'hérite ni du solde ni du retard du cédant", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([transferredLease([marchInvoice])] as never)
+    const profiles = await collectTenantPaymentData("society-1", now)
+
+    const successor = profiles.find((p) => p.tenantId === "tenant-B")!
+    expect(successor.currentDebt).toBe(0)
+    expect(successor.paymentHistory).toHaveLength(0)
+    expect(successor.latePaymentCount).toBe(0)
+    expect(successor.formerTenant).toBeUndefined()
+    expect(successor.monthlyRent).toBe(900)
+
+    const former = profiles.find((p) => p.tenantId === "tenant-A")!
+    expect(former.formerTenant).toBe(true)
+    expect(former.tenantName).toBe("Alice Cédante (ancien titulaire)")
+    expect(former.currentDebt).toBe(900)
+    expect(former.paymentHistory[0]).toMatchObject({ status: "unpaid", daysLate: 57 })
+    expect(former.leaseIds).toEqual(["lease-1"])
+  })
+
+  it("les factures émises au nom du successeur après le transfert restent les siennes", async () => {
+    const mayInvoice = { ...marchInvoice, id: "inv-avril", tenantId: "tenant-B", tenant: null, dueDate: new Date(Date.UTC(2026, 3, 5, 12)), issueDate: new Date(Date.UTC(2026, 3, 1, 12)) }
+    prismaMock.lease.findMany.mockResolvedValue([transferredLease([mayInvoice])] as never)
+    const profiles = await collectTenantPaymentData("society-1", now)
+    expect(profiles).toHaveLength(1)
+    expect(profiles[0]).toMatchObject({ tenantId: "tenant-B", currentDebt: 900 })
+  })
+
+  it("un ancien titulaire sans dette ni incident n'apparaît pas", async () => {
+    const paid = { ...marchInvoice, status: "PAYE", payments: [{ amount: 900, paidAt: new Date(Date.UTC(2026, 2, 4, 12)) }] }
+    prismaMock.lease.findMany.mockResolvedValue([transferredLease([paid])] as never)
+    const profiles = await collectTenantPaymentData("society-1", now)
+    expect(profiles.map((p) => p.tenantId)).toEqual(["tenant-B"])
+  })
+
+  it("la dette d'un cédant qui a un autre bail en cours rejoint son profil courant", async () => {
+    const otherLease = { ...transferredLease([]), id: "lease-2", tenant: tenantA, lot: { id: "lot-2", number: "B2", description: "" } }
+    prismaMock.lease.findMany.mockResolvedValue([transferredLease([marchInvoice]), otherLease] as never)
+    const profiles = await collectTenantPaymentData("society-1", now)
+    const a = profiles.find((p) => p.tenantId === "tenant-A")!
+    expect(a.formerTenant).toBeUndefined()
+    expect(a.leaseIds).toEqual(["lease-2"])
+    expect(a.currentDebt).toBe(900)
+    expect(profiles.find((p) => p.tenantId === "tenant-B")!.currentDebt).toBe(0)
+  })
+})

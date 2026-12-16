@@ -1,4 +1,10 @@
-import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
+import {
+  INVOICE_REMAINING_DUE_AS_OF_SELECT,
+  isBalanceAdjustmentOpenAsOf,
+  openBalanceAdjustmentAsOfWhere,
+} from "@/lib/invoice-unpaid";
+import { invoiceOutstanding, invoiceRecovery } from "@/lib/invoice-outstanding";
+import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
 import { prisma } from "@/lib/prisma";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
 import { CW } from "../constants";
@@ -13,7 +19,6 @@ import {
 } from "../pdf-helpers";
 import { CORAL, GREEN } from "../constants";
 import {
-  getOutstandingAmount,
   REPORT_ACTIVE_INVOICE_STATUSES,
   REPORT_REVENUE_INVOICE_TYPES,
 } from "../invoice-metrics";
@@ -21,15 +26,20 @@ import {
 export async function generateCompteRenduGestion(opts: ReportOptions): Promise<ReportResult> {
   const { societyId } = opts;
   const year = opts.year ?? new Date().getFullYear();
-  const from = new Date(year, 0, 1);
-  const to = new Date(year, 11, 31, 23, 59, 59);
+  // Exercice civil en heure de Paris, arrêté au 31 décembre (audit A279) : tous les
+  // soldes sont calculés À CETTE DATE — paiements, avoirs et rapprochements
+  // postérieurs exclus. Une facture de décembre réglée le 3 janvier suivant reste
+  // « en attente » dans le compte rendu de l'exercice.
+  const yearRange = calendarYearDateRange(year);
+  const asOf = parisMidnight(year, 12, 31);
+  const outstandingAsOf = (invoice: Parameters<typeof invoiceOutstanding>[0]) => invoiceOutstanding(invoice, { asOf });
 
-  const [society, invoices, payments, charges, balanceAdjustments, buildings] = await Promise.all([
+  const [society, invoices, payments, charges, loadedAdjustments, buildings] = await Promise.all([
     prisma.society.findUnique({ where: { id: societyId } }),
     prisma.invoice.findMany({
       where: {
         societyId,
-        issueDate: { gte: from, lte: to },
+        issueDate: yearRange,
         invoiceType: { in: [...REPORT_REVENUE_INVOICE_TYPES] },
         status: { in: [...REPORT_ACTIVE_INVOICE_STATUSES] },
       },
@@ -37,13 +47,14 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
         tenant: true,
         lease: { include: { lot: { select: { buildingId: true, number: true } } } },
         payments: { select: { amount: true, paidAt: true } },
-        // Avoirs émis rattachés : déduits du reste dû (règle unique, src/lib/invoice-unpaid.ts).
-        creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
+        // Avoirs émis rattachés, avec leur date : déduits du reste dû s'ils sont émis
+        // au plus tard à l'arrêté (règle unique, src/lib/invoice-outstanding.ts).
+        creditNotes: INVOICE_REMAINING_DUE_AS_OF_SELECT.creditNotes,
       },
     }),
     prisma.payment.findMany({
       where: {
-        paidAt: { gte: from, lte: to },
+        paidAt: yearRange,
         invoice: {
           societyId,
           invoiceType: { in: [...REPORT_REVENUE_INVOICE_TYPES] },
@@ -63,10 +74,13 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
       },
     }),
     prisma.charge.findMany({
-      where: { societyId, date: { gte: from, lte: to } },
+      where: { societyId, date: yearRange },
     }),
     prisma.tenantBalanceAdjustment.findMany({
-      where: { societyId, dueDate: { lte: to } },
+      // Reprises ouvertes à l'arrêté (A278) : même périmètre que l'état des impayés
+      // et la balance âgée — une reprise rapprochée n'est plus en attente, ni dans
+      // la synthèse, ni par immeuble, ni par locataire.
+      where: openBalanceAdjustmentAsOfWhere(societyId, asOf),
       include: {
         tenant: true,
         lease: { include: { lot: { select: { buildingId: true, number: true } } } },
@@ -80,6 +94,8 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
   ]);
 
   if (!society) throw new Error("Société introuvable");
+  // Revérifié en mémoire : un seul périmètre de reprises ouvertes à tous les niveaux.
+  const balanceAdjustments = loadedAdjustments.filter((adjustment) => isBalanceAdjustmentOpenAsOf(adjustment, asOf));
 
   const getInvoiceBuildingId = (invoice: { buildingId?: string | null; lease?: { lot?: { buildingId: string | null } | null } | null }) =>
     invoice.lease?.lot?.buildingId ?? invoice.buildingId ?? null;
@@ -90,8 +106,11 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
 
   const paid = payments.reduce((s, p) => s + (p.amount ?? 0), 0);
   const adjustmentBalance = balanceAdjustments.reduce((s, adjustment) => s + adjustment.amount, 0);
-  const pend = invoices.reduce((s, i) => s + getOutstandingAmount(i), 0) + adjustmentBalance;
+  const pend = invoices.reduce((s, i) => s + outstandingAsOf(i), 0) + adjustmentBalance;
   const totalInv = invoices.reduce((s, i) => s + i.totalTTC, 0);
+  // Taux de recouvrement (A280), convention unique : factures de l'exercice,
+  // recouvré à l'arrêté ÷ exigible net des avoirs émis à l'arrêté.
+  const recovery = invoiceRecovery(invoices, { asOf });
   const tchg = charges.reduce((s, c) => s + c.amount, 0);
 
   const ctx = await initPdf(`Compte-rendu de gestion ${year}`, society.name, opts.society);
@@ -100,6 +119,7 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
   drawCoverPage(ctx, "Compte Rendu de Gestion", `Exercice ${year}`, [
     `Société : ${society.name}`,
     `Période : 01/01/${year} au 31/12/${year}`,
+    `Soldes arrêtés au 31/12/${year}`,
   ]);
 
   // Page 1: Summary KPIs
@@ -113,12 +133,13 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
   y = drawSectionHeader(p, ctx.serifBold, y, `Synthèse ${year}`);
   y -= 4;
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Total facturé", pdfCur(totalInv));
-  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Loyers encaissés (payés)", pdfCur(paid), GREEN);
-  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Loyers en attente / retard", pdfCur(pend), pend > 0 ? CORAL : undefined);
+  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Net exigible (facturé - avoirs)", pdfCur(recovery.netDue));
+  y = drawKpiRow(p, ctx.bold, ctx.reg, y, `Loyers encaissés en ${year}`, pdfCur(paid), GREEN);
+  y = drawKpiRow(p, ctx.bold, ctx.reg, y, `En attente / retard au 31/12/${year}`, pdfCur(pend), pend > 0 ? CORAL : undefined);
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Total des charges", pdfCur(tchg));
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Résultat net (encaissé - charges)", pdfCur(paid - tchg));
-  const recov = totalInv > 0 ? ((paid / totalInv) * 100).toFixed(1) + "%" : "N/A";
-  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Taux de recouvrement", recov);
+  const recov = recovery.rate === null ? "N/A" : (recovery.rate * 100).toFixed(1) + "%";
+  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Taux de recouvrement (net des avoirs)", recov);
   y -= 16;
 
   // Per-building summary
@@ -141,7 +162,7 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
     const bF = bi.reduce((s, i) => s + i.totalTTC, 0);
     const bP = bp.reduce((s, payment) => s + (payment.amount ?? 0), 0);
     const bC = bc.reduce((s, c) => s + c.amount, 0);
-    const bOutstanding = bi.reduce((s, i) => s + getOutstandingAmount(i), 0)
+    const bOutstanding = bi.reduce((s, i) => s + outstandingAsOf(i), 0)
       + ba.reduce((s, adjustment) => s + adjustment.amount, 0);
     y = drawTableRow(p, ctx.reg, y, [
       b.name, String(b.lots.length), pdfCur(bF), pdfCur(bP), pdfCur(bC), pdfCur(bOutstanding),
@@ -197,17 +218,13 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
         ? (tenant.companyName ?? "-")
         : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "-";
       const lotNum = firstInvoice?.lease?.lot?.number ?? firstPayment?.invoice.lease?.lot?.number ?? firstAdjustment?.lease?.lot?.number ?? "-";
-      // Une reprise réconciliée (adjustment.isReconciled) est soldée par un
-      // virement bancaire hors Payment ; il ne faut plus la compter dans le
-      // solde restant. Sans ce filtre, une reprise soldée apparaissait à la
-      // fois en dette et en encaissée fantôme (incident APRIS 62 : solde
-      // affiché 7 971,50 € au lieu de 3 696,21 €).
+      // Une reprise rapprochée est soldée par un virement hors Payment : elle est
+      // déjà écartée de `balanceAdjustments` (périmètre unique, A278 ; incident
+      // APRIS 62 : solde affiché 7 971,50 € au lieu de 3 696,21 €).
       const quittance = tInvoices.reduce((s, i) => s + i.totalTTC, 0);
       const regle = tPayments.reduce((s, payment) => s + (payment.amount ?? 0), 0);
-      const solde = tInvoices.reduce((s, i) => s + getOutstandingAmount(i), 0)
-        + tAdjustments
-          .filter((a) => !a.isReconciled)
-          .reduce((s, a) => s + a.amount, 0);
+      const solde = tInvoices.reduce((s, i) => s + outstandingAsOf(i), 0)
+        + tAdjustments.reduce((s, a) => s + a.amount, 0);
       bTotal += quittance;
       bPaid += regle;
       bOutstanding += solde;

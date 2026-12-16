@@ -2,7 +2,8 @@ import { getFullSession } from "@/lib/auth-session";
 import { redirect } from "next/navigation";
 import { getOwnerAnalytics, getClaimableSocieties, getConsolidatedBuildings, getConsolidatedLeases, getConsolidatedLoans } from "@/actions/owner";
 import { getConsolidatedAnalyticsData } from "@/actions/analytics";
-import { getProprietaires, getProprietaire, migrateOwnerToProprietaire } from "@/actions/proprietaire";
+import { getProprietaires, getProprietaire } from "@/actions/proprietaire";
+import { ensureOwnerProprietaire } from "@/lib/proprietaire-migration";
 import { getSocieties } from "@/actions/society";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -98,10 +99,12 @@ export default async function ProprietaireDashboardPage({
   const societiesPromise = getSocieties().catch((err) => { console.error("[ProprietairePage] getSocieties error:", err); return []; });
   let [propResult, claimableResult] = await Promise.all([loadProprietaires(), loadClaimable()]);
 
-  // Migration automatique : si l'utilisateur n'a pas de proprietaire, en créer un
+  // Migration automatique : si l'utilisateur n'a pas de proprietaire, en créer un.
+  // A286 : fonction interne sans revalidation du cache (interdite pendant le rendu en
+  // Next.js 16) ; les données sont relues juste après.
   if (propResult.success && (!propResult.data || propResult.data.length === 0)) {
     try {
-      await migrateOwnerToProprietaire();
+      await ensureOwnerProprietaire(session.user.id);
     } catch (err) {
       console.error("[ProprietairePage] migration/propList error:", err);
     }

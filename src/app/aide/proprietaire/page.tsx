@@ -33,7 +33,7 @@ export default function ProprietairePage() {
           Un propriétaire peut être une <strong>personne physique</strong> (un particulier ou un couple) ou une <strong>personne morale</strong> (une société : SCI, SARL, SAS, etc.).
         </p>
         <InfoBox type="info">
-          Le propriétaire est créé automatiquement la première fois que vous créez une société. Vous pouvez le personnaliser ensuite depuis l'onglet Profil Propriétaire.
+          Le propriétaire est créé automatiquement la première fois que vous créez une société, ou à votre première visite de la vue Propriétaire si vous n'en avez pas encore. Vous pouvez le personnaliser ensuite depuis l'onglet Profil Propriétaire.
         </InfoBox>
       </HelpSection>
 

@@ -9,6 +9,7 @@ import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import type { ProprietaireEntityType } from "@/generated/prisma/client";
 import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
+import { ensureOwnerProprietaire } from "@/lib/proprietaire-migration";
 
 const MANDATAIRE_SIRET_REFUSE =
   "Ce SIRET est réservé au groupe mandataire de la plateforme et ne peut pas être utilisé";
@@ -514,61 +515,17 @@ export async function deleteProprietaire(proprietaireId: string): Promise<Action
 /**
  * Migre les sociétés existantes (liées par ownerId) vers un Proprietaire.
  * Crée un Proprietaire par défaut si l'utilisateur n'en a pas encore.
+ * Server Function : revalide `/proprietaire`. Pendant le rendu d'une page, appeler
+ * `ensureOwnerProprietaire` (src/lib/proprietaire-migration.ts), sans revalidation (A286).
  */
 export async function migrateOwnerToProprietaire(): Promise<ActionResult<{ proprietaireId: string }>> {
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return { success: false, error: "Non authentifié" };
 
-  // Vérifier s'il existe déjà un propriétaire pour cet utilisateur
-  let proprietaire = await prisma.proprietaire.findFirst({
-    where: { userId: context.userId },
-    select: { id: true },
-  });
-
-  if (!proprietaire) {
-    // Récupérer le profil utilisateur pour pré-remplir
-    const user = await prisma.user.findUnique({
-      where: { id: context.userId },
-      select: {
-        firstName: true, lastName: true, phone: true,
-        birthDate: true, birthPlace: true, address: true,
-        postalCode: true, ownerCity: true, profession: true, nationality: true,
-      },
-    });
-
-    proprietaire = await prisma.proprietaire.create({
-      data: {
-        userId: context.userId,
-        label: user?.firstName && user?.lastName
-          ? `${user.firstName} ${user.lastName}`
-          : "Mon patrimoine",
-        firstName: user?.firstName ?? null,
-        lastName: user?.lastName ?? null,
-        phone: user?.phone ?? null,
-        birthDate: user?.birthDate ?? null,
-        birthPlace: user?.birthPlace ?? null,
-        address: user?.address ?? null,
-        postalCode: user?.postalCode ?? null,
-        city: user?.ownerCity ?? null,
-        profession: user?.profession ?? null,
-        nationality: user?.nationality ?? null,
-      },
-    });
-  }
-
-  // Migrer les sociétés qui ont ownerId mais pas proprietaireId
-  await prisma.society.updateMany({
-    where: {
-      ownerId: context.userId,
-      proprietaireId: null,
-    },
-    data: {
-      proprietaireId: proprietaire.id,
-    },
-  });
+  const { proprietaireId } = await ensureOwnerProprietaire(context.userId);
 
   revalidatePath("/proprietaire");
-  return { success: true, data: { proprietaireId: proprietaire.id } };
+  return { success: true, data: { proprietaireId } };
 }
 
 /**
@@ -597,7 +554,8 @@ export async function getProprietairesWithSocieties(): Promise<ActionResult<{
       select: { id: true },
     });
     if (orphanSocieties.length > 0) {
-      await migrateOwnerToProprietaire();
+      // Lecture de navigation : création sans revalidation (A286).
+      await ensureOwnerProprietaire(context.userId);
     }
   } else {
     // Si le propriétaire existe mais des sociétés ne sont pas rattachées

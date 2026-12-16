@@ -206,3 +206,41 @@ export function unpaidBalanceAdjustmentWhere(
   if (!societyId) throw new Error("unpaidBalanceAdjustmentWhere : société obligatoire");
   return { societyId, dueDate: { lt: overdueAt }, amount: { gt: 0 }, isReconciled: false };
 }
+
+/**
+ * Reprises de solde ouvertes à une date d'arrêté (audits A278-A279 du 16/12/2026) :
+ * même règle que `unpaidBalanceAdjustmentWhere` — débitrices, échues au plus tard
+ * le jour d'arrêté (calendrier de Paris) —, une reprise rapprochée APRÈS l'arrêté
+ * étant encore due à cette date. Une reprise rapprochée sans date de
+ * rapprochement (données anciennes) est réputée réglée. Annuler le rapprochement
+ * (`isReconciled` remis à faux) la rend de nouveau ouverte.
+ */
+export function openBalanceAdjustmentAsOfWhere(
+  societyId: string,
+  asOf: Date,
+): Prisma.TenantBalanceAdjustmentWhereInput {
+  const cutoff = startOfNextAccountingDay(asOf);
+  const base = unpaidBalanceAdjustmentWhere(societyId, cutoff);
+  return {
+    societyId: base.societyId,
+    dueDate: base.dueDate,
+    amount: base.amount,
+    OR: [{ isReconciled: false }, { isReconciled: true, reconciledAt: { gte: cutoff } }],
+  };
+}
+
+export type BalanceAdjustmentCandidate = {
+  amount: number;
+  dueDate: Date | string;
+  isReconciled?: boolean | null;
+  reconciledAt?: Date | string | null;
+};
+
+/** Pendant en mémoire d'`openBalanceAdjustmentAsOfWhere` : la reprise est-elle due à l'arrêté ? */
+export function isBalanceAdjustmentOpenAsOf(adjustment: BalanceAdjustmentCandidate, asOf: Date): boolean {
+  const cutoff = startOfNextAccountingDay(asOf).getTime();
+  if (!(adjustment.amount > 0)) return false;
+  if (new Date(adjustment.dueDate).getTime() >= cutoff) return false;
+  if (!adjustment.isReconciled) return true;
+  return adjustment.reconciledAt != null && new Date(adjustment.reconciledAt).getTime() >= cutoff;
+}
