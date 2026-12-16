@@ -1,5 +1,6 @@
 "use client";
 
+import { nextStepId } from "@/lib/workflow-step-id";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Loader2, Plus } from "lucide-react";
@@ -42,12 +43,6 @@ const HTTP_METHOD_OPTIONS = [
   { value: "GET", label: "GET" },
 ];
 
-function nextStepId() {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `step-${Date.now()}`;
-}
 
 export function WorkflowCreateDialog({ societyId }: { societyId: string }) {
   const [open, setOpen] = useState(false);

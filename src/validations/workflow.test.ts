@@ -126,3 +126,17 @@ describe("A152 — étapes non implémentées refusées à l'enregistrement", ()
     }
   );
 });
+
+describe("Revue de A290 — identifiants d'étape uniques", () => {
+  it("A290 — deux étapes au même identifiant sont refusées (la progression les confondrait)", () => {
+    const result = createWorkflowSchema.safeParse({
+      ...validWorkflow,
+      steps: [validStep, { ...validStep, type: "send_notification" }],
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.issues[0].message).toMatch(/identifiant/i);
+  });
+  it("A290 — la mise à jour applique la même règle", () => {
+    expect(updateWorkflowSchema.safeParse({ id: VALID_CUID, steps: [validStep, validStep] }).success).toBe(false);
+  });
+});
