@@ -47,6 +47,7 @@ vi.mock("@/lib/active-society", () => ({
 
 // import-parser — pour parseImportFileAction
 vi.mock("@/lib/import-parser", () => ({
+  ImportFileError: class ImportFileError extends Error {},
   parseImportFile: vi.fn().mockResolvedValue({
     headers: ["nom", "prenom", "email"],
     rows: [{ nom: "Dupont", prenom: "Jean", email: "jean.dupont@example.com" }],
@@ -645,7 +646,7 @@ describe("importEntities — lots", () => {
 
   it("bloque les numéros de lots déjà présents dans le même immeuble", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.lot.findFirst.mockResolvedValue({ id: LOT_ID } as never);
+    prismaMock.lot.findMany.mockResolvedValue([{ id: LOT_ID, number: "A1" }] as never);
 
     const r = await importEntities(SOCIETY_ID, "lots", [validRow]);
 
@@ -869,7 +870,7 @@ describe("importFromPdf", () => {
 
   it("erreur si le numéro de lot existe déjà dans cet immeuble", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.lot.findFirst.mockResolvedValue({ id: "cother012345" } as never);
+    prismaMock.lot.findMany.mockResolvedValue([{ id: "cother012345", number: "A1" }] as never);
 
     const r = await importFromPdf(SOCIETY_ID, buildImportInput());
     expect(r.success).toBe(false);

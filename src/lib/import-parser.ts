@@ -19,6 +19,50 @@ export type ParsedImportFile = {
   cellValues?: Record<string, ImportCellValue>[];
 };
 
+/** Fichier refusé à la lecture, avec un message en français destiné à l'utilisateur. */
+export class ImportFileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImportFileError";
+  }
+}
+
+/** Lettre de colonne Excel (1 → A, 27 → AA). */
+function columnLetter(index: number): string {
+  let n = index;
+  let out = "";
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+/**
+ * Intitulés en double (A239) : deux colonnes de même nom, à la casse et aux
+ * espaces près, s'écrasaient l'une l'autre sans avertissement. Le fichier est
+ * refusé avec les colonnes en cause.
+ */
+function assertDistinctHeaders(headers: string[]): void {
+  const seen = new Map<string, number[]>();
+  headers.forEach((header, index) => {
+    const key = header.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+    const list = seen.get(key);
+    if (list) list.push(index + 1);
+    else seen.set(key, [index + 1]);
+  });
+  for (const columns of seen.values()) {
+    if (columns.length < 2) continue;
+    const letters = columns.map(columnLetter);
+    const list = `${letters.slice(0, -1).join(", ")} et ${letters[letters.length - 1]}`;
+    throw new ImportFileError(
+      `Le fichier contient plusieurs colonnes nommées « ${headers[columns[0] - 1]} » (colonnes ${list}) : ` +
+        "renommez-les pour que chaque intitulé soit unique, puis importez de nouveau le fichier.",
+    );
+  }
+}
+
 /** Jour « AAAA-MM-JJ » d'une date Excel (ExcelJS la crée à minuit UTC). */
 function excelDateToIsoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -88,9 +132,11 @@ export async function parseImportFile(
         parserOptions: {
           delimiter: detectDelimiter(csvString),
         },
-        // Aucune reconnaissance automatique de date (A236) : « 2026-02-05 » restait un objet
-        // Date illisible ensuite, et « 05-02-2026 » était lu au format américain (2 mai).
+        // Tout en texte, sans conversion automatique (A236, A238) : ni date (« 05-02-2026 »
+        // était lu au 2 mai), ni nombre (« 01000 » devenait 1000 : codes postaux, téléphones,
+        // numéros de lot, SIRET). La conversion se fait colonne par colonne à la validation.
         dateFormats: [],
+        map: (datum: string) => datum,
       }
     );
   }
@@ -116,6 +162,13 @@ export async function parseImportFile(
   if (headers.length === 0) {
     return { headers: [], rows: [] };
   }
+
+  // Colonne sans intitulé au milieu des autres : nommée d'après sa lettre, pour ne pas
+  // confondre ses valeurs avec celles d'une autre colonne vide.
+  for (let index = 0; index < headers.length; index++) {
+    if (!headers[index]) headers[index] = `Colonne ${columnLetter(index + 1)}`;
+  }
+  assertDistinctHeaders(headers);
 
   // Extract data rows
   const rows: Record<string, string>[] = [];
