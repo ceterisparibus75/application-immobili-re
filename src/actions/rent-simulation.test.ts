@@ -188,6 +188,16 @@ describe("getLeaseRentSimulation", () => {
     expect(r.data?.result.steps[0]).toMatchObject({ date: d(2027, 4, 1), rentBefore: 1000, rentAfter: 1030 });
   });
 
+  it("A194 — mode du bail « par année écoulée » transmis au simulateur (1 060,90 €)", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    loaderMocks.loadLeaseRevisionProposal.mockResolvedValue({
+      lease: lease({ startDate: d(2025, 4, 1), currentRentHT: 1000, indexType: "POURCENTAGE_FIXE", baseIndexQuarter: null, fixedAnnualIndexationRate: 3, fixedRateMode: "PAR_AN" }),
+      proposal: proposal({ regime: "CONTRACTUEL", frequencyMonths: 24, nextScheduledDate: d(2027, 4, 1) }),
+    });
+    const r = await getLeaseRentSimulation(SOCIETY_ID, { leaseId: LEASE_ID, years: 2 });
+    expect(r.data?.result.steps[0]).toMatchObject({ rentBefore: 1000, rentAfter: 1060.9 });
+  });
+
   it("A195 — bail signé un 29 février : l'échéance 2028 reste au 29 février", async () => {
     vi.setSystemTime(new Date(2026, 11, 16, 10, 0));
     mockAuthSession(UserRole.LECTURE);

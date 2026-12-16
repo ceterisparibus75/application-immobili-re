@@ -33,6 +33,7 @@ export const revisionLeaseSelect = {
   revisionCustomMonth: true,
   revisionCustomDay: true,
   fixedAnnualIndexationRate: true,
+  fixedRateMode: true,
   tenantIsSme: true,
   comparisonIndexMode: true,
   indexationUpOnly: true,

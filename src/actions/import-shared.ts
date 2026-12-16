@@ -69,6 +69,7 @@ export type ImportLeaseInput = {
   baseIndexValue?: number | null;
   baseIndexQuarter?: string | null;
   fixedAnnualIndexationRate?: number | null;
+  fixedRateMode?: "PAR_REVISION" | "PAR_AN";
   /** Régime d'indexation explicite (null = déduit du type de bail) */
   indexationRegime?: IndexationRegime | null;
   tenantIsSme?: boolean;
