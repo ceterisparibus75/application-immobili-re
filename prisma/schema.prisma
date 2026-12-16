@@ -858,6 +858,17 @@ model User {
   dailyDigestEnabled    Boolean   @default(true)
   dailyDigestLastSentAt DateTime?
 
+  // Préférences de notification (décision du 16/12/2026, audit A497) —
+  // scripts/20261216_preferences_notifications.sql.
+  // Choix par type et par canal : { "<clé>": { "inApp": false, "email": false } } ;
+  // clé absente ou canal absent = activé (règle `shouldNotify`, src/lib/notification-preferences.ts).
+  notificationPreferences Json?
+  // Résumé hebdomadaire (lundi, semaine ISO de Paris) : exclusif du quotidien côté page.
+  weeklyDigestEnabled     Boolean   @default(false)
+  // Semaine du dernier résumé hebdomadaire réservé (« 2026-W51 ») : réservation conditionnelle.
+  weeklyDigestWeek        String?
+  weeklyDigestLastSentAt  DateTime?
+
   // Expéditeur email unifié — permet à un admin gérant plusieurs sociétés
   // de configurer UNE SEULE adresse expéditrice (verifiée via Resend Domains)
   // qui sera utilisée pour toutes ses sociétés (ADMIN_SOCIETE) tant qu'elles

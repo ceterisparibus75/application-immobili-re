@@ -98,14 +98,15 @@ export function NotificationBell() {
   const [filter, setFilter] = useState<UrgencyLevel | "all">("all");
 
   // Filtrer AVANT de limiter (A499) : toute la liste chargée est filtrée, puis complétée
-  // pour « Urgent » par les alertes urgentes lues à part par le serveur.
+  // pour « Urgent » par les alertes urgentes lues à part par le serveur. « Urgent » = urgences
+  // NON LUES seulement, les 20 plus récentes (décision du 16/12/2026, comme le compteur).
   const filtered =
     filter === "all"
       ? allNotifications.slice(0, DEFAULT_NOTIFICATIONS_LIMIT)
       : filter === "urgent"
         ? mergeStreamNotifications(
-            urgentNotifications,
-            allNotifications.filter((n) => notificationUrgency(n.type) === "urgent"),
+            urgentNotifications.filter((n) => !n.isRead),
+            allNotifications.filter((n) => !n.isRead && notificationUrgency(n.type) === "urgent"),
             DEFAULT_NOTIFICATIONS_LIMIT,
           )
         : allNotifications.filter((n) => notificationUrgency(n.type) === filter).slice(0, DEFAULT_NOTIFICATIONS_LIMIT);

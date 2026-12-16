@@ -6,6 +6,8 @@ import { prisma } from "@/lib/prisma";
 import { assertUserMemberOfSociety } from "@/lib/society-ownership";
 import { revalidatePath } from "next/cache";
 import type { NotificationType } from "@/generated/prisma/client";
+import { preferenceKeyForType } from "@/lib/notification-preferences";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 
 // ── Créer une notification (interne / depuis webhook) ──────
 // This function requires authentication and verifies the caller
@@ -24,6 +26,10 @@ export async function createNotification(input: {
 
   // Anti-IDOR : le destinataire doit être membre (ou propriétaire) de cette société.
   await assertUserMemberOfSociety(input.societyId, input.userId);
+
+  // Préférences du destinataire (décision du 16/12/2026) : règle unique `shouldNotify`.
+  const key = preferenceKeyForType(input.type);
+  if (key && (await filterRecipientsByPreference([input.userId], key, "inApp")).length === 0) return null;
 
   return prisma.notification.create({
     data: {

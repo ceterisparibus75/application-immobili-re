@@ -7,6 +7,7 @@ import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpa
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { getPayment, validateGocardlessWebhook } from "@/lib/gocardless-sepa";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 import { becamePaid, emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 import { reportError } from "@/lib/non-blocking-log";
@@ -250,7 +251,12 @@ async function notifyStripeCreditToApply(
     select: { userId: true },
     take: 5,
   })) ?? [];
+  // Règle unique des préférences (décision du 16/12/2026) : rejet SEPA = alerte obligatoire.
+  const allowed = new Set(
+    await filterRecipientsByPreference(managers.map((m) => m.userId), "SEPA_PAYMENT_FAILED", "inApp", tx),
+  );
   for (const manager of managers) {
+    if (!allowed.has(manager.userId)) continue;
     await tx.notification.create({
       data: {
         userId: manager.userId,

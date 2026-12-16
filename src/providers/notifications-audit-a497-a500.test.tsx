@@ -33,7 +33,23 @@ type Where = {
 type OrderBy = Record<string, "asc" | "desc"> | Array<Record<string, "asc" | "desc">>;
 
 const { db, prefsStore, prefActions } = vi.hoisted(() => {
-  const prefsStore = { dailyDigestEnabled: true, failNextWrite: false, ignoreNextWrite: false };
+  // Préférences « en base » (simulées) : relues par getMyPreferences après chaque écriture.
+  const prefsStore = {
+    digestFrequency: "daily" as "daily" | "weekly" | "none",
+    notificationPreferences: {} as Record<string, Record<string, boolean>>,
+    failNextWrite: false,
+    ignoreNextWrite: false,
+  };
+  const read = () => ({
+    success: true,
+    data: {
+      dailyDigestEnabled: prefsStore.digestFrequency === "daily",
+      dailyDigestLastSentAt: null,
+      weeklyDigestEnabled: prefsStore.digestFrequency === "weekly",
+      digestFrequency: prefsStore.digestFrequency,
+      notificationPreferences: JSON.parse(JSON.stringify(prefsStore.notificationPreferences)),
+    },
+  });
   return {
     db: {
       notification: {
@@ -45,22 +61,22 @@ const { db, prefsStore, prefActions } = vi.hoisted(() => {
     },
     prefsStore,
     prefActions: {
-      getMyPreferences: vi.fn(async () => ({
-        success: true,
-        data: { dailyDigestEnabled: prefsStore.dailyDigestEnabled, dailyDigestLastSentAt: null },
-      })),
-      toggleDailyDigest: vi.fn(async (enabled: boolean) => {
-        if (prefsStore.failNextWrite) {
-          prefsStore.failNextWrite = false;
-          return { success: false, error: "Erreur lors de la modification" };
-        }
-        if (prefsStore.ignoreNextWrite) prefsStore.ignoreNextWrite = false;
-        else prefsStore.dailyDigestEnabled = enabled;
-        return {
-          success: true,
-          data: { dailyDigestEnabled: prefsStore.dailyDigestEnabled, dailyDigestLastSentAt: null },
-        };
-      }),
+      getMyPreferences: vi.fn(async () => read()),
+      saveNotificationPreferences: vi.fn(
+        async (input: { digestFrequency: "daily" | "weekly" | "none"; notificationPreferences: Record<string, Record<string, boolean>> }) => {
+          if (prefsStore.failNextWrite) {
+            prefsStore.failNextWrite = false;
+            return { success: false, error: "Erreur lors de l'enregistrement des préférences" };
+          }
+          if (prefsStore.ignoreNextWrite) prefsStore.ignoreNextWrite = false;
+          else {
+            prefsStore.digestFrequency = input.digestFrequency;
+            prefsStore.notificationPreferences = JSON.parse(JSON.stringify(input.notificationPreferences));
+          }
+          return read();
+        },
+      ),
+      toggleDailyDigest: vi.fn(),
     },
   };
 });
@@ -154,11 +170,12 @@ beforeEach(() => {
   );
   rows = [];
   patchStatus = 503;
-  prefsStore.dailyDigestEnabled = true;
+  prefsStore.digestFrequency = "daily";
+  prefsStore.notificationPreferences = {};
   prefsStore.failNextWrite = false;
   prefsStore.ignoreNextWrite = false;
   prefActions.getMyPreferences.mockClear();
-  prefActions.toggleDailyDigest.mockClear();
+  prefActions.saveNotificationPreferences.mockClear();
   db.notification.findMany.mockImplementation(
     async ({ where, orderBy, take }: { where: Where; orderBy: OrderBy; take: number }) =>
       sortRows(rows.filter((r) => matches(r, where)), orderBy).slice(0, take).map((r) => ({ ...r })),
@@ -189,24 +206,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("A497 — préférences de notification", () => {
-  it("enregistre réellement le choix, le relit et le retrouve au remontage", async () => {
+describe("A497 — préférences de notification (décision du 16/12/2026 : réglages construits)", () => {
+  it("enregistre le résumé hebdomadaire et le refus d'un type, les relit et les retrouve au remontage", async () => {
     const page = render(<PreferencesPage />);
-    const none = await screen.findByRole("radio", { name: "Aucun résumé" });
+    const weekly = await screen.findByRole("radio", { name: "Hebdomadaire (lundi 7 h 30 UTC)" });
     expect((screen.getByRole("radio", { name: "Quotidien (7 h 30 UTC)" }) as HTMLInputElement).checked).toBe(true);
-    // Option sans prise en charge : désactivée.
-    expect((screen.getByRole("radio", { name: "Hebdomadaire (pas encore disponible)" }) as HTMLInputElement).disabled).toBe(true);
+    const ticket = screen.getByRole("checkbox", { name: "Nouveau ticket locataire — Application" });
+    expect(ticket.getAttribute("aria-checked")).toBe("true");
 
-    fireEvent.click(none);
+    fireEvent.click(weekly);
+    fireEvent.click(ticket);
     fireEvent.click(screen.getByText("Enregistrer les préférences"));
     await screen.findByText(/Préférences enregistrées à/);
-    expect(prefActions.toggleDailyDigest).toHaveBeenCalledWith(false);
-    expect(prefsStore.dailyDigestEnabled).toBe(false);
+    expect(prefActions.saveNotificationPreferences).toHaveBeenCalledWith({
+      digestFrequency: "weekly",
+      notificationPreferences: { TICKET_CREATED: { inApp: false } },
+    });
 
     page.unmount();
     render(<PreferencesPage />);
-    const again = (await screen.findByRole("radio", { name: "Aucun résumé" })) as HTMLInputElement;
-    expect(again.checked).toBe(true);
+    expect(((await screen.findByRole("radio", { name: "Hebdomadaire (lundi 7 h 30 UTC)" })) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("checkbox", { name: "Nouveau ticket locataire — Application" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("présente les alertes obligatoires cochées et non modifiables", async () => {
+    render(<PreferencesPage />);
+    const sepa = await screen.findByRole("checkbox", { name: "Prélèvement SEPA rejeté — Application" });
+    expect(sepa.getAttribute("aria-checked")).toBe("true");
+    expect((sepa as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Obligatoire : Impayé à traiter")).toBeTruthy();
   });
 
   it("n'affiche aucune confirmation si l'enregistrement échoue", async () => {
@@ -216,7 +244,7 @@ describe("A497 — préférences de notification", () => {
     fireEvent.click(screen.getByText("Enregistrer les préférences"));
     await screen.findByText(/Les préférences n'ont pas été enregistrées/);
     expect(screen.queryByText(/Préférences enregistrées/)).toBeNull();
-    expect(prefsStore.dailyDigestEnabled).toBe(true);
+    expect(prefsStore.digestFrequency).toBe("daily");
   });
 
   it("n'affiche aucune confirmation si la valeur relue diffère du choix", async () => {
@@ -315,6 +343,24 @@ describe("A499 — filtre « Urgent » de la cloche", () => {
     expect(screen.queryByText("Aucune notification urgent")).toBeNull();
     expect(screen.getAllByText("Avis 1")).toHaveLength(2);
     expect(screen.getAllByText("1 non lue")).toHaveLength(2);
+  });
+});
+
+describe("A499 — « Urgent » = urgences non lues seulement (décision du 16/12/2026)", () => {
+  it("n'affiche pas une urgence déjà lue ; une urgence lue depuis la cloche quitte le filtre", async () => {
+    patchStatus = 200;
+    rows = [item(1, true, true), item(2, true), ...Array.from({ length: 20 }, (_, i) => item(i + 3, false, true))];
+    render(
+      <NotificationsProvider>
+        <NotificationBell />
+      </NotificationsProvider>,
+    );
+    await screen.findByText("Avis 22");
+    fireEvent.click(screen.getByRole("button", { name: "Urgent" }));
+    expect(screen.getByText("Avis 2")).toBeTruthy();
+    expect(screen.queryByText("Avis 1")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByText("Avis 2")));
+    await screen.findByText("Aucune notification urgent");
   });
 });
 

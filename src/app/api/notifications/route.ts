@@ -3,7 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { URGENT_NOTIFICATION_TYPES } from "@/lib/notification-urgency";
 
-/** Alertes urgentes renvoyées à part, quelle que soit la limite de la liste (A499). */
+/**
+ * Alertes urgentes NON LUES renvoyées à part, quelle que soit la limite de la liste (A499 ;
+ * décision du 16/12/2026 : le filtre « Urgent » montre les 20 urgences non lues les plus récentes,
+ * en cohérence avec le compteur).
+ */
 const URGENT_LIST_LIMIT = 20;
 
 /** Compteurs renvoyés par la lecture et après chaque modification (réconciliation, A498). */
@@ -40,14 +44,14 @@ export async function GET(req: NextRequest) {
       orderBy,
       take: limit,
     }),
-    // Alertes urgentes (règle `notification-urgency.ts`) lues à part : le filtre « Urgent »
-    // de la cloche ne dépend plus de la position de l'alerte dans la liste (A499).
+    // Alertes urgentes non lues (règle `notification-urgency.ts`) lues à part : le filtre
+    // « Urgent » de la cloche ne dépend plus de la position de l'alerte dans la liste (A499).
     prisma.notification.findMany({
       where: {
         userId,
         societyId,
         type: { in: URGENT_NOTIFICATION_TYPES },
-        ...(unreadOnly ? { isRead: false } : {}),
+        isRead: false,
       },
       orderBy,
       take: URGENT_LIST_LIMIT,

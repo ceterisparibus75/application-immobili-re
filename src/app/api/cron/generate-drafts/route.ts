@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { invoiceTotalsFromLines } from "@/lib/invoice-rounding";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { buildRentCallLines, findBlockingRentCallForPart, rentCallHistorySelect, rentCallParts } from "@/actions/invoice-shared";
 import {
@@ -282,11 +283,16 @@ async function notifyManagersOfDrafts(
         role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] },
         user: { dailyDigestEnabled: false },
       },
-      select: { user: { select: { email: true, firstName: true, lastName: true } } },
+      select: { userId: true, user: { select: { email: true, firstName: true, lastName: true } } },
     }),
   ]);
   if (!society) return;
+  // Préférences (décision du 16/12/2026) : courriel « Brouillons prêts » refusable.
+  const allowed = new Set(
+    await filterRecipientsByPreference(userSocieties.map((us) => us.userId), "DRAFTS_READY", "email"),
+  );
   const recipients = userSocieties
+    .filter((us) => allowed.has(us.userId))
     .map((us) => us.user)
     .filter((u): u is { email: string; firstName: string | null; lastName: string | null } =>
       Boolean(u?.email)
