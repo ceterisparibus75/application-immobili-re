@@ -111,6 +111,48 @@ export async function reuseInvoiceCheckout(
   return null;
 }
 
+/**
+ * Expire la session mémorisée d'une facture qui ne doit plus être payée (facture
+ * annulée). Une session déjà payée ou expirée est laissée telle quelle.
+ */
+export async function expireInvoiceCheckout(account: string, sessionId: string): Promise<void> {
+  const sessions = getStripe().checkout.sessions;
+  const stripeOptions = { stripeAccount: account };
+  const session = await sessions.retrieve(sessionId, {}, stripeOptions);
+  if (session.status === "open") await sessions.expire(sessionId, {}, stripeOptions);
+}
+
+/** Montant minimal d'un paiement par carte en euros accepté par Stripe. */
+export const STRIPE_MIN_CHARGE_CENTS = 50;
+
+/**
+ * Message français pour une erreur Stripe (création ou contrôle d'un lien) : les
+ * messages bruts de Stripe, en anglais et techniques, ne sont jamais affichés.
+ * Une erreur de l'application (déjà rédigée en français) est rendue telle quelle.
+ */
+export function stripeErrorMessage(error: unknown, fallback: string): string {
+  const stripeType = (error as { type?: unknown } | null)?.type;
+  if (typeof stripeType === "string" && stripeType.startsWith("Stripe")) {
+    const code = (error as { code?: unknown }).code;
+    switch (stripeType) {
+      case "StripeConnectionError":
+      case "StripeAPIError":
+        return "Stripe est momentanément indisponible : réessayez dans quelques minutes.";
+      case "StripeRateLimitError":
+        return "Trop de demandes envoyées à Stripe : réessayez dans une minute.";
+      case "StripeAuthenticationError":
+      case "StripePermissionError":
+        return "Le compte Stripe connecté n'autorise plus cette opération : reconnectez-le dans les paramètres de facturation.";
+      case "StripeInvalidRequestError":
+        if (code === "resource_missing") return "La session de paiement n'existe plus chez Stripe : générez un nouveau lien.";
+        return "Stripe a refusé la création du lien de paiement : vérifiez la configuration du compte Stripe connecté.";
+      default:
+        return fallback;
+    }
+  }
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
 export async function createInvoiceCheckoutSession(params: {
   stripeAccountId: string;
   invoiceId: string;

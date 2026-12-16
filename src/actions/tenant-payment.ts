@@ -18,7 +18,10 @@ import {
   deauthorizeConnectAccount,
   isStripeConnectConfigured,
   retrieveConnectAccount,
+  STRIPE_MIN_CHARGE_CENTS,
+  stripeErrorMessage,
 } from "@/lib/stripe-connect";
+import { computeTenantBalances } from "@/lib/tenant-balances";
 import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import {
@@ -173,14 +176,22 @@ export async function disconnectStripeConnect(societyId: string): Promise<Action
       console.warn("[disconnectStripeConnect] deauthorize", err);
     }
 
-    await prisma.society.update({
-      where: { id: societyId },
-      data: {
-        stripeConnectId: null,
-        stripeConnectStatus: null,
-        stripeConnectAt: null,
-      },
-    });
+    // Les sessions mémorisées appartiennent à l'ancien compte : elles sont oubliées,
+    // un prochain lien sera créé sur le compte reconnecté (revue A299).
+    await prisma.$transaction([
+      prisma.society.update({
+        where: { id: societyId },
+        data: {
+          stripeConnectId: null,
+          stripeConnectStatus: null,
+          stripeConnectAt: null,
+        },
+      }),
+      prisma.invoice.updateMany({
+        where: { societyId, stripeCheckoutSessionId: { not: null } },
+        data: { stripeCheckoutSessionId: null, stripePaymentUrl: null },
+      }),
+    ]);
 
     await createAuditLog({
       societyId,
@@ -202,6 +213,9 @@ export async function disconnectStripeConnect(societyId: string): Promise<Action
 }
 
 // ─── Génération d'un lien de paiement pour une facture ─────────────────────
+
+const TENANT_CREDIT_COVERS_MESSAGE =
+  "Le compte du locataire est soldé ou créditeur : son crédit couvre déjà ce reste dû. Imputez ce crédit sur la facture au lieu d'envoyer un lien de paiement.";
 
 export async function createInvoicePaymentLink(
   societyId: string,
@@ -261,6 +275,21 @@ export async function createInvoicePaymentLink(
       }
       return { success: false, error: "Cette facture est déjà soldée." };
     }
+    if (amountCents < STRIPE_MIN_CHARGE_CENTS) {
+      return {
+        success: false,
+        error: `Le reste dû (${(amountCents / 100).toFixed(2).replace(".", ",")} €) est inférieur au minimum de 0,50 € accepté pour un paiement par carte.`,
+      };
+    }
+    // Crédit du locataire qui couvre déjà ce reste dû (ex. ancien lien carte payé
+    // pendant qu'un prélèvement, rejeté depuis, soldait la facture — revue A299) :
+    // pas de nouveau lien, le gestionnaire impute le crédit.
+    if (invoice.tenantId) {
+      const balance = (await computeTenantBalances(societyId, [invoice.tenantId])).get(invoice.tenantId) ?? 0;
+      if (balance < UNPAID_EPSILON) {
+        return { success: false, error: TENANT_CREDIT_COVERS_MESSAGE };
+      }
+    }
     if (invoice.stripeCheckoutSessionId) {
       const sessionId = invoice.stripeCheckoutSessionId;
       // Session déjà enregistrée par le webhook (paiement imputé ou trop-perçu) ?
@@ -318,7 +347,7 @@ export async function createInvoicePaymentLink(
     console.error("[createInvoicePaymentLink]", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Erreur lors de la création du lien",
+      error: stripeErrorMessage(error, "Erreur lors de la création du lien de paiement."),
     };
   }
 }
