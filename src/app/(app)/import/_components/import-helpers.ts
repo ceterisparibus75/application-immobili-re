@@ -1,6 +1,15 @@
 // Helpers de mapping entre la réponse IA et le formulaire de revue.
 
 import type { ReviewForm, TenantOption } from "./import-types";
+import type { ImportInput } from "@/actions/import-shared";
+import { numberOr, numberOrNull } from "@/lib/number-input";
+import { LEASE_TYPES, getDefaultVat, type LeaseType } from "@/validations/lease";
+import { resolveLeaseVatApplicable, resolveLeaseVatRate, resolveManagementFeeVatRate } from "@/lib/lease-vat-input";
+
+/** Type de bail reconnu, sinon bail commercial (valeur par défaut du formulaire). */
+function asLeaseType(value: unknown): LeaseType {
+  return (LEASE_TYPES as readonly string[]).includes(String(value)) ? (String(value) as LeaseType) : "COMMERCIAL_369";
+}
 
 export function tenantLabel(t: TenantOption) {
   return t.entityType === "PERSONNE_MORALE"
@@ -81,8 +90,13 @@ export function aiToForm(ai: Record<string, unknown>): ReviewForm {
       depositAmount: bail.depositAmount != null ? String(bail.depositAmount) : "0",
       paymentFrequency: String(bail.paymentFrequency ?? "MENSUEL"),
       billingTerm: String(bail.billingTerm ?? "A_ECHOIR"),
-      vatApplicable: bail.vatApplicable !== false,
-      vatRate: bail.vatRate != null ? String(bail.vatRate) : "20",
+      // A208 : valeur lue conservée (0 compris) ; absente → défaut du type de bail
+      // (aucune TVA sur un bail d'habitation).
+      vatApplicable: resolveLeaseVatApplicable(
+        typeof bail.vatApplicable === "boolean" ? bail.vatApplicable : null,
+        asLeaseType(bail.leaseType),
+      ),
+      vatRate: bail.vatRate != null && bail.vatRate !== "" ? String(bail.vatRate) : String(getDefaultVat(asLeaseType(bail.leaseType)).rate),
       indexType: bail.indexType != null && bail.indexType !== "null" ? String(bail.indexType) : "",
       baseIndexValue: bail.baseIndexValue != null ? String(bail.baseIndexValue) : "",
       baseIndexQuarter: bail.baseIndexQuarter != null ? String(bail.baseIndexQuarter) : "",
@@ -107,3 +121,80 @@ export function aiToForm(ai: Record<string, unknown>): ReviewForm {
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
+
+/** Éléments existants choisis à l'écran de vérification (sinon créés). */
+export type ImportSelection = {
+  existingBuildingId?: string;
+  existingLotId?: string;
+  existingTenantId?: string;
+};
+
+/** Données envoyées à `importFromPdf` depuis le formulaire de vérification. */
+export function buildImportInput(form: ReviewForm, selection: ImportSelection): ImportInput {
+  return {
+    building: {
+      existingId: selection.existingBuildingId,
+      name: form.immeuble.name,
+      addressLine1: form.immeuble.addressLine1,
+      city: form.immeuble.city,
+      postalCode: form.immeuble.postalCode,
+      buildingType: form.immeuble.buildingType as ImportInput["building"]["buildingType"],
+    },
+    lot: {
+      existingId: selection.existingLotId,
+      number: form.lot.number,
+      lotType: form.lot.lotType as ImportInput["lot"]["lotType"],
+      area: numberOr(form.lot.area, Number.NaN),
+      floor: form.lot.floor || null,
+      position: form.lot.position || null,
+    },
+    tenant: {
+      existingId: selection.existingTenantId,
+      entityType: form.locataire.entityType,
+      companyName: form.locataire.companyName || null,
+      companyLegalForm: form.locataire.companyLegalForm || null,
+      siret: form.locataire.siret || null,
+      legalRepName: form.locataire.legalRepName || null,
+      legalRepTitle: form.locataire.legalRepTitle || null,
+      legalRepEmail: form.locataire.legalRepEmail || null,
+      legalRepPhone: form.locataire.legalRepPhone || null,
+      firstName: form.locataire.firstName || null,
+      lastName: form.locataire.lastName || null,
+      email: form.locataire.email,
+      phone: form.locataire.phone || null,
+      mobile: form.locataire.mobile || null,
+    },
+    lease: {
+      leaseType: form.bail.leaseType as ImportInput["lease"]["leaseType"],
+      destination: (form.bail.destination || null) as ImportInput["lease"]["destination"],
+      startDate: form.bail.startDate,
+      durationMonths: numberOr(form.bail.durationMonths, 108) || 108,
+      baseRentHT: numberOr(form.bail.baseRentHT, Number.NaN),
+      depositAmount: numberOr(form.bail.depositAmount, 0),
+      paymentFrequency: form.bail.paymentFrequency as ImportInput["lease"]["paymentFrequency"],
+      billingTerm: form.bail.billingTerm as ImportInput["lease"]["billingTerm"],
+      vatApplicable: form.bail.vatApplicable,
+      // A208 : 0 % saisi reste 0 % ; champ vide → défaut du type de bail.
+      vatRate: resolveLeaseVatRate(form.bail.vatRate, asLeaseType(form.bail.leaseType)),
+      indexType: (form.bail.indexType || null) as ImportInput["lease"]["indexType"],
+      baseIndexValue: numberOrNull(form.bail.baseIndexValue),
+      baseIndexQuarter: form.bail.baseIndexQuarter || null,
+      fixedAnnualIndexationRate: numberOrNull(form.bail.fixedAnnualIndexationRate),
+      billingAnchorMonth: numberOrNull(form.bail.billingAnchorMonth),
+      billingAnchorDay: numberOrNull(form.bail.billingAnchorDay),
+      revisionFrequency: numberOr(form.bail.revisionFrequency, 12) || 12,
+      revisionDateBasis: (form.bail.revisionDateBasis || "DATE_SIGNATURE") as ImportInput["lease"]["revisionDateBasis"],
+      revisionCustomMonth: numberOrNull(form.bail.revisionCustomMonth),
+      revisionCustomDay: numberOrNull(form.bail.revisionCustomDay),
+      rentFreeMonths: numberOr(form.bail.rentFreeMonths, 0),
+      entryFee: numberOr(form.bail.entryFee, 0),
+      tenantWorksClauses: form.bail.tenantWorksClauses || null,
+      isThirdPartyManaged: form.bail.isThirdPartyManaged,
+      managingContactId: form.bail.managingContactId || null,
+      managementFeeType: form.bail.isThirdPartyManaged ? (form.bail.managementFeeType || null) as ImportInput["lease"]["managementFeeType"] : null,
+      managementFeeValue: form.bail.isThirdPartyManaged ? (numberOrNull(form.bail.managementFeeValue) || null) : null,
+      managementFeeBasis: form.bail.isThirdPartyManaged ? (form.bail.managementFeeBasis || null) as ImportInput["lease"]["managementFeeBasis"] : null,
+      managementFeeVatRate: form.bail.isThirdPartyManaged ? resolveManagementFeeVatRate(form.bail.managementFeeVatRate) : null,
+    },
+  };
+}
