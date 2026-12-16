@@ -121,7 +121,7 @@ describe("maintenance actions", () => {
     });
   });
 
-  it("A59 — une modification des seules notes garde les dates prévue et de réalisation", async () => {
+  it("A59 / A153 — une modification des seules notes garde les dates prévue et de réalisation", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.maintenance.findFirst.mockResolvedValue({
       id: MAINTENANCE_ID,

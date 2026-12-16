@@ -365,3 +365,23 @@ describe("GET /api/cron/invoice-reminder", () => {
     });
   });
 });
+
+describe("A148 — événement métier « facture passée en retard »", () => {
+  it("A148 — le moteur d'automatisation reçoit invoice.overdue une seule fois, pour la seule facture nouvellement en retard", async () => {
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([{ id: "inv-new", societyId: "soc-1" }] as never);
+    const row = (id: string) => ({
+      id, societyId: "soc-1", tenantId: "ten-1", dueDate: new Date("2026-04-10T00:00:00.000Z"),
+      totalTTC: 1000, totalHT: 900, payments: [], creditNotes: [],
+      lease: { id: "lease-1", societyId: "soc-1" }, tenant: { id: "ten-1", email: "tenant@test.com" },
+    });
+    prismaMock.invoice.findMany.mockResolvedValue([row("inv-new"), row("inv-deja-en-retard")] as never);
+    prismaMock.reminderScenario.findFirst.mockResolvedValue(null);
+
+    await GET(new Request("http://localhost/api/cron/invoice-reminder", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(1);
+    expect(triggerEventWorkflows).toHaveBeenCalledWith("invoice.overdue", {
+      societyId: "soc-1", entityType: "Invoice", entityId: "inv-new", entityData: { amount: 1000 },
+    });
+  });
+});

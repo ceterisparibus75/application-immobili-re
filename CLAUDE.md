@@ -1216,7 +1216,7 @@ La GED regroupe les catégories par thèmes via `src/lib/document-categories.ts`
 ### Dataroom
 
 *(A155–A160)*
-Sérialiser les ajouts, reclassements et mutations de questions sur la ligne Dataroom avec `lockRoom` dans une transaction. Ne pas remplacer le tableau de questions depuis les réglages. Un ajout s’appuie sur la position maximale puis sur les identifiants retournés par PostgreSQL. Seules les pièces insérées dans un espace actif non expiré peuvent donner lieu à notification après validation de la transaction. Un déplacement départage les anciennes égalités de rang par identifiant.
+Sérialiser les ajouts, reclassements et mutations de questions sur la ligne Dataroom avec `lockRoom` dans une transaction. Ne pas remplacer le tableau de questions depuis les réglages. Un ajout s’appuie sur la position maximale puis sur les identifiants retournés par PostgreSQL. Seules les pièces insérées dans un espace actif non expiré peuvent donner lieu à notification après validation de la transaction. Un déplacement départage les anciennes égalités de rang par identifiant. Tests nommés « A155 » à « A160 » dans `src/actions/dataroom.test.ts` (justificatifs : `docs/audits/justificatifs-A144-A179-2026-12-16.md`).
 
 Audit du 16/12/2026 (A267 à A270, A273) — aucun script SQL :
 
@@ -1334,6 +1334,7 @@ const RETENTION = {
 - Les mises à jour partielles des interventions préservent les dates omises. La synthèse des travaux groupe par identifiant d’immeuble.
 - Le calendrier numérique UTC et les événements proposés sont définis dans `src/lib/workflow-schedule.ts`. La clé primaire de WorkflowRun réserve une minute par workflow avant tout effet externe. Les événements `ticket.created` et `invoice.overdue` proviennent du portail et de la tâche de relance. Pas de rejeu historique.
 - L’exécution est séquentielle. Une condition fausse ignore la suite. Une erreur ou une étape non prise en charge arrête le traitement en échec. Contrôler les workflows historiques avant déploiement, notamment les événements jusque-là inactifs et les expressions très fréquentes.
+- Justificatifs individuels (contre-audit du 16/12/2026) : `docs/audits/justificatifs-A144-A179-2026-12-16.md` rattache chaque point A144–A160, A177 et A179 à sa correction et à un test dont l'intitulé porte la référence (« A144 — … »). Tout nouveau correctif d'audit suit cette règle : un test nommé par référence.
 
 ## Location saisonnière, copropriété et candidatures
 
