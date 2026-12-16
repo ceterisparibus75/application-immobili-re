@@ -10,7 +10,7 @@ import {
   type AccountingJournalType,
 } from "@/lib/accounting-journals";
 import { z } from "zod";
-import { AmbiguousFiscalYearError, findFiscalYearForDate } from "@/lib/accounting-period";
+import { AmbiguousFiscalYearError, findFiscalYearForDate, lockFiscalYearForWrite } from "@/lib/accounting-period";
 
 function validateDebitCreditLines(lines: Array<{ debit: number; credit: number }>): string | null {
   const invalidLine = lines.find((line) => {
@@ -158,29 +158,41 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const entry = await prisma.journalEntry.create({
-    data: {
-      societyId: context.societyId,
-      journalType: journalType as never,
-      entryDate,
-      label: parsed.data.label,
-      piece: parsed.data.piece ?? null,
-      reference: parsed.data.reference ?? null,
-      // fiscalYear est garanti non-null par les guards ci-dessus.
-      fiscalYearId: fiscalYear.id,
-      documentId,
-      isValidated: false,
-      status: "BROUILLON",
-      lines: {
-        create: balancedLines(parsed.data.lines.map((l) => ({
-          accountId: l.accountId,
-          label: l.label ?? null,
-          debit: l.debit,
-          credit: l.credit,
-        }))),
+  // Exercice déterminé par la date (A3 : la date appartient toujours à
+  // l'exercice). Création sous le verrou partagé de l'exercice, relu (A2) : une
+  // clôture en cours est attendue puis l'écriture est refusée.
+  const openFiscalYearId = fiscalYear.id;
+  const entry = await prisma.$transaction(async (tx) => {
+    if ((await lockFiscalYearForWrite(tx, openFiscalYearId)) === true) return null;
+    return tx.journalEntry.create({
+      data: {
+        societyId: context.societyId,
+        journalType: journalType as never,
+        entryDate,
+        label: parsed.data.label,
+        piece: parsed.data.piece ?? null,
+        reference: parsed.data.reference ?? null,
+        fiscalYearId: openFiscalYearId,
+        documentId,
+        isValidated: false,
+        status: "BROUILLON",
+        lines: {
+          create: balancedLines(parsed.data.lines.map((l) => ({
+            accountId: l.accountId,
+            label: l.label ?? null,
+            debit: l.debit,
+            credit: l.credit,
+          }))),
+        },
       },
-    },
+    });
   });
+  if (!entry) {
+    return NextResponse.json(
+      { error: "Impossible de créer une écriture dans un exercice clôturé" },
+      { status: 400 }
+    );
+  }
 
   await createAuditLog({
     societyId: context.societyId,

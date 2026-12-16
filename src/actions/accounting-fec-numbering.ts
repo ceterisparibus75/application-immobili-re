@@ -63,10 +63,19 @@ export async function assignFecNumbersToFiscalYear(
 
     const fiscalYear = await prisma.fiscalYear.findFirst({
       where: { id: fiscalYearId, societyId },
-      select: { id: true, year: true },
+      select: { id: true, year: true, isClosed: true },
     });
     if (!fiscalYear) {
       return { success: false, error: "Exercice fiscal introuvable pour cette société" };
+    }
+    // Inaltérabilité (relecture adverse du 16/12/2026) : un exercice clos n'est
+    // jamais renuméroté ; ses numéros manquants se complètent par « Reprendre
+    // la clôture » (finalizeClosedFiscalYear).
+    if (options.force && fiscalYear.isClosed) {
+      return {
+        success: false,
+        error: `L'exercice ${fiscalYear.year} est clôturé : sa numérotation FEC ne peut pas être réattribuée.`,
+      };
     }
 
     // On ne numerote QUE les ecritures validees (BROUILLON exclus) : un

@@ -21,6 +21,7 @@ import {
 } from "@/actions/accounting-shared";
 import {
   finalizeClosedFiscalYear,
+  FiscalYearFinalizationBlockedError,
   hasFinalizationWork,
   loadCloseFinalizationStatus,
   type FiscalYearFinalization,
@@ -192,6 +193,7 @@ export async function closeFiscalYear(societyId: string, fiscalYearId: string): 
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof FiscalYearFinalizationBlockedError) return { success: false, error: error.message };
     console.error("[closeFiscalYear]", error);
     return {
       success: false,
@@ -225,6 +227,7 @@ export async function resumeFiscalYearClose(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof FiscalYearFinalizationBlockedError) return { success: false, error: error.message };
     console.error("[resumeFiscalYearClose]", error);
     return {
       success: false,

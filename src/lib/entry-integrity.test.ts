@@ -41,3 +41,14 @@ describe("findNonCompliantEntries — écriture par écriture", () => {
     expect(issues.map((issue) => issue.entryId).sort()).toEqual(["a", "b", "vide"]);
   });
 });
+
+describe("règle unique avec assertBalancedEntry (création)", () => {
+  it("une ligne débit + crédit ou sans montant est refusée aussi à la création", async () => {
+    const { assertBalancedEntry } = await import("./journal-balance");
+    expect(() => assertBalancedEntry([{ debit: 5, credit: 5 }, { debit: 0, credit: 0.01 }, { debit: 0.01, credit: 0 }]))
+      .toThrow("Écriture refusée : la ligne 1 porte à la fois un débit et un crédit.");
+    expect(() => assertBalancedEntry([{ debit: 0, credit: 0 }, { debit: 5, credit: 0 }, { debit: 0, credit: 5 }]))
+      .toThrow("Écriture refusée : la ligne 1 n'a pas de montant.");
+    expect(() => assertBalancedEntry([{ debit: 5, credit: 0 }, { debit: 0, credit: 5 }])).not.toThrow();
+  });
+});

@@ -36,8 +36,16 @@ END $$;
 RESET lock_timeout;
 
 -- ─── Partie 2 — aperçu en lecture seule ─────────────────────────────────────
--- Centimes calculés comme l'application : round(montant × 100) en double
--- précision puis arrondi (Math.round). Aucune instruction ci-dessous n'écrit.
+-- Centimes calculés EXACTEMENT comme l'application (Math.round(montant × 100)) :
+-- floor(montant * 100 + 0.5) en double précision. round(numeric) n'est pas
+-- équivalent : la conversion double → numeric arrondit déjà (1,005 × 100 vaut
+-- 100,49999999999999 en double, 100 pour Math.round, mais 100,5 → 101 en
+-- numeric). Identique pour des montants positifs ; un montant négatif est de
+-- toute façon signalé (montant_negatif). Aucune instruction ci-dessous n'écrit.
+-- Ensemble des écritures d'un exercice : celles rattachées à l'exercice
+-- ("fiscalYearId"), comme la clôture, la numérotation et le FEC de
+-- l'application (relecture A3) ; la requête 2.6 liste les écritures datées
+-- hors de leur exercice.
 
 -- 2.1 (A294 / A295) Écritures non conformes une à une : déséquilibrées au
 -- centime, sans lignes, montant négatif, ligne débit + crédit ou sans montant.
@@ -54,8 +62,8 @@ WITH lignes AS (
     e."entryDate",
     e."status",
     e."fecEcritureNum",
-    round((l."debit" * 100)::numeric) AS debit_c,
-    round((l."credit" * 100)::numeric) AS credit_c
+    floor(l."debit" * 100 + 0.5) AS debit_c,
+    floor(l."credit" * 100 + 0.5) AS credit_c
   FROM "JournalEntry" e
   LEFT JOIN "JournalEntryLine" l ON l."journalEntryId" = e."id"
 )
@@ -86,9 +94,11 @@ HAVING COUNT(x.debit_c) = 0
     OR bool_or(x.debit_c = 0 AND x.credit_c = 0)
 ORDER BY s."name", fy."year", x."entryDate";
 
--- 2.2 (A296 / A297) Exercices clos à reprendre : écritures non verrouillées,
--- écritures validées sans numéro FEC (FEC provisoire), lignes non figées.
--- Chaque ligne listée affiche « Clôture à reprendre » dans l'application.
+-- 2.2 (A296 / A297) Exercices clos à reprendre, mêmes compteurs que l'état de
+-- finalisation de l'application (loadCloseFinalizationStatus) : écritures non
+-- verrouillées, écritures sans numéro FEC (validées ou non), écritures non
+-- validées (la reprise est refusée tant qu'il en reste), lignes d'écritures
+-- numérotées non figées. Chaque exercice listé affiche « Clôture à reprendre ».
 SELECT
   s."name" AS societe,
   fy."year" AS exercice,
@@ -96,9 +106,9 @@ SELECT
   (SELECT COUNT(*) FROM "JournalEntry" e
     WHERE e."fiscalYearId" = fy."id" AND e."status" <> 'CLOTUREE') AS ecritures_non_verrouillees,
   (SELECT COUNT(*) FROM "JournalEntry" e
-    WHERE e."fiscalYearId" = fy."id" AND e."isValidated" AND e."fecEcritureNum" IS NULL) AS ecritures_sans_numero,
+    WHERE e."fiscalYearId" = fy."id" AND e."fecEcritureNum" IS NULL) AS ecritures_sans_numero,
   (SELECT COUNT(*) FROM "JournalEntry" e
-    WHERE e."fiscalYearId" = fy."id" AND NOT e."isValidated") AS ecritures_non_validees,
+    WHERE e."fiscalYearId" = fy."id" AND (NOT e."isValidated" OR e."status" = 'BROUILLON')) AS ecritures_non_validees,
   (SELECT COUNT(*) FROM "JournalEntryLine" l
     JOIN "JournalEntry" e ON e."id" = l."journalEntryId"
     WHERE e."fiscalYearId" = fy."id" AND e."fecEcritureNum" IS NOT NULL
@@ -141,11 +151,29 @@ SELECT COUNT(*) AS lignes_avec_auxiliaire_proprietaire
 FROM "JournalEntryLine"
 WHERE "auxiliaryProprietaireId" IS NOT NULL;
 
+-- 2.6 (A3) Écritures hors exercice : rattachées à un exercice mais datées en
+-- dehors (jour comptable de Paris, bornes incluses). Point bloquant de clôture.
+SELECT
+  s."name" AS societe,
+  fy."year" AS exercice,
+  e."id",
+  e."piece",
+  (e."entryDate" AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date AS jour_comptable,
+  e."status"
+FROM "JournalEntry" e
+JOIN "FiscalYear" fy ON fy."id" = e."fiscalYearId"
+JOIN "Society" s ON s."id" = e."societyId"
+WHERE (e."entryDate" AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date
+      NOT BETWEEN (fy."startDate" AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date
+              AND (fy."endDate" AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date
+ORDER BY s."name", fy."year", e."entryDate";
+
 -- ─── Partie 3 — reprise ─────────────────────────────────────────────────────
 -- Aucune instruction : la reprise se fait exercice par exercice dans
 -- l'application (« Reprendre la clôture »), après lecture de la partie 2.
--- Elle verrouille les écritures, attribue les numéros FEC manquants à la suite
--- du plus grand numéro existant (jamais de renumérotation) et fige les lignes
--- non figées, dans une transaction sous le verrou de l'exercice.
--- Contrôle après reprise : relancer 2.2 (toutes les colonnes à 0, sauf
--- ecritures_non_validees, à examiner à part).
+-- Elle refuse un exercice contenant une écriture non validée (citée), puis
+-- verrouille les écritures, attribue les numéros FEC manquants à la suite du
+-- plus grand numéro existant (à-nouveaux puis ordre chronologique de
+-- validation ; jamais de renumérotation) et fige les lignes non figées, dans
+-- une transaction sous le verrou exclusif de l'exercice.
+-- Contrôle après reprise : relancer 2.2 (toutes les colonnes à 0).

@@ -103,6 +103,8 @@ describe("A294 / A296 — clôture", () => {
     status: string;
     isValidated: boolean;
     fecEcritureNum: string | null;
+    journalType?: string;
+    validatedAt?: string;
     lines: Array<{ id: string; debit: number; credit: number; accountId: string; fecFrozenRow: string | null }>;
   };
   let state: { isClosed: boolean; entries: EntryState[] };
@@ -146,6 +148,7 @@ describe("A294 / A296 — clôture", () => {
     prismaMock.$queryRaw.mockImplementation((async () => [{ isClosed: state.isClosed, year: 2025 }]) as never);
     prismaMock.journalEntry.count.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
       if (where.status === "BROUILLON") return state.entries.filter((e) => e.status === "BROUILLON").length;
+      if (where.OR) return state.entries.filter((e) => !e.isValidated || e.status === "BROUILLON").length;
       return 0;
     }) as never);
     prismaMock.journalEntryLine.count.mockResolvedValue(0);
@@ -167,14 +170,15 @@ describe("A294 / A296 — clôture", () => {
       let rows = state.entries;
       if (idFilter) rows = rows.filter((e) => idFilter.includes(e.id));
       if (where.isValidated === true) rows = rows.filter((e) => e.isValidated);
+      if (where.OR) rows = rows.filter((e) => !e.isValidated || e.status === "BROUILLON");
       return rows.map((e) => ({
         ...e,
         societyId: SOCIETY_ID,
-        journalType: "OD",
+        journalType: e.journalType ?? "OD",
         entryDate: new Date("2025-06-01T00:00:00.000Z"),
         label: `Écriture ${e.piece}`,
         reference: null,
-        validatedAt: new Date("2025-06-02T00:00:00.000Z"),
+        validatedAt: new Date(e.validatedAt ?? "2025-06-02T00:00:00.000Z"),
         createdAt: new Date("2025-06-01T00:00:00.000Z"),
         bankTransaction: null,
         lines: e.lines.map((l) => ({
@@ -259,6 +263,33 @@ describe("A294 / A296 — clôture", () => {
     expect(state.entries.every((e) => e.lines.every((l) => l.fecFrozenRow?.split("\t")[2] === e.fecEcritureNum))).toBe(true);
   });
 
+  it("A2 : la reprise refuse un exercice clos contenant une écriture non validée et la cite", async () => {
+    state.isClosed = true;
+    for (const e of state.entries) e.status = "CLOTUREE";
+    state.entries[1].isValidated = false; // clôturée par l'ancien code sans validation
+    const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(result.success).toBe(false);
+    expect(result.success ? "" : result.error).toMatch(/1 écriture\(s\) non validée\(s\).*pièce P2/);
+    expect(state.entries.every((e) => e.fecEcritureNum === null)).toBe(true);
+  });
+
+  it("A6 : à-nouveaux numérotés en premier, puis ordre chronologique de validation", async () => {
+    state.entries[0].validatedAt = "2025-09-01T00:00:00.000Z";
+    state.entries[1].validatedAt = "2025-03-01T00:00:00.000Z";
+    state.entries.push({
+      id: "e0", piece: "AN1", status: "VALIDEE", isValidated: true, fecEcritureNum: null,
+      journalType: "AN", validatedAt: "2025-12-31T00:00:00.000Z",
+      lines: [
+        { id: "l5", debit: 10, credit: 0, accountId: "a", fecFrozenRow: null },
+        { id: "l6", debit: 0, credit: 10, accountId: "b", fecFrozenRow: null },
+      ],
+    });
+    const result = await closeFiscalYear(SOCIETY_ID, FISCAL_YEAR_ID);
+    expect(result).toEqual({ success: true });
+    const numbers = Object.fromEntries(state.entries.map((e) => [e.id, e.fecEcritureNum]));
+    expect(numbers).toEqual({ e0: "00000001", e2: "00000002", e1: "00000003" });
+  });
+
   it("A296 : un exercice clos par l'ancien code sans numérotation est repris (pas « déjà clôturé »)", async () => {
     state.isClosed = true;
     for (const e of state.entries) e.status = "CLOTUREE";
@@ -326,6 +357,109 @@ describe("A296 — clôture à reprendre visible dans la liste des exercices", (
     expect(result.success).toBe(true);
     const [open, closed] = result.data ?? [];
     expect(open.closeFinalization).toBeNull();
-    expect(closed.closeFinalization).toEqual({ unlockedEntries: 0, unnumberedEntries: 3, unfrozenLines: 0, pending: true });
+    expect(closed.closeFinalization).toEqual({
+      unlockedEntries: 0, unnumberedEntries: 3, unvalidatedEntries: 0, unfrozenLines: 0, pending: true,
+    });
+  });
+});
+
+describe("A2 — verrou partagé de l'exercice à la création", () => {
+  it("requireOpenFiscalYearIdForDate relit l'exercice sous verrou et refuse s'il vient d'être clôturé", async () => {
+    const { requireOpenFiscalYearIdForDate, ClosedFiscalYearError } = await import("@/lib/accounting-period");
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID, isClosed: false } as never);
+    prismaMock.fiscalYear.count.mockResolvedValue(1);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: true }] as never);
+    await expect(requireOpenFiscalYearIdForDate(prismaMock, SOCIETY_ID, new Date("2025-03-15"))).rejects.toBeInstanceOf(ClosedFiscalYearError);
+    const sql = (prismaMock.$queryRaw.mock.calls[0]?.[0] as unknown as string[]).join("?");
+    expect(sql).toMatch(/FOR SHARE/);
+  });
+
+  it("createJournalEntry : exercice clôturé pendant la saisie → refus, rien n'est créé", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID, isClosed: false } as never);
+    prismaMock.fiscalYear.count.mockResolvedValue(1);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([{ id: "clh3x2z4k0010qh8g7z1y2v3a" }, { id: "clh3x2z4k0011qh8g7z1y2v3b" }] as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: true }] as never);
+    const result = await createJournalEntry(SOCIETY_ID, {
+      journalType: "OD",
+      entryDate: "2025-03-15",
+      label: "Test",
+      lines: [
+        { accountId: "clh3x2z4k0010qh8g7z1y2v3a", debit: 10, credit: 0 },
+        { accountId: "clh3x2z4k0011qh8g7z1y2v3b", debit: 0, credit: 10 },
+      ],
+    });
+    expect(result).toEqual({ success: false, error: "Impossible de créer une écriture dans un exercice clôturé" });
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("A3 — la date appartient à l'exercice de l'écriture", () => {
+  it("saisie dans un exercice choisi qui ne contient pas la date : refus explicite", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({
+      id: FISCAL_YEAR_ID, year: 2025, isClosed: false,
+      startDate: new Date("2025-01-01T00:00:00.000Z"), endDate: new Date("2025-12-31T00:00:00.000Z"),
+    } as never);
+    const result = await createJournalEntry(SOCIETY_ID, {
+      journalType: "OD",
+      entryDate: "2026-01-05",
+      label: "Test",
+      fiscalYearId: FISCAL_YEAR_ID,
+      lines: [
+        { accountId: "clh3x2z4k0010qh8g7z1y2v3a", debit: 10, credit: 0 },
+        { accountId: "clh3x2z4k0011qh8g7z1y2v3b", debit: 0, credit: 10 },
+      ],
+    });
+    expect(result.success).toBe(false);
+    expect(result.success ? "" : result.error).toBe(
+      "La date de l'écriture (05/01/2026) est hors de l'exercice 2025 (du 01/01/2025 au 31/12/2025) : changez la date ou l'exercice."
+    );
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("modification : l'exercice est recalculé d'après la date, l'exercice d'origine envoyé est ignoré", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const { updateJournalEntry } = await import("./accounting-journal-entries");
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "e1", status: "BROUILLON" } as never);
+    // Recherche par date → exercice 2026.
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: "fy-2026", isClosed: false } as never);
+    prismaMock.fiscalYear.count.mockResolvedValue(1);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([{ id: "clh3x2z4k0010qh8g7z1y2v3a" }, { id: "clh3x2z4k0011qh8g7z1y2v3b" }] as never);
+    prismaMock.$queryRaw.mockResolvedValue([] as never);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([] as never);
+    prismaMock.journalEntry.update.mockResolvedValue({} as never);
+
+    const result = await updateJournalEntry(SOCIETY_ID, "e1", {
+      journalType: "OD",
+      entryDate: "2026-01-05",
+      label: "Test",
+      fiscalYearId: FISCAL_YEAR_ID, // exercice 2025 prérempli par le formulaire
+      lines: [
+        { accountId: "clh3x2z4k0010qh8g7z1y2v3a", debit: 10, credit: 0 },
+        { accountId: "clh3x2z4k0011qh8g7z1y2v3b", debit: 0, credit: 10 },
+      ],
+    });
+    expect(result.success).toBe(true);
+    expect(prismaMock.journalEntry.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ fiscalYearId: "fy-2026" }) })
+    );
+  });
+
+  it("clôture : une écriture datée hors de son exercice est un point bloquant", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const { getFiscalYearCloseChecklist } = await import("./accounting-fiscal-years");
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({
+      id: FISCAL_YEAR_ID, year: 2025, isClosed: false,
+      startDate: new Date("2025-01-01T00:00:00.000Z"), endDate: new Date("2025-12-31T00:00:00.000Z"),
+    } as never);
+    prismaMock.journalEntry.count.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+      ("NOT" in where ? 1 : 0)) as never);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([] as never);
+    const result = await getFiscalYearCloseChecklist(SOCIETY_ID, FISCAL_YEAR_ID);
+    const check = result.data?.checks.find((c) => c.key === "outOfYear");
+    expect(check?.status).toBe("BLOCKING");
+    expect(check?.detail).toMatch(/1 écriture\(s\) hors exercice/);
+    expect(result.data?.canClose).toBe(false);
   });
 });

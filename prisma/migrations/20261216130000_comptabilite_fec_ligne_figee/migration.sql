@@ -17,3 +17,5 @@ BEGIN
     ALTER TABLE "JournalEntryLine" ADD COLUMN "fecFrozenRow" TEXT;
   END IF;
 END $$;
+
+RESET lock_timeout;

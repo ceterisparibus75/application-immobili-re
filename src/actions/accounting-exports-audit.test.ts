@@ -236,7 +236,15 @@ describe("A17 — journée de clôture incluse en entier", () => {
     prismaMock.fiscalYear.findFirst.mockResolvedValue(fiscalYear2026 as never);
 
     expect((await generateFec(SOCIETY_ID, { year: 2026 })).stats.totalEntries).toBe(2);
-    expect((await generateFec(SOCIETY_ID, { fiscalYearId: "fy-2026" })).stats.totalEntries).toBe(2);
+    // Export d'un exercice : écritures rattachées à l'exercice (fiscalYearId,
+    // relecture A3) ; une écriture rattachée mais datée du 01/01/2027 à Paris
+    // est signalée en erreur (l'export est bloqué).
+    const byFiscalYear = await generateFec(SOCIETY_ID, { fiscalYearId: "fy-2026" });
+    expect(prismaMock.journalEntry.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ fiscalYearId: "fy-2026" }) })
+    );
+    expect(byFiscalYear.anomalies.filter((a) => a.severity === "error").map((a) => a.entryId)).toEqual(["e3"]);
+    expect(byFiscalYear.anomalies.find((a) => a.entryId === "e3")?.message).toMatch(/datee du 20270101, hors de l'exercice 2026/);
   });
 
   it("une écriture du 31/12 à midi est rattachée à l'exercice qui se clôt le 31/12", async () => {

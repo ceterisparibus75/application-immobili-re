@@ -16,6 +16,15 @@
  * restait bloqué. A295 : 10,00 € contre 10,01 € passait la validation groupée
  * et le FEC (`Math.abs(a - b) > 0.01` sur des nombres flottants).
  *
+ * Règle UNIQUE (relecture adverse du 16/12/2026) : `assertBalancedEntry`
+ * (`journal-balance.ts`, toute création d'écriture) applique la même
+ * classification des lignes (`lineAmountProblem`) et le même équilibre en
+ * centimes ; elle exige en plus, à la création, au moins deux lignes et un
+ * total non nul. Vérifié sur les écritures automatiques (factures et
+ * règlements, rapprochements dont emprunts et honoraires d'agence, à-nouveaux,
+ * TVA, lettrage, reclassement, immobilisations, factures fournisseurs) :
+ * toutes écartent déjà les montants nuls et ne portent qu'un sens par ligne.
+ *
  * Module pur, sans dépendance serveur.
  */
 
@@ -38,6 +47,16 @@ function formatEuros(cents: number): string {
   return `${sign}${(Math.abs(cents) / 100).toFixed(2).replace(".", ",")} €`;
 }
 
+export type LineAmountProblem = "negative" | "both" | "empty";
+
+/** Classification d'une ligne en centimes (règle unique, création comprise). */
+export function lineAmountProblem(debitCents: number, creditCents: number): LineAmountProblem | null {
+  if (debitCents < 0 || creditCents < 0) return "negative";
+  if (debitCents !== 0 && creditCents !== 0) return "both";
+  if (debitCents === 0 && creditCents === 0) return "empty";
+  return null;
+}
+
 /** Contrôle d'une écriture (ses lignes), en centimes entiers. */
 export function checkEntryIntegrity(lines: readonly EntryIntegrityLine[]): EntryIntegrityReport {
   let debitCents = 0;
@@ -46,11 +65,12 @@ export function checkEntryIntegrity(lines: readonly EntryIntegrityLine[]): Entry
   let both = false;
   let empty = false;
   for (const line of lines) {
-    const debit = toCents(line.debit);
-    const credit = toCents(line.credit);
-    if (debit < 0 || credit < 0) negative = true;
-    if (debit !== 0 && credit !== 0) both = true;
-    if (debit === 0 && credit === 0) empty = true;
+    const debit = toCents(line.debit ?? 0);
+    const credit = toCents(line.credit ?? 0);
+    const problem = lineAmountProblem(debit, credit);
+    if (problem === "negative") negative = true;
+    if (problem === "both") both = true;
+    if (problem === "empty") empty = true;
     debitCents += debit;
     creditCents += credit;
   }

@@ -1,7 +1,30 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { fiscalYearCoversDateWhere, formatAccountingDate } from "@/lib/accounting-dates";
 
-type FiscalYearClient = Pick<Prisma.TransactionClient, "fiscalYear">;
+type FiscalYearClient = Pick<Prisma.TransactionClient, "fiscalYear"> &
+  Partial<Pick<Prisma.TransactionClient, "$queryRaw">>;
+
+/**
+ * Verrou PARTAGÉ de l'exercice et relecture de `isClosed` (relecture adverse
+ * du 16/12/2026, A2) : toute création ou modification d'écriture dans une
+ * transaction prend ce verrou (`FOR SHARE`) avant d'écrire, la clôture prend
+ * le verrou EXCLUSIF (`FOR UPDATE`). Une écriture commencée avant la clôture
+ * la fait attendre (et la clôture la voit) ; une écriture commencée pendant la
+ * clôture attend sa fin puis relit l'exercice clôturé et est refusée. Sans
+ * transaction (client global), le verrou est relâché aussitôt : seule la
+ * relecture subsiste. Renvoie `isClosed` relu, ou null si la ligne est
+ * introuvable ou si le client ne permet pas de requête brute.
+ */
+export async function lockFiscalYearForWrite(
+  client: Partial<Pick<Prisma.TransactionClient, "$queryRaw">>,
+  fiscalYearId: string
+): Promise<boolean | null> {
+  if (typeof client.$queryRaw !== "function") return null;
+  const rows = await client.$queryRaw<Array<{ isClosed: boolean }>>`
+    SELECT "isClosed" FROM "FiscalYear" WHERE "id" = ${fiscalYearId} FOR SHARE`;
+  const value = Array.isArray(rows) ? rows[0]?.isClosed : undefined;
+  return typeof value === "boolean" ? value : null;
+}
 
 export class ClosedFiscalYearError extends Error {
   constructor() {
@@ -82,6 +105,9 @@ export async function resolveOpenFiscalYearIdForDate(
   const fiscalYear = await findFiscalYearForDate(client, societyId, entryDate);
 
   if (fiscalYear?.isClosed) throw new ClosedFiscalYearError();
+  if (fiscalYear && (await lockFiscalYearForWrite(client, fiscalYear.id)) === true) {
+    throw new ClosedFiscalYearError();
+  }
   return fiscalYear?.id ?? null;
 }
 

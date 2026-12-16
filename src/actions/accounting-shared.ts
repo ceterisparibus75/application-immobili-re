@@ -77,7 +77,7 @@ export type GrandLivreRow = {
 };
 
 export type FiscalYearCloseCheck = {
-  key: "drafts" | "balance" | "entries" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
+  key: "drafts" | "outOfYear" | "balance" | "entries" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
   label: string;
   status: "PASS" | "BLOCKING" | "WARNING";
   detail: string;
@@ -103,6 +103,11 @@ export type FiscalYearCloseChecklist = {
    * elles bloqueraient l'export FEC de l'exercice clos.
    */
   nonCompliantEntries: NonCompliantEntry[];
+  /**
+   * Écritures hors exercice (A3) : rattachées à l'exercice mais datées en
+   * dehors, ou datées dans l'exercice mais rattachées à un autre. Bloquant.
+   */
+  outOfYearEntryCount: number;
   /** Groupes de lettrage dont les débits ≠ les crédits (centimes entiers). */
   unbalancedLetteringGroups: UnbalancedLetteringGroup[];
   unpostedDepreciations: number;
@@ -188,6 +193,15 @@ export async function buildFiscalYearCloseChecklist(
   const drafts = await db.journalEntry.count({
     where: { societyId, fiscalYearId, status: "BROUILLON" },
   }) ?? 0;
+
+  // Écritures hors exercice (A3) : l'ensemble lu par la numérotation et le FEC
+  // (`fiscalYearId`) doit coïncider avec les dates de l'exercice.
+  const yearRange = fiscalYearDateRange(fy);
+  const [datedOutside, attachedElsewhere] = await Promise.all([
+    db.journalEntry.count({ where: { societyId, fiscalYearId, NOT: { entryDate: yearRange } } }),
+    db.journalEntry.count({ where: { societyId, entryDate: yearRange, fiscalYearId: { not: fiscalYearId } } }),
+  ]);
+  const outOfYearEntryCount = (datedOutside ?? 0) + (attachedElsewhere ?? 0);
 
   const lines = await db.journalEntryLine.findMany({
     where: { journalEntry: { societyId, fiscalYearId } },
@@ -326,6 +340,14 @@ export async function buildFiscalYearCloseChecklist(
         : `${drafts} écriture(s) en brouillon à valider avant la clôture`,
     },
     {
+      key: "outOfYear",
+      label: "Écritures hors exercice",
+      status: outOfYearEntryCount === 0 ? "PASS" : "BLOCKING",
+      detail: outOfYearEntryCount === 0
+        ? "Toutes les écritures de l'exercice sont datées dans l'exercice"
+        : `${outOfYearEntryCount} écriture(s) hors exercice (${datedOutside ?? 0} rattachée(s) à l'exercice mais datée(s) en dehors, ${attachedElsewhere ?? 0} datée(s) dans l'exercice mais rattachée(s) à un autre) : corrigez leur date ou leur exercice avant la clôture`,
+    },
+    {
       key: "balance",
       label: "Balance équilibrée",
       status: isBalanced ? "PASS" : "BLOCKING",
@@ -406,6 +428,7 @@ export async function buildFiscalYearCloseChecklist(
     issueCount,
     unletteredTiersCount,
     nonCompliantEntries,
+    outOfYearEntryCount,
     unbalancedLetteringGroups,
     unpostedDepreciations,
     checks,

@@ -139,6 +139,9 @@ describe("categorizeTransactions", () => {
       label: "EDF ELECTRICITE",
       journalEntry: {
         journalType: "BQUE",
+        status: "BROUILLON",
+        piece: null,
+        fiscalYear: { isClosed: false, year: 2026 },
         lines: [
           {
             id: "line-expense",
@@ -161,24 +164,77 @@ describe("categorizeTransactions", () => {
       label: "Fournitures non stockables - eau, énergie",
       type: "6",
     } as never);
-    prismaMock.journalEntryLine.update.mockResolvedValue({} as never);
+    prismaMock.journalEntryLine.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const r = await categorizeTransactions(SOCIETY_ID, [{ transactionId: TX_ID_1, category: "energie" }]);
 
     expect(r.success).toBe(true);
+    expect(r.data?.journalRefusals).toEqual([]);
     expect(prismaMock.accountingAccount.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { societyId_code: { societyId: SOCIETY_ID, code: "606100" } },
       })
     );
-    expect(prismaMock.journalEntryLine.update).toHaveBeenCalledWith({
-      where: { id: "line-expense" },
+    expect(prismaMock.journalEntryLine.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "line-expense",
+        journalEntry: { status: "BROUILLON", fiscalYear: { isClosed: false } },
+      },
       data: {
         accountId: "account-606100",
         label: "EDF ELECTRICITE",
         debit: 150,
         credit: 0,
       },
+    });
+  });
+
+  describe("A4 — une écriture validée ou d'un exercice clos n'est jamais recatégorisée", () => {
+    function bankEntry(status: string, isClosed: boolean) {
+      return {
+        id: TX_ID_1,
+        amount: -150,
+        label: "EDF ELECTRICITE",
+        journalEntry: {
+          journalType: "BQUE",
+          status,
+          piece: "BQ-12",
+          fiscalYear: { isClosed, year: 2025 },
+          lines: [
+            { id: "line-expense", debit: 150, credit: 0, letteringCode: null, lettrage: null, account: { code: "658000", type: "6" } },
+            { id: "line-bank", debit: 0, credit: 150, letteringCode: null, lettrage: null, account: { code: "512000", type: "5" } },
+          ],
+        },
+      };
+    }
+
+    it("écriture validée : catégorie enregistrée, ligne comptable inchangée, motif renvoyé", async () => {
+      mockAuthSession(UserRole.COMPTABLE);
+      prismaMock.bankTransaction.findFirst.mockResolvedValue(bankEntry("VALIDEE", false) as never);
+      const r = await categorizeTransactions(SOCIETY_ID, [{ transactionId: TX_ID_1, category: "energie" }]);
+      expect(r.success).toBe(true);
+      expect(r.data?.journalRefusals).toEqual([
+        "L'écriture de banque BQ-12 « EDF ELECTRICITE » est validée : son compte n'est pas modifié. Passez une écriture de reclassement si besoin.",
+      ]);
+      expect(prismaMock.journalEntryLine.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.journalEntryLine.update).not.toHaveBeenCalled();
+    });
+
+    it("exercice clôturé : refus avec l'année", async () => {
+      mockAuthSession(UserRole.COMPTABLE);
+      prismaMock.bankTransaction.findFirst.mockResolvedValue(bankEntry("CLOTUREE", true) as never);
+      const r = await categorizeTransactions(SOCIETY_ID, [{ transactionId: TX_ID_1, category: "energie" }]);
+      expect(r.data?.journalRefusals?.[0]).toMatch(/exercice 2025, clôturé/);
+      expect(prismaMock.journalEntryLine.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("brouillon validé entre-temps : la mise à jour conditionnelle n'écrit rien et le signale", async () => {
+      mockAuthSession(UserRole.COMPTABLE);
+      prismaMock.bankTransaction.findFirst.mockResolvedValue(bankEntry("BROUILLON", false) as never);
+      prismaMock.accountingAccount.upsert.mockResolvedValue({ id: "account-606100" } as never);
+      prismaMock.journalEntryLine.updateMany.mockResolvedValue({ count: 0 } as never);
+      const r = await categorizeTransactions(SOCIETY_ID, [{ transactionId: TX_ID_1, category: "energie" }]);
+      expect(r.data?.journalRefusals?.[0]).toMatch(/entre-temps/);
     });
   });
 

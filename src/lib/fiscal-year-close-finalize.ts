@@ -17,16 +17,63 @@
  * `finalizeClosedFiscalYear` est idempotente. Elle ne renumérote jamais une
  * écriture déjà numérotée ni ne réécrit une ligne déjà figée : les écritures
  * sans numéro reçoivent les numéros suivant le plus grand numéro existant
- * (ordre date comptable puis création), seules les lignes non figées sont
- * figées. Montants, libellés et statuts de validation ne sont jamais modifiés.
+ * (ordre `compareForFecNumbering` : à-nouveaux puis ordre chronologique de
+ * validation, A6), seules les lignes non figées sont figées. Montants,
+ * libellés et statuts de validation ne sont jamais modifiés. Une écriture non
+ * validée dans l'exercice bloque la finalisation (`FiscalYearFinalizationBlockedError`,
+ * écritures citées) : elle n'est plus verrouillée d'office (relecture adverse
+ * du 16/12/2026, A2).
+ *
+ * Ensemble unique d'écritures d'un exercice (A3) : `fiscalYearEntriesWhere`
+ * (société + `fiscalYearId`), lu par la liste de contrôle, la numérotation, le
+ * FEC d'un exercice, le figement et l'état de finalisation. La date comptable
+ * d'une écriture appartient à son exercice (contrôlé à la saisie ; point
+ * bloquant « Écritures hors exercice » à la clôture).
  */
 
 import type { Prisma } from "@/generated/prisma/client";
-import { fiscalYearDateRange } from "@/lib/accounting-dates";
+import { formatAccountingDate } from "@/lib/accounting-dates";
 import { computeFecRowsToFreeze } from "@/lib/fec-export";
-import { formatFecEcritureNum } from "@/lib/fec-numbering";
+import { compareForFecNumbering, formatFecEcritureNum } from "@/lib/fec-numbering";
 
 type Db = Prisma.TransactionClient;
+
+/** Ensemble unique des écritures d'un exercice (A3). */
+export function fiscalYearEntriesWhere(societyId: string, fiscalYearId: string) {
+  return { societyId, fiscalYearId };
+}
+
+/** Écritures non validées dans un exercice clos : finalisation refusée (A2). */
+export class FiscalYearFinalizationBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FiscalYearFinalizationBlockedError";
+  }
+}
+
+const UNVALIDATED_ENTRY_WHERE = { OR: [{ isValidated: false }, { status: "BROUILLON" as const }] };
+
+async function assertNoUnvalidatedEntries(db: Db, societyId: string, fiscalYearId: string): Promise<void> {
+  const where = { ...fiscalYearEntriesWhere(societyId, fiscalYearId), ...UNVALIDATED_ENTRY_WHERE };
+  const total = (await db.journalEntry.count({ where })) ?? 0;
+  if (total === 0) return;
+  const sample = (await db.journalEntry.findMany({
+    where,
+    select: { id: true, piece: true, label: true, entryDate: true },
+    orderBy: [{ entryDate: "asc" }, { id: "asc" }],
+    take: 10,
+  })) ?? [];
+  const listed = sample
+    .map((entry) => {
+      const name = entry.piece?.trim() ? `pièce ${entry.piece.trim()}` : entry.label?.trim() ? `« ${entry.label.trim()} »` : `écriture ${entry.id}`;
+      return `${name} du ${formatAccountingDate(entry.entryDate)}`;
+    })
+    .join(" ; ");
+  throw new FiscalYearFinalizationBlockedError(
+    `${total} écriture(s) non validée(s) dans l'exercice : ${listed}${total > sample.length ? " ; …" : ""}. ` +
+      "Une écriture non validée n'est ni verrouillée ni numérotée d'office : faites-la valider ou régulariser par l'expert-comptable, puis reprenez la clôture."
+  );
+}
 
 /** Taille des lots d'UPDATE en masse (paramètres tableau). */
 const BULK_CHUNK = 2000;
@@ -40,11 +87,10 @@ export async function assignMissingFecNumbers(
   societyId: string,
   fiscalYearId: string
 ): Promise<number> {
-  const entries = (await db.journalEntry.findMany({
-    where: { societyId, fiscalYearId, isValidated: true },
-    select: { id: true, fecEcritureNum: true },
-    orderBy: [{ entryDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
-  })) ?? [];
+  const entries = ((await db.journalEntry.findMany({
+    where: { ...fiscalYearEntriesWhere(societyId, fiscalYearId), isValidated: true },
+    select: { id: true, fecEcritureNum: true, journalType: true, validatedAt: true, entryDate: true, createdAt: true },
+  })) ?? []).slice().sort(compareForFecNumbering);
   let max = 0;
   for (const entry of entries) {
     if (entry.fecEcritureNum && /^\d+$/.test(entry.fecEcritureNum)) {
@@ -56,17 +102,24 @@ export async function assignMissingFecNumbers(
 
   const ids = missing.map((entry) => entry.id);
   const numbers = missing.map((_, index) => formatFecEcritureNum(max + index + 1));
+  let written = 0;
   for (let start = 0; start < ids.length; start += BULK_CHUNK) {
     const chunkIds = ids.slice(start, start + BULK_CHUNK);
     const chunkNumbers = numbers.slice(start, start + BULK_CHUNK);
     // Écriture conditionnelle : une écriture numérotée entre-temps garde son numéro.
-    await db.$executeRaw`
+    const count = await db.$executeRaw`
       UPDATE "JournalEntry" AS e
       SET "fecEcritureNum" = v.num
       FROM unnest(${chunkIds}::text[], ${chunkNumbers}::text[]) AS v(id, num)
       WHERE e."id" = v.id AND e."societyId" = ${societyId} AND e."fecEcritureNum" IS NULL`;
+    written += Number(count ?? 0);
   }
-  return missing.length;
+  // Toutes les écritures sont sous le verrou exclusif de l'exercice : un écart
+  // signale une numérotation concurrente, qui laisserait des trous.
+  if (written !== missing.length) {
+    throw new Error(`Numérotation FEC incomplète : ${written} écriture(s) numérotée(s) sur ${missing.length}`);
+  }
+  return written;
 }
 
 /**
@@ -81,17 +134,19 @@ export async function freezeFecRowsForFiscalYear(
 ): Promise<number> {
   const rows = await computeFecRowsToFreeze(db, societyId, fiscalYearId);
   if (rows.length === 0) return 0;
+  let written = 0;
   for (let start = 0; start < rows.length; start += BULK_CHUNK) {
     const chunk = rows.slice(start, start + BULK_CHUNK);
     const ids = chunk.map((row) => row.lineId);
     const values = chunk.map((row) => row.row);
-    await db.$executeRaw`
+    const count = await db.$executeRaw`
       UPDATE "JournalEntryLine" AS l
       SET "fecFrozenRow" = v.row
       FROM unnest(${ids}::text[], ${values}::text[]) AS v(id, row)
       WHERE l."id" = v.id AND l."fecFrozenRow" IS NULL`;
+    written += Number(count ?? 0);
   }
-  return rows.length;
+  return written;
 }
 
 export type FiscalYearFinalization = {
@@ -109,8 +164,9 @@ export async function finalizeClosedFiscalYear(
   societyId: string,
   fiscalYearId: string
 ): Promise<FiscalYearFinalization> {
+  await assertNoUnvalidatedEntries(db, societyId, fiscalYearId);
   const locked = await db.journalEntry.updateMany({
-    where: { societyId, fiscalYearId, status: { not: "CLOTUREE" } },
+    where: { ...fiscalYearEntriesWhere(societyId, fiscalYearId), isValidated: true, status: { not: "CLOTUREE" } },
     data: { status: "CLOTUREE" },
   });
   const numberedEntries = await assignMissingFecNumbers(db, societyId, fiscalYearId);
@@ -125,8 +181,10 @@ export function hasFinalizationWork(result: FiscalYearFinalization): boolean {
 export type CloseFinalizationStatus = {
   /** Écritures de l'exercice clos qui ne sont pas verrouillées (`CLOTUREE`). */
   unlockedEntries: number;
-  /** Écritures validées sans numéro FEC (FEC provisoire). */
+  /** Écritures sans numéro FEC, validées ou non, `CLOTUREE` comprises (FEC provisoire). */
   unnumberedEntries: number;
+  /** Écritures non validées (statut quelconque, `CLOTUREE` comprises) : reprise refusée tant qu'elles existent. */
+  unvalidatedEntries: number;
   /** Lignes d'écritures numérotées de l'exercice non figées. */
   unfrozenLines: number;
   pending: boolean;
@@ -140,34 +198,33 @@ export type CloseFinalizationStatus = {
 export async function loadCloseFinalizationStatus(
   db: Db,
   societyId: string,
-  fiscalYear: { id: string; startDate: Date; endDate: Date }
+  fiscalYear: { id: string }
 ): Promise<CloseFinalizationStatus> {
-  const range = fiscalYearDateRange(fiscalYear);
-  const [unlockedEntries, unnumberedEntries, unfrozen] = await Promise.all([
-    db.journalEntry.count({
-      where: { societyId, fiscalYearId: fiscalYear.id, status: { not: "CLOTUREE" } },
-    }),
-    db.journalEntry.count({
-      where: { societyId, fiscalYearId: fiscalYear.id, isValidated: true, fecEcritureNum: null },
-    }),
+  const base = fiscalYearEntriesWhere(societyId, fiscalYear.id);
+  const [unlockedEntries, unnumberedEntries, unvalidatedEntries, unfrozen] = await Promise.all([
+    db.journalEntry.count({ where: { ...base, status: { not: "CLOTUREE" } } }),
+    db.journalEntry.count({ where: { ...base, fecEcritureNum: null } }),
+    db.journalEntry.count({ where: { ...base, ...UNVALIDATED_ENTRY_WHERE } }),
     // Colonne lue en SQL brut : le client Prisma local peut précéder le schéma.
     db.$queryRaw<Array<{ count: bigint | number }>>`
       SELECT COUNT(*) AS count
       FROM "JournalEntryLine" l
       JOIN "JournalEntry" e ON e."id" = l."journalEntryId"
       WHERE e."societyId" = ${societyId}
+        AND e."fiscalYearId" = ${fiscalYear.id}
         AND e."fecEcritureNum" IS NOT NULL
-        AND e."entryDate" >= ${range.gte} AND e."entryDate" < ${range.lt}
         AND l."fecFrozenRow" IS NULL`,
   ]);
   const unfrozenLines = Number(unfrozen?.[0]?.count ?? 0);
   const status = {
     unlockedEntries: unlockedEntries ?? 0,
     unnumberedEntries: unnumberedEntries ?? 0,
+    unvalidatedEntries: unvalidatedEntries ?? 0,
     unfrozenLines,
   };
   return {
     ...status,
-    pending: status.unlockedEntries + status.unnumberedEntries + status.unfrozenLines > 0,
+    pending:
+      status.unlockedEntries + status.unnumberedEntries + status.unvalidatedEntries + status.unfrozenLines > 0,
   };
 }
