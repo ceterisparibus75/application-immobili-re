@@ -6,6 +6,7 @@ import {
   isInvoiceUnpaid,
   UNPAID_INVOICE_STATUSES,
   unpaidInvoiceWhere,
+  isBalanceAdjustmentOpenAsOf,
 } from "./invoice-unpaid";
 
 const NOW = new Date("2026-12-15T12:00:00.000Z");
@@ -169,5 +170,23 @@ describe("règle unique des impayés — reste dû à une date (A178)", () => {
     expect(() =>
       invoiceRemainingDue(facture({ creditNotes: [{ totalTTC: -100, status: "VALIDEE", invoiceType: "AVOIR" }] }), { asOf: ARRETE }),
     ).toThrow(/issueDate/);
+  });
+});
+
+describe("isBalanceAdjustmentOpenAsOf (A278-A279)", () => {
+  const asOf = new Date("2026-12-31T12:00:00Z");
+  const base = { amount: 450, dueDate: new Date("2026-03-01T00:00:00Z") };
+
+  it("reprise non rapprochée et échue : ouverte", () => {
+    expect(isBalanceAdjustmentOpenAsOf({ ...base, isReconciled: false }, asOf)).toBe(true);
+  });
+  it("reprise rapprochée avant l'arrêté : réglée ; après : encore due", () => {
+    expect(isBalanceAdjustmentOpenAsOf({ ...base, isReconciled: true, reconciledAt: new Date("2026-06-01") }, asOf)).toBe(false);
+    expect(isBalanceAdjustmentOpenAsOf({ ...base, isReconciled: true, reconciledAt: new Date("2027-01-02") }, asOf)).toBe(true);
+    expect(isBalanceAdjustmentOpenAsOf({ ...base, isReconciled: true, reconciledAt: null }, asOf)).toBe(false);
+  });
+  it("crédit (montant négatif) ou échéance postérieure : non comptée", () => {
+    expect(isBalanceAdjustmentOpenAsOf({ ...base, amount: -100 }, asOf)).toBe(false);
+    expect(isBalanceAdjustmentOpenAsOf({ ...base, dueDate: new Date("2027-01-01T10:00:00Z") }, asOf)).toBe(false);
   });
 });

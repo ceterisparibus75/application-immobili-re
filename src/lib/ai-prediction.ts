@@ -32,6 +32,11 @@ import {
 export interface TenantPaymentProfile {
   tenantId: string;
   tenantName: string;
+  /**
+   * Ancien titulaire (A277) : locataire qui a cédé le bail mais reste redevable de
+   * factures émises à son nom. Absent pour un titulaire courant.
+   */
+  formerTenant?: boolean;
   /** Baux en cours regroupés dans ce profil. */
   leaseIds: string[];
   /** Lots des baux, séparés par une virgule. */
@@ -90,7 +95,10 @@ export interface PredictionResult {
 export interface PredictionSummary {
   predictions: PredictionResult[];
   generatedAt: string;
-  /** Locataires distincts évalués (IA + règles) : tous les locataires à bail en cours. */
+  /**
+   * Locataires distincts évalués (IA + règles) : titulaires des baux en cours, plus
+   * les anciens titulaires encore redevables de factures émises à leur nom (A277).
+   */
   totalTenants: number;
   /** Locataires évalués par le modèle d'IA. */
   aiAnalyzedCount: number;
@@ -223,6 +231,12 @@ export async function collectTenantPaymentData(
         },
         select: {
           id: true,
+          // Titulaire de la facture (A277) : après un transfert de bail, les factures
+          // antérieures restent celles du cédant, pas du titulaire courant.
+          tenantId: true,
+          tenant: {
+            select: { id: true, firstName: true, lastName: true, companyName: true, entityType: true },
+          },
           issueDate: true,
           dueDate: true,
           totalTTC: true,
@@ -251,24 +265,34 @@ export async function collectTenantPaymentData(
     debtCents: number;
     leaseStart: Date;
     history: Array<TenantPaymentProfile["paymentHistory"][number]>;
+    formerTenant: boolean;
   };
+  type TenantIdentity = {
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    companyName: string | null;
+    entityType: string;
+  };
+  const nameOf = (tenant: TenantIdentity) => tenant.entityType === "PERSONNE_MORALE"
+    ? (tenant.companyName ?? "Société")
+    : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
   const byTenant = new Map<string, Accumulator>();
 
+  // 1er passage : un profil par titulaire COURANT d'un bail en cours (A260).
   for (const lease of leases) {
-    const tenantName = lease.tenant.entityType === "PERSONNE_MORALE"
-      ? (lease.tenant.companyName ?? "Société")
-      : `${lease.tenant.firstName ?? ""} ${lease.tenant.lastName ?? ""}`.trim();
     let acc = byTenant.get(lease.tenant.id);
     if (!acc) {
       acc = {
         tenantId: lease.tenant.id,
-        tenantName,
+        tenantName: nameOf(lease.tenant),
         leaseIds: [],
         lots: [],
         rentCents: 0,
         debtCents: 0,
         leaseStart: lease.startDate,
         history: [],
+        formerTenant: false,
       };
       byTenant.set(lease.tenant.id, acc);
     }
@@ -276,12 +300,49 @@ export async function collectTenantPaymentData(
     acc.lots.push(lease.lot.description || lease.lot.number);
     acc.rentCents += toCents(monthlyEquivalent(lease.currentRentHT ?? lease.baseRentHT, lease.paymentFrequency));
     if (lease.startDate.getTime() < acc.leaseStart.getTime()) acc.leaseStart = lease.startDate;
+  }
+
+  // 2e passage (A277) : chaque facture est imputée à SON titulaire (Invoice.tenantId),
+  // pas au titulaire courant du bail. Après un transfert, le successeur n'hérite ni du
+  // solde ni du retard du cédant ; la dette du cédant reste suivie dans un profil
+  // « ancien titulaire » (loyer de référence : celui du bail qu'il occupait).
+  for (const lease of leases) {
     for (const invoice of lease.invoices) {
       const record = invoicePaymentRecord(invoice, now);
       if (!record) continue;
+      const holderId = invoice.tenantId ?? lease.tenant.id;
+      let acc = byTenant.get(holderId);
+      if (!acc) {
+        const holder: TenantIdentity = invoice.tenant ?? { ...lease.tenant, id: holderId };
+        acc = {
+          tenantId: holderId,
+          tenantName: `${nameOf(holder)} (ancien titulaire)`,
+          leaseIds: [],
+          lots: [],
+          rentCents: 0,
+          debtCents: 0,
+          leaseStart: lease.startDate,
+          history: [],
+          formerTenant: true,
+        };
+        byTenant.set(holderId, acc);
+      }
+      if (acc.formerTenant && !acc.leaseIds.includes(lease.id)) {
+        acc.leaseIds.push(lease.id);
+        acc.lots.push(lease.lot.description || lease.lot.number);
+        acc.rentCents += toCents(monthlyEquivalent(lease.currentRentHT ?? lease.baseRentHT, lease.paymentFrequency));
+        if (lease.startDate.getTime() < acc.leaseStart.getTime()) acc.leaseStart = lease.startDate;
+      }
       const { overdueDebt, ...line } = record;
       acc.debtCents += toCents(overdueDebt);
       acc.history.push(line);
+    }
+  }
+
+  // Un ancien titulaire sans incident ni dette n'apporte rien à l'analyse.
+  for (const [id, acc] of byTenant) {
+    if (acc.formerTenant && acc.debtCents === 0 && !acc.history.some((h) => h.status !== "on_time")) {
+      byTenant.delete(id);
     }
   }
 
@@ -291,6 +352,7 @@ export async function collectTenantPaymentData(
     return {
       tenantId: acc.tenantId,
       tenantName: acc.tenantName,
+      ...(acc.formerTenant ? { formerTenant: true } : {}),
       leaseIds: acc.leaseIds,
       lotLabel: acc.lots.join(", "),
       monthlyRent: fromCents(acc.rentCents),

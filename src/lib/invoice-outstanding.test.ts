@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { invoiceOutstanding } from "./invoice-outstanding";
+import { invoiceOutstanding, invoiceRecovery } from "./invoice-outstanding";
 
 describe("invoiceOutstanding", () => {
   it("retourne le TTC quand aucun paiement", () => {
@@ -40,5 +40,27 @@ describe("invoiceOutstanding — avoirs rattachés (règle unique du 15/12/2026)
   });
   it("accepte des paiements sans montant", () => {
     expect(invoiceOutstanding({ totalTTC: 100, payments: [{ amount: null }, { amount: 40 }] })).toBe(60);
+  });
+});
+
+describe("invoiceRecovery (A280)", () => {
+  const credit = (totalTTC: number) => ({ totalTTC, status: "VALIDEE", invoiceType: "AVOIR", issueDate: new Date("2026-03-05") });
+
+  it("1 000 € − avoir 200 € = 800 € exigibles ; 800 € encaissés : 100 %", () => {
+    const r = invoiceRecovery([{ totalTTC: 1000, payments: [{ amount: 800, paidAt: new Date("2026-03-10") }], creditNotes: [credit(-200)] }]);
+    expect(r).toEqual({ netDue: 800, outstanding: 0, recovered: 800, rate: 1 });
+  });
+
+  it("un trop-perçu n'augmente pas le taux ; rien d'exigible : taux nul", () => {
+    expect(invoiceRecovery([{ totalTTC: 100, payments: [{ amount: 150 }] }]).rate).toBe(1);
+    expect(invoiceRecovery([]).rate).toBeNull();
+  });
+
+  it("à une date d'arrêté, paiements et avoirs postérieurs sont exclus", () => {
+    const r = invoiceRecovery(
+      [{ totalTTC: 1000, payments: [{ amount: 800, paidAt: new Date("2026-01-03T09:00:00Z") }], creditNotes: [{ ...credit(-200), issueDate: new Date("2026-01-02T09:00:00Z") }] }],
+      { asOf: new Date("2025-12-31T12:00:00Z") },
+    );
+    expect(r).toEqual({ netDue: 1000, outstanding: 1000, recovered: 0, rate: 0 });
   });
 });

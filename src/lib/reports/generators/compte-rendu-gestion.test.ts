@@ -190,7 +190,7 @@ describe("generateCompteRenduGestion", () => {
       pdfCtx.bold,
       pdfCtx.reg,
       expect.any(Number),
-      "Loyers encaissés (payés)",
+      "Loyers encaissés en 2026",
       "1500.00 EUR",
       expect.anything()
     );
@@ -294,7 +294,7 @@ describe("generateCompteRenduGestion", () => {
       pdfCtx.bold,
       pdfCtx.reg,
       expect.any(Number),
-      "Loyers encaissés (payés)",
+      "Loyers encaissés en 2026",
       "850.00 EUR",
       expect.anything()
     );
@@ -388,7 +388,7 @@ describe("generateCompteRenduGestion", () => {
       pdfCtx.bold,
       pdfCtx.reg,
       expect.any(Number),
-      "Loyers en attente / retard",
+      "En attente / retard au 31/12/2026",
       "3544.76 EUR",
       expect.anything()
     );
@@ -552,5 +552,115 @@ describe("generateCompteRenduGestion", () => {
     helperMocks.contentStartY.mockReturnValue(700);
     expect(result.contentType).toBe("application/pdf");
     expect(pdfCtx.np).toHaveBeenCalledTimes(4); // initial + lines 92-94 + line 114 + lines 146-148
+  });
+
+  describe("audit A278-A280 : arrêté, reprises rapprochées et recouvrement", () => {
+    const tenant = { entityType: "PERSONNE_PHYSIQUE", firstName: "Alice", lastName: "Durand", companyName: null };
+    const lease = { lot: { buildingId: "building-1", number: "A1" } };
+    const calls = (mock: { mock: { calls: unknown[] } }) => mock.mock.calls as unknown as unknown[][];
+    const kpi = (label: string) =>
+      calls(helperMocks.drawKpiRow).find((call) => call[4] === label)?.[5];
+    const rowCells = () => calls(helperMocks.drawTableRow).map((call) => call[3] as string[]);
+    const buildingRow = () => rowCells().find((cells) => cells[0] === "Immeuble A");
+    const tenantRow = (name: string) => rowCells().find((cells) => cells[0] === name);
+
+    function setup(year: number, invoices: unknown[], adjustments: unknown[] = [], payments: unknown[] = []) {
+      prismaMock.society.findUnique.mockResolvedValue({ id: "society-1", name: "Soc" } as never);
+      prismaMock.invoice.findMany.mockResolvedValue(invoices as never);
+      prismaMock.payment.findMany.mockResolvedValue(payments as never);
+      prismaMock.charge.findMany.mockResolvedValue([] as never);
+      prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue(adjustments as never);
+      prismaMock.building.findMany.mockResolvedValue([{ id: "building-1", name: "Immeuble A", lots: [{ id: "lot-1" }] }] as never);
+      return generateCompteRenduGestion({ societyId: "society-1", type: "COMPTE_RENDU_GESTION", year });
+    }
+
+    const adjustment = (overrides: Record<string, unknown> = {}) => ({
+      tenantId: "tenant-1",
+      amount: 450,
+      dueDate: new Date("2026-03-01T00:00:00.000Z"),
+      isReconciled: true,
+      reconciledAt: new Date("2026-06-10T10:00:00.000Z"),
+      tenant,
+      lease,
+      ...overrides,
+    });
+
+    it("A278 : une reprise de 450 € déjà rapprochée n'est en attente nulle part", async () => {
+      await setup(2026, [], [adjustment()]);
+      expect(kpi("En attente / retard au 31/12/2026")).toBe("0.00 EUR");
+      expect(buildingRow()?.[5]).toBe("0.00 EUR");
+      // Synthèse, immeuble et locataire concordent : aucune ligne locataire « Impayé ».
+      expect(tenantRow("Alice Durand")).toBeUndefined();
+    });
+
+    it("A278 : rapprochement annulé, la reprise redevient en attente à tous les niveaux", async () => {
+      await setup(2026, [], [adjustment({ isReconciled: false, reconciledAt: null })]);
+      expect(kpi("En attente / retard au 31/12/2026")).toBe("450.00 EUR");
+      expect(buildingRow()?.[5]).toBe("450.00 EUR");
+      expect(tenantRow("Alice Durand")).toEqual(["Alice Durand", "A1", "0.00 EUR", "0.00 EUR", "450.00 EUR", "Impayé"]);
+    });
+
+    it("A278-A279 : une reprise rapprochée après l'arrêté est encore due à l'arrêté", async () => {
+      await setup(2026, [], [adjustment({ reconciledAt: new Date("2027-01-05T10:00:00.000Z") })]);
+      expect(kpi("En attente / retard au 31/12/2026")).toBe("450.00 EUR");
+      expect(buildingRow()?.[5]).toBe("450.00 EUR");
+    });
+
+    it("A278 : filtre Prisma des reprises = périmètre des impayés, à la date d'arrêté", async () => {
+      await setup(2026, []);
+      const where = prismaMock.tenantBalanceAdjustment.findMany.mock.calls[0][0]?.where as Record<string, unknown>;
+      expect(where).toMatchObject({ societyId: "society-1", amount: { gt: 0 } });
+      expect(where.OR).toEqual([
+        { isReconciled: false },
+        { isReconciled: true, reconciledAt: { gte: new Date("2026-12-31T23:00:00.000Z") } },
+      ]);
+      expect(where.dueDate).toEqual({ lt: new Date("2026-12-31T23:00:00.000Z") });
+    });
+
+    it("A279 : facture de 1 000 € de décembre 2025 réglée le 03/01/2026, avoir postérieur : 1 000 € en attente au 31/12/2025, 0 encaissé", async () => {
+      await setup(2025, [
+        {
+          tenantId: "tenant-1",
+          totalTTC: 1000,
+          status: "PAYE",
+          tenant,
+          lease,
+          payments: [{ amount: 800, paidAt: new Date("2026-01-03T09:00:00.000Z") }],
+          creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR", issueDate: new Date("2026-01-02T09:00:00.000Z") }],
+        },
+      ]);
+      expect(kpi("Loyers encaissés en 2025")).toBe("0.00 EUR");
+      expect(kpi("En attente / retard au 31/12/2025")).toBe("1000.00 EUR");
+      expect(buildingRow()).toEqual(["Immeuble A", "1", "1000.00 EUR", "0.00 EUR", "0.00 EUR", "1000.00 EUR"]);
+      expect(tenantRow("Alice Durand")).toEqual(["Alice Durand", "A1", "1000.00 EUR", "0.00 EUR", "1000.00 EUR", "Impayé"]);
+      expect(kpi("Taux de recouvrement (net des avoirs)")).toBe("0.0%");
+      // Bornes de l'exercice en heure de Paris.
+      const invoiceWhere = prismaMock.invoice.findMany.mock.calls[0][0]?.where as Record<string, unknown>;
+      expect(invoiceWhere.issueDate).toEqual({ gte: new Date("2024-12-31T23:00:00.000Z"), lt: new Date("2025-12-31T23:00:00.000Z") });
+    });
+
+    it("A280 : 1 000 € facturés, avoir de 200 €, 800 € encaissés : 800 € exigibles, recouvrement 100 %", async () => {
+      await setup(
+        2026,
+        [
+          {
+            tenantId: "tenant-1",
+            totalTTC: 1000,
+            status: "PAYE",
+            tenant,
+            lease,
+            payments: [{ amount: 800, paidAt: new Date("2026-03-10T09:00:00.000Z") }],
+            creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR", issueDate: new Date("2026-03-05T09:00:00.000Z") }],
+          },
+        ],
+        [],
+        [{ amount: 800, invoice: { tenantId: "tenant-1", tenant, buildingId: null, lease } }],
+      );
+      expect(kpi("Total facturé")).toBe("1000.00 EUR");
+      expect(kpi("Net exigible (facturé - avoirs)")).toBe("800.00 EUR");
+      expect(kpi("Loyers encaissés en 2026")).toBe("800.00 EUR");
+      expect(kpi("En attente / retard au 31/12/2026")).toBe("0.00 EUR");
+      expect(kpi("Taux de recouvrement (net des avoirs)")).toBe("100.0%");
+    });
   });
 });

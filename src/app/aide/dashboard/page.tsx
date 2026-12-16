@@ -138,6 +138,7 @@ export default function DashboardPage() {
           <li><strong>Rapport d'occupation</strong> : taux d'occupation mensuel avec historique</li>
           <li><strong>Rapport d'impayés</strong> : analyse détaillée des retards de paiement</li>
           <li><strong>Rapport de trésorerie / cash-flow annuel</strong> : flux entrants et sortants classés par catégorie</li>
+          <li><strong>Compte rendu de gestion</strong> : soldes arrêtés au 31 décembre de l&apos;exercice (un règlement, un avoir ou un rapprochement postérieur n&apos;y figure pas : une facture de décembre réglée le 3 janvier reste en attente), reprises de solde rapprochées jamais comptées en attente, taux de recouvrement calculé sur le net exigible (facturé moins avoirs) des factures de l&apos;exercice</li>
           <li><strong>Suivi mensuel</strong> : résultat net, taux de recouvrement, détail par locataire et exclusion des dépôts de garantie des indicateurs de recouvrement</li>
           <li><strong>Export FEC</strong> : fichier des écritures comptables au format réglementaire</li>
           <li><strong>Rapport de valorisation</strong> : évolution de la valeur du patrimoine</li>
