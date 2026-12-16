@@ -41,8 +41,9 @@ FAILED_CANDIDATES=(
   # Préférences de notification (décision du 16/12/2026) : colonnes de "User",
   # blocs DO idempotents.
   "20261216350000_preferences_notifications"
-  # Appels de loyer automatiques (audit A520, relecture R13) : colonnes nullables
-  # de "Invoice" et "Lease", bloc DO idempotent.
+  # Appels de loyer automatiques (audit A520, relecture R13, décision I3 du
+  # 16/12/2026) : colonnes nullables de "Invoice" et "Lease", table
+  # "RentCallDraftDeletion", blocs DO idempotents.
   "20261216380000_brouillons_notification_a_reprendre"
 )
 

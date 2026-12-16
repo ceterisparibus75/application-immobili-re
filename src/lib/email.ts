@@ -1282,6 +1282,11 @@ interface DraftsReadyEmailParams {
   gaps?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date; kind?: "sans-appel" | "partiel" }>;
   /** Reprise d'un courriel précédemment refusé : pas de « vient de générer ». */
   resend?: boolean;
+  /**
+   * Brouillons créés automatiquement puis supprimés par un gestionnaire (décision du
+   * 16/12/2026, « Trace + avertissement ») : rubrique « À vérifier », une seule fois.
+   */
+  deleted?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date; deletedAt: Date }>;
 }
 
 export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Promise<EmailResult> {
@@ -1293,7 +1298,7 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
         <tr>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.tenantName)}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.lotLabel)}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};text-align:right;">${d.dueDate.toLocaleDateString("fr-FR")}${d.retroactive ? `<br><span style="font-size:11px;color:${BRAND.muted};">rétroactif</span>` : ""}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};text-align:right;">${d.dueDate.toLocaleDateString("fr-FR")}${d.retroactive ? `<br><span style="font-size:11px;color:${BRAND.muted};">déjà échu</span>` : ""}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.deep};text-align:right;font-weight:600;">${fmt(d.totalTTC)}</td>
         </tr>`
     )
@@ -1322,21 +1327,33 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
       )
     : "";
 
-  // Alerte seule (aucun brouillon) : un bail a des périodes à générer à la main.
+  const deleted = params.deleted ?? [];
+  const deletedBlock = deleted.length > 0
+    ? infoBox(
+        `<strong>À vérifier.</strong> ${deleted
+          .map((x) => `${esc(x.tenantName)} (${esc(x.lotLabel)}) : période du ${x.from.toLocaleDateString("fr-FR")} au ${x.to.toLocaleDateString("fr-FR")}, brouillon supprimé le ${x.deletedAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`)
+          .join(" ; ")}. Ces périodes ne seront plus créées automatiquement. Si l'appel est dû, générez-le depuis « Générer les appels » ; sinon, marquez la période « facturée ailleurs ».`,
+        "warning",
+      )
+    : "";
+
+  // Alerte seule (aucun brouillon) : périodes à générer à la main ou brouillons supprimés.
   if (count === 0) {
+    const title = gaps.length > 0 && deleted.length === 0 ? "Appels de loyer à générer à la main" : "Appels de loyer à vérifier";
     const alertContent = `
-    ${heading("Appels de loyer à générer à la main")}
+    ${heading(title)}
     ${para(greeting)}
     ${para(`Des périodes de loyer de la société <strong>${esc(params.societyName)}</strong> n'ont pas été générées automatiquement et doivent être vérifiées.`)}
     ${gapsBlock}
+    ${deletedBlock}
     ${ctaButton("Ouvrir la facturation", `${SITE_URL}/facturation`)}
-    ${infoBox("Ce signalement n'est envoyé qu'une fois par bail tant que la situation ne change pas.", "info")}
+    ${infoBox("Ce signalement n'est envoyé qu'une fois tant que la situation ne change pas.", "info")}
     ${signature(params.societyName)}
   `;
     return sendMail(
       params.to,
-      `Appels de loyer à générer à la main — ${params.societyName}`,
-      baseTemplate("Appels de loyer à générer à la main", alertContent, { societyName: params.societyName }),
+      `${title} — ${params.societyName}`,
+      baseTemplate(title, alertContent, { societyName: params.societyName }),
       undefined,
       undefined,
       undefined,
@@ -1353,8 +1370,9 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
         ? `<strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer de la société <strong>${esc(params.societyName)}</strong> ${count > 1 ? "attendent" : "attend"} votre validation. Le courriel précédent n'a pas pu être envoyé.`
         : `Le système vient de générer <strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer pour la société <strong>${esc(params.societyName)}</strong>.${retroactiveCount === 0 ? " Les échéances arrivent dans les 15 prochains jours." : retroactiveCount === count ? "" : " Les autres échéances arrivent dans les 15 prochains jours."}`
     )}
-    ${retroactiveCount > 0 ? infoBox(`${retroactiveCount} brouillon${retroactiveCount > 1 ? "s sont rétroactifs" : " est rétroactif"} : ${retroactiveCount > 1 ? "leur" : "son"} échéance est déjà passée (période sans appel de loyer, par exemple un bail saisi après sa date de début). Vérifiez-${retroactiveCount > 1 ? "les" : "le"} avant de valider.`, "warning") : ""}
+    ${retroactiveCount > 0 ? infoBox(`${retroactiveCount} brouillon${retroactiveCount > 1 ? "s sont déjà échus" : " est déjà échu"} : ${retroactiveCount > 1 ? "leur" : "son"} échéance d'origine est déjà passée et elle est conservée (période sans appel de loyer, par exemple un bail saisi après sa date de début). Une fois ${retroactiveCount > 1 ? "envoyés, ils seront relancés" : "envoyé, il sera relancé"} selon votre scénario de relance habituel, dont les premiers délais peuvent déjà être écoulés. Vérifiez-${retroactiveCount > 1 ? "les" : "le"} avant de valider.`, "warning") : ""}
     ${gapsBlock}
+    ${deletedBlock}
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border:1px solid ${BRAND.border};border-radius:8px;margin:16px 0;overflow:hidden;">
       <thead>
         <tr style="background:${BRAND.bg};">
