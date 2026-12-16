@@ -125,6 +125,19 @@ export const RUN_INTERRUPTED_MESSAGE =
   "L’exécution a été interrompue : elle sera reprise automatiquement dans 15 minutes, sans renvoyer ce qui est déjà parti. Ne la relancez pas.";
 
 /**
+ * Exécution manuelle dont les actions sont faites mais dont la clôture n'a pas pu être
+ * enregistrée (A316) : ajouté au résultat réel, jamais à la place.
+ */
+export const RUN_FINALIZATION_PENDING_NOTE =
+  "L’enregistrement de la fin de l’exécution sera terminé automatiquement dans 15 minutes, sans refaire les actions. Ne la relancez pas.";
+
+/** Ajoute RUN_FINALIZATION_PENDING_NOTE à un message (ponctuation comprise). */
+export function withFinalizationPendingNote(message: string): string {
+  const trimmed = message.trim();
+  return `${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."} ${RUN_FINALIZATION_PENDING_NOTE}`;
+}
+
+/**
  * Message d'une exécution manuelle terminée sans erreur (A303) : succès avec actions,
  * condition évaluée fausse, ou aucune action effectuée. La mention des données absentes
  * (montant, priorité) n'apparaît que pour une automatisation déclenchée par un événement.

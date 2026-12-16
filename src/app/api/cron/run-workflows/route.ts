@@ -2,7 +2,7 @@ import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { matchesSchedule } from "@/lib/workflow-schedule";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { reservedRunData, runReservedWorkflow, WorkflowInterruption, WorkflowLeaseLostError } from "@/lib/workflow-engine";
+import { reserveWorkflowRun, runReservedWorkflow, WorkflowInterruption, WorkflowLeaseLostError } from "@/lib/workflow-engine";
 import { reportError } from "@/lib/non-blocking-log";
 import { newWorkflowRunProgress, type WorkflowStep } from "@/lib/workflow-run-progress";
 import { recoverStaleWorkflowRuns, type WorkflowRunRecoverySummary } from "@/lib/workflow-run-recovery";
@@ -54,13 +54,11 @@ export async function GET(request: Request) {
           steps,
           now
         );
-        const run = await prisma.workflowRun.create({
-          data: reservedRunData(wf.id, progress, "schedule-" + wf.id + "-" + slot),
-        }).catch((error: unknown) => {
-          if (error && typeof error === "object" && "code" in error && error.code === "P2002") return null;
-          throw error;
-        });
-        if (!run) continue;
+        // A315 : même verrou de réservation que l'exécution manuelle (créneau jamais
+        // bloqué par une exécution en cours ; doublon de créneau = déjà réservé).
+        const reservation = await reserveWorkflowRun(wf.id, progress, { id: "schedule-" + wf.id + "-" + slot });
+        if (reservation.status !== "reserved") continue;
+        const run = reservation.run;
 
         const outcome = await runReservedWorkflow(
           { id: run.id, workflowId: wf.id, lease: new Date(progress.firstStartedAt) },
