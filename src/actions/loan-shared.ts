@@ -1,6 +1,7 @@
 // Types, schémas Zod et calcul d'amortissement — pas de "use server".
 
 import { z } from "zod";
+import { addUtcMonthsClamped as addMonthsClamped } from "@/lib/date-months";
 
 export interface AmortizationInput {
   amount: number;
@@ -21,19 +22,9 @@ export interface AmortizationLine {
   remainingBalance: number;
 }
 
-/**
- * Ajoute `months` mois à une date civile, bornée au dernier jour du mois cible
- * (31/01 + 1 mois = 28/02 ou 29/02, + 2 mois = 31/03). Calcul en UTC sur les
- * composantes année/mois/jour : aucun décalage de fuseau. Toujours appliquer
- * depuis la date d'origine (jamais en chaîne) pour éviter la dérive 31 → 28 → 28.
- */
-export function addMonthsClamped(origin: Date, months: number): Date {
-  const y = origin.getUTCFullYear();
-  const m = origin.getUTCMonth() + months;
-  const day = origin.getUTCDate();
-  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, m, Math.min(day, lastDay)));
-}
+// Ajout de mois borné en fin de mois, en UTC : implémentation unique dans
+// src/lib/date-months.ts (réexportée sous son ancien nom pour les appelants).
+export { addUtcMonthsClamped as addMonthsClamped } from "@/lib/date-months";
 
 /** Arrondi au centime, en entiers de centimes pour éviter les résidus flottants. */
 function toCents(value: number): number {

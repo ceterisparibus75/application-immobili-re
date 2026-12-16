@@ -55,6 +55,14 @@ export default function LocatifPage() {
           Le changement de locataire en cours de bail se traite depuis l'onglet <strong>Vie du bail</strong>. Il conserve le même bail, enregistre le nouveau titulaire et garde l'historique de l'ancien locataire.
         </InfoBox>
 
+        <InfoBox type="info">
+          <strong>Lots secondaires et immeubles :</strong> au bail complet, les lots secondaires proposés sont ceux de l'immeuble du lot principal. Si vous changez d'immeuble, les lots secondaires de l'ancien immeuble sont retirés et un message l'indique. Pour rattacher volontairement des lots de plusieurs immeubles au même bail, cochez <strong>Associer des lots de plusieurs immeubles</strong> (au bail rapide, la case apparaît dès que les lots cochés sont dans plusieurs immeubles) ; sans cette case, la création est refusée. Un lot déjà loué par un autre bail actif est refusé, même si deux créations ont lieu en même temps.
+        </InfoBox>
+
+        <InfoBox type="info">
+          <strong>Date de fin :</strong> elle est égale à la date de début plus la durée, ramenée au dernier jour du mois si ce jour n'existe pas (bail d'un mois commençant le 31 janvier : fin le 28 février ; bail de 3 ans commençant le 1er janvier 2026 : échéance au 1er janvier 2029).
+        </InfoBox>
+
         <InfoBox type="tip">
           Brouillon automatique : pendant la saisie d'un <strong>bail complet</strong>, votre saisie est conservée sur cet appareil. Si vous quittez la page avant d'avoir créé le bail, un bandeau vous propose de <strong>Reprendre le brouillon</strong> ou de l'<strong>Ignorer</strong> à votre retour. Le brouillon est propre à votre compte et à la société active, supprimé dès la création du bail, à la déconnexion, ou au bout de 30 jours.
         </InfoBox>

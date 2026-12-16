@@ -31,6 +31,15 @@ export default function DemarragePage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="donnees-demo" title="Explorer avec des données de démonstration">
+        <p>
+          Dans les étapes de démarrage, <strong>Explorer une démo</strong> (ou <strong>Charger les données démo</strong>) crée, dans une société encore vide, un immeuble de démonstration avec deux lots, une locataire, un bail d'habitation de 6 ans <strong>sans TVA</strong> (loyer 850 € hors charges, dépôt d'un mois), l'appel de loyer du mois réglé (850 €, calculé comme une vraie facture), sa quittance, un compte bancaire et le virement rapproché avec cet appel.
+        </p>
+        <p>
+          Tout est créé en une seule fois : si la création est interrompue, rien n'est enregistré et vous pouvez relancer le chargement. Si la société contient déjà un immeuble, aucune donnée de démonstration n'est ajoutée.
+        </p>
+      </HelpSection>
+
       <HelpSection id="creer-societe" title="Créer votre première société">
         <p>
           La société est l'entité centrale de {APP_NAME}. Tous vos immeubles, locataires, factures et documents sont rattachés à une société. Vous pouvez gérer plusieurs sociétés (SCI, SARL, personne physique, etc.) selon votre plan.
