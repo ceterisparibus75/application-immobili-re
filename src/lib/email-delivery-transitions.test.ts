@@ -16,7 +16,9 @@ describe("email-delivery-transitions", () => {
     expect(canTransitionDeliveryStatus("DELIVERED", "COMPLAINED")).toBe(true);
     expect(canTransitionDeliveryStatus("BOUNCED", "DELIVERED")).toBe(false);
     expect(canTransitionDeliveryStatus("FAILED", "COMPLAINED")).toBe(false);
-    expect(deliveryStatusPredecessors("SENT")).toEqual([]);
+    expect(deliveryStatusPredecessors("SENT")).toEqual(["SENDING"]);
+    expect(canTransitionDeliveryStatus("SENDING", "DELIVERED")).toBe(true);
+    expect(deliveryStatusPredecessors("SENDING")).toEqual([]);
   });
 
   it("traite email.failed et email.suppressed comme des échecs motivés", () => {

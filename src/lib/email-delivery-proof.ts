@@ -5,8 +5,10 @@ import {
   deliveryEventTransition,
   deliveryTransitionData,
   deliveryTransitionWhere,
+  EMAIL_PROOF_TAG,
   resendEventDate,
   resendMessageId,
+  resendTag,
 } from "@/lib/email-delivery-transitions";
 
 export type EmailDeliveryProofContext = {
@@ -87,7 +89,7 @@ export async function createEmailDeliveryProof(input: {
   bcc?: string[];
   attachments?: EmailAttachmentEvidence[];
   evidence?: Prisma.InputJsonValue;
-  status?: "SENT" | "DELIVERED" | "BOUNCED" | "COMPLAINED" | "DELIVERY_DELAYED" | "FAILED";
+  status?: "SENDING" | "SENT" | "DELIVERED" | "BOUNCED" | "COMPLAINED" | "DELIVERY_DELAYED" | "FAILED";
   errorMessage?: string | null;
 }) {
   const attachment = input.attachments?.[0] ?? null;
@@ -122,6 +124,32 @@ export async function createEmailDeliveryProof(input: {
 }
 
 /**
+ * Rattache l'identifiant Resend à une preuve créée avant l'envoi (A230). Le
+ * statut ne passe à SENT que s'il est encore SENDING : un événement immédiat
+ * (livré, rejeté…) déjà appliqué n'est pas écrasé.
+ */
+export async function markEmailDeliveryProofSent(proofId: string, providerMessageId: string | null): Promise<void> {
+  const { count } = await prisma.emailDeliveryProof.updateMany({
+    where: { id: proofId, status: "SENDING" },
+    data: { status: "SENT", providerMessageId, sentAt: new Date() },
+  });
+  if (count === 0 && providerMessageId) {
+    await prisma.emailDeliveryProof.updateMany({
+      where: { id: proofId, providerMessageId: null },
+      data: { providerMessageId },
+    });
+  }
+}
+
+/** Envoi refusé par Resend (ou exception) : la preuve créée avant l'envoi passe en échec avec le motif. */
+export async function markEmailDeliveryProofFailed(proofId: string, errorMessage: string): Promise<void> {
+  await prisma.emailDeliveryProof.updateMany({
+    where: { id: proofId, status: "SENDING" },
+    data: { status: "FAILED", errorMessage },
+  });
+}
+
+/**
  * Applique un événement Resend aux preuves du message (A228, A229) : transition
  * monotone et conditionnelle (`email-delivery-transitions.ts`), historique
  * systématique (une ligne par preuve et par identifiant d'événement).
@@ -135,13 +163,25 @@ export async function applyResendDeliveryEvent(input: {
   const transition = deliveryEventTransition(input.event.type, input.event.data);
   if (!providerMessageId || !transition) return { matched: 0, applied: 0 };
 
+  // A230 : la preuve est créée avant l'envoi ; un événement immédiat peut
+  // arriver avant que l'identifiant Resend lui soit rattaché — le tag la retrouve.
+  const proofIdFromTag = resendTag(input.event, EMAIL_PROOF_TAG);
   const proofs = await prisma.emailDeliveryProof.findMany({
-    where: { provider: "resend", providerMessageId },
+    where: {
+      provider: "resend",
+      OR: [{ providerMessageId }, ...(proofIdFromTag ? [{ id: proofIdFromTag }] : [])],
+    },
     select: { id: true },
   });
   if (proofs.length === 0) return { matched: 0, applied: 0 };
 
   const proofIds = proofs.map((proof) => proof.id);
+  if (proofIdFromTag) {
+    await prisma.emailDeliveryProof.updateMany({
+      where: { id: { in: proofIds }, providerMessageId: null },
+      data: { providerMessageId },
+    });
+  }
   const { count: applied } = await prisma.emailDeliveryProof.updateMany({
     where: deliveryTransitionWhere(proofIds, transition.next, date),
     data: deliveryTransitionData(input.event.type, transition, date),

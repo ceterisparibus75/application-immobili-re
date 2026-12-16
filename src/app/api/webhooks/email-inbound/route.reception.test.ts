@@ -38,6 +38,9 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 
 import { POST } from "./route";
+import { installInboundStore, type InboundRow } from "@/test/inbound-store";
+
+let inboundRows: InboundRow[] = [];
 
 const PDF = Buffer.from("%PDF-1.7\n1 0 obj\n");
 
@@ -93,6 +96,10 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
       isActive: true,
       notifyEmails: [],
     } as never);
+    prismaMock.supplierInboxConfig.findMany.mockResolvedValue([
+      { id: "inbox-1", societyId: "soc-1", inboxEmail: "factures-abc@inbox.mygestia.immo", isActive: true, notifyEmails: [] },
+    ] as never);
+    inboundRows = installInboundStore();
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(null);
     prismaMock.supplierInvoice.create.mockImplementation((async (args: { data: { reference: string } }) => ({
       id: `inv-${args.data.reference}`,
@@ -153,7 +160,7 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
     const response = await POST(request());
 
     expect(response.status).toBe(200);
-    const where = prismaMock.supplierInboxConfig.findFirst.mock.calls[0][0]?.where as { inboxEmail: { in: string[] } };
+    const where = prismaMock.supplierInboxConfig.findMany.mock.calls[0][0]?.where as { inboxEmail: { in: string[] } };
     expect(where.inboxEmail.in).toContain("factures-abc@inbox.mygestia.immo");
     expect(where.inboxEmail.in).toContain("comptable@cabinet.test");
     expect(prismaMock.supplierInvoice.create).toHaveBeenCalledTimes(1);
@@ -190,5 +197,56 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
     expect(response.status).toBe(200);
     const names = prismaMock.supplierInvoice.create.mock.calls.map((call) => call[0].data.fileName);
     expect(names).toEqual(["piece-jointe-1.pdf", "piece-jointe-2.pdf"]);
+  });
+
+  it("A225 — un échec de téléchargement est enregistré en erreur avec son motif, puis repris sans doublon", async () => {
+    verify.mockReturnValue(
+      receivedEvent({
+        attachments: [
+          { id: "att-1", filename: "facture.pdf", content_type: "application/pdf", content_disposition: "attachment", content_id: null },
+        ],
+      }),
+    );
+    attachmentsList.mockResolvedValue({
+      data: { object: "list", has_more: false, data: [{ id: "att-1", filename: "facture.pdf", content_type: "application/pdf", download_url: "https://dl.test/att-1", size: 10 }] },
+      error: null,
+    });
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) });
+
+    const response = await POST(request());
+
+    // Accusé de réception 200 seulement parce que la pièce est enregistrée et sera reprise.
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, received: 0, errors: 1 });
+    expect(prismaMock.supplierInvoice.create).not.toHaveBeenCalled();
+    expect(inboundRows).toHaveLength(1);
+    expect(inboundRows[0]).toMatchObject({ status: "ERROR", attempts: 1, emailId: "email-1", attachmentKey: "att-1" });
+    expect(String(inboundRows[0].lastError)).toContain("HTTP 503");
+
+    // Webhook rejoué par Resend : même ligne, puis import réussi.
+    const replay = await POST(request());
+    expect(replay.status).toBe(200);
+    expect(inboundRows).toHaveLength(1);
+    expect(inboundRows[0]).toMatchObject({ status: "IMPORTED", attempts: 2 });
+    expect(prismaMock.supplierInvoice.create).toHaveBeenCalledTimes(1);
+
+    // Troisième passage : plus rien à importer.
+    await POST(request());
+    expect(prismaMock.supplierInvoice.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("A225 — base indisponible à l'enregistrement : 500 pour que Resend renvoie le courriel", async () => {
+    verify.mockReturnValue(
+      receivedEvent({
+        attachments: [
+          { id: "att-1", filename: "facture.pdf", content_type: "application/pdf", content_disposition: "attachment", content_id: null },
+        ],
+      }),
+    );
+    prismaMock.supplierInboundAttachment.upsert.mockRejectedValue(new Error("connexion perdue"));
+
+    const response = await POST(request());
+
+    expect(response.status).toBe(500);
   });
 });
