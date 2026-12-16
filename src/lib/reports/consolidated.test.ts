@@ -43,6 +43,22 @@ describe("generateConsolidatedReport (A71)", () => {
     );
   });
 
+  it("A563 — nom du fichier tiré de la période de l'échéance, identique à chaque reprise", async () => {
+    const pdf = await onePagePdf();
+    generateReport.mockResolvedValue({ buffer: pdf, filename: "x.pdf", contentType: "application/pdf" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-31T08:00:00Z"));
+      const first = await generateConsolidatedReport("soc-1", ["SUIVI_MENSUEL"], 2026, { periodLabel: "2026-12" });
+      vi.setSystemTime(new Date("2027-01-01T08:00:00Z"));
+      const retry = await generateConsolidatedReport("soc-1", ["SUIVI_MENSUEL"], 2026, { periodLabel: "2026-12" });
+      expect(first.filename).toBe("rapport-consolide-2026-12.pdf");
+      expect(retry.filename).toBe(first.filename);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lève si toutes les sections échouent (aucun envoi)", async () => {
     generateReport.mockImplementation(() => Promise.reject(new Error("indisponible")));
     await expect(generateConsolidatedReport("soc-1", ["SITUATION_LOCATIVE", "ETAT_IMPAYES"], 2026)).rejects.toThrow(
@@ -185,6 +201,17 @@ describe("computeReportYear", () => {
   it("retourne toujours l'année précédente pour ANNUEL", () => {
     const result = computeReportYear("ANNUEL", new Date("2026-05-15"));
     expect(result).toBe(2025);
+  });
+
+  it("A563 — exercice tiré de l'échéance (année civile de Paris), pas de la date du passage", () => {
+    // Échéance mensuelle de décembre 2026 reprise en 2027 : toujours l'exercice 2026.
+    const due = new Date("2026-12-01T08:00:00Z");
+    expect(computeReportYear("MENSUEL", due)).toBe(2026);
+    expect(computeReportYear("TRIMESTRIEL", new Date("2026-10-01T08:00:00Z"))).toBe(2026);
+    // Échéance annuelle du 01/01/2027 : bilan de l'exercice écoulé 2026.
+    expect(computeReportYear("ANNUEL", new Date("2027-01-01T08:00:00Z"))).toBe(2026);
+    // 31/12 23 h 30 UTC = 1er janvier à Paris : même règle que la clé de période.
+    expect(computeReportYear("MENSUEL", new Date("2026-12-31T23:30:00Z"))).toBe(2027);
   });
 
   it("retourne l'année précédente pour ANNUEL en janvier", () => {
