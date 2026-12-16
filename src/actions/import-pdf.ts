@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
-import { createAuditLog } from "@/lib/audit";
 import type { ActionResult } from "@/actions/society";
 import {
   requireSocietyActionContext,
@@ -22,7 +21,7 @@ import type {
 import { z } from "zod";
 import { COMPARISON_INDEX_MODES, INDEXATION_REGIMES, getIndexationClauseIssues } from "@/validations/lease";
 import { dpeClassSchema } from "@/validations/lot";
-import { getLeaseLegalIssues } from "@/validations/lease-legal";
+import { createLeaseWithService, LeaseCreationError } from "@/lib/lease-creation";
 import { consumeAiQuota } from "@/lib/ai-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
@@ -36,9 +35,17 @@ const importIndexationClauseSchema = z.object({
   dpeClass: dpeClassSchema,
 });
 
-export async function importFromPdf(
+/**
+ * Création depuis l'écran d'import PDF ou du bail complet : immeuble, lot et
+ * locataire existants ou créés, puis le bail — par le service commun
+ * `src/lib/lease-creation.ts` (abonnement, plafond de lots sous verrou,
+ * contrôles légaux, dates, verrou et disponibilité des lots, lots de
+ * plusieurs immeubles sur choix explicite, transaction unique, audit).
+ */
+async function createFromImportInput(
   societyId: string,
-  input: ImportInput
+  input: ImportInput,
+  source: "IMPORT_PDF" | "BAIL_COMPLET",
 ): Promise<ActionResult<ImportResult>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -69,238 +76,99 @@ export async function importFromPdf(
     });
     if (clauseIssues.length > 0) return { success: false, error: clauseIssues.join(", ") };
 
-    // B10 : contrôles légaux bloquants (dépôt, durée, TVA) — comme createLease.
-    const landlord = await prisma.society.findFirst({ where: { id: societyId }, select: { legalForm: true } });
-    const legal = getLeaseLegalIssues({
-      leaseType: input.lease.leaseType,
-      baseRentHT: input.lease.baseRentHT,
-      depositAmount: input.lease.depositAmount ?? 0,
-      durationMonths: input.lease.durationMonths,
-      paymentFrequency: input.lease.paymentFrequency,
-      billingTerm: input.lease.billingTerm ?? "A_ECHOIR",
-      vatApplicable: input.lease.vatApplicable,
-      landlordLegalForm: landlord?.legalForm ?? null,
-    });
-    if (legal.errors.length > 0) return { success: false, error: legal.errors.join(" ") };
-
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Immeuble
-      let buildingId = input.building.existingId;
-      if (!buildingId) {
-        const building = await tx.building.create({
-          data: {
-            societyId,
-            name: input.building.name,
-            addressLine1: input.building.addressLine1,
-            city: input.building.city,
-            postalCode: input.building.postalCode,
-            buildingType: input.building.buildingType,
-          },
-        });
-        buildingId = building.id;
-      } else {
-        const existing = await tx.building.findFirst({ where: { id: buildingId, societyId } });
-        if (!existing) throw new Error("Immeuble introuvable dans cette société");
-      }
-
-      // 2. Lot — utiliser un existant ou en créer un nouveau
-      let lot;
-      if (input.lot.existingId) {
-        // Lot existant : vérifier qu'il appartient à cet immeuble
-        const foundLot = await tx.lot.findFirst({
-          where: { id: input.lot.existingId, buildingId },
-        });
-        if (!foundLot) throw new Error("Lot introuvable dans cet immeuble");
-        lot = foundLot;
-      } else {
-        // Nouveau lot
-        const existingLot = await tx.lot.findFirst({
-          where: { buildingId, number: input.lot.number },
-        });
-        if (existingLot) {
-          throw new Error(`Le lot "${input.lot.number}" existe déjà dans cet immeuble`);
-        }
-        lot = await tx.lot.create({
-          data: {
-            buildingId,
-            number: input.lot.number,
-            lotType: input.lot.lotType,
-            area: input.lot.area,
-            floor: input.lot.floor ?? null,
-            position: input.lot.position ?? null,
-            dpeClass: clause.data.dpeClass ?? null,
-            status: "VACANT",
-          },
-        });
-      }
-
-      const secondaryLotIds = Array.from(
-        new Set((input.secondaryLotIds ?? []).filter((lotId) => lotId !== lot.id))
-      );
-      if (secondaryLotIds.length > 0) {
-        const secondaryLots = await tx.lot.findMany({
-          where: {
-            id: { in: secondaryLotIds },
-            building: { societyId },
-          },
-          select: { id: true },
-        });
-
-        if (secondaryLots.length !== secondaryLotIds.length) {
-          throw new Error("Un ou plusieurs lots secondaires sont introuvables");
-        }
-      }
-
-      const allLotIds = [lot.id, ...secondaryLotIds];
-
-      // 3. Locataire
-      let tenantId = input.tenant.existingId;
-      if (!tenantId) {
-        const baseData = {
-          societyId,
-          entityType: input.tenant.entityType,
-          email: input.tenant.email,
-          phone: input.tenant.phone ?? null,
-          mobile: input.tenant.mobile ?? null,
-        };
-
-        const specificData =
-          input.tenant.entityType === "PERSONNE_MORALE"
-            ? {
-                companyName: input.tenant.companyName ?? "À compléter",
-                companyLegalForm: input.tenant.companyLegalForm ?? null,
-                siret: input.tenant.siret ?? null,
-                legalRepName: input.tenant.legalRepName ?? null,
-                legalRepTitle: input.tenant.legalRepTitle ?? null,
-                legalRepEmail: input.tenant.legalRepEmail ?? null,
-                legalRepPhone: input.tenant.legalRepPhone ?? null,
-              }
-            : {
-                firstName: input.tenant.firstName ?? "À compléter",
-                lastName: input.tenant.lastName ?? "À compléter",
-              };
-
-        const tenant = await tx.tenant.create({ data: { ...baseData, ...specificData } });
-        tenantId = tenant.id;
-      } else {
-        const existing = await tx.tenant.findFirst({ where: { id: tenantId, societyId } });
-        if (!existing) throw new Error("Locataire introuvable dans cette société");
-      }
-
-      // Check no active lease on this lot
-      const activeLease = await tx.leaseLot.findFirst({
-        where: { lotId: lot.id, lease: { status: "EN_COURS" } },
+    // Mandataire de gestion : contact de la société uniquement.
+    if (input.lease.managingContactId) {
+      const contact = await prisma.contact.findFirst({
+        where: { id: input.lease.managingContactId, societyId },
+        select: { id: true },
       });
-      if (activeLease) throw new Error("Ce lot a déjà un bail actif");
+      if (!contact) return { success: false, error: "Mandataire de gestion introuvable dans cette société" };
+    }
 
-      if (secondaryLotIds.length > 0) {
-        const activeSecondaryLeases = await tx.leaseLot.findMany({
-          where: {
-            lotId: { in: secondaryLotIds },
-            lease: { status: "EN_COURS" },
-          },
-          include: { lot: { select: { number: true } } },
-        });
-        if (activeSecondaryLeases.length > 0) {
-          const lotNumbers = activeSecondaryLeases.map((item) => item.lot.number).join(", ");
-          throw new Error(`Le(s) lot(s) secondaire(s) ${lotNumbers} ont déjà un bail actif`);
-        }
-      }
-
-      // Mandataire de gestion : contact de la société uniquement.
-      if (input.lease.managingContactId) {
-        const contact = await tx.contact.findFirst({
-          where: { id: input.lease.managingContactId, societyId },
-          select: { id: true },
-        });
-        if (!contact) throw new Error("Mandataire de gestion introuvable dans cette société");
-      }
-
-      // 4. Bail
-      const startDate = new Date(input.lease.startDate);
-      const endDate = new Date(startDate);
-      endDate.setMonth(endDate.getMonth() + input.lease.durationMonths);
-
-      const lease = await tx.lease.create({
-        data: {
-          societyId,
-          lotId: lot.id,
-          tenantId,
-          leaseType: input.lease.leaseType,
-          destination: input.lease.destination ?? null,
-          status: "EN_COURS",
-          startDate,
-          endDate,
-          durationMonths: input.lease.durationMonths,
-          baseRentHT: input.lease.baseRentHT,
-          currentRentHT: input.lease.baseRentHT,
-          depositAmount: input.lease.depositAmount,
-          paymentFrequency: input.lease.paymentFrequency,
-          billingTerm: input.lease.billingTerm ?? "A_ECHOIR",
-          vatApplicable: input.lease.vatApplicable,
-          vatRate: input.lease.vatRate,
-          indexType: input.lease.indexType ?? null,
-          baseIndexValue: input.lease.baseIndexValue ?? null,
-          baseIndexQuarter: input.lease.baseIndexQuarter ?? null,
-          fixedAnnualIndexationRate: input.lease.fixedAnnualIndexationRate ?? null,
-          indexationRegime: clause.data.indexationRegime,
-          tenantIsSme: clause.data.tenantIsSme,
-          comparisonIndexMode: clause.data.comparisonIndexMode,
-          indexationUpOnly: clause.data.indexationUpOnly,
-          indexationFloorPct: clause.data.indexationFloorPct,
-          indexationCapPct: clause.data.indexationCapPct,
-          billingAnchorMonth: input.lease.billingAnchorMonth ?? null,
-          billingAnchorDay: input.lease.billingAnchorDay ?? null,
-          revisionFrequency: input.lease.revisionFrequency ?? 12,
-          revisionDateBasis: input.lease.revisionDateBasis ?? "DATE_SIGNATURE",
-          revisionCustomMonth: input.lease.revisionCustomMonth ?? null,
-          revisionCustomDay: input.lease.revisionCustomDay ?? null,
-          rentFreeMonths: input.lease.rentFreeMonths,
-          entryFee: input.lease.entryFee,
-          tenantWorksClauses: input.lease.tenantWorksClauses ?? null,
-          isThirdPartyManaged: input.lease.isThirdPartyManaged ?? false,
-          managingContactId: input.lease.managingContactId ?? null,
-          managementFeeType: input.lease.managementFeeType ?? null,
-          managementFeeValue: input.lease.managementFeeValue ?? null,
-          managementFeeBasis: input.lease.managementFeeBasis ?? null,
-          managementFeeVatRate: input.lease.managementFeeVatRate ?? null,
-        },
-      });
-
-      // 5. Créer les entrées LeaseLot
-      await tx.leaseLot.createMany({
-        data: allLotIds.map((lotId, index) => ({
-          leaseId: lease.id,
-          lotId,
-          isPrimary: index === 0,
-        })),
-      });
-
-      // 6. Mise à jour statut des lots
-      await tx.lot.updateMany({
-        where: { id: { in: allLotIds } },
-        data: { status: "OCCUPE" },
-      });
-      await tx.lot.update({
-        where: { id: lot.id },
-        data: { currentRent: input.lease.baseRentHT },
-      });
-
-      return { leaseId: lease.id, buildingId: buildingId!, lotId: lot.id, tenantId: tenantId! };
-    });
-
-    await createAuditLog({
+    const result = await createLeaseWithService({
       societyId,
-      userId: context.userId,
-      action: "CREATE",
-      entity: "Import",
-      entityId: result.leaseId,
-      details: {
-        source: "pdf_import",
-        buildingId: result.buildingId,
-        lotId: result.lotId,
-        tenantId: result.tenantId,
-        leaseId: result.leaseId,
+      actorUserId: context.userId,
+      source,
+      building: input.building.existingId
+        ? { existingId: input.building.existingId }
+        : {
+            create: {
+              name: input.building.name,
+              addressLine1: input.building.addressLine1,
+              city: input.building.city,
+              postalCode: input.building.postalCode,
+              buildingType: input.building.buildingType,
+            },
+          },
+      primaryLot: input.lot.existingId
+        ? { existingId: input.lot.existingId }
+        : {
+            create: {
+              number: input.lot.number,
+              lotType: input.lot.lotType,
+              area: input.lot.area,
+              floor: input.lot.floor ?? null,
+              position: input.lot.position ?? null,
+              dpeClass: clause.data.dpeClass ?? null,
+            },
+          },
+      secondaryLotIds: input.secondaryLotIds ?? [],
+      allowMultiBuilding: input.allowMultiBuilding ?? false,
+      tenant: input.tenant.existingId
+        ? { existingId: input.tenant.existingId }
+        : {
+            create: {
+              entityType: input.tenant.entityType,
+              email: input.tenant.email,
+              phone: input.tenant.phone ?? null,
+              mobile: input.tenant.mobile ?? null,
+              companyName: input.tenant.companyName ?? null,
+              companyLegalForm: input.tenant.companyLegalForm ?? null,
+              siret: input.tenant.siret ?? null,
+              legalRepName: input.tenant.legalRepName ?? null,
+              legalRepTitle: input.tenant.legalRepTitle ?? null,
+              legalRepEmail: input.tenant.legalRepEmail ?? null,
+              legalRepPhone: input.tenant.legalRepPhone ?? null,
+              firstName: input.tenant.firstName ?? null,
+              lastName: input.tenant.lastName ?? null,
+            },
+          },
+      terms: {
+        leaseType: input.lease.leaseType,
+        destination: input.lease.destination ?? null,
+        startDate: input.lease.startDate,
+        durationMonths: input.lease.durationMonths,
+        baseRentHT: input.lease.baseRentHT,
+        depositAmount: input.lease.depositAmount ?? 0,
+        paymentFrequency: input.lease.paymentFrequency,
+        billingTerm: input.lease.billingTerm ?? "A_ECHOIR",
+        vatApplicable: input.lease.vatApplicable,
+        vatRate: input.lease.vatRate,
+        indexType: input.lease.indexType ?? null,
+        baseIndexValue: input.lease.baseIndexValue ?? null,
+        baseIndexQuarter: input.lease.baseIndexQuarter ?? null,
+        fixedAnnualIndexationRate: input.lease.fixedAnnualIndexationRate ?? null,
+        indexationRegime: clause.data.indexationRegime,
+        tenantIsSme: clause.data.tenantIsSme,
+        comparisonIndexMode: clause.data.comparisonIndexMode,
+        indexationUpOnly: clause.data.indexationUpOnly,
+        indexationFloorPct: clause.data.indexationFloorPct,
+        indexationCapPct: clause.data.indexationCapPct,
+        billingAnchorMonth: input.lease.billingAnchorMonth ?? null,
+        billingAnchorDay: input.lease.billingAnchorDay ?? null,
+        revisionFrequency: input.lease.revisionFrequency ?? 12,
+        revisionDateBasis: input.lease.revisionDateBasis ?? "DATE_SIGNATURE",
+        revisionCustomMonth: input.lease.revisionCustomMonth ?? null,
+        revisionCustomDay: input.lease.revisionCustomDay ?? null,
+        rentFreeMonths: input.lease.rentFreeMonths,
+        entryFee: input.lease.entryFee,
+        tenantWorksClauses: input.lease.tenantWorksClauses ?? null,
+        isThirdPartyManaged: input.lease.isThirdPartyManaged ?? false,
+        managingContactId: input.lease.managingContactId ?? null,
+        managementFeeType: input.lease.managementFeeType ?? null,
+        managementFeeValue: input.lease.managementFeeValue ?? null,
+        managementFeeBasis: input.lease.managementFeeBasis ?? null,
+        managementFeeVatRate: input.lease.managementFeeVatRate ?? null,
       },
     });
 
@@ -310,14 +178,40 @@ export async function importFromPdf(
     revalidatePath("/baux");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: result };
+    return {
+      success: true,
+      data: {
+        leaseId: result.leaseId,
+        buildingId: result.buildingId,
+        lotId: result.lotId,
+        tenantId: result.tenantId,
+        warnings: result.warnings,
+      },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof LeaseCreationError) return { success: false, error: error.message };
     if (error instanceof Error) return { success: false, error: error.message };
-    console.error("[importFromPdf]", error);
-    return { success: false, error: "Erreur lors de l'import" };
+    console.error(source === "IMPORT_PDF" ? "[importFromPdf]" : "[createFullLease]", error);
+    return { success: false, error: source === "IMPORT_PDF" ? "Erreur lors de l'import" : "Erreur lors de la création du bail" };
   }
+}
+
+/** Import d'un bail lu dans un PDF (écran « Migration guidée par PDF »). */
+export async function importFromPdf(
+  societyId: string,
+  input: ImportInput
+): Promise<ActionResult<ImportResult>> {
+  return createFromImportInput(societyId, input, "IMPORT_PDF");
+}
+
+/** Bail complet : immeuble, lot, locataire et bail en une opération (`/baux/nouveau/complet`). */
+export async function createFullLease(
+  societyId: string,
+  input: ImportInput
+): Promise<ActionResult<ImportResult>> {
+  return createFromImportInput(societyId, input, "BAIL_COMPLET");
 }
 
 const EXTRACTION_PROMPT = `Tu es un expert en droit immobilier commercial français. Analyse ce bail et extrais les informations structurées.
