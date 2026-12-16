@@ -1176,8 +1176,9 @@ model Lease {
   deletedBy      String?
   archivedReason String?   @db.Text
 
-  // Numérotation incrémentale
-  leaseNumber String? @unique // Ex: "BAIL-2026-0001"
+  // Numérotation incrémentale, unique PAR SOCIÉTÉ (compteur Society.nextLeaseNumber) :
+  // index « Lease_societyId_leaseNumber_key » (scripts/20261217_rattrapage_numerotation_baux.sql).
+  leaseNumber String? // Ex: "BAIL-2026-0001"
 
   // Modèle de bail utilisé
   leaseTemplateId String?
@@ -1312,6 +1313,7 @@ model Lease {
   @@index([endDate])
   @@index([leaseTemplateId])
   @@index([isThirdPartyManaged])
+  @@unique([societyId, leaseNumber])
 }
 
 /// Type de changement de titulaire sur un bail
