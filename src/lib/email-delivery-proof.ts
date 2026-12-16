@@ -5,6 +5,7 @@ import {
   deliveryEventTransition,
   deliveryTransitionData,
   deliveryTransitionWhere,
+  EMAIL_PROOF_PENDING_TAG,
   EMAIL_PROOF_TAG,
   resendEventDate,
   resendMessageId,
@@ -72,6 +73,18 @@ export function payloadWithIntegrityHash(event: ResendDeliveryEvent): Prisma.Inp
   });
 }
 
+/**
+ * Fournisseur des fiches d'attente (contre-audit A230) : un événement Resend
+ * d'un courriel dont la preuve n'existe pas encore (création avant l'envoi en
+ * échec) est conservé dans le registre existant, sur une fiche
+ * `EmailDeliveryProof` sans société, au fournisseur `resend_unmatched` (jamais
+ * retenue par les recherches de preuves, toutes filtrées sur la société ou sur
+ * le fournisseur `resend`) ; ses événements sont rejoués sur la preuve dès sa
+ * création, puis la fiche d'attente est supprimée.
+ */
+export const UNMATCHED_EVENTS_PROVIDER = "resend_unmatched";
+export const UNMATCHED_EVENTS_ENTITY_TYPE = "UnmatchedResendEvents";
+
 export async function createEmailDeliveryProof(input: {
   societyId?: string | null;
   sentById?: string | null;
@@ -93,7 +106,7 @@ export async function createEmailDeliveryProof(input: {
   errorMessage?: string | null;
 }) {
   const attachment = input.attachments?.[0] ?? null;
-  return prisma.emailDeliveryProof.create({
+  const proof = await prisma.emailDeliveryProof.create({
     data: {
       societyId: input.societyId ?? null,
       sentById: input.sentById ?? null,
@@ -121,6 +134,17 @@ export async function createEmailDeliveryProof(input: {
       evidence: input.evidence,
     },
   });
+  if (proof.providerMessageId) {
+    // Contre-audit A230 : un événement reçu avant la création (preuve créée
+    // après l'envoi) est rejoué ici ; un échec n'empêche pas la preuve d'exister,
+    // l'événement reste conservé et le webhook suivant refait le rapprochement.
+    try {
+      await reconcileUnmatchedResendEvents(proof.providerMessageId);
+    } catch (reconcileError) {
+      console.error("[email-delivery-proof] rapprochement des événements en attente impossible :", reconcileError);
+    }
+  }
+  return proof;
 }
 
 /**
@@ -149,34 +173,20 @@ export async function markEmailDeliveryProofFailed(proofId: string, errorMessage
   });
 }
 
-/**
- * Applique un événement Resend aux preuves du message (A228, A229) : transition
- * monotone et conditionnelle (`email-delivery-transitions.ts`), historique
- * systématique (une ligne par preuve et par identifiant d'événement).
- */
-export async function applyResendDeliveryEvent(input: {
-  providerEventId?: string | null;
+/** Transition et historique d'un événement Resend sur des preuves retrouvées. */
+async function applyEventToProofs(input: {
+  proofIds: string[];
+  providerMessageId: string;
+  providerEventId: string | null;
   event: ResendDeliveryEvent;
-}): Promise<{ matched: number; applied: number }> {
-  const providerMessageId = resendMessageId(input.event);
-  const date = resendEventDate(input.event);
-  const transition = deliveryEventTransition(input.event.type, input.event.data);
-  if (!providerMessageId || !transition) return { matched: 0, applied: 0 };
+  attachMessageId: boolean;
+}): Promise<number> {
+  const { proofIds, providerMessageId, event } = input;
+  const transition = deliveryEventTransition(event.type, event.data);
+  if (!transition || proofIds.length === 0) return 0;
+  const date = resendEventDate(event);
 
-  // A230 : la preuve est créée avant l'envoi ; un événement immédiat peut
-  // arriver avant que l'identifiant Resend lui soit rattaché — le tag la retrouve.
-  const proofIdFromTag = resendTag(input.event, EMAIL_PROOF_TAG);
-  const proofs = await prisma.emailDeliveryProof.findMany({
-    where: {
-      provider: "resend",
-      OR: [{ providerMessageId }, ...(proofIdFromTag ? [{ id: proofIdFromTag }] : [])],
-    },
-    select: { id: true },
-  });
-  if (proofs.length === 0) return { matched: 0, applied: 0 };
-
-  const proofIds = proofs.map((proof) => proof.id);
-  if (proofIdFromTag) {
+  if (input.attachMessageId) {
     await prisma.emailDeliveryProof.updateMany({
       where: { id: { in: proofIds }, providerMessageId: null },
       data: { providerMessageId },
@@ -184,7 +194,7 @@ export async function applyResendDeliveryEvent(input: {
   }
   const { count: applied } = await prisma.emailDeliveryProof.updateMany({
     where: deliveryTransitionWhere(proofIds, transition.next, date),
-    data: deliveryTransitionData(input.event.type, transition, date),
+    data: deliveryTransitionData(event.type, transition, date),
   });
 
   // Événement ignoré (plus ancien ou statut terminal) : son horodatage propre
@@ -200,13 +210,163 @@ export async function applyResendDeliveryEvent(input: {
     data: proofIds.map((proofId) => ({
       proofId,
       provider: "resend",
-      providerEventId: input.providerEventId ?? null,
-      eventType: input.event.type,
+      providerEventId: input.providerEventId,
+      eventType: event.type,
       occurredAt: date,
-      payload: payloadWithIntegrityHash(input.event),
+      payload: payloadWithIntegrityHash(event),
     })),
     skipDuplicates: true,
   });
+  return applied;
+}
 
+/** Événement Resend d'origine, sans le bloc d'intégrité ajouté à la conservation. */
+function storedEventPayload(payload: unknown, fallbackType: string): ResendDeliveryEvent | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const { _mygestia: _integrity, ...event } = payload as Record<string, unknown>;
+  void _integrity;
+  const type = typeof event.type === "string" ? event.type : fallbackType;
+  return { ...(event as Omit<ResendDeliveryEvent, "type">), type };
+}
+
+/**
+ * Conserve un événement sans preuve correspondante (contre-audit A230) sur la
+ * fiche d'attente du message (créée au besoin), une fois par identifiant Svix.
+ */
+async function holdUnmatchedResendEvent(input: {
+  providerMessageId: string;
+  providerEventId: string | null;
+  event: ResendDeliveryEvent;
+}): Promise<void> {
+  const existing = await prisma.emailDeliveryProof.findMany({
+    where: { provider: UNMATCHED_EVENTS_PROVIDER, providerMessageId: input.providerMessageId },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+    take: 1,
+  });
+  const to = input.event.data?.to;
+  const recipient = Array.isArray(to) ? to.find((value) => typeof value === "string") : to;
+  const subject = input.event.data?.subject;
+  const holderId =
+    existing[0]?.id ??
+    (
+      await prisma.emailDeliveryProof.create({
+        data: {
+          societyId: null,
+          entityType: UNMATCHED_EVENTS_ENTITY_TYPE,
+          recipientEmail: typeof recipient === "string" ? recipient : "",
+          subject: typeof subject === "string" ? subject : "Événements Resend en attente de leur preuve d'envoi",
+          provider: UNMATCHED_EVENTS_PROVIDER,
+          providerMessageId: input.providerMessageId,
+          status: "SENDING",
+        },
+        select: { id: true },
+      })
+    ).id;
+  await prisma.emailDeliveryEvent.createMany({
+    data: [
+      {
+        proofId: holderId,
+        provider: "resend",
+        providerEventId: input.providerEventId,
+        eventType: input.event.type,
+        occurredAt: resendEventDate(input.event),
+        payload: payloadWithIntegrityHash(input.event),
+      },
+    ],
+    skipDuplicates: true,
+  });
+}
+
+/**
+ * Rejoue sur la preuve du message les événements conservés en attente
+ * (contre-audit A230), dans l'ordre chronologique, puis supprime les fiches
+ * d'attente. Sans preuve ou sans fiche d'attente : sans effet. Rejouer deux fois
+ * est sans conséquence (transitions monotones, historique unique par identifiant).
+ * Renvoie le nombre d'événements rejoués.
+ */
+export async function reconcileUnmatchedResendEvents(providerMessageId: string): Promise<number> {
+  const holders = await prisma.emailDeliveryProof.findMany({
+    where: { provider: UNMATCHED_EVENTS_PROVIDER, providerMessageId },
+    select: { id: true },
+  });
+  if (holders.length === 0) return 0;
+  const proofs = await prisma.emailDeliveryProof.findMany({
+    where: { provider: "resend", providerMessageId },
+    select: { id: true },
+  });
+  if (proofs.length === 0) return 0;
+
+  const holderIds = holders.map((holder) => holder.id);
+  const events = await prisma.emailDeliveryEvent.findMany({
+    where: { proofId: { in: holderIds } },
+    orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }],
+    select: { providerEventId: true, eventType: true, payload: true },
+  });
+  let replayed = 0;
+  for (const stored of events) {
+    const event = storedEventPayload(stored.payload, stored.eventType);
+    if (!event) continue;
+    await applyEventToProofs({
+      proofIds: proofs.map((proof) => proof.id),
+      providerMessageId,
+      providerEventId: stored.providerEventId,
+      event,
+      attachMessageId: false,
+    });
+    replayed += 1;
+  }
+  await prisma.emailDeliveryProof.deleteMany({
+    where: { id: { in: holderIds }, provider: UNMATCHED_EVENTS_PROVIDER },
+  });
+  return replayed;
+}
+
+/**
+ * Applique un événement Resend aux preuves du message (A228, A229) : transition
+ * monotone et conditionnelle (`email-delivery-transitions.ts`), historique
+ * systématique (une ligne par preuve et par identifiant d'événement). Sans
+ * preuve correspondante, l'événement d'un courriel marqué « preuve en attente »
+ * est conservé puis rapproché à la création de la preuve (contre-audit A230).
+ */
+export async function applyResendDeliveryEvent(input: {
+  providerEventId?: string | null;
+  event: ResendDeliveryEvent;
+}): Promise<{ matched: number; applied: number; held?: boolean }> {
+  const providerMessageId = resendMessageId(input.event);
+  const transition = deliveryEventTransition(input.event.type, input.event.data);
+  if (!providerMessageId || !transition) return { matched: 0, applied: 0 };
+
+  // A230 : la preuve est créée avant l'envoi ; un événement immédiat peut
+  // arriver avant que l'identifiant Resend lui soit rattaché — le tag la retrouve.
+  const proofIdFromTag = resendTag(input.event, EMAIL_PROOF_TAG);
+  const proofs = await prisma.emailDeliveryProof.findMany({
+    where: {
+      provider: "resend",
+      OR: [{ providerMessageId }, ...(proofIdFromTag ? [{ id: proofIdFromTag }] : [])],
+    },
+    select: { id: true },
+  });
+  if (proofs.length === 0) {
+    if (!resendTag(input.event, EMAIL_PROOF_PENDING_TAG)) return { matched: 0, applied: 0 };
+    await holdUnmatchedResendEvent({
+      providerMessageId,
+      providerEventId: input.providerEventId ?? null,
+      event: input.event,
+    });
+    // La preuve a pu être créée entre la recherche et la conservation : le
+    // rapprochement est refait ici (l'un des deux côtés voit toujours l'autre).
+    const replayed = await reconcileUnmatchedResendEvents(providerMessageId);
+    return { matched: 0, applied: 0, held: replayed === 0 };
+  }
+
+  const proofIds = proofs.map((proof) => proof.id);
+  const applied = await applyEventToProofs({
+    proofIds,
+    providerMessageId,
+    providerEventId: input.providerEventId ?? null,
+    event: input.event,
+    attachMessageId: Boolean(proofIdFromTag),
+  });
   return { matched: proofIds.length, applied };
 }

@@ -165,6 +165,12 @@ export function resendEventDate(event: { created_at?: string }): Date {
  */
 export const EMAIL_PROOF_TAG = "mygestia_proof";
 export const CHARGE_DELIVERY_TAG = "mygestia_charge_delivery";
+/**
+ * Tag posé quand la preuve n'a pas pu être créée avant l'envoi (contre-audit
+ * A230) : un événement de ce courriel reçu avant la création tardive de la
+ * preuve est conservé, puis rattaché à la preuve dès sa création.
+ */
+export const EMAIL_PROOF_PENDING_TAG = "mygestia_proof_pending";
 
 /** Valeur d'un tag dans un événement Resend (`tags` en objet, ou en liste `{ name, value }`). */
 export function resendTag(event: { data?: Record<string, unknown> }, name: string): string | null {
