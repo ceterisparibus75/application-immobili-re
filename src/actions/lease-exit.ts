@@ -30,9 +30,11 @@ import {
   type NoticeGivenBy,
 } from "@/lib/lease-exit";
 import { toUtcDay } from "@/lib/lease-exit-prorata";
-import { computeExitInvoice } from "@/lib/lease-exit-invoice";
+import { computeExitInvoice, type ExitInvoicePart } from "@/lib/lease-exit-invoice";
 import { applyLeaseTermination, isScheduledExit } from "@/lib/lease-exit-finalize";
-import { findBlockingRentCall, RENT_CALL_GUARD_SELECT } from "@/lib/rent-call-guard";
+import { RENT_CALL_GUARD_SELECT } from "@/lib/rent-call-guard";
+import { findBlockingRentCallForPart } from "@/actions/invoice-shared";
+import { tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { toParisDayKey } from "@/lib/paris-date";
 import { getLeaseTermStatus } from "@/lib/lease-term";
 import { monthlyRentFromPeriodRent } from "@/validations/lease-legal";
@@ -148,6 +150,22 @@ export async function recordLeaseNotice(
 
 // ─── Sortie effective ───────────────────────────────────────────────────────
 
+/**
+ * Brouillon de la période de sortie validé (ou supprimé) par une autre session
+ * entre la préparation et l'écriture (A276) : la sortie est abandonnée, la
+ * transaction annulée, rien n'est écrit.
+ */
+class ExitDraftConflictError extends Error {
+  constructor() {
+    super(
+      "Un brouillon d'appel de loyer de la période de sortie vient d'être validé ou modifié par ailleurs : " +
+        "la sortie n'a pas été enregistrée et rien n'a été modifié. Rechargez la page puis recommencez " +
+        "(une facture validée se corrige par un avoir).",
+    );
+    this.name = "ExitDraftConflictError";
+  }
+}
+
 const exitLeaseSelect = {
   id: true, tenantId: true, leaseType: true, status: true, startDate: true, entryDate: true,
   endDate: true, exitDate: true,
@@ -163,6 +181,8 @@ const exitLeaseSelect = {
   rentSteps: { select: { startDate: true, endDate: true, rentHT: true } },
   rentRevisions: validatedRevisionsSelect,
   amendments: rentAmendmentsSelect,
+  // Titulaires successifs : la dernière échéance est découpée par titulaire (A275).
+  tenantHistories: tenantHistoriesSelect,
 } as const;
 
 function eurHT(value: number): string {
@@ -237,6 +257,8 @@ export async function recordLeaseExit(
   input: RecordLeaseExitInput,
 ): Promise<ActionResult<{
   finalInvoiceId: string | null;
+  /** Une facture par titulaire de la dernière période (A275). */
+  finalInvoiceIds: string[];
   depositRefundDueDate: string;
   scheduled: boolean;
   warnings: string[];
@@ -266,16 +288,21 @@ export async function recordLeaseExit(
     const depositRefundDueDate = computeDepositRefundDueDate(exitDate, data.inventoryConforms);
     const today = toUtcDay(new Date(`${toParisDayKey(new Date())}T00:00:00.000Z`));
 
-    // Dernière échéance : moteur habituel, bail borné à la date de sortie.
+    // Dernière échéance : moteur habituel, bail borné à la date de sortie,
+    // découpée par titulaire comme la facturation ordinaire (A275).
     const exit = await computeExitInvoice(lease, exitDate);
-    const exitInvoiceData = {
-      totalHT: exit.totalHT,
-      totalVAT: exit.totalVAT,
-      totalTTC: exit.totalTTC,
-      note: `Dernière échéance au prorata jusqu'au ${fmt(exitDate)}, date de sortie du locataire.`,
-    };
+    const exitInvoiceData = (part: ExitInvoicePart) => ({
+      totalHT: part.totalHT,
+      totalVAT: part.totalVAT,
+      totalTTC: part.totalTTC,
+      note: part.split
+        ? `Dernière échéance au prorata jusqu'au ${fmt(exitDate)}, date de sortie du locataire — part du titulaire du ${fmt(part.periodStart)} au ${fmt(part.periodEnd)} (changement de titulaire dans la période).`
+        : `Dernière échéance au prorata jusqu'au ${fmt(exitDate)}, date de sortie du locataire.`,
+    });
 
-    // Appels de loyer de la période de sortie et des périodes suivantes.
+    // Appels de loyer de la période de sortie et des périodes suivantes
+    // (lecture préparatoire : chaque écriture est reconditionnée au statut
+    // BROUILLON dans la transaction, A276).
     const rentCalls = (await prisma.invoice.findMany({
       where: {
         societyId,
@@ -284,34 +311,53 @@ export async function recordLeaseExit(
         status: { not: "ANNULEE" },
         periodEnd: { gte: exit.cyclePeriodStart },
       },
-      select: { ...RENT_CALL_GUARD_SELECT, totalHT: true },
+      select: { ...RENT_CALL_GUARD_SELECT, totalHT: true, tenantId: true },
     })) ?? [];
+    type RentCallRow = (typeof rentCalls)[number];
     const inExitPeriod = (inv: { periodStart: Date | string | null }) =>
       inv.periodStart != null && new Date(inv.periodStart).getTime() <= exit.periodEnd.getTime();
+    const overlapsPart = (inv: RentCallRow, part: ExitInvoicePart) =>
+      inv.periodStart != null && inv.periodEnd != null &&
+      new Date(inv.periodStart).getTime() <= part.periodEnd.getTime() &&
+      new Date(inv.periodEnd).getTime() >= part.periodStart.getTime();
+    const cycle = { periodStart: exit.cyclePeriodStart, periodEnd: exit.periodEnd };
     // A78 : un brouillon n'est pas une facture émise.
-    const emitted = findBlockingRentCall(
-      rentCalls.filter((inv) => inv.status !== "BROUILLON"),
-      { periodStart: exit.cyclePeriodStart, periodEnd: exit.periodEnd },
-      "contained",
-    );
+    const emittedCalls = rentCalls.filter((inv) => inv.status !== "BROUILLON");
     const drafts = rentCalls.filter((inv) => inv.status === "BROUILLON");
-    const draftToUpdate = emitted ? null : (drafts.find(inExitPeriod) ?? null);
-    const draftsToDelete = drafts.filter((inv) => {
-      if (draftToUpdate && inv.id === draftToUpdate.id) return false;
-      // Brouillon d'une période entièrement postérieure à la sortie, ou
-      // doublon de la période de sortie déjà facturée.
-      return !inExitPeriod(inv) || Boolean(emitted);
+
+    // Une part par titulaire : déjà facturée (avoir à émettre), brouillon
+    // existant à mettre à jour (de préférence celui du même titulaire), ou
+    // facture à créer. Un brouillon ne sert qu'à une part : une relance ne
+    // crée aucun doublon.
+    const claimed = new Set<string>();
+    const plans = exit.parts.map((part) => {
+      const emitted = findBlockingRentCallForPart(emittedCalls, cycle, part);
+      if (emitted) return { part, emitted, draft: null as RentCallRow | null };
+      const candidates = drafts.filter((inv) => !claimed.has(inv.id) && inExitPeriod(inv) && overlapsPart(inv, part));
+      const draft = candidates.find((inv) => inv.tenantId === part.tenantId) ?? candidates[0] ?? null;
+      if (draft) claimed.add(draft.id);
+      return { part, emitted: null as RentCallRow | null, draft };
     });
+    // Brouillons non repris : période postérieure à la sortie, ou doublon
+    // d'une période de sortie déjà facturée ou déjà reprise par une part.
+    const draftsToDelete = drafts.filter((inv) => !claimed.has(inv.id));
     const laterEmitted = rentCalls.filter(
       (inv) => inv.status !== "BROUILLON" && inv.periodStart && new Date(inv.periodStart).getTime() > exit.periodEnd.getTime(),
     );
 
-    if (emitted) {
-      const notOccupiedHT = Math.max(0, Math.round((emitted.totalHT - exit.totalHT) * 100) / 100);
+    const emittedById = new Map<string, { invoice: RentCallRow; occupiedHT: number }>();
+    for (const plan of plans) {
+      if (!plan.emitted) continue;
+      const entry = emittedById.get(plan.emitted.id) ?? { invoice: plan.emitted, occupiedHT: 0 };
+      entry.occupiedHT += plan.part.totalHT;
+      emittedById.set(plan.emitted.id, entry);
+    }
+    for (const { invoice: emitted, occupiedHT } of emittedById.values()) {
+      const notOccupiedHT = Math.max(0, Math.round((emitted.totalHT - occupiedHT) * 100) / 100);
       warnings.push(
         `La période du ${fmt(exit.cyclePeriodStart)} au ${fmt(exit.periodEnd)} est déjà facturée${
           emitted.invoiceNumber ? ` (facture ${emitted.invoiceNumber})` : ""
-        } : aucune facture de sortie créée. Émettez un avoir d'environ ${eurHT(notOccupiedHT)} pour les jours postérieurs à la sortie.`,
+        } : aucune facture de sortie créée${exit.parts.length > 1 ? " pour ce titulaire" : ""}. Émettez un avoir d'environ ${eurHT(notOccupiedHT)} pour les jours postérieurs à la sortie.`,
       );
     }
     for (const inv of laterEmitted) {
@@ -323,27 +369,26 @@ export async function recordLeaseExit(
     // Création : sortie immédiate, ou sortie programmée dont la période a déjà
     // commencé (sinon la tâche quotidienne des brouillons la facturera au
     // prorata le moment venu).
-    const shouldCreate =
-      data.createFinalInvoice &&
-      !emitted &&
-      !draftToUpdate &&
-      exit.lines.length > 0 &&
-      (!scheduled || exit.cyclePeriodStart.getTime() <= today.getTime());
-    const finalInvoice: Parameters<typeof prisma.invoice.create>[0]["data"] | null = shouldCreate
-      ? {
-          societyId,
-          tenantId: lease.tenantId,
-          leaseId: lease.id,
-          invoiceType: "APPEL_LOYER",
-          status: "BROUILLON",
-          issueDate: today,
-          dueDate: exitDate.getTime() > today.getTime() ? exitDate : today,
-          periodStart: exit.periodStart,
-          periodEnd: exit.periodEnd,
-          ...exitInvoiceData,
-          lines: { create: exit.lines },
-        }
-      : null;
+    const mayCreate =
+      data.createFinalInvoice && (!scheduled || exit.cyclePeriodStart.getTime() <= today.getTime());
+    const finalInvoices: Array<Parameters<typeof prisma.invoice.create>[0]["data"]> = mayCreate
+      ? plans
+          .filter((plan) => !plan.emitted && !plan.draft && plan.part.lines.length > 0)
+          .map(({ part }) => ({
+            societyId,
+            tenantId: part.tenantId,
+            leaseId: lease.id,
+            invoiceType: "APPEL_LOYER" as const,
+            status: "BROUILLON" as const,
+            issueDate: today,
+            dueDate: exitDate.getTime() > today.getTime() ? exitDate : today,
+            periodStart: part.periodStart,
+            periodEnd: part.periodEnd,
+            ...exitInvoiceData(part),
+            lines: { create: part.lines },
+          }))
+      : [];
+    const draftsToUpdate = plans.filter((plan) => plan.draft);
 
     const lotIds = lease.leaseLots.map((ll) => ll.lotId);
     const created = await prisma.$transaction(async (tx) => {
@@ -377,28 +422,38 @@ export async function recordLeaseExit(
           status: "EN_COURS",
         },
       });
+      // A276 : chaque brouillon lu avant la transaction n'est supprimé ou
+      // réécrit que s'il est ENCORE un brouillon (écriture conditionnée au
+      // statut, qui verrouille la ligne jusqu'au commit). Un brouillon validé
+      // entre-temps interrompt toute la sortie : rien n'est écrit.
       if (draftsToDelete.length > 0) {
-        await tx.invoice.deleteMany({
+        const { count } = await tx.invoice.deleteMany({
           where: { id: { in: draftsToDelete.map((inv) => inv.id) }, societyId, status: "BROUILLON" },
         });
+        if (count !== draftsToDelete.length) throw new ExitDraftConflictError();
       }
-      if (draftToUpdate) {
-        await tx.invoice.update({
-          where: { id: draftToUpdate.id },
+      const ids: string[] = [];
+      for (const { part, draft } of draftsToUpdate) {
+        if (!draft) continue;
+        const { count } = await tx.invoice.updateMany({
+          where: { id: draft.id, societyId, status: "BROUILLON" },
           data: {
-            periodStart: exit.periodStart,
-            periodEnd: exit.periodEnd,
-            ...exitInvoiceData,
-            lines: { deleteMany: {}, create: exit.lines },
+            tenantId: part.tenantId,
+            periodStart: part.periodStart,
+            periodEnd: part.periodEnd,
+            ...exitInvoiceData(part),
           },
         });
-        return draftToUpdate.id;
+        if (count !== 1) throw new ExitDraftConflictError();
+        await tx.invoiceLine.deleteMany({ where: { invoiceId: draft.id } });
+        await tx.invoiceLine.createMany({ data: part.lines.map((line) => ({ ...line, invoiceId: draft.id })) });
+        ids.push(draft.id);
       }
-      if (finalInvoice) {
+      for (const finalInvoice of finalInvoices) {
         const invoice = await tx.invoice.create({ data: finalInvoice, select: { id: true } });
-        return invoice.id;
+        ids.push(invoice.id);
       }
-      return null;
+      return ids;
     });
 
     await createAuditLog({
@@ -412,24 +467,35 @@ export async function recordLeaseExit(
         exitDate: exitDate.toISOString(),
         inventoryConforms: data.inventoryConforms,
         depositRefundDueDate: depositRefundDueDate.toISOString(),
-        finalInvoiceId: created,
-        draftUpdated: draftToUpdate?.id ?? null,
+        finalInvoiceIds: created,
+        draftsUpdated: draftsToUpdate.map((plan) => plan.draft?.id),
         draftsDeleted: draftsToDelete.map((inv) => inv.id),
+        holders: exit.parts.map((part) => ({ tenantId: part.tenantId, totalHT: part.totalHT })),
       },
     });
 
     revalidateLease(societyId, lease.id, lease.tenantId);
+    for (const part of exit.parts) {
+      if (part.tenantId !== lease.tenantId) revalidatePath(`/locataires/${part.tenantId}`);
+    }
     revalidatePath("/facturation");
     revalidatePath("/patrimoine/immeubles");
     revalidateSocietyAnalytics(societyId);
     return {
       success: true,
-      data: { finalInvoiceId: created, depositRefundDueDate: depositRefundDueDate.toISOString(), scheduled, warnings },
+      data: {
+        finalInvoiceId: created[0] ?? null,
+        finalInvoiceIds: created,
+        depositRefundDueDate: depositRefundDueDate.toISOString(),
+        scheduled,
+        warnings,
+      },
     };
   } catch (error) {
     if (error instanceof Error && error.message === "LEASE_ALREADY_TERMINATED") {
       return { success: false, error: "Ce bail est déjà résilié" };
     }
+    if (error instanceof ExitDraftConflictError) return { success: false, error: error.message };
     return handleError(error, "recordLeaseExit", "Erreur lors de l'enregistrement de la sortie");
   }
 }
@@ -607,10 +673,13 @@ async function reconcileDepositState(
   }
 }
 
+/** Restitution supérieure au reste à restituer (A281) : montants en euros. */
+export type DepassementRestitution = { resteARestituer: number; montant: number; depassement: number };
+
 export async function recordDepositRefund(
   societyId: string,
   input: RecordDepositRefundInput,
-): Promise<ActionResult<{ id: string; latePenalty: number }>> {
+): Promise<ActionResult<{ id: string; latePenalty: number }> & { depassementRestitution?: DepassementRestitution }> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const parsed = recordDepositRefundSchema.safeParse(input);
@@ -621,7 +690,22 @@ export async function recordDepositRefund(
     if (!summary.exitDate) return { success: false, error: "Enregistrez d'abord la sortie du locataire" };
 
     const refundedAt = toUtcDay(new Date(parsed.data.refundedAt));
-    const isTotal = parsed.data.amount >= summary.statement.remainingToRefund - 0.005;
+    // A281 : restituer plus que le reste à restituer rend le locataire débiteur
+    // de l'écart. Refus tant que le dépassement n'est pas confirmé explicitement.
+    const resteARestituer = summary.statement.remainingToRefund;
+    const depassement = Math.round((parsed.data.amount - resteARestituer) * 100) / 100;
+    if (depassement > 0.005 && !parsed.data.confirmerDepassement) {
+      const eur = (v: number) => `${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+      return {
+        success: false,
+        error:
+          `Le montant restitué (${eur(parsed.data.amount)}) dépasse le reste à restituer (${eur(resteARestituer)}) ` +
+          `de ${eur(depassement)} : le locataire deviendrait débiteur de cette somme. ` +
+          "Corrigez le montant ou confirmez explicitement ce dépassement.",
+        depassementRestitution: { resteARestituer, montant: parsed.data.amount, depassement },
+      };
+    }
+    const isTotal = parsed.data.amount >= resteARestituer - 0.005;
     const movement = await prisma.$transaction(async (tx) => {
       const created = await tx.depositMovement.create({
         data: {
@@ -657,6 +741,7 @@ export async function recordDepositRefund(
         amount: parsed.data.amount,
         refundedAt: refundedAt.toISOString(),
         latePenalty: summary.latePenalty.amount,
+        ...(depassement > 0.005 ? { depassementConfirme: depassement } : {}),
       },
     });
     revalidateLease(societyId, summary.leaseId, summary.tenantId);

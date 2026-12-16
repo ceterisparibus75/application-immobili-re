@@ -11,6 +11,7 @@ import {
   recordDepositRefund,
   recordLeaseExit,
   recordLeaseNotice,
+  type DepassementRestitution,
   type LeaseExitPreview,
   type LeaseExitSummary,
 } from "@/actions/lease-exit";
@@ -169,9 +170,15 @@ export function LeaseExitPanel({
   // ── Dépôt ────────────────────────────────────────────────────────────────
   const [retentionReason, setRetentionReason] = useState("");
   const [retentionAmount, setRetentionAmount] = useState("");
-  const [refundAmount, setRefundAmount] = useState(
-    summary.statement.remainingToRefund ? summary.statement.remainingToRefund.toFixed(2).replace(".", ",") : "",
-  );
+  // Montant proposé = reste à restituer ACTUEL (A281) : recalculé après chaque
+  // retenue ou restitution ; seule une saisie de l'utilisateur le remplace.
+  const proposedRefund = summary.statement.remainingToRefund
+    ? summary.statement.remainingToRefund.toFixed(2).replace(".", ",")
+    : "";
+  const [refundAmountInput, setRefundAmountInput] = useState<string | null>(null);
+  const refundAmount = refundAmountInput ?? proposedRefund;
+  // Dépassement du reste à restituer signalé par le serveur : confirmation explicite demandée.
+  const [depassement, setDepassement] = useState<DepassementRestitution | null>(null);
   // Montants saisis en texte (virgule acceptée) : erreur affichée sous le champ fautif.
   const [amountError, setAmountError] = useState<NumberFieldError | null>(null);
 
@@ -196,6 +203,25 @@ export function LeaseExitPanel({
       }
       toast.success(ok);
       after?.(result.data);
+      router.refresh();
+    });
+  }
+
+  /** Restitution : un dépassement du reste à restituer exige une confirmation explicite (A281). */
+  function submitRefund(amount: number, confirmerDepassement: boolean) {
+    startTransition(async () => {
+      const result = await recordDepositRefund(societyId, { leaseId, amount, refundedAt: refundDate, confirmerDepassement });
+      if (!result.success) {
+        if (result.depassementRestitution) {
+          setDepassement(result.depassementRestitution);
+          return;
+        }
+        toast.error(result.error ?? "Erreur");
+        return;
+      }
+      toast.success("Restitution enregistrée");
+      setRefundAmountInput(null);
+      setDepassement(null);
       router.refresh();
     });
   }
@@ -514,7 +540,12 @@ export function LeaseExitPanel({
                             className="h-6 w-6"
                             aria-label="Supprimer le mouvement"
                             disabled={isPending}
-                            onClick={() => run(() => deleteDepositMovement(societyId, m.id), "Mouvement supprimé")}
+                            onClick={() =>
+                              run(() => deleteDepositMovement(societyId, m.id), "Mouvement supprimé", () => {
+                                setRefundAmountInput(null);
+                                setDepassement(null);
+                              })
+                            }
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -576,6 +607,8 @@ export function LeaseExitPanel({
                       () => {
                         setRetentionReason("");
                         setRetentionAmount("");
+                        setRefundAmountInput(null);
+                        setDepassement(null);
                       },
                     );
                   }}
@@ -645,7 +678,10 @@ export function LeaseExitPanel({
                     autoComplete="off"
                     placeholder="0,00"
                     value={refundAmount}
-                    onChange={(e) => setRefundAmount(e.target.value)}
+                    onChange={(e) => {
+                      setRefundAmountInput(e.target.value);
+                      setDepassement(null);
+                    }}
                     aria-invalid={amountError?.id === "refund-amount" || undefined}
                     aria-describedby={amountError?.id === "refund-amount" ? "refund-amount-error" : undefined}
                   />
@@ -667,14 +703,43 @@ export function LeaseExitPanel({
                   onClick={() => {
                     const amount = checkedAmount("refund-amount", "Montant restitué", refundAmount);
                     if (amount === null) return;
-                    run(
-                      () => recordDepositRefund(societyId, { leaseId, amount, refundedAt: refundDate }),
-                      "Restitution enregistrée",
-                    );
+                    submitRefund(amount, false);
                   }}
                 >
                   Restituer
                 </Button>
+              </div>
+            )}
+            {depassement && (
+              <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm space-y-2">
+                <p className="flex gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-destructive" />
+                  <span>
+                    Le montant saisi ({eur(depassement.montant)}) dépasse le reste à restituer ({eur(depassement.resteARestituer)})
+                    de <strong>{eur(depassement.depassement)}</strong> : le locataire deviendrait débiteur de cette somme.
+                  </span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={() => {
+                      setRefundAmountInput(null);
+                      setDepassement(null);
+                    }}
+                  >
+                    Revenir au reste à restituer
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={isPending}
+                    onClick={() => submitRefund(depassement.montant, true)}
+                  >
+                    Confirmer la restitution de {eur(depassement.montant)}
+                  </Button>
+                </div>
               </div>
             )}
           </>

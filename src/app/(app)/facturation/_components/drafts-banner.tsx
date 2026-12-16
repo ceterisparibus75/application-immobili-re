@@ -142,7 +142,7 @@ export function DraftsBanner({ drafts, societyId }: { drafts: DraftInvoice[]; so
         const ecartes = result.data?.ecartes ?? [];
         if (ecartes.length > 0) {
           toast.warning(
-            `${ecartes.length} avoir${ecartes.length > 1 ? "s" : ""} non validé${ecartes.length > 1 ? "s" : ""}`,
+            `${ecartes.length} brouillon${ecartes.length > 1 ? "s" : ""} non validé${ecartes.length > 1 ? "s" : ""}`,
             { description: ecartes.map((e) => e.motif).join(" "), duration: 15000 },
           );
         }

@@ -32,13 +32,16 @@ import {
 import {
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
+  InvoiceJournalEntryError,
 } from "@/lib/accounting-automation";
+import { JournalBalanceError } from "@/lib/journal-balance";
 import {
   ClosedFiscalYearError,
   NoOpenFiscalYearError,
 } from "@/lib/accounting-period";
 import { runAfterResponse } from "@/lib/after-response";
-import { getNextInvoiceNumber, getNextCreditNoteNumber } from "./invoice-shared";
+import { computeLines, getNextInvoiceNumber, getNextCreditNoteNumber } from "./invoice-shared";
+import { invoiceTotalsFromLines } from "@/lib/invoice-rounding";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
@@ -464,6 +467,48 @@ async function controlerDoublonAppelAvantValidation(
 
 export type AvoirSurplusWarning = CreditNoteSurplus & { message: string };
 
+/** Brouillon validé entre-temps par une autre session : la transition est abandonnée. */
+class DraftAlreadyValidatedError extends Error {
+  constructor() {
+    super("Facture introuvable ou déjà validée");
+    this.name = "DraftAlreadyValidatedError";
+  }
+}
+
+/**
+ * Transition BROUILLON → VALIDEE d'un brouillon, dans la transaction et
+ * conditionnée au statut (le perdant d'une validation simultanée n'écrit rien),
+ * puis écriture de vente **obligatoire** (audit A274, 18/12/2026) : si elle ne
+ * peut pas être constituée, `InvoiceJournalEntryError` annule la transaction —
+ * la facture reste en brouillon, sans numéro consommé.
+ */
+async function transitionBrouillonVersValidee(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  invoiceId: string,
+  validatedAt: Date,
+  invoiceType: string,
+): Promise<string> {
+  const number = invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
+  const { count } = await tx.invoice.updateMany({
+    where: { id: invoiceId, societyId, status: "BROUILLON" },
+    data: { status: "VALIDEE", validatedAt, invoiceNumber: number },
+  });
+  if (count !== 1) throw new DraftAlreadyValidatedError();
+  await createCustomerInvoiceJournalEntry(tx, societyId, invoiceId);
+  return number;
+}
+
+/** Message d'une validation refusée pour une raison comptable, sinon null. */
+function motifRefusComptable(error: unknown): string | null {
+  if (error instanceof InvoiceJournalEntryError) return error.message;
+  if (error instanceof JournalBalanceError) {
+    return `Validation annulée : l'écriture de vente n'a pas pu être créée (${error.message})`;
+  }
+  if (error instanceof DraftAlreadyValidatedError) return error.message;
+  return null;
+}
+
 export async function validateInvoice(
   societyId: string,
   invoiceId: string,
@@ -492,15 +537,9 @@ export async function validateInvoice(
     }
 
     const { invoiceNumber, lettrage } = await prisma.$transaction(async (tx) => {
-      const number = invoice.invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
-      const updated = await tx.invoice.update({
-        where: { id: invoiceId },
-        data: { status: "VALIDEE", validatedAt: new Date(), invoiceNumber: number },
-        select: { invoiceNumber: true },
-      });
-      await createCustomerInvoiceJournalEntry(tx, societyId, invoiceId);
+      const number = await transitionBrouillonVersValidee(tx, societyId, invoiceId, new Date(), invoice.invoiceType);
       const lettrage = await lettrerAvoirSurOrigine(tx, societyId, invoice);
-      return { ...updated, lettrage };
+      return { invoiceNumber: number, lettrage };
     });
     if (lettrage) revalidatePath(`/facturation/${lettrage.origineId}`);
 
@@ -522,6 +561,8 @@ export async function validateInvoice(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    const motif = motifRefusComptable(error);
+    if (motif) return { success: false, error: motif };
     console.error("[validateInvoice]", error);
     return { success: false, error: "Erreur lors de la validation" };
   }
@@ -637,16 +678,23 @@ export async function validateBatchInvoices(
     // Validation séquentielle — chaque facture reçoit un numéro unique dans l'ordre
     const validatedAt = new Date();
     let lettres = 0;
+    let validated = 0;
     for (const draft of aValider) {
-      await prisma.$transaction(async (tx) => {
-        const number = draft.invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
-        await tx.invoice.update({
-          where: { id: draft.id },
-          data: { status: "VALIDEE", validatedAt, invoiceNumber: number },
+      try {
+        const lettre = await prisma.$transaction(async (tx) => {
+          await transitionBrouillonVersValidee(tx, societyId, draft.id, validatedAt, draft.invoiceType);
+          return Boolean(await lettrerAvoirSurOrigine(tx, societyId, draft));
         });
-        await createCustomerInvoiceJournalEntry(tx, societyId, draft.id);
-        if (await lettrerAvoirSurOrigine(tx, societyId, draft)) lettres++;
-      });
+        validated++;
+        if (lettre) lettres++;
+      } catch (error) {
+        // Écriture de vente impossible ou brouillon validé entre-temps : ce
+        // brouillon est écarté avec son motif (transaction annulée, il reste
+        // en brouillon), le reste du lot continue (audit A274).
+        const motif = motifRefusComptable(error);
+        if (!motif) throw error;
+        ecartes.push({ id: draft.id, motif });
+      }
     }
 
     await createAuditLog({
@@ -655,12 +703,12 @@ export async function validateBatchInvoices(
       action: "UPDATE",
       entity: "Invoice",
       entityId: invoiceIds.join(","),
-      details: { transition: "BROUILLON → VALIDEE", count: aValider.length, avoirsLettres: lettres, avoirsEcartes: ecartes.length },
+      details: { transition: "BROUILLON → VALIDEE", count: validated, avoirsLettres: lettres, avoirsEcartes: ecartes.length },
     });
 
     revalidatePath("/facturation");
     revalidateSocietyAnalytics(societyId);
-    return { success: true, data: { validated: aValider.length, ecartes } };
+    return { success: true, data: { validated, ecartes } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -1046,18 +1094,11 @@ export async function updateDraftInvoice(
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
 
-    const totals = parsed.data.lines.reduce(
-      (acc, line) => {
-        const ht = line.quantity * line.unitPrice;
-        const vat = ht * (line.vatRate / 100);
-        return { ht: acc.ht + ht, vat: acc.vat + vat, ttc: acc.ttc + ht + vat };
-      },
-      { ht: 0, vat: 0, ttc: 0 }
-    );
-
-    const round2 = (n: number) => Math.round(n * 100) / 100;
+    // Arrondi au centime par ligne, totaux = somme des lignes (règle unique A287).
+    const lines = computeLines(parsed.data.lines);
+    const totals = invoiceTotalsFromLines(lines);
     if (invoice.invoiceType === "AVOIR") {
-      const signError = creditNoteSignError(round2(totals.ttc));
+      const signError = creditNoteSignError(totals.totalTTC);
       if (signError) return { success: false, error: signError };
     }
 
@@ -1070,20 +1111,8 @@ export async function updateDraftInvoice(
           dueDate: new Date(parsed.data.dueDate),
           periodStart: parsed.data.periodStart ? new Date(parsed.data.periodStart) : null,
           periodEnd: parsed.data.periodEnd ? new Date(parsed.data.periodEnd) : null,
-          totalHT: round2(totals.ht),
-          totalVAT: round2(totals.vat),
-          totalTTC: round2(totals.ttc),
-          lines: {
-            create: parsed.data.lines.map((line) => ({
-              label: line.label,
-              quantity: line.quantity,
-              unitPrice: line.unitPrice,
-              vatRate: line.vatRate,
-              totalHT: round2(line.quantity * line.unitPrice),
-              totalVAT: round2(line.quantity * line.unitPrice * (line.vatRate / 100)),
-              totalTTC: round2(line.quantity * line.unitPrice * (1 + line.vatRate / 100)),
-            })),
-          },
+          ...totals,
+          lines: { create: lines },
         },
       });
     });

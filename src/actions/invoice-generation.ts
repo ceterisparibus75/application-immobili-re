@@ -2,6 +2,7 @@
 
 import { computeCreditNoteSurplus, creditNoteSignError, creditNoteSurplusMessage, hasCreditNoteSurplus } from "@/lib/credit-note-guards";
 import { prisma } from "@/lib/prisma";
+import { invoiceTotalsFromLines, roundCents, roundInvoiceLines } from "@/lib/invoice-rounding";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
@@ -101,9 +102,7 @@ export async function createInvoice(
     }
 
     const computedLines = computeLines(parsed.data.lines);
-    const totalHT = computedLines.reduce((s, l) => s + l.totalHT, 0);
-    const totalVAT = computedLines.reduce((s, l) => s + l.totalVAT, 0);
-    const totalTTC = totalHT + totalVAT;
+    const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(computedLines);
 
     // Garde-fou : un avoir porte un montant négatif (src/lib/credit-note-guards.ts).
     if (parsed.data.invoiceType === "AVOIR") {
@@ -315,10 +314,8 @@ export async function generateInvoiceFromLease(
       const { rentHT, chargesHT, lines: invoiceLines } = await buildRentCallLines({
         lease, prorated: part.prorated, periodStart, periodEnd, lotLabel, periodLabel,
       });
-      const partHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
-      const partVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
-      const partTTC = partHT + partVAT;
-      totalTTC += partTTC;
+      const { totalHT: partHT, totalVAT: partVAT, totalTTC: partTTC } = invoiceTotalsFromLines(invoiceLines);
+      totalTTC = roundCents(totalTTC + partTTC);
       const { issueDate, dueDate } = part.split
         ? computeIssueDueDate(part.periodStart, part.periodEnd, lease.billingTerm)
         : computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
@@ -544,9 +541,7 @@ export async function generateBatchInvoices(
             lease, prorated: part.prorated, periodStart: cyclePeriodStart, periodEnd, lotLabel, periodLabel,
           });
 
-          const totalHT = invoiceLines.reduce((s, l) => s + l.totalHT, 0);
-          const totalVAT = invoiceLines.reduce((s, l) => s + l.totalVAT, 0);
-          const totalTTC = totalHT + totalVAT;
+          const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(invoiceLines);
 
           await prisma.invoice.create({
             data: {
@@ -876,6 +871,11 @@ export async function createCreditNotesBatch(
           // Contrôle repris dans la transaction : un avoir créé entre-temps (autre onglet, autre utilisateur) bloque.
           const deja = await tx.invoice.findFirst({ where: { creditNoteForId: original.id }, select: { invoiceNumber: true } });
           if (deja) throw new Error(`Avoir déjà émis (${deja.invoiceNumber ?? "brouillon"})`);
+          // Lignes inversées, arrondies au centime (règle unique A287) ; totaux = somme des lignes.
+          const mirrored = roundInvoiceLines(original.lines.map((l) => ({
+            label: l.label, quantity: l.quantity, unitPrice: -l.unitPrice, vatRate: l.vatRate,
+            totalHT: -l.totalHT, totalVAT: -l.totalVAT, totalTTC: -l.totalTTC,
+          })));
           // Pas de numéro au brouillon : il est attribué à la validation (séquence continue, sans trou).
           return tx.invoice.create({
             data: {
@@ -889,15 +889,10 @@ export async function createCreditNotesBatch(
               dueDate: new Date(parsed.data.dueDate),
               periodStart: original.periodStart,
               periodEnd: original.periodEnd,
-              totalHT: -original.totalHT,
-              totalVAT: -original.totalVAT,
-              totalTTC: -original.totalTTC,
-              lines: {
-                create: original.lines.map((l) => ({
-                  label: l.label, quantity: l.quantity, unitPrice: -l.unitPrice, vatRate: l.vatRate,
-                  totalHT: -l.totalHT, totalVAT: -l.totalVAT, totalTTC: -l.totalTTC,
-                })),
-              },
+              ...(original.lines.length > 0
+                ? mirrored.totals
+                : { totalHT: -original.totalHT, totalVAT: -original.totalVAT, totalTTC: -original.totalTTC }),
+              lines: { create: mirrored.lines },
             },
           });
         });
@@ -972,7 +967,8 @@ export async function createCreditNote(
       };
     }
 
-    const creditNoteLines = original.lines.map((l) => ({
+    // Lignes inversées, arrondies au centime (règle unique A287) ; totaux = somme des lignes.
+    const { lines: creditNoteLines, totals: creditNoteTotals } = roundInvoiceLines(original.lines.map((l) => ({
       label: l.label,
       quantity: l.quantity,
       unitPrice: -l.unitPrice,
@@ -980,7 +976,7 @@ export async function createCreditNote(
       totalHT: -l.totalHT,
       totalVAT: -l.totalVAT,
       totalTTC: -l.totalTTC,
-    }));
+    })));
 
     // Brouillon sans numéro : le numéro d'avoir est attribué à la validation. En numéroter le
     // brouillon consommait un numéro, puis la validation en prenait un second : la séquence avait un trou.
@@ -997,9 +993,9 @@ export async function createCreditNote(
           dueDate: new Date(parsed.data.dueDate),
           periodStart: original.periodStart,
           periodEnd: original.periodEnd,
-          totalHT: -original.totalHT,
-          totalVAT: -original.totalVAT,
-          totalTTC: -original.totalTTC,
+          ...(original.lines.length > 0
+            ? creditNoteTotals
+            : { totalHT: -original.totalHT, totalVAT: -original.totalVAT, totalTTC: -original.totalTTC }),
           lines: { create: creditNoteLines },
         },
       });

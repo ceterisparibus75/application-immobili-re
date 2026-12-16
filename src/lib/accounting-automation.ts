@@ -24,6 +24,10 @@ function roundCents(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+function formatEurosFr(value: number): string {
+  return `${value.toFixed(2).replace(".", ",")} €`;
+}
+
 type AccountFallbackDefinition = { code: string; label: string; type: string };
 
 /**
@@ -256,8 +260,45 @@ function pushGroupedLine(lines: JournalLineInput[], next: JournalLineInput): voi
     return;
   }
 
-  existing.debit = roundCents(existing.debit + rounded.debit);
-  existing.credit = roundCents(existing.credit + rounded.credit);
+  // Compensation sur une même ligne (même compte, même libellé) : un débit et
+  // un crédit simultanés n'ont pas de sens, seul le solde est porté.
+  const net = roundCents(existing.debit + rounded.debit - existing.credit - rounded.credit);
+  existing.debit = net > 0 ? net : 0;
+  existing.credit = net < 0 ? -net : 0;
+}
+
+/**
+ * Montant signé porté au sens « naturel » d'une vente : positif = sens
+ * habituel (411 au débit, produits et TVA au crédit), négatif = sens inverse.
+ */
+function pushSignedLine(
+  lines: JournalLineInput[],
+  input: { accountId: string; label: string; amount: number; naturalSide: "debit" | "credit" }
+): void {
+  const amount = roundCents(input.amount);
+  if (amount === 0) return;
+  const onNaturalSide = amount > 0;
+  const value = Math.abs(amount);
+  const isDebit = input.naturalSide === "debit" ? onNaturalSide : !onNaturalSide;
+  pushGroupedLine(lines, {
+    accountId: input.accountId,
+    label: input.label,
+    debit: isDebit ? value : 0,
+    credit: isDebit ? 0 : value,
+  });
+}
+
+/**
+ * Écriture de vente requise mais impossible à constituer (lignes dont la
+ * somme ne rejoint pas le total TTC de la facture). La validation qui
+ * l'appelle doit être annulée (audit A274, 18/12/2026) : une facture VALIDEE
+ * sans écriture de vente n'est pas acceptable.
+ */
+export class InvoiceJournalEntryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvoiceJournalEntryError";
+  }
 }
 
 export async function createCustomerInvoiceJournalEntry(
@@ -314,15 +355,20 @@ export async function createCustomerInvoiceJournalEntry(
       : `${invoice.tenant.firstName ?? ""} ${invoice.tenant.lastName ?? ""}`.trim() || "Locataire";
   const piece = invoice.invoiceNumber;
   const isCreditNote = invoice.invoiceType === "AVOIR" || invoice.totalTTC < 0;
-  const totalTTC = Math.abs(roundCents(invoice.totalTTC));
-  const totalVAT = Math.abs(roundCents(invoice.totalVAT));
+  // Signe des lignes conservé (audit A274, 18/12/2026) : une remise (ligne
+  // négative) d'une facture passe au débit du produit au lieu d'être ajoutée
+  // au crédit. Un avoir historique saisi en montants positifs est retourné
+  // en bloc (orientation −1) ; un avoir négatif l'est par ses propres signes.
+  const orientation = invoice.invoiceType === "AVOIR" && invoice.totalTTC > 0 ? -1 : 1;
+  const totalTTC = roundCents(invoice.totalTTC) * orientation;
+  const totalVAT = roundCents(invoice.totalVAT) * orientation;
 
   const account411 = await ensureAccount(tx, societyId, ["411"], {
     code: "411000",
     label: "Locataires",
     type: "4",
   });
-  const accountVat = totalVAT > 0
+  const accountVat = totalVAT !== 0
     ? await ensureAccount(tx, societyId, ["4457"], {
         code: "445710",
         label: "TVA collectee",
@@ -332,10 +378,10 @@ export async function createCustomerInvoiceJournalEntry(
 
   const lines: JournalLineInput[] = [];
 
-  pushGroupedLine(lines, {
+  pushSignedLine(lines, {
     accountId: account411.id,
-    debit: isCreditNote ? 0 : totalTTC,
-    credit: isCreditNote ? totalTTC : 0,
+    amount: totalTTC,
+    naturalSide: "debit",
     label: tenantName,
   });
 
@@ -355,27 +401,35 @@ export async function createCustomerInvoiceJournalEntry(
       invoiceLine.accountingAccountCode,
       nature
     );
-    const amountHT = Math.abs(roundCents(invoiceLine.totalHT));
-    pushGroupedLine(lines, {
+    pushSignedLine(lines, {
       accountId: revenueAccount.id,
-      debit: isCreditNote ? amountHT : 0,
-      credit: isCreditNote ? 0 : amountHT,
+      amount: roundCents(invoiceLine.totalHT) * orientation,
+      naturalSide: "credit",
       label: invoiceLine.label,
     });
   }
 
-  if (accountVat && totalVAT > 0) {
-    pushGroupedLine(lines, {
+  if (accountVat) {
+    pushSignedLine(lines, {
       accountId: accountVat.id,
-      debit: isCreditNote ? totalVAT : 0,
-      credit: isCreditNote ? 0 : totalVAT,
+      amount: totalVAT,
+      naturalSide: "credit",
       label: "TVA collectee",
     });
   }
 
-  const debit = roundCents(lines.reduce((sum, line) => sum + line.debit, 0));
-  const credit = roundCents(lines.reduce((sum, line) => sum + line.credit, 0));
-  if (lines.length < 2 || Math.abs(debit - credit) > 0.01) return null;
+  const significantLines = lines.filter((line) => line.debit !== 0 || line.credit !== 0);
+  // Facture à zéro (aucune ligne chiffrée) : aucune écriture n'est requise.
+  if (significantLines.length === 0) return null;
+  const debit = roundCents(significantLines.reduce((sum, line) => sum + line.debit, 0));
+  const credit = roundCents(significantLines.reduce((sum, line) => sum + line.credit, 0));
+  if (significantLines.length < 2 || Math.abs(debit - credit) > 0.01) {
+    throw new InvoiceJournalEntryError(
+      `Écriture de vente impossible pour ${isCreditNote ? "l'avoir" : "la facture"} ${piece} : ` +
+        `l'écriture serait déséquilibrée (débit ${formatEurosFr(debit)}, crédit ${formatEurosFr(credit)}) — ` +
+        `les lignes ne rejoignent pas le total TTC. Corrigez les lignes du brouillon avant de valider.`
+    );
+  }
 
   const journalType: Prisma.JournalEntryCreateInput["journalType"] = "VT";
   const label = `${isCreditNote ? "Avoir" : "Facture"} ${piece} - ${tenantName}`;
@@ -393,7 +447,7 @@ export async function createCustomerInvoiceJournalEntry(
       label,
       reference,
       status: "BROUILLON",
-      lines: { create: balancedLines(lines) },
+      lines: { create: balancedLines(significantLines) },
     },
     select: { id: true },
   });
