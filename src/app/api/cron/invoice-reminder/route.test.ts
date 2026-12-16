@@ -7,6 +7,10 @@ vi.mock("@/lib/email", () => ({ sendReminderEmail: vi.fn() }));
 vi.mock("@/lib/email-copy", () => ({ getAllEmailCopyBcc: vi.fn() }));
 vi.mock("@/lib/tenant-email-routing", () => ({ getMandataireBccEmails: vi.fn() }));
 vi.mock("@/lib/non-blocking-log", () => ({ reportError: vi.fn(), logNonBlocking: vi.fn() }));
+vi.mock("@/lib/webhooks/business-events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/webhooks/business-events")>()),
+  emitInvoiceEvents: vi.fn(async () => undefined),
+}));
 
 import { sendReminderEmail } from "@/lib/email";
 import { getAllEmailCopyBcc } from "@/lib/email-copy";
@@ -28,6 +32,29 @@ beforeEach(() => {
 
 import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { GET } from "./route";
+import { emitInvoiceEvents } from "@/lib/webhooks/business-events";
+
+describe("webhook invoice.overdue (API publique)", () => {
+  it("une émission par société pour les seules factures passées EN_RETARD par ce passage", async () => {
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([
+      { id: "inv-1", societyId: "soc-a" },
+      { id: "inv-2", societyId: "soc-b" },
+      { id: "inv-3", societyId: "soc-a" },
+    ] as never);
+    const response = await GET(
+      new Request("http://localhost/api/cron/invoice-reminder", { headers: { Authorization: "Bearer cron-secret" } }) as never
+    );
+    expect(response.status).toBe(200);
+    expect(emitInvoiceEvents).toHaveBeenCalledTimes(2);
+    expect(emitInvoiceEvents).toHaveBeenCalledWith("soc-a", "invoice.overdue", ["inv-1", "inv-3"]);
+    expect(emitInvoiceEvents).toHaveBeenCalledWith("soc-b", "invoice.overdue", ["inv-2"]);
+  });
+
+  it("aucune facture nouvellement en retard : aucune émission", async () => {
+    await GET(new Request("http://localhost/api/cron/invoice-reminder", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+    expect(emitInvoiceEvents).not.toHaveBeenCalled();
+  });
+});
 
 describe("GET /api/cron/invoice-reminder", () => {
   it("retourne 500 si CRON_SECRET non configuré", async () => {

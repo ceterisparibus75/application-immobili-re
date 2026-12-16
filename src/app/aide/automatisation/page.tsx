@@ -128,14 +128,18 @@ export default function AutomatisationPage() {
           <li>Un administrateur de la société ouvre <strong>Documents et réglages › Clés API et webhooks</strong>, nomme la clé puis clique sur <strong>Créer une clé</strong>.</li>
           <li>La clé (« mgk_… ») ne s&apos;affiche <strong>qu&apos;une seule fois</strong> : copiez-la aussitôt. {APP_NAME} n&apos;en conserve qu&apos;une empreinte et ne peut pas vous la redonner ; en cas de perte, créez-en une autre.</li>
           <li>Votre outil la transmet dans l&apos;en-tête <code>Authorization: Bearer &lt;clé&gt;</code>. Elle ne donne accès qu&apos;aux données de cette société.</li>
+          <li>Cochez <strong>Lecture seule</strong> avant de créer la clé si l&apos;outil n&apos;a besoin que de consulter : toute tentative de création, de modification ou de suppression (par exemple d&apos;un webhook) est alors refusée. La liste indique pour chaque clé « Lecture seule » ou « Lecture et écriture ».</li>
           <li><strong>Révoquer</strong> coupe l&apos;accès immédiatement et définitivement. La liste indique la date de dernière utilisation de chaque clé.</li>
         </ul>
         <p className="font-semibold text-foreground mt-4 mb-2">Webhooks</p>
         <p>
-          Indiquez une adresse HTTPS publique et cochez les événements voulus (nouvel immeuble, nouveau locataire, locataire modifié, nouveau bail). Un secret de signature s&apos;affiche une seule fois : votre outil s&apos;en sert pour vérifier que chaque envoi vient bien de {APP_NAME}. En cas d&apos;échec, l&apos;envoi est retenté jusqu&apos;à six fois en 15 heures ; le <strong>journal des livraisons</strong> montre le résultat de chaque envoi.
+          Indiquez une adresse HTTPS publique et cochez les événements voulus : nouvel immeuble, nouveau locataire, locataire modifié, nouveau bail, <strong>bail résilié</strong> (sortie effective du locataire), <strong>facture émise</strong> (validée et numérotée), <strong>facture entièrement réglée</strong>, <strong>facture passée en retard</strong> et <strong>règlement enregistré</strong> (saisie, rapprochement bancaire, paiement en ligne, prélèvement). Chaque événement n&apos;est envoyé qu&apos;une fois l&apos;opération enregistrée. Un secret de signature s&apos;affiche une seule fois : votre outil s&apos;en sert pour vérifier que chaque envoi vient bien de {APP_NAME}. En cas d&apos;échec, l&apos;envoi est retenté jusqu&apos;à six fois en 15 heures ; le <strong>journal des livraisons</strong> montre le résultat de chaque envoi.
+        </p>
+        <p className="mt-2">
+          Après <strong>15 essais d&apos;envoi échoués d&apos;affilée</strong>, le webhook est <strong>désactivé automatiquement</strong> (badge « Désactivé (échecs) ») et les administrateurs de la société reçoivent une notification et un courriel. Une fois l&apos;adresse de réception corrigée, cliquez sur <strong>Réactiver</strong> : le compteur d&apos;échecs repart de zéro. Le bouton <strong>Désactiver</strong> suspend un webhook sans le supprimer.
         </p>
         <InfoBox type="warning">
-          Si l&apos;abonnement n&apos;est plus Enterprise ou n&apos;est plus actif, l&apos;API est suspendue : les appels sont refusés, sans que les clés soient supprimées. Les adresses internes (localhost, réseaux privés, adresses IP) sont refusées pour les webhooks.
+          Si l&apos;abonnement n&apos;est plus Enterprise ou n&apos;est plus actif, l&apos;API est suspendue dans la minute : les appels sont refusés, sans que les clés soient supprimées. Une clé révoquée est refusée immédiatement. Les adresses internes (localhost, réseaux privés, adresses IP) sont refusées pour les webhooks.
         </InfoBox>
         <div className="rounded-lg border p-4 bg-muted/20 mt-4">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>

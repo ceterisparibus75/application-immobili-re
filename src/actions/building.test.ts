@@ -137,7 +137,7 @@ describe("createBuilding", () => {
     const result = await createBuilding("society-1", validInput)
     expect(result.success).toBe(true)
     expect(prismaMock.webhook.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { societyId: "society-1", isActive: true, events: { has: "building.created" } } })
+      expect.objectContaining({ where: { societyId: "society-1", isActive: true, events: { has: "building.created" }, society: { isDemo: false } } })
     )
     const args = vi.mocked(prismaMock.webhookDelivery.createManyAndReturn).mock.calls[0][0] as unknown as {
       data: Array<{ societyId: string; webhookId: string; event: string; payload: { type: string; data: Record<string, unknown> } }>

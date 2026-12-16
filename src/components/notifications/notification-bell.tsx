@@ -39,6 +39,7 @@ const TYPE_ICONS: Record<NotificationType, React.ElementType> = {
   TICKET_STATUS_CHANGED: MessageSquare,
   BANK_CONSENT_EXPIRING: Landmark,
   DOCUMENT_RECEIVED: FileText,
+  WEBHOOK_DISABLED: AlertTriangle,
 };
 
 type UrgencyLevel = "urgent" | "action" | "info";
@@ -59,6 +60,7 @@ const TYPE_URGENCY: Record<NotificationType, UrgencyLevel> = {
   TICKET_REPLY: "info",
   TICKET_STATUS_CHANGED: "info",
   DOCUMENT_RECEIVED: "action",
+  WEBHOOK_DISABLED: "action",
 };
 
 const URGENCY_STYLES: Record<UrgencyLevel, { icon: string; bg: string; badge: string; label: string }> = {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { generateApiKey } from "./keys";
+import { invalidateApiAccessCache } from "./access-cache";
 
 /**
  * Gestion des clés API d'une société. Fonctions internes sans contrôle
@@ -25,6 +26,8 @@ export type ApiKeySummary = {
   lastUsedAt: string | null;
   revokedAt: string | null;
   createdBy: string | null;
+  /** Lecture seule : toute requête d'écriture est refusée (403). */
+  readOnly: boolean;
 };
 
 export async function listApiKeysForSociety(societyId: string): Promise<ApiKeySummary[]> {
@@ -38,6 +41,7 @@ export async function listApiKeysForSociety(societyId: string): Promise<ApiKeySu
       createdAt: true,
       lastUsedAt: true,
       revokedAt: true,
+      readOnly: true,
       createdBy: { select: { name: true, email: true } },
     },
     orderBy: [{ revokedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }],
@@ -50,6 +54,7 @@ export async function listApiKeysForSociety(societyId: string): Promise<ApiKeySu
     lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
     revokedAt: k.revokedAt?.toISOString() ?? null,
     createdBy: k.createdBy?.name ?? k.createdBy?.email ?? null,
+    readOnly: k.readOnly === true,
   }));
 }
 
@@ -57,7 +62,13 @@ export type CreateApiKeyResult =
   | { ok: true; id: string; prefix: string; key: string }
   | { ok: false; message: string };
 
-export async function createApiKeyForSociety(societyId: string, rawName: unknown, userId: string): Promise<CreateApiKeyResult> {
+export async function createApiKeyForSociety(
+  societyId: string,
+  rawName: unknown,
+  userId: string,
+  options: { readOnly?: boolean } = {}
+): Promise<CreateApiKeyResult> {
+  const readOnly = options.readOnly === true;
   const parsedName = apiKeyNameSchema.safeParse(rawName);
   if (!parsedName.success) return { ok: false, message: parsedName.error.errors.map((e) => e.message).join(" ") };
 
@@ -74,6 +85,7 @@ export async function createApiKeyForSociety(societyId: string, rawName: unknown
       prefix: generated.prefix,
       keyHash: generated.keyHash,
       createdById: userId,
+      readOnly,
     },
     select: { id: true, prefix: true },
   });
@@ -84,7 +96,7 @@ export async function createApiKeyForSociety(societyId: string, rawName: unknown
     action: "CREATE",
     entity: "ApiKey",
     entityId: created.id,
-    details: { name: parsedName.data, prefix: created.prefix },
+    details: { name: parsedName.data, prefix: created.prefix, readOnly },
   });
 
   return { ok: true, id: created.id, prefix: created.prefix, key: generated.key };
@@ -102,6 +114,9 @@ export async function revokeApiKeyForSociety(societyId: string, apiKeyId: string
     data: { revokedAt: new Date(), revokedById: userId },
   });
   if (result.count === 0) return false;
+  // Révocation : le contrôle d'offre mis en cache pour la société est oublié
+  // (la clé elle-même n'est jamais en cache : elle est refusée dès maintenant).
+  await invalidateApiAccessCache(societyId);
 
   await createAuditLog({
     societyId,

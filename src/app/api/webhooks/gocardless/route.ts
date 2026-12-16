@@ -8,6 +8,7 @@ import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { getPayment, validateGocardlessWebhook } from "@/lib/gocardless-sepa";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
+import { becamePaid, emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 export async function POST(req: NextRequest) {
   const rateLimitResponse = await enforceWebhookRateLimit(req, "gocardless");
@@ -135,7 +136,9 @@ async function applyPaymentEvent(event: GcEvent) {
   if (remote && (remote.id !== id || remote.currency !== "EUR" || !Number.isSafeInteger(remote.amount)
     || remote.amount <= 0 || !remote.links?.mandate)) throw new Error("Paiement GoCardless incohérent");
 
-  return prisma.$transaction(async (tx) => {
+  // Webhooks (API publique), émis après la transaction réussie.
+  let webhookOutcome: { societyId: string; paymentIds: string[]; paidInvoiceIds: string[]; overdueInvoiceIds: string[] } | null = null;
+  const applied = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${target.id} FOR UPDATE`;
     const inv = await tx.invoice.findUnique({
       where: { id: target.id, societyId: target.societyId },
@@ -188,6 +191,12 @@ async function applyPaymentEvent(event: GcEvent) {
         else if (invoicePaidAmount(updated) + invoiceCreditedAmount(updated) > 0) status = "PARTIELLEMENT_PAYE";
         else status = inv.dueDate < new Date() ? "EN_RETARD" : "ENVOYEE";
       }
+      webhookOutcome = {
+        societyId: inv.societyId,
+        paymentIds: amount > 0 ? [payment.id] : [],
+        paidInvoiceIds: becamePaid(inv.status, status) ? [inv.id] : [],
+        overdueInvoiceIds: status === "EN_RETARD" && inv.status !== "EN_RETARD" ? [inv.id] : [],
+      };
     }
     await tx.invoice.update({
       where: { id: inv.id },
@@ -195,4 +204,10 @@ async function applyPaymentEvent(event: GcEvent) {
     });
     return inv;
   });
+  const outcome = webhookOutcome as { societyId: string; paymentIds: string[]; paidInvoiceIds: string[]; overdueInvoiceIds: string[] } | null;
+  if (outcome) {
+    await emitPaymentOutcome(outcome.societyId, outcome);
+    await emitInvoiceEvents(outcome.societyId, "invoice.overdue", outcome.overdueInvoiceIds);
+  }
+  return applied;
 }

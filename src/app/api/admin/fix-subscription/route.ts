@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getStripe, planIdFromPriceId } from "@/lib/stripe";
 import { verifyCronSecret } from "@/lib/cron-auth";
+import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
 
 export async function POST(request: NextRequest) {
   const authHeader = request.headers.get("authorization");
@@ -106,6 +107,7 @@ async function syncSubscription(
       canceledAt: stripeSub.canceled_at ? new Date(stripeSub.canceled_at * 1000) : null,
     },
   });
+  await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
 
   results[`society_${societyId}`] = {
     action: "synced",

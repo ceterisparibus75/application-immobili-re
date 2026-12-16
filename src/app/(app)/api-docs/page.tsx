@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { openApiSpec } from "@/lib/openapi";
-import { PLANNED_WEBHOOK_EVENTS, WEBHOOK_EVENTS, WEBHOOK_EVENT_LABELS } from "@/lib/webhooks/events";
+import { WEBHOOK_DISABLE_THRESHOLD, WEBHOOK_EVENTS, WEBHOOK_EVENT_LABELS } from "@/lib/webhooks/events";
 import { MAX_PAGE_SIZE } from "@/lib/public-api/responses";
 
 /** Opérations lues dans la spécification OpenAPI (source unique, jamais recopiées). */
@@ -78,7 +78,9 @@ export default async function ApiDocsPage() {
               <code className="bg-muted px-1 rounded">Authorization: Bearer mgk_…</code>
             </div>
             <p className="text-muted-foreground">
-              Clé révoquée ou abonnement qui n&apos;est plus Enterprise : accès refusé (401 ou 403).
+              Clé révoquée ou abonnement qui n&apos;est plus Enterprise : accès refusé (401 ou 403). Une clé créée en
+              <strong> lecture seule</strong> est refusée (403 <code>READ_ONLY_API_KEY</code>) sur toute requête
+              d&apos;écriture (POST, PUT, PATCH, DELETE).
             </p>
           </CardContent>
         </Card>
@@ -190,8 +192,29 @@ export default async function ApiDocsPage() {
               </div>
             ))}
           </div>
+          <ul className="text-xs text-muted-foreground list-disc pl-5 space-y-1">
+            <li>
+              <code>invoice.created</code> : facture validée et numérotée (un brouillon n&apos;émet rien, une quittance
+              non plus). <code>invoice.paid</code> : facture entièrement réglée (règlement, rapprochement bancaire,
+              paiement en ligne, prélèvement SEPA ou avoir). <code>invoice.overdue</code> : facture passée en retard
+              (échéance dépassée). Données : la facture, au format de <code>GET /invoices</code> ; ni avoirs ni
+              quittances pour <code>invoice.paid</code> et <code>invoice.overdue</code>.
+            </li>
+            <li>
+              <code>payment.received</code> : règlement enregistré (saisie, rapprochement, virement ventilé, décompte
+              d&apos;agence, paiement en ligne, prélèvement). Données : le règlement (montant, date, mode) et sa facture.
+              Le rapprochement bancaire d&apos;un règlement déjà saisi n&apos;émet rien de plus.
+            </li>
+            <li>
+              <code>lease.terminated</code> : bail résilié à la sortie effective du locataire (le jour de la sortie
+              pour une sortie programmée). Données : le bail, avec sa date de sortie <code>exitDate</code>.
+            </li>
+            <li>Un événement par changement réel, envoyé seulement une fois l&apos;opération enregistrée.</li>
+          </ul>
           <p className="text-xs text-muted-foreground">
-            Prévus, pas encore disponibles : {PLANNED_WEBHOOK_EVENTS.join(", ")}.
+            Après {WEBHOOK_DISABLE_THRESHOLD} essais de livraison échoués d&apos;affilée, le webhook est désactivé
+            automatiquement et les administrateurs de la société sont prévenus ; il se réactive depuis Paramètres ›
+            Clés API et webhooks (le compteur repart à zéro).
           </p>
           <p className="text-xs text-muted-foreground">
             En-têtes : <code>X-MyGestia-Event</code>, <code>X-MyGestia-Delivery</code> (identifiant unique, pour ignorer

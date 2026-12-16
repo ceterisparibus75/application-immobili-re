@@ -10,8 +10,8 @@
 
 import { env } from "@/lib/env";
 import { INVOICE_STATUSES, LEASE_STATUSES } from "@/lib/public-api/enums";
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "@/lib/public-api/responses";
-import { WEBHOOK_EVENTS } from "@/lib/webhooks/events";
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PUBLIC_API_ERROR_CODES } from "@/lib/public-api/responses";
+import { WEBHOOK_DISABLE_THRESHOLD, WEBHOOK_EVENTS } from "@/lib/webhooks/events";
 
 const APP_NAME = env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
 
@@ -48,7 +48,9 @@ export const openApiSpec = {
     description: [
       `API REST publique ${APP_NAME}, réservée à l'offre Enterprise.`,
       "",
-      "**Authentification** : clé API de la société, créée dans Paramètres › Clés API et webhooks (rôle administrateur), transmise dans l'en-tête `Authorization: Bearer <clé>`. La clé n'est affichée qu'une fois ; elle donne accès aux seules données de sa société. Une clé révoquée, ou un abonnement qui n'est plus Enterprise ou plus actif, coupe l'accès immédiatement.",
+      "**Authentification** : clé API de la société, créée dans Paramètres › Clés API et webhooks (rôle administrateur), transmise dans l'en-tête `Authorization: Bearer <clé>`. La clé n'est affichée qu'une fois ; elle donne accès aux seules données de sa société. Une clé révoquée coupe l'accès immédiatement ; un abonnement qui n'est plus Enterprise ou plus actif le coupe dans la minute (contrôle d'offre mis en cache 60 s au plus).",
+      "",
+      "**Clés en lecture seule** : une clé peut être créée en lecture seule ; toute requête d'écriture (POST, PUT, PATCH, DELETE) est alors refusée (403, code `READ_ONLY_API_KEY`).",
       "",
       `**Pagination** : obligatoire sur toutes les listes (\`page\` à partir de 1, \`pageSize\` de 1 à ${MAX_PAGE_SIZE}, ${DEFAULT_PAGE_SIZE} par défaut).`,
       "",
@@ -57,6 +59,9 @@ export const openApiSpec = {
       "**Erreurs** : format JSON uniforme `{ \"error\": { \"code\", \"message\", \"details\"? } }`, messages en français.",
       "",
       "**Webhooks** : requêtes POST JSON signées. En-tête `X-MyGestia-Signature: t=<horodatage>,v1=<signature>` où la signature est le HMAC-SHA256 hexadécimal, avec le secret du webhook, de la chaîne `<horodatage>.<corps brut>`. Autres en-têtes : `X-MyGestia-Event`, `X-MyGestia-Delivery` (identifiant de livraison, pour l'idempotence). Toute réponse 2xx vaut accusé de réception ; sinon 6 essais au plus (après 1 min, 5 min, 30 min, 2 h, 12 h). URL HTTPS publique obligatoire (port 443, adresses internes refusées).",
+      "Après " + WEBHOOK_DISABLE_THRESHOLD + " essais échoués d'affilée, le webhook est désactivé (`isActive` faux, `disabledReason` = `AUTO_FAILURES`) et les administrateurs de la société sont prévenus ; il se réactive depuis l'application (compteur remis à zéro).",
+      "",
+      "**Événements** : `building.created`, `tenant.created`, `tenant.updated`, `lease.created` ; `lease.terminated` (résiliation effective, avec `exitDate`) ; `invoice.created` (facture validée et numérotée — ni brouillon ni quittance), `invoice.paid` (passage au statut PAYE), `invoice.overdue` (passage au statut EN_RETARD) — ni avoirs ni quittances pour ces deux-là ; `payment.received` (règlement positif enregistré, avec sa facture). Un événement par changement réel, émis après l'enregistrement de l'opération.",
     ].join("\n"),
     contact: {
       name: "Support API",
@@ -96,7 +101,9 @@ export const openApiSpec = {
     },
     responses: {
       Unauthorized: errorResponse("Clé API absente, invalide ou révoquée (codes UNAUTHENTICATED, INVALID_API_KEY, API_KEY_REVOKED)."),
-      Forbidden: errorResponse("Offre Enterprise requise ou abonnement inactif (codes PLAN_REQUIRED, SUBSCRIPTION_INACTIVE)."),
+      Forbidden: errorResponse(
+        "Offre Enterprise requise, abonnement inactif, ou écriture demandée avec une clé en lecture seule (codes PLAN_REQUIRED, SUBSCRIPTION_INACTIVE, READ_ONLY_API_KEY)."
+      ),
       NotFound: errorResponse("Ressource introuvable dans la société de la clé (code NOT_FOUND)."),
       BadRequest: errorResponse("Paramètre ou corps de requête invalide (codes VALIDATION_ERROR, INVALID_WEBHOOK_URL)."),
       TooManyRequests: {
@@ -117,19 +124,7 @@ export const openApiSpec = {
             properties: {
               code: {
                 type: "string",
-                enum: [
-                  "UNAUTHENTICATED",
-                  "INVALID_API_KEY",
-                  "API_KEY_REVOKED",
-                  "PLAN_REQUIRED",
-                  "SUBSCRIPTION_INACTIVE",
-                  "NOT_FOUND",
-                  "VALIDATION_ERROR",
-                  "INVALID_WEBHOOK_URL",
-                  "WEBHOOK_LIMIT",
-                  "RATE_LIMIT",
-                  "INTERNAL_ERROR",
-                ],
+                enum: Object.keys(PUBLIC_API_ERROR_CODES),
               },
               message: { type: "string", description: "Message en français." },
               details: { description: "Précisions éventuelles (ex. champs invalides)." },
@@ -231,8 +226,34 @@ export const openApiSpec = {
           url: { type: "string", format: "uri" },
           events: { type: "array", items: ref("WebhookEvent") },
           isActive: { type: "boolean" },
+          disabledAt: { ...dateTime, type: ["string", "null"], description: "Date de la dernière désactivation, null si actif." },
+          disabledReason: {
+            type: ["string", "null"],
+            enum: ["AUTO_FAILURES", "MANUAL", null],
+            description: `AUTO_FAILURES : désactivé après ${WEBHOOK_DISABLE_THRESHOLD} essais échoués d'affilée ; MANUAL : désactivé depuis l'application.`,
+          },
           createdAt: dateTime,
         },
+      },
+      Payment: {
+        type: "object",
+        description: "Règlement d'une facture (événement payment.received).",
+        properties: {
+          id: { type: "string" },
+          invoiceId: { type: "string" },
+          tenantId: { type: "string" },
+          amount: { type: "number", description: "Montant réglé, en euros (toujours positif)." },
+          paidAt: dateTime,
+          method: { ...nullableString, description: "Mode de règlement (virement, carte, SEPA…)." },
+          createdAt: dateTime,
+          invoice: ref("Invoice"),
+        },
+      },
+      TerminatedLease: {
+        allOf: [
+          ref("Lease"),
+          { type: "object", properties: { exitDate: { ...dateTime, type: ["string", "null"], description: "Date de sortie du locataire." } } },
+        ],
       },
       WebhookCreated: {
         allOf: [
@@ -253,7 +274,11 @@ export const openApiSpec = {
           id: { type: "string", description: "Identifiant de l'événement (evt_…)." },
           type: ref("WebhookEvent"),
           createdAt: dateTime,
-          data: { type: "object", description: "Ressource concernée, au même format que les réponses de l'API (Building, Tenant, Lease)." },
+          data: {
+            description:
+              "Ressource concernée, au même format que les réponses de l'API : Building (building.created), Tenant (tenant.*), Lease (lease.created), TerminatedLease (lease.terminated), Invoice (invoice.*), Payment (payment.received).",
+            oneOf: [ref("Building"), ref("Tenant"), ref("Lease"), ref("TerminatedLease"), ref("Invoice"), ref("Payment")],
+          },
         },
       },
     },

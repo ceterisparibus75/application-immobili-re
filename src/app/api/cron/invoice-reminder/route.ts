@@ -13,6 +13,7 @@ import { getMandataireBccEmails } from "@/lib/tenant-email-routing";
 import { reportError } from "@/lib/non-blocking-log";
 import { deliverEmail } from "@/lib/email-delivery";
 import type { ReminderLevel } from "@/generated/prisma/client";
+import { emitInvoiceEvents, groupIdsBySociety } from "@/lib/webhooks/business-events";
 
 /** Niveau du modèle de courriel de relance (src/lib/email.ts › sendReminderEmail). */
 const LEVEL_MAP: Record<ReminderLevel, 1 | 2 | 3> = {
@@ -67,7 +68,7 @@ export async function GET(req: NextRequest) {
     // locataire ne peut pas être "en retard" — on relancerait pour un appel
     // qu'il n'a jamais reçu (incident Crystal juin 2026).
     const overdueResult = await prisma.invoice.updateManyAndReturn({
-      select: { id: true },
+      select: { id: true, societyId: true },
       where: {
         status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "PARTIELLEMENT_PAYE"] },
         invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
@@ -78,6 +79,13 @@ export async function GET(req: NextRequest) {
     });
 
     const newlyOverdue = new Set(overdueResult.map((invoice) => invoice.id));
+
+    // Webhook invoice.overdue (API publique) : une fois par passage réel au statut
+    // EN_RETARD (seules les lignes modifiées sont rendues), société par société ;
+    // la société de démonstration n'émet rien (filtre de emitWebhookEvents).
+    for (const [societyId, invoiceIds] of groupIdsBySociety(overdueResult)) {
+      await emitInvoiceEvents(societyId, "invoice.overdue", invoiceIds);
+    }
 
     // 2. Auto-escalade : créer ET envoyer les relances automatiques.
     // A25 (17/12/2026) : la relance n'est marquée envoyée (isSent, sentAt) et la facture

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
+import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
 
 /**
  * Cron job : vérifie les abonnements en essai dont le trial a expiré
@@ -32,6 +33,7 @@ export async function GET(req: NextRequest) {
         status: "CANCELED",
       },
     });
+    if (expiredTrials.count > 0) await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
 
     // 2. Pour les abonnements Stripe en TRIALING dont le trial est dépassé,
     //    on les laisse car Stripe gère la transition via webhook.
@@ -72,6 +74,7 @@ export async function GET(req: NextRequest) {
               where: { id: sub.id },
               data: { status: newStatus as "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE" },
             });
+            await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
             stripeUpdated++;
           }
         } catch (err) {
