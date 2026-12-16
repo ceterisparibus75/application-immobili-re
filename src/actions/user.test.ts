@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
+import { buildMembership } from "@/test/factories";
 import { UserRole } from "@/generated/prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { auth } from "@/lib/auth";
@@ -57,6 +58,13 @@ import {
 const SOCIETY_ID = "cm8m6m6m6000008l2a1bcdefg";
 const USER_ID = "cm8m6m6m6000008l2a1bcdefh";
 
+/** La cible n'est pas encore membre de la société (l'appelant, « user-1 », en est administrateur). */
+function targetNotYetMember() {
+  const admin = buildMembership(UserRole.ADMIN_SOCIETE, { societyId: SOCIETY_ID });
+  prismaMock.userSociety.findUnique.mockImplementation((async (args: { where: { userId_societyId: { userId: string } } }) =>
+    args.where.userId_societyId.userId === "user-1" ? admin : null) as never);
+}
+
 describe("user admin actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -77,7 +85,7 @@ describe("user admin actions", () => {
     expect(result.error).toContain("authentifié");
   });
 
-  it("assigne un utilisateur à une société si abonnement et quota sont valides", async () => {
+  it("change le rôle d'un membre existant sans contrôler le plafond (A234)", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
     // Cloisonnement : la cible est membre d'une société administrée par l'appelant.
     prismaMock.userSociety.findMany
@@ -92,7 +100,7 @@ describe("user admin actions", () => {
 
     expect(result).toEqual({ success: true });
     expect(checkSubscriptionActive).toHaveBeenCalledWith(SOCIETY_ID);
-    expect(checkUserLimit).toHaveBeenCalledWith(SOCIETY_ID);
+    expect(checkUserLimit).not.toHaveBeenCalled();
     expect(prismaMock.userSociety.upsert).toHaveBeenCalledWith({
       where: {
         userId_societyId: { userId: USER_ID, societyId: SOCIETY_ID },
@@ -248,8 +256,12 @@ describe("user admin actions", () => {
     expect(result.error).toContain("Abonnement");
   });
 
-  it("assignUserToSociety retourne une erreur si quota utilisateurs dépassé (ligne 222)", async () => {
+  it("assignUserToSociety retourne une erreur si quota utilisateurs dépassé pour un nouveau membre", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    targetNotYetMember();
+    prismaMock.userSociety.findMany
+      .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }] as never)
+      .mockResolvedValueOnce([{ userId: USER_ID }] as never);
     checkUserLimit.mockResolvedValueOnce({ allowed: false, message: "Quota atteint" });
     const result = await assignUserToSociety({ userId: USER_ID, societyId: SOCIETY_ID, role: "GESTIONNAIRE" });
     expect(result.success).toBe(false);

@@ -63,6 +63,37 @@ function assertDistinctHeaders(headers: string[]): void {
   }
 }
 
+const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04]; // « PK\x03\x04 » : un .xlsx est une archive ZIP
+const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0]; // ancien classeur Excel 97-2003 (.xls)
+
+function startsWith(buffer: Buffer, signature: number[]): boolean {
+  return buffer.length >= signature.length && signature.every((byte, i) => buffer[i] === byte);
+}
+
+/**
+ * Format d'un fichier importé (A242) : d'abord par ses premiers octets (signature
+ * ZIP « PK » d'un classeur .xlsx), puis par son extension, sans tenir compte de
+ * la casse (« fichier.XLSX » était lu comme un CSV). Un .xls (Excel 97-2003),
+ * ou un « .xlsx » qui n'est pas un classeur, est refusé avec un message clair.
+ */
+export function detectImportFormat(buffer: Buffer, filename: string): "xlsx" | "csv" {
+  if (startsWith(buffer, ZIP_SIGNATURE)) return "xlsx";
+  const ext = filename.toLowerCase().split(".").pop() ?? "";
+  if (startsWith(buffer, OLE_SIGNATURE) || ext === "xls") {
+    throw new ImportFileError(
+      `Le fichier « ${filename} » est au format Excel 97-2003 (.xls), qui n'est pas pris en charge : ` +
+        "ouvrez-le dans Excel et enregistrez-le au format .xlsx ou CSV, puis importez-le de nouveau.",
+    );
+  }
+  if (ext === "xlsx" || ext === "xlsm") {
+    throw new ImportFileError(
+      `Le fichier « ${filename} » n'est pas un classeur Excel (.xlsx) valide : enregistrez-le de nouveau ` +
+        "depuis Excel au format .xlsx ou CSV.",
+    );
+  }
+  return "csv";
+}
+
 /** Jour « AAAA-MM-JJ » d'une date Excel (ExcelJS la crée à minuit UTC). */
 function excelDateToIsoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -106,8 +137,7 @@ export async function parseImportFile(
   buffer: Buffer,
   filename: string
 ): Promise<ParsedImportFile> {
-  const isExcel =
-    filename.endsWith(".xlsx") || filename.endsWith(".xls");
+  const isExcel = detectImportFormat(buffer, filename) === "xlsx";
 
   const workbook = new ExcelJS.Workbook();
 
