@@ -2,41 +2,25 @@
 
 import { formatDistanceToNow, format } from "date-fns";
 import { fr } from "date-fns/locale";
-import {
-  FileText, CreditCard, Shield, AlertTriangle, Key,
-  Calendar, Clock, MessageSquare,
-} from "lucide-react";
+import { Ban, Clock, CreditCard, FileText, Key, MessageSquare, ReceiptText } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { STATUS_TONE_BADGE_CLASSES } from "@/lib/labels/status-tone";
+import type { PortalTimelineEvent } from "@/lib/portal-timeline";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
 
-export interface TimelineEvent {
-  id: string;
-  type: "lease_start" | "payment" | "invoice" | "insurance" | "renewal" | "ticket" | "document" | "alert";
-  title: string;
-  description?: string;
-  date: string;
-  status?: "success" | "warning" | "error" | "info";
-}
+/** Événement de la chronologie du portail (règles : `src/lib/portal-timeline.ts`). */
+export type TimelineEvent = PortalTimelineEvent;
 
 const EVENT_CONFIG: Record<string, { icon: React.ElementType; color: string }> = {
   lease_start: { icon: Key, color: "bg-success text-success-foreground" },
   payment: { icon: CreditCard, color: "bg-success text-success-foreground" },
   invoice: { icon: FileText, color: "bg-info text-info-foreground" },
-  insurance: { icon: Shield, color: "bg-highlight text-highlight-foreground" },
-  renewal: { icon: Calendar, color: "bg-info text-info-foreground" },
+  credit_note: { icon: ReceiptText, color: "bg-info text-info-foreground" },
+  cancelled: { icon: Ban, color: "bg-neutral text-neutral-foreground" },
   ticket: { icon: MessageSquare, color: "bg-highlight text-highlight-foreground" },
-  document: { icon: FileText, color: "bg-neutral text-neutral-foreground" },
-  alert: { icon: AlertTriangle, color: "bg-warning text-warning-foreground" },
-};
-
-const STATUS_BADGE: Record<string, string> = {
-  success: "bg-success-soft text-success",
-  warning: "bg-warning-soft text-warning",
-  error: "bg-danger-soft text-danger",
-  info: "bg-info-soft text-info",
 };
 
 /* ------------------------------------------------------------------ */
@@ -60,7 +44,7 @@ export function LeaseTimeline({ events }: { events: TimelineEvent[] }) {
 
       <div className="space-y-0">
         {events.map((event) => {
-          const config = EVENT_CONFIG[event.type] ?? EVENT_CONFIG.document;
+          const config = EVENT_CONFIG[event.type] ?? EVENT_CONFIG.invoice;
           const Icon = config.icon;
 
           return (
@@ -79,11 +63,9 @@ export function LeaseTimeline({ events }: { events: TimelineEvent[] }) {
                       <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{event.description}</p>
                     )}
                   </div>
-                  {event.status && (
-                    <span className={cn("shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_BADGE[event.status])}>
-                      {event.status === "success" ? "OK" : event.status === "warning" ? "Attention" : event.status === "error" ? "Urgent" : "Info"}
-                    </span>
-                  )}
+                  <span className={cn("shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_TONE_BADGE_CLASSES[event.tone])}>
+                    {event.statusLabel}
+                  </span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
                   {format(new Date(event.date), "dd MMM yyyy", { locale: fr })}
