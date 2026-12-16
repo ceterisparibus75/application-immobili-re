@@ -6,20 +6,23 @@ import { Webhook } from "svix";
 import { env } from "@/lib/env";
 import { escapeHtml } from "@/lib/escape-html";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
+import {
+  collectInboundRecipients,
+  extractEmailAddress,
+  findDownloadableAttachment,
+  inboundAttachmentFileName,
+  inboundAttachmentKey,
+  inboundInvoiceReference,
+  inboundStoragePath,
+  isPdfAttachment,
+  isPdfCandidate,
+  type DownloadableAttachment,
+  type InboundAttachmentMeta,
+} from "@/lib/supplier-inbound";
 
 export const dynamic = "force-dynamic";
 
-/* ─── Types Resend Inbound ─────────────────────────────────────────────── */
-
-interface ResendAttachmentMeta {
-  id?: string;
-  filename: string;
-  content_type: string;
-  content_length?: number;
-  content_id?: string | null;
-  expires_at?: string;
-  download_url?: string;
-}
+/* ─── Types Resend Inbound (SDK resend 6.x : EmailReceivedEvent) ─────── */
 
 interface ResendEmailReceivedEvent {
   type: string;
@@ -27,21 +30,12 @@ interface ResendEmailReceivedEvent {
   data: {
     email_id: string;
     from: string;
-    to: string[];
+    to?: string[];
+    cc?: string[];
+    bcc?: string[];
     subject: string;
-    attachments?: ResendAttachmentMeta[];
+    attachments?: InboundAttachmentMeta[];
   };
-}
-
-/* ─── Helper : extraire l'adresse email d'un champ "Nom <email>" ─────── */
-
-function extractEmail(field: string): string {
-  const match = field.match(/<([^>]+)>/);
-  return match ? match[1].trim() : field.trim();
-}
-
-function sanitizeReferencePart(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
 }
 
 function verifyResendWebhook(rawBody: string, request: NextRequest): ResendEmailReceivedEvent | null {
@@ -84,39 +78,50 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ ok: true });
     }
 
-    const { email_id, from, to, subject, attachments: attachmentsMeta } = event.data;
+    const { email_id, from, subject, attachments: attachmentsMeta } = event.data;
+    const apiKey = env.RESEND_API_KEY;
+    const resend = apiKey ? new Resend(apiKey) : null;
 
-    // Extraire le destinataire
-    const toEmail = Array.isArray(to) ? to[0] : to;
-    if (!toEmail || typeof toEmail !== "string") {
-      return NextResponse.json({ ok: true });
+    // A226 : la boîte configurée peut figurer à n'importe quelle place (to, cc, bcc).
+    const recipients = collectInboundRecipients(event.data);
+    let config = recipients.length
+      ? await prisma.supplierInboxConfig.findFirst({
+          where: { inboxEmail: { in: recipients }, isActive: true },
+        })
+      : null;
+    if (!config && resend) {
+      // Transfert ou liste : l'adresse de remise n'est que dans les en-têtes
+      // (Delivered-To, X-Original-To), absents du webhook.
+      const { data: fullEmail } = await resend.emails.receiving.get(email_id);
+      const headerRecipients = collectInboundRecipients({ headers: fullEmail?.headers ?? null }).filter(
+        (email) => !recipients.includes(email),
+      );
+      if (headerRecipients.length) {
+        config = await prisma.supplierInboxConfig.findFirst({
+          where: { inboxEmail: { in: headerRecipients }, isActive: true },
+        });
+      }
     }
-
-    // Chercher la config active pour cet email
-    const config = await prisma.supplierInboxConfig.findFirst({
-      where: { inboxEmail: toEmail, isActive: true },
-    });
 
     if (!config) {
       return NextResponse.json({ ok: true });
     }
+    const inboxEmail = config.inboxEmail;
 
-    // Vérifier qu'il y a des pièces jointes PDF dans les métadonnées
-    const pdfMeta = (attachmentsMeta ?? []).filter(
-      (a) => a.content_type === "application/pdf"
-    );
+    // A227 : PDF reconnu par son type MIME, son nom ou, pour un type générique, son contenu.
+    const candidates = (attachmentsMeta ?? [])
+      .map((meta, index) => ({ meta, position: index + 1 }))
+      .filter(({ meta }) => isPdfCandidate(meta));
 
-    if (pdfMeta.length === 0) {
+    if (candidates.length === 0) {
       return NextResponse.json({ ok: true, received: 0 });
     }
 
     // Initialiser les clients
-    const apiKey = env.RESEND_API_KEY;
-    if (!apiKey) {
+    if (!resend) {
       console.error("[email-inbound] RESEND_API_KEY non configuré");
       return NextResponse.json({ ok: true });
     }
-    const resend = new Resend(apiKey);
 
     const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
@@ -131,41 +136,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const { data: attachmentListResponse } = await resend.emails.receiving.attachments.list({
       emailId: email_id,
     });
-
-    const downloadableAttachments: ResendAttachmentMeta[] =
-      (attachmentListResponse as { data?: ResendAttachmentMeta[] } | null)?.data ?? [];
+    const downloadableAttachments: DownloadableAttachment[] = attachmentListResponse?.data ?? [];
 
     let receivedCount = 0;
 
-    for (const meta of pdfMeta) {
+    for (const { meta, position } of candidates) {
       try {
-        // Trouver la pièce jointe avec son download_url
-        const attachmentInfo = downloadableAttachments.find(
-          (a) => a.filename === meta.filename
-        ) ?? downloadableAttachments.find(
-          (a) => a.content_type === "application/pdf"
-        );
-
-        if (!attachmentInfo?.download_url) {
-          console.error("[email-inbound] Pas de download_url pour", meta.filename);
-          continue;
-        }
-
-        // Télécharger le contenu
-        const dlRes = await fetch(attachmentInfo.download_url);
-        if (!dlRes.ok) {
-          console.error("[email-inbound] Téléchargement échoué", meta.filename, dlRes.status);
-          continue;
-        }
-        const buffer = Buffer.from(await dlRes.arrayBuffer());
-
-        const safeName = meta.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const attachmentKey = attachmentInfo.id ?? meta.id ?? safeName;
-        const reference = [
-          "FINV-EMAIL",
-          sanitizeReferencePart(email_id),
-          sanitizeReferencePart(attachmentKey),
-        ].join("-");
+        const fileName = inboundAttachmentFileName(meta, position);
+        const attachmentKey = inboundAttachmentKey(meta, position);
+        const reference = inboundInvoiceReference(email_id, attachmentKey);
 
         const existing = await prisma.supplierInvoice.findFirst({
           where: {
@@ -179,14 +158,38 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           continue;
         }
 
-        const storagePath = `documents/${config.societyId}/supplier-invoices/${Date.now()}_${safeName}`;
+        // A224 : rapprochement par identifiant de pièce jointe, jamais par nom.
+        let attachmentInfo = findDownloadableAttachment(meta, downloadableAttachments);
+        if (!attachmentInfo?.download_url && meta.id) {
+          const { data: single } = await resend.emails.receiving.attachments.get({ emailId: email_id, id: meta.id });
+          attachmentInfo = single ?? null;
+        }
+
+        if (!attachmentInfo?.download_url) {
+          console.error("[email-inbound] Pas de download_url pour", fileName);
+          continue;
+        }
+
+        // Télécharger le contenu
+        const dlRes = await fetch(attachmentInfo.download_url);
+        if (!dlRes.ok) {
+          console.error("[email-inbound] Téléchargement échoué", fileName, dlRes.status);
+          continue;
+        }
+        const buffer = Buffer.from(await dlRes.arrayBuffer());
+        if (!isPdfAttachment(meta, buffer)) {
+          continue;
+        }
+
+        // Chemin unique par pièce (identifiant Resend) et stable d'une tentative à l'autre.
+        const storagePath = inboundStoragePath(config.societyId, email_id, attachmentKey, fileName);
 
         // Upload dans Supabase Storage
         const { error: uploadError } = await supabase.storage
           .from(bucket)
           .upload(storagePath, buffer, {
             contentType: "application/pdf",
-            upsert: false,
+            upsert: true,
           });
 
         if (uploadError) {
@@ -198,14 +201,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const invoice = await prisma.supplierInvoice.create({
           data: {
             societyId: config.societyId,
-            fileName: meta.filename,
+            fileName,
             fileUrl: storagePath,
             storagePath,
             fileSize: buffer.length,
             mimeType: "application/pdf",
             status: "PENDING_REVIEW",
             source: "email_inbound",
-            senderEmail: extractEmail(from),
+            senderEmail: extractEmailAddress(from),
             emailSubject: subject,
             receivedAt: new Date(),
             aiStatus: "pending",
@@ -240,19 +243,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // Notification email si des destinataires sont configurés
-    if (
-      receivedCount > 0 &&
-      Array.isArray((config as { notifyEmails?: unknown }).notifyEmails) &&
-      ((config as { notifyEmails?: unknown[] }).notifyEmails ?? []).length > 0
-    ) {
+    const notifyEmails = config.notifyEmails ?? [];
+    if (receivedCount > 0 && notifyEmails.length > 0) {
       try {
-        const notifyEmails = (config as { notifyEmails: string[] }).notifyEmails;
         const appName = env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
         await resend.emails.send({
           from: `"${appName}" <${env.EMAIL_FROM ?? "noreply@mygestia.immo"}>`,
           to: notifyEmails,
           subject: `[${appName}] ${receivedCount} facture(s) reçue(s) par email`,
-          html: `<p>Vous avez reçu ${receivedCount} nouvelle(s) facture(s) fournisseur via l'adresse <strong>${escapeHtml(toEmail)}</strong>.</p><p>Expéditeur : ${escapeHtml(extractEmail(from))}<br/>Sujet : ${escapeHtml(subject)}</p>`,
+          html: `<p>Vous avez reçu ${receivedCount} nouvelle(s) facture(s) fournisseur via l'adresse <strong>${escapeHtml(inboxEmail)}</strong>.</p><p>Expéditeur : ${escapeHtml(extractEmailAddress(from))}<br/>Sujet : ${escapeHtml(subject)}</p>`,
         });
       } catch (mailErr) {
         console.error("[email-inbound] Notification email échouée", mailErr);

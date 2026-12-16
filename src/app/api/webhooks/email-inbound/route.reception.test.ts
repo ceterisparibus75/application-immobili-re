@@ -1,0 +1,194 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { prismaMock } from "@/test/mocks/prisma";
+
+/**
+ * Scénarios de l'audit Codex du 16/12/2026 (A224, A226, A227) : réception
+ * automatique des factures fournisseurs par courriel.
+ */
+
+const { verify, attachmentsList, attachmentsGet, sendEmail, upload, fetchMock } = vi.hoisted(() => ({
+  verify: vi.fn(),
+  attachmentsList: vi.fn(),
+  attachmentsGet: vi.fn(),
+  sendEmail: vi.fn().mockResolvedValue({ data: { id: "notif-1" }, error: null }),
+  upload: vi.fn().mockResolvedValue({ data: { path: "x" }, error: null }),
+  fetchMock: vi.fn(),
+}));
+
+vi.mock("@/lib/env", () => ({ env: process.env }));
+vi.mock("@/lib/webhook-rate-limit", () => ({ enforceWebhookRateLimit: vi.fn().mockResolvedValue(null) }));
+vi.mock("svix", () => ({
+  Webhook: vi.fn().mockImplementation(function Webhook() {
+    return { verify };
+  }),
+}));
+vi.mock("resend", () => ({
+  Resend: vi.fn().mockImplementation(function Resend() {
+    return {
+      emails: {
+        send: sendEmail,
+        receiving: { attachments: { list: attachmentsList, get: attachmentsGet } },
+      },
+    };
+  }),
+}));
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: vi.fn(() => ({ storage: { from: vi.fn(() => ({ upload })) } })),
+}));
+
+import { POST } from "./route";
+
+const PDF = Buffer.from("%PDF-1.7\n1 0 obj\n");
+
+function request(): NextRequest {
+  return new NextRequest("http://localhost/api/webhooks/email-inbound", {
+    method: "POST",
+    body: "{}",
+    headers: {
+      "svix-id": "msg_1",
+      "svix-timestamp": String(Math.floor(Date.now() / 1000)),
+      "svix-signature": "v1,signature",
+    },
+  });
+}
+
+function receivedEvent(data: Record<string, unknown>) {
+  return {
+    type: "email.received",
+    created_at: "2026-12-16T08:00:00.000Z",
+    data: {
+      email_id: "email-1",
+      from: "Fournisseur <compta@fournisseur.test>",
+      to: ["factures-abc@inbox.mygestia.immo"],
+      cc: [],
+      bcc: [],
+      subject: "Vos factures",
+      attachments: [],
+      ...data,
+    },
+  };
+}
+
+function pdfResponse(content: Buffer = PDF) {
+  return { ok: true, status: 200, arrayBuffer: async () => content.buffer.slice(content.byteOffset, content.byteOffset + content.length) };
+}
+
+describe("POST /api/webhooks/email-inbound — scénarios de réception", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.RESEND_WEBHOOK_SECRET = "whsec_test";
+    process.env.RESEND_API_KEY = "re_test";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
+    delete process.env.AUTH_URL;
+    delete process.env.CRON_SECRET;
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValue(pdfResponse());
+    upload.mockResolvedValue({ data: { path: "x" }, error: null });
+    prismaMock.supplierInboxConfig.findFirst.mockResolvedValue({
+      id: "inbox-1",
+      societyId: "soc-1",
+      inboxEmail: "factures-abc@inbox.mygestia.immo",
+      isActive: true,
+      notifyEmails: [],
+    } as never);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(null);
+    prismaMock.supplierInvoice.create.mockImplementation((async (args: { data: { reference: string } }) => ({
+      id: `inv-${args.data.reference}`,
+    })) as never);
+  });
+
+  it("A224 — deux PDF « facture.pdf » dans le même courriel donnent deux factures distinctes", async () => {
+    verify.mockReturnValue(
+      receivedEvent({
+        attachments: [
+          { id: "att-1", filename: "facture.pdf", content_type: "application/pdf", content_disposition: "attachment", content_id: null },
+          { id: "att-2", filename: "facture.pdf", content_type: "application/pdf", content_disposition: "attachment", content_id: null },
+        ],
+      }),
+    );
+    attachmentsList.mockResolvedValue({
+      data: {
+        object: "list",
+        has_more: false,
+        data: [
+          { id: "att-1", filename: "facture.pdf", content_type: "application/pdf", download_url: "https://dl.test/att-1", size: 10 },
+          { id: "att-2", filename: "facture.pdf", content_type: "application/pdf", download_url: "https://dl.test/att-2", size: 10 },
+        ],
+      },
+      error: null,
+    });
+
+    const response = await POST(request());
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledWith("https://dl.test/att-1");
+    expect(fetchMock).toHaveBeenCalledWith("https://dl.test/att-2");
+    expect(prismaMock.supplierInvoice.create).toHaveBeenCalledTimes(2);
+    const created = prismaMock.supplierInvoice.create.mock.calls.map((call) => call[0].data);
+    expect(new Set(created.map((data) => data.reference)).size).toBe(2);
+    expect(new Set(created.map((data) => data.storagePath)).size).toBe(2);
+    const uploadedPaths = upload.mock.calls.map((call) => call[0]);
+    expect(new Set(uploadedPaths).size).toBe(2);
+    expect(uploadedPaths[0]).toContain("att-1");
+    expect(uploadedPaths[1]).toContain("att-2");
+  });
+
+  it("A226 — la boîte configurée est reconnue même en copie, après un autre destinataire", async () => {
+    verify.mockReturnValue(
+      receivedEvent({
+        to: ["Comptable <comptable@cabinet.test>"],
+        cc: ["Factures <Factures-ABC@inbox.mygestia.immo>"],
+        attachments: [
+          { id: "att-1", filename: "f.pdf", content_type: "application/pdf", content_disposition: "attachment", content_id: null },
+        ],
+      }),
+    );
+    attachmentsList.mockResolvedValue({
+      data: { object: "list", has_more: false, data: [{ id: "att-1", filename: "f.pdf", content_type: "application/pdf", download_url: "https://dl.test/att-1", size: 10 }] },
+      error: null,
+    });
+
+    const response = await POST(request());
+
+    expect(response.status).toBe(200);
+    const where = prismaMock.supplierInboxConfig.findFirst.mock.calls[0][0]?.where as { inboxEmail: { in: string[] } };
+    expect(where.inboxEmail.in).toContain("factures-abc@inbox.mygestia.immo");
+    expect(where.inboxEmail.in).toContain("comptable@cabinet.test");
+    expect(prismaMock.supplierInvoice.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("A227 — un PDF sans nom de fichier est importé sous un nom par défaut, reconnu par son type ou ses premiers octets", async () => {
+    verify.mockReturnValue(
+      receivedEvent({
+        attachments: [
+          { id: "att-1", filename: null, content_type: "application/pdf", content_disposition: "attachment", content_id: null },
+          { id: "att-2", filename: null, content_type: "application/octet-stream", content_disposition: "attachment", content_id: null },
+          { id: "att-3", filename: null, content_type: "application/octet-stream", content_disposition: "attachment", content_id: null },
+        ],
+      }),
+    );
+    attachmentsList.mockResolvedValue({
+      data: {
+        object: "list",
+        has_more: false,
+        data: [
+          { id: "att-1", content_type: "application/pdf", download_url: "https://dl.test/att-1", size: 10 },
+          { id: "att-2", content_type: "application/octet-stream", download_url: "https://dl.test/att-2", size: 10 },
+          { id: "att-3", content_type: "application/octet-stream", download_url: "https://dl.test/att-3", size: 10 },
+        ],
+      },
+      error: null,
+    });
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith("att-3") ? pdfResponse(Buffer.from("PK\u0003\u0004 archive zip")) : pdfResponse(),
+    );
+
+    const response = await POST(request());
+
+    expect(response.status).toBe(200);
+    const names = prismaMock.supplierInvoice.create.mock.calls.map((call) => call[0].data.fileName);
+    expect(names).toEqual(["piece-jointe-1.pdf", "piece-jointe-2.pdf"]);
+  });
+});
