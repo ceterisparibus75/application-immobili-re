@@ -30,6 +30,8 @@ import {
   AmbiguousFiscalYearError,
   ClosedFiscalYearError,
   findFiscalYearForDate,
+  JournalEntryNotEditableError,
+  lockDraftJournalEntries,
   lockFiscalYearForWrite,
 } from "@/lib/accounting-period";
 import {
@@ -361,9 +363,17 @@ export async function linkJournalEntryDocument(
     if (documentResolution.error) return { success: false, error: documentResolution.error };
     const linkedDocument = documentResolution.document;
 
-    await prisma.journalEntry.update({
-      where: { id: entryId },
-      data: { documentId: linkedDocument?.id ?? null },
+    // Statut et exercice relus sous verrou (relecture R4) : une écriture
+    // validée ou clôturée entre-temps n'est pas modifiée.
+    await prisma.$transaction(async (tx) => {
+      await lockDraftJournalEntries(tx, societyId, [entryId], "modifier");
+      const updated = await tx.journalEntry.updateMany({
+        where: { id: entryId, societyId, status: "BROUILLON" },
+        data: { documentId: linkedDocument?.id ?? null },
+      });
+      if (updated.count !== 1) {
+        throw new JournalEntryNotEditableError("Impossible de modifier l'écriture : elle a changé entre-temps. Rechargez la page.");
+      }
     });
 
     await createAuditLog({
@@ -385,6 +395,7 @@ export async function linkJournalEntryDocument(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof JournalEntryNotEditableError) return { success: false, error: error.message };
     console.error("[linkJournalEntryDocument]", error);
     return { success: false, error: "Erreur lors de la liaison de la pièce GED" };
   }
@@ -406,15 +417,21 @@ export async function deleteJournalEntry(
       return { success: false, error: "Seules les écritures en brouillon peuvent être supprimées" };
     }
 
+    // Exercice puis écriture verrouillés et relus (relecture R4, audit A313 :
+    // un brouillon validé entre la lecture et la transaction était supprimé).
     // A136 : une écriture dont une ligne est lettrée ne se supprime pas (verrou
     // des lignes : un lettrage concurrent attend). A118 : une écriture de
     // dotation supprimée remet sa dotation à comptabiliser, dans la même
     // transaction.
     const releasedDepreciationLines = await prisma.$transaction(async (tx) => {
+      await lockDraftJournalEntries(tx, societyId, [entryId], "supprimer");
       await lockEntryLines(tx, [entryId]);
       await assertEntriesNotLettered(tx, [entryId]);
       const released = await releaseDepreciationLinesForEntries(tx, [entryId]);
-      await tx.journalEntry.delete({ where: { id: entryId } });
+      const deleted = await tx.journalEntry.deleteMany({ where: { id: entryId, societyId, status: "BROUILLON" } });
+      if (deleted.count !== 1) {
+        throw new JournalEntryNotEditableError("Impossible de supprimer l'écriture : elle a changé entre-temps. Rechargez la page.");
+      }
       return released;
     });
 
@@ -439,6 +456,7 @@ export async function deleteJournalEntry(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof LetteredLineError) return { success: false, error: error.message };
+    if (error instanceof JournalEntryNotEditableError) return { success: false, error: error.message };
     console.error("[deleteJournalEntry]", error);
     return { success: false, error: "Erreur lors de la suppression de l'écriture" };
   }

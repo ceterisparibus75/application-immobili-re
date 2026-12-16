@@ -210,19 +210,6 @@ export async function bulkImportJournalEntries(
           continue;
         }
 
-        const existing = await prisma.journalEntry.findFirst({
-          where: {
-            societyId,
-            journalType,
-            entryDate,
-            ...(entry.piece ? { piece: entry.piece } : { label: entry.label }),
-          },
-        });
-        if (existing) {
-          recordSkipped(entry, "Écriture déjà présente");
-          continue;
-        }
-
         const resolvedLines: Array<{ accountId: string; label: string; debit: number; credit: number }> = [];
         let lineError = false;
         for (const line of entry.lines) {
@@ -260,8 +247,23 @@ export async function bulkImportJournalEntries(
         // Exercice résolu et verrouillé (FOR SHARE) dans la transaction qui
         // crée l'écriture : une clôture concurrente attend, puis l'écriture
         // est refusée si l'exercice a été clôturé (relecture A294, A2).
-        await prisma.$transaction(async (tx) => {
+        // Doublon contrôlé DANS la transaction, sous un verrou consultatif sur la
+        // clé d'import (société, journal, date, pièce ou libellé), pris APRÈS le
+        // verrou d'exercice (audit A314 : deux imports simultanés de la même
+        // pièce relisaient la même absence et créaient deux brouillons). Les
+        // saisies manuelles ne prennent pas ce verrou et ne sont pas gênées.
+        const duplicateWhere = {
+          societyId,
+          journalType,
+          entryDate,
+          ...(entry.piece ? { piece: entry.piece } : { label: entry.label }),
+        };
+        const importKey = `journal-import:${societyId}:${journalType}:${entryDate.toISOString()}:${entry.piece ? `p:${entry.piece}` : `l:${entry.label}`}`;
+        const created = await prisma.$transaction(async (tx) => {
           const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, entryDate);
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${importKey}))`;
+          const existing = await tx.journalEntry.findFirst({ where: duplicateWhere, select: { id: true } });
+          if (existing) return false;
           await tx.journalEntry.create({
             data: {
               societyId,
@@ -275,7 +277,12 @@ export async function bulkImportJournalEntries(
               lines: { create: resolvedLines },
             },
           });
+          return true;
         });
+        if (!created) {
+          recordSkipped(entry, "Écriture déjà présente");
+          continue;
+        }
         imported++;
       } catch (e) {
         const reason = e instanceof Error ? e.message : "Erreur";

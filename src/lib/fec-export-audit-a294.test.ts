@@ -137,7 +137,7 @@ describe("A297 — le FEC d'un exercice clos ne change pas quand une fiche est r
     expect(reExport.numberingMode).toBe("definitive");
   });
 
-  it("une ligne figée dont le numéro ne correspond plus est recalculée (jamais de numéro incohérent)", async () => {
+  it("une ligne figée dont le numéro ne correspond plus : anomalie bloquante, jamais de recalcul silencieux", async () => {
     const data = closedEntries("Martin Durand");
     data.entries[0].lines[0].fecFrozenRow = "VT\tJournal\t00000099\tligne périmée";
     prismaMock.journalEntry.findMany.mockResolvedValue(data.entries as never);
@@ -145,7 +145,9 @@ describe("A297 — le FEC d'un exercice clos ne change pas quand une fiche est r
     prismaMock.tenant.findMany.mockResolvedValue([data.tenant] as never);
     const result = await generateFec(SOCIETY_ID, { fiscalYearId: FISCAL_YEAR_ID });
     expect(result.content).not.toContain("ligne périmée");
-    expect(result.content).toContain("Martin Durand");
+    expect(result.anomalies).toContainEqual(
+      expect.objectContaining({ severity: "error", message: expect.stringMatching(/ligne figee .* ne correspond plus/) })
+    );
   });
 });
 

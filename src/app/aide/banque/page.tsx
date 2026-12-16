@@ -143,7 +143,7 @@ export default function BanquePage() {
           Chaque écriture a un statut : <strong>Brouillon</strong> (modifiable), <strong>Validée</strong> (figée, prise en compte dans les rapports) ou <strong>Clôturée</strong> (exercice fermé).
         </p>
         <p>
-          Une écriture n'est validée que si elle est équilibrée au centime près : total des débits égal au total des crédits, chaque ligne portant un débit ou un crédit, jamais les deux, et aucun montant négatif. Un brouillon importé déséquilibré (import d'un grand livre) doit être corrigé avant sa validation ; le message cite la pièce et l'écart. À la saisie, l'indicateur « équilibrée » suit la même règle : un écart de 0,01 € doit être soldé.
+          Une écriture n'est validée que si elle est équilibrée au centime près : total des débits égal au total des crédits, chaque ligne portant un débit ou un crédit, jamais les deux, et aucun montant négatif. Un brouillon importé déséquilibré (import d'un grand livre) doit être corrigé avant sa validation ; le message cite la pièce et l'écart. À la saisie, l'indicateur « équilibrée » suit la même règle : un écart de 0,01 € doit être soldé. Seul un brouillon se supprime ou se modifie : si l&apos;écriture a été validée (ou son exercice clôturé) entre l&apos;affichage de la page et votre action, l&apos;opération est refusée et rien n&apos;est modifié. Un import qui contient une écriture déjà présente (même journal, même date, même pièce) l&apos;écarte, y compris si deux imports identiques sont lancés en même temps.
         </p>
         <InfoBox type="warning">
           Les écritures en brouillon doivent être validées avant la clôture de l'exercice. Une alerte s'affiche si des brouillons existent au moment de la clôture.

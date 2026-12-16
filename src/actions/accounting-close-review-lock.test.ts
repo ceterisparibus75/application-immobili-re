@@ -9,9 +9,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@/actions/accounting-fec-numbering", () => ({
-  assignFecNumbersToFiscalYear: vi.fn().mockResolvedValue({ success: true }),
-}));
 // Empreintes : toute révision validée est considérée à jour (le sujet est le verrou, pas A161).
 vi.mock("@/lib/account-review-fingerprint", () => ({
   emptyMovementFingerprint: () => ({}),

@@ -6,7 +6,8 @@
 -- même chose au build Vercel (`prisma migrate deploy`) ; ce script sert à
 -- l'appliquer à la main avant, et à contrôler les données.
 --
--- Partie 1 — structure (idempotente, additive)
+-- Partie 1 — structure (idempotente, additive) : colonne "fecFrozenRow" et
+--            index unique partiel du numéro FEC par exercice
 -- Partie 2 — aperçu en LECTURE SEULE (à passer et à lire avant toute reprise)
 -- Partie 3 — reprise des données : AUCUNE écriture SQL. Les exercices déjà
 --            clos sont repris par l'application (bouton « Reprendre la
@@ -30,6 +31,33 @@ BEGIN
       AND column_name = 'fecFrozenRow'
   ) THEN
     ALTER TABLE "JournalEntryLine" ADD COLUMN "fecFrozenRow" TEXT;
+  END IF;
+END $$;
+
+-- Unicité du numéro FEC dans un exercice (relecture du chantier, point 9) :
+-- index unique PARTIEL, les écritures non numérotées (NULL) n'y figurent pas.
+-- Production au 16/12/2026 : 0 doublon. Construction non CONCURRENTLY (la
+-- migration Prisma s'exécute en transaction) : écritures de la table bloquées
+-- le temps de la construction, quelques secondes. Un doublon existant fait
+-- échouer la création avec un message explicite (rien n'est modifié).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname = current_schema()
+      AND indexname = 'JournalEntry_fiscalYearId_fecEcritureNum_key'
+  ) THEN
+    IF EXISTS (
+      SELECT 1 FROM "JournalEntry"
+      WHERE "fecEcritureNum" IS NOT NULL
+      GROUP BY "fiscalYearId", "fecEcritureNum"
+      HAVING COUNT(*) > 1
+    ) THEN
+      RAISE EXCEPTION 'Numéros FEC en double dans un exercice : corrigez-les (requête 2.3 de scripts/20261216_comptabilite_fec.sql) avant de créer l''index unique.';
+    END IF;
+    CREATE UNIQUE INDEX "JournalEntry_fiscalYearId_fecEcritureNum_key"
+      ON "JournalEntry" ("fiscalYearId", "fecEcritureNum")
+      WHERE "fecEcritureNum" IS NOT NULL;
   END IF;
 END $$;
 
