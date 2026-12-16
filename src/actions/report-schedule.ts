@@ -12,6 +12,7 @@ import {
   type UpdateReportScheduleInput,
 } from "@/validations/report";
 import { computeNextRunAt } from "@/lib/reports/consolidated";
+import { classifyRecipientProofs, REPORT_SCHEDULE_PROOF_ENTITY } from "@/lib/report-delivery-proofs";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -32,6 +33,8 @@ export async function getReportSchedules(
   nextRunAt: Date;
   createdBy: { name: string | null; email: string };
   createdAt: Date;
+  /** A444 : adresses rejetées par le serveur du destinataire lors de la dernière période envoyée. */
+  knownRejections: string[];
 }> }>> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -41,14 +44,58 @@ export async function getReportSchedules(
       include: { createdBy: { select: { name: true, email: true } } },
       orderBy: { createdAt: "desc" },
     });
+    const rejections = await knownRejectionsBySchedule(societyId, schedules.map((s) => s.id));
 
-    return { success: true, data: { schedules } };
+    return {
+      success: true,
+      data: { schedules: schedules.map((s) => ({ ...s, knownRejections: rejections.get(s.id) ?? [] })) },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[getReportSchedules]", error);
     return { success: false, error: "Erreur lors du chargement des planifications" };
   }
+}
+
+/**
+ * Rejets connus de la dernière période envoyée de chaque planification (A444, 16/12/2026) :
+ * preuves d'envoi `REPORT_SCHEDULE` de la période la plus récente (`entityId`
+ * `<planification>:<période>`), classées par `classifyRecipientProofs`. Information
+ * d'affichage : une panne de lecture n'empêche pas la liste (aucun rejet affiché).
+ */
+async function knownRejectionsBySchedule(societyId: string, scheduleIds: string[]): Promise<Map<string, string[]>> {
+  const result = new Map<string, string[]>();
+  if (scheduleIds.length === 0) return result;
+  try {
+    const latest = await prisma.emailDeliveryProof.findMany({
+      where: { societyId, entityType: REPORT_SCHEDULE_PROOF_ENTITY, entityId: { not: null } },
+      orderBy: { createdAt: "desc" },
+      distinct: ["entityId"],
+      select: { entityId: true },
+      take: 500,
+    });
+    const latestPeriod = new Map<string, string>();
+    for (const { entityId } of latest ?? []) {
+      const scheduleId = entityId?.split(":")[0];
+      if (entityId && scheduleId && scheduleIds.includes(scheduleId) && !latestPeriod.has(scheduleId)) {
+        latestPeriod.set(scheduleId, entityId);
+      }
+    }
+    if (latestPeriod.size === 0) return result;
+    const proofs = await prisma.emailDeliveryProof.findMany({
+      where: { societyId, entityType: REPORT_SCHEDULE_PROOF_ENTITY, entityId: { in: [...latestPeriod.values()] } },
+      select: { entityId: true, recipientEmail: true, status: true },
+    });
+    for (const [scheduleId, entityId] of latestPeriod) {
+      const periodProofs = (proofs ?? []).filter((proof) => proof.entityId === entityId);
+      const { rejected } = classifyRecipientProofs(periodProofs.map((p) => p.recipientEmail), periodProofs);
+      if (rejected.length > 0) result.set(scheduleId, rejected);
+    }
+  } catch (error) {
+    console.error("[getReportSchedules] rejets connus", error);
+  }
+  return result;
 }
 
 // ── Création ───────────────────────────────────────────────────

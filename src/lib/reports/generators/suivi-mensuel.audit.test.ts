@@ -229,6 +229,22 @@ describe("suivi mensuel — audit A356 à A361", () => {
     expect(drawn).toContain("123 457");
   });
 
+  it("relecture : un montant mensuel d'un million ou plus s'affiche « 1,2 M », jamais tronqué", async () => {
+    const huge = invoice("Très gros", 1, 1_234_567.89);
+    const r = await run([huge], []);
+    expect(r.detail[0].months[2]).toBe("1,2 M");
+    const drawn = r.textCalls.map((t) => t.text);
+    expect(drawn).toContain("1,2 M");
+    // Avant : montant coupé par la largeur de colonne sans marque (« 1 234 56 ») ; désormais
+    // toute troncature d'une cellule finit par « … » (récapitulatif en euros compris).
+    expect(drawn.filter((t) => /^-?\d[\d  ]*(,\d*)?$/.test(t) && t.replace(/\D/g, "").startsWith("123456"))).toEqual([]);
+  });
+
+  it("relecture : 999 999,60 € arrondi au million s'affiche « 1,0 M »", async () => {
+    const r = await run([invoice("Pile", 1, 999_999.6)], []);
+    expect(r.detail[0].months[2]).toBe("1,0 M");
+  });
+
   it("relecture : mention des pertes complète, sur plusieurs lignes", async () => {
     const lost = Array.from({ length: 8 }, (_, i) =>
       invoice(`Locataire au nom assez long numéro ${i}`, 200 + i, 1000, { status: "IRRECOUVRABLE" }));

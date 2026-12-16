@@ -73,6 +73,7 @@ interface Schedule {
   nextRunAt: Date;
   createdBy: { name: string | null; email: string };
   createdAt: Date;
+  knownRejections?: string[];
 }
 
 // ── Composant principal ──────────────────────────────────────────
@@ -244,6 +245,19 @@ export default function PlanificationPage() {
                     <span>Dernier envoi : {formatDate(schedule.lastSentAt)}</span>
                   )}
                 </div>
+                {(schedule.knownRejections?.length ?? 0) > 0 && (
+                  <div className="flex items-start gap-1.5 text-xs text-destructive">
+                    <AlertCircle className="h-3 w-3 mt-0.5 shrink-0" />
+                    <span>
+                      Rapport rejeté par la messagerie du destinataire lors du dernier envoi
+                      ({schedule.knownRejections!.join(", ")}) : il n&apos;a pas été reçu et ne sera pas renvoyé
+                      pour cette période. Vérifiez l&apos;adresse.{" "}
+                      <Link href="/documents/preuves-envoi?type=REPORT_SCHEDULE&status=BOUNCED" className="underline">
+                        Voir les preuves d&apos;envoi
+                      </Link>
+                    </span>
+                  </div>
+                )}
               </CardContent>
             </Card>
           ))}

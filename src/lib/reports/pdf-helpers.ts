@@ -88,9 +88,13 @@ export function drawTableRow(
     // Plafond large : la largeur de colonne décide de la troncature (avant : 40 caractères,
     // qui coupaient « — lot » et « (2) » d'un libellé pourtant à la bonne largeur, A359).
     let text = String(c).slice(0, 120);
-    // Truncate text to fit within column width
-    while (text.length > 1 && font.widthOfTextAtSize(text, FONT_TABLE) > maxW) {
-      text = text.slice(0, -1);
+    // Troncature à la largeur de colonne, toujours signalée par « … » (relecture du 16/12/2026 :
+    // un montant coupé sans marque — « 1 000 00 » pour 1 000 000 — se lisait comme un montant faux).
+    if (font.widthOfTextAtSize(text, FONT_TABLE) > maxW) {
+      while (text.length > 1 && font.widthOfTextAtSize(`${text}…`, FONT_TABLE) > maxW) {
+        text = text.slice(0, -1);
+      }
+      text = `${text.trimEnd()}…`;
     }
     const tw = font.widthOfTextAtSize(text, FONT_TABLE);
     let tx = x;

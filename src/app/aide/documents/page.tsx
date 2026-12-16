@@ -104,7 +104,7 @@ export default function DocumentsPage() {
           Les indicateurs (visiteurs identifiés, accès des 7 derniers jours) portent sur toute la vie de la dataroom ; l'historique affiche les 50 derniers accès. Les cases de la checklist de préparation s'enregistrent une par une : deux personnes peuvent cocher en même temps sans effacer le travail de l'autre.
         </p>
         <p>
-          <strong>Rapports programmés</strong> : cochez « Activer l'envoi automatique », choisissez la fréquence (quotidienne, hebdomadaire ou mensuelle) et les destinataires (10 au plus). Chaque matin, les destinataires dont le rapport est dû reçoivent par email les statistiques de consultation de la période, une seule fois par jour, par semaine ou par mois. Le bloc indique la date du dernier envoi ; si l'envoi échoue, il est retenté le lendemain.
+          <strong>Rapports programmés</strong> : cochez « Activer l'envoi automatique », choisissez la fréquence (quotidienne, hebdomadaire ou mensuelle) et les destinataires (10 au plus). Chaque matin, les destinataires dont le rapport est dû reçoivent par email les statistiques de consultation de la période, une seule fois par jour, par semaine ou par mois. Le bloc indique la date du dernier envoi ; si l'envoi échoue, il est retenté le lendemain, sans renvoyer le rapport aux destinataires qui l'ont déjà reçu dans la période. Une adresse rejetée par la messagerie de son destinataire n'est pas relancée pour la période. Chaque envoi figure dans les preuves d'envoi (type « Rapport de dataroom »).
         </p>
         <InfoBox type="warning">
           Le destinataire de la salle de données n'a accès qu'aux documents que vous avez explicitement sélectionnés. Il ne peut pas naviguer dans l'application ni voir d'autres données.
