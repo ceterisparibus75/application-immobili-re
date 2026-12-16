@@ -20,17 +20,17 @@ describe("DataroomDocumentPicker", () => {
 
   it("charge la première page à l'affichage, puis la suivante sur demande", async () => {
     searchDocumentsForDataroom
-      .mockResolvedValueOnce({ items: docs(0, 20), hasMore: true })
-      .mockResolvedValueOnce({ items: docs(20, 3), hasMore: false });
+      .mockResolvedValueOnce({ items: docs(0, 20), hasMore: true, nextCursor: "1767225600000.d19" })
+      .mockResolvedValueOnce({ items: docs(20, 3), hasMore: false, nextCursor: null });
     const onSelect = vi.fn();
     render(<DataroomDocumentPicker societyId="s1" dataroomId="dr1" selectedId="" onSelect={onSelect} />);
 
     expect(await screen.findByText("Doc 0.pdf")).toBeTruthy();
-    expect(searchDocumentsForDataroom).toHaveBeenCalledWith("s1", "dr1", { query: "", page: 0 });
+    expect(searchDocumentsForDataroom).toHaveBeenCalledWith("s1", "dr1", { query: "", cursor: null });
 
     fireEvent.click(screen.getByRole("button", { name: "Afficher plus" }));
     expect(await screen.findByText("Doc 22.pdf")).toBeTruthy();
-    expect(searchDocumentsForDataroom).toHaveBeenLastCalledWith("s1", "dr1", { query: "", page: 1 });
+    expect(searchDocumentsForDataroom).toHaveBeenLastCalledWith("s1", "dr1", { query: "", cursor: "1767225600000.d19" });
     expect(screen.queryByRole("button", { name: "Afficher plus" })).toBeNull();
 
     fireEvent.click(screen.getByText("Doc 3.pdf"));
@@ -43,18 +43,18 @@ describe("DataroomDocumentPicker", () => {
       let resolveFirst: (v: unknown) => void = () => {};
       searchDocumentsForDataroom
         .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
-        .mockResolvedValueOnce({ items: [{ id: "b", fileName: "Bail.pdf", category: null }], hasMore: false });
+        .mockResolvedValueOnce({ items: [{ id: "b", fileName: "Bail.pdf", category: null }], hasMore: false, nextCursor: null });
       render(<DataroomDocumentPicker societyId="s1" dataroomId="dr1" selectedId="" onSelect={vi.fn()} />);
       await act(async () => { vi.advanceTimersByTime(0); });
 
       fireEvent.change(screen.getByPlaceholderText("Rechercher un document…"), { target: { value: "bail" } });
       await act(async () => { vi.advanceTimersByTime(300); });
-      await act(async () => { resolveFirst({ items: docs(0, 2), hasMore: false }); });
+      await act(async () => { resolveFirst({ items: docs(0, 2), hasMore: false, nextCursor: null }); });
 
       vi.useRealTimers();
       await waitFor(() => expect(screen.getByText("Bail.pdf")).toBeTruthy());
       expect(screen.queryByText("Doc 0.pdf")).toBeNull();
-      expect(searchDocumentsForDataroom).toHaveBeenLastCalledWith("s1", "dr1", { query: "bail", page: 0 });
+      expect(searchDocumentsForDataroom).toHaveBeenLastCalledWith("s1", "dr1", { query: "bail", cursor: null });
     } finally {
       vi.useRealTimers();
     }
