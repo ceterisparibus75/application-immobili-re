@@ -477,30 +477,27 @@ function CreateUserDialog({
     }
 
     startTransition(async () => {
-      // 1. Créer l'utilisateur (ou récupérer l'existant)
-      const createResult = await createUser({ name, firstName, email });
-      if (!createResult.success || !createResult.data) {
-        toast.error(createResult.error ?? "Erreur lors de la création");
-        return;
-      }
-
-      // 2. Assigner à la société
-      const assignResult = await assignUserToSociety({
-        userId: createResult.data.id,
+      // Création et rattachement en une seule opération (A232) ; l'invitation ne part qu'après
+      // le rattachement et son échec est signalé (A233).
+      const createResult = await createUser({
+        name,
+        firstName,
+        email,
         societyId: selectedSociety,
         role: role as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE",
       });
-
-      if (assignResult.success) {
-        if (createResult.data.alreadyActive) {
-          toast.success("Utilisateur existant ajouté à la société");
-        } else {
-          toast.success("Utilisateur créé et invité par email");
-        }
-        onClose();
-      } else {
-        toast.error(assignResult.error ?? "Créé mais erreur d'assignation");
+      if (!createResult.success || !createResult.data) {
+        toast.error(createResult.error ?? "Erreur lors de la création");
+        // Compte rattaché mais invitation non partie : la liste doit le montrer.
+        if (createResult.error?.includes("Renvoyer l'invitation")) onClose();
+        return;
       }
+      if (createResult.data.alreadyActive) {
+        toast.success("Utilisateur existant ajouté à la société");
+      } else {
+        toast.success("Utilisateur créé et invité par email");
+      }
+      onClose();
     });
   }
 

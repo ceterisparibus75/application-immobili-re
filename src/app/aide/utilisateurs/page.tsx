@@ -120,10 +120,10 @@ export default function UtilisateursPage() {
           <p>Depuis le menu déroulant utilisateur en haut à droite, cliquez sur <strong>Utilisateurs</strong>, ou ouvrez la rubrique <strong>Documents et réglages › Utilisateurs</strong> du menu.</p>
         </HelpStep>
         <HelpStep number={2} title="Créez le nouvel utilisateur">
-          <p>Cliquez sur <strong>Créer un utilisateur</strong>. Renseignez l'email, le nom et le prénom. Un mot de passe temporaire sera envoyé automatiquement par email.</p>
+          <p>Cliquez sur <strong>Créer un utilisateur</strong>. Renseignez l'email, le nom, le prénom et le rôle. Le compte est créé et rattaché à la société en une seule fois ; ensuite seulement, un courriel d'invitation lui envoie un lien (valable 72 heures) pour créer son mot de passe. Si l'adresse correspond déjà à un compte activé, celui-ci est simplement ajouté à la société, sans courriel.</p>
         </HelpStep>
-        <HelpStep number={3} title="Attribuez un rôle">
-          <p>Sélectionnez le rôle de l'utilisateur pour la société courante. Vous pouvez aussi l'ajouter à d'autres sociétés avec des rôles différents.</p>
+        <HelpStep number={3} title="Vérifiez l'envoi de l'invitation">
+          <p>Si la messagerie refuse le courriel, un message vous le dit avec le motif : le compte reste rattaché à la société et l'invitation est « à renvoyer ». Utilisez <strong>Renvoyer l'invitation</strong> dans la liste des utilisateurs ; un nouvel essai de création avec la même adresse reprend aussi là où l'opération s'était arrêtée. Vous pouvez ensuite l'ajouter à d'autres sociétés avec des rôles différents.</p>
         </HelpStep>
         <InfoBox type="warning">
           Le nombre d'utilisateurs est limité selon votre plan d'abonnement. Vérifiez votre quota dans Mon compte &gt; Abonnement.

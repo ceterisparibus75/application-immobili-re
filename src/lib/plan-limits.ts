@@ -173,20 +173,28 @@ export async function checkSocietyLimit(userId: string): Promise<{ allowed: bool
 /**
  * Verifie si une societe a atteint la limite d'utilisateurs de son plan.
  */
-export async function checkUserLimit(societyId: string): Promise<{ allowed: boolean; message?: string }> {
-  if (await isSocietyBillingExempt(societyId)) return { allowed: true };
+/** Plafond d'utilisateurs du plan effectif d'une société (`limited: false` si exemptée ou illimité). */
+export type UserSeatLimit = { limited: false } | { limited: true; maxUsers: number; message: string };
+
+export async function getUserSeatLimit(societyId: string): Promise<UserSeatLimit> {
+  if (await isSocietyBillingExempt(societyId)) return { limited: false };
   const plan = await getEffectivePlan(societyId);
   const limits = PLANS[plan];
+  if (limits.maxUsers === -1) return { limited: false };
+  return {
+    limited: true,
+    maxUsers: limits.maxUsers,
+    message: `Limite de ${limits.maxUsers} utilisateurs atteinte pour le plan ${limits.name}. Passez au plan supérieur.`,
+  };
+}
 
-  if (limits.maxUsers === -1) return { allowed: true };
+/** Vérifie si une société peut accueillir un nouveau membre. */
+export async function checkUserLimit(societyId: string): Promise<{ allowed: boolean; message?: string }> {
+  const limit = await getUserSeatLimit(societyId);
+  if (!limit.limited) return { allowed: true };
 
   const count = await prisma.userSociety.count({ where: { societyId } });
-  if (count >= limits.maxUsers) {
-    return {
-      allowed: false,
-      message: `Limite de ${limits.maxUsers} utilisateurs atteinte pour le plan ${limits.name}. Passez au plan supérieur.`,
-    };
-  }
+  if (count >= limit.maxUsers) return { allowed: false, message: limit.message };
   return { allowed: true };
 }
 
