@@ -5,8 +5,15 @@ import { ForbiddenError } from "@/lib/permissions";
 import type { ActionResult } from "@/actions/society";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
-import { computeProposalForLeaseRecord, getIndicesForType, loadLeaseRevisionProposal } from "@/lib/rent-revision-loader";
 import {
+  computeProposalForLeaseRecord,
+  getIndicesForType,
+  loadLeaseRevisionProposal,
+  renewalDatesOf,
+} from "@/lib/rent-revision-loader";
+import {
+  computeValidatedEffectiveDate,
+  dpeFreezeStartDate,
   isDpeFreezeApplicable,
   isLeaseRevisable,
   parseIndexQuarter,
@@ -47,14 +54,20 @@ export type LeaseRentSimulation = {
   defaultVariationSource: "INDEX_AVERAGE" | "FIXED_RATE" | "FALLBACK";
   frozen: boolean;
   /**
+   * Début du gel DPE pour ce bail (premier contrat conclu, renouvelé ou reconduit
+   * à partir du seuil légal), ISO ; null si le gel ne s'applique pas. Les
+   * échéances projetées à partir de cette date sont gelées.
+   */
+  freezeFrom: string | null;
+  /**
    * Proposition de révision en attente périmée (motif RENT_CHANGED : le loyer a changé
    * depuis) : exclue du loyer de départ et du calendrier, à recalculer (A350).
    */
   staleProposal: boolean;
   /**
-   * Proposition de révision en attente sur un logement au loyer gelé (DPE F/G) :
-   * le gel prime, la simulation part du loyer en vigueur ; proposition à
-   * réexaminer (A440).
+   * Proposition de révision en attente qui AUGMENTE le loyer d'un logement au
+   * loyer gelé (DPE F/G) à sa date d'effet : le gel prime, la simulation part du
+   * loyer en vigueur ; proposition à rejeter (A440).
    */
   frozenPendingProposal: boolean;
   result: RentSimulationResult;
@@ -117,16 +130,38 @@ export async function getLeaseRentSimulation(
     }
 
     // Gel DPE (A440) : le moteur renvoie d'abord PENDING_EXISTS quand une proposition est en
-    // attente, ce qui masquait DPE_FREEZE. Le gel est évalué à part, avec la même règle
-    // (`isDpeFreezeApplicable`) à la date de la proposition : il prime, la simulation part du
-    // loyer en vigueur et la proposition est signalée à réexaminer.
+    // attente, ce qui masquait DPE_FREEZE. Le gel est évalué à part, avec la règle unique
+    // (`isDpeFreezeApplicable` : contrat en cours conclu, renouvelé ou reconduit à partir du
+    // 24/08/2022, après le 01/07/2024 outre-mer — art. 17-1, III et 25-9 de la loi du 6 juillet
+    // 1989, art. 159, IV de la loi n° 2021-1104), à la date d'effet que retiendrait la
+    // validation aujourd'hui (`computeValidatedEffectiveDate`, comme `validateRevision`). Seule
+    // une proposition qui AUGMENTE le loyer est gelée : une baisse ou un loyer inchangé reste
+    // validable et alimente la simulation.
+    const freezeInput = {
+      regime: proposal.regime,
+      leaseType: lease.leaseType,
+      dpeClass: resolveDpeClass(lease.lot?.dpeClass, lease.lot?.building?.diagnostics ?? []).dpeClass,
+      startDate: lease.startDate,
+      endDate: lease.endDate,
+      durationMonths: lease.durationMonths,
+      renewalDates: renewalDatesOf(lease.amendments),
+      postalCode: lease.lot?.building?.postalCode ?? null,
+    };
+    const freezeFrom = dpeFreezeStartDate(freezeInput);
     const pendingRevision = proposal.pendingRevision;
+    const pendingRecord = pendingRevision ? (lease.rentRevisions ?? []).find((r) => r.id === pendingRevision.id) : undefined;
     const frozenPendingProposal =
       pendingRevision !== null &&
+      pendingRevision.newRentHT - pendingRevision.previousRentHT > 0.005 &&
       isDpeFreezeApplicable(
-        proposal.regime,
-        resolveDpeClass(lease.lot?.dpeClass, lease.lot?.building?.diagnostics ?? []).dpeClass,
-        pendingRevision.scheduledDate ?? proposal.scheduledDate,
+        freezeInput,
+        computeValidatedEffectiveDate({
+          regime: proposal.regime,
+          scheduledDate: pendingRevision.scheduledDate,
+          proposedEffectiveDate: pendingRevision.effectiveDate,
+          notifiedAt: pendingRecord?.notifiedAt ?? null,
+          validationDate: now,
+        }),
       );
     const frozen = proposal.blockReason?.code === "DPE_FREEZE" || frozenPendingProposal;
     const pending = frozenPendingProposal ? null : pendingRevision;
@@ -154,6 +189,7 @@ export async function getLeaseRentSimulation(
       years: parsed.data.years,
       now,
       frozen,
+      freezeFrom,
       uncappedTargetRentHT: parsed.data.uncappedTargetRentHT ?? null,
       indexationUpOnly: lease.indexationUpOnly,
       indexationFloorPct: lease.indexationFloorPct,
@@ -179,6 +215,7 @@ export async function getLeaseRentSimulation(
         defaultVariationPct,
         defaultVariationSource,
         frozen,
+        freezeFrom: freezeFrom ? freezeFrom.toISOString() : null,
         staleProposal,
         frozenPendingProposal,
         result,

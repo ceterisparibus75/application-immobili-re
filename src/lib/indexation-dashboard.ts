@@ -7,6 +7,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import {
   computeProposalForLeaseRecord,
   getIndicesForType,
+  renewalDatesOf,
   revisionLeaseSelect,
   type IndexCache,
 } from "@/lib/rent-revision-loader";
@@ -56,8 +57,11 @@ export const indexationDashboardLeaseSelect = {
       rejectionReason: true,
     },
   },
+  // Avenants de loyer (rappels, cohérence) et renouvellements (gel DPE, même
+  // clé que revisionLeaseSelect) : les consommateurs du loyer filtrent
+  // `rentAmendments` ci-dessous.
   amendments: {
-    where: { newRentHT: { not: null } },
+    where: { OR: [{ newRentHT: { not: null } }, { amendmentType: "RENOUVELLEMENT" }] },
     orderBy: { effectiveDate: "asc" },
     select: {
       amendmentNumber: true,
@@ -187,6 +191,7 @@ export async function loadIndexationDashboard(
     const tenantName = tenantDisplayName(lease.tenant);
     const lotLabel = `${lease.lot.building.name} — Lot ${lease.lot.number}`;
     const territory = resolveCapTerritory(lease.lot.building.postalCode);
+    const rentAmendments = lease.amendments.filter((a) => a.newRentHT != null);
 
     const integrityIssues = checkLeaseRevisionIntegrity({
       currentRentHT: lease.currentRentHT,
@@ -197,7 +202,7 @@ export async function loadIndexationDashboard(
       initialIndexQuarter: lease.initialIndexQuarter,
       revisionFrequency: lease.revisionFrequency,
       revisions: lease.rentRevisions,
-      amendments: lease.amendments,
+      amendments: rentAmendments,
       rentSteps: lease.rentSteps,
       indices,
     });
@@ -220,7 +225,7 @@ export async function loadIndexationDashboard(
         revisionCustomDay: lease.revisionCustomDay,
         frequencyMonths: getEffectiveRevisionFrequency(proposal.regime, lease.revisionFrequency),
       },
-      amendments: lease.amendments,
+      amendments: rentAmendments,
       indices,
       territory,
       tenantIsSme: lease.tenantIsSme,
@@ -328,7 +333,14 @@ export async function loadIndexationDashboard(
       lease,
       revisions: lease.rentRevisions,
       indices,
-      context: { dpeClass: dpe.dpeClass, dpeSource: dpe.source, territory, lastFixationRentHT: lease.baseRentHT },
+      context: {
+        dpeClass: dpe.dpeClass,
+        dpeSource: dpe.source,
+        territory,
+        postalCode: lease.lot.building.postalCode,
+        renewalDates: renewalDatesOf(lease.amendments),
+        lastFixationRentHT: lease.baseRentHT,
+      },
     });
   }
 

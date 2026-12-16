@@ -271,8 +271,10 @@ describe("validateRevision", () => {
   })
 
   describe("A440 : gel DPE (logement F/G), décision du 16/12/2026", () => {
-    const habitation = (lot: unknown) => ({
+    // Bail vide de 3 ans conclu le 01/01/2024 (après le 24/08/2022) : gel applicable.
+    const habitation = (lot: unknown, contract: Record<string, unknown> = {}) => ({
       id: LEASE_CUID, status: "EN_COURS", currentRentHT: 1000, leaseType: "HABITATION", indexationRegime: null, lot,
+      startDate: d(2024, 1, 1), endDate: d(2027, 1, 1), durationMonths: 36, amendments: [], ...contract,
     })
     const frozenProposal = (overrides: Record<string, unknown> = {}) =>
       pendingRevision({
@@ -288,7 +290,7 @@ describe("validateRevision", () => {
       prismaMock.rentRevision.findFirst.mockResolvedValue(frozenProposal() as never)
       const r = await validateRevision(SOCIETY_ID, VALID_CUID)
       expect(r.success).toBe(false)
-      expect(r.error).toBe("Logement classé F ou G : hausse de loyer interdite (gel), rejetez la proposition")
+      expect(r.error).toBe("Hausse non applicable : logement classé F ou G (art. 17-1, III, loi du 6 juillet 1989)")
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
       expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
       expect(prismaMock.lease.updateMany).not.toHaveBeenCalled()
@@ -304,7 +306,45 @@ describe("validateRevision", () => {
         }) as never,
       )
       const r = await validateRevision(SOCIETY_ID, VALID_CUID)
-      expect(r.error).toContain("hausse de loyer interdite (gel)")
+      expect(r.error).toContain("Hausse non applicable : logement classé F ou G")
+    })
+
+    it("contrat en cours conclu avant le 24/08/2022 et pas encore reconduit : la hausse est validée (art. 159, IV)", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(d(2026, 12, 16))
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      // Bail de 6 ans du 01/03/2021 (fin 01/03/2027) : gel seulement à la reconduction.
+      prismaMock.rentRevision.findFirst.mockResolvedValue(
+        frozenProposal({
+          lease: habitation(
+            { dpeClass: "F", building: { postalCode: "69003", diagnostics: [] } },
+            { startDate: d(2021, 3, 1), endDate: d(2027, 3, 1), durationMonths: 72 },
+          ),
+          scheduledDate: d(2026, 12, 1), effectiveDate: d(2026, 12, 16),
+        }) as never,
+      )
+      const r = await validateRevision(SOCIETY_ID, VALID_CUID)
+      expect(r.success).toBe(true)
+      expect(r.data?.newRentHT).toBe(1020)
+    })
+
+    it("renouvellement enregistré après le 24/08/2022 : nouveau contrat, hausse refusée", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(d(2026, 12, 16))
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      prismaMock.rentRevision.findFirst.mockResolvedValue(
+        frozenProposal({
+          lease: habitation(
+            { dpeClass: "F", building: { postalCode: "69003", diagnostics: [] } },
+            {
+              startDate: d(2017, 1, 1), endDate: d(2029, 1, 1), durationMonths: 72,
+              amendments: [{ amendmentType: "RENOUVELLEMENT", effectiveDate: d(2023, 1, 1) }],
+            },
+          ),
+        }) as never,
+      )
+      const r = await validateRevision(SOCIETY_ID, VALID_CUID)
+      expect(r.error).toBe("Hausse non applicable : logement classé F ou G (art. 17-1, III, loi du 6 juillet 1989)")
     })
 
     it("proposition sans hausse : reste validable", async () => {
@@ -340,7 +380,7 @@ describe("validateRevision", () => {
         { validate: (id) => validateRevision(SOCIETY_ID, id), impact },
       )
       expect(result.ok).toBe(false)
-      expect(result.error).toContain("hausse de loyer interdite (gel)")
+      expect(result.error).toContain("Hausse non applicable : logement classé F ou G")
       expect(impact).not.toHaveBeenCalled()
     })
   })

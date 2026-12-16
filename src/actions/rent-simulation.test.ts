@@ -7,7 +7,10 @@ const loaderMocks = vi.hoisted(() => ({
   getIndicesForType: vi.fn(),
   computeProposalForLeaseRecord: vi.fn(),
 }));
-vi.mock("@/lib/rent-revision-loader", () => loaderMocks);
+vi.mock("@/lib/rent-revision-loader", async (original) => ({
+  renewalDatesOf: (await original<typeof import("@/lib/rent-revision-loader")>()).renewalDatesOf,
+  ...loaderMocks,
+}));
 
 import { getLeaseRentSimulation } from "./rent-simulation";
 

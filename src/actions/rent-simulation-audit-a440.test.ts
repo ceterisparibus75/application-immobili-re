@@ -90,6 +90,85 @@ describe("A440 — gel DPE et proposition en attente", () => {
   });
 });
 
+describe("A440 (relecture adverse) — gel DPE : hausse seulement, date de validation, contrat en cours", () => {
+  const ymd = (y: number, m: number, day: number) => new Date(y, m - 1, day);
+  const habitationF = {
+    indexationRegime: "LOI_1989", leaseType: "HABITATION", indexType: "POURCENTAGE_FIXE", fixedAnnualIndexationRate: 3,
+    startDate: ymd(2024, 1, 1), endDate: ymd(2027, 1, 1), durationMonths: 36,
+    lot: { dpeClass: "F", building: { postalCode: "69003", diagnostics: [] } },
+  };
+
+  it("proposition à la BAISSE sur un logement F : pas de « hausse en attente », elle reste le point de départ", async () => {
+    setLease({
+      ...habitationF,
+      rentRevisions: [{ id: "p", status: "PROPOSEE", previousRentHT: 1000, newRentHT: 980, scheduledDate: d(2027), effectiveDate: d(2027) }],
+    });
+    const r = await simulate(3);
+    expect(r.frozenPendingProposal).toBe(false);
+    expect(r.startRentHT).toBe(980);
+    render(createElement(RentSimulator, { societyId, leaseId: id, initial: r }));
+    expect(document.body.textContent).not.toContain("une hausse est en attente");
+  });
+
+  it("gel évalué à la date d'effet de la validation (aujourd'hui), pas à l'échéance", async () => {
+    // Bail vide de 9 ans du 01/12/2017 : reconduit le 01/12/2026 → gel à partir de cette date.
+    // Échéance du 15/11/2026 non notifiée : la validation la daterait du 16/12/2026.
+    setLease({
+      ...habitationF,
+      startDate: ymd(2017, 12, 1), endDate: ymd(2026, 12, 1), durationMonths: 108,
+      rentRevisions: [
+        { id: "p", status: "PROPOSEE", previousRentHT: 1000, newRentHT: 1030, scheduledDate: ymd(2026, 11, 15), effectiveDate: ymd(2026, 11, 15), notifiedAt: null },
+      ],
+    });
+    const r = await simulate(3);
+    expect(r.frozenPendingProposal).toBe(true);
+    expect(r.startRentHT).toBe(1000);
+  });
+
+  it("contrat conclu en 2021 pour 6 ans, pas encore reconduit : pas de gel aujourd'hui, gel projeté à la reconduction", async () => {
+    setLease({ ...habitationF, startDate: ymd(2021, 3, 1), endDate: ymd(2027, 3, 1), durationMonths: 72 });
+    expect((await proposal()).blockReason?.code).not.toBe("DPE_FREEZE");
+    const r = await simulate(3);
+    expect(r.frozen).toBe(false);
+    expect(new Date(r.freezeFrom!).getTime()).toBe(ymd(2027, 3, 1).getTime());
+    // Échéance du 01/03/2026 due et non préparée : effet aujourd'hui, avant la reconduction →
+    // hausse ; échéances à partir du 01/03/2027 : gelées (et non +3 % chaque année).
+    const later = r.result.steps.filter((s) => new Date(s.date).getTime() >= ymd(2027, 3, 1).getTime());
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.every((s) => s.variationPct === 0)).toBe(true);
+    const earlier = r.result.steps.filter((s) => new Date(s.date).getTime() < ymd(2027, 3, 1).getTime());
+    expect(earlier.every((s) => s.variationPct > 0)).toBe(true);
+    render(createElement(RentSimulator, { societyId, leaseId: id, initial: r }));
+    expect(document.body.textContent).toContain("sera gelé à partir du 01/03/2027");
+  });
+
+  it("outre-mer (La Réunion) : contrat conclu le 01/01/2023, avant le 02/07/2024 → pas de gel ; en métropole → gel", async () => {
+    const lease = { ...habitationF, startDate: ymd(2023, 1, 1), endDate: ymd(2029, 1, 1), durationMonths: 72 };
+    setLease({ ...lease, lot: { dpeClass: "F", building: { postalCode: "97400", diagnostics: [] } } });
+    expect((await proposal()).blockReason?.code).not.toBe("DPE_FREEZE");
+    setLease(lease);
+    expect((await proposal()).blockReason?.code).toBe("DPE_FREEZE");
+    expect((await proposal()).blockReason?.message).toContain("art. 17-1, III, loi du 6 juillet 1989");
+  });
+
+  it("meublé (art. 25-9) reconduit le 01/10/2022 : gel", async () => {
+    setLease({ ...habitationF, leaseType: "MEUBLE", startDate: ymd(2021, 10, 1), endDate: ymd(2022, 10, 1), durationMonths: 12 });
+    expect((await proposal()).blockReason?.code).toBe("DPE_FREEZE");
+  });
+
+  it("premier calcul sans simulation affichée : la saisie illisible ne parle pas d'une simulation précédente", async () => {
+    setLease();
+    render(createElement(RentSimulator, { societyId, leaseId: id, initial: null }));
+    fireEvent.change(document.querySelector("#sim-variation") as HTMLInputElement, { target: { value: "quatre" } });
+    fireEvent.click(screen.getByText("Simuler"));
+    await waitFor(() => expect(document.querySelector("p.text-destructive")).not.toBeNull());
+    const message = document.querySelector("p.text-destructive")?.textContent ?? "";
+    expect(message).toContain("est illisible");
+    expect(message).not.toContain("reste celle de la dernière hypothèse calculée");
+    expect(message).toContain("Aucune simulation n'a encore été calculée");
+  });
+});
+
 describe("A443 — seuil L. 145-39 : même règle pour le moteur, le courrier et le simulateur", () => {
   it("fixation 1 000,03 €, loyer 1 250,04 € : les trois déclenchent l'alerte", async () => {
     setLease({ baseRentHT: 1000.03, currentRentHT: 1225.53, fixedAnnualIndexationRate: 2 });

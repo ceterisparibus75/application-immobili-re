@@ -25,6 +25,7 @@ import {
   checkRevisionValidation,
   computeRevisionProposal,
   computeValidatedEffectiveDate,
+  DPE_FREEZE_REFUSAL_MESSAGE,
   formatIndexQuarter,
   isDpeFreezeApplicable,
   resolveDpeClass,
@@ -36,6 +37,7 @@ import {
   buildRevisionProposalContext,
   loadLeaseRevisionProposal,
   proposalToRevisionData,
+  renewalDatesOf,
 } from "@/lib/rent-revision-loader";
 import {
   buildRevisionLetterDataWithLogo,
@@ -45,9 +47,6 @@ import {
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
-/** Message de refus d'une hausse sur un logement au loyer gelé (A440, décision du 16/12/2026). */
-const DPE_FREEZE_VALIDATION_MESSAGE =
-  "Logement classé F ou G : hausse de loyer interdite (gel), rejetez la proposition";
 
 /** Conflit détecté dans la transaction (double validation, loyer modifié). */
 class RevisionConflictError extends Error {}
@@ -102,11 +101,17 @@ export async function validateRevision(
         lease: {
           include: {
             // Classe DPE (gel F/G, A440) : même lecture que le moteur (lot, sinon diagnostic).
+            // Renouvellements et code postal : date du contrat en cours (gel DPE).
+            amendments: {
+              where: { amendmentType: "RENOUVELLEMENT" },
+              select: { amendmentType: true, effectiveDate: true },
+            },
             lot: {
               select: {
                 dpeClass: true,
                 building: {
                   select: {
+                    postalCode: true,
                     diagnostics: {
                       where: { type: { contains: "DPE", mode: "insensitive" } },
                       orderBy: { performedAt: "desc" },
@@ -140,12 +145,24 @@ export async function validateRevision(
     });
     // Gel DPE (A440, décision du 16/12/2026) : une proposition qui AUGMENTE le loyer d'un
     // logement F/G est refusée si le gel s'applique à sa date d'effet (règle unique
-    // `isDpeFreezeApplicable`, celle du moteur et du simulateur). Seul chemin qui valide une
+    // `isDpeFreezeApplicable`, celle du moteur et du simulateur : contrat en cours conclu,
+    // renouvelé ou reconduit à partir du 24/08/2022, ou après le 01/07/2024 outre-mer ;
+    // art. 17-1, III et 25-9 de la loi du 6 juillet 1989, art. 159, IV de la loi du 22 août 2021). Seul chemin qui valide une
     // hausse : la validation groupée passe par cette action, le cron et la préparation
     // manuelle ne valident d'office que des révisions sans changement de loyer.
     const dpeClass = resolveDpeClass(revision.lease.lot?.dpeClass, revision.lease.lot?.building?.diagnostics ?? []).dpeClass;
-    if (revision.newRentHT - revision.previousRentHT > 0.005 && isDpeFreezeApplicable(regime, dpeClass, effectiveDate)) {
-      return { success: false, error: DPE_FREEZE_VALIDATION_MESSAGE };
+    const freezeInput = {
+      regime,
+      leaseType: revision.lease.leaseType,
+      dpeClass,
+      startDate: revision.lease.startDate,
+      endDate: revision.lease.endDate,
+      durationMonths: revision.lease.durationMonths,
+      renewalDates: renewalDatesOf(revision.lease.amendments),
+      postalCode: revision.lease.lot?.building?.postalCode ?? null,
+    };
+    if (revision.newRentHT - revision.previousRentHT > 0.005 && isDpeFreezeApplicable(freezeInput, effectiveDate)) {
+      return { success: false, error: DPE_FREEZE_REFUSAL_MESSAGE };
     }
     const isFixedRate = revision.indexType === "POURCENTAGE_FIXE";
     const newBaseIndexQuarter = isFixedRate ? null : resolveNewBaseIndexQuarter(revision);
