@@ -34,6 +34,9 @@ FAILED_CANDIDATES=(
   "20261007210000_journal_entry_fec_number"
   "20261007220000_accounting_category_mapping"
   "20261007230000_journal_entry_fiscal_year_not_null"
+  # Rattrapage A293 (16/12/2026) : entièrement idempotente, un rejeu après
+  # échec (ex. lock_timeout de 5 s dépassé) est sûr.
+  "20261216120000_rattrapage_scripts_sql"
   "20261216130000_comptabilite_fec_ligne_figee"
   "20261216200000_compte_collectif_auxiliaire"
 )

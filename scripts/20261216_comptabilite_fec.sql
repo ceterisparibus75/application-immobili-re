@@ -36,10 +36,16 @@ END $$;
 
 -- Unicité du numéro FEC dans un exercice (relecture du chantier, point 9) :
 -- index unique PARTIEL, les écritures non numérotées (NULL) n'y figurent pas.
--- Production au 16/12/2026 : 0 doublon. Construction non CONCURRENTLY (la
--- migration Prisma s'exécute en transaction) : écritures de la table bloquées
--- le temps de la construction, quelques secondes. Un doublon existant fait
--- échouer la création avec un message explicite (rien n'est modifié).
+-- Production au 16/12/2026 : 0 doublon. Construction non CONCURRENTLY, dans
+-- un bloc DO (CREATE INDEX CONCURRENTLY y est interdit) : écritures de la
+-- table bloquées le temps de la construction, quelques secondes. Prisma
+-- n'enveloppe pas la migration dans une transaction : l'atomicité vient du
+-- bloc DO lui-même (une instruction, donc une transaction implicite : le
+-- contrôle des doublons et la création réussissent ou échouent ensemble),
+-- l'idempotence des tests IF NOT EXISTS (un rejeu après échec reprend là où
+-- la migration s'est arrêtée ; migration listée dans FAILED_CANDIDATES de
+-- scripts/prisma-migrate-safe.sh). Un doublon existant fait échouer la
+-- création avec un message explicite (rien n'est modifié).
 DO $$
 BEGIN
   IF NOT EXISTS (

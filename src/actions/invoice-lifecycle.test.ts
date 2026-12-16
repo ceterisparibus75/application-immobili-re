@@ -21,6 +21,8 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => ({ storage: { from: vi.fn(() => supabaseStorageMock) } })),
 }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
+const stripeConnectMocks = vi.hoisted(() => ({ expireInvoiceCheckout: vi.fn() }));
+vi.mock("@/lib/stripe-connect", () => stripeConnectMocks);
 
 import { sendInvoiceEmail } from "@/lib/email";
 vi.mock("@/lib/encryption", () => ({
@@ -719,6 +721,38 @@ describe("cancelInvoice", () => {
     expect(prismaMock.invoice.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "ANNULEE" }) })
     );
+  });
+
+  it("revue A299 — expire le lien de paiement Stripe mémorisé à l'annulation", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
+      status: "BROUILLON", creditNotes: [], lines: [],
+      stripeCheckoutSessionId: "cs_brouillon", society: { stripeConnectId: "acct_bailleur" },
+    }) as never);
+    prismaMock.invoice.update.mockResolvedValue({} as never);
+    stripeConnectMocks.expireInvoiceCheckout.mockResolvedValue(undefined);
+
+    const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(true);
+    expect(stripeConnectMocks.expireInvoiceCheckout).toHaveBeenCalledWith("acct_bailleur", "cs_brouillon");
+  });
+
+  it("revue A299 — une erreur Stripe à l'expiration n'empêche pas l'annulation", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
+      status: "BROUILLON", creditNotes: [], lines: [],
+      stripeCheckoutSessionId: "cs_brouillon", society: { stripeConnectId: "acct_bailleur" },
+    }) as never);
+    prismaMock.invoice.update.mockResolvedValue({} as never);
+    stripeConnectMocks.expireInvoiceCheckout.mockRejectedValue(new Error("Stripe indisponible"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const result = await cancelInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(true);
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "ANNULEE" }) })
+    );
+    errors.mockRestore();
   });
 
   it("retourne une erreur si rôle insuffisant pour cancelInvoice", async () => {

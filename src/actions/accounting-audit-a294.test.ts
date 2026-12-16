@@ -664,3 +664,49 @@ describe("Relecture du chantier (R3, R4/A313, R5, A314)", () => {
     expect(order.indexOf("exercice")).toBeLessThan(order.indexOf("cle"));
   });
 });
+
+describe("Relecture finale de b2794670", () => {
+  it("deleteJournalEntry : transaction bancaire liée verrouillée AVANT l'exercice et l'écriture", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "e", status: "BROUILLON", piece: "P", label: "L" } as never);
+    mockDraftEntryLocks({}, { fiscalYearId: FISCAL_YEAR_ID });
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    prismaMock.journalEntryLine.findMany.mockResolvedValue([] as never);
+    prismaMock.fixedAssetDepreciationLine.findMany.mockResolvedValue([] as never);
+
+    const r = await deleteJournalEntry(SOCIETY_ID, "e");
+
+    expect(r.success).toBe(true);
+    const sqls = prismaMock.$queryRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join("?"));
+    const bank = sqls.findIndex((q) => q.includes('FROM "BankTransaction"') && q.includes("FOR UPDATE"));
+    const fiscalYear = sqls.findIndex((q) => q.includes('FROM "FiscalYear"'));
+    const entry = sqls.findIndex((q) => q.includes('FROM "JournalEntry"') && !q.includes("JournalEntryLine"));
+    expect(bank).toBe(0);
+    expect(bank).toBeLessThan(fiscalYear);
+    expect(fiscalYear).toBeLessThan(entry);
+  });
+
+  it("import sans pièce : doublon cherché sur le libellé tronqué à 255 caractères, comme stocké", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([
+      { id: "clh3x2z4k0010qh8g7z1y2v3a", code: "411000" },
+      { id: "clh3x2z4k0011qh8g7z1y2v3b", code: "706000" },
+    ] as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: FISCAL_YEAR_ID, isClosed: false } as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    const longLabel = "L".repeat(300);
+    prismaMock.journalEntry.findFirst.mockImplementation((async (args: { where: { label?: string } }) =>
+      args.where.label === longLabel.slice(0, 255) ? { id: "deja-la" } : null) as never);
+
+    const r = await bulkImportJournalEntries(SOCIETY_ID, [{
+      journalType: "OD", entryDate: "2025-03-15", label: longLabel, lines: [
+        { accountCode: "411000", debit: 10, credit: 0 },
+        { accountCode: "706000", debit: 0, credit: 10 },
+      ],
+    }]);
+
+    expect(r.success && r.data?.imported).toBe(0);
+    expect(r.success && r.data?.skippedDetails[0]?.reason).toBe("Écriture déjà présente");
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
