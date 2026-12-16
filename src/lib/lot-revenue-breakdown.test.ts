@@ -228,7 +228,7 @@ describe("buildLotRevenueBreakdown", () => {
     expect(result.totals).toEqual({ encaisse: 0, quittance: 0, outstanding: 0 });
   });
 
-  it("A44 — le quittancement ne compte que les factures de l'exercice (borne inférieure)", async () => {
+  it("A44 / A177 — quittancement des exercices antérieurs : 900 € en 2025 et 1 000 € en 2026 → 1 000 € pour 2026 (et non 1 900 €)", async () => {
     prismaMock.lotOwnership.findMany.mockResolvedValue([
       ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
     ] as never);
@@ -309,6 +309,35 @@ describe("buildLotRevenueBreakdown", () => {
     // Les avoirs émis sont chargés avec chaque facture.
     const select = prismaMock.invoice.findMany.mock.calls[0]![0]!.select as Record<string, unknown>;
     expect(select.creditNotes).toBeDefined();
+  });
+
+  it("A45 / A179 — déduction des avoirs : facture de 1 000 € avec un avoir de 400 € → 600 € quittancés et 600 € restant dus", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "alice", label: "Alice SCI" }),
+    ] as never);
+    const facture = invoiceRow({
+      issueDate: new Date("2026-05-01"),
+      periodStart: new Date("2026-05-01"),
+      totalTTC: 1000,
+      status: "ENVOYEE",
+      payments: [],
+      creditNotes: [{ totalTTC: -400, status: "VALIDEE", invoiceType: "AVOIR", issueDate: new Date("2026-05-15") }],
+    });
+    const avoir = invoiceRow({
+      invoiceType: "AVOIR",
+      status: "VALIDEE",
+      issueDate: new Date("2026-05-15"),
+      periodStart: new Date("2026-05-01"),
+      totalTTC: -400,
+      creditNoteFor: { invoiceType: "APPEL_LOYER", status: "ENVOYEE" },
+    });
+    prismaMock.invoice.findMany.mockResolvedValue([facture, avoir] as never);
+
+    const result = await buildLotRevenueBreakdown(SOCIETY_ID, LOT_ID, new Date("2026-01-01"), new Date("2026-12-31T23:59:59"));
+
+    expect(result.totals.quittance).toBe(600);
+    expect(result.totals.outstanding).toBe(600); // et non 1 000 €
+    expect(result.totals.encaisse).toBe(0);
   });
 
   it("le quittancement écarte brouillons, factures annulées et quittances", async () => {

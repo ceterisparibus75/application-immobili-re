@@ -288,3 +288,23 @@ describe("runWorkflow", () => {
     expect(result).toEqual({ success: false, error: "Erreur lors de l'exécution" });
   });
 });
+
+describe("A150 — exécution manuelle : jamais de faux succès", () => {
+  it("A150 — quota de courriels épuisé : run enregistré en échec et message d'échec renvoyé à l'écran", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.workflow.findFirst.mockResolvedValue(makeWorkflow({ steps: [{ id: "s1", type: "send_email", config: {} }] }) as never);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: RUN_ID } as never);
+    prismaMock.workflowRun.update.mockResolvedValue({} as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+    vi.mocked(executeWorkflowSteps).mockResolvedValueOnce([
+      { stepId: "s1", status: "failed", error: "Quota de courriels atteint" },
+    ]);
+
+    const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
+
+    expect(result).toEqual({ success: false, error: "Quota de courriels atteint" });
+    expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) })
+    );
+  });
+});

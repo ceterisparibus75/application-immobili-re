@@ -213,4 +213,22 @@ describe("generateSuiviTravaux", () => {
       expect.arrayContaining(["TOTAL", 1800, 3])
     );
   });
+
+  it("A154 — deux immeubles homonymes « Résidence Centrale » restent sur deux lignes de synthèse (100 € et 350 €)", async () => {
+    prismaMock.maintenance.findMany.mockResolvedValue([
+      makeMaintenance({ id: "m1", cost: 100, buildingId: "imm-a", building: { id: "imm-a", name: "Résidence Centrale", city: "Lyon" } }),
+      makeMaintenance({ id: "m2", cost: 350, buildingId: "imm-b", building: { id: "imm-b", name: "Résidence Centrale", city: "Nantes" } }),
+    ] as never);
+
+    await generateSuiviTravaux({ societyId: SOCIETY_ID, type: "SUIVI_TRAVAUX" });
+
+    const rows = excelMocks.worksheet.addRow.mock.calls.map((c) => c[0] as unknown[]);
+    const synthese = rows.slice(rows.findIndex((r) => r[0] === "Immeuble" && r[1] === "Coût total") + 1);
+    expect(synthese).toEqual([
+      ["Résidence Centrale (Lyon)", 100, 1],
+      ["Résidence Centrale (Nantes)", 350, 1],
+      expect.arrayContaining(["TOTAL", 450, 2]),
+    ]);
+  });
 });
+

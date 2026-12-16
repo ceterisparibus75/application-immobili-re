@@ -161,3 +161,34 @@ describe("GET /api/cron/run-workflows", () => {
     expect(response.status).toBe(500);
   });
 });
+
+describe("A147 — planification effective", () => {
+  it("A147 — un workflow « lundi 8 h » ne s'exécute qu'une fois sur une semaine de passages (et non à chaque passage)", async () => {
+    prismaMock.workflow.findMany.mockResolvedValue([
+      { ...SCHEDULED_WORKFLOW, trigger: { type: "schedule", config: { cron: "0 8 * * 1" } } },
+    ] as never);
+    let executions = 0;
+    // Sept jours (lundi 14 au dimanche 20/12/2026), passages à 2 h, 8 h et 8 h 01 UTC.
+    for (let day = 14; day <= 20; day++) {
+      for (const time of ["02:00", "08:00", "08:01"]) {
+        vi.setSystemTime(new Date(`2026-12-${day}T${time}:00.000Z`));
+        const res = await GET(new Request("http://localhost", { headers: { Authorization: "Bearer cron-secret" } }));
+        executions += (await res.json()).executed;
+      }
+    }
+    expect(executions).toBe(1);
+    expect(executeWorkflowSteps).toHaveBeenCalledTimes(1);
+    expect(prismaMock.workflowRun.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ id: "schedule-wf-1-" + Math.floor(Date.parse("2026-12-14T08:00:00Z") / 60_000) }),
+    }));
+  });
+
+  it("A147 — une expression de planification invalide est signalée en échec, jamais exécutée", async () => {
+    prismaMock.workflow.findMany.mockResolvedValue([
+      { ...SCHEDULED_WORKFLOW, trigger: { type: "schedule", config: { cron: "0 25 * * *" } } },
+    ] as never);
+    const res = await GET(new Request("http://localhost", { headers: { Authorization: "Bearer cron-secret" } }));
+    expect(await res.json()).toMatchObject({ executed: 0, failed: 1 });
+    expect(executeWorkflowSteps).not.toHaveBeenCalled();
+  });
+});

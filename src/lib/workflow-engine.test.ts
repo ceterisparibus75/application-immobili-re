@@ -387,3 +387,55 @@ describe("triggerEventWorkflows", () => {
     );
   });
 });
+
+describe("automatisations — justificatifs A149, A151, A152", () => {
+  it("A149 — un courriel refusé par le service d'envoi est enregistré en échec, jamais en succès", async () => {
+    vi.mocked(sendMail).mockResolvedValueOnce({ success: false, error: "Adresse refusée par le fournisseur" });
+    prismaMock.workflow.findMany.mockResolvedValue([
+      { id: "wf-mail", trigger: { type: "event", config: { event: "ticket.created" } }, isActive: true,
+        steps: [{ id: "1", type: "send_email", config: { to: "locataire@example.org" } }] },
+    ] as never);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: "run-mail" } as never);
+    prismaMock.workflowRun.update.mockResolvedValue({} as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+
+    await triggerEventWorkflows("ticket.created", { societyId: SOCIETY_ID });
+
+    expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "FAILED", error: "Adresse refusée par le fournisseur" }),
+    }));
+  });
+
+  it("A151 — condition fausse (montant 50 € pour un seuil de 900 €) : la notification suivante n'est pas créée", async () => {
+    prismaMock.notification.create.mockClear();
+    const results = await executeWorkflowSteps([
+      { id: "1", type: "condition", config: { field: "amount", operator: "gt", value: 900 } },
+      { id: "2", type: "send_notification", config: { title: "Impayé important" } },
+    ], { ...baseCtx, entityData: { amount: 50 } });
+    expect(results.map((r) => r.status)).toEqual(["success", "skipped"]);
+    expect(results[1].output).toBe("Condition précédente non satisfaite");
+    expect(prismaMock.notification.create).not.toHaveBeenCalled();
+  });
+
+  it("A152 — une étape non implémentée (génération de PDF) fait échouer le workflow au lieu de le terminer avec succès", async () => {
+    prismaMock.workflow.findMany.mockResolvedValue([
+      { id: "wf-pdf", trigger: { type: "event", config: { event: "invoice.overdue" } }, isActive: true,
+        steps: [
+          { id: "1", type: "generate_pdf", config: {} },
+          { id: "2", type: "send_notification", config: { title: "PDF prêt" } },
+        ] },
+    ] as never);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: "run-pdf" } as never);
+    prismaMock.workflowRun.update.mockResolvedValue({} as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+    prismaMock.notification.create.mockClear();
+
+    await triggerEventWorkflows("invoice.overdue", { societyId: SOCIETY_ID });
+
+    const data = prismaMock.workflowRun.update.mock.calls.at(-1)![0].data as { status: string; stepResults: Array<{ status: string }>; error: string };
+    expect(data.status).toBe("FAILED");
+    expect(data.error).toBe("Étape non prise en charge : generate_pdf");
+    expect(data.stepResults.map((r) => r.status)).toEqual(["failed", "skipped"]);
+    expect(prismaMock.notification.create).not.toHaveBeenCalled();
+  });
+});

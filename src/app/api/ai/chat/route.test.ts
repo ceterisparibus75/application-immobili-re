@@ -71,4 +71,15 @@ describe("POST /api/ai/chat", () => {
     expect(res.status).toBe(200);
     expect(mocks.chatWithAssistant).toHaveBeenCalledWith([{ role: "user", content: "Bonjour" }], expect.anything());
   });
+
+  it("A262 bis — au 101e échange, la question est traitée (plus de refus « Conversation trop longue »)", async () => {
+    const messages = [];
+    for (let i = 1; i <= 100; i++) messages.push({ role: "user", content: `question ${i}` }, { role: "assistant", content: `réponse ${i}` });
+    messages.push({ role: "user", content: "question 101" });
+    const res = await POST(chatRequest({ messages }));
+    expect(res.status).toBe(200);
+    const sent = mocks.chatWithAssistant.mock.calls.at(-1)?.[0] as Array<{ role: string; content: string }>;
+    expect(sent.length).toBeLessThanOrEqual(20);
+    expect(sent.at(-1)).toEqual({ role: "user", content: "question 101" });
+  });
 });

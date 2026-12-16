@@ -310,7 +310,7 @@ describe("addDocumentToDataroom", () => {
     expect(r.error).toBe("Document introuvable");
   });
 
-  it("ajoute après la position maximale même après un retrait", async () => {
+  it("A155 — suppression puis ajout : la nouvelle pièce prend la position maximale + 1, jamais une position déjà prise", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.dataroomDocument.findFirst.mockResolvedValue({ sortOrder: 2 } as never);
     prismaMock.dataroomDocument.count.mockResolvedValue(2);
@@ -321,15 +321,18 @@ describe("addDocumentToDataroom", () => {
     );
   });
 
-  it("ne consomme aucun quota pour une pièce déjà présente", async () => {
+  it("A156 — ajout individuel d'un document déjà présent : ni notification ni quota consommé", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const { consumeEmailQuota } = await import("@/lib/email-quota");
+    const { sendDataroomDocumentAddedEmail } = await import("@/lib/email");
     vi.mocked(consumeEmailQuota).mockClear();
+    vi.mocked(sendDataroomDocumentAddedEmail).mockClear();
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ status: "ACTIF", recipientEmail: "a@example.org" }) as never);
     prismaMock.dataroomDocument.createManyAndReturn.mockResolvedValue([]);
     const r = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
-    expect(r.data?.added).toBe(0);
+    expect(r).toEqual({ success: true, data: { added: 0 } });
     expect(consumeEmailQuota).not.toHaveBeenCalled();
+    expect(sendDataroomDocumentAddedEmail).not.toHaveBeenCalled();
   });
 });
 
@@ -386,7 +389,7 @@ describe("addDocumentsToDataroom", () => {
     expect(r.success).toBe(false);
   });
 
-  it("annonce uniquement les pièces effectivement ajoutées", async () => {
+  it("A157 — ajout groupé : la notification n'annonce que les documents effectivement ajoutés (pas ceux déjà présents)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const { sendDataroomDocumentAddedEmail } = await import("@/lib/email");
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ status: "ACTIF", recipientEmail: "a@example.org" }) as never);
@@ -878,7 +881,7 @@ describe("Modifications simultanées et expiration", () => {
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
   });
 
-  it("répare deux rangs égaux lors du déplacement", async () => {
+  it("A155 — deux positions identiques héritées : le déplacement les départage et la réorganisation fonctionne", async () => {
     prismaMock.dataroomDocument.findMany.mockResolvedValue([
       { id: "a", documentId: "a", sortOrder: 2 }, { id: "b", documentId: "b", sortOrder: 2 },
     ] as never);
@@ -886,7 +889,7 @@ describe("Modifications simultanées et expiration", () => {
     expect(prismaMock.dataroomDocument.update).toHaveBeenCalledWith({ where: { id: "a" }, data: { sortOrder: 3 } });
   });
 
-  it("verrouille le dossier avant lecture et préserve les questions antérieures", async () => {
+  it("A158 — questions saisies simultanément : verrou de la data room avant lecture, la question déjà enregistrée est conservée", async () => {
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ qna: [{ id: "q_1" }] }) as never);
     const result = await addDataroomQuestion(SOCIETY_ID, DATAROOM_ID, { question: "Quand ?" });
     expect(result.success).toBe(true);
@@ -896,13 +899,13 @@ describe("Modifications simultanées et expiration", () => {
     ]);
   });
 
-  it("refuse une réponse sans question et ne touche pas à la liste", async () => {
+  it("A159 — réponse à une question inexistante : refusée (« Question introuvable »), liste inchangée", async () => {
     const result = await answerDataroomQuestion(SOCIETY_ID, DATAROOM_ID, "absente", "Demain");
-    expect(result.success).toBe(false);
+    expect(result).toEqual({ success: false, error: "Question introuvable" });
     expect(prismaMock.dataroom.update).not.toHaveBeenCalled();
   });
 
-  it("refuse les deux chemins d’activation après expiration", async () => {
+  it("A160 — data room expirée : ni réactivation (deux chemins), ni ajout de document, ni proposition au partage", async () => {
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ expiresAt: new Date(0) }) as never);
     expect((await activateDataroom(SOCIETY_ID, DATAROOM_ID)).success).toBe(false);
     const stale = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
@@ -914,5 +917,11 @@ describe("Modifications simultanées et expiration", () => {
     expect(prismaMock.dataroom.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }] }),
     }));
+  });
+
+  it("A158 — les réglages ne peuvent pas remplacer la liste des questions (aucun écrasement par un formulaire périmé)", async () => {
+    const result = await updateDataroom(SOCIETY_ID, DATAROOM_ID, { qna: [] });
+    expect(result).toEqual({ success: false, error: "Utilisez les actions dédiées aux questions et réponses." });
+    expect(prismaMock.dataroom.update).not.toHaveBeenCalled();
   });
 });
