@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import { installNotificationStore } from "@/test/mocks/notification-store";
 
-const { sendBankConsentExpiryEmail } = vi.hoisted(() => ({ sendBankConsentExpiryEmail: vi.fn() }));
+const { sendBankConsentExpiryEmail, reportError } = vi.hoisted(() => ({
+  sendBankConsentExpiryEmail: vi.fn(),
+  reportError: vi.fn(),
+}));
 vi.mock("@/lib/email", () => ({ sendBankConsentExpiryEmail }));
+vi.mock("@/lib/non-blocking-log", () => ({ reportError, logNonBlocking: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
 import { GET } from "./route";
@@ -70,5 +74,68 @@ describe("GET /api/cron/bank-consent-expiration", () => {
     expect(sendBankConsentExpiryEmail).toHaveBeenCalledOnce();
     expect(sendBankConsentExpiryEmail.mock.calls[0][0]).toMatchObject({ to: "deux@test.fr" });
     expect(store.map((n) => n.userId)).toEqual(["u-1", "u-2"]);
+  });
+
+  it("tous les envois refusés : ni notification ni stade enregistré, nouvel essai au passage suivant", async () => {
+    const store = installNotificationStore();
+    sendBankConsentExpiryEmail.mockResolvedValue({ success: false, error: "Quota dépassé" });
+
+    const body = await (await GET(request())).json();
+
+    expect(body.results).toEqual([
+      { connectionId: "conn-1", stage: "D15", recipients: 0, skipped: "all emails failed, will retry" },
+    ]);
+    expect(store).toHaveLength(0);
+    expect(prismaMock.bankConnection.update).not.toHaveBeenCalled();
+    expect(reportError).toHaveBeenCalledTimes(2);
+
+    // Passage suivant, messagerie rétablie : les deux destinataires sont prévenus.
+    sendBankConsentExpiryEmail.mockResolvedValue({ success: true });
+    await GET(request());
+    expect(store.map((n) => n.userId)).toEqual(["u-1", "u-2"]);
+    expect(prismaMock.bankConnection.update).toHaveBeenCalledOnce();
+  });
+
+  it("échec partiel : compté à part, le membre non joint garde la notification, stade enregistré", async () => {
+    const store = installNotificationStore();
+    sendBankConsentExpiryEmail
+      .mockResolvedValueOnce({ success: false, error: "Adresse refusée" })
+      .mockResolvedValueOnce({ success: true });
+
+    const body = await (await GET(request())).json();
+
+    expect(body.results).toEqual([{ connectionId: "conn-1", stage: "D15", recipients: 1 }]);
+    expect(store.map((n) => n.userId).sort()).toEqual(["u-1", "u-2"]);
+    expect(prismaMock.bankConnection.update).toHaveBeenCalledOnce();
+  });
+
+  it("A250 — B n'a reçu ni courriel ni notification : stade non enregistré, seul B est repris au passage suivant", async () => {
+    const store = installNotificationStore();
+    // B : courriel refusé et notification impossible (base indisponible).
+    sendBankConsentExpiryEmail.mockImplementation(async ({ to }: { to: string }) =>
+      to === "deux@test.fr" ? { success: false, error: "Adresse refusée" } : { success: true });
+    const create = prismaMock.notification.create.getMockImplementation();
+    prismaMock.notification.create.mockImplementation((async (args: { data: { userId: string } }) => {
+      if (args.data.userId === "u-2") throw new Error("base indisponible");
+      return create?.(args as never);
+    }) as never);
+
+    const first = await (await GET(request())).json();
+    expect(first.results).toEqual([
+      { connectionId: "conn-1", stage: "D15", recipients: 1, skipped: "some recipients not reached, will retry" },
+    ]);
+    expect(store.map((n) => n.userId)).toEqual(["u-1"]);
+    expect(prismaMock.bankConnection.update).not.toHaveBeenCalled();
+
+    // Passage suivant : messagerie et base rétablies, seul B est repris.
+    prismaMock.notification.create.mockImplementation(create as never);
+    sendBankConsentExpiryEmail.mockClear();
+    sendBankConsentExpiryEmail.mockResolvedValue({ success: true });
+    await GET(request());
+
+    expect(sendBankConsentExpiryEmail).toHaveBeenCalledOnce();
+    expect(sendBankConsentExpiryEmail.mock.calls[0][0]).toMatchObject({ to: "deux@test.fr" });
+    expect(store.map((n) => n.userId)).toEqual(["u-1", "u-2"]);
+    expect(prismaMock.bankConnection.update).toHaveBeenCalledOnce();
   });
 });
