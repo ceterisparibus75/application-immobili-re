@@ -8,7 +8,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { fiscalYearDateRange } from "@/lib/accounting-dates";
-import { collectiveAccountClass } from "@/lib/accounting-collective";
+import { collectiveAccountClass, statementAccountClass } from "@/lib/accounting-collective";
 
 export type AnnualStatementLine = {
   accountId: string;
@@ -116,37 +116,8 @@ function toLine(line: CentsLine): AnnualStatementLine {
   };
 }
 
-/**
- * Classe comptable d'un compte : premier chiffre du code (PCG) ; pour un compte
- * auxiliaire (code non numérique, A390), classe de son compte collectif
- * (décision du 16/12/2026), à défaut la classe saisie sur la fiche, à défaut sa
- * nature. Rend null quand rien ne permet de le rattacher : repli selon le solde,
- * avec avertissement.
- */
-function accountClass(account: {
-  code: string;
-  type: string;
-  accountType?: string | null;
-  collectiveAccountCode?: string | null;
-}): string | null {
-  const code = account.code.trim();
-  if (/^[1-9]/.test(code)) return code[0];
-  const collectiveClass = collectiveAccountClass(account.collectiveAccountCode);
-  if (collectiveClass) return collectiveClass;
-  if (/^[1-9]$/.test(account.type.trim())) return account.type.trim();
-  switch (account.accountType) {
-    case "CHARGE":
-      return "6";
-    case "PRODUIT":
-      return "7";
-    case "ACTIF":
-    case "PASSIF":
-    case "ACTIF_NEGATIF":
-      return "BILAN";
-    default:
-      return null;
-  }
-}
+/** Classe d'un compte au bilan de gestion : `statementAccountClass` (source unique, `src/lib/accounting-collective.ts`). */
+const accountClass = statementAccountClass;
 
 /**
  * Compte correcteur d'actif (PCG : 28 amortissements, 29/39/49/59 dépréciations),

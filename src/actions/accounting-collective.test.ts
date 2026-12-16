@@ -77,24 +77,13 @@ describe("setAccountCollective (décision du 16/12/2026, A390)", () => {
     } as never);
     expect((await setAccountCollective(SOCIETY_ID, ACCOUNT_ID, "401000")).success).toBe(false);
 
-    prismaMock.accountingAccount.findFirst.mockResolvedValueOnce({
-      id: ACCOUNT_ID,
-      code: "LOC001",
-      type: "AUX",
-      collectiveAccountCode: null,
-    } as never);
+    // Collectif invalide : refusé avant toute lecture du compte.
     expect(await setAccountCollective(SOCIETY_ID, ACCOUNT_ID, "706100")).toMatchObject({
       success: false,
       error: expect.stringContaining("classes 1 à 5"),
     });
 
     // Classe de bilan autre que 4 : refusée côté serveur comme à l'écran.
-    prismaMock.accountingAccount.findFirst.mockResolvedValueOnce({
-      id: ACCOUNT_ID,
-      code: "LOC001",
-      type: "AUX",
-      collectiveAccountCode: null,
-    } as never);
     expect(await setAccountCollective(SOCIETY_ID, ACCOUNT_ID, "512000")).toMatchObject({
       success: false,
       error: expect.stringContaining("classe 4"),
@@ -194,5 +183,57 @@ describe("setAccountCollective (décision du 16/12/2026, A390)", () => {
     mockUnauthenticated();
     expect((await setAccountCollective(SOCIETY_ID, ACCOUNT_ID, "411000")).success).toBe(false);
     expect(prismaMock.accountingAccount.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("frontière résultat / bilan : définitions du bilan ET de la clôture (relecture A389)", () => {
+  const FY_2025 = { id: "fy-2025", year: 2025, startDate: new Date("2025-01-01T00:00:00Z"), endDate: new Date("2025-12-31T23:59:59Z") };
+  let account: Record<string, unknown>;
+
+  beforeEach(() => {
+    vi.mocked(createAuditLog).mockClear();
+    prismaMock.accountingAccount.findFirst.mockImplementation((async () => ({ ...account })) as never);
+    prismaMock.accountingAccount.update.mockImplementation((async ({ data }: { data: Record<string, unknown> }) => {
+      Object.assign(account, data);
+      return { ...account };
+    }) as never);
+    prismaMock.fiscalYear.findMany.mockResolvedValue([FY_2025] as never);
+    prismaMock.journalEntryLine.findFirst.mockResolvedValue({
+      journalEntry: { entryDate: new Date("2025-06-30T00:00:00Z"), fiscalYearId: "fy-2025" },
+    } as never);
+  });
+
+  it("LOC009 (type AUX, nature CHARGE : classe 6 au bilan de gestion) avec lignes en 2025 clos : rattachement à 411000 refusé", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    account = { id: ACCOUNT_ID, code: "LOC009", type: "AUX", accountType: "CHARGE", collectiveAccountCode: null };
+    const result = await setAccountCollective(SOCIETY_ID, ACCOUNT_ID, "411000");
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("exercice 2025");
+    expect(prismaMock.accountingAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("type « 61 » de nature ACTIF → 411000 : ni le bilan ni la clôture ne le lisent au résultat, pas de contrôle", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    account = { id: ACCOUNT_ID, code: "LOC010", type: "61", accountType: "ACTIF", collectiveAccountCode: null };
+    const result = await setAccountCollective(SOCIETY_ID, ACCOUNT_ID, "411000");
+    expect(result.success).toBe(true);
+    expect(prismaMock.journalEntryLine.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("contrôle et mise à jour dans une transaction : exercices FOR SHARE, puis compte FOR UPDATE, puis lecture et écriture", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    account = { id: ACCOUNT_ID, code: "LOC011", type: "AUX", accountType: null, collectiveAccountCode: null };
+    expect((await setAccountCollective(SOCIETY_ID, ACCOUNT_ID, "411000")).success).toBe(true);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    const sqls = prismaMock.$queryRaw.mock.calls.map((call) => (call[0] as unknown as string[]).join("?"));
+    const fyIndex = sqls.findIndex((sql) => sql.includes('FROM "FiscalYear"') && sql.includes("FOR SHARE") && sql.includes('ORDER BY "id"'));
+    const accIndex = sqls.findIndex((sql) => sql.includes('FROM "AccountingAccount"') && sql.includes("FOR UPDATE"));
+    expect(fyIndex).toBeGreaterThanOrEqual(0);
+    expect(accIndex).toBeGreaterThan(fyIndex);
+    const order = prismaMock.$queryRaw.mock.invocationCallOrder;
+    expect(order[accIndex]).toBeLessThan(prismaMock.accountingAccount.findFirst.mock.invocationCallOrder[0]);
+    expect(prismaMock.accountingAccount.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
+      prismaMock.accountingAccount.update.mock.invocationCallOrder[0]
+    );
   });
 });

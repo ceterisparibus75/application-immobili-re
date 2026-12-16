@@ -360,6 +360,10 @@ export async function generateOpeningEntries(
     let products = 0;
     let charges = 0;
     for (const account of [...totals.values()].sort((a, b) => a.code.localeCompare(b.code))) {
+      // Frontière résultat / bilan de la CLÔTURE : `type` exactement « 6 » ou
+      // « 7 » (`isClosingResultType`, src/lib/accounting-collective.ts) ; le
+      // bilan de gestion en a une autre (`statementAccountClass`), les deux
+      // sont contrôlées au changement de collectif (relecture A389).
       if (account.type === "6") {
         charges = roundCents(charges + account.debit - account.credit);
         continue;

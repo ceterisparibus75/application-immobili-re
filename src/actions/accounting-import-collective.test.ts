@@ -120,3 +120,24 @@ describe("import : compte collectif des comptes auxiliaires (décision du 16/12/
     expect(prismaMock.accountingAccount.create).not.toHaveBeenCalled();
   });
 });
+
+describe("import : collectif limité à la classe 4, comme le plan comptable (relecture A389)", () => {
+  it("import du plan : collectif 512000 refusé avant toute création", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const result = await bulkImportAccounts(SOCIETY_ID, [{ code: "LOC001", label: "Dupont", type: "AUX", collectiveAccountCode: "512000" }]);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("classe 4") });
+    expect(prismaMock.accountingAccount.create).not.toHaveBeenCalled();
+  });
+
+  it("import du grand livre : collectif 101300 refusé avant toute création", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const result = await bulkImportJournalEntries(
+      SOCIETY_ID,
+      [{ journalType: "OD", entryDate: "2026-01-02", label: "x", lines: [{ accountCode: "LOC001", debit: 1, credit: 0 }] }],
+      { createMissingAccounts: true, collectiveAccounts: { LOC001: "101300" } }
+    );
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("classe 4") });
+    expect(prismaMock.accountingAccount.createMany).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+});

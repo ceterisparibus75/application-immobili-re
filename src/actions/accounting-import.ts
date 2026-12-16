@@ -8,7 +8,7 @@ import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import type { AccountType, JournalType, SensNormal } from "@/generated/prisma/client";
-import { checkCollectiveAccountCode, isAuxiliaryAccountCode } from "@/lib/accounting-collective";
+import { checkTiersCollectiveAccountCode, isAuxiliaryAccountCode } from "@/lib/accounting-collective";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -42,7 +42,8 @@ function parseSensNormal(value: string | null | undefined): SensNormal | null {
 
 /**
  * Collectifs choisis à l'import pour les comptes auxiliaires (décision du
- * 16/12/2026, audit A390) : validés avant toute écriture ; un choix vide laisse
+ * 16/12/2026, audit A390) : validés avant toute écriture, compte de tiers
+ * (classe 4) exigé comme dans le plan comptable (relecture A389) ; un choix vide laisse
  * le compte sans collectif (bilan : repli selon le solde, avec avertissement).
  */
 function resolveCollectiveChoices(
@@ -51,7 +52,7 @@ function resolveCollectiveChoices(
   const byCode = new Map<string, string>();
   for (const [code, value] of Object.entries(choices ?? {})) {
     if (!value || !value.trim()) continue;
-    const check = checkCollectiveAccountCode(value);
+    const check = checkTiersCollectiveAccountCode(value);
     if (!check.ok) return { ok: false, error: `${code.trim()} : ${check.error}` };
     byCode.set(code.trim(), check.code);
   }

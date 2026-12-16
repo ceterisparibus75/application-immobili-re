@@ -27,6 +27,25 @@ export function checkCollectiveAccountCode(input: string): CollectiveCodeCheck {
   return { ok: true, code };
 }
 
+/**
+ * Collectif SAISI (rattachement dans le plan comptable, choix à l'import) :
+ * code valide ET compte de tiers (classe 4), comme les listes de l'écran
+ * (décision du 16/12/2026, relecture A389). `checkCollectiveAccountCode` reste
+ * la règle de LECTURE (classes 1 à 5) : un collectif déjà enregistré hors
+ * classe 4 garde sa classe au bilan.
+ */
+export function checkTiersCollectiveAccountCode(input: string): CollectiveCodeCheck {
+  const check = checkCollectiveAccountCode(input);
+  if (!check.ok) return check;
+  if (!check.code.startsWith("4")) {
+    return {
+      ok: false,
+      error: `Compte collectif ${check.code} invalide : un compte collectif est un compte de tiers (classe 4, ex. 411000 ou 401000)`,
+    };
+  }
+  return check;
+}
+
 /** Classe (premier chiffre) d'un collectif valide, null sinon. */
 export function collectiveAccountClass(collectiveCode: string | null | undefined): string | null {
   if (!collectiveCode) return null;
@@ -81,4 +100,70 @@ export function collectiveAccountOptions(accounts: ReadonlyArray<{ code: string;
   return [...options.entries()]
     .map(([code, label]) => ({ code, label }))
     .sort((a, b) => a.code.localeCompare(b.code));
+}
+
+export type AccountClassInput = {
+  code: string;
+  type: string;
+  accountType?: string | null;
+  collectiveAccountCode?: string | null;
+};
+
+/**
+ * Classe d'un compte pour le BILAN DE GESTION (`buildAnnualStatements`) :
+ * premier chiffre du code (PCG) ; pour un compte auxiliaire (code non
+ * numérique, A390), classe de son compte collectif (décision du 16/12/2026), à
+ * défaut la classe saisie sur la fiche (un seul chiffre de 1 à 9 : « 61 » n'en
+ * est pas une), à défaut sa nature (CHARGE → 6, PRODUIT → 7, ACTIF / PASSIF /
+ * ACTIF_NEGATIF → « BILAN »). Null quand rien ne permet de le rattacher : repli
+ * selon le solde, avec avertissement.
+ */
+export function statementAccountClass(account: AccountClassInput): string | null {
+  const code = account.code.trim();
+  if (/^[1-9]/.test(code)) return code[0];
+  const collectiveClass = collectiveAccountClass(account.collectiveAccountCode);
+  if (collectiveClass) return collectiveClass;
+  if (/^[1-9]$/.test(account.type.trim())) return account.type.trim();
+  switch (account.accountType) {
+    case "CHARGE":
+      return "6";
+    case "PRODUIT":
+      return "7";
+    case "ACTIF":
+    case "PASSIF":
+    case "ACTIF_NEGATIF":
+      return "BILAN";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Compte du résultat pour la CLÔTURE (à-nouveaux, `generateOpeningEntries`) :
+ * la classe stockée `type` vaut exactement « 6 » (charges) ou « 7 »
+ * (produits) ; « 1 » à « 5 » sont reportés au bilan, toute autre valeur
+ * (« AUX », « 61 »…) n'est ni l'un ni l'autre.
+ */
+export function isClosingResultType(type: string): boolean {
+  return type === "6" || type === "7";
+}
+
+/**
+ * Deux définitions de la frontière résultat / bilan coexistent (relecture
+ * A389) : celle du bilan de gestion (`statementAccountClass`, qui lit le code,
+ * le collectif, la classe saisie puis la nature) et celle de la clôture
+ * (`isClosingResultType`, sur `type` seul). Règle prudente : un changement de
+ * fiche franchit la frontière si L'UNE OU L'AUTRE change de côté. Un compte
+ * auxiliaire LOC009 de type « AUX » et de nature CHARGE est au résultat pour
+ * le bilan (classe 6) : le rattacher à 411000 le fait passer au bilan.
+ */
+export function crossesResultBoundary(before: AccountClassInput, after: AccountClassInput): boolean {
+  const inStatementsResult = (account: AccountClassInput) => {
+    const classe = statementAccountClass(account);
+    return classe === "6" || classe === "7";
+  };
+  return (
+    inStatementsResult(before) !== inStatementsResult(after) ||
+    isClosingResultType(before.type) !== isClosingResultType(after.type)
+  );
 }
