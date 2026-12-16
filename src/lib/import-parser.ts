@@ -1,13 +1,67 @@
 import ExcelJS from "exceljs";
 
+/** Valeur typée d'une cellule : texte, nombre (XLSX) ou date Excel (XLSX). */
+export type ImportCellValue = string | number | Date | null;
+
+export type ParsedImportFile = {
+  headers: string[];
+  /** Texte de chaque cellule, par intitulé de colonne. Une date Excel est rendue « AAAA-MM-JJ ». */
+  rows: Record<string, string>[];
+  /** Numéro de ligne d'origine de chaque enregistrement (en-tête = ligne 1, lignes vides sautées). */
+  lineNumbers?: number[];
+  /** Lignes entièrement vides situées entre l'en-tête et la dernière ligne remplie. */
+  emptyLines?: number[];
+  /**
+   * Valeurs typées alignées sur `rows` (A236) : `Date` pour une cellule Excel au
+   * format date, nombre pour une cellule numérique XLSX (numéro de série d'une
+   * date compris), texte sinon. Les CSV ne contiennent que du texte.
+   */
+  cellValues?: Record<string, ImportCellValue>[];
+};
+
+/** Jour « AAAA-MM-JJ » d'une date Excel (ExcelJS la crée à minuit UTC). */
+function excelDateToIsoDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** Nombre Excel débarrassé du bruit binaire (Excel garde 15 chiffres significatifs). */
+function cleanExcelNumber(n: number): number {
+  return Number(n.toPrecision(15));
+}
+
+type ParserCell = { text?: string; value?: unknown };
+
+/** Valeur typée et texte d'une cellule, sans conversion implicite des dates (A236). */
+function readCell(cell: ParserCell): { value: ImportCellValue; text: string } {
+  let raw: unknown = cell.value;
+  // Formule : on lit son résultat.
+  if (raw && typeof raw === "object" && !(raw instanceof Date) && "result" in raw) {
+    raw = (raw as { result?: unknown }).result;
+  }
+  if (raw instanceof Date) {
+    if (isNaN(raw.getTime())) return { value: null, text: "" };
+    const text = excelDateToIsoDay(raw);
+    return { value: raw, text };
+  }
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const n = cleanExcelNumber(raw);
+    return { value: n, text: String(n) };
+  }
+  const text = cell.text?.trim() ?? "";
+  return { value: text, text };
+}
+
 /**
- * Parse a CSV or XLSX file and return rows as Record<string, string>[].
- * Handles UTF-8 BOM and normalizes header names (trimmed, lowercased).
+ * Lit un fichier CSV ou XLSX et rend ses lignes par intitulé de colonne.
+ * Retire le BOM UTF-8 ; intitulés nettoyés des espaces. Aucune conversion de
+ * date n'est faite à la lecture (A236) : une date reste son texte, une date
+ * Excel est rendue « AAAA-MM-JJ » (et `Date` dans `cellValues`) ; la
+ * conversion se fait colonne par colonne à la validation.
  */
 export async function parseImportFile(
   buffer: Buffer,
   filename: string
-): Promise<{ headers: string[]; rows: Record<string, string>[]; lineNumbers?: number[] }> {
+): Promise<ParsedImportFile> {
   const isExcel =
     filename.endsWith(".xlsx") || filename.endsWith(".xls");
 
@@ -34,6 +88,9 @@ export async function parseImportFile(
         parserOptions: {
           delimiter: detectDelimiter(csvString),
         },
+        // Aucune reconnaissance automatique de date (A236) : « 2026-02-05 » restait un objet
+        // Date illisible ensuite, et « 05-02-2026 » était lu au format américain (2 mai).
+        dateFormats: [],
       }
     );
   }
@@ -62,29 +119,43 @@ export async function parseImportFile(
 
   // Extract data rows
   const rows: Record<string, string>[] = [];
+  const cellValues: Record<string, ImportCellValue>[] = [];
   // Numéro de ligne d'origine de chaque enregistrement (les lignes vides sont
-  // sautées) : sert aux messages « Ligne N : … » de l'import des relevés.
+  // sautées mais comptées) : messages « Ligne N : … » des imports (A241).
   const lineNumbers: number[] = [];
+  const emptyLines: number[] = [];
   for (let i = 2; i <= worksheet.rowCount; i++) {
     const row = worksheet.getRow(i);
     const record: Record<string, string> = {};
+    const typed: Record<string, ImportCellValue> = {};
     let hasValue = false;
 
     headers.forEach((header, index) => {
-      const cell = row.getCell(index + 1);
-      const value = cell.text?.trim() ?? "";
-      record[header] = value;
-      if (value) hasValue = true;
+      const { value, text } = readCell(row.getCell(index + 1) as ParserCell);
+      record[header] = text;
+      typed[header] = value;
+      if (text) hasValue = true;
     });
 
-    // Skip completely empty rows
     if (hasValue) {
       rows.push(record);
+      cellValues.push(typed);
       lineNumbers.push(i);
+    } else {
+      emptyLines.push(i);
     }
   }
+  // Seules les lignes vides AVANT la dernière ligne remplie comptent (une mise en forme peut
+  // étendre la feuille bien au-delà des données).
+  const lastFilled = lineNumbers.length > 0 ? lineNumbers[lineNumbers.length - 1] : 1;
 
-  return { headers, rows, lineNumbers };
+  return {
+    headers,
+    rows,
+    lineNumbers,
+    emptyLines: emptyLines.filter((line) => line < lastFilled),
+    cellValues,
+  };
 }
 
 /**

@@ -596,7 +596,7 @@ export async function correctBankBalance(
 
 export type ImportRow = StatementImportRow;
 
-/** Ligne rejetée (date inexistante, libellé vide…) : numéro et raison en français. */
+/** Ligne rejetée (date inexistante, montant illisible…) ou ignorée (ligne vide, total) : numéro et raison en français. */
 export type ImportRejectedRow = { line: number; reason: string };
 
 /** Ligne importée mais proche d'une opération existante (±1 jour) : à vérifier. */
@@ -608,11 +608,18 @@ export type ImportPossibleDuplicate = {
 };
 
 export type ImportBankStatementResult = {
+  /** Nombre de lignes du fichier reçues (= imported + skipped + ignored + duplicates, A237). */
+  totalRows: number;
   imported: number;
+  /** Lignes rejetées avec un motif (date, libellé ou montant absent, illisible ou nul). */
   skipped: number;
+  /** Lignes ignorées explicitement : vides, ou de total / de solde sans date. */
+  ignored: number;
   duplicates: number;
   /** Lignes invalides, avec leur numéro (100 premières). */
   rejected: ImportRejectedRow[];
+  /** Lignes ignorées, avec leur numéro et leur motif (100 premières). */
+  ignoredRows: ImportRejectedRow[];
   /** Lignes importées signalées « doublon possible » (100 premières). */
   possibleDuplicates: ImportPossibleDuplicate[];
   /** Nombre total de doublons possibles (la liste est tronquée à 100). */
@@ -625,6 +632,10 @@ const MAX_LISTED = 100;
 
 /**
  * Importe un relevé bancaire en masse.
+ *
+ * Chaque ligne reçue a un sort (A237) : importée, rejetée avec son motif,
+ * ignorée explicitement (ligne vide ou de total sans date) ou doublon ; le
+ * résultat donne les quatre totaux, dont la somme vaut `totalRows`.
  *
  * Doublons (classement : `classifyStatementRows`, `src/lib/bank-statement-import.ts`) :
  * 1. référence déjà connue du compte (`externalId`, toutes dates) → écartée ;
@@ -670,7 +681,7 @@ export async function importBankStatement(
       .map((r) => parseStatementDate(r.transactionDate))
       .filter((d): d is Date => d !== null);
     if (importDates.length === 0) {
-      const first = classifyStatementRows(rows.slice(0, 1), []).find((d) => d.kind === "invalid");
+      const first = classifyStatementRows(rows, []).find((d) => d.kind === "invalid");
       return {
         success: false,
         error: `Aucune date valide dans le fichier${first && first.kind === "invalid" ? ` (${first.reason})` : ""}`,
@@ -718,6 +729,8 @@ export async function importBankStatement(
     // ── Préparer les insertions ──────────────────────────────────────
     const batchId = "csv-import-" + String(Date.now());
     const rejected: ImportRejectedRow[] = [];
+    const ignoredRows: ImportRejectedRow[] = [];
+    let ignored = 0;
     const possibleDuplicates: ImportPossibleDuplicate[] = [];
     let possibleDuplicateCount = 0;
     let skipped = 0;
@@ -734,6 +747,11 @@ export async function importBankStatement(
     }> = [];
 
     for (const decision of decisions) {
+      if (decision.kind === "ignored") {
+        ignored++;
+        if (ignoredRows.length < MAX_LISTED) ignoredRows.push({ line: decision.line, reason: decision.reason });
+        continue;
+      }
       if (decision.kind === "invalid") {
         skipped++;
         if (rejected.length < MAX_LISTED) rejected.push({ line: decision.line, reason: decision.reason });
@@ -808,6 +826,7 @@ export async function importBankStatement(
         action: "csv_import",
         imported,
         skipped,
+        ignored,
         duplicates,
         possibleDuplicates: possibleDuplicateCount,
         totalRows: rows.length,
@@ -821,7 +840,17 @@ export async function importBankStatement(
 
     return {
       success: true,
-      data: { imported, skipped, duplicates, rejected, possibleDuplicates, possibleDuplicateCount },
+      data: {
+        totalRows: rows.length,
+        imported,
+        skipped,
+        ignored,
+        duplicates,
+        rejected,
+        ignoredRows,
+        possibleDuplicates,
+        possibleDuplicateCount,
+      },
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
