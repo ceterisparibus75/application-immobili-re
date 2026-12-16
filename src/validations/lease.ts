@@ -348,6 +348,8 @@ export const createLeaseSchema = z.object({
   managementFeeValue: z.coerce.number().min(0).optional().nullable(),
   managementFeeBasis: z.enum(["LOYER_HT", "LOYER_CHARGES_HT", "TOTAL_TTC"]).optional().nullable(),
   managementFeeVatRate: z.coerce.number().min(0).max(100).default(20).optional().nullable(),
+  /** Lots de plusieurs immeubles : choix explicite (case à cocher), sinon refusé (A213). */
+  allowMultiBuilding: z.boolean().optional(),
 }).superRefine(refineIndexationClause);
 
 export const updateLeaseSchema = z.object({
