@@ -136,8 +136,8 @@ export default function DocumentsPage() {
           <li><strong>Par catégorie</strong> : filtrez par thème puis par type de document (diagnostic, bail, facture, assurance, etc.)</li>
           <li><strong>Par recherche</strong> : utilisez la barre de recherche globale ou la recherche plein texte pour retrouver un document par son nom, ses étiquettes ou son contenu indexé</li>
           <li><strong>Par expiration</strong> : les documents arrivant à expiration sont signalés par un badge orange ou rouge</li>
-          <li><strong>Par version</strong> : remplacez un fichier tout en conservant l'historique des versions précédentes. L'aperçu et le bouton <strong>Télécharger</strong> de la fiche ouvrent toujours la dernière version (marquée « Actuel ») ; les versions précédentes restent téléchargeables dans l'onglet <strong>Versions</strong></li>
-          <li><strong>Par sélection multiple</strong> : appliquez des actions de masse aux documents cochés</li>
+          <li><strong>Par version</strong> : remplacez un fichier tout en conservant l'historique des versions précédentes. L'aperçu et le bouton <strong>Télécharger</strong> de la fiche ouvrent toujours la dernière version (marquée « Actuel ») ; les versions précédentes restent téléchargeables dans l'onglet <strong>Versions</strong>. L'onglet <strong>IA</strong> présente la lecture de cette même version (« Version analysée ») ; si elle n'a pas encore été lue, la lecture d'une version précédente est affichée comme telle et le bouton <strong>Analyser la version</strong> lance la lecture du fichier affiché</li>
+          <li><strong>Par sélection multiple</strong> : appliquez des actions de masse aux documents cochés. Après une suppression groupée, un bilan indique combien de documents ont été supprimés et combien ont été refusés, avec la raison ; les documents refusés restent cochés</li>
         </ul>
       </HelpSection>
 
@@ -196,6 +196,10 @@ export default function DocumentsPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Que faire si la lecture IA d'un document a échoué ?</p>
             <p>Une lecture en échec est relancée automatiquement toutes les heures, 3 essais au plus. Un essai interrompu avant d'atteindre l'analyse (coupure réseau, service momentanément indisponible) compte aussi, pour que les autres documents en attente passent à leur tour ; un quota d'analyses atteint, en revanche, ne consomme pas d'essai. Au-delà, l'onglet <strong>IA</strong> de la fiche du document affiche « Lecture impossible après 3 essais — relancez après avoir vérifié le fichier ». Vérifiez que le fichier s'ouvre et n'est pas protégé par un mot de passe (ou déposez-en une nouvelle version), puis cliquez sur <strong>Relancer la lecture</strong> : la lecture repart aussitôt et le compteur d'essais revient à zéro.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Que se passe-t-il si j'ouvre un autre document pendant une modification ?</p>
+            <p>Si l'onglet <strong>Éditer</strong> contient des modifications non enregistrées, {APP_NAME} vous demande d'abord si vous voulez les abandonner. Si vous refusez, la fiche en cours reste ouverte avec votre saisie ; si vous acceptez, l'autre document s'ouvre avec ses propres informations. Une modification n'est jamais enregistrée sur un autre document que celui que vous éditiez.</p>
           </div>
         </div>
       </HelpSection>

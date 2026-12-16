@@ -60,7 +60,11 @@ export async function getDocuments(
       versions: {
         where: { deletedAt: null },
         orderBy: { versionNumber: "desc" },
-        select: { id: true, fileName: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true, mimeType: true },
+        // Lecture IA de chaque version (A547) : la fiche affiche celle de la version « Actuel ».
+        select: {
+          id: true, fileName: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true, mimeType: true,
+          aiSummary: true, aiTags: true, aiStatus: true, aiRetryCount: true,
+        },
       },
     },
     orderBy: { createdAt: "desc" },
