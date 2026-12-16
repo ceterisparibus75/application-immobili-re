@@ -37,7 +37,10 @@ async function envoyerFichier(contenu: string, nom = "releve.csv") {
   fireEvent.change(input, { target: { files: [file] } });
   fireEvent.click(await screen.findByText("Vérifier et continuer"));
   // Le fichier contient des lignes en erreur : l'import attend la confirmation (dernier lot).
-  const confirmation = screen.queryByRole("checkbox", { name: /Importer sans les/ });
+  // Attendre la case (rendu asynchrone) : un queryByRole immédiat la manquait sous charge.
+  const confirmation = await screen
+    .findByRole("checkbox", { name: /Importer sans les/ }, { timeout: 3000 })
+    .catch(() => null);
   if (confirmation) fireEvent.click(confirmation);
   fireEvent.click(await screen.findByRole("button", { name: /^Importer/ }));
   await waitFor(() => expect(importBankStatement).toHaveBeenCalledTimes(1));
