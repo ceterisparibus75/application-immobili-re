@@ -43,6 +43,8 @@ export function RestoreTenantButton({
         return;
       }
       toast.success("Locataire restauré");
+      // Non bloquant : un autre locataire actif a le même courriel.
+      if (result.data?.warning) toast.warning(result.data.warning);
       router.push(`/locataires/${tenantId}`);
       router.refresh();
     });

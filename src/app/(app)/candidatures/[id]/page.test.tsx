@@ -63,7 +63,7 @@ async function renderPage() {
 describe("fiche candidature convertie", () => {
   beforeEach(() => {
     getFullSession.mockResolvedValue({ user: { id: "user-1" } });
-    requireSocietyAccess.mockResolvedValue(undefined);
+    requireSocietyAccess.mockResolvedValue({ userId: "user-1", societyId: "soc-1", role: "GESTIONNAIRE" });
     prismaMock.candidate.findFirst.mockResolvedValue(candidate as never);
     prismaMock.lot.findFirst.mockResolvedValue({
       id: LOT_ID, number: "4", lotType: "APPARTEMENT", area: 40, currentRent: null,
@@ -98,6 +98,18 @@ describe("fiche candidature convertie", () => {
     );
     // Décision du 16/12/2026 : restauration proposée à la place de la seule mention.
     expect(screen.getByRole("button", { name: /Restaurer le locataire/ })).toBeInTheDocument();
+  });
+
+  it("relecture adverse — sans le rôle GESTIONNAIRE, pas de bouton « Restaurer le locataire »", async () => {
+    requireSocietyAccess.mockResolvedValue({ userId: "user-1", societyId: "soc-1", role: "LECTURE" });
+    prismaMock.tenant.findFirst.mockResolvedValue({
+      id: "tenant-1", deletedAt: new Date("2026-12-10T10:00:00Z"), email: "titulaire@example.invalid", displayName: null,
+    } as never);
+    await renderPage();
+
+    expect(screen.getByRole("status")).toHaveTextContent(/a été archivé/);
+    expect(screen.getByRole("status")).not.toHaveTextContent(/Vous pouvez le restaurer/);
+    expect(screen.queryByRole("button", { name: /Restaurer le locataire/ })).toBeNull();
   });
 
   it("A369 : locataire archivé puis anonymisé (RGPD) → aucune restauration proposée", async () => {

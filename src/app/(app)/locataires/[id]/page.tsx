@@ -45,6 +45,8 @@ import { insuranceStatus } from "@/lib/tenant-insurance";
 import { TenantInsuranceCard } from "./_components/tenant-insurance-card";
 import { ArchivedTenantView } from "./_components/archived-tenant-view";
 import { getArchivedTenant } from "@/actions/tenant-restore";
+import { getFullSession } from "@/lib/auth-session";
+import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 
 // ── Mappings ────────────────────────────────────────────────────────────────
 
@@ -114,7 +116,11 @@ export default async function LocataireDetailPage({
     // Locataire archivé : fiche minimale avec restauration (16/12/2026).
     const archived = await getArchivedTenant(societyId, id);
     if (!archived) notFound();
-    return <ArchivedTenantView societyId={societyId} tenant={archived} />;
+    // Bouton « Restaurer » réservé aux rôles qui peuvent restaurer (GESTIONNAIRE).
+    const session = await getFullSession();
+    const access = session?.user?.id ? await requireSocietyAccess(session.user.id, societyId) : null;
+    const canEdit = Boolean(access?.role && hasMinRole(access.role, "GESTIONNAIRE"));
+    return <ArchivedTenantView societyId={societyId} tenant={archived} canEdit={canEdit} />;
   }
 
   // Loyer en vigueur : une révision validée en avance n'apparaît qu'à sa date d'effet.

@@ -81,6 +81,7 @@ async function runDataRetentionCleanup() {
     select: {
       id: true,
       societyId: true,
+      deletedAt: true,
       leases: { select: { status: true, exitDate: true } },
     },
     // Tri déterministe ; la limite porte sur des locataires déjà filtrés.
@@ -95,10 +96,16 @@ async function runDataRetentionCleanup() {
   );
 
   let anonymized = 0;
+  let anonymizationSkipped = 0;
   for (const tenant of eligibleTenants) {
     try {
-      const result = await anonymizeTenant(tenant.societyId, tenant.id);
-      if (result && !result.alreadyAnonymized) anonymized++;
+      // État relu sous verrou : une fiche restaurée entre la sélection et
+      // l'écriture est laissée intacte (relecture adverse du 16/12/2026).
+      const result = await anonymizeTenant(tenant.societyId, tenant.id, [], {
+        onlyIfStillArchived: { deletedAt: tenant.deletedAt ?? null },
+      });
+      if (result?.skipped) anonymizationSkipped++;
+      else if (result && !result.alreadyAnonymized) anonymized++;
     } catch (error) {
       console.error("[cron/data-retention-cleanup] anonymisation échouée", tenant.id, error);
     }
@@ -137,6 +144,7 @@ async function runDataRetentionCleanup() {
     consentDeleted,
     notificationsDeleted,
     anonymized,
+    anonymizationSkipped,
     storageDeletions,
     unmatchedResendHoldersDeleted,
   };

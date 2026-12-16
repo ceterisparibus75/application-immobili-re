@@ -96,7 +96,7 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect(res.status).toBe(200);
     expect(body.anonymized).toBe(1);
     // Même anonymisation que la route des demandes RGPD (préfixe unique, données liées)
-    expect(anonymizeTenant).toHaveBeenCalledWith("soc-1", "tenant-old");
+    expect(anonymizeTenant).toHaveBeenCalledWith("soc-1", "tenant-old", [], { onlyIfStillArchived: { deletedAt: null } });
   });
 
   describe("A63 — date de référence = dernière sortie effective", () => {
@@ -200,6 +200,22 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect((args.where as { leases: { some?: unknown } }).leases.some).toEqual({});
     expect(args.orderBy).toEqual({ id: "asc" });
     expect(args.take).toBe(100);
+  });
+
+  it("relecture adverse — transmet l'état d'archivage lu et compte à part une fiche restaurée entre-temps", async () => {
+    const longAgo = new Date(Date.now() - 6 * 365 * 24 * 60 * 60 * 1000);
+    const archivedAt = new Date("2020-03-01T00:00:00Z");
+    prismaMock.tenant.findMany.mockResolvedValue([
+      { id: "tenant-restaure", societyId: "soc-1", deletedAt: archivedAt, leases: [{ status: "RESILIE", exitDate: longAgo }] } as never,
+    ]);
+    anonymizeTenant.mockResolvedValue({ tenantId: "tenant-restaure", alreadyAnonymized: false, documentsDeleted: 0, filesDeleted: 0, skipped: "restored" });
+
+    const body = await (await GET(makeRequest(`Bearer ${CRON_SECRET}`))).json();
+
+    expect(anonymizeTenant).toHaveBeenCalledWith("soc-1", "tenant-restaure", [], { onlyIfStillArchived: { deletedAt: archivedAt } });
+    expect(prismaMock.tenant.findMany.mock.calls[0][0]!.select).toEqual(expect.objectContaining({ deletedAt: true }));
+    expect(body.anonymized).toBe(0);
+    expect(body.anonymizationSkipped).toBe(1);
   });
 
   it("purge les consentements revoques", async () => {
