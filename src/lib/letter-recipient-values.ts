@@ -19,6 +19,8 @@ export interface AutoFillData {
   lotAddress?: string;
   leaseStart?: string;
   leaseEnd?: string;
+  /** Sortie du locataire programmée (A542) : distincte de la fin du bail. */
+  leaseExit?: string;
   rentAmount?: string;
   chargesAmount?: string;
   destinationBien?: string;
@@ -36,6 +38,7 @@ export const RECIPIENT_AUTO_FILLS = [
   "lot_address",
   "lease_start",
   "lease_end",
+  "lease_exit",
   "rent_amount",
   "charges_amount",
   "destination_bien",
@@ -59,6 +62,8 @@ export const DEFAULT_RECIPIENT_KEYS: Readonly<Record<string, RecipientAutoFill>>
   const map: Record<string, RecipientAutoFill> = {
     [RECIPIENT_HEADER_KEYS.name]: "tenant_name",
     [RECIPIENT_HEADER_KEYS.address]: "tenant_address",
+    // Sortie prévue du locataire (A542) : clé disponible pour les modèles personnalisés.
+    DATE_SORTIE_PREVUE: "lease_exit",
   };
   for (const template of BUILTIN_TEMPLATES) {
     for (const variable of template.variables) {
@@ -74,6 +79,7 @@ const RECIPIENT_LABELS: Record<RecipientAutoFill, string> = {
   lot_address: "Adresse du bien",
   lease_start: "Date de début du bail",
   lease_end: "Date de fin du bail",
+  lease_exit: "Date de sortie prévue du locataire",
   rent_amount: "Montant du loyer",
   charges_amount: "Montant des charges",
   destination_bien: "Type de bien",
@@ -119,6 +125,7 @@ function recipientValue(autoFill: RecipientAutoFill, data: AutoFillData | null):
     case "lot_address": return data.lotAddress?.trim() ?? "";
     case "lease_start": return data.leaseStart?.trim() ?? "";
     case "lease_end": return data.leaseEnd?.trim() ?? "";
+    case "lease_exit": return data.leaseExit?.trim() ?? "";
     case "rent_amount": return data.rentAmount?.trim() ?? "";
     case "charges_amount": return data.chargesAmount?.trim() ?? "";
     // Libellé générique, sans donnée personnelle : « logement » par défaut (comme `interpolateTemplate`).

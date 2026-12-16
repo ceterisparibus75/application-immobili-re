@@ -28,6 +28,8 @@ export const revisionLeaseSelect = {
   baseRentHT: true,
   startDate: true,
   entryDate: true,
+  // Sortie du locataire (A543) : la simulation s'arrête à cette date.
+  exitDate: true,
   // Gel DPE : date du contrat en cours (reconductions, renouvellements).
   endDate: true,
   durationMonths: true,

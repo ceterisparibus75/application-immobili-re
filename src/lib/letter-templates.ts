@@ -18,7 +18,7 @@ export interface LetterVariable {
   label: string;
   type: "text" | "date" | "currency" | "number" | "textarea";
   required: boolean;
-  autoFill?: "society_name" | "society_address" | "society_siret" | "today" | "tenant_name" | "tenant_address" | "lot_address" | "lease_start" | "lease_end" | "rent_amount" | "charges_amount" | "destination_bien";
+  autoFill?: "society_name" | "society_address" | "society_siret" | "today" | "tenant_name" | "tenant_address" | "lot_address" | "lease_start" | "lease_end" | "lease_exit" | "rent_amount" | "charges_amount" | "destination_bien";
   placeholder?: string;
   defaultValue?: string;
 }

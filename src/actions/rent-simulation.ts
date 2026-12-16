@@ -22,7 +22,7 @@ import {
 } from "@/lib/rent-revision-proposal";
 import {
   annualizedFixedRatePct,
-  averageAnnualIndexVariation,
+  annualIndexVariationStats,
   isCommercialRegime,
   simulateRentIndexation,
   simulationStartFromProposal,
@@ -52,6 +52,13 @@ export type LeaseRentSimulation = {
   /** Hypothèse par défaut et son origine */
   defaultVariationPct: number;
   defaultVariationSource: "INDEX_AVERAGE" | "FIXED_RATE" | "FALLBACK";
+  /**
+   * Nombre de variations annuelles réellement utilisées pour l'hypothèse
+   * `INDEX_AVERAGE` (1 à 3, A544) ; null pour les autres sources.
+   */
+  defaultVariationCount: number | null;
+  /** Sortie du locataire enregistrée (ISO, A543) : projection arrêtée à cette date. */
+  exitDate: string | null;
   frozen: boolean;
   /**
    * Début du gel DPE pour ce bail (premier contrat conclu, renouvelé ou reconduit
@@ -119,14 +126,17 @@ export async function getLeaseRentSimulation(
     const baseQuarter = parseIndexQuarter(lease.baseIndexQuarter)?.quarter ?? null;
     let defaultVariationPct: number;
     let defaultVariationSource: LeaseRentSimulation["defaultVariationSource"];
+    let defaultVariationCount: number | null = null;
     if (lease.indexType === "POURCENTAGE_FIXE") {
       defaultVariationPct = lease.fixedAnnualIndexationRate ?? 0;
       defaultVariationSource = "FIXED_RATE";
     } else {
       const indices = await getIndicesForType(prisma, lease.indexType);
-      const avg = averageAnnualIndexVariation(indices, baseQuarter, 3);
-      defaultVariationPct = avg ?? FALLBACK_VARIATION_PCT;
-      defaultVariationSource = avg === null ? "FALLBACK" : "INDEX_AVERAGE";
+      // A544 : nombre réel de variations conservé pour un libellé exact.
+      const stats = annualIndexVariationStats(indices, baseQuarter, 3);
+      defaultVariationPct = stats?.pct ?? FALLBACK_VARIATION_PCT;
+      defaultVariationSource = stats === null ? "FALLBACK" : "INDEX_AVERAGE";
+      defaultVariationCount = stats?.count ?? null;
     }
 
     // Gel DPE (A440) : le moteur renvoie d'abord PENDING_EXISTS quand une proposition est en
@@ -192,6 +202,7 @@ export async function getLeaseRentSimulation(
       now,
       frozen,
       freezeFrom,
+      exitDate: lease.exitDate ?? null,
       uncappedTargetRentHT: parsed.data.uncappedTargetRentHT ?? null,
       indexationUpOnly: lease.indexationUpOnly,
       indexationFloorPct: lease.indexationFloorPct,
@@ -216,6 +227,8 @@ export async function getLeaseRentSimulation(
           : null,
         defaultVariationPct,
         defaultVariationSource,
+        defaultVariationCount,
+        exitDate: lease.exitDate ? lease.exitDate.toISOString() : null,
         frozen,
         freezeFrom: freezeFrom ? freezeFrom.toISOString() : null,
         staleProposal,

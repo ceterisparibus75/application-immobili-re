@@ -147,8 +147,10 @@ function fillFromLease(data: AutoFillData, lease: LeaseForLetter) {
     naturalPersonLessor: naturalPersonLessorOf(lease),
     isFurnished: lease.isFurnished ?? null,
   });
+  // A542 : une sortie programmée ne remplace pas ce terme ; elle a son propre champ.
   const termEnd = term.currentTermEnd ?? lease.endDate;
   data.leaseEnd = termEnd ? formatDate(termEnd) : "";
+  data.leaseExit = term.scheduledExit ? formatDate(term.scheduledExit) : "";
   data.rentAmount = formatCurrency(lease.currentRentHT);
   data.chargesAmount = formatCurrency(lease.chargeProvisions.reduce((sum, cp) => sum + cp.monthlyAmount, 0));
   if (lease.destination) data.destinationBien = DESTINATION_LABELS[lease.destination] ?? "logement";
