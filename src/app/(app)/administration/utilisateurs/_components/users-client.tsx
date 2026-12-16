@@ -255,8 +255,7 @@ function CreateUser({
     const form = e.currentTarget;
 
     startTransition(async () => {
-      // Création et rattachement à la société en une seule opération (A232) ; l'invitation
-      // ne part qu'après le rattachement et son échec est signalé (A233).
+      // Création, rattachement à la société et invitation en une seule action
       const result = await createUser({
         email: data.email,
         name: data.name,
@@ -265,19 +264,40 @@ function CreateUser({
         role: data.role as UserRole,
       });
 
-      if (!result.success) {
-        toast.error(result.error ?? "Erreur lors de la création");
-        if (result.error?.includes("Renvoyer l'invitation")) onDone();
+      if (!result.success || !result.data) {
+        // Courriel refusé : le compte est rattaché, l'invitation reste à renvoyer (motif affiché).
+        toast.error(result.error ?? "Erreur lors de la création", { duration: 15000 });
+        if (result.data?.id) {
+          form.reset();
+          setOpen(false);
+          onDone();
+        }
         return;
       }
-      toast.success(
-        result.data?.alreadyActive
-          ? "Utilisateur existant ajouté à la société"
-          : "Utilisateur créé — un email d'activation lui a été envoyé"
-      );
-      form.reset();
-      setOpen(false);
-      onDone();
+
+      if (!result.data.alreadyActive) {
+        toast.success("Utilisateur créé — un email d'activation lui a été envoyé");
+        form.reset();
+        setOpen(false);
+        onDone();
+        return;
+      }
+
+      // Compte déjà actif : simple rattachement à la société
+      const assignResult = await assignUserToSociety({
+        userId: result.data.id,
+        societyId,
+        role: data.role as UserRole,
+      });
+
+      if (assignResult.success) {
+        toast.success("Utilisateur existant ajouté à la société");
+        form.reset();
+        setOpen(false);
+        onDone();
+      } else {
+        toast.error(assignResult.error ?? "Erreur lors de l'assignation");
+      }
     });
   }
 

@@ -120,13 +120,16 @@ export default function UtilisateursPage() {
           <p>Depuis le menu déroulant utilisateur en haut à droite, cliquez sur <strong>Utilisateurs</strong>, ou ouvrez la rubrique <strong>Documents et réglages › Utilisateurs</strong> du menu.</p>
         </HelpStep>
         <HelpStep number={2} title="Créez le nouvel utilisateur">
-          <p>Cliquez sur <strong>Créer un utilisateur</strong>. Renseignez l'email, le nom, le prénom et le rôle. Le compte est créé et rattaché à la société en une seule fois ; ensuite seulement, un courriel d'invitation lui envoie un lien (valable 72 heures) pour créer son mot de passe. Si l'adresse correspond déjà à un compte activé, celui-ci est simplement ajouté à la société, sans courriel.</p>
+          <p>Cliquez sur <strong>Créer un utilisateur</strong>. Renseignez l&apos;email, le nom et le prénom, la société et le rôle. Le compte est créé et rattaché à la société en une seule fois ; ensuite seulement, un courriel d&apos;invitation lui envoie un lien (valable 72 heures) pour créer son mot de passe. Si l&apos;adresse correspond à un compte déjà actif sur MyGestia, il est seulement ajouté à la société, sans courriel.</p>
         </HelpStep>
         <HelpStep number={3} title="Vérifiez l'envoi de l'invitation">
-          <p>Si la messagerie refuse le courriel, un message vous le dit avec le motif : le compte reste rattaché à la société et l'invitation est « à renvoyer ». Utilisez <strong>Renvoyer l'invitation</strong> dans la liste des utilisateurs ; un nouvel essai de création avec la même adresse reprend aussi là où l'opération s'était arrêtée. Vous pouvez ensuite l'ajouter à d'autres sociétés avec des rôles différents.</p>
+          <p>L&apos;invitation n&apos;est annoncée réussie que si la messagerie a accepté le courriel. En cas d&apos;échec, un message l&apos;indique avec le motif : le compte reste rattaché à la société, la liste affiche « Invitation à renvoyer » (avec le motif) et le bouton <strong>Renvoyer l&apos;invitation</strong> envoie un nouveau lien. Tant que l&apos;utilisateur ne s&apos;est pas connecté, vous pouvez renvoyer l&apos;invitation ; un nouvel essai de création avec la même adresse reprend aussi là où l&apos;opération s&apos;était arrêtée.</p>
+        </HelpStep>
+        <HelpStep number={4} title="Ajoutez d'autres accès si besoin">
+          <p>Vous pouvez aussi l&apos;ajouter à d&apos;autres sociétés avec des rôles différents (bouton <strong>Accès</strong>).</p>
         </HelpStep>
         <InfoBox type="warning">
-          Le nombre d'utilisateurs est limité selon votre plan d'abonnement. Vérifiez votre quota dans Mon compte &gt; Abonnement. Le plafond ne bloque que l'ajout d'un nouveau membre : vous pouvez toujours changer le rôle d'un utilisateur déjà membre de la société, même quand le plafond est atteint.
+          Le nombre d&apos;utilisateurs est limité selon votre plan d&apos;abonnement, que vous créiez un utilisateur, l&apos;ajoutiez à une société ou invitiez un contact : une fois la limite atteinte, l&apos;ajout d&apos;un nouveau membre est refusé avec le message « Limite de N utilisateurs atteinte pour le plan … ». Le plafond ne bloque que l&apos;ajout d&apos;un nouveau membre : vous pouvez toujours changer le rôle d&apos;un utilisateur déjà membre de la société ou lui renvoyer son invitation, même quand le plafond est atteint. Vérifiez votre quota dans Mon compte &gt; Abonnement.
         </InfoBox>
       </HelpSection>
 

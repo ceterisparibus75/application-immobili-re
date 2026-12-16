@@ -56,6 +56,7 @@ vi.mock("@/lib/plan-limits", () => ({
   checkLotLimit: vi.fn().mockResolvedValue({ allowed: true }),
   getLotQuota: vi.fn().mockResolvedValue({ limited: false }),
   checkUserLimit: vi.fn().mockResolvedValue({ allowed: true }),
+  getUserSeatLimit: vi.fn().mockResolvedValue({ limited: false }),
   checkSocietyLimit: vi.fn().mockResolvedValue({ allowed: true }),
   getSocietyPlan: vi.fn().mockResolvedValue("PRO"),
   isSocietyBillingExempt: vi.fn().mockResolvedValue(false),

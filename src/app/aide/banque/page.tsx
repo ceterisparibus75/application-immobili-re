@@ -64,6 +64,9 @@ export default function BanquePage() {
           Aucune ligne ne disparaît : avant l'import, l'écran annonce les lignes rejetées (date, libellé ou montant absent, illisible ou nul) et les lignes ignorées (lignes vides, lignes de total ou de solde sans date), chacune avec son numéro dans le fichier. Le compte rendu final donne quatre totaux — importées, rejetées, ignorées, doublons — dont la somme est égale au nombre de lignes du fichier.
         </p>
         <p>
+          Les montants sont lus comme sur un relevé français ou anglais (« 1 200,50 », « 1.200,50 », « 1,200.50 », « -45,00 », « (12,00) »). Une cellule de montant illisible (« 12a », « 1.200 » ambigu, plus de deux décimales), une date inexistante ou un libellé vide mettent la ligne en erreur : l&apos;aperçu liste ces lignes avec leur numéro et l&apos;import reste bloqué tant que vous n&apos;avez pas coché <strong>Importer sans les lignes en erreur</strong>. Ces lignes sont alors rejetées avec leur motif dans le compte rendu final. Sinon, corrigez le fichier (ou le choix des colonnes) et relancez l&apos;import. En débit / crédit séparés, une ligne qui renseigne les deux colonnes, ou aucune, est en erreur.
+        </p>
+        <p>
           Une opération déjà présente (même référence bancaire, ou même date, même montant et même libellé) est écartée. Deux opérations aux références différentes sont toujours importées. Une opération de même montant et de même libellé qu'une autre à un jour près est importée et signalée « doublon possible » : vérifiez-la et supprimez-la si c'est bien un doublon. Le solde du compte est mis à jour en même temps que les opérations : un import interrompu puis relancé ne fausse pas le solde.
         </p>
       </HelpSection>
@@ -166,7 +169,7 @@ export default function BanquePage() {
 
       <HelpSection id="revision" title="Révision des comptes">
         <p>
-          L'écran <strong>Comptabilité &gt; Révision</strong> suit la revue de chaque compte mouvementé de l'exercice : à justifier, en cours, justifié, revu ou point ouvert. La clôture de l'exercice exige que tous les comptes mouvementés soient revus et qu'aucun point ne reste ouvert.
+          L'écran <strong>Comptabilité &gt; Révision</strong> suit la revue de chaque compte mouvementé de l'exercice : à justifier, en cours, justifié, revu ou point ouvert. La clôture de l'exercice exige que tous les comptes mouvementés soient revus et qu'aucun point ne reste ouvert. Ces contrôles sont refaits au moment même de la clôture : une révision modifiée entre l'affichage de la liste de contrôle et le clic sur « Clôturer » (par un autre utilisateur, par exemple) est prise en compte et la clôture est refusée avec le motif.
         </p>
         <p>
           Quand vous passez un compte à <strong>Revu</strong>, l'application mémorise ses mouvements à cet instant : totaux au débit et au crédit, solde, nombre de lignes et détail des lignes. Si une écriture du compte est ensuite ajoutée, modifiée, supprimée ou redatée, la révision n'est plus valable : la ligne affiche « Mouvements modifiés depuis la révision du JJ/MM/AAAA », le compte figure dans l'indicateur <strong>À revoir</strong> et la clôture est refusée tant que vous ne l'avez pas contrôlé puis revalidé (bouton <strong>Revalider</strong>). La validation d'un brouillon ou le lettrage ne modifient pas les mouvements et laissent la révision valable.

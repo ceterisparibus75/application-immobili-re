@@ -163,19 +163,35 @@ export async function closeFiscalYear(societyId: string, fiscalYearId: string): 
     // transaction (A104) : une panne entre les deux ne laisse plus un exercice
     // clôturé aux écritures modifiables. La mise à jour conditionnelle
     // (isClosed: false) écarte une seconde clôture simultanée.
-    const closed = await prisma.$transaction(async (tx) => {
+    // Verrou de l'exercice (dernier lot, 17/12/2026) : le même `FOR UPDATE` que
+    // `updateAccountReview` ; les points bloquants sont recalculés sous ce verrou,
+    // une révision modifiée depuis le premier contrôle ne passe donc plus.
+    const outcome = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ isClosed: boolean; year: number }>>`
+        SELECT "isClosed", "year" FROM "FiscalYear"
+        WHERE "id" = ${fiscalYearId} AND "societyId" = ${societyId}
+        FOR UPDATE`;
+      const lockedYear = locked?.[0];
+      if (!lockedYear) return { error: "Exercice introuvable" } as const;
+      if (lockedYear.isClosed) return { error: "Cet exercice est déjà clôturé" } as const;
+
+      const fresh = await buildFiscalYearCloseChecklist(societyId, fiscalYearId, tx);
+      if (!fresh) return { error: "Exercice introuvable" } as const;
+      const freshBlocking = fresh.checks.find((check) => check.status === "BLOCKING");
+      if (freshBlocking) return { error: freshBlocking.detail } as const;
+
       const marked = await tx.fiscalYear.updateMany({
         where: { id: fiscalYearId, societyId, isClosed: false },
         data: { isClosed: true, closedAt: new Date(), closedById: context.userId },
       });
-      if (marked.count === 0) return false;
+      if (marked.count === 0) return { error: "Cet exercice est déjà clôturé" } as const;
       await tx.journalEntry.updateMany({
         where: { societyId, fiscalYearId },
         data: { status: "CLOTUREE" },
       });
-      return true;
-    });
-    if (!closed) return { success: false, error: "Cet exercice est déjà clôturé" };
+      return { closed: true } as const;
+    }, { timeout: 30_000 });
+    if ("error" in outcome) return { success: false, error: outcome.error };
 
     await createAuditLog({
       societyId,

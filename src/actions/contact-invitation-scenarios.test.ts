@@ -11,6 +11,7 @@ vi.mock("@/lib/non-blocking-log", () => ({ reportError: vi.fn() }));
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { sendNewUserEmail } from "@/lib/email";
+import { checkSubscriptionActive, checkUserLimit } from "@/lib/plan-limits";
 import { getContactInvitationStatus, inviteContactAsUser } from "./contact";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
@@ -167,5 +168,57 @@ describe("A166 — une panne entre la création du compte et son rattachement se
     expect(sendNewUserEmail).toHaveBeenCalledTimes(1);
     expect(store.memberships[0]).toMatchObject({ role: "GESTIONNAIRE" });
     expect(store.memberships[0].invitationSentAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("Limite d'utilisateurs de l'offre (même contrôle que assignUserToSociety)", () => {
+  const LIMIT_MESSAGE = "Limite de 2 utilisateurs atteinte pour le plan Essentiel. Passez au plan supérieur.";
+
+  it("limite atteinte : aucun compte créé, aucun courriel, même message que le rattachement", async () => {
+    const store = fakeStore();
+    vi.mocked(checkUserLimit).mockResolvedValueOnce({ allowed: false, message: LIMIT_MESSAGE });
+
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
+
+    expect(result).toEqual({ success: false, error: LIMIT_MESSAGE });
+    expect(checkUserLimit).toHaveBeenCalledWith(SOCIETY_ID);
+    expect(store.users).toHaveLength(0);
+    expect(store.memberships).toHaveLength(0);
+    expect(sendNewUserEmail).not.toHaveBeenCalled();
+  });
+
+  it("limite atteinte : un compte actif d'une autre société n'est pas rattaché", async () => {
+    const store = fakeStore();
+    store.users.push({ id: "user-actif", email: EMAIL, lastLoginAt: new Date("2026-11-01"), passwordHash: "x" });
+    vi.mocked(checkUserLimit).mockResolvedValueOnce({ allowed: false, message: LIMIT_MESSAGE });
+
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
+
+    expect(result).toEqual({ success: false, error: LIMIT_MESSAGE });
+    expect(prismaMock.userSociety.createMany).not.toHaveBeenCalled();
+  });
+
+  it("abonnement inactif : invitation refusée avec le motif de l'abonnement", async () => {
+    const store = fakeStore();
+    vi.mocked(checkSubscriptionActive).mockResolvedValueOnce({ active: false, message: "Votre abonnement a expiré." });
+
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
+
+    expect(result).toEqual({ success: false, error: "Votre abonnement a expiré." });
+    expect(store.users).toHaveLength(0);
+  });
+
+  it("renvoi à un membre déjà rattaché : la limite ne bloque pas (aucune place supplémentaire)", async () => {
+    const store = fakeStore();
+    store.users.push({ id: "user-2", email: EMAIL, lastLoginAt: null, passwordHash: "ancien" });
+    store.memberships.push({ userId: "user-2", societyId: SOCIETY_ID, role: "LECTURE", invitationSentAt: null, invitationError: null });
+    vi.mocked(checkUserLimit).mockResolvedValue({ allowed: false, message: LIMIT_MESSAGE });
+    vi.mocked(sendNewUserEmail).mockResolvedValueOnce({ success: true, emailId: "email-4" });
+
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
+
+    vi.mocked(checkUserLimit).mockResolvedValue({ allowed: true });
+    expect(result.success).toBe(true);
+    expect(sendNewUserEmail).toHaveBeenCalledTimes(1);
   });
 });
