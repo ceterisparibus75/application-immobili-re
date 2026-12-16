@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentDocumentFile, documentFileHref } from "./document-current-version";
+import { currentDocumentAiReading, currentDocumentFile, documentFileHref } from "./document-current-version";
 
 const parent = {
   id: "doc-1",
@@ -41,5 +41,33 @@ describe("currentDocumentFile (A176)", () => {
     expect(current.id).toBe("doc-3");
     expect(current.mimeType).toBe("application/pdf");
     expect(documentFileHref(current)).toBe("u3");
+  });
+});
+
+describe("currentDocumentAiReading (A547)", () => {
+  const analysed = { ...parent, aiSummary: "Résumé v1", aiTags: ["bail"], aiStatus: "done", aiRetryCount: 0 };
+  const v2 = { id: "doc-2", fileName: "Bail v2.pdf", fileUrl: "u2", storagePath: "s2", versionNumber: 2 };
+
+  it("sans version : la lecture du document", () => {
+    const reading = currentDocumentAiReading({ ...analysed, versions: [] });
+    expect(reading.file.id).toBe("doc-1");
+    expect(reading.aiSummary).toBe("Résumé v1");
+    expect(reading.earlierReading).toBeNull();
+  });
+
+  it("version 2 lue : sa propre lecture, pas celle de la version 1", () => {
+    const reading = currentDocumentAiReading({
+      ...analysed,
+      versions: [{ ...v2, aiSummary: "Résumé v2", aiTags: ["avenant"], aiStatus: "done", aiRetryCount: 1 }],
+    });
+    expect(reading.file.id).toBe("doc-2");
+    expect(reading).toMatchObject({ aiSummary: "Résumé v2", aiTags: ["avenant"], aiStatus: "done", aiRetryCount: 1, earlierReading: null });
+  });
+
+  it("version 2 jamais lue : aucune lecture propre, celle de la version 1 signalée à part", () => {
+    const reading = currentDocumentAiReading({ ...analysed, versions: [v2] });
+    expect(reading.file.id).toBe("doc-2");
+    expect(reading).toMatchObject({ aiSummary: null, aiTags: [], aiStatus: null, aiRetryCount: 0 });
+    expect(reading.earlierReading).toEqual({ versionNumber: 1, fileName: "Bail v1.pdf", aiSummary: "Résumé v1", aiTags: ["bail"] });
   });
 });
