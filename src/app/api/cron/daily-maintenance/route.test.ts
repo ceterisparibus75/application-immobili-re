@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/env", () => ({ env: process.env }));
 
-import { GET, getDueCronTasks } from "./route";
+import { GET } from "./route";
+import { getDueCronTasks } from "@/lib/daily-maintenance-tasks";
 
 describe("GET /api/cron/daily-maintenance", () => {
   beforeEach(() => {

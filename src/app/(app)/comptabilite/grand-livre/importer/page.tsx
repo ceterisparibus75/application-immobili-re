@@ -7,7 +7,7 @@ import type {
   ImportJournalEntryInput,
   SkippedImportJournalEntry,
 } from "@/actions/accounting";
-import type { ParsedEntry } from "@/app/api/comptabilite/import-grand-livre/route";
+import type { ParsedEntry } from "@/lib/grand-livre-parse";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";

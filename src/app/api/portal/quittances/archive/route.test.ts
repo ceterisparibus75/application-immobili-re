@@ -144,7 +144,22 @@ describe("GET /api/portal/quittances/archive — cloisonnement", () => {
     await GET(getRequest());
     expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ tenantId: "tenant-1", societyId: "society-1" }),
+        where: expect.objectContaining({ tenantId: { in: ["tenant-1"] }, societyId: "society-1" }),
+      })
+    );
+  });
+
+  it("ni brouillon ni quittance annulée dans l'archive (essai de bout en bout du 16/12/2026)", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
+    prismaMock.invoice.findMany.mockResolvedValue([]);
+    await GET(getRequest());
+    expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          invoiceType: "QUITTANCE",
+          fileUrl: { not: null },
+          status: { notIn: ["BROUILLON", "ANNULEE"] },
+        }),
       })
     );
   });
