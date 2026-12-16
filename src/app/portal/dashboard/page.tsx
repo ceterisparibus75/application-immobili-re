@@ -9,6 +9,9 @@ import { redirect } from "next/navigation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { TimelineSection } from "./timeline-section";
 import { PORTAL_UNPAID_INVOICE_SELECT, portalAmountDue, portalUnpaidInvoiceWhere } from "@/lib/portal-amount-due";
+import { portalRentSummary } from "@/lib/portal-rent";
+import { leaseHasFile, portalLeaseFileHref } from "@/lib/portal-files";
+import { rentAmendmentsInForceSelect, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 
 export default async function PortalDashboardPage() {
   let session;
@@ -35,6 +38,9 @@ export default async function PortalDashboardPage() {
             },
           },
           society: { select: { name: true } },
+          // Loyer en vigueur (A218) : révisions validées et avenants de loyer.
+          rentRevisions: rentRevisionsInForceSelect,
+          amendments: rentAmendmentsInForceSelect,
           managingContact: {
             select: { name: true, company: true, email: true, phone: true },
           },
@@ -145,7 +151,7 @@ export default async function PortalDashboardPage() {
               Historique des paiements
             </Link>
             {amountDue > 0.005 && (
-              <Link href="/portal/documents" className="font-medium text-primary underline-offset-4 hover:underline">
+              <Link href="/portal/documents?onglet=factures" className="font-medium text-primary underline-offset-4 hover:underline">
                 Voir les factures
               </Link>
             )}
@@ -169,7 +175,9 @@ export default async function PortalDashboardPage() {
                 <p className="text-sm text-muted-foreground">Aucun bail actif</p>
               ) : (
                 <div className="space-y-4">
-                  {allLeases.map((lease: typeof allLeases[number]) => (
+                  {allLeases.map((lease: typeof allLeases[number]) => {
+                    const rent = portalRentSummary(lease);
+                    return (
                     <div key={lease.id} className="rounded-lg border p-4 hover:shadow-sm transition-shadow">
                       <p className="text-sm font-semibold text-[var(--color-brand-deep)]">
                         {lease.lot.building.name} — Lot {lease.lot.number}
@@ -179,8 +187,15 @@ export default async function PortalDashboardPage() {
                       </p>
                       <div className="grid grid-cols-2 gap-3 mt-3">
                         <div>
-                          <p className="text-xs text-muted-foreground uppercase tracking-wider">Loyer mensuel</p>
-                          <p className="text-sm font-semibold tabular-nums">{formatCurrency(lease.currentRentHT)} HT</p>
+                          <p className="text-xs text-muted-foreground uppercase tracking-wider">Loyer</p>
+                          <p className="text-sm font-semibold tabular-nums">
+                            {formatCurrency(rent.rentPerPeriod)} HT par {rent.periodLabel}
+                          </p>
+                          {!rent.isMonthly && (
+                            <p className="text-xs text-muted-foreground tabular-nums">
+                              soit {formatCurrency(rent.monthlyRent)} HT par mois
+                            </p>
+                          )}
                         </div>
                         <div>
                           <p className="text-xs text-muted-foreground uppercase tracking-wider">Début du bail</p>
@@ -204,9 +219,10 @@ export default async function PortalDashboardPage() {
                           )}
                         </div>
                       )}
-                      {lease.leaseFileUrl && (
+                      {/* A221 : contrat relu par la route du portail, jamais l'URL signée enregistrée. */}
+                      {leaseHasFile(lease) && (
                         <a
-                          href={lease.leaseFileUrl}
+                          href={portalLeaseFileHref(lease.id)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline mt-2"
@@ -216,7 +232,8 @@ export default async function PortalDashboardPage() {
                         </a>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </CardContent>

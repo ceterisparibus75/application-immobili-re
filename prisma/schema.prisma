@@ -3425,6 +3425,8 @@ enum NotificationType {
   TICKET_REPLY
   TICKET_STATUS_CHANGED
   BANK_CONSENT_EXPIRING
+  /// Document déposé par un locataire sur son portail (A217) — scripts/20261217_notification_document_recu.sql
+  DOCUMENT_RECEIVED
 }
 
 /// Notification in-app

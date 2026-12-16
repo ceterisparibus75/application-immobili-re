@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
+import { portalVisibleInvoiceWhere } from "@/lib/portal-invoices";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 
@@ -17,7 +18,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!tenant) return new NextResponse(null, { status: 404 });
 
     const invoice = await prisma.invoice.findFirst({
-      where: { id, tenantId: tenant.id, societyId: tenant.societyId },
+      // Documents visibles par le locataire (A222) : jamais un brouillon.
+      where: { id, ...portalVisibleInvoiceWhere(tenant.societyId, [tenant.id]) },
       select: { fileUrl: true, invoiceNumber: true },
     });
 

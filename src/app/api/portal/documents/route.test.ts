@@ -38,7 +38,8 @@ describe("GET /api/portal/documents — cloisonnement", () => {
       expect.objectContaining({ where: { tenantId: "tenant-1", societyId: "society-1", deletedAt: null } })
     );
     expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { tenantId: "tenant-1", societyId: "society-1" } })
+      // A222 : prédicat commun des documents visibles (jamais de brouillon).
+      expect.objectContaining({ where: { tenantId: { in: ["tenant-1"] }, societyId: "society-1", status: { not: "BROUILLON" } } })
     );
   });
 });

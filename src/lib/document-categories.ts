@@ -27,6 +27,7 @@ export const DOCUMENT_CATEGORY_GROUPS = [
       { value: "avenant", label: "Avenant au bail" },
       { value: "etat_des_lieux", label: "État des lieux" },
       { value: "quittance", label: "Quittance de loyer" },
+      { value: "transmis_locataire", label: "Transmis par le locataire" },
     ],
   },
   {
