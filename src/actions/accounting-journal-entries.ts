@@ -25,7 +25,11 @@ import {
   validateDebitCreditLines,
 } from "@/actions/accounting-shared";
 import { fiscalYearCoversDateWhere, formatAccountingDate, isDateInFiscalYear } from "@/lib/accounting-dates";
-import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
+import {
+  assertNotDepreciationEntry,
+  DepreciationEntryLockedError,
+  releaseDepreciationLinesForEntries,
+} from "@/lib/fixed-asset-depreciation";
 import {
   AmbiguousFiscalYearError,
   ClosedFiscalYearError,
@@ -220,6 +224,9 @@ export async function updateJournalEntry(
     if (existing.status !== "BROUILLON") {
       return { success: false, error: "Seules les écritures en brouillon peuvent être modifiées" };
     }
+    // Dotation d'amortissement (A363) : le plan est la source de vérité, pas
+    // de modification au journal. Contrôle refait sous verrou ci-dessous.
+    await assertNotDepreciationEntry(prisma, entryId);
 
     const parsed = createJournalEntrySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -261,6 +268,7 @@ export async function updateJournalEntry(
         WHERE "id" = ${entryId} AND "societyId" = ${societyId}
         FOR UPDATE`;
       if (current?.[0] && current[0].status !== "BROUILLON") throw new DraftNoLongerEditableError();
+      await assertNotDepreciationEntry(tx, entryId);
       // Verrou partagé de l'exercice cible, relu (A2) : pas d'écriture modifiée
       // dans un exercice en cours de clôture.
       if ((await lockFiscalYearForWrite(tx, fiscalYear.id)) === true) throw new ClosedFiscalYearError();
@@ -320,6 +328,7 @@ export async function updateJournalEntry(
     if (error instanceof AmbiguousFiscalYearError) return { success: false, error: error.message };
     if (error instanceof LetteredLineError) return { success: false, error: error.message };
     if (error instanceof DraftNoLongerEditableError) return { success: false, error: error.message };
+    if (error instanceof DepreciationEntryLockedError) return { success: false, error: error.message };
     if (error instanceof ClosedFiscalYearError) {
       return { success: false, error: "Impossible de modifier une écriture dans un exercice clôturé" };
     }

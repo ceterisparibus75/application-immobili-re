@@ -207,6 +207,24 @@ export default function BanquePage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="immobilisations" title="Immobilisations et dotations d'amortissement">
+        <p>
+          L&apos;écran <strong>Comptabilité &gt; Immobilisations</strong> tient le registre des travaux immobilisés et leur plan d&apos;amortissement. Le bouton de génération crée l&apos;écriture de dotation en brouillon, datée du dernier jour de la période et rattachée à l&apos;exercice qui contient cette date.
+        </p>
+        <p>
+          Le plan d&apos;amortissement fait foi : une écriture de dotation ne se modifie pas depuis le journal (montant, comptes ou date), sinon le registre et la comptabilité ne concorderaient plus. Pour la corriger, supprimez le brouillon (la dotation redevient « à générer »), puis générez-la de nouveau depuis le registre. La liste de contrôle de clôture signale une dotation dont l&apos;écriture ne correspond plus au plan.
+        </p>
+        <p>
+          Une facture fournisseur immobilisée ne peut pas être amortie au-delà de son montant : une facture de 12 000 € peut être répartie entre plusieurs composants (par exemple 8 000 € de toiture et 4 000 € de façade), mais un second plan de 12 000 € est refusé. L&apos;écran de création indique le montant déjà affecté et propose le reste.
+        </p>
+        <p>
+          Pour un exercice qui ne suit pas l&apos;année civile (du 1er juillet au 30 juin, par exemple), la dotation d&apos;une année civile est passée dans l&apos;exercice qui contient son 31 décembre ; la liste de contrôle de clôture de cet exercice la réclame tant qu&apos;elle n&apos;est pas générée.
+        </p>
+        <p>
+          Une immobilisation sortie du patrimoine (cédée, mise au rebut ou archivée) ne reçoit plus de dotation : la génération est refusée et son statut est conservé. Les dotations jusqu&apos;à la date de sortie se régularisent avec votre expert-comptable.
+        </p>
+      </HelpSection>
+
       <HelpSection id="cashflow" title="Module Cash-flow">
         <p>
           Le module <strong>Cash-flow</strong> (accessible via <strong>Cash-flow</strong> dans le menu) offre une vue complète et indépendante de vos flux de trésorerie, sans interférer avec la comptabilité.

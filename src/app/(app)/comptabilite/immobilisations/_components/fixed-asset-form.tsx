@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { checkNumberFields, numberOr } from "@/lib/number-input";
+import { formatCurrency } from "@/lib/utils";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 type BuildingOption = { id: string; name: string };
@@ -31,11 +32,22 @@ type SupplierInvoicePrefill = {
   accountingAccount: { type: string } | null;
 } | null;
 
+/** Affectation de la facture source aux plans existants (A364). */
+export type SupplierInvoiceAllocation = {
+  /** Nombre d'immobilisations déjà liées à la facture. */
+  count: number;
+  /** Cumul de leurs bases amortissables (€). */
+  allocated: number;
+  /** Montant immobilisé de la facture (€), null s'il est inconnu. */
+  immobilized: number | null;
+};
+
 type FixedAssetFormProps = {
   societyId: string;
   buildings: BuildingOption[];
   accounts: AccountOption[];
   supplierInvoice: SupplierInvoicePrefill;
+  invoiceAllocation?: SupplierInvoiceAllocation | null;
 };
 
 type FixedAssetCategoryKey =
@@ -80,6 +92,7 @@ export function FixedAssetForm({
   buildings,
   accounts,
   supplierInvoice,
+  invoiceAllocation = null,
 }: FixedAssetFormProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -89,7 +102,10 @@ export function FixedAssetForm({
   const assetAccounts = accounts.filter((account) => account.type === "2" && !account.code.startsWith("28"));
   const depreciationAccounts = accounts.filter((account) => account.type === "2" && account.code.startsWith("28"));
   const expenseAccounts = accounts.filter((account) => account.type === "6" && account.code.startsWith("681"));
-  const invoiceBase = supplierInvoice?.amountHT ?? supplierInvoice?.amountTTC ?? 0;
+  const invoiceRemaining = invoiceAllocation?.immobilized != null
+    ? Math.max(Math.round((invoiceAllocation.immobilized - invoiceAllocation.allocated) * 100), 0) / 100
+    : null;
+  const invoiceBase = invoiceRemaining ?? supplierInvoice?.amountHT ?? supplierInvoice?.amountTTC ?? 0;
 
   const [name, setName] = useState(
     supplierInvoice
@@ -205,6 +221,13 @@ export function FixedAssetForm({
           <CardContent className="pt-4 text-sm">
             Facture source : <span className="font-medium">{supplierInvoice.supplierName ?? "Fournisseur"}</span>
             {supplierInvoice.invoiceNumber ? ` · ${supplierInvoice.invoiceNumber}` : ""}
+            {invoiceAllocation && invoiceAllocation.count > 0 && (
+              <p className="mt-2 text-xs text-warning">
+                {invoiceAllocation.immobilized != null
+                  ? `Déjà immobilisée à hauteur de ${formatCurrency(invoiceAllocation.allocated)} sur ${formatCurrency(invoiceAllocation.immobilized)} (${invoiceAllocation.count} immobilisation${invoiceAllocation.count > 1 ? "s" : ""}) : il reste ${formatCurrency(invoiceRemaining ?? 0)} à affecter.`
+                  : `Cette facture alimente déjà ${invoiceAllocation.count} plan${invoiceAllocation.count > 1 ? "s" : ""} et son montant n'est pas renseigné : complétez la facture avant d'en créer un autre.`}
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

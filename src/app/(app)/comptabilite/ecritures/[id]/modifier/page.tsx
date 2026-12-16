@@ -1,9 +1,12 @@
 import { headers } from "next/headers";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EditJournalEntryForm } from "./edit-journal-entry-form";
 
 export const metadata = { title: "Modifier une écriture" };
@@ -47,6 +50,37 @@ export default async function EditJournalEntryPage({
   });
 
   if (!entry) notFound();
+
+  // Dotation d'amortissement (A363) : le plan est la source de vérité, la
+  // modification au journal est refusée (contrôle serveur dans
+  // updateJournalEntry) ; la page l'explique au lieu d'afficher le formulaire.
+  const depreciation = await prisma.fixedAssetDepreciationLine.findFirst({
+    where: { journalEntryId: entry.id, fixedAsset: { societyId } },
+    select: { fixedAsset: { select: { name: true } } },
+  });
+  if (depreciation) {
+    return (
+      <Card className="max-w-2xl">
+        <CardHeader>
+          <CardTitle className="text-base">Dotation d&apos;amortissement non modifiable</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p>
+            Cette écriture est la dotation d&apos;amortissement de l&apos;immobilisation « {depreciation.fixedAsset.name} ».
+            Ses montants, comptes et date suivent le plan d&apos;amortissement et ne se modifient pas au journal : le
+            registre des immobilisations et la comptabilité resteraient sinon en désaccord.
+          </p>
+          <p>
+            Pour la corriger, supprimez ce brouillon (la dotation redevient « à comptabiliser »), puis régénérez-la depuis
+            le registre des immobilisations.
+          </p>
+          <Button variant="outline" size="sm" asChild>
+            <Link href="/comptabilite/immobilisations">Ouvrir le registre des immobilisations</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <EditJournalEntryForm

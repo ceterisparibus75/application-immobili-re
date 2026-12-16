@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
+import { isFixedAssetExited } from "@/lib/fixed-asset-depreciation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -47,8 +48,12 @@ export default async function FixedAssetsPage() {
       .reduce((lineSum, line) => lineSum + line.amount, 0),
     0
   );
+  // Une immobilisation sortie (cédée, mise au rebut, archivée) n'a plus de
+  // dotation à générer (A366).
   const nextPlannedCount = assets.reduce(
-    (sum, asset) => sum + asset.depreciationLines.filter((line) => line.status === "PLANNED").length,
+    (sum, asset) => isFixedAssetExited(asset.status)
+      ? sum
+      : sum + asset.depreciationLines.filter((line) => line.status === "PLANNED").length,
     0
   );
 
@@ -119,7 +124,10 @@ export default async function FixedAssetsPage() {
                     </TableCell>
                   </TableRow>
                 ) : assets.map((asset) => {
-                  const nextLine = asset.depreciationLines.find((line) => line.status === "PLANNED");
+                  const exited = isFixedAssetExited(asset.status);
+                  const nextLine = exited
+                    ? undefined
+                    : asset.depreciationLines.find((line) => line.status === "PLANNED");
                   const preset = REAL_ESTATE_FIXED_ASSET_PRESETS[asset.category];
                   return (
                     <TableRow key={asset.id}>
@@ -155,7 +163,9 @@ export default async function FixedAssetsPage() {
                             <span>{nextLine.fiscalYear} · {formatCurrency(nextLine.amount)}</span>
                           </div>
                         ) : (
-                          <span className="text-sm text-muted-foreground">Plan terminé</span>
+                          <span className="text-sm text-muted-foreground">
+                            {exited ? "Sortie du patrimoine : plus de dotation" : "Plan terminé"}
+                          </span>
                         )}
                       </TableCell>
                       <TableCell className="text-right">

@@ -12,7 +12,12 @@ import {
   buildLinearDepreciationSchedule,
   depreciationEntryDate,
 } from "@/lib/fixed-assets";
-import { DEPRECIATION_LINE_TO_POST_WHERE } from "@/lib/fixed-asset-depreciation";
+import {
+  DEPRECIATION_LINE_TO_POST_WHERE,
+  isFixedAssetExited,
+  supplierInvoiceAllocationError,
+  supplierInvoiceImmobilizedCents,
+} from "@/lib/fixed-asset-depreciation";
 import { ForbiddenError } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { balancedLines, JournalBalanceError } from "@/lib/journal-balance";
@@ -31,6 +36,24 @@ const REVALIDATE_PATH = "/comptabilite/immobilisations";
 
 function roundCents(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/** Facture fournisseur déjà affectée à d'autres plans (A364). */
+class SupplierInvoiceAllocationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SupplierInvoiceAllocationError";
+  }
+}
+
+/** Immobilisation sortie (cédée, mise au rebut, archivée) : plus de dotation (A366). */
+class FixedAssetExitedError extends Error {
+  constructor() {
+    super(
+      "Cette immobilisation est sortie du patrimoine (cédée, mise au rebut ou archivée) : aucune dotation ne peut plus être générée. Les dotations jusqu'à la date de sortie se régularisent avec l'expert-comptable."
+    );
+    this.name = "FixedAssetExitedError";
+  }
 }
 
 /** Dotation déjà comptabilisée par une autre demande simultanée (A119). */
@@ -131,35 +154,88 @@ export async function createFixedAsset(
       return { success: false, error: "Impossible de générer un plan d'amortissement avec ces paramètres" };
     }
 
-    const asset = await prisma.fixedAsset.create({
-      data: {
-        societyId,
-        name: data.name,
-        description: data.description || null,
-        category: data.category,
-        buildingId: data.buildingId,
-        supplierInvoiceId: data.supplierInvoiceId ?? null,
-        acquisitionJournalEntryId: data.acquisitionJournalEntryId ?? supplierInvoice?.journalEntryId ?? null,
-        assetAccountId: data.assetAccountId,
-        depreciationAccountId: data.depreciationAccountId,
-        expenseAccountId: data.expenseAccountId,
-        acquisitionDate: data.acquisitionDate,
-        serviceStartDate: data.serviceStartDate,
-        depreciableBase: roundCents(data.depreciableBase),
-        residualValue: roundCents(data.residualValue),
-        durationMonths: data.durationMonths,
-        depreciationLines: {
-          create: schedule.map((line) => ({
-            fiscalYear: line.fiscalYear,
-            periodStart: line.periodStart,
-            periodEnd: line.periodEnd,
-            amount: line.amount,
-            accumulatedAmount: line.accumulatedAmount,
-            netBookValue: line.netBookValue,
-          })),
+    const requestedCents = Math.round(roundCents(data.depreciableBase) * 100);
+    // Création et contrôle d'affectation de la facture dans UNE transaction,
+    // sous le verrou de la facture (A364) : deux créations simultanées à partir
+    // de la même facture sont sérialisées, la seconde voit la première.
+    const asset = await prisma.$transaction(async (tx) => {
+      if (supplierInvoice) {
+        await tx.$queryRaw`
+          SELECT "id" FROM "SupplierInvoice"
+          WHERE "id" = ${supplierInvoice.id} AND "societyId" = ${societyId}
+          FOR UPDATE`;
+        const invoice = await tx.supplierInvoice.findFirst({
+          where: { id: supplierInvoice.id, societyId },
+          select: {
+            amountHT: true,
+            amountVAT: true,
+            amountTTC: true,
+            journalEntryId: true,
+            accountingAccountId: true,
+          },
+        });
+        const society = await tx.society.findUnique({ where: { id: societyId }, select: { vatRegime: true } });
+        const linkedAssets = await tx.fixedAsset.findMany({
+          where: { societyId, supplierInvoiceId: supplierInvoice.id },
+          select: { depreciableBase: true },
+        });
+        if (!invoice) throw new SupplierInvoiceAllocationError("Facture fournisseur introuvable");
+        let purchaseDebit: number | null = null;
+        if (invoice.journalEntryId && invoice.accountingAccountId) {
+          const purchaseLines = (await tx.journalEntryLine.findMany({
+            where: { journalEntryId: invoice.journalEntryId, accountId: invoice.accountingAccountId },
+            select: { debit: true, credit: true },
+          })) ?? [];
+          if (purchaseLines.length > 0) {
+            purchaseDebit = purchaseLines.reduce((sum, line) => sum + line.debit - line.credit, 0);
+          }
+        }
+        const allocated = linkedAssets ?? [];
+        const allocationError = supplierInvoiceAllocationError({
+          immobilizedCents: supplierInvoiceImmobilizedCents({
+            purchaseDebit,
+            amountHT: invoice.amountHT,
+            amountVAT: invoice.amountVAT,
+            amountTTC: invoice.amountTTC,
+            vatFranchise: society?.vatRegime === "FRANCHISE",
+          }),
+          allocatedCents: allocated.reduce((sum, item) => sum + Math.round(item.depreciableBase * 100), 0),
+          allocatedCount: allocated.length,
+          requestedCents,
+        });
+        if (allocationError) throw new SupplierInvoiceAllocationError(allocationError);
+      }
+
+      return tx.fixedAsset.create({
+        data: {
+          societyId,
+          name: data.name,
+          description: data.description || null,
+          category: data.category,
+          buildingId: data.buildingId,
+          supplierInvoiceId: data.supplierInvoiceId ?? null,
+          acquisitionJournalEntryId: data.acquisitionJournalEntryId ?? supplierInvoice?.journalEntryId ?? null,
+          assetAccountId: data.assetAccountId,
+          depreciationAccountId: data.depreciationAccountId,
+          expenseAccountId: data.expenseAccountId,
+          acquisitionDate: data.acquisitionDate,
+          serviceStartDate: data.serviceStartDate,
+          depreciableBase: roundCents(data.depreciableBase),
+          residualValue: roundCents(data.residualValue),
+          durationMonths: data.durationMonths,
+          depreciationLines: {
+            create: schedule.map((line) => ({
+              fiscalYear: line.fiscalYear,
+              periodStart: line.periodStart,
+              periodEnd: line.periodEnd,
+              amount: line.amount,
+              accumulatedAmount: line.accumulatedAmount,
+              netBookValue: line.netBookValue,
+            })),
+          },
         },
-      },
-      select: { id: true },
+        select: { id: true },
+      });
     });
 
     await createAuditLog({
@@ -182,6 +258,7 @@ export async function createFixedAsset(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof SupplierInvoiceAllocationError) return { success: false, error: error.message };
     console.error("[createFixedAsset]", error);
     return { success: false, error: "Erreur lors de la création de l'immobilisation" };
   }
@@ -213,32 +290,55 @@ export async function postFixedAssetDepreciation(
       },
     });
     if (!asset) return { success: false, error: "Immobilisation introuvable" };
+    if (isFixedAssetExited(asset.status)) throw new FixedAssetExitedError();
     if (asset.depreciationLines.length === 0) {
       return { success: false, error: "Aucune dotation à comptabiliser pour cet exercice" };
     }
 
     const journalEntryIds = await prisma.$transaction(async (tx) => {
-      const createdIds: string[] = [];
+      // Ordre des verrous (règle de la comptabilité, comme la suppression d'une
+      // écriture de dotation) : 1) exercices (FOR SHARE), 2) dotations
+      // (réservation conditionnelle), 3) immobilisation (FOR UPDATE).
+      //
+      // 1) Exercice de chaque dotation, résolu avec le client de la
+      // transaction AVANT toute réservation. Jour civil de fin de période
+      // (A117) : la dotation du 31/12 reste datée du 31/12 quel que soit le
+      // fuseau, et l'exercice qui se clôt ce jour-là la couvre. Variante
+      // stricte : NoOpenFiscalYearError si aucun exercice ouvert ne couvre la
+      // date (catché en bas pour renvoyer un ActionResult explicite).
+      const planned: Array<{ line: (typeof asset.depreciationLines)[number]; entryDate: Date; fiscalYearId: string }> = [];
       for (const line of asset.depreciationLines) {
-        // Réservation conditionnelle de la dotation AVANT de créer l'écriture
-        // (A119) : deux comptabilisations simultanées ne créent plus deux
-        // écritures. La seconde attend le verrou de ligne posé par la première,
-        // puis ne trouve plus de dotation à comptabiliser (count = 0) et
-        // annule toute sa transaction.
+        const entryDate = depreciationEntryDate(line.periodEnd);
+        const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, entryDate);
+        planned.push({ line, entryDate, fiscalYearId });
+      }
+
+      // 2) Réservation conditionnelle de chaque dotation AVANT de créer
+      // l'écriture (A119) : deux comptabilisations simultanées ne créent plus
+      // deux écritures. La seconde attend le verrou de ligne posé par la
+      // première, puis ne trouve plus de dotation à comptabiliser (count = 0)
+      // et annule toute sa transaction.
+      for (const { line } of planned) {
         const claimed = await tx.fixedAssetDepreciationLine.updateMany({
           where: { id: line.id, ...DEPRECIATION_LINE_TO_POST_WHERE },
           data: { status: "POSTED" },
         });
         if (claimed.count !== 1) throw new DepreciationAlreadyPostedError();
+      }
 
-        // Jour civil de fin de période (A117) : la dotation du 31/12 reste
-        // datée du 31/12 quel que soit le fuseau, et l'exercice qui se clôt
-        // ce jour-là la couvre (fiscalYearCoversDateWhere).
-        const entryDate = depreciationEntryDate(line.periodEnd);
-        // Variante stricte : throw NoOpenFiscalYearError si aucun exercice
-        // n'est ouvert à la date de la dotation. Catché en bas pour renvoyer
-        // un ActionResult explicite.
-        const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, entryDate);
+      // 3) Statut relu sous verrou (A366) : une immobilisation sortie entre la
+      // lecture et la transaction n'est pas amortie.
+      const locked = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT "status" FROM "FixedAsset"
+        WHERE "id" = ${asset.id} AND "societyId" = ${societyId}
+        FOR UPDATE`;
+      if (Array.isArray(locked)) {
+        if (locked.length === 0) throw new FixedAssetExitedError();
+        if (isFixedAssetExited(locked[0].status)) throw new FixedAssetExitedError();
+      }
+
+      const createdIds: string[] = [];
+      for (const { line, entryDate, fiscalYearId } of planned) {
         const entry = await tx.journalEntry.create({
           data: {
             societyId,
@@ -280,8 +380,11 @@ export async function postFixedAssetDepreciation(
         where: { fixedAssetId: asset.id, ...DEPRECIATION_LINE_TO_POST_WHERE },
       });
       if (remaining === 0) {
-        await tx.fixedAsset.update({
-          where: { id: asset.id },
+        // Écriture conditionnelle (A366) : seul un actif en cours
+        // d'amortissement passe « amorti » ; un statut de sortie n'est jamais
+        // écrasé.
+        await tx.fixedAsset.updateMany({
+          where: { id: asset.id, societyId, status: "ACTIVE" },
           data: { status: "FULLY_DEPRECIATED" },
         });
       }
@@ -312,6 +415,7 @@ export async function postFixedAssetDepreciation(
     if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
     if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     if (error instanceof DepreciationAlreadyPostedError) return { success: false, error: error.message };
+    if (error instanceof FixedAssetExitedError) return { success: false, error: error.message };
     console.error("[postFixedAssetDepreciation]", error);
     return { success: false, error: "Erreur lors de la génération des dotations" };
   }
