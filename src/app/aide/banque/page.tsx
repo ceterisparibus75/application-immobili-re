@@ -316,7 +316,7 @@ export default function BanquePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer le plan comptable ?</p>
-            <p>Allez dans <strong>Comptabilité &gt; Plan comptable</strong>. Vous pouvez ajouter, modifier ou désactiver des comptes. Le plan est pré-configuré avec les comptes standards de la gestion immobilière.</p>
+            <p>Allez dans <strong>Comptabilité &gt; Plan comptable</strong>. Vous pouvez ajouter, modifier ou désactiver des comptes. Le plan est pré-configuré avec les comptes standards de la gestion immobilière. Un compte auxiliaire (code en lettres, par exemple LOC001) se rattache à un compte collectif de tiers (classe 4, par exemple 411000 ou 401000). Si ce rattachement ferait passer un compte de charges ou de produits (classes 6 et 7) au bilan, ou l&apos;inverse, alors qu&apos;il a des écritures dans un exercice clos, il est refusé : le résultat de l&apos;exercice clos ne peut pas changer ; passez une écriture de reclassement sur l&apos;exercice ouvert.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir le prévisionnel de trésorerie ?</p>
