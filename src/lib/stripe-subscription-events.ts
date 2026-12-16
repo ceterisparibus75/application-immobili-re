@@ -35,7 +35,7 @@ export function invoiceSubscriptionId(invoice: unknown): string | null {
 /** Statuts Stripe d'un abonnement qui peut devenir l'abonnement courant d'une société. */
 const REPLACING_STATUSES = new Set(["active", "trialing", "past_due"]);
 /** Statuts Stripe d'un abonnement encore en vie (non terminé). */
-const ALIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid", "incomplete"]);
+const ALIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]);
 
 export function isReplacingStripeStatus(status: string): boolean {
   return REPLACING_STATUSES.has(status);

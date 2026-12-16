@@ -1,0 +1,234 @@
+/**
+ * Couverture des sociétés par l'abonnement de leur propriétaire — modèle « un
+ * abonnement par propriétaire, sans prêt » (décision du 16/12/2026).
+ *
+ * SOURCE UNIQUE : l'accès en écriture (`checkSubscriptionActive`), la formule effective
+ * (lots, utilisateurs, API, signature), la création de société (`checkSocietyLimit`),
+ * la rétrogradation et l'écran de résiliation passent tous par `computeOwnerCoverage`.
+ *
+ * Règles :
+ * 1. Le payeur est le propriétaire du compte (`Society.ownerId`). Son abonnement est
+ *    rattaché à une « société de facturation » (celle qui porte l'abonnement Stripe).
+ * 2. L'abonnement couvre SES sociétés (même `ownerId`) et elles seules, jusqu'au quota
+ *    de la formule : Starter 1, Pro 3, Enterprise illimité. Ordre : la société de
+ *    facturation d'abord, puis les autres par date de création croissante. Une société
+ *    d'un autre propriétaire n'est jamais couverte. Une société sans propriétaire
+ *    (`ownerId` vide, données anciennes) ne dépend que de son propre abonnement.
+ * 3. Abonnement « en cours » = statut ACTIVE, ou période d'essai Stripe (TRIALING avec
+ *    abonnement Stripe). PAST_DUE n'en est pas un : lecture seule dès le premier échec
+ *    de paiement (décision « Couper dès l'échec »). CANCELED, UNPAID, INCOMPLETE non plus.
+ * 4. Cas hérité (plusieurs abonnements en cours pour un même propriétaire, créés avant
+ *    cette règle) : les quotas de sociétés S'ADDITIONNENT (illimité si l'un est
+ *    Enterprise), la formule appliquée aux sociétés couvertes est la MEILLEURE, et les
+ *    sociétés qui portent un abonnement passent avant les autres. Chaque société qui
+ *    paie reste donc couverte : personne ne perd d'accès. Aucun nouvel abonnement en
+ *    double ne peut plus être créé (`startNewSubscription`).
+ * 5. Sociétés de démonstration et sociétés exemptées (groupe mandataire) : hors calcul,
+ *    elles n'occupent aucune place.
+ */
+import { prisma } from "@/lib/prisma";
+import { PLANS, type PlanId } from "@/lib/stripe";
+import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
+
+/** Rang des formules (la meilleure l'emporte). */
+export const PLAN_RANK: Record<PlanId, number> = { STARTER: 1, PRO: 2, ENTERPRISE: 3 };
+
+export interface CoverageSubscription {
+  planId: string;
+  status: string;
+  stripeSubscriptionId: string | null;
+  trialEnd: Date | null;
+}
+
+export interface CoverageSociety {
+  id: string;
+  name: string;
+  createdAt: Date;
+  subscription: CoverageSubscription | null;
+}
+
+function asPlanId(planId: string | null | undefined): PlanId {
+  return planId && planId in PLANS ? (planId as PlanId) : "STARTER";
+}
+
+/** Abonnement payant en cours (règle 3) : il couvre des sociétés. */
+export function isLivePaidSubscription(sub: Pick<CoverageSubscription, "status" | "stripeSubscriptionId"> | null | undefined): boolean {
+  if (!sub) return false;
+  if (sub.status === "ACTIVE") return true;
+  return sub.status === "TRIALING" && Boolean(sub.stripeSubscriptionId);
+}
+
+/**
+ * Contrat encore ouvert chez Stripe, même impayé (PAST_DUE, UNPAID, INCOMPLETE) : il
+ * interdit d'ouvrir un second abonnement pour le même propriétaire.
+ */
+export function hasContractInProgress(sub: Pick<CoverageSubscription, "status" | "stripeSubscriptionId"> | null | undefined): boolean {
+  if (!sub) return false;
+  if (sub.status === "ACTIVE") return true;
+  return Boolean(sub.stripeSubscriptionId) && sub.status !== "CANCELED";
+}
+
+/** Essai implicite de 14 jours en cours (sans Stripe). */
+export function isImplicitTrialRunning(sub: CoverageSubscription | null | undefined, now: Date = new Date()): boolean {
+  if (!sub || sub.status !== "TRIALING" || sub.stripeSubscriptionId) return false;
+  return !sub.trialEnd || sub.trialEnd.getTime() > now.getTime();
+}
+
+export interface SocietyCoverageLine {
+  societyId: string;
+  name: string;
+  covered: boolean;
+  /** La société porte elle-même un abonnement en cours. */
+  paying: boolean;
+}
+
+export interface OwnerCoverage {
+  /** Meilleure formule en cours du propriétaire (null : aucun abonnement en cours). */
+  planId: PlanId | null;
+  /** Société de facturation (celle qui porte la meilleure formule). */
+  billingSocietyId: string | null;
+  /** Nombre de sociétés couvertes : -1 illimité, 0 sans abonnement en cours. */
+  quota: number;
+  /** Abonnements en cours (plus d'un : cas hérité, règle 4). */
+  liveSubscriptionCount: number;
+  /** Sociétés dans l'ordre de couverture. */
+  societies: SocietyCoverageLine[];
+  coveredIds: Set<string>;
+}
+
+/**
+ * Simulation : `planId` remplace la formule de l'abonnement en cours de `societyId`
+ * (rétrogradation), `null` le retire (résiliation effective).
+ */
+export interface CoverageOverride {
+  societyId: string;
+  planId: PlanId | null;
+}
+
+/** Calcul pur de la couverture d'un propriétaire (voir les règles en tête du fichier). */
+export function computeOwnerCoverage(societies: CoverageSociety[], override?: CoverageOverride): OwnerCoverage {
+  const byCreation = [...societies].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+
+  const payers: { society: CoverageSociety; planId: PlanId }[] = [];
+  for (const society of byCreation) {
+    let planId: PlanId | null = isLivePaidSubscription(society.subscription) ? asPlanId(society.subscription?.planId) : null;
+    if (override && override.societyId === society.id) planId = planId === null ? null : override.planId;
+    if (planId) payers.push({ society, planId });
+  }
+
+  if (payers.length === 0) {
+    return {
+      planId: null,
+      billingSocietyId: null,
+      quota: 0,
+      liveSubscriptionCount: 0,
+      societies: byCreation.map((s) => ({ societyId: s.id, name: s.name, covered: false, paying: false })),
+      coveredIds: new Set(),
+    };
+  }
+
+  // Meilleure formule d'abord ; à formule égale, la société la plus ancienne (tri stable).
+  const ranked = [...payers].sort((a, b) => PLAN_RANK[b.planId] - PLAN_RANK[a.planId]);
+  const billing = ranked[0];
+  const quota = payers.some((p) => PLANS[p.planId].maxSocieties === -1)
+    ? -1
+    : payers.reduce((sum, p) => sum + Math.max(1, PLANS[p.planId].maxSocieties), 0);
+
+  const payerIds = new Set(payers.map((p) => p.society.id));
+  const ordered = [
+    billing.society,
+    ...byCreation.filter((s) => payerIds.has(s.id) && s.id !== billing.society.id),
+    ...byCreation.filter((s) => !payerIds.has(s.id)),
+  ];
+  const coveredIds = new Set((quota === -1 ? ordered : ordered.slice(0, quota)).map((s) => s.id));
+
+  return {
+    planId: billing.planId,
+    billingSocietyId: billing.society.id,
+    quota,
+    liveSubscriptionCount: payers.length,
+    societies: ordered.map((s) => ({ societyId: s.id, name: s.name, covered: coveredIds.has(s.id), paying: payerIds.has(s.id) })),
+    coveredIds,
+  };
+}
+
+/** Sociétés couvertes avant et plus après (simulation de rétrogradation ou de résiliation). */
+export function societiesLosingCoverage(before: OwnerCoverage, after: OwnerCoverage): SocietyCoverageLine[] {
+  return before.societies.filter((s) => s.covered && !after.coveredIds.has(s.societyId));
+}
+
+// ─── Lecture en base ────────────────────────────────────────────────────────
+
+const SOCIETY_SELECT = {
+  id: true,
+  name: true,
+  createdAt: true,
+  proprietaire: { select: { siret: true, userId: true } },
+  subscription: { select: { planId: true, status: true, stripeSubscriptionId: true, trialEnd: true } },
+} as const;
+
+type SocietyRow = {
+  id: string;
+  name: string;
+  createdAt: Date;
+  proprietaire: { siret: string | null; userId: string | null } | null;
+  subscription: CoverageSubscription | null;
+};
+
+export interface OwnerScope {
+  /** Propriétaire (null : société sans propriétaire, seule dans son périmètre). */
+  ownerId: string | null;
+  /** Sociétés prises en compte (hors démonstration, hors sociétés exemptées). */
+  societies: CoverageSociety[];
+  /** Le propriétaire possède une société exemptée (groupe mandataire). */
+  hasExemptSociety: boolean;
+  coverage: OwnerCoverage;
+}
+
+async function buildScope(ownerId: string | null, rows: SocietyRow[] | null | undefined): Promise<OwnerScope> {
+  const superAdminCache = new Map<string, boolean>();
+  const societies: CoverageSociety[] = [];
+  let hasExemptSociety = false;
+  for (const row of rows ?? []) {
+    if (isMandataireSiret(row.proprietaire?.siret)) {
+      const userId = row.proprietaire?.userId ?? "";
+      if (!superAdminCache.has(userId)) superAdminCache.set(userId, await isUserSuperAdmin(userId || null));
+      if (superAdminCache.get(userId)) {
+        hasExemptSociety = true;
+        continue;
+      }
+    }
+    societies.push({ id: row.id, name: row.name, createdAt: row.createdAt, subscription: row.subscription ?? null });
+  }
+  return { ownerId, societies, hasExemptSociety, coverage: computeOwnerCoverage(societies) };
+}
+
+/** Périmètre de couverture d'une société : les sociétés de son propriétaire. null pour une démo ou une société inconnue. */
+export async function loadOwnerScopeForSociety(societyId: string): Promise<OwnerScope | null> {
+  const society = await prisma.society.findUnique({
+    where: { id: societyId },
+    select: { id: true, ownerId: true, isDemo: true },
+  });
+  if (!society || society.isDemo) return null;
+  const rows = (await prisma.society.findMany({
+    where: society.ownerId ? { ownerId: society.ownerId, isDemo: false } : { id: society.id },
+    select: SOCIETY_SELECT,
+    orderBy: { createdAt: "asc" },
+  })) as SocietyRow[] | undefined;
+  return buildScope(society.ownerId ?? null, rows);
+}
+
+/** Périmètre d'un propriétaire (création de société). */
+export async function loadOwnerScopeForUser(userId: string): Promise<OwnerScope> {
+  const rows = (await prisma.society.findMany({
+    where: { ownerId: userId, isDemo: false },
+    select: SOCIETY_SELECT,
+    orderBy: { createdAt: "asc" },
+  })) as SocietyRow[] | undefined;
+  return buildScope(userId, rows);
+}
+
+/** Libellé « 3 sociétés » / « 1 société ». */
+export function societyCountLabel(count: number): string {
+  return `${count} société${count > 1 ? "s" : ""}`;
+}

@@ -99,6 +99,39 @@ export function planIdFromPriceId(priceId: string): PlanId | null {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+/**
+ * Expire les sessions Checkout encore ouvertes de la société (relecture adverse de
+ * A304, « deux onglets ») : une seule session payable à la fois. Sans cela, deux
+ * onglets ouverts sur deux formules pouvaient chacun aboutir à un abonnement facturé.
+ * Lecture bornée aux sessions des dernières 24 h (durée de vie d'une session).
+ */
+export async function expireOpenCheckoutSessions(societyId: string, customerId: string): Promise<number> {
+  const stripe = getStripe();
+  const since = Math.floor(Date.now() / 1000) - 24 * 60 * 60;
+  let expired = 0;
+  let startingAfter: string | undefined;
+  // Seconde relecture adverse : lecture limitée au client de la société et paginée
+  // (au plus 10 pages de 100 — au-delà, c'est une anomalie, signalée par l'erreur).
+  for (let page = 0; page < 10; page++) {
+    const open = await stripe.checkout.sessions.list({
+      status: "open",
+      customer: customerId,
+      created: { gte: since },
+      limit: 100,
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+    const sessions = open?.data ?? [];
+    for (const session of sessions) {
+      if (session.metadata?.societyId && session.metadata.societyId !== societyId) continue;
+      await stripe.checkout.sessions.expire(session.id);
+      expired++;
+    }
+    if (!open?.has_more || sessions.length === 0) return expired;
+    startingAfter = sessions[sessions.length - 1].id;
+  }
+  throw new Error("Trop de sessions Checkout ouvertes pour ce client Stripe");
+}
+
 export async function createCheckoutSession(params: {
   societyId: string;
   userId: string;
@@ -107,17 +140,26 @@ export async function createCheckoutSession(params: {
   successUrl: string;
   cancelUrl: string;
   trialDays?: number;
-  stripeCustomerId?: string | null;
+  /** Fin de l'essai en cours conservée (jours restants) — prioritaire sur trialDays. */
+  trialEnd?: Date | null;
+  /** Client Stripe de la société, toujours créé avant le Checkout (seconde relecture adverse). */
+  stripeCustomerId: string;
 }): Promise<string> {
+  await expireOpenCheckoutSessions(params.societyId, params.stripeCustomerId);
+  const trial = params.trialEnd
+    ? { trial_end: Math.floor(params.trialEnd.getTime() / 1000) }
+    : params.trialDays && params.trialDays > 0
+      ? { trial_period_days: params.trialDays }
+      : {};
   const session = await getStripe().checkout.sessions.create({
     mode: "subscription",
     payment_method_types: ["card"],
     line_items: [{ price: params.priceId, quantity: 1 }],
     success_url: params.successUrl,
     cancel_url: params.cancelUrl,
-    ...(params.stripeCustomerId ? { customer: params.stripeCustomerId } : {}),
+    customer: params.stripeCustomerId,
     subscription_data: {
-      ...(params.trialDays && params.trialDays > 0 ? { trial_period_days: params.trialDays } : {}),
+      ...trial,
       metadata: {
         societyId: params.societyId,
         userId: params.userId,
@@ -135,13 +177,23 @@ export async function createCheckoutSession(params: {
   return session.url!;
 }
 
+/**
+ * Portail client Stripe. Si `STRIPE_PORTAL_CONFIGURATION_ID` est renseigné, le portail
+ * s'ouvre avec cette configuration — à créer dans le tableau de bord Stripe (Paramètres
+ * › Facturation › Portail client) avec « Changer de formule » DÉSACTIVÉ : un changement
+ * fait dans le portail échapperait au contrôle des conséquences (A305). Sans la
+ * variable, la configuration par défaut du compte Stripe s'applique : y vérifier que le
+ * changement de formule est désactivé.
+ */
 export async function createCustomerPortalSession(params: {
   customerId: string;
   returnUrl: string;
 }): Promise<string> {
+  const configuration = env.STRIPE_PORTAL_CONFIGURATION_ID?.trim();
   const session = await getStripe().billingPortal.sessions.create({
     customer: params.customerId,
     return_url: params.returnUrl,
+    ...(configuration ? { configuration } : {}),
   });
   return session.url;
 }

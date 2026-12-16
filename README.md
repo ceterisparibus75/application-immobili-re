@@ -99,6 +99,7 @@ Toutes les variables sont validées au démarrage via `src/lib/env.ts` (Zod). Un
 |----------|-------------|
 | `STRIPE_SECRET_KEY` | Clé secrète Stripe |
 | `STRIPE_WEBHOOK_SECRET` | Secret webhook Stripe |
+| `STRIPE_PORTAL_CONFIGURATION_ID` | Optionnel : configuration du portail client Stripe (`bpc_…`) où le changement de formule est désactivé |
 | `STRIPE_PRICE_STARTER_MONTHLY` / `_YEARLY` | IDs prix Stripe plan Starter |
 | `STRIPE_PRICE_PRO_MONTHLY` / `_YEARLY` | IDs prix Stripe plan Pro |
 | `STRIPE_PRICE_ENTERPRISE_MONTHLY` / `_YEARLY` | IDs prix Stripe plan Enterprise |

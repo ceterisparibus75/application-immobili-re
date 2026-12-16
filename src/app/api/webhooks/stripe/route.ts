@@ -316,7 +316,7 @@ function mapStripeStatus(
     unpaid: "UNPAID",
     incomplete: "INCOMPLETE",
     incomplete_expired: "CANCELED",
-    paused: "CANCELED",
+    paused: "UNPAID",
   };
   return mapping[status] ?? "INCOMPLETE";
 }

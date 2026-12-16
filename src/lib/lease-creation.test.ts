@@ -121,8 +121,8 @@ describe("A210 — abonnement et plafond de lots", () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
-  it("société couverte par l'abonnement du groupe : le plafond lu est celui du plan effectif (getLotQuota)", async () => {
-    // getLotQuota tient compte de checkCoveredByOwnerSubscription : plan Pro du groupe, 50 lots.
+  it("société couverte par l'abonnement du propriétaire : le plafond lu est celui du plan effectif (getLotQuota)", async () => {
+    // getLotQuota tient compte de la couverture par le propriétaire : plan Pro, 50 lots.
     vi.mocked(getLotQuota).mockResolvedValue({ limited: true, maxLots: 50, planName: "Pro", used: 20, remaining: 30 });
     prismaMock.lot.count.mockResolvedValue(20 as never);
     const r = await importFromPdf(SOCIETY_ID, importInput());

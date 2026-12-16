@@ -5,6 +5,7 @@ import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { checkSocietyLimit } from "@/lib/plan-limits";
+import { newSocietySubscriptionData } from "@/lib/society-subscription";
 import { checkProprietaireLinkable } from "@/lib/proprietaire-access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -120,18 +121,12 @@ export async function createPersonalSociety(
       },
     });
 
-    // Creer un abonnement d'essai implicite (14 jours)
+    // Fiche d'abonnement : couverte par l'abonnement du propriétaire s'il reste une
+    // place, sinon essai implicite de 14 jours (première société sans abonnement).
     const trialEnd = new Date();
     trialEnd.setDate(trialEnd.getDate() + 14);
     await prisma.subscription.create({
-      data: {
-        societyId: society.id,
-        planId: "STARTER",
-        status: "TRIALING",
-        trialStart: new Date(),
-        trialEnd,
-        trialUsed: true, // Marquer immédiatement pour bloquer un 2ème trial
-      },
+      data: newSocietySubscriptionData(society.id, socLimit.coveredBySubscription === true, trialEnd),
     });
 
     await createAuditLog({

@@ -3,7 +3,17 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useSociety } from "@/providers/society-provider";
-import { getSubscription, changeSubscriptionPlan, openBillingPortal, cancelCurrentSubscription, forceSyncSubscription } from "@/actions/subscription";
+import {
+  getSubscription,
+  changeSubscriptionPlan,
+  openBillingPortal,
+  cancelCurrentSubscription,
+  forceSyncSubscription,
+  previewPlanChange,
+  previewCancellation,
+  syncCheckoutSession,
+} from "@/actions/subscription";
+import { planChoices, usageExceedsPlan } from "@/lib/subscription-plan-choices";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { CreditCard, ExternalLink, AlertTriangle, Check, Crown, Building2, Users, Layers, ChevronRight, ChevronDown, Star, ShieldCheck, RefreshCw, Loader2, ArrowRight } from "lucide-react";
@@ -78,8 +88,36 @@ interface SubscriptionData {
   features: readonly string[];
   limits: { maxLots: number; maxSocieties: number; maxUsers: number };
   hasStripeCustomer: boolean;
+  hasLivePaidSubscription?: boolean;
+  ownerCoverage?: {
+    covered: boolean;
+    planName: string | null;
+    isBillingSociety: boolean;
+    billingSocietyName: string | null;
+    quota: number;
+    coveredCount: number;
+    ownedCount: number;
+    ownerHasOtherSubscription: boolean;
+  } | null;
   usage: { users: number; lots: number };
   isExempt: boolean;
+  isDemo?: boolean;
+}
+
+interface PlanChangePreview {
+  blocked: boolean;
+  messages: string[];
+  readOnlySocieties: string[];
+  otherReadOnlyCount: number;
+}
+
+/** Sociétés qui passeront en lecture seule (nommées, puis comptées). */
+function readOnlyList(preview: Pick<PlanChangePreview, "readOnlySocieties" | "otherReadOnlyCount">): string[] {
+  const lines = preview.readOnlySocieties.map((name) => `« ${name} »`);
+  if (preview.otherReadOnlyCount > 0) {
+    lines.push(`${preview.otherReadOnlyCount} autre${preview.otherReadOnlyCount > 1 ? "s" : ""} société${preview.otherReadOnlyCount > 1 ? "s" : ""} de votre compte dont vous n'êtes pas membre`);
+  }
+  return lines;
 }
 
 export default function AbonnementPage() {
@@ -90,28 +128,34 @@ export default function AbonnementPage() {
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("monthly");
   const [confirmPlan, setConfirmPlan] = useState<{ id: "STARTER" | "PRO" | "ENTERPRISE"; isUpgrade: boolean } | null>(null);
+  const [planPreview, setPlanPreview] = useState<PlanChangePreview | null>(null);
   const router = useRouter();
   const confirm = useConfirm();
 
   useEffect(() => {
     if (!activeSociety?.id) return;
-    const isSuccess = new URLSearchParams(window.location.search).get("success") === "true";
-    if (isSuccess) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("success") === "true") {
       // Synchroniser automatiquement depuis Stripe après retour du checkout
-      syncAfterCheckout();
+      syncAfterCheckout(params.get("session_id"));
     } else {
       loadSubscription();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSociety?.id]);
 
-  async function syncAfterCheckout() {
+  async function syncAfterCheckout(sessionId: string | null) {
     if (!activeSociety?.id) return;
     setLoading(true);
-    // Stripe webhook peut être légèrement en retard — on tente la sync directe
-    const syncResult = await forceSyncSubscription(activeSociety.id);
+    // Le webhook Stripe peut être en retard : la session de retour est relue directement
+    // (l'abonnement qu'ELLE a créé, pas l'ancien abonnement résilié — relecture adverse B1).
+    const syncResult = sessionId
+      ? await syncCheckoutSession(activeSociety.id, sessionId)
+      : await forceSyncSubscription(activeSociety.id);
     if (syncResult.success) {
       toast.success("Abonnement activé avec succès !");
+    } else if (syncResult.error) {
+      toast.error(syncResult.error);
     }
     const result = await getSubscription(activeSociety.id);
     if (result.success && result.data) {
@@ -132,11 +176,15 @@ export default function AbonnementPage() {
     setLoading(false);
   }
 
-  function handleChangePlan(planId: "STARTER" | "PRO" | "ENTERPRISE") {
+  async function handleChangePlan(planId: "STARTER" | "PRO" | "ENTERPRISE") {
     const isUpgrade = (PLAN_ORDER[planId] ?? 0) > (PLAN_ORDER[currentPlanId] ?? 0);
-    // Si abonnement Stripe actif → demander confirmation avant d'appeler l'API
-    if (subscription?.hasStripeCustomer) {
+    // Contrat en cours → conséquences calculées puis confirmation avant d'appeler Stripe.
+    if (hasLivePaidSubscription && activeSociety?.id) {
+      setPlanPreview(null);
       setConfirmPlan({ id: planId, isUpgrade });
+      const preview = await previewPlanChange(activeSociety.id, planId);
+      if (preview.success && preview.data) setPlanPreview(preview.data);
+      else setPlanPreview({ blocked: true, messages: [preview.error ?? "Impossible de calculer les conséquences du changement de formule."], readOnlySocieties: [], otherReadOnlyCount: 0 });
     } else {
       executeChangePlan(planId);
     }
@@ -191,9 +239,32 @@ export default function AbonnementPage() {
 
   async function handleCancel() {
     if (!activeSociety?.id) return;
+    // Règle 4 : les sociétés qui passeront en lecture seule sont listées AVANT validation.
+    const preview = await previewCancellation(activeSociety.id);
+    if (!preview.success || !preview.data) {
+      toast.error(preview.error ?? "Impossible de calculer les conséquences de l'annulation.");
+      return;
+    }
+    const lines = readOnlyList(preview.data);
     const ok = await confirm({
       title: "Annuler votre abonnement ?",
-      description: "Vous conserverez l'accès jusqu'à la fin de la période en cours.",
+      description: (
+        <span className="block space-y-2">
+          <span className="block">
+            Vous conservez l&apos;accès jusqu&apos;à la fin de la période payée. Ensuite, ces sociétés passeront en
+            lecture seule (leurs données sont conservées) :
+          </span>
+          {lines.length > 0 ? (
+            <span className="block">
+              {lines.map((line) => (
+                <span key={line} className="block">• {line}</span>
+              ))}
+            </span>
+          ) : (
+            <span className="block">Aucune société n&apos;est couverte par cet abonnement.</span>
+          )}
+        </span>
+      ),
       confirmLabel: "Annuler l'abonnement",
       destructive: true,
     });
@@ -243,24 +314,45 @@ if (loading) {
     );
   }
 
-  const currentPlanId = subscription?.planId ?? "STARTER";
-  const subscriptionStatus = subscription?.status ?? "TRIALING";
-  const isActive = subscription?.status === "ACTIVE";
-  const isTrialing = subscription?.status === "TRIALING";
-  const isCanceled = subscription?.status === "CANCELED";
+  if (subscription?.isDemo) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Société de démonstration</CardTitle>
+          <CardDescription>Société : {activeSociety?.name}</CardDescription>
+        </CardHeader>
+        <CardContent className="text-sm text-muted-foreground">
+          La société de démonstration ne se souscrit pas : choisissez votre société réelle pour gérer l&apos;abonnement.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const coverage = subscription?.ownerCoverage ?? null;
+  // Société couverte par l'abonnement porté par une AUTRE société du propriétaire.
+  const coveredByOwner = Boolean(coverage?.covered && !coverage.isBillingSociety && !subscription?.hasLivePaidSubscription);
+  const currentPlanId = coveredByOwner
+    ? (PLANS_INFO.find((p) => p.name === coverage?.planName)?.id ?? subscription?.planId ?? "STARTER")
+    : subscription?.planId ?? "STARTER";
+  const subscriptionStatus = coveredByOwner ? "ACTIVE" : subscription?.status ?? "TRIALING";
+  const isActive = subscriptionStatus === "ACTIVE";
+  const isTrialing = subscriptionStatus === "TRIALING";
+  const isCanceled = subscriptionStatus === "CANCELED";
   const currentPlanInfo = PLANS_INFO.find((p) => p.id === currentPlanId);
   const hasStripeSubscription = subscription?.hasStripeCustomer ?? false;
+  const hasLivePaidSubscription = subscription?.hasLivePaidSubscription ?? false;
   const PLAN_ORDER: Record<string, number> = { STARTER: 0, PRO: 1, ENTERPRISE: 2 };
-  // Afficher tous les autres plans si abonnement Stripe actif (upgrade + downgrade)
-  // Sinon, afficher seulement les plans supérieurs (première souscription)
-  const plansToShow = PLANS_INFO.filter((plan) => {
-    if (plan.id === currentPlanId) return false;
-    if (!hasStripeSubscription) {
-      return PLAN_ORDER[plan.id] > (PLAN_ORDER[currentPlanId] ?? 0);
-    }
-    return true;
-  });
-  const showPlanSection = plansToShow.length > 0 || (!hasStripeSubscription && currentPlanId !== "ENTERPRISE");
+  // Un abonnement par propriétaire : formules proposées selon le contrat en cours.
+  const choices = coveredByOwner
+    ? []
+    : planChoices({
+        currentPlanId,
+        hasLivePaidSubscription,
+        ownerHasOtherSubscription: coverage?.ownerHasOtherSubscription ?? false,
+      });
+  const plansToShow = PLANS_INFO.filter((plan) => choices.some((c) => c.planId === plan.id));
+  const showPlanSection = plansToShow.length > 0;
+  const quotaLabel = (quota: number) => (quota === -1 ? "un nombre illimité de sociétés" : `${quota} société${quota > 1 ? "s" : ""}`);
 
   const confirmPlanInfo = confirmPlan ? PLANS_INFO.find((p) => p.id === confirmPlan.id) : null;
 
@@ -271,7 +363,7 @@ if (loading) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {confirmPlan?.isUpgrade ? "Confirmer l'upgrade" : "Confirmer le downgrade"}
+            {confirmPlan?.isUpgrade ? "Confirmer le passage à la formule supérieure" : "Confirmer la rétrogradation"}
           </DialogTitle>
           <DialogDescription asChild>
             <div className="space-y-3 pt-2">
@@ -289,10 +381,18 @@ if (loading) {
                   <p className="text-sm text-muted-foreground">
                     Stripe calculera automatiquement un <strong>avoir pour les jours restants</strong> sur votre plan actuel. Ce crédit sera déduit de votre prochaine facture. Le changement prend effet immédiatement.
                   </p>
-                  <p className="text-sm text-muted-foreground">
-                    ⚠️ Si votre utilisation actuelle dépasse les limites du plan {confirmPlanInfo?.name} (utilisateurs, lots), le downgrade sera <strong>refusé</strong>. Réduisez votre utilisation avant de confirmer.
-                  </p>
                 </div>
+              )}
+              {!planPreview ? (
+                <p className="text-sm text-muted-foreground flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Vérification des conséquences…
+                </p>
+              ) : planPreview.messages.length > 0 ? (
+                <div className="rounded-md bg-destructive/10 border border-destructive/20 p-3 text-sm text-destructive space-y-1">
+                  {planPreview.messages.map((m) => <p key={m}>{m}</p>)}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">Toutes vos sociétés restent couvertes et dans les limites de la formule {confirmPlanInfo?.name}.</p>
               )}
             </div>
           </DialogDescription>
@@ -304,11 +404,11 @@ if (loading) {
           <Button
             variant={confirmPlan?.isUpgrade ? "default" : "outline"}
             onClick={() => confirmPlan && executeChangePlan(confirmPlan.id)}
-            disabled={actionLoading}
+            disabled={actionLoading || !planPreview || planPreview.blocked}
           >
             {actionLoading
               ? <Loader2 className="h-4 w-4 animate-spin" />
-              : confirmPlan?.isUpgrade ? "Confirmer l'upgrade" : "Confirmer le downgrade"
+              : confirmPlan?.isUpgrade ? "Confirmer le changement" : "Confirmer la rétrogradation"
             }
           </Button>
         </DialogFooter>
@@ -336,6 +436,31 @@ if (loading) {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {/* Couverture par l'abonnement du propriétaire (un abonnement par propriétaire) */}
+          {coveredByOwner && (
+            <div className="flex items-center gap-2 text-sm text-success bg-success-soft p-3 rounded-lg">
+              <ShieldCheck className="h-4 w-4" />
+              Couverte par l&apos;abonnement {coverage?.planName} {coverage?.billingSocietyName ? <>de la société « {coverage.billingSocietyName} »</> : "du propriétaire du compte"}.
+            </div>
+          )}
+          {coverage && coverage.isBillingSociety && coverage.planName && (
+            <p className="text-sm text-muted-foreground">
+              Cet abonnement couvre {quotaLabel(coverage.quota)} du propriétaire : {coverage.coveredCount} couverte{coverage.coveredCount > 1 ? "s" : ""} sur {coverage.ownedCount}.
+            </p>
+          )}
+          {coverage && !coverage.covered && coverage.planName && (
+            <div className="flex items-center gap-2 text-sm text-danger bg-danger-soft p-3 rounded-lg">
+              <AlertTriangle className="h-4 w-4" />
+              Cette société n&apos;est pas couverte : la formule {coverage.planName} couvre {quotaLabel(coverage.quota)}. Elle reste en lecture seule (données conservées) ; passez à la formule supérieure depuis {coverage.billingSocietyName ? <>la société « {coverage.billingSocietyName} »</> : "la société qui porte l'abonnement"}.
+            </div>
+          )}
+          {coverage?.ownerHasOtherSubscription && !coverage.covered && !coverage.planName && (
+            <div className="flex items-center gap-2 text-sm text-warning bg-warning-soft p-3 rounded-lg">
+              <AlertTriangle className="h-4 w-4" />
+              Un abonnement est déjà ouvert sur une autre société du compte : un seul abonnement par propriétaire. Régularisez-le ou changez de formule depuis cette société.
+            </div>
+          )}
+
           {/* Alertes contextuelles */}
           {isTrialing && subscription?.trialEnd && (
             <div className="flex items-center gap-2 text-sm text-info bg-info-soft p-3 rounded-lg">
@@ -351,7 +476,7 @@ if (loading) {
             </div>
           )}
 
-          {isCanceled && (
+          {isCanceled && !(coverage?.planName) && (
             <div className="flex items-center gap-2 text-sm text-danger bg-danger-soft p-3 rounded-lg">
               <AlertTriangle className="h-4 w-4" />
               Votre abonnement est annulé. Souscrivez un nouveau plan pour continuer à utiliser l&apos;application.
@@ -419,7 +544,7 @@ if (loading) {
                 Synchroniser avec Stripe
               </Button>
             )}
-            {isActive && !subscription?.cancelAt && (
+            {hasLivePaidSubscription && isActive && !subscription?.cancelAt && (
               <Button variant="ghost" size="sm" onClick={handleCancel} disabled={actionLoading} className="text-destructive hover:text-destructive">
                 Annuler l&apos;abonnement
               </Button>
@@ -434,14 +559,14 @@ if (loading) {
           <div className="flex items-center justify-between mb-6">
             <div>
               <h2 className="text-lg font-semibold">
-                {hasStripeSubscription ? "Changer de plan" : isActive ? "Passer au plan supérieur" : "Choisir un plan"}
+                {hasLivePaidSubscription ? "Changer de plan" : "Choisir un plan"}
               </h2>
               <p className="text-sm text-muted-foreground">
-                {hasStripeSubscription
-                  ? "Le changement est immédiat avec prorata. Upgrade : différence débitée aujourd'hui. Downgrade : avoir crédité sur votre prochaine facture."
+                {hasLivePaidSubscription
+                  ? "Le changement est immédiat avec prorata : formule supérieure, différence débitée aujourd'hui ; rétrogradation, avoir déduit de votre prochaine facture."
                   : isTrialing
-                    ? "14 jours d'essai gratuit. Sans engagement, sans carte bancaire."
-                    : "Souscrivez un plan pour accéder à toutes les fonctionnalités."
+                    ? "Vos jours d'essai restants sont conservés (s'il reste plus de 48 heures) : le premier paiement intervient à la fin de l'essai."
+                    : "Souscrivez un plan pour accéder à toutes les fonctionnalités. Un seul abonnement couvre vos sociétés selon la formule."
                 }
               </p>
             </div>
@@ -470,20 +595,12 @@ if (loading) {
             {plansToShow.map((plan) => {
               const price = billingPeriod === "monthly" ? plan.priceMonthly : plan.priceYearly;
               const priceLabel = billingPeriod === "monthly" ? "/mois" : "/an";
-              const isUpgrade = (PLAN_ORDER[plan.id] ?? 0) > (PLAN_ORDER[currentPlanId] ?? 0);
-              const isDowngrade = (PLAN_ORDER[plan.id] ?? 0) < (PLAN_ORDER[currentPlanId] ?? 0);
+              const isUpgrade = hasLivePaidSubscription && (PLAN_ORDER[plan.id] ?? 0) > (PLAN_ORDER[currentPlanId] ?? 0);
+              const isDowngrade = hasLivePaidSubscription && (PLAN_ORDER[plan.id] ?? 0) < (PLAN_ORDER[currentPlanId] ?? 0);
               const currentUsage = subscription?.usage ?? { users: 0, lots: 0 };
 
-              // Vérifier si l'utilisation actuelle dépasse les limites du plan cible
-              const downgradeBlockReasons: string[] = [];
-              if (isDowngrade) {
-                if (plan.limits.users !== -1 && currentUsage.users > plan.limits.users) {
-                  downgradeBlockReasons.push(`${currentUsage.users} utilisateurs (limite : ${plan.limits.users})`);
-                }
-                if (plan.limits.lots !== -1 && currentUsage.lots > plan.limits.lots) {
-                  downgradeBlockReasons.push(`${currentUsage.lots} lots (limite : ${plan.limits.lots})`);
-                }
-              }
+              // L'utilisation actuelle de la société dépasse-t-elle les limites de la formule visée ?
+              const downgradeBlockReasons = isDowngrade || !hasLivePaidSubscription ? usageExceedsPlan(plan.limits, currentUsage) : [];
               const isDowngradeBlocked = downgradeBlockReasons.length > 0;
 
               return (
@@ -542,7 +659,7 @@ if (loading) {
                       <div className="rounded-md bg-destructive/10 border border-destructive/20 p-3 mb-3 text-xs text-destructive space-y-1">
                         <p className="font-medium flex items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          Rétrogradation impossible
+                          {isDowngrade ? "Rétrogradation impossible" : "Formule insuffisante"}
                         </p>
                         <p>Vous devez d&apos;abord réduire votre utilisation :</p>
                         <ul className="list-disc list-inside space-y-0.5">
@@ -564,7 +681,9 @@ if (loading) {
                     >
                       {actionLoading
                         ? <Loader2 className="h-4 w-4 animate-spin" />
-                        : isDowngrade
+                        : !hasLivePaidSubscription
+                          ? <>Souscrire au plan {plan.name}<ChevronRight className="h-4 w-4 ml-1" /></>
+                          : isDowngrade
                           ? <><ChevronDown className="h-4 w-4 mr-1" />Rétrograder vers {plan.name}</>
                           : isUpgrade
                             ? <>Passer au plan {plan.name}<ChevronRight className="h-4 w-4 ml-1" /></>
@@ -580,7 +699,7 @@ if (loading) {
       )}
 
       {/* Plan maximum atteint sans abonnement Stripe (pas de downgrade possible) */}
-      {currentPlanId === "ENTERPRISE" && !hasStripeSubscription && isActive && (
+      {currentPlanId === "ENTERPRISE" && !hasStripeSubscription && isActive && !coveredByOwner && (
         <Card className="border-dashed">
           <CardContent className="py-8 text-center">
             <Crown className="h-10 w-10 text-primary mx-auto mb-3" />

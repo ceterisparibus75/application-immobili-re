@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest"
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers"
 import {
   getSubscription,
-  createCheckout,
   openBillingPortal,
   cancelCurrentSubscription,
   forceSyncSubscription,
@@ -80,29 +79,6 @@ describe("getSubscription", () => {
     const r = await getSubscription("society-1")
     expect(r.success).toBe(false)
     expect(r.error).toBeTruthy()
-  })
-})
-
-describe("createCheckout", () => {
-  it("erreur si non authentifié", async () => {
-    mockUnauthenticated()
-    const r = await createCheckout("society-1", "STARTER" as never, "monthly")
-    expect(r.success).toBe(false)
-    expect(r.error).toContain("authentif")
-  })
-
-  it("erreur si rôle LECTURE", async () => {
-    mockAuthSession(UserRole.LECTURE)
-    const r = await createCheckout("society-1", "STARTER" as never, "monthly")
-    expect(r.success).toBe(false)
-  })
-
-  it("erreur si prix non configuré (Enterprise)", async () => {
-    mockAuthSession(UserRole.ADMIN_SOCIETE)
-    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription({ stripeCustomerId: null }) as never)
-    const r = await createCheckout("society-1", "ENTERPRISE" as never, "monthly")
-    expect(r.success).toBe(false)
-    expect(r.error).toContain("configurée")
   })
 })
 
@@ -203,11 +179,25 @@ describe("forceSyncSubscription", () => {
   it("synchronise l'abonnement Stripe avec succès", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE)
     prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
-    prismaMock.subscription.update.mockResolvedValue(buildSubscription() as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
     const r = await forceSyncSubscription("society-1")
     expect(r.success).toBe(true)
     expect(r.data?.status).toBe("ACTIVE")
     expect(r.data?.planId).toBe("STARTER")
+    // Seconde relecture adverse (point 4) : écriture conditionnelle à l'abonnement relu.
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ stripeSubscriptionId: expect.any(String) }) })
+    )
+    expect(prismaMock.subscription.update).not.toHaveBeenCalled()
+  })
+
+  it("seconde relecture : un webhook a lié un autre abonnement entre-temps → rien n'est recopié", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 0 } as never)
+    const r = await forceSyncSubscription("society-1")
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("actualisez la page")
   })
 })
 
@@ -279,27 +269,7 @@ describe("getSubscription — branches syncFromStripeIfNeeded (lignes 69, 90-92,
     prismaMock.subscription.findUnique.mockRejectedValue(new Error("DB error"))
     const r = await getSubscription("society-1")
     expect(r.success).toBe(false)
-    expect(r.error).toContain("recuperation")
-  })
-})
-
-describe("createCheckout — succès et erreur générique (lignes 189-190, 203, 207-208)", () => {
-  it("crée un checkout avec succès (lignes 189-190, 203)", async () => {
-    mockAuthSession(UserRole.ADMIN_SOCIETE)
-    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription({ trialUsed: false }) as never)
-    const r = await createCheckout("society-1", "STARTER" as never, "monthly")
-    expect(r.success).toBe(true)
-    expect(r.data?.url).toContain("checkout")
-  })
-
-  it("retourne une erreur générique si createCheckoutSession échoue (lignes 207-208)", async () => {
-    const { createCheckoutSession } = await import("@/lib/stripe")
-    vi.mocked(createCheckoutSession).mockRejectedValueOnce(new Error("Stripe error"))
-    mockAuthSession(UserRole.ADMIN_SOCIETE)
-    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
-    const r = await createCheckout("society-1", "STARTER" as never, "monthly")
-    expect(r.success).toBe(false)
-    expect(r.error).toContain("checkout")
+    expect(r.error).toContain("récupération")
   })
 })
 
@@ -510,16 +480,6 @@ describe("syncFromStripeIfNeeded — branches lignes 40-87 via getSubscription",
   })
 })
 
-describe("createCheckout — trialUsed true → trialDays 0 (ligne 190 TRUE)", () => {
-  it("trialUsed true → trialDays = 0", async () => {
-    mockAuthSession(UserRole.ADMIN_SOCIETE)
-    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription({ trialUsed: true }) as never)
-    const r = await createCheckout("society-1", "STARTER" as never, "monthly")
-    expect(r.success).toBe(true)
-    expect(r.data?.url).toContain("checkout")
-  })
-})
-
 describe("forceSyncSubscription — branches lignes 227-250", () => {
   it("items Stripe vides + status inconnu → lignes 227 null, 228 FALSE+right, 234 ?? INCOMPLETE", async () => {
     const { getStripe } = await import("@/lib/stripe")
@@ -537,7 +497,7 @@ describe("forceSyncSubscription — branches lignes 227-250", () => {
     } as never)
     mockAuthSession(UserRole.ADMIN_SOCIETE)
     prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription({ status: "ACTIVE" }) as never)
-    prismaMock.subscription.update.mockResolvedValue(buildSubscription({ status: "INCOMPLETE" }) as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
     const r = await forceSyncSubscription("society-1")
     expect(r.success).toBe(true)
     expect(r.data?.status).toBe("INCOMPLETE")
@@ -560,7 +520,7 @@ describe("forceSyncSubscription — branches lignes 227-250", () => {
     } as never)
     mockAuthSession(UserRole.ADMIN_SOCIETE)
     prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
-    prismaMock.subscription.update.mockResolvedValue(buildSubscription() as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
     const r = await forceSyncSubscription("society-1")
     expect(r.success).toBe(true)
   })
@@ -581,7 +541,7 @@ describe("forceSyncSubscription — branches lignes 227-250", () => {
     } as never)
     mockAuthSession(UserRole.ADMIN_SOCIETE)
     prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
-    prismaMock.subscription.update.mockResolvedValue(buildSubscription() as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
     const r = await forceSyncSubscription("society-1")
     expect(r.success).toBe(true)
   })
@@ -640,16 +600,7 @@ describe("getSubscription — planId null quand Stripe échoue → B14 arm1 L93"
 
 // ─── Sécurité : rôle requis et upgrade en attente de paiement ────────────────
 
-describe("createCheckout / changeSubscriptionPlan — réservés à ADMIN_SOCIETE", () => {
-  it("createCheckout refuse un GESTIONNAIRE", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
-    const { createCheckoutSession } = await import("@/lib/stripe")
-    vi.mocked(createCheckoutSession).mockClear()
-    const r = await createCheckout("society-1", "STARTER" as never, "monthly")
-    expect(r.success).toBe(false)
-    expect(createCheckoutSession).not.toHaveBeenCalled()
-  })
-
+describe("changeSubscriptionPlan — réservé à ADMIN_SOCIETE", () => {
   it("changeSubscriptionPlan refuse un GESTIONNAIRE", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     const r = await changeSubscriptionPlan("society-1", "PRO" as never, "monthly")
@@ -773,5 +724,30 @@ describe("synchronisation quand Stripe est indisponible (A185)", () => {
     expect(r.success).toBe(true)
     expect(r.data?.synced).toBe(0)
     expect(r.data?.failed).toBe(2)
+  })
+})
+
+// ─── Seconde relecture adverse : liaison d'un abonnement retrouvé par la recherche ───
+
+describe("syncAllAdminSubscriptions — abonnement retrouvé par métadonnée", () => {
+  it("lie le plus récent des abonnements facturables, pas un abonnement résilié", async () => {
+    const { getStripe } = await import("@/lib/stripe")
+    const search = vi.fn().mockResolvedValue({
+      data: [
+        { id: "sub_resilie", status: "canceled", created: 1900000000, customer: "cus_1", items: { data: [] }, metadata: {} },
+        { id: "sub_actif", status: "active", created: 1800000000, customer: "cus_1", items: { data: [{ price: { id: "price_pro_m" } }] }, metadata: {} },
+      ],
+    })
+    vi.mocked(getStripe).mockReturnValue({ subscriptions: { search, retrieve: vi.fn() } } as never)
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: "society-1" }] as never)
+    prismaMock.subscription.findMany.mockResolvedValue([buildSubscription({ stripeSubscriptionId: null })] as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
+    const r = await syncAllAdminSubscriptions()
+    expect(r.success).toBe(true)
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({ limit: 20 }))
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ stripeSubscriptionId: "sub_actif" }) })
+    )
   })
 })

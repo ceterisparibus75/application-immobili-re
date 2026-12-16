@@ -7,7 +7,7 @@
 //
 // Étapes, dans cet ordre :
 //  1. `prepareLeaseCreation` (hors transaction) : abonnement actif
-//     (`checkSubscriptionActive`, couverture de groupe comprise), contrôles
+//     (`checkSubscriptionActive`, couverture par le propriétaire comprise), contrôles
 //     légaux bloquants (`getLeaseLegalIssues`, forme juridique du bailleur),
 //     dates (`computeLeaseEndDate`), plafond de lots du plan si un lot est
 //     créé (`getLotQuota`, plan effectif du groupe).
