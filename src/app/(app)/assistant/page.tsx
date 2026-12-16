@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { checkNumberField, numberOrNull } from "@/lib/number-input";
-import { AI_CHAT_MAX_MESSAGE_LENGTH, chatMessagesToSend, type ClientChatMessage } from "@/lib/ai-chat-input";
+import { AI_CHAT_MAX_MESSAGE_LENGTH, chatMessagesToSend, olderChatMessagesIgnored, type ClientChatMessage } from "@/lib/ai-chat-input";
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 
@@ -180,6 +180,11 @@ function ChatbotTab() {
 
       {/* Input */}
       <div className="border-t p-4">
+        {olderChatMessagesIgnored(messages) && (
+          <p className="mb-2 text-xs text-muted-foreground" role="status">
+            Conversation longue : les échanges les plus anciens ne sont plus pris en compte par l&apos;assistant.
+          </p>
+        )}
         <div className="flex gap-2">
           <input
             value={input}
