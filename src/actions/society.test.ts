@@ -1,7 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
+import { mockDeep } from "vitest-mock-extended";
+import type { PrismaClient } from "@/generated/prisma/client";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
+const cookieSet = vi.hoisted(() => vi.fn());
+vi.mock("next/headers", () => ({
+  cookies: vi.fn().mockResolvedValue({ set: cookieSet, get: vi.fn() }),
+}));
 vi.mock("@/lib/encryption", () => ({
   encrypt: vi.fn().mockReturnValue("encrypted"),
   decrypt: vi.fn().mockReturnValue("decrypted"),
@@ -136,6 +142,81 @@ describe("createSociety", () => {
     prismaMock.society.create.mockRejectedValue(new Error("DB error"));
     const result = await createSociety(validCreateInput);
     expect(result).toEqual({ success: false, error: "Erreur lors de la création de la société" });
+  });
+});
+
+describe("createSociety — atomicité et société active (audit A263, A266)", () => {
+  function txMock() {
+    const tx = mockDeep<PrismaClient>();
+    tx.society.create.mockResolvedValue(makeSociety() as never);
+    tx.userSociety.create.mockResolvedValue({} as never);
+    tx.subscription.create.mockResolvedValue({} as never);
+    return tx;
+  }
+
+  it("crée la société, l'affectation et l'essai dans une seule transaction", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    const tx = txMock();
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    const result = await createSociety(validCreateInput);
+
+    expect(result.success).toBe(true);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.society.create).toHaveBeenCalledTimes(1);
+    expect(tx.userSociety.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }) })
+    );
+    expect(tx.subscription.create).toHaveBeenCalledTimes(1);
+    // Aucune écriture hors transaction.
+    expect(prismaMock.society.create).not.toHaveBeenCalled();
+    expect(prismaMock.userSociety.create).not.toHaveBeenCalled();
+    expect(prismaMock.subscription.create).not.toHaveBeenCalled();
+  });
+
+  it("si l'affectation échoue, rien n'est validé et ni journal ni cookie ne sont écrits", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    const tx = txMock();
+    tx.userSociety.create.mockRejectedValue(new Error("échec affectation"));
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+    const { createAuditLog } = await import("@/lib/audit");
+    vi.mocked(createAuditLog).mockClear();
+    cookieSet.mockClear();
+
+    const result = await createSociety(validCreateInput);
+
+    expect(result).toEqual({ success: false, error: "Erreur lors de la création de la société" });
+    expect(tx.subscription.create).not.toHaveBeenCalled();
+    expect(createAuditLog).not.toHaveBeenCalled();
+    expect(cookieSet).not.toHaveBeenCalled();
+  });
+
+  it("un SIRET pris entre la vérification et l'écriture répond « SIRET déjà enregistré »", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.$transaction.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002", meta: { target: ["siret"] } }) as never
+    );
+    const result = await createSociety({ ...validCreateInput, siret: "12345678901234" });
+    expect(result).toEqual({ success: false, error: "Ce SIRET est déjà enregistré" });
+  });
+
+  it("sélectionne la nouvelle société comme société active (cookie)", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.society.create.mockResolvedValue(makeSociety() as never);
+    cookieSet.mockClear();
+
+    const result = await createSociety(validCreateInput);
+
+    expect(result.success).toBe(true);
+    expect(cookieSet).toHaveBeenCalledWith(
+      "active-society-id",
+      SOCIETY_ID,
+      expect.objectContaining({ path: "/", sameSite: "lax", secure: true, httpOnly: false })
+    );
   });
 });
 

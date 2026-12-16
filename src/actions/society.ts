@@ -22,6 +22,8 @@ import {
   type UpdateSocietyInput,
 } from "@/validations/society";
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
+import { ACTIVE_SOCIETY_COOKIE, ACTIVE_SOCIETY_COOKIE_OPTIONS } from "@/lib/active-society-cookie";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 export type ActionResult<T = void> = {
@@ -29,6 +31,14 @@ export type ActionResult<T = void> = {
   data?: T;
   error?: string;
 };
+
+function isUniqueSiretViolation(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { code, meta } = error as { code?: string; meta?: { target?: unknown } };
+  if (code !== "P2002") return false;
+  const target = meta?.target;
+  return Array.isArray(target) ? target.includes("siret") : String(target ?? "").includes("siret");
+}
 
 export async function createSociety(
   input: CreateSocietyInput
@@ -72,57 +82,65 @@ export async function createSociety(
     const ibanEncrypted = data.iban ? encrypt(data.iban) : null;
     const bicEncrypted = data.bic ? encrypt(data.bic) : null;
 
-    const society = await prisma.society.create({
-      data: {
-        name: data.name,
-        legalForm: data.legalForm,
-        siret: data.siret || null,
-        vatNumber: data.vatNumber || null,
-        addressLine1: data.addressLine1,
-        addressLine2: data.addressLine2 || null,
-        city: data.city,
-        postalCode: data.postalCode,
-        country: data.country,
-        taxRegime: data.taxRegime,
-        vatRegime: data.vatRegime,
-        ibanEncrypted,
-        bicEncrypted,
-        bankName: data.bankName || null,
-        accountantName: data.accountantName || null,
-        accountantFirm: data.accountantFirm || null,
-        accountantEmail: data.accountantEmail || null,
-        accountantPhone: data.accountantPhone || null,
-        invoicePrefix: data.invoicePrefix || null,
-        legalMentions: data.legalMentions || null,
-        phone: data.phone || null,
-        shareCapital: data.shareCapital ?? null,
-        signatoryName: data.signatoryName || null,
-        ownerId: context.userId,
-        proprietaireId: data.proprietaireId || null,
-      },
-    });
-
-    // Assigner le créateur comme ADMIN_SOCIETE
-    await prisma.userSociety.create({
-      data: {
-        userId: context.userId,
-        societyId: society.id,
-        role: "ADMIN_SOCIETE",
-      },
-    });
-
-    // Créer un abonnement d'essai implicite (14 jours)
+    // Société, affectation du créateur et essai : tout ou rien (audit A263).
+    // Sans transaction, un échec de l'affectation laissait une société sans
+    // membre ; une nouvelle tentative répondait alors « SIRET déjà enregistré ».
+    // Les effets externes (journal, cookie, revalidation) suivent la validation.
     const trialEnd = new Date();
     trialEnd.setDate(trialEnd.getDate() + 14);
-    await prisma.subscription.create({
-      data: {
-        societyId: society.id,
-        planId: "STARTER",
-        status: "TRIALING",
-        trialStart: new Date(),
-        trialEnd,
-        trialUsed: true, // Marquer immédiatement pour bloquer un 2ème trial
-      },
+    const society = await prisma.$transaction(async (tx) => {
+      const created = await tx.society.create({
+        data: {
+          name: data.name,
+          legalForm: data.legalForm,
+          siret: data.siret || null,
+          vatNumber: data.vatNumber || null,
+          addressLine1: data.addressLine1,
+          addressLine2: data.addressLine2 || null,
+          city: data.city,
+          postalCode: data.postalCode,
+          country: data.country,
+          taxRegime: data.taxRegime,
+          vatRegime: data.vatRegime,
+          ibanEncrypted,
+          bicEncrypted,
+          bankName: data.bankName || null,
+          accountantName: data.accountantName || null,
+          accountantFirm: data.accountantFirm || null,
+          accountantEmail: data.accountantEmail || null,
+          accountantPhone: data.accountantPhone || null,
+          invoicePrefix: data.invoicePrefix || null,
+          legalMentions: data.legalMentions || null,
+          phone: data.phone || null,
+          shareCapital: data.shareCapital ?? null,
+          signatoryName: data.signatoryName || null,
+          ownerId: context.userId,
+          proprietaireId: data.proprietaireId || null,
+        },
+      });
+
+      // Assigner le créateur comme ADMIN_SOCIETE
+      await tx.userSociety.create({
+        data: {
+          userId: context.userId,
+          societyId: created.id,
+          role: "ADMIN_SOCIETE",
+        },
+      });
+
+      // Abonnement d'essai implicite (14 jours) — aucun appel Stripe ici.
+      await tx.subscription.create({
+        data: {
+          societyId: created.id,
+          planId: "STARTER",
+          status: "TRIALING",
+          trialStart: new Date(),
+          trialEnd,
+          trialUsed: true, // Marquer immédiatement pour bloquer un 2ème trial
+        },
+      });
+
+      return created;
     });
 
     await createAuditLog({
@@ -134,6 +152,10 @@ export async function createSociety(
       details: { name: society.name, siret: society.siret ?? undefined },
     });
 
+    // La nouvelle société devient la société active (audit A266) : sans cela,
+    // un utilisateur qui en a déjà plusieurs restait sur l'ancienne.
+    (await cookies()).set(ACTIVE_SOCIETY_COOKIE, society.id, ACTIVE_SOCIETY_COOKIE_OPTIONS);
+
     revalidatePath("/", "layout");
     revalidatePath("/societes");
     revalidatePath("/dashboard");
@@ -143,6 +165,10 @@ export async function createSociety(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: error.message };
+    }
+    // SIRET enregistré entre la vérification et l'écriture (contrainte unique).
+    if (isUniqueSiretViolation(error)) {
+      return { success: false, error: "Ce SIRET est déjà enregistré" };
     }
     console.error("[createSociety]", error);
     return { success: false, error: "Erreur lors de la création de la société" };
