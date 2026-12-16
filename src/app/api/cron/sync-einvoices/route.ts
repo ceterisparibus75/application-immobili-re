@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { isEInvoicingConfigured } from "@/lib/pa-client";
-import { syncReceivedInvoicesForSociety } from "@/lib/einvoicing-sync";
+import { SYNC_TIME_BUDGET_MS, syncReceivedInvoicesForSociety } from "@/lib/einvoicing-sync";
 import { reportCollectedInvoices } from "@/lib/einvoicing-payment-report";
 
 /**
@@ -16,7 +16,16 @@ import { reportCollectedInvoices } from "@/lib/einvoicing-payment-report";
  * (Toutes les heures)
  *
  * Protégée par Authorization: Bearer CRON_SECRET
+ *
+ * Durée (revue adverse du 16/12/2026) : `maxDuration` explicite ; une seule
+ * échéance (SYNC_TIME_BUDGET_MS depuis le début) est partagée par toutes les
+ * sociétés. Chaque société arrête sa lecture avant l'échéance (curseur
+ * mémorisé) ; celles qui n'ont pas pu commencer sont reportées au passage
+ * suivant (une heure plus tard), sans compter comme une erreur. Le point de
+ * départ tourne d'une société à chaque heure (pas de privation durable).
  */
+export const maxDuration = 300;
+
 export async function GET(request: Request) {
   // Comparaison en temps constant (verifyCronSecret), comme les autres crons.
   if (!verifyCronSecret(request.headers.get("authorization"))) {
@@ -39,6 +48,7 @@ export async function GET(request: Request) {
       isDemo: false,
     },
     select: { id: true, name: true, siret: true },
+    orderBy: { id: "asc" },
   });
 
   const summary: Array<{
@@ -47,11 +57,24 @@ export async function GET(request: Request) {
     created: number;
     updated: number;
     error?: string;
+    deferred?: true;
   }> = [];
 
-  for (const society of societies) {
+  const startedAt = Date.now();
+  const deadline = startedAt + SYNC_TIME_BUDGET_MS;
+  // Point de départ décalé d'une société à chaque heure : une société au très
+  // grand volume ne prive pas toujours les mêmes sociétés de leur passage.
+  const offset = societies.length > 0 ? Math.floor(startedAt / 3_600_000) % societies.length : 0;
+  const ordered = [...societies.slice(offset), ...societies.slice(0, offset)];
+  let deferred = 0;
+  for (const society of ordered) {
+    if (Date.now() >= deadline) {
+      deferred++;
+      summary.push({ societyId: society.id, name: society.name, created: 0, updated: 0, deferred: true });
+      continue;
+    }
     try {
-      const result = await syncReceivedInvoicesForSociety(society.id, society.siret!);
+      const result = await syncReceivedInvoicesForSociety(society.id, society.siret!, "system", { deadline });
       summary.push({
         societyId: society.id,
         name: society.name,
@@ -92,9 +115,9 @@ export async function GET(request: Request) {
   // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
   // Une société en erreur ou un statut « Encaissée » en échec = une opération en échec.
   return cronJsonResponse(
-    { societies: societies.length, created: totalCreated, updated: totalUpdated, errors: errors.length, payments, summary },
+    { societies: societies.length, created: totalCreated, updated: totalUpdated, errors: errors.length, deferred, payments, summary },
     {
-      succeeded: summary.length - errors.length + payments.reported,
+      succeeded: summary.length - deferred - errors.length + payments.reported,
       failed: errors.length + payments.failed + (paymentsCrashed ? 1 : 0),
     }
   );

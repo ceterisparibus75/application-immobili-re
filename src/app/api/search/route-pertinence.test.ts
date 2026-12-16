@@ -83,19 +83,29 @@ describe("GET /api/search — pertinence (A271) et parallélisme (A272)", () => 
     }
   });
 
-  it("lance toutes les catégories en même temps (Promise.all)", async () => {
+  it("interroge toutes les catégories, au plus 4 requêtes à la fois (revue adverse du 16/12/2026 : pool de 5 connexions)", async () => {
     const pending: Array<() => void> = [];
     for (const model of MODELS) {
       (prismaMock[model].findMany as unknown as { mockImplementation: (f: () => unknown) => void })
         .mockImplementation(() => new Promise((resolve) => pending.push(() => resolve([]))));
     }
-    const responsePromise = GET(new Request("http://localhost/api/search?q=dupont") as never);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    let settled = false;
+    const responsePromise = GET(new Request("http://localhost/api/search?q=dupont") as never).then((response) => {
+      settled = true;
+      return response;
+    });
+    let peak = 0;
+    while (!settled) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      peak = Math.max(peak, pending.length);
+      pending.splice(0).forEach((resolve) => resolve());
+    }
 
+    expect(peak).toBeGreaterThan(1); // en parallèle…
+    expect(peak).toBeLessThanOrEqual(4); // …mais jamais plus de 4 à la fois
     for (const model of MODELS) {
       expect(prismaMock[model].findMany, model).toHaveBeenCalled();
     }
-    pending.forEach((resolve) => resolve());
     const body = await (await responsePromise).json();
     expect(body.data).toEqual([]);
   });

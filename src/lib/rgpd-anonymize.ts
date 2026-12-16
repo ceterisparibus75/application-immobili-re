@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { extractSocietyStoragePath } from "@/lib/society-storage";
 import { insuranceStoragePrefix, isTenantInsurancePath } from "@/lib/tenant-insurance";
 import { enqueueStorageDeletions, flushStorageDeletions } from "@/lib/rgpd-storage-deletion";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
  * Anonymisation RGPD d'un locataire (droit à l'effacement, purge de conservation).
@@ -300,7 +301,7 @@ export async function anonymizeTenant(
       societyId,
       OR: [
         { tenantId: tenant.id },
-        ...uniqueEmails.map((email) => ({ recipientEmail: { equals: email, mode: "insensitive" as const } })),
+        ...uniqueEmails.map((email) => ({ recipientEmail: { equals: escapeLikeWildcards(email), mode: "insensitive" as const } })),
       ],
     };
     const proofs = await tx.emailDeliveryProof.findMany({ where: proofWhere, select: { id: true } });
@@ -357,7 +358,7 @@ export async function anonymizeTenant(
  * servent ailleurs (`isContactUsedElsewhere`).
  */
 export async function eraseTenantRelatedPerson(societyId: string, email: string): Promise<number> {
-  const insensitive = { equals: email.trim(), mode: "insensitive" as const };
+  const insensitive = { equals: escapeLikeWildcards(email.trim()), mode: "insensitive" as const };
   const orphanContacts: ContactUsage[] = await prisma.contact.findMany({
     where: { societyId, tenantId: null, contactType: "LOCATAIRE", email: insensitive },
     select: CONTACT_USAGE_SELECT,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encryption";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
  * Contrôle « changement de RIB » des factures fournisseurs.
@@ -90,7 +91,7 @@ export async function checkSupplierInvoiceIban(societyId: string, invoiceId: str
       supplierIbanEncrypted: { not: null },
       ...(siret
         ? { supplierSiret: { contains: siret.slice(0, 9) } }
-        : { supplierName: { equals: name!, mode: "insensitive" as const } }),
+        : { supplierName: { equals: escapeLikeWildcards(name!), mode: "insensitive" as const } }),
     },
     select: { supplierIbanEncrypted: true, supplierSiret: true },
     orderBy: { createdAt: "desc" },

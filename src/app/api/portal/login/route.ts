@@ -6,6 +6,7 @@ import { createPortalSession } from "@/lib/portal-auth";
 import { portalLoginRequestSchema, portalLoginVerifySchema } from "@/validations/portal";
 import { sendPortalLoginCodeEmail } from "@/lib/email";
 import { getPortalLoginAttemptRatelimit, getPortalRatelimit } from "@/lib/rate-limit";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
  * Résout un email portail vers un tenant + éventuel mandataire.
@@ -28,8 +29,8 @@ async function resolvePortalIdentity(rawEmail: string) {
       isActive: true,
       deletedAt: null,
       OR: [
-        { email: { equals: email, mode: "insensitive" } },
-        { billingEmail: { equals: email, mode: "insensitive" } },
+        { email: { equals: escapeLikeWildcards(email), mode: "insensitive" } },
+        { billingEmail: { equals: escapeLikeWildcards(email), mode: "insensitive" } },
       ],
     },
     include: { portalAccess: true },
@@ -42,7 +43,7 @@ async function resolvePortalIdentity(rawEmail: string) {
   // 3. Mandataire (comptable, gérant…)
   const mandataires = await prisma.tenantMandataire.findMany({
     where: {
-      email: { equals: email, mode: "insensitive" },
+      email: { equals: escapeLikeWildcards(email), mode: "insensitive" },
       canAccessPortal: true,
       tenant: { isActive: true, deletedAt: null },
     },

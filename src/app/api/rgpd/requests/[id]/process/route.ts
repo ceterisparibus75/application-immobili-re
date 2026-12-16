@@ -6,9 +6,10 @@ import { exportTenantData } from "@/lib/rgpd-export";
 import { anonymizeTenant, eraseTenantRelatedPerson, maskEmail } from "@/lib/rgpd-anonymize";
 import { GDPR_FILES_PENDING_STATUS } from "@/lib/rgpd-storage-deletion";
 import { GDPR_INTERRUPTED_STATUS } from "@/lib/labels/gdpr-request-status";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
- * Traitement d'une demande RGPD (ADMIN_SOCIETE) : `{ action: "approve" | "refuse" }`.
+ * Traitement d'une demande RGPD (ADMIN_SOCIETE) : `{ action: "approve" | "refuse" | "close" }`.
  *
  * - Prise en charge exclusive (A253, 17/12/2026) : la demande passe de
  *   « pending » à « processing » (ou directement à « refused ») par un
@@ -17,7 +18,7 @@ import { GDPR_INTERRUPTED_STATUS } from "@/lib/labels/gdpr-request-status";
  *   charge restée « processing » plus de 15 min (fonction interrompue) peut
  *   être reprise ; l'anonymisation est idempotente. Un échec AVANT toute
  *   opération irréversible rend la demande « pending ».
- * - Irréversibilité (contre-audit A253, 19/12/2026) : un échec APRÈS le début
+ * - Irréversibilité (contre-audit A253, 16/12/2026) : un échec APRÈS le début
  *   de l'effacement (ou de l'opposition) passe la demande à « interrupted »
  *   (« Interrompue — à reprendre »), jamais « pending » : elle ne peut plus
  *   être refusée (refus seulement depuis « pending », condition en base, et
@@ -34,12 +35,27 @@ import { GDPR_INTERRUPTED_STATUS } from "@/lib/labels/gdpr-request-status";
  *   RECOMPTÉES juste avant la clôture (contre-audit A252) : une reprise qui ne
  *   retrouve plus le locataire (déjà anonymisé) ne clôture pas une demande
  *   dont un fichier attend encore.
+ * - Impasse d'une reprise (revue adverse du 16/12/2026) : effacement
+ *   interrompu, puis un locataire de même adresse a un bail en cours → la
+ *   reprise échouerait à chaque essai. La réponse (409
+ *   `RESUME_BLOCKED_ACTIVE_LEASE`) en donne la cause et l'issue : clôture
+ *   manuelle `{ action: "close", reason }`, motif obligatoire, réservée aux
+ *   demandes « interrupted » (condition en base) ; statut final existant
+ *   (« completed », ou « files_pending » si des fichiers attendent encore),
+ *   note datée avec le motif, journal d'audit (`manualClosure: true`).
  */
 
 const STALE_PROCESSING_MS = 15 * 60 * 1000;
 const MAX_REASON_LENGTH = 2000;
 
 class RgpdProcessError extends Error {}
+
+/** Effacement impossible : un locataire de cette adresse a un bail en cours. */
+class ActiveLeaseBlocksDeletionError extends RgpdProcessError {
+  constructor(readonly tenantName: string) {
+    super(`${tenantName} a un bail en cours — effacement impossible`);
+  }
+}
 
 /** Statuts d'une demande dont le traitement a commencé : refus impossible. */
 const STARTED_STATUSES = new Set<string>(["processing", GDPR_INTERRUPTED_STATUS, GDPR_FILES_PENDING_STATUS]);
@@ -60,7 +76,7 @@ export async function POST(
   const { id } = await params;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const action = body?.action;
-  if (action !== "approve" && action !== "refuse") {
+  if (action !== "approve" && action !== "refuse" && action !== "close") {
     return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
   }
 
@@ -112,6 +128,56 @@ export async function POST(
       details: { type: gdprRequest.requestType, status: "refused" },
     });
     return NextResponse.json({ message: "Demande refusée", status: "refused" });
+  }
+
+  if (action === "close") {
+    const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+    if (!reason) {
+      return NextResponse.json({ error: "Indiquez le motif de la clôture." }, { status: 400 });
+    }
+    if (gdprRequest.status !== GDPR_INTERRUPTED_STATUS) {
+      return NextResponse.json(
+        { error: "Seule une demande interrompue peut être clôturée manuellement. Rechargez la page pour voir son statut." },
+        { status: 409 }
+      );
+    }
+    // Un fichier encore en file garde la demande ouverte jusqu'à sa suppression (A252).
+    const queued = (await prisma.rgpdStorageDeletion.count({ where: { gdprRequestId: id } })) ?? 0;
+    const finalStatus = queued > 0 ? GDPR_FILES_PENDING_STATUS : "completed";
+    const { count } = await prisma.gdprRequest.updateMany({
+      where: { id, societyId: context.societyId, status: GDPR_INTERRUPTED_STATUS },
+      data: {
+        status: finalStatus,
+        processedAt: now,
+        processedBy: context.userId,
+        notes: appendNote(
+          gdprRequest.notes,
+          `Clôture manuelle le ${now.toLocaleDateString("fr-FR")} : ${reason.slice(0, MAX_REASON_LENGTH)}`
+        ),
+      },
+    });
+    if (count === 0) return alreadyHandled();
+    await createAuditLog({
+      societyId: context.societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "GdprRequest",
+      entityId: id,
+      details: {
+        type: gdprRequest.requestType,
+        email: gdprRequest.requestType === "deletion" ? maskEmail(gdprRequest.requesterEmail) : gdprRequest.requesterEmail,
+        status: finalStatus,
+        manualClosure: true,
+        reason: reason.slice(0, MAX_REASON_LENGTH),
+      },
+    });
+    return NextResponse.json({
+      message:
+        finalStatus === "completed"
+          ? "Demande clôturée manuellement. Le motif est enregistré avec la demande."
+          : `Demande clôturée manuellement. ${queued} fichier(s) restent à supprimer du stockage : la demande passera à « Traité » après leur suppression.`,
+      status: finalStatus,
+    });
   }
 
   const staleProcessing = gdprRequest.status === "processing" && gdprRequest.updatedAt < staleBefore;
@@ -251,6 +317,21 @@ export async function POST(
           },
         })
         .catch((releaseError: unknown) => console.error("[rgpd-process] passage à « interrompue » impossible", releaseError));
+      if (err instanceof ActiveLeaseBlocksDeletionError) {
+        // Impasse (revue adverse du 16/12/2026) : la reprise échouerait à
+        // chaque essai tant que ce bail est en cours ; issue = clôture manuelle.
+        return NextResponse.json(
+          {
+            code: "RESUME_BLOCKED_ACTIVE_LEASE",
+            error:
+              `L'effacement ne peut pas être terminé : ${err.tenantName}, locataire enregistré avec la même adresse électronique, a un bail en cours, ` +
+              "et ses données doivent être conservées tant que ce bail s'exécute. Une nouvelle reprise échouera de la même façon. " +
+              "Vérifiez s'il s'agit de la même personne : si oui, répondez-lui que ses données sont conservées pendant le bail ; sinon, corrigez l'adresse de ce locataire puis reprenez le traitement. " +
+              "Pour terminer la demande sans effacer ce locataire, utilisez « Clôturer manuellement » en indiquant le motif (il est enregistré avec la demande).",
+          },
+          { status: 409 }
+        );
+      }
       const interrupted =
         "Le traitement a été interrompu alors que des données étaient déjà modifiées : la demande ne peut plus être refusée. Cliquez sur « Reprendre le traitement » pour le terminer.";
       if (err instanceof RgpdProcessError) {
@@ -280,7 +361,7 @@ async function processDataDeletion(
   const normalizedEmail = email.trim();
   // Recherche insensible à la casse : « Jean.Dupont@x.fr » = « jean.dupont@x.fr ».
   const tenants = await prisma.tenant.findMany({
-    where: { societyId, email: { equals: normalizedEmail, mode: "insensitive" } },
+    where: { societyId, email: { equals: escapeLikeWildcards(normalizedEmail), mode: "insensitive" } },
     select: { id: true, firstName: true, lastName: true, companyName: true },
   });
 
@@ -291,7 +372,7 @@ async function processDataDeletion(
     });
     if (activeLeases > 0) {
       const name = [tenant.firstName, tenant.lastName].filter(Boolean).join(" ") || tenant.companyName || "Le locataire";
-      throw new RgpdProcessError(`${name} a un bail en cours — effacement impossible`);
+      throw new ActiveLeaseBlocksDeletionError(name);
     }
   }
 
@@ -313,7 +394,7 @@ async function processDataDeletion(
 async function processOpposition(societyId: string, email: string) {
   // Archiver les locataires qui s'opposent au traitement
   await prisma.tenant.updateMany({
-    where: { societyId, email: { equals: email.trim(), mode: "insensitive" } },
+    where: { societyId, email: { equals: escapeLikeWildcards(email.trim()), mode: "insensitive" } },
     data: { isActive: false },
   });
 }

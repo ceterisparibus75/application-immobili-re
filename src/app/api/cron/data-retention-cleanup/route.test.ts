@@ -215,4 +215,32 @@ describe("GET /api/cron/data-retention-cleanup", () => {
       })
     );
   });
+
+  it("revue adverse 16/12/2026 — purge les fiches d'attente d'événements Resend (resend_unmatched) de plus de 30 jours et leurs événements", async () => {
+    prismaMock.emailDeliveryEvent.deleteMany.mockResolvedValue({ count: 4 });
+    prismaMock.emailDeliveryProof.deleteMany.mockResolvedValue({ count: 2 });
+    const before = Date.now();
+
+    const body = await (await GET(makeRequest(`Bearer ${CRON_SECRET}`))).json();
+
+    expect(body.unmatchedResendHoldersDeleted).toBe(2);
+    const proofWhere = prismaMock.emailDeliveryProof.deleteMany.mock.calls[0][0]!.where as {
+      provider: string;
+      createdAt: { lt: Date };
+    };
+    expect(proofWhere.provider).toBe("resend_unmatched");
+    const ageDays = (before - proofWhere.createdAt.lt.getTime()) / (24 * 60 * 60 * 1000);
+    expect(Math.round(ageDays)).toBe(30);
+    expect(prismaMock.emailDeliveryEvent.deleteMany).toHaveBeenCalledWith({
+      where: { proof: { provider: "resend_unmatched", createdAt: { lt: proofWhere.createdAt.lt } } },
+    });
+  });
+
+  it("revue adverse 16/12/2026 — un échec de la purge des fiches d'attente n'interrompt pas la purge", async () => {
+    prismaMock.emailDeliveryEvent.deleteMany.mockRejectedValue(new Error("base indisponible"));
+    const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.unmatchedResendHoldersDeleted).toEqual({ error: "Purge des événements Resend en attente échouée" });
+  });
 });

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { rankByRelevance } from "@/lib/search-ranking";
+import { createConcurrencyLimiter } from "@/lib/concurrency-limit";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 export interface SearchResult {
   id: string;
@@ -30,6 +32,13 @@ const CANDIDATES = 20;
 const EXACT = 3;
 /** Débuts de texte lus à part, par champ, triés sur ce champ (A271). */
 const PREFIX = 3;
+/**
+ * Requêtes simultanées d'une recherche (revue adverse du 16/12/2026) : le pool pg
+ * compte 5 connexions par instance (attente 5 s, `src/lib/prisma.ts`) ; une frappe
+ * n'en occupe jamais plus de 4. Limiteur propre à chaque requête HTTP : une requête
+ * SQL bloquée ne fige pas les recherches des autres utilisateurs de l'instance.
+ */
+const SEARCH_CONCURRENCY = 4;
 
 function currency(amount: number): string {
   return amount.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -53,8 +62,17 @@ function personName(t: { companyName: string | null; firstName: string | null; l
  * Les catégories à identifiant ajoutent une requête « début du texte » PAR CHAMP, triée sur ce
  * champ (auparavant une seule requête sur deux champs, triée sur le premier : 20 lots
  * « BAIL-12… » de baux « ABC » masquaient le bail BAIL-12). Le tout est classé par
- * `rankByRelevance` (exact, début, contient) puis tronqué. Parallélisme (A272) : toutes les requêtes partent ensemble
- * (`Promise.all`) ; chacune garde le filtre société et l'exclusion des supprimés.
+ * `rankByRelevance` (exact, début, contient) puis tronqué. Chaque requête garde le filtre
+ * société et l'exclusion des supprimés.
+ *
+ * Revue adverse du 16/12/2026 :
+ * - charge : les requêtes passent par un limiteur (`SEARCH_CONCURRENCY` = 4 à la fois par
+ *   recherche, au lieu de 31 d'un coup pour un pool de 5 connexions) ; les correspondances
+ *   exactes d'une même catégorie sont regroupées en une requête (bail : numéro OU lot ;
+ *   facture fournisseur : référence OU numéro) — 29 requêtes par frappe sans filtre de type ;
+ * - jokers : Prisma 7.6 traduit `equals` / `startsWith` / `contains` sans casse en ILIKE sans
+ *   échapper `%` et `_` (SQL relevé) ; la saisie est échappée (`escapeLikeWildcards`) pour
+ *   ces filtres, le classement en mémoire utilise la saisie brute.
  */
 export async function GET(req: NextRequest) {
   const context = await requireActiveSocietyRouteContext();
@@ -68,24 +86,26 @@ export async function GET(req: NextRequest) {
 
   const typeFilter = url.searchParams.get("type")?.trim() ?? "";
   const wants = (type: SearchResult["type"]) => !typeFilter || typeFilter === type;
-  const contains = { contains: q, mode: "insensitive" as const };
-  const startsWith = { startsWith: q, mode: "insensitive" as const };
-  const equals = { equals: q, mode: "insensitive" as const };
+  const db = createConcurrencyLimiter(SEARCH_CONCURRENCY);
+  const pattern = escapeLikeWildcards(q);
+  const contains = { contains: pattern, mode: "insensitive" as const };
+  const startsWith = { startsWith: pattern, mode: "insensitive" as const };
+  const equals = { equals: pattern, mode: "insensitive" as const };
   const searches: Array<Promise<SearchResult[]>> = [];
 
   // Immeubles
   if (wants("building")) searches.push((async () => {
     const select = { id: true, name: true, addressLine1: true, city: true } as const;
     const [exact, buildings] = await Promise.all([
-      prisma.building.findMany({ where: { societyId, name: equals }, take: EXACT, select }),
-      prisma.building.findMany({
+      db(() => prisma.building.findMany({ where: { societyId, name: equals }, take: EXACT, select })),
+      db(() => prisma.building.findMany({
         where: {
           societyId,
           OR: [{ name: contains }, { addressLine1: contains }, { city: contains }],
         },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     return rankByRelevance([exact, buildings], q, {
       limit: 3, fields: (b) => [b.name, b.addressLine1, b.city], label: (b) => b.name,
@@ -100,18 +120,18 @@ export async function GET(req: NextRequest) {
   if (wants("lot")) searches.push((async () => {
     const select = { id: true, number: true, buildingId: true, building: { select: { name: true } } } as const;
     const [exact, prefix, broad] = await Promise.all([
-      prisma.lot.findMany({ where: { building: { societyId }, number: equals }, take: EXACT, select }),
-      prisma.lot.findMany({
+      db(() => prisma.lot.findMany({ where: { building: { societyId }, number: equals }, take: EXACT, select })),
+      db(() => prisma.lot.findMany({
         where: { building: { societyId }, number: startsWith },
         orderBy: { number: "asc" },
         take: PREFIX,
         select,
-      }),
-      prisma.lot.findMany({
+      })),
+      db(() => prisma.lot.findMany({
         where: { building: { societyId }, OR: [{ number: contains }, { description: contains }] },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     return rankByRelevance([exact, prefix, broad], q, {
       limit: 3, fields: (l) => [l.number], label: (l) => l.number ?? l.id,
@@ -128,19 +148,19 @@ export async function GET(req: NextRequest) {
     const select = { id: true, entityType: true, companyName: true, firstName: true, lastName: true, email: true } as const;
     const base = { societyId, isActive: true, deletedAt: null } as const;
     const [exact, tenants] = await Promise.all([
-      prisma.tenant.findMany({
+      db(() => prisma.tenant.findMany({
         where: { ...base, OR: [{ lastName: equals }, { companyName: equals }, { email: equals }] },
         take: EXACT,
         select,
-      }),
-      prisma.tenant.findMany({
+      })),
+      db(() => prisma.tenant.findMany({
         where: {
           ...base,
           OR: [{ firstName: contains }, { lastName: contains }, { email: contains }, { companyName: contains }],
         },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     const title = (t: (typeof tenants)[number]) => t.entityType === "PERSONNE_MORALE"
       ? (t.companyName ?? t.id)
@@ -162,18 +182,18 @@ export async function GET(req: NextRequest) {
       tenant: { select: { firstName: true, lastName: true, companyName: true } },
     } as const;
     const [exact, prefix, broad] = await Promise.all([
-      prisma.invoice.findMany({
+      db(() => prisma.invoice.findMany({
         where: { societyId, tenant: { deletedAt: null }, invoiceNumber: equals },
         take: EXACT,
         select,
-      }),
-      prisma.invoice.findMany({
+      })),
+      db(() => prisma.invoice.findMany({
         where: { societyId, tenant: { deletedAt: null }, invoiceNumber: startsWith },
         orderBy: { invoiceNumber: "asc" },
         take: PREFIX,
         select,
-      }),
-      prisma.invoice.findMany({
+      })),
+      db(() => prisma.invoice.findMany({
         where: {
           societyId,
           tenant: { deletedAt: null },
@@ -186,7 +206,7 @@ export async function GET(req: NextRequest) {
         },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     return rankByRelevance([exact, prefix, broad], q, {
       limit: 3, fields: (inv) => [inv.invoiceNumber, personName(inv.tenant)], label: (inv) => inv.invoiceNumber ?? "",
@@ -209,22 +229,27 @@ export async function GET(req: NextRequest) {
     const base = { societyId, deletedAt: null, tenant: { deletedAt: null } } as const;
     // Une requête par champ et par mode : le numéro de bail exact n'est jamais
     // évincé par des lots dont le numéro commence par la recherche (contre-audit A271).
-    const [exactNumber, exactLot, prefixNumber, prefixLot, broad] = await Promise.all([
-      prisma.lease.findMany({ where: { ...base, leaseNumber: equals }, take: EXACT, select }),
-      prisma.lease.findMany({ where: { ...base, lot: { number: equals } }, take: EXACT, select }),
-      prisma.lease.findMany({
+    // Correspondances exactes (numéro de bail OU numéro de lot) en une requête : seules
+    // des égalités y répondent, `2 × EXACT` lignes suffisent.
+    const [exact, prefixNumber, prefixLot, broad] = await Promise.all([
+      db(() => prisma.lease.findMany({
+        where: { ...base, OR: [{ leaseNumber: equals }, { lot: { number: equals } }] },
+        take: 2 * EXACT,
+        select,
+      })),
+      db(() => prisma.lease.findMany({
         where: { ...base, leaseNumber: startsWith },
         orderBy: { leaseNumber: "asc" },
         take: PREFIX,
         select,
-      }),
-      prisma.lease.findMany({
+      })),
+      db(() => prisma.lease.findMany({
         where: { ...base, lot: { number: startsWith } },
         orderBy: { lot: { number: "asc" } },
         take: PREFIX,
         select,
-      }),
-      prisma.lease.findMany({
+      })),
+      db(() => prisma.lease.findMany({
         where: {
           ...base,
           OR: [
@@ -238,10 +263,10 @@ export async function GET(req: NextRequest) {
         },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     const title = (lease: (typeof broad)[number]) => lease.leaseNumber ?? `Bail ${lease.lot.number ?? lease.id}`;
-    return rankByRelevance([exactNumber, exactLot, prefixNumber, prefixLot, broad], q, {
+    return rankByRelevance([exact, prefixNumber, prefixLot, broad], q, {
       limit: 3,
       fields: (lease) => [lease.leaseNumber, lease.lot.number, personName(lease.tenant), lease.lot.building.name],
       label: title,
@@ -258,12 +283,12 @@ export async function GET(req: NextRequest) {
   if (wants("contact")) searches.push((async () => {
     const select = { id: true, name: true, email: true, company: true } as const;
     const [exact, contacts] = await Promise.all([
-      prisma.contact.findMany({ where: { societyId, OR: [{ name: equals }, { email: equals }] }, take: EXACT, select }),
-      prisma.contact.findMany({
+      db(() => prisma.contact.findMany({ where: { societyId, OR: [{ name: equals }, { email: equals }] }, take: EXACT, select })),
+      db(() => prisma.contact.findMany({
         where: { societyId, OR: [{ name: contains }, { email: contains }, { company: contains }] },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     return rankByRelevance([exact, contacts], q, {
       limit: 3, fields: (c) => [c.name, c.company, c.email], label: (c) => c.name,
@@ -278,14 +303,14 @@ export async function GET(req: NextRequest) {
   if (wants("document")) searches.push((async () => {
     const select = { id: true, fileName: true, category: true, description: true } as const;
     const [exact, prefix, broad] = await Promise.all([
-      prisma.document.findMany({ where: { societyId, deletedAt: null, fileName: equals }, take: EXACT, select }),
-      prisma.document.findMany({
+      db(() => prisma.document.findMany({ where: { societyId, deletedAt: null, fileName: equals }, take: EXACT, select })),
+      db(() => prisma.document.findMany({
         where: { societyId, deletedAt: null, fileName: startsWith },
         orderBy: { fileName: "asc" },
         take: PREFIX,
         select,
-      }),
-      prisma.document.findMany({
+      })),
+      db(() => prisma.document.findMany({
         where: {
           societyId,
           deletedAt: null,
@@ -293,7 +318,7 @@ export async function GET(req: NextRequest) {
         },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     return rankByRelevance([exact, prefix, broad], q, {
       limit: 3, fields: (doc) => [doc.fileName, doc.description, doc.category], label: (doc) => doc.fileName,
@@ -308,11 +333,11 @@ export async function GET(req: NextRequest) {
 
   // Comptes bancaires
   if (wants("bankAccount")) searches.push((async () => {
-    const bankAccounts = await prisma.bankAccount.findMany({
+    const bankAccounts = await db(() => prisma.bankAccount.findMany({
       where: { societyId, OR: [{ accountName: contains }, { bankName: contains }] },
       take: CANDIDATES,
       select: { id: true, accountName: true, bankName: true, currentBalance: true },
-    });
+    }));
     return rankByRelevance([bankAccounts], q, {
       limit: 3, fields: (a) => [a.accountName, a.bankName], label: (a) => a.accountName,
     }).map((account) => ({
@@ -327,7 +352,7 @@ export async function GET(req: NextRequest) {
 
   // Charges
   if (wants("charge")) searches.push((async () => {
-    const charges = await prisma.charge.findMany({
+    const charges = await db(() => prisma.charge.findMany({
       where: {
         societyId,
         OR: [
@@ -346,7 +371,7 @@ export async function GET(req: NextRequest) {
         building: { select: { name: true } },
         category: { select: { name: true } },
       },
-    });
+    }));
     return rankByRelevance([charges], q, {
       limit: 3,
       fields: (c) => [c.description, c.supplierName, c.category.name, c.building.name],
@@ -367,22 +392,25 @@ export async function GET(req: NextRequest) {
       id: true, reference: true, fileName: true, supplierName: true,
       invoiceNumber: true, amountTTC: true, status: true,
     } as const;
-    const [exactReference, exactNumber, prefixReference, prefixNumber, broad] = await Promise.all([
-      prisma.supplierInvoice.findMany({ where: { societyId, reference: equals }, take: EXACT, select }),
-      prisma.supplierInvoice.findMany({ where: { societyId, invoiceNumber: equals }, take: EXACT, select }),
-      prisma.supplierInvoice.findMany({
+    const [exact, prefixReference, prefixNumber, broad] = await Promise.all([
+      db(() => prisma.supplierInvoice.findMany({
+        where: { societyId, OR: [{ reference: equals }, { invoiceNumber: equals }] },
+        take: 2 * EXACT,
+        select,
+      })),
+      db(() => prisma.supplierInvoice.findMany({
         where: { societyId, reference: startsWith },
         orderBy: { reference: "asc" },
         take: PREFIX,
         select,
-      }),
-      prisma.supplierInvoice.findMany({
+      })),
+      db(() => prisma.supplierInvoice.findMany({
         where: { societyId, invoiceNumber: startsWith },
         orderBy: { invoiceNumber: "asc" },
         take: PREFIX,
         select,
-      }),
-      prisma.supplierInvoice.findMany({
+      })),
+      db(() => prisma.supplierInvoice.findMany({
         where: {
           societyId,
           OR: [
@@ -395,10 +423,10 @@ export async function GET(req: NextRequest) {
         },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     const title = (invoice: (typeof broad)[number]) => invoice.reference ?? invoice.invoiceNumber ?? invoice.fileName;
-    return rankByRelevance([exactReference, exactNumber, prefixReference, prefixNumber, broad], q, {
+    return rankByRelevance([exact, prefixReference, prefixNumber, broad], q, {
       limit: 3,
       fields: (invoice) => [invoice.reference, invoice.invoiceNumber, invoice.supplierName, invoice.fileName],
       label: title,
@@ -423,18 +451,18 @@ export async function GET(req: NextRequest) {
       tenant: { select: { firstName: true, lastName: true, companyName: true } },
     } as const;
     const [exact, prefix, broad] = await Promise.all([
-      prisma.ticket.findMany({
+      db(() => prisma.ticket.findMany({
         where: { societyId, tenant: { deletedAt: null }, ticketNumber: equals },
         take: EXACT,
         select,
-      }),
-      prisma.ticket.findMany({
+      })),
+      db(() => prisma.ticket.findMany({
         where: { societyId, tenant: { deletedAt: null }, ticketNumber: startsWith },
         orderBy: { ticketNumber: "asc" },
         take: PREFIX,
         select,
-      }),
-      prisma.ticket.findMany({
+      })),
+      db(() => prisma.ticket.findMany({
         where: {
           societyId,
           tenant: { deletedAt: null },
@@ -450,7 +478,7 @@ export async function GET(req: NextRequest) {
         },
         take: CANDIDATES,
         select,
-      }),
+      })),
     ]);
     return rankByRelevance([exact, prefix, broad], q, {
       limit: 3,
@@ -468,11 +496,11 @@ export async function GET(req: NextRequest) {
 
   // Planifications de rapports
   if (wants("reportSchedule")) searches.push((async () => {
-    const schedules = await prisma.reportSchedule.findMany({
+    const schedules = await db(() => prisma.reportSchedule.findMany({
       where: { societyId, name: contains },
       take: CANDIDATES,
       select: { id: true, name: true, frequency: true, isActive: true },
-    });
+    }));
     return rankByRelevance([schedules], q, {
       limit: 3, fields: (s) => [s.name], label: (s) => s.name,
     }).map((schedule) => ({
