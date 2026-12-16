@@ -45,6 +45,31 @@ beforeEach(() => {
   mockCreateEmailDeliveryProof.mockResolvedValue({ id: "proof-1" });
 });
 
+// ── Société et adresses de démonstration (audit A264) ─────────
+
+describe("sendMail — démonstration", () => {
+  it("n'envoie rien vers une adresse de démonstration", async () => {
+    const result = await sendMail("demo-locataire@mygestia.example", "Appel de loyer", "<p>x</p>");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/démonstration/);
+    expect(mockEmailsSend).not.toHaveBeenCalled();
+  });
+
+  it("n'envoie rien depuis la société de démonstration, même vers une vraie adresse, et ne crée aucune preuve", async () => {
+    const { prismaMock } = await import("@/test/mocks/prisma");
+    prismaMock.society.findFirst.mockResolvedValueOnce({ id: "demo-soc" } as never);
+    const result = await sendMail("vrai@locataire.fr", "Appel de loyer", "<p>x</p>", undefined, undefined, undefined, {
+      societyId: "demo-soc",
+    } as never);
+    expect(result.success).toBe(false);
+    expect(mockEmailsSend).not.toHaveBeenCalled();
+    expect(mockCreateEmailDeliveryProof).not.toHaveBeenCalled();
+    expect(prismaMock.society.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "demo-soc", isDemo: true } })
+    );
+  });
+});
+
 // ── sendMail ───────────────────────────────────────────────────
 
 describe("sendMail", () => {

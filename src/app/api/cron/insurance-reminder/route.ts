@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { sendInsuranceReminderEmail, sendInsuranceExpiryEmail, sendInsuranceExpiryMissingEmail } from "@/lib/email";
@@ -27,6 +28,7 @@ export async function GET(req: NextRequest) {
     // --- Cas 1 : assurance manquante (comportement existant) ---
     const tenantsMissing = await prisma.tenant.findMany({
       where: {
+        society: NOT_DEMO_SOCIETY,
         isActive: true,
         insuranceUploadedAt: null,
         portalAccess: { isActive: true, invitedAt: { lt: thirtyDaysAgo } },
@@ -73,6 +75,7 @@ export async function GET(req: NextRequest) {
     // --- Cas 2 : assurance expirante ou expirée ---
     const tenantsExpiring = await prisma.tenant.findMany({
       where: {
+        society: NOT_DEMO_SOCIETY,
         isActive: true,
         insuranceUploadedAt: { not: null },
         insuranceExpiresAt: { not: null, lte: sixtyDaysFromNow },
@@ -130,6 +133,7 @@ export async function GET(req: NextRequest) {
     // zéro au dépôt et à la saisie de l'échéance par le gestionnaire).
     const tenantsWithoutExpiry = await prisma.tenant.findMany({
       where: {
+        society: NOT_DEMO_SOCIETY,
         isActive: true,
         insuranceUploadedAt: { not: null },
         insuranceExpiresAt: null,

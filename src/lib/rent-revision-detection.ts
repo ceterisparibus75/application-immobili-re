@@ -223,7 +223,7 @@ export async function detectPendingRevisions(options: { now?: Date } = {}): Prom
     let cursor: string | undefined;
     for (;;) {
       const leases = ((await prisma.lease.findMany({
-        where: { status: "EN_COURS", deletedAt: null, indexType: { not: null } },
+        where: { status: "EN_COURS", deletedAt: null, indexType: { not: null }, society: { isDemo: false } },
         select: {
           ...revisionLeaseSelect,
           tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },

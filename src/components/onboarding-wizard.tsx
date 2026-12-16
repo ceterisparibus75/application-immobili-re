@@ -209,29 +209,44 @@ export function OnboardingWizard() {
   }, [router, activeSocietyId, steps.length]);
 
   const [demoLoading, setDemoLoading] = useState(false);
+  /**
+   * « Explorer une démo » (A264, A265) : la route ouvre la société de
+   * démonstration dédiée (créée au besoin) et la sélectionne. La société réelle
+   * n'est pas touchée : son guide est seulement mis en pause pour la session.
+   * Seuls les statuts « creee » et « existante » valent succès ; toute autre
+   * réponse est un échec affiché comme tel.
+   */
   const loadDemoData = useCallback(async () => {
     setDemoLoading(true);
     try {
       const res = await fetch("/api/onboarding/demo", { method: "POST" });
-      // Réponse JSON de la route : { data: { message? } } ou { error }.
       const body = (await res.json().catch(() => null)) as
-        | { error?: string; data?: { message?: string } }
+        | { error?: string; data?: { status?: string; message?: string } }
         | null;
-      if (!res.ok) {
-        toast.error(body?.error ?? "Le chargement des données de démonstration a échoué. Réessayez dans un instant.");
+      const status = body?.data?.status;
+      if (!res.ok || (status !== "creee" && status !== "existante")) {
+        toast.error(body?.error ?? "La démonstration n'a pas pu être ouverte. Réessayez dans un instant.");
         return;
       }
-      toast.success(body?.data?.message ?? "Données de démonstration chargées.");
-      dismiss();
+      toast.success(
+        body?.data?.message ??
+          (status === "creee" ? "Société de démonstration créée." : "Votre société de démonstration est déjà prête.")
+      );
+      if (activeSocietyId) {
+        sessionStorage.setItem(pausedKey(activeSocietyId), "true");
+        notifyOnboardingVisibilityChange();
+      }
       router.push("/dashboard");
       router.refresh();
     } catch {
-      toast.error("Le chargement des données de démonstration a échoué. Vérifiez votre connexion.");
+      toast.error("La démonstration n'a pas pu être ouverte. Vérifiez votre connexion.");
     } finally {
       setDemoLoading(false);
     }
-  }, [dismiss, router]);
+  }, [activeSocietyId, router]);
 
+  // Pas de guide dans la société de démonstration : elle est déjà remplie.
+  if (activeSociety?.isDemo) return null;
   if (!visible) return null;
 
   const step = steps[currentStep] ?? steps[0];
@@ -308,7 +323,7 @@ export function OnboardingWizard() {
                   <Sparkles className="mb-3 h-5 w-5 text-primary" />
                   <p className="text-sm font-medium text-foreground">Explorer une démo</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Chargez un mini-portefeuille avec bail, facture et banque.
+                    Ouvrez une société de démonstration séparée (bail, facture, banque) : la vôtre reste intacte.
                   </p>
                 </button>
                 <button
@@ -356,7 +371,7 @@ export function OnboardingWizard() {
               {isFirst && (
                 <Button variant="outline" size="sm" onClick={loadDemoData} disabled={demoLoading} className="gap-1.5 text-xs">
                   <Sparkles className="h-3.5 w-3.5" />
-                  Charger les données démo
+                  Ouvrir la société de démo
                 </Button>
               )}
               {isFirst && (

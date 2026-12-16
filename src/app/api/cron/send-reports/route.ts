@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateConsolidatedReport, computeNextRunAt, computeReportYear, getReportLabel, getFrequencyLabel } from "@/lib/reports/consolidated";
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
       where: {
         isActive: true,
         nextRunAt: { lte: now },
+        society: NOT_DEMO_SOCIETY,
       },
       include: {
         society: { select: { name: true } },

@@ -33,10 +33,13 @@ export default function DemarragePage() {
 
       <HelpSection id="donnees-demo" title="Explorer avec des données de démonstration">
         <p>
-          Dans les étapes de démarrage, <strong>Explorer une démo</strong> (ou <strong>Charger les données démo</strong>) crée, dans une société encore vide, un immeuble de démonstration avec deux lots, une locataire, un bail d'habitation de 6 ans <strong>sans TVA</strong> (loyer 850 € hors charges, dépôt d'un mois), l'appel de loyer du mois réglé (850 €, calculé comme une vraie facture), sa quittance, un compte bancaire et le virement rapproché avec cet appel.
+          Dans les étapes de démarrage, <strong>Explorer une démo</strong> (ou <strong>Ouvrir la société de démo</strong>) ouvre une <strong>société de démonstration séparée</strong>, « Démo — votre nom » : votre société réelle n'est pas touchée. Elle contient un immeuble avec deux lots, une locataire, un bail d'habitation de 6 ans <strong>sans TVA</strong> (loyer 850 € hors charges, dépôt d'un mois), l'appel de loyer du mois réglé (850 €, calculé comme une vraie facture), sa quittance, un compte bancaire et le virement rapproché avec cet appel. L'application bascule sur cette société ; le sélecteur de société permet de revenir à la vôtre à tout moment.
         </p>
         <p>
-          Tout est créé en une seule fois : si la création est interrompue, rien n'est enregistré et vous pouvez relancer le chargement. Si la société contient déjà un immeuble, aucune donnée de démonstration n'est ajoutée.
+          Une seule société de démonstration par utilisateur : si elle existe déjà, le bouton vous y ramène. Elle ne compte pas dans le nombre de sociétés de votre offre, ne demande aucun abonnement et accepte jusqu'à 10 lots. Aucun courriel n'en part, aucune tâche automatique ne s'y exécute (appels de loyer, relances, rapports, banque) et elle n'entre pas dans vos chiffres consolidés. On ne peut pas y inviter d'autres utilisateurs.
+        </p>
+        <p>
+          Tout est créé en une seule fois : si la création est interrompue, rien n'est enregistré et vous pouvez relancer. Un bandeau « Société de démonstration » reste affiché dans cette société ; son bouton <strong>Supprimer la démo</strong>, après confirmation, efface la société de démonstration et tout ce que vous y avez ajouté, puis vous ramène sur votre société.
         </p>
       </HelpSection>
 

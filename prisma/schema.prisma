@@ -602,6 +602,11 @@ model Society {
 
   // Configuration
   isActive Boolean @default(true)
+  // Société de démonstration (17/12/2026, audit A264) : créée par « Explorer
+  // une démo », une par utilisateur (index unique partiel sur ownerId, script
+  // scripts/20261217_societe_demo.sql). Hors quota, sans abonnement, exclue
+  // des tâches planifiées à effet réel, des courriels et des statistiques.
+  isDemo   Boolean @default(false)
 
   // Expéditeur email personnalisé (Resend Domains)
   // Permet à chaque société d'envoyer depuis sa propre adresse (ex.

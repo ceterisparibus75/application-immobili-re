@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encryption";
@@ -42,6 +43,7 @@ export async function GET(request: Request) {
     where: {
       powensAccountId: { not: null },
       isActive: true,
+      society: NOT_DEMO_SOCIETY,
     },
     select: {
       id: true,
@@ -202,6 +204,7 @@ export async function GET(request: Request) {
     where: {
       qontoAccountId: { not: null },
       isActive: true,
+      society: NOT_DEMO_SOCIETY,
     },
     select: {
       id: true,

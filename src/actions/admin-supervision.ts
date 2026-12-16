@@ -62,9 +62,10 @@ async function buildAdminSupervision() {
     prisma.user.count({ where: { lastLoginAt: { gte: last7Days } } }),
     prisma.user.count({ where: { failedLoginAttempts: { gt: 0 } } }),
     prisma.user.count({ where: { lockedUntil: { gt: now } } }),
-    prisma.society.count(),
-    prisma.society.count({ where: { isActive: true } }),
-    prisma.society.count({ where: { createdAt: { gte: last30Days } } }),
+    // Sociétés de démonstration hors statistiques (A264).
+    prisma.society.count({ where: { isDemo: false } }),
+    prisma.society.count({ where: { isActive: true, isDemo: false } }),
+    prisma.society.count({ where: { createdAt: { gte: last30Days }, isDemo: false } }),
     prisma.userSociety.count(),
     prisma.subscription.findMany({
       orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
@@ -145,6 +146,7 @@ async function buildAdminSupervision() {
       },
     }),
     prisma.society.findMany({
+      where: { isDemo: false },
       orderBy: { userSocieties: { _count: "desc" } },
       take: 8,
       select: {

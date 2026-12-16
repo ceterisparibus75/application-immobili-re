@@ -1,5 +1,6 @@
 "use server";
 
+import { isDemoSociety } from "@/lib/demo-society";
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -237,6 +238,9 @@ export async function getSubscription(
   }
 }
 
+const DEMO_SUBSCRIPTION_REFUSED =
+  "La société de démonstration ne se souscrit pas : choisissez votre société réelle pour gérer l'abonnement.";
+
 // ─── Creer une session de checkout ─────────────────────────────────────────
 
 export async function createCheckout(
@@ -250,6 +254,9 @@ export async function createCheckout(
 
     if (await isSocietyBillingExempt(societyId)) {
       return { success: false, error: "Cette société fait partie du groupe mandataire et n'est pas soumise à la facturation du site." };
+    }
+    if (await isDemoSociety(societyId)) {
+      return { success: false, error: DEMO_SUBSCRIPTION_REFUSED };
     }
 
     const priceId = PRICE_IDS[planId]?.[billingPeriod];
@@ -309,6 +316,9 @@ export async function changeSubscriptionPlan(
 
     if (await isSocietyBillingExempt(societyId)) {
       return { success: false, error: "Cette société fait partie du groupe mandataire et n'est pas soumise à la facturation du site." };
+    }
+    if (await isDemoSociety(societyId)) {
+      return { success: false, error: DEMO_SUBSCRIPTION_REFUSED };
     }
 
     const priceId = PRICE_IDS[planId]?.[billingPeriod];

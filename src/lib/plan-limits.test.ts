@@ -782,3 +782,42 @@ describe("checkSubscriptionActive — essai expiré couvert par le groupe (A87)"
     expect(prismaMock.subscription.update).toHaveBeenCalled();
   });
 });
+
+// ─── Société de démonstration (audit A264, 17/12/2026) ──────────────────────
+
+describe("société de démonstration", () => {
+  function markDemo(isDemo: boolean) {
+    prismaMock.society.findFirst.mockImplementation((async (args: { where?: { isDemo?: boolean } }) =>
+      isDemo && args?.where?.isDemo === true ? { id: SOCIETY_ID } : null) as never);
+  }
+
+  it("abonnement : active sans abonnement ni essai (statut DEMO)", async () => {
+    markDemo(true);
+    prismaMock.subscription.findUnique.mockResolvedValue(null);
+    expect(await checkSubscriptionActive(SOCIETY_ID)).toEqual({ active: true, status: "DEMO" });
+  });
+
+  it("lots : plafond propre de 10 lots, hors offre", async () => {
+    markDemo(true);
+    prismaMock.lot.count.mockResolvedValue(10 as never);
+    const quota = await getLotQuota(SOCIETY_ID);
+    expect(quota).toMatchObject({ limited: true, maxLots: 10, planName: "Démonstration", remaining: 0 });
+    expect((await checkLotLimit(SOCIETY_ID)).allowed).toBe(false);
+  });
+
+  it("utilisateurs : aucune invitation dans la société de démonstration", async () => {
+    markDemo(true);
+    const result = await checkUserLimit(SOCIETY_ID);
+    expect(result.allowed).toBe(false);
+    expect(result.message).toMatch(/démonstration/);
+  });
+
+  it("quota de sociétés : la société de démonstration n'est pas comptée", async () => {
+    markDemo(false);
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+    await checkSocietyLimit(USER_ID);
+    expect(prismaMock.userSociety.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: USER_ID, society: { isDemo: false } } })
+    );
+  });
+});

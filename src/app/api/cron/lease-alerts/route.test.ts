@@ -63,7 +63,7 @@ describe("GET /api/cron/lease-alerts", () => {
     await GET(authorized());
     expect(prismaMock.lease.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { deletedAt: null, exitDate: null, status: { not: "RESILIE" } },
+        where: { deletedAt: null, exitDate: null, status: { not: "RESILIE" }, society: { isDemo: false } },
       })
     );
   });

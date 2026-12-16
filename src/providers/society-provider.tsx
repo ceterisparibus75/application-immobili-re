@@ -23,6 +23,8 @@ interface Society {
   logoUrl: string | null;
   role: string;
   ownerId?: string | null;
+  /** Société de démonstration (A264) : bandeau et suppression dédiés. */
+  isDemo?: boolean;
 }
 
 interface SocietyContextType {

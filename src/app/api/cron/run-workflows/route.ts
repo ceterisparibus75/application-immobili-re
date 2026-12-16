@@ -1,3 +1,4 @@
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { matchesSchedule } from "@/lib/workflow-schedule";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
   try {
     // Récupérer tous les workflows actifs de type "schedule"
     const workflows = await prisma.workflow.findMany({
-      where: { isActive: true, trigger: { path: ["type"], equals: "schedule" } },
+      where: { isActive: true, trigger: { path: ["type"], equals: "schedule" }, society: NOT_DEMO_SOCIETY },
     });
 
     const scheduled = workflows.filter((wf) => {
