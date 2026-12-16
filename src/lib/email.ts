@@ -8,6 +8,7 @@ import { createEmailDeliveryProof } from "@/lib/email-delivery-proof";
 import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
+import { INSURANCE_EXPIRY_MISSING_MESSAGE } from "@/lib/tenant-insurance";
 
 function getResend() { return new Resend(env.RESEND_API_KEY ?? ""); }
 const _rawName = env.NEXT_PUBLIC_APP_NAME ?? "MyGestia";
@@ -983,6 +984,30 @@ export async function sendInsuranceReminderEmail(params: InsuranceReminderEmailP
     params.to,
     `Rappel — Attestation d'assurance requise`,
     baseTemplate("Attestation d'assurance requise", content, { societyName: params.societyName }),
+    undefined,
+    undefined,
+    params.bcc
+  );
+}
+
+/**
+ * Attestation déposée sans date d'échéance (17/12/2026) : invitation à la redéposer
+ * avec sa date. Même texte que le portail (`INSURANCE_EXPIRY_MISSING_MESSAGE`).
+ */
+export async function sendInsuranceExpiryMissingEmail(params: InsuranceReminderEmailParams): Promise<EmailResult> {
+  const content = `
+    ${heading("Date d'échéance de votre attestation d'assurance")}
+    ${para(`Bonjour <strong>${esc(params.tenantName)}</strong>,`)}
+    ${para("Nous avons bien reçu votre attestation d'assurance, mais sa date d'échéance n'est pas connue.")}
+    ${para(esc(INSURANCE_EXPIRY_MISSING_MESSAGE))}
+    ${ctaButton("Déposer mon attestation", `${params.portalUrl}/portal/assurance`)}
+    ${signature(params.societyName)}
+  `;
+
+  return sendMail(
+    params.to,
+    `Rappel — Date d'échéance de votre attestation d'assurance`,
+    baseTemplate("Date d'échéance de votre attestation d'assurance", content, { societyName: params.societyName }),
     undefined,
     undefined,
     params.bcc
