@@ -295,6 +295,11 @@ export type PowensTransactionsResult = {
    * troncature (A245).
    */
   truncated: boolean;
+  /**
+   * Décalage où reprendre la même fenêtre au passage suivant quand la liste est
+   * tronquée (A284) : position qui suit la dernière page lue. `null` si complète.
+   */
+  nextOffset: number | null;
 };
 
 /**
@@ -306,22 +311,29 @@ export type PowensTransactionsResult = {
  *
  * Audit Codex du 16/12/2026 (A245) : plus de coupure silencieuse à 20 000
  * mouvements. Si le plafond de sécurité est atteint, `truncated` est vrai.
+ *
+ * A284 : `startOffset` reprend une fenêtre déjà lue en partie ; au plafond,
+ * `nextOffset` indique où reprendre. Chaque passage progresse donc d'au plus
+ * `maxPages` pages au lieu de relire indéfiniment les mêmes.
  */
 export async function getPowensTransactions(
   userId: number,
   accountId: number,
   userToken: string,
   dateFrom?: string,
-  maxPages: number = POWENS_TRANSACTIONS_MAX_PAGES
+  maxPages: number = POWENS_TRANSACTIONS_MAX_PAGES,
+  startOffset: number = 0
 ): Promise<PowensTransactionsResult> {
   const PAGE_SIZE = POWENS_TRANSACTIONS_PAGE_SIZE;
   const all: PowensTransaction[] = [];
   const seenIds = new Set<number>();
+  const firstOffset = Math.max(0, Math.floor(startOffset));
 
   for (let page = 0; page < maxPages; page++) {
+    const offset = firstOffset + page * PAGE_SIZE;
     const params = new URLSearchParams({
       limit: String(PAGE_SIZE),
-      offset: String(page * PAGE_SIZE),
+      offset: String(offset),
     });
     if (dateFrom) params.set("min_date", dateFrom);
 
@@ -347,10 +359,11 @@ export async function getPowensTransactions(
       if (tx.deleted) continue;
       all.push(tx);
     }
-    if (batch.length < PAGE_SIZE) return { transactions: all, truncated: false };
+    if (batch.length < PAGE_SIZE) return { transactions: all, truncated: false, nextOffset: null };
     // Page pleine sans aucun mouvement nouveau : pagination défaillante.
-    if (fresh === 0) return { transactions: all, truncated: true };
+    if (fresh === 0) return { transactions: all, truncated: true, nextOffset: offset + PAGE_SIZE };
   }
 
-  return { transactions: all, truncated: true };
+  // Plafond atteint (A284) : l'appelant reprend la même fenêtre à ce décalage.
+  return { transactions: all, truncated: true, nextOffset: firstOffset + maxPages * PAGE_SIZE };
 }
