@@ -89,6 +89,9 @@ export async function GET(req: NextRequest) {
     for (const schedule of dueSchedules) {
       // 1. A362 : réserver l'échéance AVANT tout envoi (mise à jour conditionnelle sur
       // la valeur lue) : un passage concurrent qui a lu la même échéance n'obtient rien.
+      // Clé de période calculée sur l'échéance LUE, avant la réservation : une reprise de
+      // la même échéance (réservation levée) retrouve la même clé, même un autre mois.
+      const periodKey = reportSchedulePeriodKey(schedule.frequency, schedule.nextRunAt);
       const claimUntil = new Date(now.getTime() + SCHEDULE_CLAIM_MS);
       const claim = await prisma.reportSchedule.updateMany({
         where: { id: schedule.id, isActive: true, nextRunAt: schedule.nextRunAt },
@@ -106,10 +109,9 @@ export async function GET(req: NextRequest) {
           .catch((releaseError) => reportError("cron/send-reports.release-failed", releaseError, context));
 
       try {
-        // 2. Suivi par destinataire et période (clé stable) : les preuves d'envoi de la
-        // période. Un destinataire déjà servi — ou dont l'envoi est incertain (preuve
+        // 2. Suivi par destinataire et période (clé stable, échéance lue) : les preuves
+        // d'envoi de la période. Un destinataire déjà servi — ou dont l'envoi est incertain (preuve
         // « en cours d'envoi » restée sans réponse) — n'est jamais relancé.
-        const periodKey = reportSchedulePeriodKey(schedule.frequency, now);
         const entityId = `${schedule.id}:${periodKey}`;
         const proofs = await prisma.emailDeliveryProof.findMany({
           where: { entityType: REPORT_SCHEDULE_PROOF_ENTITY, entityId, provider: "resend" },
@@ -135,14 +137,7 @@ export async function GET(req: NextRequest) {
           }
           delivered++;
           emailsAlreadySent++;
-          if (statuses.every((status) => status === "SENDING")) uncertain.push(recipient);
-        }
-        if (uncertain.length > 0) {
-          reportError(
-            "cron/send-reports.uncertain-delivery",
-            new Error("Envoi d'un rapport programmé sans confirmation de la messagerie : non renvoyé, à vérifier"),
-            { ...context, periodKey, recipients: uncertain }
-          );
+          if (statuses.every((status) => status === "SENDING")) uncertain.push(key);
         }
 
         if (pending.length > 0) {
@@ -159,6 +154,7 @@ export async function GET(req: NextRequest) {
           const frequencyLabel = getFrequencyLabel(schedule.frequency);
 
           for (const recipient of pending) {
+            const normalized = recipient.trim().toLowerCase();
             const outcome = await deliverEmail(
               "cron/send-reports.send-failed",
               () =>
@@ -171,16 +167,31 @@ export async function GET(req: NextRequest) {
                   societyName: schedule.society.name,
                   attachment: { filename: result.filename, content: result.buffer },
                   proofContext: { societyId: schedule.societyId, entityType: REPORT_SCHEDULE_PROOF_ENTITY, entityId },
+                  // Clé stable : une reprise du même envoi n'est pas réexpédiée par Resend (24 h).
+                  idempotencyKey: `report:${schedule.id}:${periodKey}:${normalized}`,
                 }),
               { ...context, recipient }
             );
             if (outcome.ok) {
               delivered++;
               emailsSent++;
+            } else if (outcome.uncertain) {
+              // Réponse perdue : compté comme remis (décision du 16/12/2026), jamais renvoyé.
+              delivered++;
+              emailsAlreadySent++;
+              uncertain.push(normalized);
             } else {
               emailsFailed++;
             }
           }
+        }
+
+        if (uncertain.length > 0) {
+          reportError(
+            "cron/send-reports.uncertain-delivery",
+            new Error("Envoi d'un rapport programmé sans confirmation de la messagerie : non renvoyé, à vérifier"),
+            { ...context, periodKey, recipients: uncertain }
+          );
         }
 
         // 6. A70 (17/12/2026) : la planification n'avance que si au moins un destinataire a

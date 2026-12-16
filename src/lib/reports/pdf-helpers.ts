@@ -85,7 +85,9 @@ export function drawTableRow(
     const color = options?.cellColors?.[i] ?? BLACK;
     const font = (options?.boldCols?.includes(i) && options?.bold) ? options.bold : reg;
     const maxW = widths[i] - 6;
-    let text = String(c).slice(0, 40);
+    // Plafond large : la largeur de colonne décide de la troncature (avant : 40 caractères,
+    // qui coupaient « — lot » et « (2) » d'un libellé pourtant à la bonne largeur, A359).
+    let text = String(c).slice(0, 120);
     // Truncate text to fit within column width
     while (text.length > 1 && font.widthOfTextAtSize(text, FONT_TABLE) > maxW) {
       text = text.slice(0, -1);

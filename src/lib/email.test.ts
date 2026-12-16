@@ -241,6 +241,46 @@ describe("sendMail", () => {
   });
 });
 
+describe("sendConsolidatedReportEmail — clé d'idempotence stable (A362)", () => {
+  const params = {
+    to: "a@test.fr",
+    scheduleName: "Suivi",
+    frequencyLabel: "Mensuel",
+    reportLabels: ["Suivi mensuel"],
+    societyName: "SCI",
+    attachment: { filename: "r.pdf", content: Buffer.from("pdf") },
+    proofContext: { societyId: "soc-1", entityType: "REPORT_SCHEDULE", entityId: "s1:M:2026-04" },
+    idempotencyKey: "report:s1:M:2026-04:a@test.fr",
+  };
+
+  it("envoie avec la clé fournie, pas la clé par preuve", async () => {
+    await sendConsolidatedReportEmail(params);
+    expect(mockEmailsSend).toHaveBeenCalledWith(expect.anything(), { idempotencyKey: "report:s1:M:2026-04:a@test.fr" });
+  });
+
+  it("réponse perdue (aucun code HTTP) : preuve laissée en cours d'envoi, résultat incertain", async () => {
+    mockEmailsSend.mockResolvedValueOnce({ data: null, error: { name: "application_error", statusCode: null, message: "Unable to fetch data" } });
+    const result = await sendConsolidatedReportEmail(params);
+    expect(result).toMatchObject({ success: false, uncertain: true, proofId: "proof-1" });
+    expect(mockMarkFailed).not.toHaveBeenCalled();
+  });
+
+  it("refus explicite (code HTTP) : preuve en échec, résultat certain", async () => {
+    mockEmailsSend.mockResolvedValueOnce({ data: null, error: { name: "validation_error", statusCode: 422, message: "Adresse invalide" } });
+    const result = await sendConsolidatedReportEmail(params);
+    expect(result.success).toBe(false);
+    expect(result).not.toHaveProperty("uncertain");
+    expect(mockMarkFailed).toHaveBeenCalledWith("proof-1", "Adresse invalide");
+  });
+
+  it("sans clé stable, une réponse perdue reste un échec (autres envois inchangés)", async () => {
+    mockEmailsSend.mockResolvedValueOnce({ data: null, error: { name: "application_error", statusCode: null, message: "Unable to fetch data" } });
+    const result = await sendConsolidatedReportEmail({ ...params, idempotencyKey: undefined });
+    expect(result).not.toHaveProperty("uncertain");
+    expect(mockMarkFailed).toHaveBeenCalled();
+  });
+});
+
 // ── sendReminderEmail ──────────────────────────────────────────
 
 describe("sendReminderEmail", () => {

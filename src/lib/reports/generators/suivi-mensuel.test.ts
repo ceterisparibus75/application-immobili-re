@@ -4,7 +4,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 const pdfCtx = vi.hoisted(() => ({
   save: vi.fn().mockResolvedValue(Buffer.from("pdf-buffer")),
   np: vi.fn(() => ({ id: "page-landscape-1" })),
-  reg: {},
+  reg: { widthOfTextAtSize: (text: string, size: number) => text.length * size * 0.5 },
   bold: {},
   serifBold: {},
 }));

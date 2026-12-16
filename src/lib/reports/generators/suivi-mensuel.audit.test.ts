@@ -100,7 +100,7 @@ async function run(invoices: Inv[], payments: Pay[]) {
     .map((cells) => ({ label: cells[0], months: cells.slice(1, 13), fact: cells[13], enc: cells[14], solde: cells[15] }));
   const totalCells = totals.mock.calls.map((c) => c[3]).filter((cells) => cells.length === 16).at(-1);
   const total = totalCells ? { fact: totalCells[13], enc: totalCells[14], solde: totalCells[15] } : null;
-  const detailHeaders = headers.mock.calls.filter((c) => c[3][0] === "Locataire — Lot").length;
+  const detailHeaders = headers.mock.calls.filter((c) => c[3][0] === "Locataire — Lot · mois €").length;
   const notes = subTexts.mock.calls.map((c) => c[3]);
   const textCalls = texts.mock.calls.map(([text, options]) => ({ text: String(text), y: options?.y ?? 0 }));
   return { pages, summary, detail, total, detailHeaders, notes, textCalls };
@@ -153,7 +153,7 @@ describe("suivi mensuel — audit A356 à A361", () => {
     const facture = r.summary.find((cells) => cells[0] === "Facturé net des avoirs")!;
     expect(eur(facture[2])).toContain("800,00");
     expect(facture[3]).toBe("-");
-    expect(eur(r.detail[0].months[1])).toContain("800,00");
+    expect(r.detail[0].months[1]).toBe("800");
   });
 
   it("A357 : un avoir de 300 € est déduit ; un mois négatif reste affiché", async () => {
@@ -169,7 +169,7 @@ describe("suivi mensuel — audit A356 à A361", () => {
     expect(eur(facture[3])).toContain("1 000,00");
     expect(eur(facture[4])).toContain("-300,00");
     expect(eur(facture[13])).toContain("700,00");
-    expect(eur(r.detail[0].months[3])).toContain("-300,00");
+    expect(r.detail[0].months[3]).toBe("-300");
   });
 
   it("A358 : le passage en irrécouvrable conserve facturé et encaissé, la perte est indiquée", async () => {
@@ -203,6 +203,41 @@ describe("suivi mensuel — audit A356 à A361", () => {
     // La ligne TOTAL est dessinée au-dessus de la marge basse aussi.
     const totalText = r.textCalls.filter((t) => t.text === "TOTAL");
     expect(totalText.every((t) => t.y >= 40)).toBe(true);
+  });
+
+  it("relecture : deux SCI au nom long sur le lot 101 — seul le nom est tronqué, lot et (2) restent", async () => {
+    const long = "Société Civile Immobilière des Grands Boulevards Parisiens et Associés";
+    const a = invoice("x", 101, 1000, { tenantId: "t1", tenant: { companyName: long } as never });
+    const b = invoice("x", 101, 900, { tenantId: "t2", tenant: { companyName: long } as never });
+    const r = await run([a, b], []);
+    expect(r.detail).toHaveLength(2);
+    expect(r.detail[0].label.endsWith("— 101")).toBe(true);
+    expect(r.detail[1].label.endsWith("— 101 (2)")).toBe(true);
+    expect(r.detail[0].label).toContain("…");
+    // Le texte réellement dessiné garde le suffixe (pas de coupure par la largeur ni à 40 caractères).
+    const drawn = r.textCalls.map((t) => t.text).filter((t) => t.startsWith("Société Civile"));
+    expect(drawn).toEqual([r.detail[0].label, r.detail[1].label]);
+    // Ordre stable : t1 (facture 1) avant t2.
+    expect(eur(r.detail[0].fact)).toContain("1 000,00");
+  });
+
+  it("relecture : montants mensuels du détail lisibles (euros arrondis, sans symbole)", async () => {
+    const big = invoice("Gros", 1, 123456.78);
+    const r = await run([big], []);
+    expect(r.detail[0].months[2]).toBe("123 457");
+    const drawn = r.textCalls.map((t) => t.text);
+    expect(drawn).toContain("123 457");
+  });
+
+  it("relecture : mention des pertes complète, sur plusieurs lignes", async () => {
+    const lost = Array.from({ length: 8 }, (_, i) =>
+      invoice(`Locataire au nom assez long numéro ${i}`, 200 + i, 1000, { status: "IRRECOUVRABLE" }));
+    const r = await run(lost, []);
+    const lines = r.notes.filter((n) => !n.startsWith("Dont créances"));
+    expect(lines.length).toBeGreaterThan(1);
+    const joined = lines.join(" ");
+    for (let i = 0; i < 8; i++) expect(joined).toContain(`numéro ${i} — ${200 + i}`);
+    expect(joined).not.toContain("…");
   });
 
   it("A360 : un encaissement de l'exercice sur un appel antérieur a sa ligne ; lignes = total", async () => {
