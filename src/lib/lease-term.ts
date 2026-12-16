@@ -11,8 +11,8 @@
  * - meublé (art. 25-7) : reconduit pour un an ;
  * - colocation, sous-location : selon la case « Logement meublé » du bail
  *   (`lease-furnished.ts`, décision du 16/12/2026) — meublé 1 an, vide 3 ou
- *   6 ans ; non renseignée → 1 an, période la plus courte (échéance et alertes
- *   de congé au plus tôt), avec un avertissement ;
+ *   6 ans ; non renseignée → règle antérieure (durée du bail, au moins un an),
+ *   avertissement « terme à vérifier » sur la fiche et dans l'alerte ;
  * - bail professionnel (art. 57 A loi n° 86-1290) : reconduit pour sa durée ;
  * - bail commercial (art. L145-9 C. com.) : tacite prolongation pour une durée
  *   indéterminée (congé six mois à l'avance, pour le dernier jour d'un
@@ -37,7 +37,6 @@
 
 import { addMonthsClamped } from "@/lib/date-months";
 import { unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
-import { IS_FURNISHED_MISSING_WARNING, leaseAsksFurnished } from "@/lib/lease-furnished";
 import { isScheduledExit } from "@/lib/lease-exit-date";
 
 export type LeaseTermRegime =
@@ -79,9 +78,16 @@ export type LeaseTermStatus = {
 
 type RenewalRule = (durationMonths: number, naturalPersonLessor: boolean, isFurnished: boolean | null) => number;
 
-/** Colocation / sous-location : meublé 1 an, vide 3 ou 6 ans, inconnu 1 an (période la plus courte). */
-const furnishedOrUnfurnished: RenewalRule = (_d, natural, furnished) =>
-  furnished === false ? unfurnishedLeaseTermMonths(natural) : 12;
+/**
+ * Colocation / sous-location : meublé 1 an, vide 3 ou 6 ans ; inconnu → règle
+ * antérieure au 16/12/2026 (durée du bail, au moins un an), sans reconduction
+ * forcée à un an — décision du 16/12/2026 « ancienne règle + avertissement ».
+ */
+const furnishedOrUnfurnished: RenewalRule = (d, natural, furnished) => {
+  if (furnished === true) return 12;
+  if (furnished === false) return unfurnishedLeaseTermMonths(natural);
+  return Math.max(12, d);
+};
 
 const RENEWAL_MONTHS_BY_TYPE: Record<string, RenewalRule> = {
   // Habitation vide (art. 10) : 3 ou 6 ans selon le bailleur, quelle que soit la durée initiale.
@@ -102,7 +108,7 @@ const RENEWAL_MONTHS_BY_TYPE: Record<string, RenewalRule> = {
  * vide 3 ans (bailleur personne physique ou défini à l'article 13) ou 6 ans
  * (bailleur personne morale), quelle que soit la durée initiale ; meublé 1 an ;
  * colocation et sous-location selon `isFurnished` (meublé 1 an, vide comme
- * ci-dessus, inconnu 1 an : période la plus courte) ;
+ * ci-dessus, inconnu : durée du bail, au moins un an — règle antérieure) ;
  * null si le type de bail n'est pas reconduit tacitement (étudiant, mobilité…).
  * Fonction unique, partagée par le terme du bail et par le gel DPE (date du
  * contrat en cours, `dpeFreezeStartDate`, `rent-revision-proposal.ts`) —
@@ -182,9 +188,7 @@ function computeTermStatus(lease: LeaseTermInput, now: Date): Omit<LeaseTermStat
       shortLabel: "Reconduit tacitement",
       detail: `Terme initial du ${fmt(endDate)} dépassé sans congé : bail reconduit tacitement pour ${years}${
         renewals > 1 ? ` (${renewals} reconductions)` : ""
-      }, jusqu'au ${fmt(termEnd)}.${
-        leaseAsksFurnished(lease.leaseType) && lease.isFurnished === null ? ` ${IS_FURNISHED_MISSING_WARNING}` : ""
-      }`,
+      }, jusqu'au ${fmt(termEnd)}.`,
     };
   }
 

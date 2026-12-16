@@ -38,7 +38,7 @@ export type LeaseLegalInput = {
   /**
    * Colocation, sous-location : case « Logement meublé » du bail
    * (`Lease.isFurnished`, décision du 16/12/2026). true = meublé, false = vide,
-   * null / absent = inconnu (règle prudente antérieure + avertissement).
+   * null / absent = inconnu (règle antérieure + avertissement, décision du 16/12/2026).
    */
   isFurnished?: boolean | null;
 };
@@ -215,7 +215,7 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     } else if (duration < 36) {
       warnings.push("Colocation vide : la durée minimale est de 3 ans (art. 10) ; un an suffit seulement si le logement est meublé.");
     }
-    warnings.push(`Colocation : ${IS_FURNISHED_MISSING_WARNING}`);
+    warnings.push(`Colocation : ${IS_FURNISHED_MISSING_WARNING} (case « ${IS_FURNISHED_LABEL} » du bail).`);
   } else if (type === "SOUS_LOCATION") {
     // Sous-location : la case suit la même répartition, en avertissement seulement — le
     // contrat de sous-location dépend aussi du bail principal, que l'application ignore.
@@ -230,7 +230,7 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
         );
       }
     } else {
-      warnings.push(`Sous-location : ${IS_FURNISHED_MISSING_WARNING}`);
+      warnings.push(`Sous-location : ${IS_FURNISHED_MISSING_WARNING} (case « ${IS_FURNISHED_LABEL} » du bail).`);
     }
   }
 
