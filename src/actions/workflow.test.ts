@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@/lib/workflow-steps", () => ({
+vi.mock("@/lib/workflow-steps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workflow-steps")>()),
   executeWorkflowSteps: vi.fn().mockResolvedValue([]),
 }));
 
@@ -306,5 +307,40 @@ describe("A150 — exécution manuelle : jamais de faux succès", () => {
     expect(prismaMock.workflowRun.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) })
     );
+  });
+});
+
+describe("A303 — exécution manuelle d'une automatisation conditionnelle", () => {
+  it("A303 — condition non remplie : aucune action, résultat explicite au lieu d'un succès", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.workflow.findFirst.mockResolvedValue(makeWorkflow({ steps: [
+      { id: "c", type: "condition", config: { field: "amount", operator: "gt", value: 900 } },
+      { id: "n", type: "send_notification", config: {} },
+    ] }) as never);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: RUN_ID } as never);
+    prismaMock.workflowRun.update.mockResolvedValue({} as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+    vi.mocked(executeWorkflowSteps).mockResolvedValueOnce([
+      { stepId: "c", status: "success", output: "Condition fausse", conditionMet: false },
+      { stepId: "n", status: "skipped", output: "Condition précédente non satisfaite" },
+    ]);
+
+    const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
+
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({ runId: RUN_ID, actionsPerformed: false });
+    expect(result.data?.message).toMatch(/condition.*non remplie.*aucune action/i);
+  });
+
+  it("A303 — action réellement effectuée : succès avec actions", async () => {
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    prismaMock.workflow.findFirst.mockResolvedValue(makeWorkflow({ steps: [{ id: "n", type: "send_notification", config: {} }] }) as never);
+    prismaMock.workflowRun.create.mockResolvedValue({ id: RUN_ID } as never);
+    prismaMock.workflowRun.update.mockResolvedValue({} as never);
+    prismaMock.workflow.update.mockResolvedValue({} as never);
+    vi.mocked(executeWorkflowSteps).mockResolvedValueOnce([{ stepId: "n", status: "success", output: "1 notification(s) créée(s)" }]);
+
+    const result = await runWorkflow(SOCIETY_ID, WORKFLOW_ID);
+    expect(result.data).toMatchObject({ actionsPerformed: true });
   });
 });

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { executeWorkflowSteps } from "@/lib/workflow-steps";
+import type { Prisma } from "@/generated/prisma/client";
+import { executeWorkflowSteps, WorkflowInterruption } from "@/lib/workflow-steps";
 import {
   newWorkflowRunProgress,
   workflowRunOutcome,
@@ -9,7 +10,7 @@ import {
   type WorkflowStep,
 } from "@/lib/workflow-run-progress";
 
-export { executeWorkflowSteps } from "@/lib/workflow-steps";
+export { executeWorkflowSteps, WorkflowInterruption } from "@/lib/workflow-steps";
 export type { ExecuteWorkflowStepsOptions } from "@/lib/workflow-steps";
 export type { StepResult, WorkflowContext, WorkflowStep } from "@/lib/workflow-run-progress";
 
@@ -27,35 +28,72 @@ export function reservedRunData(workflowId: string, progress: WorkflowRunProgres
   };
 }
 
-/** Écrit la progression tant que l'exécution est encore RUNNING (sinon P2025 : elle a été reprise ou clôturée). */
-export async function writeWorkflowRunProgress(runId: string, progress: WorkflowRunProgress): Promise<void> {
-  await prisma.workflowRun.update({
-    where: { id: runId, status: "RUNNING" },
-    data: { stepResults: progress as never },
-  });
+/** Client Prisma ou transaction (écritures conditionnelles d'une exécution). */
+type RunDb = Pick<Prisma.TransactionClient, "workflowRun">;
+
+/**
+ * Bail perdu (revue de A290) : l'exécution a été reprise par un autre passage (startedAt
+ * changé) ou clôturée. L'exécution d'origine s'arrête sans aucun effet supplémentaire.
+ */
+export class WorkflowLeaseLostError extends WorkflowInterruption {
+  constructor(runId: string) {
+    super(`Exécution ${runId} reprise par un autre passage : arrêtée sans effet`);
+    this.name = "WorkflowLeaseLostError";
+  }
+}
+
+function isRecordNotFound(error: unknown): boolean {
+  return !!error && typeof error === "object" && "code" in error && error.code === "P2025";
+}
+
+/**
+ * Écrit la progression tant que l'exécution est RUNNING ET que le bail (startedAt) est
+ * celui de l'appelant ; sinon WorkflowLeaseLostError, aucune écriture.
+ */
+export async function writeWorkflowRunProgress(
+  runId: string,
+  lease: Date,
+  progress: WorkflowRunProgress,
+  db: RunDb = prisma
+): Promise<void> {
+  try {
+    await db.workflowRun.update({
+      where: { id: runId, status: "RUNNING", startedAt: lease },
+      data: { stepResults: progress as never },
+    });
+  } catch (error) {
+    if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
+    throw error;
+  }
 }
 
 /**
  * Clôture une exécution (COMPLETED ou FAILED) puis met à jour les compteurs du workflow.
- * Écriture conditionnelle sur le statut RUNNING : une exécution déjà clôturée n'est pas
- * réécrite et les compteurs ne sont jamais incrémentés deux fois.
+ * Écriture conditionnelle sur le statut RUNNING et le bail : une exécution reprise ou déjà
+ * clôturée n'est pas réécrite et les compteurs ne sont jamais incrémentés deux fois.
  */
 export async function finalizeWorkflowRun(
   runId: string,
   workflowId: string,
   progress: WorkflowRunProgress,
+  lease: Date,
   now: Date = new Date()
 ): Promise<{ status: "COMPLETED" | "FAILED"; error?: string; results: StepResult[] }> {
   const outcome = workflowRunOutcome(progress.results);
-  await prisma.workflowRun.update({
-    where: { id: runId, status: "RUNNING" },
-    data: {
-      status: outcome.status,
-      completedAt: now,
-      stepResults: progress as never,
-      ...(outcome.error ? { error: outcome.error } : {}),
-    },
-  });
+  try {
+    await prisma.workflowRun.update({
+      where: { id: runId, status: "RUNNING", startedAt: lease },
+      data: {
+        status: outcome.status,
+        completedAt: now,
+        stepResults: progress as never,
+        ...(outcome.error ? { error: outcome.error } : {}),
+      },
+    });
+  } catch (error) {
+    if (isRecordNotFound(error)) throw new WorkflowLeaseLostError(runId);
+    throw error;
+  }
   await prisma.workflow.update({
     where: { id: workflowId },
     data: { lastRunAt: now, runCount: { increment: 1 } },
@@ -65,19 +103,27 @@ export async function finalizeWorkflowRun(
 
 /**
  * Exécute une exécution déjà réservée (WorkflowRun RUNNING créé avec `reservedRunData`) :
- * progression écrite avant et après chaque étape, puis clôture. Une panne d'écriture
- * remonte en exception et laisse l'exécution RUNNING : la tâche run-workflows la reprend
- * après WORKFLOW_RUN_STALE_MS (src/lib/workflow-run-recovery.ts).
+ * progression écrite avant et après chaque étape, chaque destinataire d'une diffusion
+ * enregistré dans la même transaction que sa notification (A302), puis clôture. `lease` =
+ * startedAt posé par la réservation ou par la prise de main de la reprise : toute écriture
+ * l'exige. Une panne d'écriture remonte (WorkflowInterruption) et laisse l'exécution
+ * RUNNING : la tâche run-workflows la reprend après WORKFLOW_RUN_STALE_MS
+ * (src/lib/workflow-run-recovery.ts).
  */
 export async function runReservedWorkflow(
-  run: { id: string; workflowId: string },
+  run: { id: string; workflowId: string; lease: Date },
   progress: WorkflowRunProgress
 ): Promise<{ status: "COMPLETED" | "FAILED"; error?: string; results: StepResult[] }> {
   const results = await executeWorkflowSteps(progress.plan, progress.context, {
     previous: progress.results,
-    onProgress: (current) => writeWorkflowRunProgress(run.id, { ...progress, results: current }),
+    onProgress: (current) => writeWorkflowRunProgress(run.id, run.lease, { ...progress, results: current }),
+    onDelivery: (current, effect) =>
+      prisma.$transaction(async (tx) => {
+        await effect(tx);
+        await writeWorkflowRunProgress(run.id, run.lease, { ...progress, results: current }, tx);
+      }),
   });
-  return finalizeWorkflowRun(run.id, run.workflowId, { ...progress, results });
+  return finalizeWorkflowRun(run.id, run.workflowId, { ...progress, results }, run.lease);
 }
 
 // ─── Déclenchement par événement ─────────────────────────────────────────────
@@ -148,7 +194,7 @@ export async function triggerEventWorkflows(
       }
       result.started++;
       try {
-        await runReservedWorkflow({ id: run.id, workflowId: wf.id }, progress);
+        await runReservedWorkflow({ id: run.id, workflowId: wf.id, lease: new Date(progress.firstStartedAt) }, progress);
       } catch (error) {
         // Exécution réservée : une panne laisse la réservation RUNNING, reprise par run-workflows.
         console.error("[workflow event]", wf.id, error);

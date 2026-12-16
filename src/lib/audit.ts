@@ -15,12 +15,14 @@ interface AuditLogParams {
  * Entités techniques écrites dans le journal d'audit comme registre interne
  * (revue adverse du 16/12/2026) : curseur de reprise de la facturation
  * électronique (`SYNC_CURSOR_ENTITY`, `einvoicing-sync.ts`) et instantané du
- * résumé quotidien (`DIGEST_SNAPSHOT_ENTITY`, `digest-indexation-snapshot.ts`).
+ * résumé quotidien (`DIGEST_SNAPSHOT_ENTITY`, `digest-indexation-snapshot.ts`),
+ * traitement de l'événement interne « facture passée en retard »
+ * (`INVOICE_OVERDUE_HANDLED_ENTITY`, `invoice-overdue-events.ts`, A291).
  * Jamais montrées à la société (liste, filtres, recherche, export CSV) ; la
  * purge d'un an les supprime comme le reste. Valeurs recopiées ici (pas
  * d'import, pour éviter un cycle) — égalité vérifiée par `audit.test.ts`.
  */
-export const TECHNICAL_AUDIT_ENTITIES = ["EInvoicingSyncCursor", "DailyDigest"] as const;
+export const TECHNICAL_AUDIT_ENTITIES = ["EInvoicingSyncCursor", "DailyDigest", "InvoiceOverdueEventHandled"] as const;
 
 /** Condition à ajouter au `where` de toute lecture du journal destinée à la société. */
 const HIDE_TECHNICAL_ENTITIES = { entity: { notIn: [...TECHNICAL_AUDIT_ENTITIES] } };

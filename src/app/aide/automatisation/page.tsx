@@ -33,10 +33,13 @@ export default function AutomatisationPage() {
         </InfoBox>
         <p className="font-semibold text-foreground mt-4 mb-2">Exécution interrompue</p>
         <p>
-          Chaque action est enregistrée avant et après son exécution. Si une exécution reste &laquo;&nbsp;En cours&nbsp;&raquo; plus de 15 minutes (coupure, incident technique), elle est reprise automatiquement : seules les actions non terminées sont exécutées, jamais celles déjà réalisées. Si l&apos;issue d&apos;une action est inconnue (un email a pu partir sans que son envoi soit enregistré), elle n&apos;est <strong>jamais renvoyée</strong> : l&apos;exécution passe &laquo;&nbsp;À vérifier&nbsp;&raquo; avec le nom de l&apos;action concernée et les actions suivantes ne sont pas exécutées. Contrôlez alors à la main (boîte d&apos;envoi, destinataire, outil appelé) avant de relancer.
+          Chaque action est enregistrée avant et après son exécution. Si une exécution reste &laquo;&nbsp;En cours&nbsp;&raquo; plus de 15 minutes (coupure, incident technique), elle est reprise automatiquement : seules les actions non terminées sont exécutées, jamais celles déjà réalisées. Si l&apos;issue d&apos;une action est inconnue (un email a pu partir sans que son envoi soit enregistré), elle n&apos;est <strong>jamais renvoyée</strong> : l&apos;exécution passe &laquo;&nbsp;À vérifier&nbsp;&raquo; avec le nom de l&apos;action concernée et les actions suivantes ne sont pas exécutées. Contrôlez alors à la main (boîte d&apos;envoi, destinataire, outil appelé) avant de relancer. Une notification envoyée à plusieurs membres est suivie destinataire par destinataire : après une interruption, seuls les membres qui ne l&apos;ont pas encore reçue la reçoivent.
         </p>
         <p className="mt-2">
-          Une facture passée en retard déclenche ses automatisations une seule fois, même si la tâche de relance est interrompue : le passage en retard est enregistré dans le journal d&apos;audit avec le changement de statut, et le déclenchement est retenté au passage suivant tant qu&apos;il n&apos;a pas abouti, sans doublon.
+          Une exécution manuelle ne fournit ni montant ni priorité : si le workflow commence par une condition sur ces données, elle n&apos;est pas remplie et le message &laquo;&nbsp;Condition non remplie : aucune action effectuée&nbsp;&raquo; s&apos;affiche au lieu de &laquo;&nbsp;Workflow exécuté&nbsp;&raquo;.
+        </p>
+        <p className="mt-2">
+          Une facture passée en retard déclenche ses automatisations une seule fois, même si la tâche de relance est interrompue : le passage en retard est enregistré dans le journal d&apos;audit avec le changement de statut, et le déclenchement est retenté au passage suivant de la tâche de relance, c&apos;est-à-dire le lundi suivant (elle passe une fois par semaine), tant qu&apos;il n&apos;a pas abouti, sans doublon.
         </p>
       </HelpSection>
 

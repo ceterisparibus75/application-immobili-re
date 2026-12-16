@@ -87,10 +87,21 @@ export async function GET(req: NextRequest) {
         data: { status: "EN_RETARD" },
       });
       if (rows.length > 0) {
-        await tx.auditLog.createMany({ data: invoiceOverdueTransitionLogs(rows) });
+        // Aucune transition pour la société de démonstration (aucune automatisation n'y part).
+        const demoSocieties = await tx.society.findMany({
+          where: { id: { in: [...new Set(rows.map((row) => row.societyId))] }, isDemo: true },
+          select: { id: true },
+        });
+        const demoIds = new Set(demoSocieties.map((society) => society.id));
+        const tracked = rows.filter((row) => !demoIds.has(row.societyId));
+        if (tracked.length > 0) {
+          await tx.auditLog.createMany({ data: invoiceOverdueTransitionLogs(tracked) });
+        }
       }
       return rows;
-    });
+    // Délai porté à 60 s (attente de connexion 10 s) : le délai par défaut (5 s) ne suffit
+    // pas quand des centaines de factures passent en retard le même lundi.
+    }, { timeout: 60_000, maxWait: 10_000 });
 
     // Webhook invoice.overdue (API publique) : une fois par passage réel au statut
     // EN_RETARD (seules les lignes modifiées sont rendues), société par société ;
@@ -141,14 +152,23 @@ export async function GET(req: NextRequest) {
     const pendingOverdueEvents = await loadPendingInvoiceOverdueEvents(overdueInvoices);
 
     for (const invoice of overdueInvoices) {
-      if (!invoice.lease) continue;
-      // Règle unique des impayés (src/lib/invoice-unpaid.ts) : une facture déjà couverte par
-      // ses paiements et ses avoirs émis (avoir non lettré, par ex.) n'est jamais relancée.
-      const remaining = invoiceOutstanding(invoice, { basis: "locataire" });
-      if (remaining <= UNPAID_EPSILON) continue;
-
       const societyId = invoice.societyId;
       const transitionIds = pendingOverdueEvents.get(invoice.id);
+      // Règle unique des impayés (src/lib/invoice-unpaid.ts) : une facture déjà couverte par
+      // ses paiements et ses avoirs émis (avoir non lettré, par ex.) n'est jamais relancée.
+      const remaining = invoice.lease ? invoiceOutstanding(invoice, { basis: "locataire" }) : 0;
+      if (!invoice.lease || remaining <= UNPAID_EPSILON) {
+        // Facture sans bail ou déjà couverte : la transition est close « sans objet » dès ce
+        // passage, au lieu d'être relue chaque semaine et déclenchée des mois plus tard.
+        if (transitionIds?.length) {
+          try {
+            await markInvoiceOverdueEventsHandled(invoice, transitionIds, "sans-objet");
+          } catch (error) {
+            reportError("cron/invoice-reminder.overdue-event-log", error, { societyId, invoiceId: invoice.id });
+          }
+        }
+        continue;
+      }
       if (transitionIds?.length) {
         // Clé = transition la plus récente : chaque workflow réserve event-<clé>-<workflow>,
         // un rejeu ne relance jamais une exécution déjà réservée.
@@ -160,7 +180,7 @@ export async function GET(req: NextRequest) {
           overdueEventsFailed++;
           reportError(
             "cron/invoice-reminder.overdue-event",
-            new Error("Automatisations « facture en retard » non déclenchées : nouvel essai au prochain passage"),
+            new Error("Automatisations « facture en retard » non déclenchées : nouvel essai au prochain passage de la tâche (lundi suivant)"),
             { societyId, invoiceId: invoice.id }
           );
         } else {

@@ -35,13 +35,14 @@ beforeEach(() => {
     for (const row of data) auditRows.push({ ...row, id: "audit-" + ++auditSeq, createdAt: new Date() } as AuditRow);
     return { count: data.length };
   }) as never);
-  prismaMock.auditLog.findMany.mockImplementation((async ({ where }: { where: { societyId?: string; entity?: string; entityId?: { in: string[] } } }) =>
+  prismaMock.auditLog.findMany.mockImplementation((async ({ where }: { where: { societyId?: string; entity?: string | { in: string[] }; entityId?: { in: string[] } } }) =>
     auditRows.filter((row) =>
       (!where.societyId || row.societyId === where.societyId) &&
-      (!where.entity || row.entity === where.entity) &&
+      (!where.entity || (typeof where.entity === "string" ? row.entity === where.entity : where.entity.in.includes(row.entity))) &&
       (!where.entityId || where.entityId.in.includes(row.entityId))
     )) as never);
   vi.mocked(triggerEventWorkflows).mockResolvedValue({ ok: true, matched: 0, started: 0, alreadyStarted: 0, failed: 0 } as never);
+  prismaMock.society.findMany.mockResolvedValue([] as never);
 });
 
 type AuditRow = { id: string; societyId: string; entity: string; entityId: string; details: Record<string, unknown>; createdAt: Date };
@@ -475,5 +476,69 @@ describe("A291 — l'événement interne « facture passée en retard » survit 
     expect(triggerEventWorkflows).toHaveBeenCalledTimes(2);
     expect(await pass("2026-05-04T08:00:00.000Z")).toBe(200);
     expect(triggerEventWorkflows).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Revue de A291 — transaction, journal technique, transitions sans objet", () => {
+  const pass = async (iso: string) => {
+    vi.setSystemTime(new Date(iso));
+    const response = await GET(new Request("http://localhost/api/cron/invoice-reminder", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+    return response.status;
+  };
+  const row = (over: Record<string, unknown>) => ({
+    id: "inv-1", societyId: "soc-1", tenantId: "ten-1", status: "EN_RETARD",
+    dueDate: new Date("2026-04-10T00:00:00.000Z"), totalTTC: 900, totalHT: 900, payments: [], creditNotes: [],
+    lease: { id: "lease-1", societyId: "soc-1" }, tenant: { id: "ten-1", email: "tenant@test.com" }, ...over,
+  });
+  beforeEach(() => {
+    prismaMock.reminderScenario.findFirst.mockResolvedValue(null);
+  });
+
+  it("A291 — la transaction du passage en retard a un délai adapté au volume (60 s, attente 10 s)", async () => {
+    await pass("2026-04-20T08:00:00.000Z");
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 60_000, maxWait: 10_000 });
+  });
+
+  it("A291 — le traitement est écrit sous une entité technique masquée du journal des sociétés", async () => {
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValueOnce([{ id: "inv-1", societyId: "soc-1" }] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([row({})] as never);
+    await pass("2026-04-20T08:00:00.000Z");
+    const handled = auditRows.filter((r) => r.details.etape === "traitement");
+    expect(handled).toHaveLength(1);
+    expect(handled[0].entity).toBe("InvoiceOverdueEventHandled");
+    const { TECHNICAL_AUDIT_ENTITIES } = await import("@/lib/audit");
+    expect(TECHNICAL_AUDIT_ENTITIES).toContain("InvoiceOverdueEventHandled");
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([] as never);
+    await pass("2026-04-27T08:00:00.000Z");
+    expect(triggerEventWorkflows).toHaveBeenCalledTimes(1);
+  });
+
+  it("A291 — facture sans bail ou déjà couverte : transition marquée « sans objet » au premier passage, jamais déclenchée plus tard", async () => {
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValueOnce([
+      { id: "inv-sans-bail", societyId: "soc-1" }, { id: "inv-couverte", societyId: "soc-1" },
+    ] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      row({ id: "inv-sans-bail", lease: null }),
+      row({ id: "inv-couverte", payments: [{ amount: 900 }] }),
+    ] as never);
+    await pass("2026-04-20T08:00:00.000Z");
+    const handled = auditRows.filter((r) => r.details.etape === "traitement");
+    expect(handled.map((r) => [r.entityId, r.details.sansObjet])).toEqual([["inv-sans-bail", true], ["inv-couverte", true]]);
+    expect(triggerEventWorkflows).not.toHaveBeenCalled();
+
+    // Des mois plus tard, la facture couverte redevient due : l'ancienne transition ne déclenche rien.
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([row({ id: "inv-couverte" })] as never);
+    await pass("2026-09-07T08:00:00.000Z");
+    expect(triggerEventWorkflows).not.toHaveBeenCalled();
+  });
+
+  it("A291 — société de démonstration : aucune transition écrite", async () => {
+    prismaMock.invoice.updateManyAndReturn.mockResolvedValueOnce([
+      { id: "inv-demo", societyId: "soc-demo" }, { id: "inv-reel", societyId: "soc-1" },
+    ] as never);
+    prismaMock.society.findMany.mockResolvedValue([{ id: "soc-demo" }] as never);
+    await pass("2026-04-20T08:00:00.000Z");
+    expect(auditRows.map((r) => r.entityId)).toEqual(["inv-reel"]);
   });
 });

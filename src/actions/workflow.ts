@@ -13,7 +13,7 @@ import {
   type UpdateWorkflowInput,
 } from "@/validations/workflow";
 import { reservedRunData, runReservedWorkflow } from "@/lib/workflow-engine";
-import { newWorkflowRunProgress, type WorkflowStep } from "@/lib/workflow-run-progress";
+import { newWorkflowRunProgress, workflowRunPerformedActions, type WorkflowStep } from "@/lib/workflow-run-progress";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -144,7 +144,7 @@ export async function toggleWorkflow(
 export async function runWorkflow(
   societyId: string,
   workflowId: string
-): Promise<ActionResult<{ runId: string }>> {
+): Promise<ActionResult<{ runId: string; actionsPerformed: boolean; message: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
@@ -159,7 +159,7 @@ export async function runWorkflow(
     const progress = newWorkflowRunProgress({ societyId, triggeredBy: context.userId }, steps, new Date());
     const run = await prisma.workflowRun.create({ data: reservedRunData(workflowId, progress) });
 
-    const outcome = await runReservedWorkflow({ id: run.id, workflowId }, progress);
+    const outcome = await runReservedWorkflow({ id: run.id, workflowId, lease: new Date(progress.firstStartedAt) }, progress);
     const hasFailed = outcome.status === "FAILED";
 
     await createAuditLog({
@@ -174,7 +174,20 @@ export async function runWorkflow(
     if (hasFailed) {
       return { success: false, error: outcome.error || "Échec du workflow" };
     }
-    return { success: true, data: { runId: run.id } };
+    // A303 : une exécution sans erreur n'est un succès « avec actions » que si une action a
+    // réellement eu lieu (une exécution manuelle n'a ni montant ni priorité : une condition
+    // sur ces données est fausse et les actions suivantes sont ignorées).
+    const actionsPerformed = workflowRunPerformedActions(progress.plan, outcome.results);
+    return {
+      success: true,
+      data: {
+        runId: run.id,
+        actionsPerformed,
+        message: actionsPerformed
+          ? "Workflow exécuté"
+          : "Condition non remplie : aucune action effectuée. Une exécution manuelle ne fournit ni montant ni priorité.",
+      },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

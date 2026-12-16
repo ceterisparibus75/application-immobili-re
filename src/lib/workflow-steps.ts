@@ -2,14 +2,39 @@ import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/email";
 import { assertUserMemberOfSociety } from "@/lib/society-ownership";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import type { Prisma } from "@/generated/prisma/client";
 import {
+  DELIVERY_STEP_TYPES,
+  REPLAYABLE_STEP_TYPES,
+  stepLabel,
   stopReasonFrom,
+  TO_VERIFY_PREFIX,
+  uniqueStepIds,
   type StepResult,
   type WorkflowContext,
   type WorkflowStep,
 } from "@/lib/workflow-run-progress";
 
 type StepConfig = Record<string, unknown>;
+
+/** Client utilisable pour l'effet d'une livraison (transaction ou client global). */
+export type DeliveryDb = Pick<Prisma.TransactionClient, "notification">;
+
+/**
+ * Interruption d'une exécution (A290, A302) : écriture de progression impossible, bail
+ * de reprise perdu, ou livraison d'une diffusion non enregistrée. Elle n'est jamais
+ * transformée en échec d'étape : elle remonte et laisse l'exécution RUNNING, reprise
+ * plus tard sans rien rejouer de ce qui est enregistré.
+ */
+export class WorkflowInterruption extends Error {
+  constructor(message: string, readonly cause?: unknown) {
+    super(message);
+    this.name = "WorkflowInterruption";
+  }
+}
+
+/** Livraison à un destinataire d'une diffusion : effet + clé « étape + destinataire » enregistrés ensemble. */
+type DeliverFn = (recipient: string, effect: (db: DeliveryDb) => Promise<unknown>) => Promise<void>;
 
 // ─── Résolution de templates simples ─────────────────────────────────────────
 
@@ -26,7 +51,9 @@ function resolveTemplate(template: string, ctx: WorkflowContext): string {
 
 async function handleSendNotification(
   config: StepConfig,
-  ctx: WorkflowContext
+  ctx: WorkflowContext,
+  delivered: ReadonlySet<string>,
+  deliver: DeliverFn
 ): Promise<{ output: string }> {
   const title = resolveTemplate(String(config.title ?? "Notification workflow"), ctx);
   const message = resolveTemplate(String(config.message ?? ""), ctx);
@@ -51,8 +78,12 @@ async function handleSendNotification(
     ? [{ userId: targetUserId }]
     : memberships;
 
+  // A302 : chaque destinataire est livré avec sa clé « étape + destinataire » ; un
+  // destinataire déjà servi lors d'un passage précédent n'est jamais resservi.
+  let created = 0;
   for (const m of targets) {
-    await prisma.notification.create({
+    if (delivered.has(m.userId)) continue;
+    await deliver(m.userId, (db) => db.notification.create({
       data: {
         societyId: ctx.societyId,
         userId: m.userId,
@@ -61,9 +92,13 @@ async function handleSendNotification(
         message: message.slice(0, 1000),
         link: config.link ? resolveTemplate(String(config.link), ctx) : null,
       },
-    });
+    }));
+    created++;
   }
-
+  const already = targets.length - created;
+  if (already > 0) {
+    return { output: `${created} notification(s) créée(s), ${already} déjà remise(s) lors d’un passage précédent` };
+  }
   return { output: `${targets.length} notification(s) créée(s)` };
 }
 
@@ -129,23 +164,54 @@ export type ExecuteWorkflowStepsOptions = {
   previous?: StepResult[];
   /**
    * Écriture de la progression (A290). Appelée AVANT chaque étape (résultat `running`) puis
-   * après. Si elle échoue, l'exécution s'arrête aussitôt et l'erreur remonte : avant l'étape,
-   * aucun effet n'a eu lieu ; après, l'étape reste `running` en base et la reprise la
-   * marquera « à vérifier » au lieu de la rejouer.
+   * après. Si elle échoue, l'exécution s'arrête aussitôt (WorkflowInterruption) : avant
+   * l'étape, aucun effet n'a eu lieu ; après, l'étape reste `running` en base et la reprise
+   * la marquera « à vérifier » au lieu de la rejouer.
    */
   onProgress?: (results: StepResult[]) => Promise<void>;
+  /**
+   * Livraison d'une diffusion (A302) : l'effet (notification) et la progression qui porte
+   * la clé du destinataire sont écrits dans UNE transaction. Sans cette option, l'effet est
+   * écrit directement (exécution sans suivi).
+   */
+  onDelivery?: (results: StepResult[], effect: (db: DeliveryDb) => Promise<unknown>) => Promise<void>;
 };
 
+function interruption(error: unknown, message: string): WorkflowInterruption {
+  return error instanceof WorkflowInterruption ? error : new WorkflowInterruption(message, error);
+}
+
 export async function executeWorkflowSteps(
-  steps: WorkflowStep[],
+  rawSteps: WorkflowStep[],
   ctx: WorkflowContext,
   options: ExecuteWorkflowStepsOptions = {}
 ): Promise<StepResult[]> {
-  // Une étape « running » héritée n'est jamais reprise ici : la reprise la tranche avant
-  // (rejouée si elle est sans effet externe, sinon « à vérifier »).
-  const results: StepResult[] = (options.previous ?? []).filter((r) => r.status !== "running");
+  // Identifiants en double d'un workflow ancien : rendus uniques, de façon stable.
+  const steps = uniqueStepIds(rawSteps);
+  const stepType = new Map(steps.map((step) => [step.id, step.type]));
+  const results: StepResult[] = [];
+  // Étape commencée lors d'un passage précédent, issue non enregistrée.
+  const interrupted = new Map<string, StepResult>();
+  for (const previous of options.previous ?? []) {
+    if (previous.status !== "running") {
+      results.push(previous);
+      continue;
+    }
+    const type = stepType.get(previous.stepId) ?? "";
+    if (DELIVERY_STEP_TYPES.has(type) || REPLAYABLE_STEP_TYPES.has(type)) {
+      // Diffusion : reprise des seuls destinataires non servis. Condition : réévaluée.
+      interrupted.set(previous.stepId, previous);
+    } else {
+      // Effet externe incertain (courriel, webhook) : jamais rejoué.
+      results.push({
+        ...previous,
+        status: "uncertain",
+        error: previous.error ?? `${TO_VERIFY_PREFIX} : l’action « ${stepLabel(type)} » a commencé sans que son résultat soit enregistré ; elle n’est pas rejouée.`,
+      });
+    }
+  }
   const done = new Set(results.map((r) => r.stepId));
-  const onProgress = options.onProgress;
+  const { onProgress, onDelivery } = options;
 
   if (!steps.length) return [{ stepId: "workflow", status: "failed", error: "Aucune étape configurée" }];
   let stopReason = stopReasonFrom(results);
@@ -156,11 +222,37 @@ export async function executeWorkflowSteps(
       continue;
     }
     const start = Date.now();
+    const resumed = interrupted.get(step.id);
+    const deliveries: Record<string, "done"> = { ...(resumed?.deliveries ?? {}) };
+    const running = (): StepResult => ({
+      stepId: step.id,
+      status: "running",
+      startedAt: resumed?.startedAt ?? new Date(start).toISOString(),
+      ...(Object.keys(deliveries).length ? { deliveries: { ...deliveries } } : {}),
+    });
     if (onProgress) {
-      results.push({ stepId: step.id, status: "running", startedAt: new Date(start).toISOString() });
-      await onProgress(results.slice());
-      results.pop();
+      try {
+        await onProgress([...results, running()]);
+      } catch (error) {
+        throw interruption(error, "Progression non enregistrée avant l’étape : exécution interrompue");
+      }
     }
+    const deliver: DeliverFn = async (recipient, effect) => {
+      if (!onDelivery) {
+        await effect(prisma);
+        deliveries[recipient] = "done";
+        return;
+      }
+      const next = { ...running(), deliveries: { ...deliveries, [recipient]: "done" as const } };
+      try {
+        await onDelivery([...results, next], effect);
+      } catch (error) {
+        // Ni la notification ni sa clé ne sont enregistrées (même transaction) : le
+        // destinataire sera servi à la reprise, les précédents ne le seront pas deux fois.
+        throw interruption(error, "Diffusion interrompue : destinataires restants servis à la reprise");
+      }
+      deliveries[recipient] = "done";
+    };
     let result: StepResult;
     try {
       let output = "";
@@ -169,7 +261,7 @@ export async function executeWorkflowSteps(
       switch (step.type) {
         case "send_notification":
         case "send_reminder": {
-          const r = await handleSendNotification(step.config, ctx);
+          const r = await handleSendNotification(step.config, ctx, new Set(Object.keys(deliveries)), deliver);
           output = r.output;
           break;
         }
@@ -199,18 +291,27 @@ export async function executeWorkflowSteps(
         output,
         duration: Date.now() - start,
         ...(conditionMet === undefined ? {} : { conditionMet }),
+        ...(Object.keys(deliveries).length ? { deliveries: { ...deliveries } } : {}),
       };
     } catch (err) {
+      if (err instanceof WorkflowInterruption) throw err;
       stopReason = "Échec de l’étape précédente";
       result = {
         stepId: step.id,
         status: "failed",
         error: err instanceof Error ? err.message : "Erreur inconnue",
         duration: Date.now() - start,
+        ...(Object.keys(deliveries).length ? { deliveries: { ...deliveries } } : {}),
       };
     }
     results.push(result);
-    if (onProgress) await onProgress(results.slice());
+    if (onProgress) {
+      try {
+        await onProgress(results.slice());
+      } catch (error) {
+        throw interruption(error, "Progression non enregistrée après l’étape : exécution interrompue");
+      }
+    }
   }
 
   return results;

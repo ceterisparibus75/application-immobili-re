@@ -7,12 +7,20 @@
 -- résultat de la dernière requête : exécuter chaque section séparément.
 --
 -- Résultat relevé en production le 16/12/2026 :
---   1. 0 écriture de quittance restante ;
+--   1. 0 écriture de quittance restante (suppression achevée, sans preuve sur l'exercice) ;
 --   2. 0 paiement porté par une quittance ;
 --   3. 138 quittances, toutes adossées à un appel de loyer UNIQUE intégralement payé
 --      (section 3 : quittances_non_conformes = 0) ;
 --   4. 0 rapprochement bancaire orphelin.
 -- Un résultat nul sur une base vide ne prouve rien : comparer aux totaux affichés.
+--
+-- Portée (revue du 16/12/2026) : « 0 écriture de quittance restante » montre seulement
+-- que la suppression est allée au bout ; il NE PROUVE PAS qu'aucune écriture d'un exercice
+-- clos n'a été supprimée (une écriture supprimée ne laisse aucune trace ici). Seule
+-- l'absence de rapprochement bancaire orphelin (section 4) est un indice qu'aucune
+-- écriture liée à une transaction bancaire n'a été détachée. Pour une preuve, comparer
+-- avec une sauvegarde antérieure au 14/12/2026 (exercice et lien bancaire des écritures
+-- supprimées).
 
 -- ─── 1. Écritures de quittance restantes (A288) — attendu : 0 ────────────────
 SELECT count(*) AS ecritures_quittance_restantes
