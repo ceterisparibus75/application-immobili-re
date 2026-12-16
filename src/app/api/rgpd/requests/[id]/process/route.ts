@@ -4,6 +4,34 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createAuditLog } from "@/lib/audit";
 import { exportTenantData } from "@/lib/rgpd-export";
 import { anonymizeTenant, eraseTenantRelatedPerson, maskEmail } from "@/lib/rgpd-anonymize";
+import { GDPR_FILES_PENDING_STATUS } from "@/lib/rgpd-storage-deletion";
+
+/**
+ * Traitement d'une demande RGPD (ADMIN_SOCIETE) : `{ action: "approve" | "refuse" }`.
+ *
+ * - Prise en charge exclusive (A253, 17/12/2026) : la demande passe de
+ *   « pending » à « processing » (ou directement à « refused ») par un
+ *   `updateMany` conditionnel sur le statut AVANT toute opération
+ *   irréversible ; un second traitement concurrent reçoit 409. Une prise en
+ *   charge restée « processing » plus de 15 min (fonction interrompue) peut
+ *   être reprise ; l'anonymisation est idempotente. Un échec rend la demande
+ *   « pending ».
+ * - Refus : motif obligatoire (`reason`, art. 12.4 RGPD), ajouté aux notes.
+ * - Accès / portabilité sans aucune donnée trouvée (A254) : 409
+ *   `EXPORT_EMPTY` tant que `confirmEmpty` n'est pas envoyé ; la clôture
+ *   confirmée l'indique dans les notes.
+ * - Effacement dont des fichiers restent à supprimer (A252) : statut
+ *   « files_pending » ; le cron de conservation termine et passe à « completed ».
+ */
+
+const STALE_PROCESSING_MS = 15 * 60 * 1000;
+const MAX_REASON_LENGTH = 2000;
+
+class RgpdProcessError extends Error {}
+
+function appendNote(existing: string | null | undefined, line: string): string {
+  return existing?.trim() ? `${existing.trim()}\n\n${line}` : line;
+}
 
 export async function POST(
   request: NextRequest,
@@ -13,43 +41,108 @@ export async function POST(
   if (context instanceof NextResponse) return context;
 
   const { id } = await params;
-  const body = await request.json();
-  const action = body.action as string; // "approve" | "refuse"
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const action = body?.action;
+  if (action !== "approve" && action !== "refuse") {
+    return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
+  }
 
   const gdprRequest = await prisma.gdprRequest.findFirst({
-    where: { id, societyId: context.societyId, status: "pending" },
+    where: { id, societyId: context.societyId },
   });
-
   if (!gdprRequest) {
     return NextResponse.json({ error: "Demande introuvable" }, { status: 404 });
   }
 
+  const now = new Date();
+  const staleBefore = new Date(now.getTime() - STALE_PROCESSING_MS);
+  const alreadyHandled = () =>
+    NextResponse.json(
+      { error: "Cette demande a déjà été prise en charge. Rechargez la page pour voir son statut." },
+      { status: 409 }
+    );
+
   if (action === "refuse") {
-    await prisma.gdprRequest.update({
-      where: { id },
+    const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+    if (!reason) {
+      return NextResponse.json({ error: "Indiquez le motif du refus." }, { status: 400 });
+    }
+    const { count } = await prisma.gdprRequest.updateMany({
+      where: { id, societyId: context.societyId, status: "pending" },
       data: {
         status: "refused",
-        processedAt: new Date(),
+        processedAt: now,
         processedBy: context.userId,
+        notes: appendNote(gdprRequest.notes, `Motif du refus : ${reason.slice(0, MAX_REASON_LENGTH)}`),
       },
     });
-    return NextResponse.json({ message: "Demande refusée" });
+    if (count === 0) return alreadyHandled();
+    await createAuditLog({
+      societyId: context.societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "GdprRequest",
+      entityId: id,
+      details: { type: gdprRequest.requestType, status: "refused" },
+    });
+    return NextResponse.json({ message: "Demande refusée", status: "refused" });
   }
 
-  // Traiter la demande selon le type
-  try {
-    switch (gdprRequest.requestType) {
-      case "deletion":
-        await processDataDeletion(context.societyId, gdprRequest.requesterEmail);
-        break;
-      case "access":
-      case "portability": {
-        // Export automatique des donnees du locataire
-        const exportData = await exportTenantData(
-          context.societyId,
-          gdprRequest.requesterEmail
-        );
+  const claimable =
+    gdprRequest.status === "pending" ||
+    (gdprRequest.status === "processing" && gdprRequest.updatedAt < staleBefore);
+  if (!claimable) return alreadyHandled();
 
+  const isExport = gdprRequest.requestType === "access" || gdprRequest.requestType === "portability";
+  let exportTenantCount = 0;
+  if (isExport) {
+    // Lecture seule : vérifiée avant la prise en charge.
+    const exportData = await exportTenantData(context.societyId, gdprRequest.requesterEmail);
+    exportTenantCount = exportData.tenants.length;
+    if (exportTenantCount === 0 && body?.confirmEmpty !== true) {
+      return NextResponse.json(
+        {
+          code: "EXPORT_EMPTY",
+          error:
+            "Aucune donnée n'a été trouvée pour cette adresse. Vérifiez l'adresse de la demande avant de la clôturer, ou confirmez pour répondre à la personne qu'aucune donnée la concernant n'est détenue.",
+        },
+        { status: 409 }
+      );
+    }
+  }
+
+  // Prise en charge exclusive AVANT toute opération irréversible.
+  const { count: claimed } = await prisma.gdprRequest.updateMany({
+    where: {
+      id,
+      societyId: context.societyId,
+      OR: [{ status: "pending" }, { status: "processing", updatedAt: { lt: staleBefore } }],
+    },
+    data: { status: "processing", processedBy: context.userId },
+  });
+  if (claimed === 0) return alreadyHandled();
+
+  try {
+    let finalStatus = "completed";
+    let message = "Demande traitée avec succès";
+    let notes = gdprRequest.notes;
+
+    switch (gdprRequest.requestType) {
+      case "deletion": {
+        const outcome = await processDataDeletion(context.societyId, gdprRequest.requesterEmail, id);
+        if (outcome.filesPending > 0) {
+          finalStatus = GDPR_FILES_PENDING_STATUS;
+          message = `Données anonymisées. ${outcome.filesPending} fichier(s) n'ont pas pu être supprimés du stockage : un nouvel essai est fait automatiquement chaque semaine, la demande passera alors à « Traité ».`;
+        }
+        if (outcome.contactsKept > 0) {
+          const line = `${outcome.contactsKept} fiche(s) contact conservée(s) car utilisée(s) ailleurs (fournisseur, gestion…) : à revoir dans Contacts.`;
+          notes = appendNote(notes, line);
+          message = `${message} ${line}`;
+        }
+        break;
+      }
+      case "access":
+      case "portability":
         await createAuditLog({
           societyId: context.societyId,
           userId: context.userId,
@@ -59,26 +152,28 @@ export async function POST(
           details: {
             type: gdprRequest.requestType,
             email: gdprRequest.requesterEmail,
-            tenantCount: exportData.tenants.length,
+            tenantCount: exportTenantCount,
           },
         });
+        if (exportTenantCount === 0) {
+          notes = appendNote(notes, "Aucune donnée trouvée pour cette adresse : clôture confirmée.");
+        }
         break;
-      }
       case "rectification":
-        // La rectification est manuelle — marquer comme traitee
+        // La rectification est manuelle — marquer comme traitée
         break;
       case "opposition":
-        // Opposition au traitement — desactiver le locataire
         await processOpposition(context.societyId, gdprRequest.requesterEmail);
         break;
     }
 
-    await prisma.gdprRequest.update({
-      where: { id },
+    await prisma.gdprRequest.updateMany({
+      where: { id, status: "processing" },
       data: {
-        status: "completed",
+        status: finalStatus,
         processedAt: new Date(),
         processedBy: context.userId,
+        ...(notes !== gdprRequest.notes ? { notes } : {}),
       },
     });
 
@@ -92,17 +187,25 @@ export async function POST(
       details: {
         type: gdprRequest.requestType,
         email: gdprRequest.requestType === "deletion" ? maskEmail(gdprRequest.requesterEmail) : gdprRequest.requesterEmail,
+        ...(finalStatus !== "completed" ? { status: finalStatus } : {}),
       },
     });
 
-    return NextResponse.json({ message: "Demande traitée avec succès" });
+    return NextResponse.json({ message, status: finalStatus });
   } catch (err) {
+    // La demande redevient « En attente » : un nouveau traitement est possible.
+    await prisma.gdprRequest
+      .updateMany({ where: { id, status: "processing" }, data: { status: "pending", processedBy: null } })
+      .catch((releaseError: unknown) => console.error("[rgpd-process] remise en attente impossible", releaseError));
+    if (err instanceof RgpdProcessError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
     console.error("[rgpd-process]", err);
     return NextResponse.json({ error: "Erreur lors du traitement" }, { status: 500 });
   }
 }
 
-async function processDataDeletion(societyId: string, email: string) {
+async function processDataDeletion(societyId: string, email: string, gdprRequestId: string) {
   const normalizedEmail = email.trim();
   // Recherche insensible à la casse : « Jean.Dupont@x.fr » = « jean.dupont@x.fr ».
   const tenants = await prisma.tenant.findMany({
@@ -117,16 +220,21 @@ async function processDataDeletion(societyId: string, email: string) {
     });
     if (activeLeases > 0) {
       const name = [tenant.firstName, tenant.lastName].filter(Boolean).join(" ") || tenant.companyName || "Le locataire";
-      throw new Error(`${name} a un bail en cours — effacement impossible`);
+      throw new RgpdProcessError(`${name} a un bail en cours — effacement impossible`);
     }
   }
 
+  let filesPending = 0;
+  let contactsKept = 0;
   for (const tenant of tenants) {
-    await anonymizeTenant(societyId, tenant.id, [normalizedEmail]);
+    const result = await anonymizeTenant(societyId, tenant.id, [normalizedEmail], { gdprRequestId });
+    filesPending += result?.filesPending ?? 0;
+    contactsKept += result?.contactsKept ?? 0;
   }
 
   // La personne peut aussi être mandataire ou contact d'un autre locataire.
   await eraseTenantRelatedPerson(societyId, normalizedEmail);
+  return { filesPending, contactsKept };
 }
 
 async function processOpposition(societyId: string, email: string) {

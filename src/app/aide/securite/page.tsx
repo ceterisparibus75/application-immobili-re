@@ -85,6 +85,16 @@ export default function SecuritePage() {
           <li><strong>Droit d'opposition</strong> : opposition au traitement de certaines données</li>
         </ul>
 
+        <p className="font-semibold text-foreground mt-6 mb-2">Traiter une demande :</p>
+        <p>
+          Les administrateurs de la société voient les boutons <strong>Approuver</strong> et <strong>Refuser</strong> sur chaque demande en attente. Approuver demande une confirmation ; refuser exige un motif, enregistré avec la demande, à communiquer à la personne. Une demande ne peut être traitée qu'une fois : si un collègue l'a déjà prise en charge, un message vous l'indique.
+        </p>
+        <ul className="list-disc pl-5 space-y-1">
+          <li><strong>Suppression</strong> : la fiche locataire, sa fiche contact, ses contacts secondaires et mandataires sont anonymisés et ses documents non comptables supprimés (factures, quittances et baux sont conservés). Une fiche contact qui sert aussi ailleurs (par exemple un fournisseur) est conservée, détachée du locataire, et signalée dans la demande pour que vous la revoyiez. Impossible tant qu'un bail est en cours.</li>
+          <li><strong>Statut « Anonymisé — fichiers en suppression »</strong> : les données sont effacées de la base mais certains fichiers n'ont pas encore pu être supprimés du stockage. Un nouvel essai est fait automatiquement chaque semaine ; la demande passe alors à « Traité ».</li>
+          <li><strong>Accès et portabilité</strong> : l'adresse est recherchée sans tenir compte des majuscules. Si aucune donnée n'est trouvée, l'application vous le signale ; vérifiez l'adresse ou confirmez la clôture (elle est notée dans la demande).</li>
+        </ul>
+
         <p className="font-semibold text-foreground mt-6 mb-2">Registre des traitements :</p>
         <p>
           Le registre documente tous les traitements de données personnelles effectués par l'application : finalité, durée de conservation, base légale et catégories de données.
@@ -188,7 +198,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment exercer mes droits RGPD ?</p>
-            <p>Depuis <strong>Documents et réglages › RGPD</strong>, cliquez sur Nouvelle demande. Choisissez le type de droit à exercer : accès, rectification, suppression ou portabilité des données.</p>
+            <p>Depuis <strong>Documents et réglages › RGPD</strong>, cliquez sur Enregistrer une demande. Choisissez le type de droit à exercer : accès, rectification, suppression ou portabilité des données. Un administrateur la traite ensuite avec les boutons Approuver ou Refuser.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Combien de temps mes données sont-elles conservées ?</p>
