@@ -4,6 +4,7 @@ import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { sendBankConsentExpiryEmail } from "@/lib/email";
 import { alreadyNotifiedUserIds } from "@/lib/notifications-internal";
+import { deliverEmail } from "@/lib/email-delivery";
 
 // Vercel Pro : budget runtime pour balayer toutes les sociétés sans coupure.
 export const maxDuration = 300;
@@ -85,6 +86,7 @@ export async function GET(req: NextRequest) {
 
   for (const connection of connections) {
     if (!connection.expiresAt) continue;
+    const expiresAt = connection.expiresAt;
     const daysUntil = Math.ceil(
       (connection.expiresAt.getTime() - now.getTime()) / 86_400_000
     );
@@ -144,38 +146,11 @@ export async function GET(req: NextRequest) {
       userIds: memberships.map((m) => m.userId),
     });
 
-    let sentCount = 0;
-    for (const membership of memberships) {
-      if (alreadyServed.has(membership.userId)) continue;
-      const email = membership.user?.email;
-      if (!email) continue;
-
-      try {
-        await sendBankConsentExpiryEmail({
-          to: email,
-          recipientName: membership.user?.firstName ?? membership.user?.name ?? null,
-          societyName: connection.society?.name ?? "",
-          institutionName: connection.institutionName,
-          accountName,
-          expiresAt: connection.expiresAt,
-          daysUntil,
-          renewUrl,
-          proofContext: {
-            societyId: connection.societyId,
-            entityType: "BankConnection",
-            entityId: connection.id,
-          },
-        });
-        sentCount++;
-      } catch (err) {
-        console.error("[cron/bank-consent-expiration] email error", membership.userId, err);
-      }
-
-      // Notification in-app en parallèle de l'email
+    const notify = async (userId: string) => {
       try {
         await prisma.notification.create({
           data: {
-            userId: membership.userId,
+            userId,
             societyId: connection.societyId,
             type: "BANK_CONSENT_EXPIRING" satisfies NotificationType,
             title:
@@ -189,9 +164,88 @@ export async function GET(req: NextRequest) {
             link: notificationLink,
           },
         });
+        return true;
       } catch (err) {
-        console.error("[cron/bank-consent-expiration] notification error", membership.userId, err);
+        console.error("[cron/bank-consent-expiration] notification error", userId, err);
+        return false;
       }
+    };
+
+    // Envoi par deliverEmail (17/12/2026) : un refus de la messagerie n'est pas
+    // compté. Suivi par destinataire (A250) : un membre est « prévenu » quand sa
+    // notification de la connexion et du stade existe (elle suit un envoi accepté,
+    // part seule pour un membre sans adresse, ou sert de repli après un refus).
+    const pending = memberships.filter((m) => !alreadyServed.has(m.userId));
+    let sentCount = 0;
+    let reached = 0;
+    const servedNow = new Set<string>();
+    const failedUserIds: string[] = [];
+    for (const membership of pending) {
+      const email = membership.user?.email;
+      if (!email) {
+        if (await notify(membership.userId)) {
+          servedNow.add(membership.userId);
+          reached++;
+        }
+        continue;
+      }
+
+      const outcome = await deliverEmail(
+        "cron/bank-consent-expiration.send-failed",
+        () =>
+          sendBankConsentExpiryEmail({
+            to: email,
+            recipientName: membership.user?.firstName ?? membership.user?.name ?? null,
+            societyName: connection.society?.name ?? "",
+            institutionName: connection.institutionName,
+            accountName,
+            expiresAt,
+            daysUntil,
+            renewUrl,
+            proofContext: {
+              societyId: connection.societyId,
+              entityType: "BankConnection",
+              entityId: connection.id,
+            },
+          }),
+        { connectionId: connection.id, userId: membership.userId, stage }
+      );
+      if (!outcome.ok) {
+        failedUserIds.push(membership.userId);
+        continue;
+      }
+      sentCount++;
+      reached++;
+      if (await notify(membership.userId)) servedNow.add(membership.userId);
+    }
+
+    // Personne n'est joint (aucun courriel accepté, aucun membre déjà prévenu ou
+    // notifié sans adresse) : ni notification ni stade, tout est retenté au
+    // passage suivant.
+    if (failedUserIds.length > 0 && reached === 0 && alreadyServed.size === 0) {
+      results.push({
+        connectionId: connection.id,
+        stage,
+        recipients: 0,
+        skipped: "all emails failed, will retry",
+      });
+      continue;
+    }
+    // Échec partiel : les membres non joints par courriel reçoivent la notification.
+    for (const userId of failedUserIds) {
+      if (await notify(userId)) servedNow.add(userId);
+    }
+
+    // Stade enregistré seulement quand CHAQUE destinataire a reçu au moins un canal
+    // (A250) ; sinon le passage suivant ne reprend que les membres non prévenus.
+    if (pending.some((m) => !servedNow.has(m.userId))) {
+      results.push({
+        connectionId: connection.id,
+        stage,
+        recipients: sentCount,
+        skipped: "some recipients not reached, will retry",
+      });
+      continue;
     }
 
     // Mémoriser le stade atteint pour ne pas renvoyer avant qu'un nouveau

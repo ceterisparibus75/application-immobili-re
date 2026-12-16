@@ -7,6 +7,7 @@ import { Shield, FileText, ExternalLink } from "lucide-react";
 import { redirect } from "next/navigation";
 import { formatDate } from "@/lib/utils";
 import { InsuranceUploadForm } from "./insurance-upload-form";
+import { INSURANCE_EXPIRY_MISSING_MESSAGE } from "@/lib/tenant-insurance";
 
 export default async function PortalAssurancePage() {
   let session;
@@ -69,9 +70,7 @@ export default async function PortalAssurancePage() {
                 {formatDate(tenantWithInsurance.insuranceExpiresAt)}
               </p>
             ) : (
-              <p className="text-sm text-warning">
-                Échéance à renseigner : déposez à nouveau votre attestation en indiquant sa date d&apos;échéance.
-              </p>
+              <p className="text-sm text-warning">{INSURANCE_EXPIRY_MISSING_MESSAGE}</p>
             )}
             {tenantWithInsurance.insuranceStoragePath && (
               <a
