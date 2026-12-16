@@ -1,3 +1,5 @@
+import { getAccountingDateParts } from "@/lib/accounting-dates";
+
 export type DepreciationScheduleInput = {
   depreciableBase: number;
   residualValue?: number;
@@ -150,4 +152,28 @@ export function buildLinearDepreciationSchedule(input: DepreciationScheduleInput
         netBookValue: (baseCents - accumulatedCents) / 100,
       };
     });
+}
+
+/**
+ * Dotations rattachées à un exercice RÉEL (audit A365, 16/12/2026) : celles
+ * dont l'écriture tombe dans l'exercice. L'écriture d'une dotation est datée
+ * du jour civil de sa fin de période (`depreciationEntryDate`, jour UTC de
+ * `periodEnd`) et l'exercice qui couvre ce jour la reçoit
+ * (`fiscalYearCoversDateWhere`). Le contrôle de clôture filtrait le DÉBUT de
+ * période : pour un exercice du 01/07/2026 au 30/06/2027, la dotation du
+ * 01/01 au 31/12/2026 était ignorée (« toutes les dotations sont postées »)
+ * alors que sa génération l'y rattache. Même règle pour le contrôle et la
+ * génération, y compris pour les dotations sans écriture.
+ */
+export function depreciationLinesInFiscalYearWhere(fiscalYear: { startDate: Date; endDate: Date }): {
+  periodEnd: { gte: Date; lt: Date };
+} {
+  const start = getAccountingDateParts(fiscalYear.startDate);
+  const end = getAccountingDateParts(fiscalYear.endDate);
+  return {
+    periodEnd: {
+      gte: new Date(Date.UTC(start.year, start.month - 1, start.day)),
+      lt: new Date(Date.UTC(end.year, end.month - 1, end.day + 1)),
+    },
+  };
 }

@@ -5,6 +5,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
+import { depreciationLinesInFiscalYearWhere } from "@/lib/fixed-assets";
+import { depreciationEntryDiffers } from "@/lib/fixed-asset-depreciation";
 import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
   findUnbalancedLetteringGroups,
@@ -309,12 +311,17 @@ export async function buildFiscalYearCloseChecklist(
     db
   );
 
-  // Amortissements planifiés sur l'exercice (modèle FixedAssetDepreciationLine)
+  // Amortissements de l'exercice RÉEL (A365) : dotations dont l'écriture tombe
+  // dans l'exercice, c'est-à-dire dont le jour de fin de période y appartient
+  // — la règle de la génération (`depreciationEntryDate` puis
+  // `fiscalYearCoversDateWhere`). Filtrer le début de période ignorait, pour
+  // un exercice du 01/07 au 30/06, la dotation civile qui s'y rattache.
+  const depreciationPeriodWhere = depreciationLinesInFiscalYearWhere(fy);
   const unpostedDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "PLANNED",
       fixedAsset: { societyId },
-      periodStart: fiscalYearDateRange(fy),
+      ...depreciationPeriodWhere,
     },
   }) ?? 0;
 
@@ -326,9 +333,38 @@ export async function buildFiscalYearCloseChecklist(
       status: "POSTED",
       journalEntryId: null,
       fixedAsset: { societyId },
-      periodStart: fiscalYearDateRange(fy),
+      ...depreciationPeriodWhere,
     },
   }) ?? 0;
+
+  // Rapprochement registre ↔ journal (A363) : dotations comptabilisées dans
+  // l'exercice dont l'écriture ne porte plus le montant ou les comptes du plan
+  // (écriture modifiée au journal avant le correctif). Avertissement : une
+  // écriture validée ne se corrige que par une écriture de régularisation.
+  const postedDepreciations = (await db.fixedAssetDepreciationLine.findMany({
+    where: {
+      status: "POSTED",
+      fixedAsset: { societyId },
+      journalEntry: { societyId, fiscalYearId },
+    },
+    select: {
+      amount: true,
+      fixedAsset: { select: { name: true, expenseAccountId: true, depreciationAccountId: true } },
+      journalEntry: { select: { piece: true, lines: { select: { accountId: true, debit: true, credit: true } } } },
+    },
+  })) ?? [];
+  const mismatchedDepreciations = postedDepreciations.filter((line) =>
+    line.journalEntry && line.fixedAsset
+      ? depreciationEntryDiffers(
+          {
+            amount: line.amount,
+            expenseAccountId: line.fixedAsset.expenseAccountId,
+            depreciationAccountId: line.fixedAsset.depreciationAccountId,
+          },
+          line.journalEntry.lines ?? []
+        )
+      : false
+  );
 
   const checks: FiscalYearCloseCheck[] = [
     {
@@ -402,13 +438,21 @@ export async function buildFiscalYearCloseChecklist(
     {
       key: "depreciation",
       label: "Amortissements postés",
-      status: orphanDepreciations > 0 ? "BLOCKING" : unpostedDepreciations === 0 ? "PASS" : "WARNING",
-      detail: orphanDepreciations > 0
+      status: orphanDepreciations > 0
+        ? "BLOCKING"
+        : unpostedDepreciations === 0 && mismatchedDepreciations.length === 0 ? "PASS" : "WARNING",
+      detail: (orphanDepreciations > 0
         ? `${orphanDepreciations} dotation(s) marquée(s) comptabilisée(s) sans écriture : régénérez-les via Immobilisations`
           + (unpostedDepreciations > 0 ? `, et ${unpostedDepreciations} amortissement(s) restent à poster` : "")
         : unpostedDepreciations === 0
           ? "Toutes les dotations d'amortissement de l'exercice sont postées"
-          : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`,
+          : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`)
+        + (mismatchedDepreciations.length > 0
+          ? ` ; ${mismatchedDepreciations.length} écriture(s) de dotation ne correspondent plus au plan d'amortissement (${mismatchedDepreciations
+              .slice(0, 10)
+              .map((line) => `${line.journalEntry?.piece ?? "sans pièce"} — ${line.fixedAsset?.name ?? "immobilisation"}`)
+              .join(", ")}${mismatchedDepreciations.length > 10 ? "…" : ""}) : supprimez le brouillon et régénérez la dotation, ou régularisez avec l'expert-comptable`
+          : ""),
     },
   ];
 
