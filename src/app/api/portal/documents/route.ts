@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { leaseHasFile, portalLeaseFileHref } from "@/lib/portal-files";
+import { portalVisibleInvoiceWhere } from "@/lib/portal-invoices";
 
 export async function GET() {
   try {
@@ -40,7 +41,8 @@ export async function GET() {
 
     // Factures (appels de loyer + quittances)
     const invoices = await prisma.invoice.findMany({
-      where: { tenantId: tenant.id, societyId: tenant.societyId },
+      // Documents visibles par le locataire (A222) : jamais un brouillon.
+      where: portalVisibleInvoiceWhere(tenant.societyId, [tenant.id]),
       select: {
         id: true,
         invoiceNumber: true,

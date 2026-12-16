@@ -228,12 +228,14 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                 <div>
                   <p className="text-sm font-medium">{inv.invoiceNumber}</p>
                   <p className="text-xs text-muted-foreground">
-                    {inv.paidAt
+                    {inv.paidAt && inv.status !== "ANNULEE"
                       ? `Payé le ${formatDate(new Date(inv.paidAt))}`
                       : formatDate(new Date(inv.issueDate))}
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
+                  {/* A222 : une quittance annulée est signalée comme telle. */}
+                  {inv.status === "ANNULEE" && <Badge variant="secondary" className="shrink-0">Annulée</Badge>}
                   <span className="text-sm font-medium tabular-nums">
                     {formatCurrency(inv.totalTTC ?? inv.totalHT)}
                   </span>
