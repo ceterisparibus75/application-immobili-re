@@ -36,6 +36,9 @@ export default function BanquePage() {
         <InfoBox type="info">
           La synchronisation automatique s'exécute chaque jour à 6h du matin. Vous pouvez aussi déclencher une synchronisation manuelle à tout moment. Trois fournisseurs sont supportés : Powens, GoCardless et Qonto.
         </InfoBox>
+        <p className="mt-3">
+          Avant l'expiration du consentement bancaire (15, 7 et 2 jours avant, puis à l'expiration), les administrateurs, gestionnaires et comptables reçoivent un courriel et une notification. Si une personne n'a pu être prévenue ni par courriel ni par notification, l'alerte lui est renvoyée le lendemain, à elle seule ; chaque personne ne reçoit chaque rappel qu'une fois.
+        </p>
       </HelpSection>
 
       <HelpSection id="transactions" title="Transactions bancaires">
