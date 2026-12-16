@@ -2321,6 +2321,10 @@ model Invoice {
   cancelledAt         DateTime?
   cancelReason        String?
   note                String?
+  // Brouillon créé par la tâche generate-drafts dont le courriel « Brouillons prêts »
+  // n'a pas encore été accepté (audit A520) : repris à chaque passage, remis à NULL
+  // après envoi réussi, validation ou annulation du brouillon, ou abandon après 7 jours.
+  draftNotificationPendingAt DateTime?
 
   // Facturation électronique (Factur-X / ZUGFeRD)
   einvoiceXmlUrl      String? // Chemin Supabase vers le XML CII embarqué

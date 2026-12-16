@@ -258,6 +258,44 @@ export function computeIssueDueDate(
   return { issueDate, dueDate };
 }
 
+/**
+ * Période de facturation qui contient le jour `day` (jour Paris, minuit local),
+ * au jour près — y compris pour un cycle annuel ancré, que `computePeriodDates`
+ * ne découpe qu'au mois (le mois de l'ancrage y appartient au cycle qui
+ * s'achève). Sert à la tâche quotidienne (audit A518, 16/12/2026).
+ * Ex. : ancrage au 1er juillet, 20/06/2026 → 01/07/2025–30/06/2026 ;
+ * 05/07/2026 → 01/07/2026–30/06/2027.
+ */
+export function computePeriodContaining(
+  day: Date,
+  frequency: PaymentFrequency,
+  billingAnchor?: { month: number; day: number } | null
+): { periodStart: Date; periodEnd: Date } {
+  const y = day.getFullYear();
+  if (frequency === "ANNUEL" && billingAnchor) {
+    const anchorThisYear = new Date(y, billingAnchor.month - 1, billingAnchor.day);
+    // Le cycle se termine la veille du prochain ancrage postérieur à `day`.
+    const endYear = day >= anchorThisYear ? y + 1 : y;
+    return computePeriodDates(`${endYear}-${String(billingAnchor.month).padStart(2, "0")}`, frequency, billingAnchor);
+  }
+  return computePeriodDates(`${y}-${String(day.getMonth() + 1).padStart(2, "0")}`, frequency, billingAnchor);
+}
+
+/**
+ * Échéance d'une part d'appel de loyer (tâche quotidienne, audits A517 et A519) :
+ * terme à échoir → premier jour facturé de la part, jamais avant l'entrée dans
+ * les lieux (1ʳᵉ période partielle d'un bail qui commence en cours de période) ;
+ * terme échu → lendemain de la fin de la part (`computeIssueDueDate`).
+ */
+export function rentCallDueDate(
+  part: Pick<RentCallPart, "periodStart" | "periodEnd" | "prorated">,
+  billingTerm: BillingTerm
+): Date {
+  const occupiedStart = part.prorated.occupancy.occupiedStart;
+  const start = occupiedStart && occupiedStart > part.periodStart ? occupiedStart : part.periodStart;
+  return computeIssueDueDate(start, part.periodEnd, billingTerm).dueDate;
+}
+
 // Calcul du loyer par période et prorata de révision : implémentation unique
 // dans src/lib/rent-period.ts (partagée avec le cron generate-drafts).
 export { computeRentForPeriod, buildRevisionProrataLines };

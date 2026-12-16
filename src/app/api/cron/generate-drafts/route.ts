@@ -1,4 +1,4 @@
-﻿import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
+import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { invoiceTotalsFromLines } from "@/lib/invoice-rounding";
@@ -6,13 +6,23 @@ import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
-import { buildRentCallLines, findBlockingRentCallForPart, rentCallHistorySelect, rentCallParts } from "@/actions/invoice-shared";
+import {
+  buildRentCallLines,
+  computePeriodContaining,
+  findBlockingRentCallForPart,
+  rentCallDueDate,
+  rentCallHistorySelect,
+  rentCallParts,
+  type InvoicePreviewLine,
+  type RentCallPart,
+} from "@/actions/invoice-shared";
 import {
   findPeriodExclusion,
   INVOICE_GENERATION_EXCLUSION_SELECT,
   invoiceGenerationExclusionWhere,
 } from "@/lib/invoice-generation-exclusion";
-import { RENT_CALL_GUARD_SELECT, rentCallGuardWhere } from "@/lib/rent-call-guard";
+import { lockLeaseRentCalls, RENT_CALL_GUARD_SELECT, rentCallGuardWhere, type RentCallGuardRow } from "@/lib/rent-call-guard";
+import { addParisDays, parisToday } from "@/lib/paris-date";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -37,21 +47,39 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/** Fenêtre de génération : échéances des 15 prochains jours (jours Paris, bornes incluses). */
+const DRAFT_HORIZON_DAYS = 15;
+/** Reprise du courriel « Brouillons prêts » en échec : abandon au-delà de 7 jours (A520). */
+const DRAFT_NOTIFICATION_RETRY_DAYS = 7;
+
+type DraftSummary = { invoiceNumber: string | null; tenantName: string; lotLabel: string; totalTTC: number; dueDate: Date };
+
 /**
- * Genere automatiquement les brouillons de facture pour les echeances
- * a venir dans les 15 prochains jours.
+ * Génère les brouillons d'appel de loyer dont l'échéance tombe dans les 15
+ * prochains jours (audit du 16/12/2026, A516 à A520).
  *
  * Pour chaque bail actif :
- * - Calcule la prochaine date d echeance
- * - Si elle est dans <= 15 jours et pas de facture existante, cree un brouillon
+ * - périodes candidates = celle qui contient aujourd'hui et celle qui contient
+ *   l'horizon (`computePeriodContaining`, cycle annuel ancré au jour près) ;
+ * - chaque part (titulaire de la période, jours occupés) reçoit son échéance
+ *   selon le terme (`rentCallDueDate`) : à échoir = premier jour facturé, jamais
+ *   avant l'entrée ; échu = lendemain de la fin de période ;
+ * - seules les parts dont l'échéance est comprise entre aujourd'hui et
+ *   l'horizon sont créées. Une échéance déjà passée n'est jamais générée
+ *   automatiquement (période partielle d'un bail saisi après coup : génération
+ *   manuelle) ;
+ * - lecture des appels existants et insertion dans une transaction sous verrou
+ *   consultatif du bail (`lockLeaseRentCalls`) : deux passages simultanés ne
+ *   créent qu'un brouillon.
  *
- * A la fin, envoie un email au(x) gestionnaire(s) de chaque societe pour
- * signaler la disponibilite des brouillons a valider.
+ * Les brouillons créés sont marqués « courriel à envoyer »
+ * (`draftNotificationPendingAt`) ; `notifyPendingDrafts` envoie ensuite le
+ * récapitulatif par société et ne retire la marque qu'après un envoi accepté.
  */
 async function generateDraftInvoices() {
   const now = new Date();
-  const horizon = new Date(now);
-  horizon.setDate(horizon.getDate() + 15);
+  const today = parisToday(now);
+  const horizon = addParisDays(today, DRAFT_HORIZON_DAYS);
 
   // Recuperer tous les baux actifs avec leurs provisions de charges
   const activeLeases = await prisma.lease.findMany({
@@ -114,11 +142,6 @@ async function generateDraftInvoices() {
   let alreadyIssued = 0;
   let excluded = 0;
   const errors: string[] = [];
-  // Regroupement pour l'email récap par société
-  const draftsBySociety = new Map<
-    string,
-    Array<{ invoiceNumber: string | null; tenantName: string; lotLabel: string; totalTTC: number; dueDate: Date }>
-  >();
 
   for (const lease of activeLeases) {
     try {
@@ -127,49 +150,42 @@ async function generateDraftInvoices() {
           ? { month: lease.billingAnchorMonth, day: lease.billingAnchorDay }
           : null;
 
-      // Determiner la prochaine echeance de facturation
-      const nextDue = computeNextDueDate(lease.startDate, lease.paymentFrequency, now, billingAnchor);
-      if (!nextDue || nextDue > horizon) {
-        skipped++;
-        continue;
+      // Périodes candidates : celle d'aujourd'hui et celle de l'horizon (une
+      // période dure au moins un mois, l'horizon 15 jours : rien entre les deux).
+      const cycles: Array<{ periodStart: Date; periodEnd: Date }> = [];
+      for (const day of [today, horizon]) {
+        const cycle = computePeriodContaining(day, lease.paymentFrequency, billingAnchor);
+        if (!cycles.some((c) => c.periodStart.getTime() === cycle.periodStart.getTime())) cycles.push(cycle);
       }
 
-      // Calculer la periode correspondante
-      const periodMonth = `${nextDue.getFullYear()}-${String(nextDue.getMonth() + 1).padStart(2, "0")}`;
-      const { periodStart: cyclePeriodStart, periodEnd } = computePeriod(periodMonth, lease.paymentFrequency, billingAnchor, nextDue);
-
-      // Un seul appel de loyer actif par bail et par période (src/lib/rent-call-guard.ts) :
-      // saut silencieux, compté « déjà émis » ; un appel annulé ou neutralisé par
-      // un avoir total ne bloque pas. Une part par titulaire de la période
-      // facturée (A88) : sans transfert en cours de période, une seule part.
-      const candidates = await prisma.invoice.findMany({
-        where: rentCallGuardWhere(lease.societyId, lease.id, { from: cyclePeriodStart, to: periodEnd }),
-        select: RENT_CALL_GUARD_SELECT,
-      });
-      const cycle = { periodStart: cyclePeriodStart, periodEnd };
-      const parts = rentCallParts(lease, cyclePeriodStart, periodEnd, !!billingAnchor);
-      const pending = parts.filter((part) => !findBlockingRentCallForPart(candidates ?? [], cycle, part));
-      if (pending.length === 0) {
-        skipped++;
-        alreadyIssued++;
-        continue;
+      // Parts dont l'échéance tombe dans la fenêtre. Sortie programmée (A77) :
+      // une part sans aucun jour occupé n'est jamais facturée ; la dernière
+      // période est proratisée jusqu'à la sortie (computeProratedPeriodRent).
+      const due: Array<{ cycle: (typeof cycles)[number]; part: RentCallPart; dueDate: Date }> = [];
+      for (const cycle of cycles) {
+        for (const part of rentCallParts(lease, cycle.periodStart, cycle.periodEnd, !!billingAnchor)) {
+          if (part.prorated.occupancy.occupiedDays <= 0) continue;
+          const dueDate = rentCallDueDate(part, lease.billingTerm);
+          if (dueDate >= today && dueDate <= horizon) due.push({ cycle, part, dueDate });
+        }
       }
-
-      // Sortie programmée (A77) : aucune facture pour une période entièrement
-      // postérieure à la date de sortie ; la dernière période est proratisée
-      // jusqu'à la sortie par computeProratedPeriodRent (exitDate).
-      const billable = pending.filter((part) => part.prorated.occupancy.occupiedDays > 0);
-      if (billable.length === 0) {
+      if (due.length === 0) {
         skipped++;
         continue;
       }
 
       // Période « facturée ailleurs » : même prédicat que la génération manuelle (A92).
       const exclusions = await prisma.invoiceGenerationExclusion.findMany({
-        where: invoiceGenerationExclusionWhere(lease.societyId, lease.id, { from: cyclePeriodStart, to: periodEnd }),
+        where: invoiceGenerationExclusionWhere(lease.societyId, lease.id, {
+          from: due[0]!.cycle.periodStart,
+          to: due[due.length - 1]!.cycle.periodEnd,
+        }),
         select: INVOICE_GENERATION_EXCLUSION_SELECT,
       });
-      if (findPeriodExclusion(exclusions, { leaseId: lease.id, periodStart: cyclePeriodStart, periodEnd })) {
+      const toCreate = due.filter(
+        ({ cycle }) => !findPeriodExclusion(exclusions, { leaseId: lease.id, periodStart: cycle.periodStart, periodEnd: cycle.periodEnd }),
+      );
+      if (toCreate.length === 0) {
         skipped++;
         excluded++;
         continue;
@@ -179,85 +195,81 @@ async function generateDraftInvoices() {
         ? `${lease.lot.building.name} - Lot ${lease.lot.number}`
         : "Lot";
 
-      for (const part of billable) {
-        // Loyer et provisions proratisés aux jours réellement occupés (entrée /
-        // sortie en cours de période, toute périodicité) : mêmes lignes que
-        // l'aperçu et la génération manuelle (buildRentCallLines).
-        const periodStart = part.periodStart;
-        const partEnd = part.periodEnd;
-        const periodLabel = periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-
-        const { lines: invoiceLines } = await buildRentCallLines({
+      // Lignes calculées hors transaction (calcul pur, historique déjà chargé) :
+      // loyer et provisions proratisés aux jours réellement occupés, mêmes
+      // lignes que l'aperçu et la génération manuelle (buildRentCallLines).
+      const drafts: Array<(typeof toCreate)[number] & { lines: InvoicePreviewLine[] }> = [];
+      for (const item of toCreate) {
+        const periodLabel = item.part.periodStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+        const { lines } = await buildRentCallLines({
           lease,
-          prorated: part.prorated,
-          periodStart: cyclePeriodStart,
-          periodEnd,
+          prorated: item.part.prorated,
+          periodStart: item.cycle.periodStart,
+          periodEnd: item.cycle.periodEnd,
           lotLabel,
           periodLabel,
           separator: "-",
           revisionsFromLease: true,
         });
-
-        const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(invoiceLines);
-
-        const dueDate = lease.billingTerm === "A_ECHOIR" ? periodStart : new Date(partEnd.getTime() + 86400000);
-
-        const draft = await prisma.invoice.create({
-          data: {
-            societyId: lease.societyId,
-            tenantId: part.tenantId,
-            leaseId: lease.id,
-            invoiceType: "APPEL_LOYER",
-            status: "BROUILLON",
-            issueDate: new Date(),
-            dueDate,
-            periodStart,
-            periodEnd: partEnd,
-            totalHT,
-            totalVAT,
-            totalTTC,
-            lines: { create: invoiceLines },
-          },
-        });
-
-        const holder = part.tenantId === lease.tenantId
-          ? lease.tenant
-          : (lease.tenantHistories ?? []).find((h) => h.tenantId === part.tenantId)?.tenant ?? lease.tenant;
-        const tenantName =
-          holder.entityType === "PERSONNE_MORALE"
-            ? holder.companyName ?? "—"
-            : `${holder.firstName ?? ""} ${holder.lastName ?? ""}`.trim() || "—";
-        const list = draftsBySociety.get(lease.societyId) ?? [];
-        list.push({
-          invoiceNumber: draft.invoiceNumber,
-          tenantName,
-          lotLabel: lotLabel,
-          totalTTC,
-          dueDate,
-        });
-        draftsBySociety.set(lease.societyId, list);
-
-        created++;
+        drafts.push({ ...item, lines });
       }
+
+      // A516 : verrou du bail, puis nouvelle lecture des appels actifs sous ce
+      // verrou, puis insertion — dans la même transaction. Un appel annulé ou
+      // neutralisé par avoir ne bloque pas (réémission possible).
+      const inserted = await prisma.$transaction(async (tx) => {
+        await lockLeaseRentCalls(tx, lease.id);
+        let count = 0;
+        const candidatesByCycle = new Map<number, RentCallGuardRow[]>();
+        for (const draft of drafts) {
+          const cycleKey = draft.cycle.periodStart.getTime();
+          let candidates = candidatesByCycle.get(cycleKey);
+          if (!candidates) {
+            candidates = await tx.invoice.findMany({
+              where: rentCallGuardWhere(lease.societyId, lease.id, { from: draft.cycle.periodStart, to: draft.cycle.periodEnd }),
+              select: RENT_CALL_GUARD_SELECT,
+            });
+            candidatesByCycle.set(cycleKey, candidates ?? []);
+          }
+          if (findBlockingRentCallForPart(candidates ?? [], draft.cycle, draft.part)) continue;
+          const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(draft.lines);
+          await tx.invoice.create({
+            data: {
+              societyId: lease.societyId,
+              tenantId: draft.part.tenantId,
+              leaseId: lease.id,
+              invoiceType: "APPEL_LOYER",
+              status: "BROUILLON",
+              issueDate: now,
+              dueDate: draft.dueDate,
+              periodStart: draft.part.periodStart,
+              periodEnd: draft.part.periodEnd,
+              totalHT,
+              totalVAT,
+              totalTTC,
+              // A520 : courriel « Brouillons prêts » à envoyer (retiré après envoi accepté).
+              draftNotificationPendingAt: now,
+              lines: { create: draft.lines },
+            },
+          });
+          count++;
+        }
+        return count;
+      });
+
+      if (inserted === 0) {
+        skipped++;
+        alreadyIssued++;
+        continue;
+      }
+      created += inserted;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`Bail ${lease.id}: ${msg}`);
     }
   }
 
-  // Notifier les gestionnaires de chaque société ayant reçu des brouillons.
-  // Les échecs d'envoi ne bloquent pas le cron : on log seulement.
-  let notified = 0;
-  const notifyErrors: string[] = [];
-  for (const [societyId, drafts] of draftsBySociety) {
-    try {
-      await notifyManagersOfDrafts(societyId, drafts);
-      notified++;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      notifyErrors.push(`Société ${societyId}: ${msg}`);
-    }
-  }
+  const { notified, notifyErrors } = await notifyPendingDrafts(now);
 
   if (errors.length > 0 || notifyErrors.length > 0) {
     console.error(
@@ -269,10 +281,96 @@ async function generateDraftInvoices() {
   return { created, skipped, alreadyIssued, excluded, notified, errors: [...errors, ...notifyErrors] };
 }
 
+function tenantDisplayName(holder: { entityType: string; companyName: string | null; firstName: string | null; lastName: string | null } | null | undefined): string {
+  if (!holder) return "—";
+  return holder.entityType === "PERSONNE_MORALE"
+    ? holder.companyName ?? "—"
+    : `${holder.firstName ?? ""} ${holder.lastName ?? ""}`.trim() || "—";
+}
+
+/**
+ * Courriel « Brouillons prêts » (audit A520, 16/12/2026) : indépendant de la
+ * création. Chaque passage reprend TOUS les brouillons marqués
+ * `draftNotificationPendingAt` (ceux du jour et ceux d'un envoi refusé) :
+ * - brouillon validé, annulé ou supprimé entre-temps : marque retirée, rien n'est annoncé ;
+ * - marque de plus de 7 jours : abandon signalé une fois (erreur du passage), marque retirée ;
+ * - sinon un récapitulatif par société ; la marque n'est retirée que si chaque
+ *   envoi a été accepté (`success: true`). Un refus est une erreur du passage
+ *   (issue partielle ou échec) et le récapitulatif repart au passage suivant,
+ *   à tous les destinataires.
+ */
+async function notifyPendingDrafts(now: Date): Promise<{ notified: number; notifyErrors: string[] }> {
+  const notifyErrors: string[] = [];
+  const pending = await prisma.invoice.findMany({
+    where: { draftNotificationPendingAt: { not: null }, invoiceType: "APPEL_LOYER", society: NOT_DEMO_SOCIETY },
+    orderBy: { dueDate: "asc" },
+    select: {
+      id: true,
+      societyId: true,
+      status: true,
+      invoiceNumber: true,
+      totalTTC: true,
+      dueDate: true,
+      draftNotificationPendingAt: true,
+      tenant: { select: { entityType: true, companyName: true, firstName: true, lastName: true } },
+      lease: { select: { lot: { select: { number: true, building: { select: { name: true } } } } } },
+    },
+  });
+
+  const retryLimit = new Date(now.getTime() - DRAFT_NOTIFICATION_RETRY_DAYS * 86_400_000);
+  const clear = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    await prisma.invoice.updateMany({ where: { id: { in: ids } }, data: { draftNotificationPendingAt: null } });
+  };
+
+  const obsolete = (pending ?? []).filter((inv) => inv.status !== "BROUILLON");
+  await clear(obsolete.map((inv) => inv.id));
+
+  const bySociety = new Map<string, typeof pending>();
+  for (const inv of pending ?? []) {
+    if (inv.status !== "BROUILLON") continue;
+    if (inv.draftNotificationPendingAt && inv.draftNotificationPendingAt < retryLimit) {
+      notifyErrors.push(`Société ${inv.societyId}: courriel « Brouillons prêts » abandonné après ${DRAFT_NOTIFICATION_RETRY_DAYS} jours d'échecs (brouillon ${inv.id})`);
+      await clear([inv.id]);
+      continue;
+    }
+    const list = bySociety.get(inv.societyId) ?? [];
+    list.push(inv);
+    bySociety.set(inv.societyId, list);
+  }
+
+  let notified = 0;
+  for (const [societyId, invoices] of bySociety) {
+    const drafts: DraftSummary[] = invoices.map((inv) => ({
+      invoiceNumber: inv.invoiceNumber,
+      tenantName: tenantDisplayName(inv.tenant),
+      lotLabel: inv.lease?.lot ? `${inv.lease.lot.building.name} - Lot ${inv.lease.lot.number}` : "Lot",
+      totalTTC: inv.totalTTC,
+      dueDate: inv.dueDate,
+    }));
+    try {
+      const result = await notifyManagersOfDrafts(societyId, drafts);
+      if (result.failures.length > 0) {
+        notifyErrors.push(
+          `Société ${societyId}: courriel « Brouillons prêts » non envoyé à ${result.failures.length} destinataire(s) (${result.failures.join(" ; ")}) — nouvel essai au prochain passage`,
+        );
+        continue;
+      }
+      await clear(invoices.map((inv) => inv.id));
+      if (result.sent > 0) notified++;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      notifyErrors.push(`Société ${societyId}: ${msg}`);
+    }
+  }
+  return { notified, notifyErrors };
+}
+
+/** Envoie le récapitulatif ; rend le nombre d'envois acceptés et les refus (A520). */
 async function notifyManagersOfDrafts(
   societyId: string,
-  drafts: Array<{ invoiceNumber: string | null; tenantName: string; lotLabel: string; totalTTC: number; dueDate: Date }>
-) {
+  drafts: DraftSummary[]
+): Promise<{ sent: number; failures: string[] }> {
   // Ne notifie que les gestionnaires qui n'ont PAS activé le digest quotidien
   // — sinon ils recevraient deux emails (celui-ci + le récap du matin).
   const [society, userSocieties] = await Promise.all([
@@ -286,7 +384,7 @@ async function notifyManagersOfDrafts(
       select: { userId: true, user: { select: { email: true, firstName: true, lastName: true } } },
     }),
   ]);
-  if (!society) return;
+  if (!society) return { sent: 0, failures: [] };
   // Préférences (décision du 16/12/2026) : courriel « Brouillons prêts » refusable.
   const allowed = new Set(
     await filterRecipientsByPreference(userSocieties.map((us) => us.userId), "DRAFTS_READY", "email"),
@@ -297,115 +395,26 @@ async function notifyManagersOfDrafts(
     .filter((u): u is { email: string; firstName: string | null; lastName: string | null } =>
       Boolean(u?.email)
     );
-  if (recipients.length === 0) return;
+  if (recipients.length === 0) return { sent: 0, failures: [] };
 
   const { sendDraftsReadyEmail } = await import("@/lib/email");
+  let sent = 0;
+  const failures: string[] = [];
   for (const user of recipients) {
     const recipientName = `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || null;
-    await sendDraftsReadyEmail({
-      to: user.email,
-      recipientName,
-      societyName: society.name,
-      societyId,
-      drafts,
-    });
-  }
-}
-
-// Helpers - repliques des fonctions dans invoice.ts, sans dependance auth
-
-function computeNextDueDate(
-  startDate: Date,
-  frequency: string,
-  referenceDate: Date,
-  billingAnchor?: { month: number; day: number } | null
-): Date | null {
-  // Les fréquences trimestrielle / semestrielle / annuelle sont alignées sur
-  // le calendrier civil par computePeriod (Q1 = jan-mar, etc.). Si on partait
-  // du startDate du bail, un bail démarré au milieu d'un trimestre (ex. 1er
-  // février) atterrirait sur des bornes décalées (02, 05, 08, 11) et le cron
-  // skiperait des périodes civiles entières. On aligne donc explicitement.
-  const refYear = referenceDate.getFullYear();
-  const refMonth = referenceDate.getMonth();
-
-  let candidate: Date;
-  switch (frequency) {
-    case "TRIMESTRIEL": {
-      const nextQuarterStartMonth = Math.floor(refMonth / 3) * 3 + 3;
-      candidate = new Date(refYear + Math.floor(nextQuarterStartMonth / 12), nextQuarterStartMonth % 12, 1);
-      break;
-    }
-    case "SEMESTRIEL": {
-      const nextSemesterStartMonth = Math.floor(refMonth / 6) * 6 + 6;
-      candidate = new Date(refYear + Math.floor(nextSemesterStartMonth / 12), nextSemesterStartMonth % 12, 1);
-      break;
-    }
-    case "ANNUEL": {
-      // Anchor personnalisé (ex: bail à terme échu au 1er juillet). Le cycle
-      // court de (anchor+1j) à anchor de l'année suivante. La prochaine
-      // "due date" = prochain jour anchor après referenceDate.
-      if (billingAnchor) {
-        const anchorMonth = billingAnchor.month - 1;
-        const anchorDay = billingAnchor.day;
-        // Tentative dans l'année courante
-        const thisYearAnchor = new Date(refYear, anchorMonth, anchorDay);
-        if (thisYearAnchor > referenceDate) {
-          candidate = thisYearAnchor;
-        } else {
-          candidate = new Date(refYear + 1, anchorMonth, anchorDay);
-        }
-      } else {
-        candidate = new Date(refYear + 1, 0, 1);
-      }
-      break;
-    }
-    case "MENSUEL":
-    default: {
-      const nextMonth = refMonth + 1;
-      candidate = new Date(refYear + Math.floor(nextMonth / 12), nextMonth % 12, 1);
-      break;
+    try {
+      const result = await sendDraftsReadyEmail({
+        to: user.email,
+        recipientName,
+        societyName: society.name,
+        societyId,
+        drafts,
+      });
+      if (result?.success) sent++;
+      else failures.push(result?.error ?? "envoi refusé");
+    } catch (err) {
+      failures.push(err instanceof Error ? err.message : String(err));
     }
   }
-
-  // Ne jamais retourner une date antérieure au début du bail
-  const startFloor = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
-  if (candidate < startFloor) {
-    return startFloor;
-  }
-  return candidate;
-}
-
-function computePeriod(
-  periodMonth: string,
-  frequency: string,
-  billingAnchor?: { month: number; day: number } | null,
-  dueDate?: Date
-): { periodStart: Date; periodEnd: Date } {
-  const [y, m] = periodMonth.split("-").map(Number);
-  switch (frequency) {
-    case "TRIMESTRIEL": {
-      const q = Math.floor((m - 1) / 3);
-      return { periodStart: new Date(y, q * 3, 1), periodEnd: new Date(y, q * 3 + 3, 0) };
-    }
-    case "SEMESTRIEL": {
-      const s = Math.floor((m - 1) / 6);
-      return { periodStart: new Date(y, s * 6, 1), periodEnd: new Date(y, s * 6 + 6, 0) };
-    }
-    case "ANNUEL": {
-      // Période annuelle alignée sur un anchor contractuel (ex: terme échu
-      // au 1er juillet) : la facture émise au jour anchor solde la période
-      // qui s'achève la veille. Cycle : [anchor N-1, anchor N - 1 jour].
-      if (billingAnchor && dueDate) {
-        const periodEnd = new Date(dueDate);
-        periodEnd.setDate(periodEnd.getDate() - 1);
-        const periodStart = new Date(periodEnd);
-        periodStart.setFullYear(periodStart.getFullYear() - 1);
-        periodStart.setDate(periodStart.getDate() + 1);
-        return { periodStart, periodEnd };
-      }
-      return { periodStart: new Date(y, 0, 1), periodEnd: new Date(y, 12, 0) };
-    }
-    default:
-      return { periodStart: new Date(y, m - 1, 1), periodEnd: new Date(y, m, 0) };
-  }
+  return { sent, failures };
 }
