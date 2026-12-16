@@ -35,6 +35,56 @@ jobs:
           test -f prisma/migrations/migration_lock.toml || (echo "ERROR: prisma/migrations/ manquant — utiliser db:migrate, pas db:push" && exit 1)
           test $(ls prisma/migrations/*.sql prisma/migrations/**/*.sql 2>/dev/null | wc -l) -gt 0 || (echo "ERROR: Aucun fichier SQL dans prisma/migrations/" && exit 1)
 
+  # Audit A292-A293 (16/12/2026) : une base PostgreSQL vierge doit être
+  # reconstruite à l'identique du schéma Prisma par les seules migrations
+  # (reprise après incident, nouvel environnement). Même chemin que le build
+  # Vercel (scripts/prisma-migrate-safe.sh → prisma migrate deploy), contre un
+  # conteneur PostgreSQL 16 local au job — jamais une base distante.
+  # SKIP_PRISMA_MIGRATE n'est volontairement PAS défini pour ce job.
+  migrations:
+    name: Migrations sur base vierge
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mygestia_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mygestia_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mygestia_ci
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/mygestia_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - run: npm ci --legacy-peer-deps
+      - name: Appliquer toutes les migrations sur la base vierge (chemin du build Vercel)
+        run: bash scripts/prisma-migrate-safe.sh
+      - name: Aucun écart entre la base migrée et prisma/schema.prisma
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - name: Second passage sans migration en attente
+        run: npx prisma migrate deploy
+      - name: Idempotence des migrations à partir du rattrapage A293 (ré-exécution sur base complète)
+        run: |
+          for f in prisma/migrations/*/migration.sql; do
+            name=$(basename "$(dirname "$f")")
+            if [[ "$name" > "20261216119999" ]]; then
+              echo "Ré-exécution de $name"
+              npx prisma db execute --file "$f"
+            fi
+          done
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
   test:
     name: Unit Tests
     runs-on: ubuntu-24.04
@@ -89,7 +139,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
-    needs: [quality, test, e2e]
+    needs: [quality, test, e2e, migrations]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
