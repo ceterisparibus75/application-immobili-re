@@ -17,6 +17,8 @@ type CandidateActionsProps = {
   convertedTenantId: string | null;
   /** Locataire créé puis archivé (A369) : fiche inaccessible, aucune recréation. */
   convertedTenantArchived?: boolean;
+  /** Locataire créé introuvable (fiche supprimée) : libellé distinct de l'archivage. */
+  convertedTenantMissing?: boolean;
   /** Date d'archivage déjà formatée, si connue. */
   convertedTenantArchivedAt?: string | null;
   /** Locataire archivé restaurable (présent, non anonymisé). */
@@ -29,6 +31,7 @@ export function CandidateActions({
   contact,
   convertedTenantId,
   convertedTenantArchived = false,
+  convertedTenantMissing = false,
   convertedTenantArchivedAt = null,
   restorableTenantId = null,
 }: CandidateActionsProps) {
@@ -63,7 +66,12 @@ export function CandidateActions({
 
   return (
     <div className="space-y-2">
-      {convertedTenantArchived ? (
+      {convertedTenantMissing ? (
+        <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
+          Le locataire créé depuis cette candidature n&apos;est plus accessible.
+          Aucun nouveau locataire ne sera créé depuis cette candidature.
+        </p>
+      ) : convertedTenantArchived ? (
         <div className="space-y-2">
           <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
             Le locataire créé depuis cette candidature a été archivé
@@ -97,7 +105,7 @@ export function CandidateActions({
           {!isPending && <ArrowRight className="h-4 w-4" />}
         </Button>
       )}
-      {!convertedTenantId && !convertedTenantArchived && missingEmail && (
+      {!convertedTenantId && !convertedTenantArchived && !convertedTenantMissing && missingEmail && (
         <p className="text-xs text-muted-foreground">
           Le courriel du candidat manque : complétez-le avec « Modifier les coordonnées » avant de créer le locataire.
         </p>

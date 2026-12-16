@@ -475,14 +475,13 @@ describe("convertCandidateToTenant", () => {
       convertedAt: new Date(),
       convertedTenantId: "tenant-archive",
     } as never);
-    // Le locataire archivé (deletedAt renseigné) n'est pas trouvé par la lecture filtrée.
-    prismaMock.tenant.findFirst.mockResolvedValue(null as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-archive", deletedAt: new Date("2026-12-10") } as never);
 
     const r = await convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID);
 
     expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith({
-      where: { id: "tenant-archive", societyId: SOCIETY_ID, deletedAt: null },
-      select: { id: true },
+      where: { id: "tenant-archive", societyId: SOCIETY_ID },
+      select: { id: true, deletedAt: true },
     });
     expect(r.success).toBe(false);
     expect(r.data).toBeUndefined();
@@ -490,6 +489,23 @@ describe("convertCandidateToTenant", () => {
     expect(r.error).toMatch(/Aucun nouveau locataire/);
     expect(prismaMock.tenant.create).not.toHaveBeenCalled();
     expect(prismaMock.candidate.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("A369 : candidature convertie dont le locataire n'existe plus → libellé distinct de l'archivage", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.candidate.findFirst.mockResolvedValue({
+      ...candidate,
+      convertedAt: new Date(),
+      convertedTenantId: "tenant-disparu",
+    } as never);
+    prismaMock.tenant.findFirst.mockResolvedValue(null as never);
+
+    const r = await convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID);
+
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/n'est plus accessible/);
+    expect(r.error).not.toMatch(/archivé/);
+    expect(prismaMock.tenant.create).not.toHaveBeenCalled();
   });
 
   it("A367 : une correction du courriel validée après la lecture préalable est reprise sur le locataire et le contact", async () => {
@@ -533,7 +549,7 @@ describe("convertCandidateToTenant", () => {
     expect(prismaMock.tenant.create).not.toHaveBeenCalled();
   });
 
-  it("A368 : verrou consultatif par société et courriel normalisé, pris avant la recherche du locataire", async () => {
+  it("A368 : verrou consultatif par société et courriel, minuscules calculées par PostgreSQL, pris avant la recherche du locataire", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.candidate.findFirst.mockResolvedValue({ ...candidate, email: "  Marie.Dupont@Example.com " } as never);
 
@@ -541,20 +557,31 @@ describe("convertCandidateToTenant", () => {
 
     expect(r.success).toBe(true);
     expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
-    const [strings, key] = prismaMock.$executeRaw.mock.calls[0] as unknown as [TemplateStringsArray, string];
-    expect(strings.join("?")).toContain("pg_advisory_xact_lock(hashtext(?))");
-    expect(key).toBe(`candidate-conversion:${SOCIETY_ID}:marie.dupont@example.com`);
+    const [strings, ...values] = prismaMock.$executeRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...string[]];
+    expect(strings.join("?")).toBe(
+      "SELECT pg_advisory_xact_lock(hashtext('candidate-conversion:' || ?::text || ':' || lower(?::text)))",
+    );
+    // Courriel épuré (espaces) mais PAS mis en minuscules côté JS : même règle que ILIKE.
+    expect(values).toEqual([SOCIETY_ID, "Marie.Dupont@Example.com"]);
     expect(prismaMock.$executeRaw.mock.invocationCallOrder[0])
       .toBeLessThan(prismaMock.tenant.findFirst.mock.invocationCallOrder[0]);
   });
 
-  it("A368 : deux candidatures distinctes au même courriel converties simultanément → un seul locataire et un seul contact", async () => {
+  // Minuscules « à la PostgreSQL » : caractère par caractère, sans la règle
+  // contextuelle du sigma final que JS applique (« ΣΑΣ » → « σας » en JS,
+  // « σασ » pour lower() et ILIKE).
+  const pgLower = (value: string) => Array.from(value, (c) => c.toLowerCase()).join("");
+
+  it.each([
+    ["casse latine", "doublon@example.invalid", "Doublon@example.invalid"],
+    ["sigma final grec", "ΣΑΣ@example.gr", "σασ@example.gr"],
+  ])("A368 : deux candidatures distinctes au même courriel (%s) converties simultanément → un seul locataire et un seul contact", async (_label, emailA, emailB) => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     // Base simulée : deux candidatures, transactions concurrentes, verrous
     // consultatifs de transaction (libérés à la fin de la transaction).
     const rows: Record<string, typeof candidate> = {
-      "cand-a": { ...candidate, id: "cand-a", email: "doublon@example.invalid" },
-      "cand-b": { ...candidate, id: "cand-b", email: "Doublon@example.invalid" },
+      "cand-a": { ...candidate, id: "cand-a", email: emailA },
+      "cand-b": { ...candidate, id: "cand-b", email: emailB },
     };
     const tenants: { id: string; email: string }[] = [];
     const contacts: unknown[] = [];
@@ -578,7 +605,11 @@ describe("convertCandidateToTenant", () => {
           findFirst: async (args: { where: { id: string } }) => ({ ...rows[args.where.id] }),
           update: async () => ({}),
         },
-        $executeRaw: async (_strings: TemplateStringsArray, key: string) => {
+        $executeRaw: async (strings: TemplateStringsArray, ...values: string[]) => {
+          // Évaluation de la clé comme PostgreSQL : concaténation + lower() SQL.
+          const key = strings.join("?").includes("lower(")
+            ? `candidate-conversion:${values[0]}:${pgLower(values[1])}`
+            : values[0];
           while (locks.has(key)) await locks.get(key);
           let release!: () => void;
           locks.set(key, new Promise<void>((resolve) => { release = () => { locks.delete(key); resolve(); }; }));
@@ -587,7 +618,8 @@ describe("convertCandidateToTenant", () => {
         },
         tenant: {
           findFirst: async (args: { where: { email: { equals: string } } }) => {
-            const found = tenants.find((t) => t.email.toLowerCase() === args.where.email.equals.toLowerCase());
+            // ILIKE : comparaison sans casse, règle de PostgreSQL.
+            const found = tenants.find((t) => pgLower(t.email) === pgLower(args.where.email.equals));
             await tick(); // laisse l'autre transaction avancer (course de l'audit)
             return found ?? null;
           },
