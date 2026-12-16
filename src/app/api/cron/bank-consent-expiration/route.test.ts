@@ -138,4 +138,54 @@ describe("GET /api/cron/bank-consent-expiration", () => {
     expect(store.map((n) => n.userId)).toEqual(["u-1", "u-2"]);
     expect(prismaMock.bankConnection.update).toHaveBeenCalledOnce();
   });
+
+  it("A283 — J-15 : courriel accepté puis notification en échec ; le passage suivant ne reprend que la notification", async () => {
+    const store = installNotificationStore();
+    const create = prismaMock.notification.create.getMockImplementation();
+    prismaMock.notification.create.mockImplementation((async (args: { data: { userId: string } }) => {
+      if (args.data.userId === "u-1") throw new Error("base indisponible");
+      return create?.(args as never);
+    }) as never);
+
+    const first = await GET(request());
+    const firstBody = await first.json();
+    expect(sendBankConsentExpiryEmail).toHaveBeenCalledTimes(2);
+    expect(firstBody.results[0]).toMatchObject({ skipped: "some recipients not reached, will retry" });
+    expect(first.status).toBe(500);
+    expect(firstBody).toMatchObject({ success: false, outcome: "failure" });
+    expect(prismaMock.bankConnection.update).not.toHaveBeenCalled();
+
+    // Passage suivant : la preuve d'envoi acceptée du courriel de u-1 marque le canal courriel.
+    prismaMock.notification.create.mockImplementation(create as never);
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([{ recipientEmail: "UN@test.fr" }] as never);
+    sendBankConsentExpiryEmail.mockClear();
+
+    const second = await GET(request());
+    expect(sendBankConsentExpiryEmail).not.toHaveBeenCalled();
+    expect(store.map((n) => n.userId).sort()).toEqual(["u-1", "u-2"]);
+    expect(prismaMock.bankConnection.update).toHaveBeenCalledOnce();
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({ success: true, outcome: "success" });
+
+    // Marqueur du canal courriel : preuves acceptées de cette connexion depuis le début du stade J-15.
+    expect(prismaMock.emailDeliveryProof.findMany).toHaveBeenLastCalledWith({
+      where: {
+        societyId: "soc-1",
+        entityType: "BankConnection",
+        entityId: "conn-1",
+        status: { in: ["SENT", "DELIVERED", "BOUNCED", "COMPLAINED", "DELIVERY_DELAYED"] },
+        sentAt: { gte: new Date("2026-12-12T08:00:00.000Z") },
+        recipientEmail: { in: ["un@test.fr"], mode: "insensitive" },
+      },
+      select: { recipientEmail: true },
+    });
+  });
+
+  it("A283 — un courriel accepté au stade précédent ne dispense pas du courriel du nouveau stade", async () => {
+    installNotificationStore();
+    // La requête est bornée au début du stade : une preuve plus ancienne n'est pas renvoyée.
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never);
+    await GET(request());
+    expect(sendBankConsentExpiryEmail).toHaveBeenCalledTimes(2);
+  });
 });

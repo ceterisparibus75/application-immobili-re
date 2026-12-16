@@ -127,3 +127,41 @@ export function invoiceOutstanding(invoice: OutstandingInvoice, options: Outstan
   const remaining = round2(target - invoicePaidAmount(scoped) - invoiceCreditedAmount(scoped));
   return Math.max(0, remaining);
 }
+
+/**
+ * Montant exigible net d'une facture (audit A280 du 16/12/2026) : montant attendu
+ * (TTC, ou net du mandataire en gestion de tiers) moins les avoirs émis rattachés,
+ * à la date d'arrêté si elle est donnée. Dénominateur unique du taux de
+ * recouvrement : une facture de 1 000 € créditée de 200 € et réglée de 800 € est
+ * recouvrée à 100 %. Jamais négatif.
+ */
+export function invoiceNetDue(invoice: OutstandingInvoice, options: OutstandingOptions = {}): number {
+  const scoped = invoiceAsOf(invoice, options.asOf);
+  return Math.max(0, round2(invoiceExpectedAmount(scoped, options.basis) - invoiceCreditedAmount(scoped)));
+}
+
+/**
+ * Recouvrement d'un ensemble de factures à une date (A280) : exigible net
+ * (`invoiceNetDue`), reste dû (`invoiceOutstanding`) et recouvré = exigible − reste
+ * dû (un trop-perçu n'augmente pas le taux). Taux `null` si rien n'est exigible.
+ */
+export function invoiceRecovery(
+  invoices: readonly OutstandingInvoice[],
+  options: OutstandingOptions = {},
+): { netDue: number; outstanding: number; recovered: number; rate: number | null } {
+  let netDueCents = 0;
+  let outstandingCents = 0;
+  for (const invoice of invoices) {
+    const due = Math.round(invoiceNetDue(invoice, options) * 100);
+    const open = Math.min(due, Math.round(invoiceOutstanding(invoice, options) * 100));
+    netDueCents += due;
+    outstandingCents += open;
+  }
+  const recoveredCents = netDueCents - outstandingCents;
+  return {
+    netDue: netDueCents / 100,
+    outstanding: outstandingCents / 100,
+    recovered: recoveredCents / 100,
+    rate: netDueCents > 0 ? recoveredCents / netDueCents : null,
+  };
+}

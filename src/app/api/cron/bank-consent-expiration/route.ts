@@ -6,6 +6,7 @@ import { verifyCronSecret } from "@/lib/cron-auth";
 import { sendBankConsentExpiryEmail } from "@/lib/email";
 import { alreadyNotifiedUserIds } from "@/lib/notifications-internal";
 import { deliverEmail } from "@/lib/email-delivery";
+import { cronJsonResponse } from "@/lib/cron-result";
 
 // Vercel Pro : budget runtime pour balayer toutes les sociétés sans coupure.
 export const maxDuration = 300;
@@ -29,6 +30,17 @@ import type { NotificationType } from "@/generated/prisma/client";
  *
  * Planifié dans vercel.json : "0 8 * * *" (quotidien 8h).
  */
+
+/** Début de chaque stade, en jours avant l'expiration (`stageFor` : daysUntil ≤ N). */
+const STAGE_START_DAYS: Record<"D15" | "D7" | "D2" | "EXPIRED", number> = {
+  D15: 15,
+  D7: 7,
+  D2: 2,
+  EXPIRED: 0,
+};
+
+/** Statuts d'une preuve d'envoi dont le courriel a été accepté par la messagerie. */
+const ACCEPTED_PROOF_STATUSES = ["SENT", "DELIVERED", "BOUNCED", "COMPLAINED", "DELIVERY_DELAYED"] as const;
 
 const STAGE_ORDER: Record<string, number> = {
   D15: 1,
@@ -177,7 +189,32 @@ export async function GET(req: NextRequest) {
     // compté. Suivi par destinataire (A250) : un membre est « prévenu » quand sa
     // notification de la connexion et du stade existe (elle suit un envoi accepté,
     // part seule pour un membre sans adresse, ou sert de repli après un refus).
+    //
+    // A283 (16/12/2026) : réussite suivie PAR CANAL. Canal interne = la notification
+    // ci-dessus ; canal courriel = une preuve d'envoi acceptée (EmailDeliveryProof,
+    // créée par `sendMail` pour cette connexion) datée depuis le début du stade. Un
+    // destinataire dont le courriel est parti mais dont la notification a échoué ne
+    // reçoit au passage suivant QUE la notification. Si la preuve n'a pas pu être
+    // écrite (incident de base pendant l'envoi), le courriel peut repartir une fois.
+    const stageStart = new Date(expiresAt.getTime() - STAGE_START_DAYS[stage] * 86_400_000);
     const pending = memberships.filter((m) => !alreadyServed.has(m.userId));
+    const pendingEmails = pending
+      .map((m) => m.user?.email?.trim().toLowerCase())
+      .filter((email): email is string => Boolean(email));
+    const acceptedProofs = pendingEmails.length === 0
+      ? []
+      : (await prisma.emailDeliveryProof.findMany({
+          where: {
+            societyId: connection.societyId,
+            entityType: "BankConnection",
+            entityId: connection.id,
+            status: { in: [...ACCEPTED_PROOF_STATUSES] },
+            sentAt: { gte: stageStart },
+            recipientEmail: { in: pendingEmails, mode: "insensitive" },
+          },
+          select: { recipientEmail: true },
+        })) ?? [];
+    const alreadyEmailed = new Set(acceptedProofs.map((proof) => proof.recipientEmail.trim().toLowerCase()));
     let sentCount = 0;
     let reached = 0;
     const servedNow = new Set<string>();
@@ -189,6 +226,13 @@ export async function GET(req: NextRequest) {
           servedNow.add(membership.userId);
           reached++;
         }
+        continue;
+      }
+
+      // Courriel déjà accepté à ce stade : seul le canal manquant (notification) est repris.
+      if (alreadyEmailed.has(email.trim().toLowerCase())) {
+        reached++;
+        if (await notify(membership.userId)) servedNow.add(membership.userId);
         continue;
       }
 
@@ -260,5 +304,9 @@ export async function GET(req: NextRequest) {
     results.push({ connectionId: connection.id, stage, recipients: sentCount });
   }
 
-  return NextResponse.json({ success: true, processed: results.length, results });
+  // Règle commune des tâches planifiées (A248) : une connexion dont le stade n'a pas
+  // pu être enregistré (destinataires non joints, nouvel essai) est un échec.
+  const failed = results.filter((r) => r.skipped?.endsWith("will retry")).length;
+  const succeeded = results.filter((r) => !r.skipped).length;
+  return cronJsonResponse({ processed: results.length, results }, { succeeded, failed });
 }
