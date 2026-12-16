@@ -132,7 +132,7 @@ export function computeNextRunAt(frequency: string, fromDate?: Date): Date {
 }
 
 /** Type d'entité des preuves d'envoi des rapports programmés (suivi par destinataire, A362). */
-export const REPORT_SCHEDULE_PROOF_ENTITY = "REPORT_SCHEDULE";
+export { REPORT_SCHEDULE_PROOF_ENTITY } from "@/lib/report-delivery-proofs";
 
 /**
  * Clé stable de la période d'envoi d'une planification (A362, 16/12/2026) :

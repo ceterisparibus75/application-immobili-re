@@ -32,10 +32,17 @@ function tenantLabel(tenant: TenantName | null | undefined): string {
 
 const centsEq = (a: number, b: number) => Math.abs(a - b) < 0.005;
 const fmtMonth = (v: number) => (centsEq(v, 0) ? "-" : pdfCur(v));
-/** Montant mensuel du détail : euros arrondis, sans symbole (colonnes de 34 pt lisibles jusqu'à 999 999). */
+/**
+ * Montant mensuel du détail : euros arrondis, sans symbole (colonnes de 34 pt lisibles jusqu'à
+ * 999 999). Relecture du 16/12/2026 : au-delà, « 1,2 M » (millions à une décimale) — avant,
+ * `drawTableRow` coupait « 1 000 000 » en « 1 000 00 », montant faux sans « … ».
+ */
 const fmtMonthShort = (v: number) => {
   const rounded = Math.round(v);
   if (rounded === 0) return centsEq(v, 0) ? "-" : "0";
+  if (Math.abs(rounded) >= 1_000_000) {
+    return `${(rounded / 1_000_000).toFixed(1).replace(".", ",")} M`;
+  }
   const digits = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
   return rounded < 0 ? `-${digits}` : digits;
 };

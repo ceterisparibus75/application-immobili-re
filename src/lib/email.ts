@@ -356,7 +356,8 @@ export type SendMailOptions = {
   tags?: Array<{ name: string; value: string }>;
   /**
    * Clé d'idempotence stable fournie par l'appelant (A362, rapports programmés :
-   * `report:<planification>:<période>:<destinataire>`), à la place de la clé par
+   * `report:<planification>:<période>:<destinataire>` ; A447, rapports de dataroom :
+   * `dataroom-report:<dataroom>:<période>:<empreinte>`), à la place de la clé par
    * preuve. Avec elle, une réponse perdue (aucun code HTTP, ou exception pendant
    * l'appel) laisse la preuve « en cours d'envoi » (SENDING) : résultat incertain,
    * compté comme remis par l'appelant et jamais renvoyé.
@@ -1206,6 +1207,10 @@ export interface DataroomReportEmailParams {
   lastAccessedAt: string | null;
   recentAccesses: Array<{ date: string; visitor: string }>;
   dataroomUrl: string;
+  /** Preuve d'envoi par dataroom, période et destinataire (A447). */
+  proofContext?: EmailDeliveryProofContext;
+  /** Clé d'idempotence stable par dataroom, période et destinataire (A447). */
+  idempotencyKey?: string;
 }
 
 export async function sendDataroomReportEmail(params: DataroomReportEmailParams): Promise<EmailResult> {
@@ -1239,8 +1244,9 @@ export async function sendDataroomReportEmail(params: DataroomReportEmailParams)
     undefined,
     undefined,
     undefined,
-    undefined,
-    params.societyId
+    params.proofContext,
+    params.societyId,
+    params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined
   );
 }
 

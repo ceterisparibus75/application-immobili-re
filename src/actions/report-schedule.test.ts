@@ -70,11 +70,33 @@ describe("report schedule actions", () => {
 
       expect(result.success).toBe(true);
       expect(result.data?.schedules).toHaveLength(1);
+      expect(result.data?.schedules[0].knownRejections).toEqual([]);
       expect(prismaMock.reportSchedule.findMany).toHaveBeenCalledWith({
         where: { societyId: "society-1" },
         include: { createdBy: { select: { name: true, email: true } } },
         orderBy: { createdAt: "desc" },
       });
+    });
+
+    it("A444 — signale les rejets connus de la dernière période envoyée seulement", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findMany.mockResolvedValue([
+        { id: "schedule-1", name: "Mensuel", frequency: "MENSUEL", reportTypes: [], recipients: ["a@x.fr", "b@x.fr"],
+          isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
+      ] as never);
+      prismaMock.emailDeliveryProof.findMany
+        .mockResolvedValueOnce([{ entityId: "schedule-1:M:2026-05" }, { entityId: "schedule-1:M:2026-04" }] as never)
+        .mockResolvedValueOnce([
+          { entityId: "schedule-1:M:2026-05", recipientEmail: "a@x.fr", status: "BOUNCED" },
+          { entityId: "schedule-1:M:2026-05", recipientEmail: "b@x.fr", status: "DELIVERED" },
+        ] as never);
+
+      const result = await getReportSchedules("society-1");
+
+      expect(result.data?.schedules[0].knownRejections).toEqual(["a@x.fr"]);
+      expect(prismaMock.emailDeliveryProof.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ societyId: "society-1", entityId: { in: ["schedule-1:M:2026-05"] } }),
+      }));
     });
   });
 

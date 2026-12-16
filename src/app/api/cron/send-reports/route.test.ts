@@ -34,7 +34,7 @@ vi.mock("@/lib/env", () => ({ env: process.env }));
 const { reportError } = vi.hoisted(() => ({ reportError: vi.fn() }));
 vi.mock("@/lib/non-blocking-log", () => ({ reportError, logNonBlocking: vi.fn() }));
 
-const DATAROOMS = { due: 0, sent: 0, skipped: 0, errors: 0, emailsSent: 0, emailsFailed: 0 };
+const DATAROOMS = { due: 0, sent: 0, skipped: 0, errors: 0, partial: 0, emailsSent: 0, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0 };
 const { sendDueDataroomReports } = vi.hoisted(() => ({ sendDueDataroomReports: vi.fn() }));
 vi.mock("@/lib/dataroom-reports", () => ({ sendDueDataroomReports }));
 
@@ -111,7 +111,7 @@ describe("GET /api/cron/send-reports", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, outcome: "success", total: 1, sent: 1, errors: 0, skipped: 0, emailsSent: 1, emailsFailed: 0, emailsAlreadySent: 0, datarooms: DATAROOMS });
+    expect(body).toEqual({ success: true, outcome: "success", total: 1, sent: 1, errors: 0, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 1, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0, datarooms: DATAROOMS });
     expect(computeReportYear).toHaveBeenCalledWith("MONTHLY", new Date("2026-04-26T08:00:00.000Z"));
     expect(generateConsolidatedReport).toHaveBeenCalledWith("soc-1", ["suivi-mensuel"], 2026);
     expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(
@@ -119,7 +119,7 @@ describe("GET /api/cron/send-reports", () => {
     );
     expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: { id: "sched-1", nextRunAt: expect.any(Date) },
+        where: { id: "sched-1", nextRunAt: expect.any(Date), isActive: true },
         data: expect.objectContaining({ lastSentAt: expect.any(Date), nextRunAt: expect.any(Date) }),
       })
     );
@@ -146,7 +146,7 @@ describe("GET /api/cron/send-reports", () => {
       }) as never
     );
     const body = await response.json();
-    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, emailsSent: 0, emailsFailed: 0, emailsAlreadySent: 0, datarooms: DATAROOMS });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 0, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0, datarooms: DATAROOMS });
     expect(lastSentUpdates()).toHaveLength(0);
     expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-failed", expect.any(Error), expect.any(Object));
   });
@@ -174,7 +174,7 @@ describe("GET /api/cron/send-reports", () => {
 
     const body = await run();
 
-    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, emailsSent: 0, emailsFailed: 2, emailsAlreadySent: 0, datarooms: DATAROOMS });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 0, emailsFailed: 2, emailsAlreadySent: 0, emailsRejected: 0, datarooms: DATAROOMS });
     expect(lastSentUpdates()).toHaveLength(0);
     expect(reportError).toHaveBeenCalledTimes(2);
   });
@@ -187,7 +187,8 @@ describe("GET /api/cron/send-reports", () => {
 
     const body = await run();
 
-    expect(body).toMatchObject({ sent: 1, errors: 0, emailsSent: 1, emailsFailed: 1 });
+    // A445 : planification avancée (A70) mais bilan partiel transmis à la supervision.
+    expect(body).toMatchObject({ sent: 1, errors: 0, partial: 1, emailsSent: 1, emailsFailed: 1, outcome: "partial", success: false });
     expect(lastSentUpdates()).toHaveLength(1);
     expect(reportError).toHaveBeenCalledWith(
       "cron/send-reports.send-failed",
@@ -439,6 +440,101 @@ describe("GET /api/cron/send-reports", () => {
       await run();
       expect(state.nextRunAt).toEqual(new Date("2026-04-01T08:00:00.000Z"));
       expect(state.lastSentAt).toBeNull();
+    });
+  });
+
+  describe("Audit A444 à A446 — scénarios de l'audit, résultat inversé", () => {
+    const addr = "a@example.invalid";
+
+    it("A444 — une preuve BOUNCED isolée : ni annoncée comme envoyée, ni datée, ni renvoyée ; rejet compté et signalé", async () => {
+      prismaMock.reportSchedule.findMany.mockResolvedValue([schedule([addr])] as never);
+      prismaMock.emailDeliveryProof.findMany.mockResolvedValue([{ recipientEmail: addr, status: "BOUNCED" }] as never);
+      const response = await GET(new Request("http://localhost/api/cron/send-reports", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+      const body = await response.json();
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ outcome: "failure", sent: 0, errors: 1, emailsSent: 0, emailsAlreadySent: 0, emailsRejected: 1 });
+      expect(sendConsolidatedReportEmail).not.toHaveBeenCalled();
+      expect(generateConsolidatedReport).not.toHaveBeenCalled();
+      expect(lastSentUpdates()).toHaveLength(0);
+      expect(reportError).toHaveBeenCalledWith(
+        "cron/send-reports.rejected-recipients",
+        expect.any(Error),
+        expect.objectContaining({ recipients: [addr], periodKey: "M:2026-04" })
+      );
+      // Rien à retenter dans la période : l'échéance passe à la suivante (pas de boucle d'erreurs).
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith({
+        where: { id: "sched-1", nextRunAt: expect.any(Date) },
+        data: { nextRunAt: new Date("2026-05-26T08:00:00.000Z") },
+      });
+    });
+
+    it("A444 — un rejet connu et un nouveau destinataire servi : envoyé, rejet compté à part, bilan partiel", async () => {
+      prismaMock.reportSchedule.findMany.mockResolvedValue([schedule([addr, "b@test.fr"])] as never);
+      prismaMock.emailDeliveryProof.findMany.mockResolvedValue([{ recipientEmail: addr, status: "BOUNCED" }] as never);
+      const body = await run();
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledTimes(1);
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "b@test.fr" }));
+      expect(body).toMatchObject({ outcome: "partial", sent: 1, partial: 1, emailsSent: 1, emailsRejected: 1, emailsAlreadySent: 0 });
+      expect(lastSentUpdates()).toHaveLength(1);
+    });
+
+    it("A444 — preuve BOUNCED puis preuve DELIVERED du même destinataire : remis, pas de rejet", async () => {
+      prismaMock.reportSchedule.findMany.mockResolvedValue([schedule([addr])] as never);
+      prismaMock.emailDeliveryProof.findMany.mockResolvedValue([
+        { recipientEmail: addr, status: "BOUNCED" },
+        { recipientEmail: addr.toUpperCase(), status: "DELIVERED" },
+      ] as never);
+      const body = await run();
+      expect(body).toMatchObject({ outcome: "success", sent: 1, emailsAlreadySent: 1, emailsRejected: 0 });
+    });
+
+    it("A445 — un refus sur deux : bilan partiel (HTTP 207), planification avancée", async () => {
+      prismaMock.reportSchedule.findMany.mockResolvedValue([schedule([addr, "b@example.invalid"])] as never);
+      sendConsolidatedReportEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+      const response = await GET(new Request("http://localhost/api/cron/send-reports", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+      const body = await response.json();
+      expect(response.status).toBe(207);
+      expect(body).toMatchObject({ outcome: "partial", success: false, emailsFailed: 1, emailsSent: 1, partial: 1 });
+      expect(lastSentUpdates()).toHaveLength(1);
+    });
+
+    it("A445 — dataroom envoyée avec un destinataire refusé : bilan partiel", async () => {
+      sendDueDataroomReports.mockResolvedValue({ ...DATAROOMS, due: 1, sent: 1, partial: 1, emailsSent: 1, emailsFailed: 1 });
+      const response = await GET(new Request("http://localhost/api/cron/send-reports", { headers: { Authorization: "Bearer cron-secret" } }) as never);
+      expect(response.status).toBe(207);
+      expect(await response.json()).toMatchObject({ outcome: "partial" });
+    });
+
+    it("A446 — suppression pendant la génération : rapport parti (option à trancher), rien n'est daté, fait signalé", async () => {
+      const s = { ...schedule([addr]), isActive: true };
+      let exists = true;
+      prismaMock.reportSchedule.findMany.mockImplementation((async () => (exists ? [s] : [])) as never);
+      prismaMock.reportSchedule.updateMany.mockImplementation((async () => ({ count: exists ? 1 : 0 })) as never);
+      generateConsolidatedReport.mockImplementationOnce(async () => {
+        exists = false;
+        return { filename: "rapport.pdf", buffer: Buffer.from("pdf"), includedTypes: ["SUIVI_MENSUEL"], failedTypes: [] };
+      });
+      const body = await run();
+      expect(body).toMatchObject({ sent: 1, emailsSent: 1, changedDuringSend: 1 });
+      expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-changed", expect.any(Error), expect.anything());
+    });
+
+    it("A446 — désactivation pendant la génération : dernier envoi daté (rapport parti) mais signalé", async () => {
+      const data = { ...schedule([addr]), isActive: true, lastSentAt: null as Date | null };
+      prismaMock.reportSchedule.findMany.mockImplementation((async () => (data.isActive ? [{ ...data }] : [])) as never);
+      prismaMock.reportSchedule.updateMany.mockImplementation((async ({ where, data: patch }: { where: { isActive?: boolean; nextRunAt: Date }; data: object }) => {
+        if ((where.isActive !== undefined && where.isActive !== data.isActive) || where.nextRunAt.getTime() !== data.nextRunAt.getTime()) return { count: 0 };
+        Object.assign(data, patch);
+        return { count: 1 };
+      }) as never);
+      generateConsolidatedReport.mockImplementationOnce(async () => {
+        data.isActive = false;
+        return { filename: "rapport.pdf", buffer: Buffer.from("pdf"), includedTypes: ["SUIVI_MENSUEL"], failedTypes: [] };
+      });
+      const body = await run();
+      expect(data).toMatchObject({ isActive: false, lastSentAt: expect.any(Date) });
+      expect(body).toMatchObject({ sent: 1, emailsSent: 1, changedDuringSend: 1 });
+      expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-paused-during-send", expect.any(Error), expect.anything());
     });
   });
 });
