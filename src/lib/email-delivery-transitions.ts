@@ -10,7 +10,7 @@ import type { EmailDeliveryProofStatus } from "@/generated/prisma/client";
  * repasser la preuve à « Livraison retardée ». Règles, communes aux preuves
  * génériques (`EmailDeliveryProof`) et aux preuves des décomptes de charges
  * (`ChargeStatementDelivery`, mêmes statuts) :
- * - rang : SENT (1) < DELIVERY_DELAYED (2) < DELIVERED (3) < BOUNCED = COMPLAINED = FAILED (4) ;
+ * - rang : SENDING (0, preuve créée avant l'appel à Resend — A230) < SENT (1) < DELIVERY_DELAYED (2) < DELIVERED (3) < BOUNCED = COMPLAINED = FAILED (4) ;
  * - BOUNCED, COMPLAINED et FAILED sont terminaux : plus aucune transition
  *   (un rejet ou une plainte peut suivre une livraison ; l'inverse est ignoré) ;
  * - une transition n'est appliquée que vers un rang strictement supérieur ;
@@ -32,6 +32,7 @@ import type { EmailDeliveryProofStatus } from "@/generated/prisma/client";
 export type DeliveryStatus = EmailDeliveryProofStatus;
 
 export const DELIVERY_STATUS_RANK: Record<DeliveryStatus, number> = {
+  SENDING: 0,
   SENT: 1,
   DELIVERY_DELAYED: 2,
   DELIVERED: 3,

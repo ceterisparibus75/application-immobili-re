@@ -682,6 +682,7 @@ model Society {
   transactionAutoTags      TransactionAutoTag[]
   supplierInboxConfig      SupplierInboxConfig?
   supplierInvoices         SupplierInvoice[]
+  supplierInboundAttachments SupplierInboundAttachment[]
   fixedAssets              FixedAsset[]
   legalEvents              LegalEvent[]
   chargeStatementDeliveries ChargeStatementDelivery[]
@@ -2007,6 +2008,7 @@ model ChargeRegularization {
 }
 
 enum ChargeStatementDeliveryStatus {
+  SENDING // Créée avant l'appel à Resend (A230), identifiant Resend rattaché ensuite
   SENT
   DELIVERED
   BOUNCED
@@ -2016,6 +2018,7 @@ enum ChargeStatementDeliveryStatus {
 }
 
 enum EmailDeliveryProofStatus {
+  SENDING // Créée avant l'appel à Resend (A230), identifiant Resend rattaché ensuite
   SENT
   DELIVERED
   BOUNCED
@@ -2165,6 +2168,7 @@ model ChargeStatementDeliveryEvent {
 
   delivery ChargeStatementDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
 
+  @@unique([deliveryId, providerEventId]) // A228 — scripts/20261217_reception_preuves.sql
   @@index([deliveryId])
   @@index([provider, eventType])
   @@index([providerEventId])
@@ -4635,6 +4639,52 @@ model SupplierInboxConfig {
   @@index([inboxSlug])
 }
 
+/// Statut d'une pièce jointe reçue à une boîte de réception de factures (A225).
+enum SupplierInboundAttachmentStatus {
+  RECEIVED // Enregistrée à la réception du webhook, pas encore importée
+  PROCESSING // Import en cours (réservée par un traitement ; reprise si bloquée plus de 10 min)
+  IMPORTED // Facture fournisseur créée (supplierInvoiceId)
+  ERROR // Échec du téléchargement, du stockage ou de l'enregistrement (lastError) — repris
+  IGNORED // Pas un PDF : écartée, sans reprise
+}
+
+/// Pièce jointe reçue par courriel à une boîte de réception de factures (A225, 16/12/2026).
+/// Une ligne par pièce et par société ; une même pièce n'est jamais importée deux fois.
+/// Table créée par scripts/20261217_reception_preuves.sql.
+model SupplierInboundAttachment {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  societyId String
+
+  provider        String    @default("resend")
+  emailId         String // Identifiant Resend du courriel reçu
+  attachmentKey   String // Identifiant Resend de la pièce (sinon Content-ID, sinon rang)
+  position        Int // Rang dans le courriel, à partir de 1
+  fileName        String
+  contentType     String?
+  inboxEmail      String
+  senderEmail     String?
+  emailSubject    String?
+  emailReceivedAt DateTime?
+
+  status        SupplierInboundAttachmentStatus @default(RECEIVED)
+  attempts      Int                             @default(0)
+  lastAttemptAt DateTime?
+  lastError     String?                         @db.Text
+  storagePath   String?
+
+  supplierInvoiceId String?   @unique
+  importedAt        DateTime?
+
+  society         Society          @relation(fields: [societyId], references: [id], onDelete: Cascade)
+  supplierInvoice SupplierInvoice? @relation(fields: [supplierInvoiceId], references: [id], onDelete: SetNull)
+
+  @@unique([societyId, provider, emailId, attachmentKey])
+  @@index([societyId, status])
+  @@index([status, lastAttemptAt])
+}
+
 /// Facture fournisseur — reçue par email ou uploadée manuellement
 model SupplierInvoice {
   id        String   @id @default(cuid())
@@ -4731,6 +4781,7 @@ model SupplierInvoice {
   charge            Charge?            @relation("ChargeSupplierInvoice", fields: [chargeId], references: [id], onDelete: SetNull)
   bankAccount       BankAccount?       @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   fixedAssets       FixedAsset[]
+  inboundAttachment SupplierInboundAttachment?
 
   @@index([societyId])
   @@index([societyId, status])

@@ -6,6 +6,7 @@ import type { StatusTone } from "./status-tone";
  * registre des preuves, fiche d'une preuve, carte de la facture, compteurs du registre.
  */
 export const EMAIL_DELIVERY_PROOF_STATUS_LABELS: Record<EmailDeliveryProofStatus, string> = {
+  SENDING: "En cours d'envoi",
   SENT: "Envoyé",
   DELIVERED: "Livré",
   BOUNCED: "Rejeté",
@@ -15,6 +16,7 @@ export const EMAIL_DELIVERY_PROOF_STATUS_LABELS: Record<EmailDeliveryProofStatus
 };
 
 export const EMAIL_DELIVERY_PROOF_STATUS_TONES: Record<EmailDeliveryProofStatus, StatusTone> = {
+  SENDING: "neutral",
   SENT: "info",
   DELIVERED: "success",
   BOUNCED: "danger",

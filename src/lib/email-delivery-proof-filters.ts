@@ -1,6 +1,7 @@
 import type { EmailDeliveryProofStatus, Prisma } from "@/generated/prisma/client";
 
 const EMAIL_PROOF_STATUSES = new Set<EmailDeliveryProofStatus>([
+  "SENDING",
   "SENT",
   "DELIVERED",
   "BOUNCED",

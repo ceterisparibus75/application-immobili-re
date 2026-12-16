@@ -63,7 +63,7 @@ describe("email-delivery-proof", () => {
     expect(prismaMock.emailDeliveryProof.updateMany).toHaveBeenCalledWith({
       where: {
         id: { in: ["proof-1"] },
-        status: { in: ["SENT", "DELIVERY_DELAYED"] },
+        status: { in: ["SENDING", "SENT", "DELIVERY_DELAYED"] },
         OR: [{ lastEventAt: null }, { lastEventAt: { lte: new Date("2026-05-04T08:00:00.000Z") } }],
       },
       data: expect.objectContaining({
