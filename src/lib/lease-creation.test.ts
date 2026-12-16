@@ -148,6 +148,10 @@ describe("A211 — deux créations simultanées sur le même lot", () => {
     ] as never);
     const order: string[] = [];
     prismaMock.$queryRaw.mockImplementation((async (...args: unknown[]) => {
+      if (typeof (args[0] as { sql?: unknown }).sql === "string") {
+        order.push("numero"); // attribution du numéro de bail (lease-numbering.ts)
+        return [{ value: 1, leasePrefix: null, name: null }];
+      }
       order.push(`lock:${String(args[1])}`);
       return [];
     }) as never);
@@ -160,7 +164,8 @@ describe("A211 — deux créations simultanées sur le même lot", () => {
       importInput({ lot: { existingId: LOT_ID, number: "A1", lotType: "BUREAUX", area: 40 }, secondaryLotIds: [SECONDARY_LOT_ID] }),
     );
     expect(r.success).toBe(true);
-    expect(order).toEqual([`lock:${LOT_ID}`, `lock:${SECONDARY_LOT_ID}`, "check"]);
+    // Numéro attribué en dernier, une fois les lots verrouillés et contrôlés.
+    expect(order).toEqual([`lock:${LOT_ID}`, `lock:${SECONDARY_LOT_ID}`, "check", "numero"]);
   });
 
   it("la seconde création voit, sous verrou, le bail de la première : refus, aucun bail créé", async () => {

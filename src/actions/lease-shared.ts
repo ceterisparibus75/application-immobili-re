@@ -1,5 +1,3 @@
-import { prisma } from "@/lib/prisma";
-
 // Helpers et constantes partagés — pas de "use server".
 
 export function formatTenantName(tenant: {
@@ -47,30 +45,5 @@ export const LEASE_INCLUDE = {
   },
 } as const;
 
-export async function generateLeaseNumber(societyId: string): Promise<string> {
-  const currentYear = new Date().getFullYear();
-
-  const society = await prisma.society.findUnique({
-    where: { id: societyId },
-    select: { leasePrefix: true, nextLeaseNumber: true, leaseNumberYear: true },
-  });
-
-  const prefix = society?.leasePrefix || "BAIL";
-  let nextNumber = (society?.nextLeaseNumber ?? 0) + 1;
-
-  // Reset compteur si nouvelle annee
-  if (society?.leaseNumberYear !== currentYear) {
-    nextNumber = 1;
-  }
-
-  await prisma.society.update({
-    where: { id: societyId },
-    data: {
-      nextLeaseNumber: nextNumber,
-      leaseNumberYear: currentYear,
-    },
-  });
-
-  const paddedNumber = String(nextNumber).padStart(4, "0");
-  return `${prefix}-${currentYear}-${paddedNumber}`;
-}
+// Numéro de bail : attribué dans la transaction de création par
+// `allocateLeaseNumber` (`src/lib/lease-numbering.ts`), seul point d'attribution.

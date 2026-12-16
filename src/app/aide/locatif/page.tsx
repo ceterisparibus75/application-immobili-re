@@ -63,6 +63,10 @@ export default function LocatifPage() {
           <strong>Date de fin :</strong> elle est égale à la date de début plus la durée, ramenée au dernier jour du mois si ce jour n'existe pas (bail d'un mois commençant le 31 janvier : fin le 28 février ; bail de 3 ans commençant le 1er janvier 2026 : échéance au 1er janvier 2029).
         </InfoBox>
 
+        <InfoBox type="info">
+          <strong>Numéro de bail :</strong> chaque bail reçoit à sa création un numéro <span className="font-mono">PRÉFIXE-ANNÉE-NUMÉRO</span>, par exemple <span className="font-mono">ORC-2026-0028</span>. Le préfixe est propre à chaque société : réglez-le dans <strong>Sociétés › Modifier la société › Numérotation des baux</strong> (administrateur de la société). Il compte de 2 à 10 caractères, lettres majuscules et chiffres, sans espace ni tiret ; l'aperçu « Prochain bail » montre le numéro que recevra le prochain bail. Tant qu'aucun préfixe n'est enregistré, l'application utilise celui qu'elle propose à partir du nom de la société : formes juridiques (SCI, SARL, SAS…) et petits mots (de, la, les, et…) retirés, puis les initiales des mots restants (« MTG Holding » → <span className="font-mono">MH</span>) ou, s'il n'en reste qu'un, ses trois premières lettres (« SCI Les Orchidées » → <span className="font-mono">ORC</span>). La suite des numéros repart à 1 chaque 1er janvier et continue si vous changez de préfixe en cours d'année. Deux baux créés en même temps reçoivent toujours deux numéros différents. <strong>Les baux déjà numérotés gardent leur numéro</strong> : il figure peut-être déjà sur des documents envoyés.
+        </InfoBox>
+
         <InfoBox type="tip">
           Brouillon automatique : pendant la saisie d'un <strong>bail complet</strong>, votre saisie est conservée sur cet appareil. Si vous quittez la page avant d'avoir créé le bail, un bandeau vous propose de <strong>Reprendre le brouillon</strong> ou de l'<strong>Ignorer</strong> à votre retour. Le brouillon est propre à votre compte et à la société active, supprimé dès la création du bail, à la déconnexion, ou au bout de 30 jours.
         </InfoBox>

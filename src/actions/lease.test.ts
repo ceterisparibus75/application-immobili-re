@@ -111,24 +111,21 @@ describe("createLease", () => {
     expect(r).toEqual({ success: false, error: "Erreur lors de la création du bail" })
   })
 
-  it("ne remet pas le compteur à 1 si leaseNumberYear est l'année courante (branche if(year) false)", async () => {
+  it("numéro de bail attribué dans la transaction par l'instruction atomique (préfixe de la société)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.lot.findMany.mockResolvedValue([{ id: VALID_CUID, buildingId: "b1" }] as never)
     prismaMock.tenant.findFirst.mockResolvedValue(buildTenantPhysique({ id: VALID_CUID2 }) as never)
     prismaMock.leaseLot.findMany.mockResolvedValue([])
-    prismaMock.society.findUnique.mockResolvedValue({
-      leasePrefix: "BAIL",
-      nextLeaseNumber: 5,
-      leaseNumberYear: new Date().getFullYear(),
-    } as never)
-    prismaMock.society.update.mockResolvedValue({} as never)
+    prismaMock.$queryRaw.mockResolvedValue([{ value: 6, leasePrefix: "ORC", name: "SCI Les Orchidées" }] as never)
     prismaMock.lease.create.mockResolvedValue({ id: "lease-year" } as never)
     prismaMock.lot.updateMany.mockResolvedValue({ count: 1 } as never)
     prismaMock.lot.update.mockResolvedValue({} as never)
     const r = await createLease("society-1", validLeaseInput)
     expect(r.success).toBe(true)
-    expect(prismaMock.society.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ nextLeaseNumber: 6 }) })
+    // Plus de lecture-puis-écriture du compteur hors transaction.
+    expect(prismaMock.society.update).not.toHaveBeenCalled()
+    expect(prismaMock.lease.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ leaseNumber: `ORC-${new Date().getFullYear()}-0006` }) })
     )
   })
 
