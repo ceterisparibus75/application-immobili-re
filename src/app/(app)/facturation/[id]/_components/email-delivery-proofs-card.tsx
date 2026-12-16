@@ -26,6 +26,7 @@ export type EmailDeliveryProofListItem = {
 };
 
 const STATUS_ICONS: Record<string, typeof Clock3> = {
+  SENDING: Clock3,
   SENT: Clock3,
   DELIVERED: CheckCircle2,
   BOUNCED: AlertTriangle,

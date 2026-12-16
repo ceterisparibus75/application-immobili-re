@@ -65,7 +65,7 @@ describe("POST /api/webhooks/resend", () => {
       select: { id: true },
     });
     expect(prismaMock.chargeStatementDelivery.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: { in: ["delivery-1"] }, status: { in: ["SENT", "DELIVERY_DELAYED"] } }),
+      where: expect.objectContaining({ id: { in: ["delivery-1"] }, status: { in: ["SENDING", "SENT", "DELIVERY_DELAYED"] } }),
       data: expect.objectContaining({
         status: "DELIVERED",
         deliveredAt: new Date("2026-05-03T10:00:00.000Z"),

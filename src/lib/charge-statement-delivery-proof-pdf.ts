@@ -27,6 +27,7 @@ type DeliveryProof = {
 
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
+    SENDING: "En cours d'envoi (non confirme par le prestataire)",
     SENT: "Envoye au prestataire email",
     DELIVERED: "Livre au destinataire",
     BOUNCED: "Rejete par le serveur destinataire",
