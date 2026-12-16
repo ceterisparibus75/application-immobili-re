@@ -217,3 +217,31 @@ export function supplierInvoiceAllocationError(input: {
     `pour une base demandée de ${eurosFromCents(requestedCents)}. Réduisez la base amortissable ou consultez les immobilisations liées dans le registre.`
   );
 }
+
+/**
+ * Message d'une clé étrangère rompue à la création d'une immobilisation
+ * (`P2003`, relecture A364) : nomme l'élément supprimé entre la lecture et la
+ * création (facture, immeuble, écriture d'achat ou compte). Les métadonnées de
+ * Prisma varient selon le moteur (`field_name`, contrainte de l'adaptateur) :
+ * on y cherche le nom de la colonne.
+ */
+export function fixedAssetForeignKeyMessage(error: unknown): string {
+  const meta = (error as { meta?: unknown } | null)?.meta;
+  let text = "";
+  try {
+    text = JSON.stringify(meta ?? "") ?? "";
+  } catch {
+    text = "";
+  }
+  if (text.includes("supplierInvoiceId")) {
+    return "La facture fournisseur vient d'être supprimée : rechargez la page";
+  }
+  if (text.includes("buildingId")) return "L'immeuble vient d'être supprimé : rechargez la page";
+  if (text.includes("acquisitionJournalEntryId")) {
+    return "L'écriture d'achat vient d'être supprimée : rechargez la page";
+  }
+  if (/assetAccountId|depreciationAccountId|expenseAccountId/.test(text)) {
+    return "Un compte comptable choisi vient d'être supprimé : rechargez la page";
+  }
+  return "La facture, l'immeuble ou l'écriture d'achat vient d'être supprimé : rechargez la page";
+}

@@ -378,9 +378,36 @@ describe("Relecture adverse de 458d2b27", () => {
 
   it("M2 — clé étrangère rompue (écriture d'achat supprimée entre-temps) : message explicite", async () => {
     db.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
-    db.fixedAsset.create.mockRejectedValue(Object.assign(new Error("Foreign key constraint violated"), { code: "P2003" }));
+    db.fixedAsset.create.mockRejectedValue(
+      Object.assign(new Error("Foreign key constraint violated"), {
+        code: "P2003",
+        meta: { field_name: "FixedAsset_acquisitionJournalEntryId_fkey (index)" },
+      })
+    );
     const result = await createFixedAsset(SOCIETY_ID, input);
     expect(result).toEqual({ success: false, error: "L'écriture d'achat vient d'être supprimée : rechargez la page" });
+  });
+
+  it("M2 — le message de clé étrangère nomme l'élément disparu (facture, immeuble)", async () => {
+    db.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    db.fixedAsset.create.mockRejectedValueOnce(
+      Object.assign(new Error("fk"), { code: "P2003", meta: { field_name: "FixedAsset_buildingId_fkey (index)" } })
+    );
+    expect((await createFixedAsset(SOCIETY_ID, input)).error).toBe("L'immeuble vient d'être supprimé : rechargez la page");
+    // Métadonnées de l'adaptateur (Prisma 7) : contrainte imbriquée.
+    db.fixedAsset.create.mockRejectedValueOnce(
+      Object.assign(new Error("fk"), {
+        code: "P2003",
+        meta: { driverAdapterError: { cause: { constraint: { index: "FixedAsset_supplierInvoiceId_fkey" } } } },
+      })
+    );
+    expect((await createFixedAsset(SOCIETY_ID, input)).error).toBe(
+      "La facture fournisseur vient d'être supprimée : rechargez la page"
+    );
+    db.fixedAsset.create.mockRejectedValueOnce(Object.assign(new Error("fk"), { code: "P2003" }));
+    expect((await createFixedAsset(SOCIETY_ID, input)).error).toBe(
+      "La facture, l'immeuble ou l'écriture d'achat vient d'être supprimé : rechargez la page"
+    );
   });
 
   it("M3 — écriture d'achat d'une autre société refusée (anti-IDOR)", async () => {
@@ -415,7 +442,132 @@ describe("Relecture adverse de 458d2b27", () => {
     expect(db.$executeRaw).toHaveBeenCalled();
     expect(db.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(db.fixedAsset.findMany.mock.invocationCallOrder[0]);
     expect(db.fixedAsset.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { societyId: SOCIETY_ID, OR: [{ acquisitionJournalEntryId: ACQ }] } })
+      expect.objectContaining({
+        where: { societyId: SOCIETY_ID, OR: [{ acquisitionJournalEntryId: ACQ, assetAccountId: ACCOUNT_213 }] },
+      })
     );
+  });
+});
+
+describe("Relecture de c9be42a7 — mineurs", () => {
+  const ACQ_INVOICE = "clh3x2z4k0010qh8g7z1y2v3a";
+  const OTHER_ENTRY = "clh3x2z4k0011qh8g7z1y2v3b";
+  const ACCOUNT_2135 = "clh3x2z4k0012qh8g7z1y2v3c";
+
+  beforeEach(() => {
+    db.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    db.journalEntry.findFirst.mockImplementation((async ({ where }: { where: Row }) => ({ id: where.id })) as never);
+    db.society.findUnique.mockResolvedValue({ vatRegime: "TVA" } as never);
+  });
+
+  function mockInvoice(journalEntryId: string | null) {
+    return {
+      id: INVOICE_ID,
+      buildingId: BUILDING_ID,
+      amountHT: 12000,
+      amountVAT: 0,
+      amountTTC: 12000,
+      journalEntryId,
+      accountingAccountId: ACCOUNT_213,
+      accountingAccount: { type: "2" },
+    };
+  }
+
+  it("m1 — facture fournie : une autre écriture d'achat envoyée par le client est refusée (plus de 24 000 € pour 12 000 €)", async () => {
+    db.supplierInvoice.findFirst.mockResolvedValue(mockInvoice(ACQ_INVOICE) as never);
+    db.journalEntryLine.findMany.mockResolvedValue([{ debit: 12000, credit: 0 }] as never);
+    const assets: Array<{ depreciableBase: number; acquisitionJournalEntryId: string | null }> = [];
+    db.fixedAsset.findMany.mockImplementation((async () => assets) as never);
+    db.fixedAsset.create.mockImplementation((async ({ data }: { data: (typeof assets)[number] }) => {
+      assets.push(data);
+      return { id: `asset${assets.length}` };
+    }) as never);
+
+    expect((await createFixedAsset(SOCIETY_ID, { ...input, supplierInvoiceId: INVOICE_ID })).success).toBe(true);
+    const second = await createFixedAsset(SOCIETY_ID, {
+      ...input,
+      supplierInvoiceId: INVOICE_ID,
+      acquisitionJournalEntryId: OTHER_ENTRY,
+    });
+    expect(second).toEqual({
+      success: false,
+      error: "L'écriture d'achat indiquée n'est pas celle de la facture fournisseur : rechargez la page",
+    });
+    expect(assets).toHaveLength(1);
+    expect(assets[0].acquisitionJournalEntryId).toBe(ACQ_INVOICE);
+  });
+
+  it("m1 — l'écriture de la facture relue sous verrou fait foi (changée entre la lecture et la transaction)", async () => {
+    db.supplierInvoice.findFirst
+      .mockResolvedValueOnce(mockInvoice(ACQ_INVOICE) as never)
+      .mockResolvedValueOnce(mockInvoice(OTHER_ENTRY) as never);
+    db.fixedAsset.findMany.mockResolvedValue([]);
+    db.fixedAsset.create.mockResolvedValue({ id: "asset1" } as never);
+    const result = await createFixedAsset(SOCIETY_ID, {
+      ...input,
+      supplierInvoiceId: INVOICE_ID,
+      acquisitionJournalEntryId: ACQ_INVOICE,
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("n'est pas celle de la facture fournisseur");
+    expect(db.fixedAsset.create).not.toHaveBeenCalled();
+  });
+
+  it("m1 — sans valeur du client, l'immobilisation reprend l'écriture de la facture relue sous verrou", async () => {
+    db.supplierInvoice.findFirst
+      .mockResolvedValueOnce(mockInvoice(ACQ_INVOICE) as never)
+      .mockResolvedValueOnce(mockInvoice(OTHER_ENTRY) as never);
+    db.journalEntryLine.findMany.mockResolvedValue([{ debit: 12000, credit: 0 }] as never);
+    db.fixedAsset.findMany.mockResolvedValue([]);
+    db.fixedAsset.create.mockResolvedValue({ id: "asset1" } as never);
+    expect((await createFixedAsset(SOCIETY_ID, { ...input, supplierInvoiceId: INVOICE_ID })).success).toBe(true);
+    expect(db.fixedAsset.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ acquisitionJournalEntryId: OTHER_ENTRY }) })
+    );
+  });
+
+  it("m2 — sans facture, 213100 = 8 000 € et 213500 = 4 000 € : le plan de 4 000 € sur 213500 est accepté", async () => {
+    const entryLines: Record<string, Array<{ debit: number; credit: number }>> = {
+      [ACCOUNT_213]: [{ debit: 8000, credit: 0 }],
+      [ACCOUNT_2135]: [{ debit: 4000, credit: 0 }],
+    };
+    db.journalEntryLine.findMany.mockImplementation((async ({ where }: { where: { accountId: string } }) =>
+      entryLines[where.accountId] ?? []) as never);
+    db.accountingAccount.findMany.mockResolvedValue([
+      { id: ACCOUNT_681, type: "6", code: "681100" },
+      { id: ACCOUNT_281, type: "2", code: "281310" },
+      { id: ACCOUNT_213, type: "2", code: "213100" },
+      { id: ACCOUNT_2135, type: "2", code: "213500" },
+    ] as never);
+    const assets: Array<{ depreciableBase: number; acquisitionJournalEntryId: string; assetAccountId: string }> = [];
+    db.fixedAsset.findMany.mockImplementation((async ({ where }: { where: { OR: Array<Row> } }) =>
+      assets.filter((a) =>
+        where.OR.some((cond) => Object.entries(cond).every(([key, value]) => (a as Row)[key] === value))
+      )) as never);
+    db.fixedAsset.create.mockImplementation((async ({ data }: { data: (typeof assets)[number] }) => {
+      assets.push(data);
+      return { id: `asset${assets.length}` };
+    }) as never);
+
+    expect(
+      (await createFixedAsset(SOCIETY_ID, { ...input, depreciableBase: 8000, acquisitionJournalEntryId: OTHER_ENTRY })).success
+    ).toBe(true);
+    const second = await createFixedAsset(SOCIETY_ID, {
+      ...input,
+      assetAccountId: ACCOUNT_2135,
+      depreciableBase: 4000,
+      acquisitionJournalEntryId: OTHER_ENTRY,
+    });
+    expect(second.success).toBe(true);
+    // Le plafond reste appliqué compte par compte.
+    const third = await createFixedAsset(SOCIETY_ID, {
+      ...input,
+      assetAccountId: ACCOUNT_2135,
+      depreciableBase: 0.01,
+      acquisitionJournalEntryId: OTHER_ENTRY,
+    });
+    expect(third.success).toBe(false);
+    expect(third.error).toContain("4 000,00 € sur 4 000,00 €");
+    expect(assets.map((a) => a.depreciableBase)).toEqual([8000, 4000]);
   });
 });
