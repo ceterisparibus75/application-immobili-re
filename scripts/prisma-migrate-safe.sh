@@ -38,6 +38,7 @@ FAILED_CANDIDATES=(
   # échec (ex. lock_timeout de 5 s dépassé) est sûr.
   "20261216120000_rattrapage_scripts_sql"
   "20261216130000_comptabilite_fec_ligne_figee"
+  "20261216240000_signature_titulaire_fige"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do

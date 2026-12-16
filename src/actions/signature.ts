@@ -32,7 +32,13 @@ import {
   PENDING_SIGNATURE_STATUSES,
   SIGNATURE_CORRELATION_FIELD,
 } from "@/lib/signature-transitions";
-import { archiveSignedDocument, reconcileUnattachedSignatureRequest } from "@/lib/signature-archive";
+import {
+  archiveSignedDocument,
+  CREATING_STALE_MS,
+  failUnfoundCreatingRequest,
+  reconcileUnattachedSignatureRequest,
+} from "@/lib/signature-archive";
+import { isDefiniteEnvelopeRejection } from "@/lib/docusign-errors";
 import type { Prisma, SignatureDocumentType } from "@/generated/prisma/client";
 
 // ── Garde-fous ────────────────────────────────────────────────────
@@ -81,33 +87,63 @@ async function isSocietyDocumentOrLease(societyId: string, id: string): Promise<
 }
 
 
-// ── Réservation puis envoi (audit Codex A127 / A128) ──────────────
-
-/** Une demande « envoi en cours » plus ancienne est considérée comme interrompue. */
-const CREATING_STALE_MS = 15 * 60 * 1000;
+// ── Réservation puis envoi (audit Codex A127 / A128, audit A432 à A434) ──
 
 type SignatureReservation =
-  | { kind: "reserved"; id: string }
-  | { kind: "existing"; id: string; message: string };
+  | { kind: "reserved"; id: string; tenantId: string | null }
+  | { kind: "existing"; id: string; message: string }
+  | { kind: "stale" };
 
-function existingSignatureMessage(existing: { signerName: string; createdAt: Date }): string {
-  return `Une demande de signature est déjà en cours pour ce document (envoyée à ${existing.signerName} le ${existing.createdAt.toLocaleDateString("fr-FR")}) : aucune nouvelle enveloppe n'a été créée.`;
+function existingSignatureMessage(existing: {
+  signerName: string;
+  createdAt: Date;
+  status: string;
+  envelopeId: string | null;
+}): string {
+  const date = existing.createdAt.toLocaleDateString("fr-FR");
+  if (existing.status === "CREATING" && !existing.envelopeId) {
+    return `Un envoi de ce document à DocuSign (pour ${existing.signerName}, le ${date}) n'est pas encore confirmé : aucune nouvelle enveloppe n'a été créée. Utilisez « Vérifier auprès de DocuSign » sur le bail avant tout renvoi.`;
+  }
+  return `Une demande de signature est déjà en cours pour ce document (envoyée à ${existing.signerName} le ${date}) : aucune nouvelle enveloppe n'a été créée.`;
+}
+
+/** Référence courante du PDF du bail (chemin du stockage normalisé), ou null. */
+function currentLeaseFilePath(
+  lease: { leaseFileStoragePath: string | null; leaseFileUrl?: string | null },
+  societyId: string
+): string | null {
+  const reference = lease.leaseFileStoragePath ?? lease.leaseFileUrl ?? null;
+  return reference ? extractSocietyStoragePath(reference, societyId) : null;
 }
 
 /**
  * Enregistre la demande au statut CREATING AVANT tout envoi à DocuSign, sous
- * verrou de ligne du bail ou du document : deux demandes simultanées pour le
- * même document ne créent qu'une enveloppe, la seconde reçoit la demande en cours.
+ * verrou de ligne du bail ou du document (FOR NO KEY UPDATE) : deux demandes
+ * simultanées pour le même document ne créent qu'une enveloppe, la seconde
+ * reçoit la demande en cours.
+ *
+ * A432 : une demande CREATING bloque un renvoi quel que soit son âge (envoi
+ * dont la réponse de DocuSign n'a pas été reçue : l'enveloppe existe peut-être).
+ * Elle est levée par le rattachement de l'enveloppe ou par la recherche qui ne
+ * trouve rien (bouton « Vérifier auprès de DocuSign », reprise quotidienne).
+ *
+ * A433 : `expectedLeaseFilePath` = version du PDF du bail lue avant le
+ * téléchargement ; relue sous verrou, un remplacement intervenu entre-temps
+ * fait renoncer (`stale`).
+ *
+ * A434 : le titulaire du bail est figé dans la demande (`tenantId`), lu sous
+ * le même verrou.
  */
 async function reserveSignatureRequest(
-  data: Omit<Prisma.SignatureRequestUncheckedCreateInput, "status" | "envelopeId">
+  data: Omit<Prisma.SignatureRequestUncheckedCreateInput, "status" | "envelopeId" | "tenantId">,
+  options: { expectedLeaseFilePath?: string | null } = {}
 ): Promise<SignatureReservation> {
   const keys = [...new Set([data.leaseId, data.documentId].filter((k): k is string => Boolean(k)))];
 
   return prisma.$transaction(async (tx) => {
     for (const key of keys.sort()) {
-      await tx.$queryRaw`SELECT id FROM "Lease" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Lease" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
     }
 
     if (keys.length > 0) {
@@ -115,26 +151,35 @@ async function reserveSignatureRequest(
         where: {
           societyId: data.societyId,
           OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
-          AND: [
-            {
-              OR: [
-                { status: { in: PENDING_SIGNATURE_STATUSES.filter((s) => s !== "CREATING") } },
-                { status: "CREATING", createdAt: { gte: new Date(Date.now() - CREATING_STALE_MS) } },
-              ],
-            },
-          ],
+          status: { in: [...PENDING_SIGNATURE_STATUSES] },
         },
         orderBy: { createdAt: "desc" },
-        select: { id: true, signerName: true, createdAt: true },
+        select: { id: true, signerName: true, createdAt: true, status: true, envelopeId: true },
       });
       if (existing) return { kind: "existing", id: existing.id, message: existingSignatureMessage(existing) };
     }
 
+    let tenantId: string | null = null;
+    if (data.leaseId) {
+      const lease = await tx.lease.findFirst({
+        where: { id: data.leaseId, societyId: data.societyId },
+        select: { tenantId: true, leaseFileStoragePath: true, leaseFileUrl: true },
+      });
+      if (
+        options.expectedLeaseFilePath !== undefined &&
+        lease &&
+        currentLeaseFilePath(lease, data.societyId) !== options.expectedLeaseFilePath
+      ) {
+        return { kind: "stale" };
+      }
+      tenantId = lease?.tenantId ?? null;
+    }
+
     const record = await tx.signatureRequest.create({
-      data: { ...data, status: "CREATING", envelopeId: null },
+      data: { ...data, tenantId, status: "CREATING", envelopeId: null },
       select: { id: true },
     });
-    return { kind: "reserved", id: record.id };
+    return { kind: "reserved", id: record.id, tenantId };
   });
 }
 
@@ -146,18 +191,87 @@ async function attachEnvelope(signatureRequestId: string, envelopeId: string): P
   });
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function markSendFailed(signatureRequestId: string, error: unknown): Promise<void> {
-  const message = error instanceof Error ? error.message : String(error);
   await prisma.signatureRequest
     .updateMany({
       where: { id: signatureRequestId, status: "CREATING", envelopeId: null },
-      data: { status: "FAILED", sendError: message.slice(0, 500) },
+      data: { status: "FAILED", sendError: errorMessage(error).slice(0, 500) },
     })
     .catch((e: unknown) => console.error("[signature] échec non enregistré", signatureRequestId, e));
 }
 
+/** Préfixe du motif d'une demande dont l'envoi reste à confirmer (statut CREATING). */
+const SEND_UNCONFIRMED_PREFIX = "Réponse de DocuSign non reçue : envoi à confirmer";
+
+/** A432 : résultat indéterminé, la réservation CREATING est conservée. */
+async function markSendUnconfirmed(signatureRequestId: string, error: unknown): Promise<void> {
+  await prisma.signatureRequest
+    .updateMany({
+      where: { id: signatureRequestId, status: "CREATING", envelopeId: null },
+      data: { sendError: `${SEND_UNCONFIRMED_PREFIX} (${errorMessage(error)})`.slice(0, 500) },
+    })
+    .catch((e: unknown) => console.error("[signature] envoi à confirmer non enregistré", signatureRequestId, e));
+}
+
 const SEND_FAILED_MESSAGE =
   "L'envoi à DocuSign a échoué : la demande est marquée « Échec de l'envoi ». Vous pouvez la renvoyer.";
+
+const SEND_UNCONFIRMED_MESSAGE =
+  "La réponse de DocuSign n'a pas été reçue : l'enveloppe a peut-être été créée. La demande reste réservée et sera vérifiée (bouton « Vérifier auprès de DocuSign » du bail, ou automatiquement chaque jour) ; ne la renvoyez pas.";
+
+const PRIOR_SEND_CHECK_FAILED_MESSAGE =
+  "Impossible de vérifier auprès de DocuSign qu'un envoi précédent de ce document n'a pas abouti : aucune enveloppe n'a été créée. Réessayez dans quelques minutes.";
+
+const LEASE_VERSION_REPLACED_MESSAGE =
+  "Le PDF du bail a été remplacé depuis l'ouverture de cette page : rechargez la page et vérifiez la nouvelle version avant de l'envoyer à la signature. Aucune enveloppe n'a été créée.";
+
+const DOCUMENT_VERSION_MISMATCH_MESSAGE =
+  "Le fichier transmis ne correspond pas au document enregistré : rechargez la page avant de l'envoyer à la signature. Aucune enveloppe n'a été créée.";
+
+/**
+ * A432 : classe l'échec de création d'enveloppe. Refus certain → FAILED
+ * (renvoyable) ; résultat indéterminé → la demande reste CREATING (renvoi
+ * refusé jusqu'à vérification). Retourne le message à afficher.
+ */
+async function handleEnvelopeSendError(signatureRequestId: string, error: unknown): Promise<string> {
+  if (isDefiniteEnvelopeRejection(error)) {
+    await markSendFailed(signatureRequestId, error);
+    return SEND_FAILED_MESSAGE;
+  }
+  await markSendUnconfirmed(signatureRequestId, error);
+  return SEND_UNCONFIRMED_MESSAGE;
+}
+
+/**
+ * A432 : avant toute nouvelle réservation, les demandes en échec du même
+ * bail ou document (30 derniers jours, sans enveloppe) sont recherchées chez
+ * DocuSign par leur référence de corrélation et rattachées si l'enveloppe
+ * existe malgré tout (échecs antérieurs à cette correction, ou recherche
+ * précédente trop précoce) : la réservation voit alors la demande en cours.
+ * Lève une exception si DocuSign ne répond pas (l'appelant refuse l'envoi).
+ */
+async function reconcilePriorFailedRequests(societyId: string, keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  const failed = await prisma.signatureRequest.findMany({
+    where: {
+      societyId,
+      status: "FAILED",
+      envelopeId: null,
+      createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
+      OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
+    },
+    select: { id: true, createdAt: true },
+    orderBy: { createdAt: "desc" },
+    take: 5,
+  });
+  for (const request of Array.isArray(failed) ? failed : []) {
+    await reconcileUnattachedSignatureRequest(request);
+  }
+}
 
 // ── Creer une demande de signature ────────────────────────────────
 
@@ -195,6 +309,14 @@ export async function createSignatureRequest(
     // clientUserId unique pour la signature embarquee
     const clientUserId = embedded ? randomUUID() : undefined;
 
+    // 0. Envoi précédent perdu ? (A432)
+    try {
+      await reconcilePriorFailedRequests(societyId, documentId ? [documentId] : []);
+    } catch (error) {
+      console.error("[createSignatureRequest] vérification des envois précédents", error);
+      return { success: false, error: PRIOR_SEND_CHECK_FAILED_MESSAGE };
+    }
+
     // 1. Enregistrement local (CREATING) sous verrou du document
     const reservation = await reserveSignatureRequest({
       societyId,
@@ -210,6 +332,7 @@ export async function createSignatureRequest(
     if (reservation.kind === "existing") {
       return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
     }
+    if (reservation.kind === "stale") return { success: false, error: LEASE_VERSION_REPLACED_MESSAGE };
 
     // 2. Envoi à DocuSign (l'enveloppe porte l'identifiant local)
     let envelopeId: string;
@@ -223,9 +346,9 @@ export async function createSignatureRequest(
       });
     } catch (error) {
       console.error("[createSignatureRequest] envoi DocuSign", error);
-      await markSendFailed(reservation.id, error);
+      const failureMessage = await handleEnvelopeSendError(reservation.id, error);
       revalidatePath("/baux");
-      return { success: false, error: SEND_FAILED_MESSAGE };
+      return { success: false, error: failureMessage };
     }
 
     // 3. Rattachement de l'enveloppe
@@ -289,11 +412,11 @@ export async function createSignatureRequestFromUrl(
     if (!featureCheck.allowed) return { success: false, error: featureCheck.message! };
 
     // Bail et document référencés : uniquement ceux de la société
-    let lease: { id: string; leaseFileStoragePath: string | null } | null = null;
+    let lease: { id: string; leaseFileStoragePath: string | null; leaseFileUrl?: string | null } | null = null;
     if (input.leaseId) {
       lease = await prisma.lease.findFirst({
         where: { id: input.leaseId, societyId },
-        select: { id: true, leaseFileStoragePath: true },
+        select: { id: true, leaseFileStoragePath: true, leaseFileUrl: true },
       });
       if (!lease) return { success: false, error: "Bail introuvable" };
     }
@@ -310,14 +433,36 @@ export async function createSignatureRequestFromUrl(
     // seul un fichier du stockage de la société est lu, via le client
     // Supabase serveur. L'URL transmise n'est qu'un moyen de désigner ce
     // fichier (chemin, /api/storage/view?path=…, URL Supabase du projet).
+    //
+    // A433 : pour un bail ou un document enregistré, c'est la version
+    // courante relue en base qui est envoyée. Une URL de formulaire qui en
+    // diffère (onglet ouvert avant un remplacement du PDF) est refusée.
+    const documentCurrentPath = document?.storagePath ? extractSocietyStoragePath(document.storagePath, societyId) : null;
+    const leaseCurrentPath = !document && lease ? currentLeaseFilePath(lease, societyId) : null;
+    const currentPath = documentCurrentPath ?? leaseCurrentPath;
+
     let storagePath: string | null = null;
     if (input.documentUrl?.trim()) {
       storagePath = extractSocietyStoragePath(input.documentUrl, societyId);
       if (!storagePath) return { success: false, error: DOCUMENT_NON_AUTORISE };
+      if (currentPath && storagePath !== currentPath) {
+        return {
+          success: false,
+          error: documentCurrentPath ? DOCUMENT_VERSION_MISMATCH_MESSAGE : LEASE_VERSION_REPLACED_MESSAGE,
+        };
+      }
     } else {
-      const fallback = document?.storagePath ?? lease?.leaseFileStoragePath ?? null;
-      storagePath = fallback ? extractSocietyStoragePath(fallback, societyId) : null;
+      storagePath = currentPath;
       if (!storagePath) return { success: false, error: DOCUMENT_NON_AUTORISE };
+    }
+
+    // Envoi précédent perdu ? (A432) — avant le téléchargement.
+    const keys = [...new Set([input.leaseId, input.documentId].filter((k): k is string => Boolean(k)))];
+    try {
+      await reconcilePriorFailedRequests(societyId, keys);
+    } catch (error) {
+      console.error("[createSignatureRequestFromUrl] vérification des envois précédents", error);
+      return { success: false, error: PRIOR_SEND_CHECK_FAILED_MESSAGE };
     }
 
     const file = await downloadSocietyStorageFile(storagePath, societyId);
@@ -326,21 +471,26 @@ export async function createSignatureRequestFromUrl(
 
     const documentBase64 = file.buffer.toString("base64");
 
-    // 1. Enregistrement local (CREATING) sous verrou du bail / document
-    const reservation = await reserveSignatureRequest({
-      societyId,
-      documentType: input.documentType as SignatureDocumentType,
-      documentId: input.documentId,
-      leaseId: input.leaseId ?? null,
-      documentName: input.documentName,
-      signerEmail: input.signerEmail,
-      signerName: input.signerName,
-      subject: input.subject,
-      message: input.message,
-    });
+    // 1. Enregistrement local (CREATING) sous verrou du bail / document ;
+    // version du PDF du bail relue sous verrou (A433), titulaire figé (A434).
+    const reservation = await reserveSignatureRequest(
+      {
+        societyId,
+        documentType: input.documentType as SignatureDocumentType,
+        documentId: input.documentId,
+        leaseId: input.leaseId ?? null,
+        documentName: input.documentName,
+        signerEmail: input.signerEmail,
+        signerName: input.signerName,
+        subject: input.subject,
+        message: input.message,
+      },
+      leaseCurrentPath ? { expectedLeaseFilePath: leaseCurrentPath } : {}
+    );
     if (reservation.kind === "existing") {
       return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
     }
+    if (reservation.kind === "stale") return { success: false, error: LEASE_VERSION_REPLACED_MESSAGE };
 
     // 2. Envoi à DocuSign (l'enveloppe porte l'identifiant local)
     let envelopeId: string;
@@ -354,10 +504,10 @@ export async function createSignatureRequestFromUrl(
       });
     } catch (error) {
       console.error("[createSignatureRequestFromUrl] envoi DocuSign", error);
-      await markSendFailed(reservation.id, error);
+      const failureMessage = await handleEnvelopeSendError(reservation.id, error);
       revalidatePath("/baux");
       if (input.leaseId) revalidatePath(`/baux/${input.leaseId}`);
-      return { success: false, error: SEND_FAILED_MESSAGE };
+      return { success: false, error: failureMessage };
     }
 
     // 3. Rattachement de l'enveloppe
@@ -370,7 +520,15 @@ export async function createSignatureRequestFromUrl(
       action: "CREATE",
       entity: "SignatureRequest",
       entityId: record.id,
-      details: { envelopeId, documentType: input.documentType, signerEmail: input.signerEmail, leaseId: input.leaseId },
+      details: {
+        envelopeId,
+        documentType: input.documentType,
+        signerEmail: input.signerEmail,
+        leaseId: input.leaseId,
+        // Version effectivement soumise (A433) et titulaire visé (A434).
+        sourceStoragePath: storagePath,
+        tenantId: reservation.tenantId,
+      },
     });
 
     revalidatePath("/baux");
@@ -464,7 +622,10 @@ export async function cancelSignatureRequest(
     if (["COMPLETED", "DECLINED", "VOIDED", "FAILED"].includes(record.status))
       return { success: false, error: "Cette demande ne peut plus etre annulee" };
     if (!record.envelopeId)
-      return { success: false, error: "Envoi en cours : réessayez dans un instant" };
+      return {
+        success: false,
+        error: "Envoi en cours ou à confirmer : utilisez « Vérifier auprès de DocuSign » avant d'annuler la demande",
+      };
 
     await voidEnvelope(record.envelopeId, reason);
 
@@ -515,7 +676,17 @@ export async function syncSignatureStatus(
     if (!envelopeId) {
       // Envoi interrompu : l'enveloppe a peut-être été créée malgré tout.
       envelopeId = await reconcileUnattachedSignatureRequest(record);
-      if (!envelopeId) return { success: true, data: { status: record.status } };
+      if (!envelopeId) {
+        // A432 : rien chez DocuSign 15 min après la réservation → échec
+        // certain, la demande devient renvoyable.
+        if (record.status === "CREATING" && record.createdAt.getTime() < Date.now() - CREATING_STALE_MS) {
+          await failUnfoundCreatingRequest(record.id);
+          revalidatePath("/baux");
+          if (record.leaseId) revalidatePath(`/baux/${record.leaseId}`);
+          return { success: true, data: { status: "FAILED" } };
+        }
+        return { success: true, data: { status: record.status } };
+      }
     }
 
     const envelope = await getEnvelopeStatus(envelopeId);
@@ -540,6 +711,10 @@ export async function syncSignatureStatus(
     const newStatus = updated?.status ?? record.status;
     if (newStatus === "COMPLETED" && !updated?.signedDocumentId) {
       await archiveSignedDocument(record.id);
+    }
+    if (newStatus !== record.status) {
+      revalidatePath("/baux");
+      if (record.leaseId) revalidatePath(`/baux/${record.leaseId}`);
     }
 
     return { success: true, data: { status: newStatus } };

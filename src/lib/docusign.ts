@@ -15,6 +15,7 @@
 import { SignJWT, importPKCS8 } from "jose";
 import { createHmac, timingSafeEqual } from "crypto";
 import { env } from "@/lib/env";
+import { DocuSignApiError, DocuSignAuthError, DocuSignConfigError } from "@/lib/docusign-errors";
 
 // ── Configuration ─────────────────────────────────────────────────
 
@@ -27,7 +28,7 @@ function cfg() {
   const authUrl = env.DOCUSIGN_AUTH_URL ?? "https://account-d.docusign.com";
 
   if (!apiKey || !accountId || !userId || !privateKeyB64) {
-    throw new Error(
+    throw new DocuSignConfigError(
       "DocuSign non configure : definir DOCUSIGN_API_KEY, DOCUSIGN_ACCOUNT_ID, DOCUSIGN_USER_ID, DOCUSIGN_PRIVATE_KEY"
     );
   }
@@ -71,7 +72,7 @@ async function getAccessToken(): Promise<string> {
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`DocuSign OAuth error ${res.status}: ${err}`);
+    throw new DocuSignAuthError(`DocuSign OAuth error ${res.status}: ${err}`, res.status);
   }
 
   const data = (await res.json()) as { access_token: string; expires_in: number };
@@ -104,7 +105,8 @@ async function docuSignFetch<T>(
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`DocuSign API ${method} ${path} -> ${res.status}: ${err}`);
+    // Statut conservé : un refus 4xx est certain, un 5xx indéterminé (A432).
+    throw new DocuSignApiError(`DocuSign API ${method} ${path} -> ${res.status}: ${err}`, res.status);
   }
 
   return res.json() as Promise<T>;
