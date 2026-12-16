@@ -59,3 +59,21 @@ export function nextMonthlyReportCoverage(now: Date, lastSentPeriod?: string): s
     ? formatParisMonth(parisMonthStart(year, month))
     : formatParisMonth(parisMonthStart(year, month - 1));
 }
+
+/**
+ * Phrase du réglage pour le rapport mensuel (revue du 16/12/2026 : « part le 1er du mois »
+ * était inexact). La tâche `send-reports` passe chaque matin et envoie le rapport
+ * mensuel dès que celui du mois en cours n'est pas encore parti (`lastSentPeriod`) : un
+ * rapport activé le 16 part au passage suivant et couvre le mois précédent ; ensuite, le 1er
+ * de chaque mois.
+ */
+export function monthlyReportScheduleNote(now: Date, lastSentPeriod?: string): string {
+  const { year, month } = getParisDateParts(now);
+  const currentKey = `M:${year}-${String(month).padStart(2, "0")}`;
+  const coverage = nextMonthlyReportCoverage(now, lastSentPeriod);
+  const when =
+    lastSentPeriod === currentKey
+      ? `le 1er ${formatParisMonth(parisMonthStart(year, month + 1))}`
+      : "au prochain envoi du matin";
+  return `Le rapport mensuel couvre le mois civil précédent, du 1er au dernier jour. Il part une fois par mois, au premier envoi du matin où celui du mois n'est pas encore parti : le 1er en temps normal, ou dès le passage suivant pour un rapport activé en cours de mois. Prochain rapport : ${when}, sur ${coverage}.`;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dataroomReportWindow, nextMonthlyReportCoverage, previousParisMonth } from "./dataroom-report-window";
+import { dataroomReportWindow, monthlyReportScheduleNote, nextMonthlyReportCoverage, previousParisMonth } from "./dataroom-report-window";
 import { parisMonthStart } from "./paris-date";
 
 describe("parisMonthStart", () => {
@@ -41,5 +41,19 @@ describe("dataroomReportWindow (A448 : mensuel = mois civil précédent)", () =>
     expect(nextMonthlyReportCoverage(now)).toBe("novembre 2026");
     expect(nextMonthlyReportCoverage(now, "M:2026-11")).toBe("novembre 2026");
     expect(nextMonthlyReportCoverage(now, "M:2026-12")).toBe("décembre 2026");
+  });
+});
+
+describe("monthlyReportScheduleNote (revue du 16/12/2026 : comportement réel)", () => {
+  it("activé le 16 : part au passage suivant, sur le mois précédent", () => {
+    const note = monthlyReportScheduleNote(new Date("2026-12-16T10:00:00.000Z"));
+    expect(note).not.toContain("part le 1er du mois");
+    expect(note).toContain("dès le passage suivant pour un rapport activé en cours de mois");
+    expect(note).toContain("Prochain rapport : au prochain envoi du matin, sur novembre 2026.");
+  });
+
+  it("rapport du mois déjà parti : le 1er du mois suivant, sur le mois en cours", () => {
+    const note = monthlyReportScheduleNote(new Date("2026-12-16T10:00:00.000Z"), "M:2026-12");
+    expect(note).toContain("Prochain rapport : le 1er janvier 2027, sur décembre 2026.");
   });
 });

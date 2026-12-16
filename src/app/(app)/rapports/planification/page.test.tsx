@@ -13,7 +13,7 @@ vi.mock("@/providers/society-provider", () => ({ useSociety: () => ({ activeSoci
 
 import PlanificationPage from "./page";
 
-const WARNING = "Un rapport est peut-être en cours d'envoi : il partira quand même.";
+const WARNING = "Un rapport est peut-être en cours d'envoi : s'il a déjà commencé à partir, il sera envoyé quand même.";
 
 const schedule = (nextRunAt: Date) => ({
   id: "schedule-1",

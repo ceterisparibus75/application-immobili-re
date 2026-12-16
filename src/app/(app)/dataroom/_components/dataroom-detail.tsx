@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/utils";
-import { nextMonthlyReportCoverage } from "@/lib/dataroom-report-window";
+import { monthlyReportScheduleNote } from "@/lib/dataroom-report-window";
 import { getChecklistScore, getDataroomTemplate, PERMISSION_LABELS, type DataroomChecklistItem, type DataroomGroupPreset } from "@/lib/dataroom-templates";
 import {
   ArrowLeft, Share2, FileText, Eye, Trash2, Lock, Calendar,
@@ -753,7 +753,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
             <p className="text-xs text-muted-foreground">
               Statistiques de consultation envoyées par email chaque matin, une fois par jour, par semaine ou par mois.
               {reportFrequency === "MONTHLY"
-                ? ` Le rapport mensuel part le 1er du mois et couvre le mois civil précédent, du 1er au dernier jour ; prochain rapport : ${nextMonthlyReportCoverage(new Date(), initialReportSettings.lastSentPeriod)}.`
+                ? ` ${monthlyReportScheduleNote(new Date(), initialReportSettings.lastSentPeriod)}`
                 : ""}
               {lastReportSentAt ? ` Dernier envoi : ${formatDate(lastReportSentAt)}.` : " Aucun envoi pour l'instant."}
             </p>
