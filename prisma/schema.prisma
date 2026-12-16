@@ -3065,7 +3065,7 @@ model GdprRequest {
   requesterEmail String
   requesterName  String
   requestType    String // access, rectification, deletion, portability
-  status         String    @default("pending") // pending, processing, completed, refused
+  status         String    @default("pending") // pending, processing, files_pending (anonymisé, fichiers restant à supprimer), completed, refused
   processedAt    DateTime?
   processedBy    String?
   notes          String?   @db.Text
@@ -3073,6 +3073,29 @@ model GdprRequest {
   @@index([societyId])
   @@index([status])
   @@index([requesterEmail])
+}
+
+/// Fichiers restant à supprimer du Storage après une anonymisation RGPD (A252,
+/// 17/12/2026). Inscrits dans la même transaction que l'effacement des
+/// références en base ; une ligne disparaît quand la suppression a réussi.
+/// Reprise : `/api/cron/data-retention-cleanup`. Chemin terminé par « / » =
+/// dossier d'attestations d'assurance d'un locataire (`insurance/<tenantId>/`).
+/// Pas de clé étrangère : la ligne doit survivre à la suppression d'une société.
+model RgpdStorageDeletion {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  storagePath   String    @unique
+  societyId     String?
+  tenantId      String?
+  gdprRequestId String?
+  attempts      Int       @default(0)
+  lastAttemptAt DateTime?
+  lastError     String?   @db.Text
+
+  @@index([gdprRequestId])
+  @@index([lastAttemptAt])
 }
 
 // ============================================================
