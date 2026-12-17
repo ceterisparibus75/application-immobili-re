@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
-import { isPublicRoute } from "@/lib/public-routes";
+import { isPublicRoute, shouldRedirectAppHostToWww } from "@/lib/public-routes";
 import {
   preAuthRateLimitKey,
   rateLimitUserId,
@@ -37,6 +37,14 @@ function tooManyRequests(reset: number): Response {
 
 export default auth(async (req) => {
   const { pathname } = req.nextUrl;
+
+  // Doublons app/www : les pages vitrine demandées sur app.mygestia.immo
+  // partent en 308 vers www, l'hôte canonique (voir public-routes.ts).
+  if (shouldRedirectAppHostToWww(req.nextUrl.hostname, pathname)) {
+    const url = req.nextUrl.clone();
+    url.hostname = "www.mygestia.immo";
+    return NextResponse.redirect(url, 308);
+  }
 
   // Rate limiting des routes sensibles AVANT tout retour anticipé (routes publiques,
   // pages d'authentification, portail) — toujours actif (repli en mémoire sans Redis).
