@@ -648,6 +648,40 @@ describe("GET /api/cron/send-reports", () => {
       expect(body).toMatchObject({ outcome: "success", sent: 0, errors: 0, nothingToReport: 1, emailsSent: 0 });
     });
 
+    it("R15 — rapport vide, planification mise en pause pendant la génération : échéance avancée, puis « rien à signaler »", async () => {
+      vi.setSystemTime(new Date("2026-12-01T08:00:00.000Z"));
+      generateConsolidatedReport.mockImplementationOnce(async () => {
+        state.isActive = false;
+        return { filename: "r.pdf", buffer: Buffer.from("pdf"), includedTypes: ["SUIVI_MENSUEL"], failedTypes: [], emptyTypes: ["SUIVI_MENSUEL"], isEmpty: true };
+      });
+      prismaMock.auditLog.create.mockImplementation((async () => {
+        // Journalisé seulement APRÈS l'avancement de l'échéance.
+        expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
+        return {};
+      }) as never);
+      const body = await run();
+      expect(state).toMatchObject({ isActive: false, lastSentAt: null });
+      expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
+      expect(prismaMock.auditLog.create).toHaveBeenCalledTimes(1);
+      expect(body).toMatchObject({ nothingToReport: 1, changedDuringSend: 1 });
+      expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-paused-during-send", expect.any(Error), expect.anything());
+    });
+
+    it("R15 — rapport vide, planification supprimée pendant la génération : rien n'est noté", async () => {
+      vi.setSystemTime(new Date("2026-12-01T08:00:00.000Z"));
+      generateConsolidatedReport.mockImplementationOnce(async () => {
+        state.id = "supprimée";
+        return { filename: "r.pdf", buffer: Buffer.from("pdf"), includedTypes: ["SUIVI_MENSUEL"], failedTypes: [], emptyTypes: ["SUIVI_MENSUEL"], isEmpty: true };
+      });
+      const realUpdate = prismaMock.reportSchedule.updateMany.getMockImplementation()!;
+      prismaMock.reportSchedule.updateMany.mockImplementation((async (args: { where: { id: string } }) =>
+        args.where.id === state.id ? realUpdate(args as never) : { count: 0 }) as never);
+      const body = await run();
+      expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+      expect(body).toMatchObject({ nothingToReport: 0, changedDuringSend: 1 });
+      expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-changed", expect.any(Error), expect.anything());
+    });
+
     it("décision du 17/12/2026 — reprise d'une échéance déjà envoyée à un destinataire : le rapport part aux restants même vide", async () => {
       recipients = ["a@test.fr", "b@test.fr"];
       proofs = [{ recipientEmail: "a@test.fr", status: "SENT" }];

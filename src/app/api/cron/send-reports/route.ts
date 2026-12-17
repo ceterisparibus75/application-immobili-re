@@ -268,14 +268,29 @@ export async function GET(req: NextRequest) {
         // Décision du 17/12/2026 : rapport vide — rien n'est envoyé, la planification passe
         // à l'échéance suivante SANS dernier envoi, l'historique note « rien à signaler ».
         if (emptyReport) {
-          const moved = await prisma.reportSchedule.updateMany({
-            where: { id: schedule.id, nextRunAt: claimUntil, isActive: true },
-            data: { nextRunAt: computeNextRunAt(schedule.frequency, now) },
-          });
+          const moveOn = (where: { id: string; nextRunAt: Date; isActive?: boolean }) =>
+            prisma.reportSchedule.updateMany({ where, data: { nextRunAt: computeNextRunAt(schedule.frequency, now) } });
+          const moved = await moveOn({ id: schedule.id, nextRunAt: claimUntil, isActive: true });
           if (moved.count === 0) {
-            // Mise en pause ou modifiée pendant la génération : son choix est gardé.
+            // R15 (17/12/2026), comme A446 : mise en pause pendant la génération — seconde
+            // écriture sans `isActive`, l'échéance avance quand même (la pause est gardée).
+            // Supprimée ou fréquence modifiée : rien n'est écrit ni noté.
             changedDuringSend++;
+            const paused = await moveOn({ id: schedule.id, nextRunAt: claimUntil });
+            reportError(
+              paused.count > 0 ? "cron/send-reports.schedule-paused-during-send" : "cron/send-reports.schedule-changed",
+              new Error(
+                paused.count > 0
+                  ? "Planification désactivée pendant la génération d'un rapport vide : échéance avancée, rien à signaler"
+                  : "Planification supprimée ou modifiée pendant la génération d'un rapport vide : rien n'est noté"
+              ),
+              context
+            );
+            if (paused.count === 0) continue;
           }
+          // Journalisé seulement après l'avancement de l'échéance. `createAuditLog` ne lève
+          // pas : un échec d'écriture est seulement journalisé (console), la mention « rien à
+          // signaler » manque alors dans l'historique, l'échéance ayant déjà avancé.
           nothingToReport++;
           await createAuditLog({
             societyId: schedule.societyId,
