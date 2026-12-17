@@ -21,7 +21,7 @@ import {
   invoiceGenerationExclusionWhere,
 } from "@/lib/invoice-generation-exclusion";
 import { lockLeaseRentCalls } from "@/lib/rent-call-guard";
-import { addParisDays, parisToday, toParisDay } from "@/lib/paris-date";
+import { addParisDays, parisToday, toParisDay, toParisDayKey } from "@/lib/paris-date";
 import { addMonthsClamped } from "@/lib/date-months";
 import { reportError } from "@/lib/non-blocking-log";
 import { createHash } from "node:crypto";
@@ -92,37 +92,62 @@ type LeaseNotice = {
   leaseId: string;
   /** Valeur lue de `Lease.rentCallNoticeKey` (réservation conditionnelle). */
   previousKey: string | null;
-  key: string;
+  /** Clé enregistrée si l'envoi aboutit : signalements recalculés ce jour (null : plus rien). */
+  key: string | null;
+  /** Clé de tout ce qui est envoyé (recalculé + reste d'une clé en attente), gardée si l'envoi n'aboutit pas. */
+  retryKey: string;
   gaps: DraftGap[];
-  /** Jour Paris du premier essai d'envoi (borne de 7 jours, décision du 17/12/2026). */
-  firstAttempt: Date;
+  /**
+   * Jour Paris du premier échec réel d'envoi (borne de 7 jours, décision du
+   * 17/12/2026) ; null tant qu'aucun envoi n'a échoué (personne ne pouvait recevoir :
+   * aucune borne ne court, relecture R17).
+   */
+  firstAttempt: Date | null;
 };
 
 /**
- * Signalement « à générer à la main » dont aucun envoi n'a abouti (décision du
- * 17/12/2026, « Limite de 7 jours ») : `Lease.rentCallNoticeKey` vaut
- * `attente:<AAAA-MM-JJ du premier essai>|<clé>` jusqu'à l'envoi (clé seule) ou
- * l'abandon. Aucune colonne nouvelle.
+ * Signalement « à générer à la main » qui n'a encore été reçu par personne :
+ * `Lease.rentCallNoticeKey` vaut `attente:<AAAA-MM-JJ du premier échec>|<clé>`
+ * après un échec d'envoi réel (« Limite de 7 jours », décision du 17/12/2026), ou
+ * `attente:|<clé>` quand personne ne pouvait le recevoir (R14 I-1 : aucune borne,
+ * relecture R17) ; clé seule une fois reçu. Aucune colonne nouvelle. Tant qu'elle
+ * est en attente, ses périodes sont renvoyées même si le recalcul ne les retrouve
+ * plus (brouillons validés ou supprimés entre-temps — relecture R17).
  */
 const NOTICE_PENDING_PREFIX = "attente:";
 /** Reprises des signalements : même borne que les brouillons (7 jours). */
 const NOTICE_RETRY_DAYS = 7;
 
-function parisDayKey(day: Date): string {
-  const p = toParisDay(day);
-  return `${p.getFullYear()}-${String(p.getMonth() + 1).padStart(2, "0")}-${String(p.getDate()).padStart(2, "0")}`;
+function pendingNoticeValue(firstAttempt: Date | null, key: string): string {
+  return `${NOTICE_PENDING_PREFIX}${firstAttempt ? toParisDayKey(firstAttempt) : ""}|${key}`;
 }
 
-function pendingNoticeValue(firstAttempt: Date, key: string): string {
-  return `${NOTICE_PENDING_PREFIX}${parisDayKey(firstAttempt)}|${key}`;
+/** Lit `Lease.rentCallNoticeKey` : clé, attente d'envoi et jour du premier échec réel. */
+function parseNoticeValue(stored: string | null | undefined): { key: string | null; pending: boolean; pendingSince: Date | null } {
+  if (!stored) return { key: null, pending: false, pendingSince: null };
+  const match = stored.match(/^attente:(?:(\d{4})-(\d{2})-(\d{2}))?\|(.*)$/);
+  if (!match) return { key: stored, pending: false, pendingSince: null };
+  return {
+    key: match[4] || null,
+    pending: true,
+    pendingSince: match[1] ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null,
+  };
 }
 
-/** Lit `Lease.rentCallNoticeKey` : clé et, si l'envoi n'a pas abouti, jour du premier essai. */
-function parseNoticeValue(stored: string | null | undefined): { key: string | null; pendingSince: Date | null } {
-  if (!stored) return { key: null, pendingSince: null };
-  const match = stored.match(/^attente:(\d{4})-(\d{2})-(\d{2})\|(.*)$/);
-  if (!match) return { key: stored, pendingSince: null };
-  return { key: match[4] ?? null, pendingSince: new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) };
+/** Clé d'un signalement : `kind:début-fin` (jours Paris en millisecondes). */
+function gapKey(gap: Pick<DraftGap, "kind" | "from" | "to">): string {
+  return `${gap.kind}:${toParisDay(gap.from).getTime()}-${toParisDay(gap.to).getTime()}`;
+}
+
+/** Périodes d'une clé lue (relecture R17) ; une partie illisible est ignorée. */
+function decodeNoticeKey(key: string, tenantName: string, lotLabel: string): DraftGap[] {
+  const gaps: DraftGap[] = [];
+  for (const part of key.split(";")) {
+    const match = part.match(/^(sans-appel|partiel):(-?\d+)-(-?\d+)$/);
+    if (!match) continue;
+    gaps.push({ tenantName, lotLabel, kind: match[1] as DraftGap["kind"], from: new Date(Number(match[2])), to: new Date(Number(match[3])) });
+  }
+  return gaps;
 }
 /** Transaction de création : jusqu'à 40 brouillons (relecture R13, I7). */
 const DRAFT_TRANSACTION_OPTIONS = { timeout: 60_000, maxWait: 10_000 };
@@ -521,35 +546,44 @@ async function generateDraftInvoices() {
 
       // Signalements : au plus un envoi par bail tant qu'ils ne changent pas
       // (clé `Lease.rentCallNoticeKey`, R13 I5) ; plus rien à signaler → clé remise à NULL.
-      const key = gaps.length > 0
-        ? gaps.map((g) => `${g.kind}:${toParisDay(g.from).getTime()}-${toParisDay(g.to).getTime()}`).sort().join(";")
-        : null;
+      const key = gaps.length > 0 ? gaps.map(gapKey).sort().join(";") : null;
       const previousKey = lease.rentCallNoticeKey ?? null;
       const stored = parseNoticeValue(previousKey);
-      if (key && stored.key === key && stored.pendingSince) {
-        if (stored.pendingSince < addParisDays(today, -NOTICE_RETRY_DAYS)) {
-          // « Limite de 7 jours » (décision du 17/12/2026) : abandon signalé, la
-          // période reste sans appel dans « Générer les appels ».
+      const pushNotice = (notice: LeaseNotice) => {
+        const list = notices.get(lease.societyId) ?? [];
+        list.push(notice);
+        notices.set(lease.societyId, list);
+      };
+      if (stored.pending && stored.key) {
+        if (stored.pendingSince && stored.pendingSince < addParisDays(today, -NOTICE_RETRY_DAYS)) {
+          // « Limite de 7 jours » (décision du 17/12/2026) : abandon signalé (erreur du
+          // passage et Sentry) ; la période reste à générer depuis « Générer les appels ».
+          // Une clé recalculée différente repart au passage suivant comme un nouveau signalement.
           const { count } = await prisma.lease.updateMany({
             where: { id: lease.id, rentCallNoticeKey: previousKey },
-            data: { rentCallNoticeKey: key },
+            data: { rentCallNoticeKey: stored.key },
           });
           if (count === 1) {
+            errors.push(`Bail ${lease.id}: signalement « à générer à la main » abandonné après ${NOTICE_RETRY_DAYS} jours d'échecs d'envoi`);
             reportError("cron/generate-drafts.signalement-abandonne", new Error("Signalement « à générer à la main » abandonné après 7 jours d'échecs"), {
               societyId: lease.societyId,
               leaseId: lease.id,
-              key,
+              key: stored.key,
             });
           }
         } else {
-          const list = notices.get(lease.societyId) ?? [];
-          list.push({ leaseId: lease.id, previousKey, key, gaps, firstAttempt: stored.pendingSince });
-          notices.set(lease.societyId, list);
+          // Relecture R17 : tant qu'elle est en attente, la clé lue est renvoyée en entier,
+          // même si le recalcul ne la retrouve plus (brouillons validés ou supprimés
+          // entre-temps) ; jamais remise à NULL sans envoi ni abandon tracé.
+          const sent = new Map<string, DraftGap>(gaps.map((g) => [gapKey(g), g]));
+          for (const g of decodeNoticeKey(stored.key, tenantName, lotLabel)) {
+            if (!sent.has(gapKey(g))) sent.set(gapKey(g), g);
+          }
+          const retryKey = [...sent.keys()].sort().join(";");
+          pushNotice({ leaseId: lease.id, previousKey, key, retryKey, gaps: [...sent.values()], firstAttempt: stored.pendingSince });
         }
       } else if (key && key !== previousKey) {
-        const list = notices.get(lease.societyId) ?? [];
-        list.push({ leaseId: lease.id, previousKey, key, gaps, firstAttempt: today });
-        notices.set(lease.societyId, list);
+        pushNotice({ leaseId: lease.id, previousKey, key, retryKey: key, gaps, firstAttempt: null });
       } else if (!key && previousKey) {
         await prisma.lease.updateMany({ where: { id: lease.id, rentCallNoticeKey: previousKey }, data: { rentCallNoticeKey: null } });
       }
@@ -627,7 +661,8 @@ async function notifyPendingDrafts(
     },
   });
 
-  const retryLimit = new Date(now.getTime() - DRAFT_NOTIFICATION_RETRY_DAYS * 86_400_000);
+  // Borne en jours Paris (relecture R17) : même nombre d'essais que les signalements.
+  const retryLimit = addParisDays(today, -DRAFT_NOTIFICATION_RETRY_DAYS);
   /** Réserve (ou solde) un brouillon : vrai si cette exécution a retiré la marque lue. */
   const reserve = async (id: string, read: Date) => {
     const { count } = await prisma.invoice.updateMany({
@@ -645,7 +680,7 @@ async function notifyPendingDrafts(
       await reserve(inv.id, read);
       continue;
     }
-    if (read < retryLimit) {
+    if (toParisDay(read) < retryLimit) {
       if (await reserve(inv.id, read)) {
         notifyErrors.push(`Société ${inv.societyId}: courriel « Brouillons prêts » abandonné après ${DRAFT_NOTIFICATION_RETRY_DAYS} jours d'échecs (brouillon ${inv.id})`);
       }
@@ -687,24 +722,12 @@ async function notifyPendingDrafts(
     : [];
   const deletionTenantById = new Map((deletionTenants ?? []).map((t) => [t.id, t]));
   const reservedDeletions = new Map<string, Array<(typeof deletions)[number]>>();
-  const deletionRetryLimit = new Date(now.getTime() - NOTICE_RETRY_DAYS * 86_400_000);
+  // « Limite de 7 jours » (décision du 17/12/2026), en jours Paris : une suppression
+  // de plus de 7 jours dont l'envoi échoue encore est abandonnée APRÈS cet échec réel ;
+  // si personne ne peut recevoir, elle reste en attente (R14 I-1, relecture R17).
+  const deletionRetryLimit = addParisDays(today, -NOTICE_RETRY_DAYS);
+  const isExpiredDeletion = (deletion: { deletedAt: Date }) => toParisDay(deletion.deletedAt) < deletionRetryLimit;
   for (const deletion of deletions ?? []) {
-    if (deletion.deletedAt < deletionRetryLimit) {
-      // « Limite de 7 jours » (décision du 17/12/2026) : plus de reprise sept jours
-      // après la suppression ; la trace reste (période jamais recréée).
-      const { count } = await prisma.rentCallDraftDeletion.updateMany({
-        where: { id: deletion.id, noticeSentAt: null },
-        data: { noticeSentAt: now },
-      });
-      if (count === 1) {
-        notifyErrors.push(`Société ${deletion.societyId}: signalement « À vérifier » abandonné après ${NOTICE_RETRY_DAYS} jours d'échecs (suppression ${deletion.id})`);
-        reportError("cron/generate-drafts.signalement-abandonne", new Error("Signalement « À vérifier » abandonné après 7 jours d'échecs"), {
-          societyId: deletion.societyId,
-          deletionId: deletion.id,
-        });
-      }
-      continue;
-    }
     const { count } = await prisma.rentCallDraftDeletion.updateMany({
       where: { id: deletion.id, noticeSentAt: null },
       data: { noticeSentAt: now },
@@ -730,10 +753,16 @@ async function notifyPendingDrafts(
     }
   }
 
+  /**
+   * Remet en attente ce qui n'a pas été reçu. `failed` : échec d'envoi réel, la borne
+   * de 7 jours court depuis le premier échec ; sinon personne ne pouvait recevoir
+   * (R14 I-1) : rien n'est consommé, aucune borne ne court.
+   */
   const release = async (
     invoices: Array<{ id: string; draftNotificationPendingAt: Date }>,
     leaseNotices: LeaseNotice[],
     deletionIds: string[] = [],
+    failed = true,
   ) => {
     for (const inv of invoices) await releaseDraftNotification(inv.id, inv.draftNotificationPendingAt);
     if (deletionIds.length > 0) {
@@ -745,7 +774,7 @@ async function notifyPendingDrafts(
     for (const notice of leaseNotices) {
       await prisma.lease.updateMany({
         where: { id: notice.leaseId, rentCallNoticeKey: notice.key },
-        data: { rentCallNoticeKey: pendingNoticeValue(notice.firstAttempt, notice.key) },
+        data: { rentCallNoticeKey: pendingNoticeValue(failed ? notice.firstAttempt ?? today : notice.firstAttempt, notice.retryKey) },
       });
     }
   };
@@ -781,9 +810,9 @@ async function notifyPendingDrafts(
       // signalements) — complétée par le destinataire dans notifyManagersOfDrafts.
       const contentKey = [
         societyId,
-        parisDayKey(now),
+        toParisDayKey(now),
         invoices.map((inv) => inv.id).sort().join(","),
-        leaseNotices.map((n) => `${n.leaseId}=${n.key}`).sort().join(","),
+        leaseNotices.map((n) => `${n.leaseId}=${n.retryKey}`).sort().join(","),
         [...deletionIds].sort().join(","),
       ].join("|");
       const result = await notifyManagersOfDrafts(societyId, drafts, gaps, resend, deleted, contentKey);
@@ -793,20 +822,36 @@ async function notifyPendingDrafts(
       //   pas été joint (« Renvoyer à tous » les brouillons, décision du 16/12/2026).
       // - Signalements : « Fait si un l'a reçu » (décision du 17/12/2026) — envoyés dès
       //   qu'un destinataire au moins a accepté l'envoi ; celui dont l'envoi a échoué ne
-      //   les reçoit pas. Remis en file seulement si personne ne les a reçus, y compris
-      //   quand personne ne peut les recevoir (R14, I-1 : rien n'est consommé).
+      //   les reçoit pas. Remis en file seulement si personne ne les a reçus.
+      // - Personne ne peut les recevoir (tous ont refusé le courriel ou ont un compte
+      //   désactivé) : ce n'est pas un échec (R14, I-1, rétabli par la relecture R17) —
+      //   rien n'est consommé, aucune borne ne court, aucune erreur ; l'envoi part dès
+      //   qu'un destinataire l'accepte.
       const hasSignals = leaseNotices.length > 0 || deletionIds.length > 0;
-      const signalsToRetry = hasSignals && result.signalsDelivered === 0;
-      // Signalements non reçus : les brouillons du passage restent aussi en attente
-      // (R16) — le signalement « sans appel » d'un bail dont les seules pièces sont
-      // ces brouillons est recalculé tant qu'ils ne sont pas annoncés (borne : 7 jours).
-      const draftsToRetry = result.draftFailures > 0 || signalsToRetry;
-      if (draftsToRetry || signalsToRetry) {
-        await release(draftsToRetry ? invoices : [], signalsToRetry ? leaseNotices : [], signalsToRetry ? deletionIds : []);
+      const noRecipient = hasSignals && result.recipients === 0;
+      const signalsFailed = hasSignals && !noRecipient && result.signalsDelivered === 0;
+      const draftsToRetry = result.draftFailures > 0;
+      // Suppressions de plus de 7 jours encore en échec : abandonnées après cet échec réel.
+      const expiredDeletions = signalsFailed ? societyDeletions.filter(isExpiredDeletion) : [];
+      const expiredIds = new Set(expiredDeletions.map((x) => x.id));
+      if (draftsToRetry || signalsFailed) {
+        await release(
+          draftsToRetry ? invoices : [],
+          signalsFailed ? leaseNotices : [],
+          signalsFailed ? deletionIds.filter((id) => !expiredIds.has(id)) : [],
+        );
+      }
+      if (noRecipient) await release([], leaseNotices, deletionIds, false);
+      for (const deletion of expiredDeletions) {
+        notifyErrors.push(`Société ${societyId}: signalement « À vérifier » abandonné après ${NOTICE_RETRY_DAYS} jours d'échecs d'envoi (suppression ${deletion.id})`);
+        reportError("cron/generate-drafts.signalement-abandonne", new Error("Signalement « À vérifier » abandonné après 7 jours d'échecs"), {
+          societyId,
+          deletionId: deletion.id,
+        });
       }
       if (result.sent > 0) notified++; // réussite partielle comprise (R16)
       if (result.failures.length > 0) {
-        const retried = [draftsToRetry && invoices.length > 0 ? "brouillons" : null, signalsToRetry ? "signalements" : null].filter(Boolean);
+        const retried = [draftsToRetry && invoices.length > 0 ? "brouillons" : null, signalsFailed ? "signalements" : null].filter(Boolean);
         notifyErrors.push(
           `Société ${societyId}: courriel « Brouillons prêts » non envoyé à ${result.failures.length} destinataire(s) (${result.failures.join(" ; ")}) — ${
             retried.length > 0
