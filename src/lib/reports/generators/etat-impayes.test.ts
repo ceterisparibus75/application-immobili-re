@@ -113,6 +113,8 @@ describe("generateEtatImpayes", () => {
       society: { name: "Ma Société" },
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(true);
     expect(result.contentType).toBe("application/pdf");
     expect(result.filename).toMatch(/^impayes-\d{4}-\d{2}-\d{2}\.pdf$/);
     expect(pageMock.drawText).toHaveBeenCalledWith("Aucune facture impayée", expect.objectContaining({
@@ -188,6 +190,8 @@ describe("generateEtatImpayes", () => {
       type: "ETAT_IMPAYES",
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBeFalsy();
     expect(result.contentType).toBe("application/pdf");
     expect(helperMocks.drawPieChart).toHaveBeenCalled();
     expect(helperMocks.drawTableRow).toHaveBeenCalledWith(

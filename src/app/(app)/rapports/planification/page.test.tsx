@@ -69,3 +69,38 @@ describe("Planification — A446 : prévenir qu'un rapport est peut-être en cou
     expect(screen.queryByText(WARNING)).toBeNull();
   });
 });
+
+describe("Planification — rapport vide (décision du 17/12/2026)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("affiche le dernier passage « rien à signaler » quand il est postérieur au dernier envoi", async () => {
+    getReportSchedules.mockResolvedValue({
+      success: true,
+      data: {
+        schedules: [{
+          ...schedule(new Date("2027-01-01T08:00:00.000Z")),
+          lastSentAt: new Date("2026-11-01T08:00:00.000Z"),
+          lastNothingToReportAt: new Date("2026-12-01T08:00:00.000Z"),
+        }],
+      },
+    });
+    render(<PlanificationPage />);
+    expect(await screen.findByText(/Dernier passage : rien à signaler/)).toBeTruthy();
+  });
+
+  it("ne l'affiche pas quand un envoi a eu lieu depuis", async () => {
+    getReportSchedules.mockResolvedValue({
+      success: true,
+      data: {
+        schedules: [{
+          ...schedule(new Date("2027-01-01T08:00:00.000Z")),
+          lastSentAt: new Date("2026-12-01T08:00:00.000Z"),
+          lastNothingToReportAt: new Date("2026-11-01T08:00:00.000Z"),
+        }],
+      },
+    });
+    render(<PlanificationPage />);
+    expect(await screen.findByText(/Dernier envoi/)).toBeTruthy();
+    expect(screen.queryByText(/rien à signaler/)).toBeNull();
+  });
+});

@@ -63,6 +63,8 @@ describe("generateSuiviMensuel", () => {
       society: { name: "Ma Société" },
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(true);
     expect(result.contentType).toBe("application/pdf");
     expect(result.filename).toBe("suivi-mensuel-2026.pdf");
     expect(pdfCtx.np).not.toHaveBeenCalled();
@@ -130,6 +132,8 @@ describe("generateSuiviMensuel", () => {
       year: 2026,
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(false);
     expect(result.contentType).toBe("application/pdf");
     expect(pdfCtx.np).toHaveBeenCalledWith(true);
     expect(helperMocks.drawSectionHeader).toHaveBeenCalledWith(
@@ -390,6 +394,9 @@ describe("generateSuiviMensuel", () => {
       year: 2026,
     });
 
+    // Décision du 17/12/2026 : un immeuble sans aucune opération dans l'exercice donne un
+    // tableau de zéros — rapport vide (non envoyé par la tâche des rapports programmés).
+    expect(result.isEmpty).toBe(true);
     expect(result.contentType).toBe("application/pdf");
     // annFact = 0 → annRec = 0 → taux annuel = "-"
     expect(helperMocks.drawTableRow).toHaveBeenNthCalledWith(

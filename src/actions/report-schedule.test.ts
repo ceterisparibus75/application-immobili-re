@@ -98,6 +98,31 @@ describe("report schedule actions", () => {
         where: expect.objectContaining({ societyId: "society-1", entityId: { in: ["schedule-1:M:2026-05"] } }),
       }));
     });
+
+    it("décision du 17/12/2026 — date du dernier passage « rien à signaler » (rapport vide non envoyé)", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findMany.mockResolvedValue([
+        { id: "schedule-1", name: "Mensuel", frequency: "MENSUEL", reportTypes: [], recipients: ["a@x.fr"],
+          isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
+        { id: "schedule-2", name: "Annuel", frequency: "ANNUEL", reportTypes: [], recipients: ["a@x.fr"],
+          isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
+      ] as never);
+      prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never);
+      const at = new Date("2026-12-01T08:00:05.000Z");
+      prismaMock.auditLog.findMany.mockResolvedValue([{ entityId: "schedule-1", createdAt: at }] as never);
+
+      const result = await getReportSchedules("society-1");
+
+      expect(result.data?.schedules.map((s) => s.lastNothingToReportAt)).toEqual([at, null]);
+      expect(prismaMock.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: {
+          societyId: "society-1",
+          entity: "ReportSchedule",
+          entityId: { in: ["schedule-1", "schedule-2"] },
+          details: { path: ["event"], equals: "RIEN_A_SIGNALER" },
+        },
+      }));
+    });
   });
 
   describe("createReportSchedule", () => {

@@ -156,5 +156,7 @@ export async function generateVacanceLocative(opts: ReportOptions): Promise<Repo
     buffer: await ctx.save(),
     filename: `vacance-locative-${new Date().toISOString().slice(0, 10)}.pdf`,
     contentType: "application/pdf",
+    // Décision du 17/12/2026 : vide seulement sans aucun lot (occupé ou vacant).
+    isEmpty: totalLots === 0,
   };
 }

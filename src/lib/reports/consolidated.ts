@@ -12,6 +12,13 @@ export type ConsolidatedReportResult = ReportResult & {
   includedTypes: string[];
   /** Types de rapports dont la génération a échoué (absents du PDF). */
   failedTypes: string[];
+  /** Sections générées mais vides (`ReportResult.isEmpty`, décision du 17/12/2026). */
+  emptyTypes: string[];
+  /**
+   * Rapport vide : toutes les sections générées sont vides ET aucune n'a échoué (une
+   * section en échec pourrait porter des informations — le rapport part alors).
+   */
+  isEmpty: boolean;
 };
 
 /** Labels pour les types de rapports */
@@ -59,6 +66,7 @@ export async function generateConsolidatedReport(
   const mergedPdf = await PDFDocument.create();
   const includedTypes: string[] = [];
   const failedTypes: string[] = [];
+  const emptyTypes: string[] = [];
 
   for (const type of reportTypes) {
     if (!isPdfCompatibleReportType(type)) {
@@ -80,6 +88,7 @@ export async function generateConsolidatedReport(
         mergedPdf.addPage(page);
       }
       includedTypes.push(type);
+      if (result.isEmpty === true) emptyTypes.push(type);
     } catch (error) {
       // Continue avec les autres rapports ; la section en échec est signalée dans le courriel.
       failedTypes.push(type);
@@ -104,6 +113,8 @@ export async function generateConsolidatedReport(
     contentType: "application/pdf",
     includedTypes,
     failedTypes,
+    emptyTypes,
+    isEmpty: failedTypes.length === 0 && includedTypes.length > 0 && emptyTypes.length === includedTypes.length,
   };
 }
 

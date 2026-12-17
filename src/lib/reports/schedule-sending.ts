@@ -12,6 +12,14 @@
  * conditionnel de l'avertissement (revue du 16/12/2026).
  */
 
+/**
+ * Rapport vide (décision de l'utilisateur du 17/12/2026 : « Ne pas l'envoyer ») : la
+ * tâche n'envoie rien, passe à l'échéance suivante et note « rien à signaler » dans
+ * l'historique de la planification (journal d'audit : entité `ReportSchedule`, détail
+ * `event`). Définition de « vide » par type : `ReportResult.isEmpty`.
+ */
+export const REPORT_NOTHING_TO_REPORT_EVENT = "RIEN_A_SIGNALER";
+
 /** Durée de réservation d'une échéance pendant l'envoi (A362). */
 export const SCHEDULE_CLAIM_MS = 6 * 60 * 60 * 1000;
 

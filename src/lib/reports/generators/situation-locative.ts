@@ -88,7 +88,9 @@ export async function generateSituationLocative(opts: ReportOptions): Promise<Re
 
   if (buildings.length === 0) {
     drawEmptyMessage(p, ctx.reg, y, "Aucun immeuble trouvé pour cette société.");
-    return { buffer: await ctx.save(), filename: `situation-locative-${new Date().toISOString().slice(0, 10)}.pdf`, contentType: "application/pdf" };
+    // Décision du 17/12/2026 : aucun immeuble = rapport vide. Un patrimoine sans
+    // mouvement (immeubles, lots, baux) n'est jamais vide.
+    return { buffer: await ctx.save(), filename: `situation-locative-${new Date().toISOString().slice(0, 10)}.pdf`, contentType: "application/pdf", isEmpty: true };
   }
 
   // Synthèse globale par immeuble

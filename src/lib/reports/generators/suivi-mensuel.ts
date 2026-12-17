@@ -413,5 +413,8 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     buffer: await ctx.save(),
     filename: `suivi-mensuel-${year}.pdf`,
     contentType: "application/pdf",
+    // Décision du 17/12/2026 : ni facture de revenu, ni règlement, ni charge dans
+    // l'exercice = vide (les immeubles seuls donneraient un tableau de zéros).
+    isEmpty: invoices.length === 0 && payments.length === 0 && charges.length === 0,
   };
 }
