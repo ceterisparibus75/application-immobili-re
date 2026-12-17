@@ -869,6 +869,11 @@ model User {
   unifiedSenderVerifiedAt DateTime?
   unifiedSenderRecords    Json?
 
+  // Plan choisi à l'inscription (CTA tarifs) : honoré par l'abonnement
+  // d'essai de la première société créée, puis effacé (consommé une fois).
+  // Null = aucun choix enregistré, essai Starter par défaut.
+  trialPlan String? // "STARTER" | "PRO" | "ENTERPRISE"
+
   // Relations
   ownedSocieties    Society[]        @relation("SocietyOwner")
   proprietaires     Proprietaire[]

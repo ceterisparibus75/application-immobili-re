@@ -68,7 +68,7 @@ describe("registerUser", () => {
     expect(prismaMock.user.create).not.toHaveBeenCalled();
     expect(prismaMock.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { resetToken: expect.stringMatching(/^\d{6}$/), resetTokenExpiresAt: expect.any(Date) },
+      data: { trialPlan: "STARTER", resetToken: expect.stringMatching(/^\d{6}$/), resetTokenExpiresAt: expect.any(Date) },
     });
     expect(sendSignupCodeEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: "jean@example.com", name: "Jean Dupont" })
@@ -109,6 +109,27 @@ describe("registerUser", () => {
           resetToken: expect.any(String),
         }),
       })
+    );
+  });
+
+  it("persiste le plan choisi à l'inscription (trialPlan)", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.create.mockResolvedValue({ id: "user-1", email: "jean@example.com" } as never);
+    await registerUser({ ...validInput, plan: "PRO" });
+    expect(prismaMock.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ trialPlan: "PRO" }) })
+    );
+  });
+
+  it("inscription en attente rafraîchie : le plan choisi est mis à jour", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: "user-1", email: "jean@example.com", name: "Jean Dupont",
+      isActive: false, emailVerified: null, lastLoginAt: null, resetToken: "123456",
+    } as never);
+    prismaMock.user.update.mockResolvedValue({} as never);
+    await registerUser({ ...validInput, plan: "ENTERPRISE" });
+    expect(prismaMock.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ trialPlan: "ENTERPRISE" }) })
     );
   });
 

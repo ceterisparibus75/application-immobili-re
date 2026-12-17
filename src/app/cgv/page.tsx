@@ -72,9 +72,9 @@ export default function CGVPage() {
           <section>
             <h2 className="text-xl font-semibold mb-4">5. Période d&apos;essai gratuite</h2>
             <div className="space-y-3 text-muted-foreground">
-              <p>Chaque nouvelle souscription bénéficie d&apos;une période d&apos;essai gratuite de 14 jours, donnant accès à l&apos;ensemble des fonctionnalités de l&apos;offre choisie.</p>
-              <p>À l&apos;issue de la période d&apos;essai, l&apos;abonnement est automatiquement activé et le premier paiement est prélevé, sauf si l&apos;Utilisateur à annulé son abonnement avant la fin de la période d&apos;essai.</p>
-              <p>Aucun moyen de paiement n&apos;est débité pendant la période d&apos;essai.</p>
+              <p>Chaque nouvelle inscription bénéficie d&apos;une période d&apos;essai gratuite de 14 jours, donnant accès aux fonctionnalités de l&apos;offre choisie lors de l&apos;inscription. Pendant l&apos;essai, les quotas d&apos;utilisation de l&apos;intelligence artificielle et d&apos;envoi d&apos;e-mails sont réduits par rapport à l&apos;offre payante.</p>
+              <p>L&apos;essai est sans carte bancaire : aucun moyen de paiement n&apos;est demandé, aucun prélèvement automatique n&apos;a lieu à l&apos;issue de la période d&apos;essai et aucun abonnement n&apos;est activé sans souscription expresse de l&apos;Utilisateur. Pour continuer après l&apos;essai, l&apos;Utilisateur souscrit l&apos;offre de son choix depuis son espace.</p>
+              <p>À défaut de souscription, le compte passe en lecture seule à l&apos;issue de l&apos;essai et les données sont conservées 30 jours, pendant lesquels l&apos;Utilisateur peut souscrire ou exporter ses données. Passé ce délai, les données pourront être supprimées.</p>
             </div>
           </section>
 

@@ -25,6 +25,7 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { ACTIVE_SOCIETY_COOKIE, ACTIVE_SOCIETY_COOKIE_OPTIONS } from "@/lib/active-society-cookie";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { resolveTrialPlan } from "@/lib/trial-plan";
 
 export type ActionResult<T = void> = {
   success: boolean;
@@ -129,10 +130,26 @@ export async function createSociety(
       });
 
       // Abonnement d'essai implicite (14 jours) — aucun appel Stripe ici.
+      // Plan choisi à l'inscription honoré, consommé une seule fois :
+      // lecture + effacement conditionnel dans la même transaction,
+      // deux créations concurrentes ne peuvent pas le consommer deux fois.
+      const creator = await tx.user.findUnique({
+        where: { id: context.userId },
+        select: { trialPlan: true },
+      });
+      let trialPlan = resolveTrialPlan(creator?.trialPlan);
+      if (creator?.trialPlan) {
+        const claimed = await tx.user.updateMany({
+          where: { id: context.userId, trialPlan: creator.trialPlan },
+          data: { trialPlan: null },
+        });
+        // Déjà consommé par une création concurrente : essai Starter.
+        if (claimed.count === 0) trialPlan = "STARTER";
+      }
       await tx.subscription.create({
         data: {
           societyId: created.id,
-          planId: "STARTER",
+          planId: trialPlan,
           status: "TRIALING",
           trialStart: new Date(),
           trialEnd,

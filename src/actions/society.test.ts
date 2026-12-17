@@ -175,6 +175,38 @@ describe("createSociety — atomicité et société active (audit A263, A266)", 
     expect(prismaMock.subscription.create).not.toHaveBeenCalled();
   });
 
+  it("honore le plan choisi à l'inscription et le consomme une fois", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    const tx = txMock();
+    tx.user.findUnique.mockResolvedValue({ trialPlan: "PRO" } as never);
+    tx.user.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+    const result = await createSociety(validCreateInput);
+    expect(result.success).toBe(true);
+    expect(tx.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "user-1", trialPlan: "PRO" },
+      data: { trialPlan: null },
+    });
+    expect(tx.subscription.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ planId: "PRO", status: "TRIALING" }) })
+    );
+  });
+
+  it("plan déjà consommé par une création concurrente : essai Starter", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    const tx = txMock();
+    tx.user.findUnique.mockResolvedValue({ trialPlan: "ENTERPRISE" } as never);
+    tx.user.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+    const result = await createSociety(validCreateInput);
+    expect(result.success).toBe(true);
+    expect(tx.subscription.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ planId: "STARTER" }) })
+    );
+  });
+
   it("si l'affectation échoue, rien n'est validé et ni journal ni cookie ne sont écrits", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);

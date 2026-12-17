@@ -175,6 +175,27 @@ describe("personal-society actions", () => {
     expect(revalidatePath).toHaveBeenNthCalledWith(3, "/dashboard");
   });
 
+  it("honore le plan choisi à l'inscription et le consomme une fois", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: "user-1", name: "Test User", firstName: "Jeanne", lastName: "Martin",
+      address: "1 rue de Paris", postalCode: "75001", ownerCity: "Paris",
+      phone: "0102030405", email: "test@example.com", trialPlan: "PRO",
+    } as never);
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.society.create.mockResolvedValue({ id: "society-pp", name: "Jeanne Martin" } as never);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 1 } as never);
+    const result = await createPersonalSociety();
+    expect(result.success).toBe(true);
+    expect(prismaMock.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "user-1", trialPlan: "PRO" },
+      data: { trialPlan: null },
+    });
+    expect(prismaMock.subscription.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ planId: "PRO", status: "TRIALING" }),
+    });
+  });
+
   it("utilise user.name si firstName/lastName sont absents + fallbacks user.address/ownerCity/postalCode (lignes 70, 88-90)", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
     prismaMock.user.findUnique.mockResolvedValue({

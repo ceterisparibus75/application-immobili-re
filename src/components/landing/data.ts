@@ -286,7 +286,7 @@ export const plans: Plan[] = [
 export const faqs: Faq[] = [
   {
     q: "L'essai gratuit est-il sans engagement ?",
-    a: "Oui. 14 jours d'accès complet à l'ensemble des fonctionnalités, sans carte bancaire. Aucun engagement contractuel.",
+    a: "Oui. 14 jours avec les fonctionnalités du plan choisi à l'inscription, sans carte bancaire et sans engagement. À l'issue de l'essai, aucun prélèvement automatique : vous souscrivez si vous souhaitez continuer.",
   },
   {
     q: "Est-il possible de migrer nos données existantes ?",
@@ -338,7 +338,7 @@ export const pricingFaqs: Faq[] = [
   },
   {
     q: "Que comprend l'essai gratuit ?",
-    a: "Pendant 14 jours, vous accédez à toutes les fonctionnalités de votre plan sans restriction. Aucune carte bancaire n'est requise. À la fin de l'essai, choisissez de vous abonner ou vos données seront conservées 30 jours.",
+    a: "Pendant 14 jours, vous accédez aux fonctionnalités du plan choisi à l'inscription, avec des quotas d'IA et d'envoi d'e-mails réduits pendant l'essai. Aucune carte bancaire n'est requise et aucun prélèvement automatique n'a lieu à l'issue de l'essai : vous souscrivez si vous souhaitez continuer. Sinon, votre compte passe en lecture seule et vos données sont conservées 30 jours, puis pourront être supprimées.",
   },
   {
     q: "Quelles fonctionnalités sont réservées au plan Enterprise ?",

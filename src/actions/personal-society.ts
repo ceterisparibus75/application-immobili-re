@@ -10,6 +10,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionResult } from "@/actions/society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { resolveTrialPlan } from "@/lib/trial-plan";
 
 const personalSocietySchema = z.object({
   siret: z
@@ -71,6 +72,7 @@ export async function createPersonalSociety(
         ownerCity: true,
         phone: true,
         email: true,
+        trialPlan: true,
       },
     });
 
@@ -93,45 +95,59 @@ export async function createPersonalSociety(
       }
     }
 
-    const society = await prisma.society.create({
-      data: {
-        name: ownerName,
-        legalForm: "PERSONNE_PHYSIQUE",
-        siret,
-        addressLine1: data.addressLine1?.trim() || user.address || "A completer",
-        city: data.city?.trim() || user.ownerCity || "A completer",
-        postalCode: data.postalCode?.trim() || user.postalCode || "00000",
-        country: "France",
-        taxRegime: data.taxRegime ?? "IR",
-        vatRegime: data.vatRegime ?? "FRANCHISE",
-        fiscalRegime: data.fiscalRegime ?? null,
-        phone: user.phone ?? null,
-        signatoryName: ownerName,
-        ownerId: context.userId,
-        proprietaireId: data.proprietaireId || null,
-      },
-    });
+    // Société, affectation et essai : tout ou rien.
+    const society = await prisma.$transaction(async (tx) => {
+      const created = await tx.society.create({
+        data: {
+          name: ownerName,
+          legalForm: "PERSONNE_PHYSIQUE",
+          siret,
+          addressLine1: data.addressLine1?.trim() || user.address || "A completer",
+          city: data.city?.trim() || user.ownerCity || "A completer",
+          postalCode: data.postalCode?.trim() || user.postalCode || "00000",
+          country: "France",
+          taxRegime: data.taxRegime ?? "IR",
+          vatRegime: data.vatRegime ?? "FRANCHISE",
+          fiscalRegime: data.fiscalRegime ?? null,
+          phone: user.phone ?? null,
+          signatoryName: ownerName,
+          ownerId: context.userId,
+          proprietaireId: data.proprietaireId || null,
+        },
+      });
 
-    await prisma.userSociety.create({
-      data: {
-        userId: context.userId,
-        societyId: society.id,
-        role: "ADMIN_SOCIETE",
-      },
-    });
+      await tx.userSociety.create({
+        data: {
+          userId: context.userId,
+          societyId: created.id,
+          role: "ADMIN_SOCIETE",
+        },
+      });
 
-    // Creer un abonnement d'essai implicite (14 jours)
-    const trialEnd = new Date();
-    trialEnd.setDate(trialEnd.getDate() + 14);
-    await prisma.subscription.create({
-      data: {
-        societyId: society.id,
-        planId: "STARTER",
-        status: "TRIALING",
-        trialStart: new Date(),
-        trialEnd,
-        trialUsed: true, // Marquer immédiatement pour bloquer un 2ème trial
-      },
+      // Abonnement d'essai implicite (14 jours) : plan choisi à
+      // l'inscription honoré, consommé une seule fois (effacement
+      // conditionnel, comme createSociety).
+      const trialEnd = new Date();
+      trialEnd.setDate(trialEnd.getDate() + 14);
+      let trialPlan = resolveTrialPlan(user.trialPlan);
+      if (user.trialPlan) {
+        const claimed = await tx.user.updateMany({
+          where: { id: context.userId, trialPlan: user.trialPlan },
+          data: { trialPlan: null },
+        });
+        if (claimed.count === 0) trialPlan = "STARTER";
+      }
+      await tx.subscription.create({
+        data: {
+          societyId: created.id,
+          planId: trialPlan,
+          status: "TRIALING",
+          trialStart: new Date(),
+          trialEnd,
+          trialUsed: true, // Marquer immédiatement pour bloquer un 2ème trial
+        },
+      });
+      return created;
     });
 
     await createAuditLog({
