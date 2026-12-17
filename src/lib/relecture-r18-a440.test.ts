@@ -48,11 +48,12 @@ describe("B' — majoration déjà versée : motif, ou calcul exact, avant la da
     expect(s.statement.remainingDueByTenant).toBe(800);
   });
 
-  it("même trop-versé égal à l'art. 22, mais après la date de bascule : reste dû", () => {
+  // R21 « Motif sans date » : sans motif seulement (un motif est reconnu quelle que soit sa date).
+  it("même trop-versé égal à l'art. 22, sans motif, mais après la date de bascule : reste dû", () => {
     // Échéance 10/01/2027, restitution 15/02/2027 : art. 22 = 2 mois × 100 € = 200 €.
     const s = computeDepositSettlement({
       ...base, ...cutover, depositRefundDueDate: utc("2027-01-10"), now: utc("2027-03-01"),
-      movements: [enc, refund("rt", 1000, "2027-02-15", "Restitution du 15/02/2027, dont majoration de retard 200,00 € (art. 22)")],
+      movements: [enc, refund("rt", 1000, "2027-02-15", "Restitution du 15/02/2027")],
     });
     expect(s.acquiredLatePenalty).toBe(0);
     expect(s.statement.remainingDueByTenant).toBe(200);

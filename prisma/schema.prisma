@@ -5065,9 +5065,10 @@ model WebhookDelivery {
 /// Réglages de l'application, clé-valeur (une ligne par réglage). Valeur posée
 /// une seule fois (INSERT … ON CONFLICT DO NOTHING), jamais réécrite.
 /// - "sublease_late_penalty_cutover" : mise en ligne de la règle « pas de
-///   majoration de retard pour une sous-location » (ISO 8601), enregistrée à la
-///   première exécution du nouveau code en production
-///   (src/lib/sublease-penalty-cutover.ts).
+///   majoration de retard pour une sous-location » (ISO 8601), enregistrée au
+///   premier affichage d'une fiche de sous-location en production
+///   (src/lib/sublease-penalty-cutover.ts) ; borne de la seule reconnaissance
+///   sans motif d'une majoration déjà versée.
 model AppSetting {
   key       String   @id
   value     String

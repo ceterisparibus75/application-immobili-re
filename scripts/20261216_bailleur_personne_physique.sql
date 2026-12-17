@@ -55,13 +55,15 @@ BEGIN
 END
 $$;
 
--- Réglages de l'application, clé-valeur (relecture adverse R20) : table
--- "AppSetting". Première valeur : "sublease_late_penalty_cutover", jour de mise
--- en ligne de la règle « pas de majoration de retard pour une sous-location »
--- (art. 8 de la loi du 6 juillet 1989). Elle n'est PAS posée ici (le script
--- passe avant le déploiement, parfois des heures plus tôt) : l'application
--- l'insère une seule fois, à sa première exécution en production
--- (INSERT … ON CONFLICT DO NOTHING), et ne la réécrit jamais.
+-- Réglages de l'application, clé-valeur (relectures adverses R20 et R21) :
+-- table "AppSetting". Première valeur : "sublease_late_penalty_cutover", mise en
+-- ligne de la règle « pas de majoration de retard pour une sous-location »
+-- (art. 8 de la loi du 6 juillet 1989), borne de la seule reconnaissance sans
+-- motif d'une majoration déjà versée. Elle n'est PAS posée ici (le script passe
+-- avant le déploiement, parfois des heures plus tôt) : l'application l'insère
+-- une seule fois, au premier affichage d'une fiche de sous-location (ou au
+-- premier recalcul de son dépôt) en production (INSERT … ON CONFLICT DO
+-- NOTHING), et ne la réécrit jamais.
 -- Table nouvelle, créée seulement si elle manque ; RLS activée comme les autres
 -- tables (aucun accès par l'API Supabase).
 DO $$
@@ -124,3 +126,11 @@ WHERE l."leaseType" IN ('COLOCATION', 'SOUS_LOCATION')
   AND l."deletedAt" IS NULL
   AND l."status" <> 'RESILIE'
 ORDER BY s.name, l."startDate";
+
+-- 5. Table de réglages "AppSetting" : présente, RLS activée (relrowsecurity = true),
+--    aucune ligne avant la mise en ligne ; la ligne 'sublease_late_penalty_cutover'
+--    apparaît au premier affichage d'une fiche de sous-location en production.
+SELECT relname, relrowsecurity
+FROM pg_class
+WHERE relname = 'AppSetting' AND relkind = 'r';
+SELECT "key", "value", "createdAt" FROM "AppSetting" ORDER BY "key";

@@ -459,10 +459,10 @@ export type DepositSettlement = {
   settledAt: Date | null;
   latePenalty: { monthsLate: number; amount: number };
   /**
-   * Sous-location : majoration de retard comprise dans une restitution datée au plus tard
-   * le jour de la mise en ligne de la nouvelle règle (`subleaseLatePenaltyCutover`),
-   * reconnue par le motif de la dernière restitution qui en porte un ou par un calcul de
-   * l'art. 22 égal au centime au trop-versé ; considérée comme réglée, comptée dans
+   * Sous-location : majoration de retard de l'ancienne règle, reconnue par le motif de la
+   * dernière restitution qui en porte un (quelle que soit sa date) ou, sans motif, par un
+   * calcul de l'art. 22 égal au centime au trop-versé des restitutions datées au plus tard
+   * le jour de la mise en ligne (`subleaseLatePenaltyCutover`) ; considérée comme réglée, comptée dans
    * `statement.latePenalty`, jamais présentée comme une dette du locataire.
    */
   acquiredLatePenalty: number;
@@ -472,13 +472,14 @@ export type DepositSettlement = {
 };
 
 /**
- * Sous-location : une restitution peut contenir une majoration « déjà versée » si elle est
- * DATÉE (date de restitution saisie, `createdAt` = minuit UTC du jour saisi) au plus tard
- * le jour, à Paris, de la mise en ligne de la nouvelle règle (`cutover`, première
- * exécution du nouveau code en production, enregistrée une seule fois en base :
+ * Sous-location, reconnaissance SANS motif (calcul exact) : une restitution compte si elle
+ * est DATÉE (date de restitution saisie, `createdAt` = minuit UTC du jour saisi) au plus
+ * tard le jour, à Paris, de la mise en ligne de la nouvelle règle (`cutover`, posée une
+ * seule fois en base au premier affichage d'une fiche de sous-location en production :
  * `src/lib/sublease-penalty-cutover.ts`). Comparaison au jour : une restitution datée du
- * jour de la mise en ligne compte. Limite : une restitution saisie après la mise en ligne
- * mais antidatée passe aussi.
+ * jour de la mise en ligne compte, y compris une restitution faite ce jour-là avec le
+ * nouveau code dont le trop-versé égalerait l'art. 22 par coïncidence. Limite : une
+ * restitution saisie après la mise en ligne mais antidatée passe aussi.
  */
 export function refundDatedOnOrBeforeCutover(refundDate: Date, cutover: Date): boolean {
   const { year, month, day } = getParisDateParts(cutover);
@@ -519,7 +520,8 @@ export function computeDepositSettlement(params: {
   now: Date;
   /**
    * Sous-location : mise en ligne de la nouvelle règle de la majoration (valeur enregistrée
-   * en base). Absente (tests, base sans valeur) : borne « maintenant » (`now`).
+   * en base), borne de la seule reconnaissance sans motif. Absente (tests, base sans
+   * valeur) : borne « maintenant » (`now`).
    */
   subleaseLatePenaltyCutover?: Date | null;
 }): DepositSettlement {
@@ -555,26 +557,28 @@ export function computeDepositSettlement(params: {
 
   const lastRefund = refunds.length > 0 ? refunds[refunds.length - 1] : null;
 
-  // Sous-location, majoration déjà versée sous l'ancienne règle (« Motif, ou calcul exact ») :
-  // - seules les restitutions datées au plus tard le jour de la mise en ligne comptent
-  //   (`refundDatedOnOrBeforeCutover`) ;
-  // - motif d'abord, lecture littérale : montant du motif de la dernière restitution qui en
-  //   porte un (jamais de somme), plafonné au total de ces restitutions, pas au trop-versé :
-  //   si la restitution ne dépassait pas le dépôt, la majoration du motif, non versée,
-  //   redevient à restituer ;
-  // - sans motif : calcul de l'art. 22 à la date de la dernière de ces restitutions, retenu
-  //   seulement s'il égale au centime le trop-versé sur le dépôt (dépôt − retenues) ;
-  //   sinon rien n'est acquis et le trop-versé reste dû par le locataire (doublon, faute
-  //   de frappe). Le solde du compte locataire n'entre pas dans ce rapprochement : une
-  //   dette ultérieure du locataire n'efface jamais la créance.
+  // Sous-location, majoration déjà versée sous l'ancienne règle :
+  // - motif d'abord, SANS borne de date (« Motif sans date ») : le motif « dont majoration
+  //   de retard … € » n'est écrit que par l'ancien code (`recordDepositRefund` ne l'écrit
+  //   jamais pour une sous-location, test « aucun autre écrivain du motif ») ; montant du
+  //   motif de la dernière restitution qui en porte un (jamais de somme), lecture
+  //   littérale plafonnée au total restitué, pas au trop-versé : si la restitution ne
+  //   dépassait pas le dépôt, la majoration du motif, non versée, redevient à restituer ;
+  // - sans motif (« calcul exact ») : seules les restitutions datées au plus tard le jour
+  //   de la mise en ligne comptent (`refundDatedOnOrBeforeCutover`) ; calcul de l'art. 22 à
+  //   la date de la dernière d'entre elles, retenu seulement s'il égale au centime le
+  //   trop-versé sur le dépôt (dépôt − retenues) ; sinon rien n'est acquis et le trop-versé
+  //   reste dû par le locataire (doublon, faute de frappe). Le solde du compte locataire
+  //   n'entre pas dans ce rapprochement : une dette ultérieure n'efface jamais la créance.
   const acquiredLatePenalty = (() => {
     if (hasDepositRefundDeadline(params.leaseType) || !params.depositRefundDueDate || depositHeld <= 0) return 0;
+    if (refunds.length === 0) return 0;
+    const fromReason = lastPenaltyInReasons(refunds);
+    if (fromReason !== null) return r2(Math.max(0, Math.min(fromReason, r2(refundsPaid))));
     const cutover = params.subleaseLatePenaltyCutover ?? params.now;
     const before = refunds.filter((r) => refundDatedOnOrBeforeCutover(r.createdAt, cutover));
     if (before.length === 0) return 0;
     const paidBefore = r2(before.reduce((s, r) => s + r.amount, 0));
-    const fromReason = lastPenaltyInReasons(before);
-    if (fromReason !== null) return r2(Math.max(0, Math.min(fromReason, paidBefore)));
     const totalRetentions = retentions.reduce((s, r) => s + r.amount, 0);
     const overpaidOnDeposit = r2(paidBefore - (depositHeld - totalRetentions));
     if (overpaidOnDeposit <= DEPOSIT_SETTLEMENT_EPSILON) return 0;

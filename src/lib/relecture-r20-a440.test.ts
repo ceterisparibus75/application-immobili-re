@@ -6,10 +6,10 @@
 // D2 « Lecture littérale » : motif plafonné au total restitué, pas au trop-versé.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import { computeDepositSettlement, refundDatedOnOrBeforeCutover, type DepositMovementLike } from "./lease-exit";
-import { getSubleaseLatePenaltyCutover, SUBLEASE_CUTOVER_SETTING_KEY } from "./sublease-penalty-cutover";
+import { getSubleaseLatePenaltyCutover, resetSubleaseCutoverCacheForTests, SUBLEASE_CUTOVER_SETTING_KEY } from "./sublease-penalty-cutover";
 
 const utc = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const enc: DepositMovementLike = { id: "e", type: "ENCAISSEMENT", amount: 800, reason: null, createdAt: utc("2025-01-01") };
@@ -33,15 +33,16 @@ describe("D1 — borne : jour de la mise en ligne", () => {
     expect(s.settled).toBe(true);
   });
 
-  it("restitution datée du jour de la mise en ligne : comptée ; du lendemain : non", () => {
+  // R21 « Motif sans date » : la borne ne vaut plus que pour la reconnaissance sans motif.
+  it("sans motif : restitution datée du jour de la mise en ligne comptée ; du lendemain : non", () => {
     const sameDay = computeDepositSettlement({
       ...base, ...online, depositRefundDueDate: utc("2026-11-01"), now: utc("2026-12-28"),
-      movements: [enc, total(1000, "2026-12-22", motif("22/12/2026", "200,00"))],
+      movements: [enc, total(1000, "2026-12-22")],
     });
     expect(sameDay.acquiredLatePenalty).toBe(200);
     const nextDay = computeDepositSettlement({
       ...base, ...online, depositRefundDueDate: utc("2026-11-01"), now: utc("2026-12-28"),
-      movements: [enc, total(1000, "2026-12-23", motif("23/12/2026", "200,00"))],
+      movements: [enc, total(1000, "2026-12-23")],
     });
     expect(nextDay.acquiredLatePenalty).toBe(0);
     expect(nextDay.statement.remainingDueByTenant).toBe(200);
@@ -55,15 +56,15 @@ describe("D1 — borne : jour de la mise en ligne", () => {
     expect(refundDatedOnOrBeforeCutover(utc("2026-12-22"), new Date("2026-12-21T10:00:00.000Z"))).toBe(false);
   });
 
-  it("sans valeur enregistrée : borne « maintenant »", () => {
+  it("sans valeur enregistrée : borne « maintenant » (reconnaissance sans motif)", () => {
     const s = computeDepositSettlement({
       ...base, depositRefundDueDate: utc("2026-11-01"), now: utc("2026-12-28"),
-      movements: [enc, total(1000, "2026-12-21", motif("21/12/2026", "200,00"))],
+      movements: [enc, total(1000, "2026-12-21")],
     });
     expect(s.acquiredLatePenalty).toBe(200);
     const future = computeDepositSettlement({
       ...base, depositRefundDueDate: utc("2026-11-01"), now: utc("2026-12-20"),
-      movements: [enc, total(1000, "2026-12-21", motif("21/12/2026", "200,00"))],
+      movements: [enc, total(1000, "2026-12-21")],
     });
     expect(future.acquiredLatePenalty).toBe(0);
   });
@@ -83,6 +84,7 @@ describe("D2 — lecture littérale du motif", () => {
 
 describe("valeur de mise en ligne : enregistrée une seule fois en production", () => {
   const env = process.env.VERCEL_ENV;
+  beforeEach(() => resetSubleaseCutoverCacheForTests());
   afterEach(() => {
     if (env === undefined) delete process.env.VERCEL_ENV;
     else process.env.VERCEL_ENV = env;

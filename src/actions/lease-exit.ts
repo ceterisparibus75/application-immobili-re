@@ -577,8 +577,17 @@ export async function recordLeaseExit(
 async function findLeaseForDeposit(societyId: string, leaseId: string) {
   return prisma.lease.findFirst({
     where: { id: leaseId, societyId, deletedAt: null },
-    select: { id: true, tenantId: true },
+    select: { id: true, tenantId: true, leaseType: true },
   });
+}
+
+/**
+ * Mise en ligne de la règle de la majoration (sous-location), lue AVANT toute transaction
+ * interactive : `getSubleaseLatePenaltyCutover` passe par le client global et prendrait
+ * une seconde connexion du pool pendant que la transaction garde la sienne.
+ */
+async function subleaseCutoverFor(leaseType: string | null | undefined): Promise<Date | null> {
+  return leaseType === "SOUS_LOCATION" ? getSubleaseLatePenaltyCutover() : null;
 }
 
 export async function addDepositRetention(
@@ -594,12 +603,13 @@ export async function addDepositRetention(
     if (!lease) return { success: false, error: "Bail introuvable" };
 
     const tenantBalance = await loadTenantBalance(societyId, lease.tenantId);
+    const subleaseLatePenaltyCutover = await subleaseCutoverFor(lease.leaseType);
     const movement = await prisma.$transaction(async (tx) => {
       const created = await tx.depositMovement.create({
         data: { leaseId: lease.id, type: "RETENUE", amount: parsed.data.amount, reason: parsed.data.reason },
         select: { id: true },
       });
-      await reconcileDepositState(tx, { societyId, leaseId: lease.id, tenantBalance, now: new Date() });
+      await reconcileDepositState(tx, { societyId, leaseId: lease.id, tenantBalance, now: new Date(), subleaseLatePenaltyCutover });
       return created;
     });
     await createAuditLog({
@@ -625,16 +635,17 @@ export async function deleteDepositMovement(societyId: string, movementId: strin
     // Anti-IDOR : le mouvement doit appartenir à un bail de la société.
     const movement = await prisma.depositMovement.findFirst({
       where: { id: movementId, lease: { societyId, deletedAt: null } },
-      select: { id: true, leaseId: true, type: true, amount: true, lease: { select: { tenantId: true } } },
+      select: { id: true, leaseId: true, type: true, amount: true, lease: { select: { tenantId: true, leaseType: true } } },
     });
     if (!movement) return { success: false, error: "Mouvement introuvable" };
 
     // A27 (17/12/2026) : la suppression et le recalcul de l'état du dépôt (reste à restituer,
     // événement « Sortie du locataire » résolu ou rouvert, retard) forment une seule transaction.
     const tenantBalance = await loadTenantBalance(societyId, movement.lease.tenantId);
+    const subleaseLatePenaltyCutover = await subleaseCutoverFor(movement.lease.leaseType);
     await prisma.$transaction(async (tx) => {
       await tx.depositMovement.delete({ where: { id: movement.id } });
-      await reconcileDepositState(tx, { societyId, leaseId: movement.leaseId, tenantBalance, now: new Date() });
+      await reconcileDepositState(tx, { societyId, leaseId: movement.leaseId, tenantBalance, now: new Date(), subleaseLatePenaltyCutover });
     });
     await createAuditLog({
       societyId,
@@ -670,7 +681,14 @@ async function loadTenantBalance(societyId: string, tenantId: string): Promise<n
  */
 async function reconcileDepositState(
   tx: DepositTx,
-  params: { societyId: string; leaseId: string; tenantBalance: number; now: Date },
+  params: {
+    societyId: string;
+    leaseId: string;
+    tenantBalance: number;
+    now: Date;
+    /** Lue avant la transaction (`subleaseCutoverFor`), jamais dans la transaction. */
+    subleaseLatePenaltyCutover: Date | null;
+  },
 ) {
   const { societyId, leaseId } = params;
   const lease = await tx.lease.findFirst({
@@ -700,7 +718,7 @@ async function reconcileDepositState(
     tenantBalance: params.tenantBalance,
     draftInvoicesTTC: drafts.reduce((s, i) => s + i.totalTTC, 0),
     now: params.now,
-    subleaseLatePenaltyCutover: lease.leaseType === "SOUS_LOCATION" ? await getSubleaseLatePenaltyCutover() : null,
+    subleaseLatePenaltyCutover: lease.leaseType === "SOUS_LOCATION" ? params.subleaseLatePenaltyCutover : null,
   });
 
   const { refunds } = settlement;
@@ -779,6 +797,7 @@ export async function recordDepositRefund(
       };
     }
     const isTotal = parsed.data.amount >= resteARestituer - 0.005;
+    const subleaseLatePenaltyCutover = await subleaseCutoverFor(summary.leaseType);
     const movement = await prisma.$transaction(async (tx) => {
       const created = await tx.depositMovement.create({
         data: {
@@ -798,6 +817,7 @@ export async function recordDepositRefund(
         leaseId: summary.leaseId,
         tenantBalance: summary.tenantBalance,
         now: refundedAt,
+        subleaseLatePenaltyCutover,
       });
       return created;
     });
@@ -892,7 +912,7 @@ async function loadExitSummary(societyId: string, leaseId: string, now: Date): P
     tenantBalance,
     draftInvoicesTTC: draftInvoices.reduce((s, i) => s + i.totalTTC, 0),
     now,
-    subleaseLatePenaltyCutover: lease.leaseType === "SOUS_LOCATION" ? await getSubleaseLatePenaltyCutover() : null,
+    subleaseLatePenaltyCutover: await subleaseCutoverFor(lease.leaseType),
   });
   const { latePenalty, statement } = settlement;
 
