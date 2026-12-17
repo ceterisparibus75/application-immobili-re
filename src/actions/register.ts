@@ -47,7 +47,7 @@ export async function registerUser(
       };
     }
 
-    const { email, name, firstName } = parsed.data;
+    const { email, name, firstName, plan } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
     const fullName = `${firstName.trim()} ${name.trim()}`;
 
@@ -64,6 +64,9 @@ export async function registerUser(
         await prisma.user.update({
           where: { id: existing.id },
           data: {
+            // Plan choisi honoré à la première société (17/12/2026) :
+            // l'inscription en attente rafraîchie met aussi le plan à jour.
+            trialPlan: plan,
             resetToken: refreshedCode,
             resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
           },
@@ -98,6 +101,7 @@ export async function registerUser(
           lastName: name.trim(),
           passwordHash: placeholderHash,
           isActive: false,
+          trialPlan: plan,
           resetToken: confirmationCode,
           resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 min
         },

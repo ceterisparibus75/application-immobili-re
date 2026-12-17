@@ -18,12 +18,12 @@ export default function DemarragePage() {
     >
       <HelpSection id="essai-gratuit" title="Essai gratuit de 14 jours">
         <p>
-          À votre première connexion, vous bénéficiez automatiquement d'un essai gratuit de 14 jours, sans carte bancaire requise. Pendant cette période, toutes les fonctionnalités sont accessibles (équivalent du plan Enterprise). Une bannière vous indique le nombre de jours restants.
+          À la création de votre première société, vous bénéficiez automatiquement d'un essai gratuit de 14 jours, sans carte bancaire requise, avec les fonctionnalités du plan choisi à l'inscription (Starter, Pro ou Enterprise) et des quotas d'IA et d'envoi d'e-mails réduits pendant l'essai. Une bannière vous indique le nombre de jours restants.
         </p>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Vous créez votre compte le 1er avril. Jusqu'au 15 avril, vous avez accès à tout : import IA, assistant chatbot, signature électronique. Le 10 avril, une bannière orange apparaît &laquo; Il vous reste 5 jours d'essai &raquo;. Si vous ne souscrivez pas avant le 15, votre compte passe en lecture seule — vos données sont conservées.
+            Vous créez votre première société le 1er avril après avoir choisi le plan Pro. Jusqu'au 15 avril, vous testez les fonctionnalités Pro. Le 10 avril, une bannière orange apparaît &laquo; Il vous reste 5 jours d'essai &raquo;. Si vous ne souscrivez pas avant le 15, votre compte passe en lecture seule, sans aucun prélèvement automatique, et vos données sont conservées 30 jours, puis pourront être supprimées.
           </p>
         </div>
         <InfoBox type="tip">
@@ -200,7 +200,7 @@ export default function DemarragePage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Combien de temps dure l'essai gratuit ?</p>
-            <p>14 jours, sans carte bancaire. Toutes les fonctionnalités Enterprise sont accessibles. Après l'essai, votre compte passe en lecture seule — souscrivez à tout moment pour retrouver l'accès complet.</p>
+            <p>14 jours, sans carte bancaire, avec les fonctionnalités du plan choisi à l'inscription (Starter, Pro ou Enterprise). Pendant l'essai, les quotas d'IA et d'envoi d'e-mails sont réduits. Après l'essai, votre compte passe en lecture seule et vos données sont conservées 30 jours, puis pourront être supprimées — souscrivez à tout moment pendant ce délai pour retrouver l'accès complet.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je importer mes données depuis un autre logiciel ?</p>
@@ -235,8 +235,8 @@ export default function DemarragePage() {
             <p>Depuis la fiche de votre société, section Logo, déposez votre image (PNG, JPG ou WEBP). Le logo apparaîtra automatiquement sur les factures PDF, quittances, courriers et rapports.</p>
           </div>
           <div className="rounded-lg border p-4">
-            <p className="font-semibold text-foreground mb-1">Puis-je tester toutes les fonctionnalités pendant l'essai ?</p>
-            <p>Oui, l'essai gratuit donne accès à l'intégralité des fonctionnalités Enterprise : assistant IA, import intelligent, signature électronique, workflows, API, etc. Aucune restriction pendant 14 jours.</p>
+            <p className="font-semibold text-foreground mb-1">Quelles fonctionnalités puis-je tester pendant l'essai ?</p>
+            <p>Celles du plan choisi à l'inscription : par exemple, l'assistant IA, la signature électronique et l'accès API sont réservés au plan Enterprise. Pendant l'essai, les quotas d'IA et d'envoi d'e-mails sont réduits par rapport au plan payant.</p>
           </div>
         </div>
       </HelpSection>
