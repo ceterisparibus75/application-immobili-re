@@ -627,6 +627,11 @@ export type SyncTenantsToContactsResult = {
   changedSinceAnnouncement: boolean;
 };
 
+/** Violation d'unicité Prisma (P2002). */
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
 type SyncedContactRow = Record<TenantSyncedContactField, string | null> & { id: string; isActive: boolean };
 
 /**
@@ -752,10 +757,26 @@ export async function syncTenantsToContacts(
     }
 
     // Créations et alignements de l'état actif : dans tous les cas.
+    // Une fusion validée depuis la lecture peut avoir rattaché à ce locataire
+    // la fiche du locataire fusionné (unicité de Contact.tenantId) : la
+    // création est alors ignorée et la fiche rattachée relue — annoncée si ses
+    // valeurs diffèrent de celles du locataire —, au lieu de faire échouer
+    // toute la synchronisation (relecture R19).
+    let created = 0;
+    const linkedMeanwhile: PendingContactOverwrite[] = [];
     for (const item of toCreate) {
-      await prisma.contact.create({
-        data: { societyId, tenantId: item.tenantId, ...item.data },
-      });
+      try {
+        await prisma.contact.create({
+          data: { societyId, tenantId: item.tenantId, ...item.data },
+        });
+        created++;
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        const linked = await prisma.contact.findUnique({ where: { tenantId: item.tenantId } });
+        if (!linked) throw error;
+        const changes = tenantSyncedFieldChanges(linked, item.data);
+        if (changes.length > 0) linkedMeanwhile.push({ contactId: linked.id, name: linked.name, fields: changes });
+      }
     }
     for (const item of toAlign) {
       await prisma.contact.update({ where: { id: item.contactId }, data: { isActive: item.isActive } });
@@ -765,7 +786,7 @@ export async function syncTenantsToContacts(
     // Fiches divergentes : seules les cochées, et seulement si inchangées.
     const replaceById = new Map((confirmation?.replace ?? []).map((r) => [r.contactId, r]));
     const keepIds = new Set(confirmation?.keep ?? []);
-    const reannounce: PendingContactOverwrite[] = [];
+    const reannounce: PendingContactOverwrite[] = [...linkedMeanwhile];
     const noLongerLinked: PendingContactDeactivation[] = [];
     let replaced = 0;
     let kept = 0;
@@ -779,6 +800,10 @@ export async function syncTenantsToContacts(
         } else if (outcome.status === "changee") {
           reannounce.push(outcome.pending);
         } else {
+          // Course théorique connue (relecture R19, documentée) : si une fusion
+          // S → T rattache cette fiche à T, créé sans fiche après la lecture,
+          // entre la lecture et le verrou, la fiche est dite ici « plus liée à
+          // un locataire actif » alors qu'elle l'est à T. Rien n'est écrit.
           noLongerLinked.push({ contactId: item.contact.id, name: item.contact.name });
         }
       } else if (keepIds.has(item.contact.id)) {
@@ -824,7 +849,7 @@ export async function syncTenantsToContacts(
     return {
       success: true,
       data: {
-        created: toCreate.length,
+        created,
         pendingCreations: 0,
         updated,
         replaced,

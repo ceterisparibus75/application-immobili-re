@@ -627,5 +627,34 @@ describe("relecture R19 — bilan de la synchronisation", () => {
     const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [CONTACT_A, CONTACT_B], deactivate: [] } });
     expect(result.data?.kept).toBe(2);
   });
+
+  it("une fusion qui rattache une fiche au locataire dont la fiche allait être créée ne fait pas échouer la synchronisation", async () => {
+    const data = db();
+    data.tenant.push({ ...data.tenant[0], id: "c", lastName: "Cible", email: "c@exemple.fr" });
+    // Entre la lecture et la création : une fusion rattache à « c » la fiche
+    // d'un locataire fusionné (courriel différent), puis l'unicité refuse la création.
+    p.contact.create.mockImplementationOnce((async () => {
+      data.contact.push({ ...data.contact[0], id: "fiche-fusionnee", tenantId: "c", name: "Jean Cible", email: "ancien@exemple.fr" });
+      throw Object.assign(new Error("Unique constraint failed on the fields: (`tenantId`)"), { code: "P2002" });
+    }) as never);
+
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [], deactivate: [] } });
+
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({
+      created: 0,
+      changedSinceAnnouncement: true,
+      pendingOverwrites: [{ contactId: "fiche-fusionnee", fields: [{ field: "email", current: "ancien@exemple.fr", next: "c@exemple.fr" }] }],
+    });
+    expect(data.contact.filter((c) => c.tenantId === "c")).toHaveLength(1);
+  });
+
+  it("une autre erreur de création fait toujours échouer la synchronisation", async () => {
+    const data = db();
+    data.tenant.push({ ...data.tenant[0], id: "c", lastName: "Cible", email: "c@exemple.fr" });
+    p.contact.create.mockRejectedValueOnce(new Error("panne"));
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [], deactivate: [] } });
+    expect(result).toEqual({ success: false, error: "Erreur lors de la synchronisation" });
+  });
 });
 
